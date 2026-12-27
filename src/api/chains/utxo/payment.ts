@@ -1,5 +1,5 @@
 import { secp256k1 } from '@noble/curves/secp256k1';
-import { p2pkh, p2sh, p2tr, p2wpkh } from '@scure/btc-signer';
+import { Address, OutScript, p2pkh, p2sh, p2tr, p2wpkh } from '@scure/btc-signer';
 
 import type { ApiDerivation, ApiNetwork, UTXOChain } from '../../types';
 
@@ -172,6 +172,19 @@ export function createUtxoPayment(
     tapInternalKey: bytesToHex(internalKey),
     privateKeyBytes,
   };
+}
+
+/** The address of the public key, which is compressed, or x-only for taproot */
+export function getUtxoAddress(
+  chain: UTXOChain,
+  network: ApiNetwork,
+  publicKeyHex: string,
+  addressType: UtxoAddressType,
+) {
+  const { script } = getUtxoLockingScripts(chain, network, publicKeyHex, addressType);
+  const address = Address(getUtxoSignerNetwork(chain, network)).encode(OutScript.decode(script));
+
+  return addressType === 'legacy' ? formatLegacyAddress(chain, network, script, address) : address;
 }
 
 export function getUtxoLockingScripts(

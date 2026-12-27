@@ -8,10 +8,10 @@ import java.security.SecureRandom
 import org.json.JSONObject
 
 object TonConnectHelper {
-    const val TON_CONNECT_WALLET_JS_BRIDGE_INTERFACE = "_mytonwallet"
+    const val TON_CONNECT_WALLET_JS_BRIDGE_INTERFACE = "_mywalletAirBridge"
 
     private val tonConnectWalletJsBridgeKey: String
-        get() = if (ApplicationContextHolder.isGramApp) "gramwallet" else "mytonwallet"
+        get() = if (ApplicationContextHolder.isGramWallet) "gramwallet" else "mytonwallet"
 
     val deviceInfo: DeviceInfo
         get() = DeviceInfo(
@@ -65,14 +65,14 @@ object TonConnectHelper {
 
     fun injectBridge(): String = """
         (function() {
-            if (window._mtwAir_invokeFunc) return;
-            window._mtwAir_promises = {};
-            window._mtwAir_eventListeners = [];
-            window._mtwAir_invokeFunc = function(name, args, resolve, reject) {
+            if (window._mywalletAir_invokeFunc) return;
+            window._mywalletAir_promises = {};
+            window._mywalletAir_eventListeners = [];
+            window._mywalletAir_invokeFunc = function(name, args, resolve, reject) {
                 const invocationId = btoa(Math.random()).substring(0, 12);
                 const timeoutMs = undefined;
                 const timeoutId = timeoutMs ? setTimeout(() => reject(new Error('bridge timeout for function with name: ' + name)), timeoutMs) : null;
-                window._mtwAir_promises[invocationId] = { resolve: resolve, reject: reject, timeoutId: timeoutId };
+                window._mywalletAir_promises[invocationId] = { resolve: resolve, reject: reject, timeoutId: timeoutId };
                 $TON_CONNECT_WALLET_JS_BRIDGE_INTERFACE.postMessage(JSON.stringify({
                     type: '${WebViewBridgeMessageType.INVOKE_FUNC.key}',
                     invocationId: invocationId,
@@ -92,17 +92,17 @@ object TonConnectHelper {
                     window.location.href = href;
                     return;
                 }
-                window._mtwAir_invokeFunc('window:open', { url: href });
+                window._mywalletAir_invokeFunc('window:open', { url: href });
             };
             window.close = function() {
-                window._mtwAir_invokeFunc('window:close');
+                window._mywalletAir_invokeFunc('window:close');
             };
             window.addEventListener('click', function(e) {
                 const link = e.target.closest('a');
                 const href = link?.href;
                 if (link?.target === '_blank' && /^https:/i.test(href)) {
                     e.preventDefault();
-                    window._mtwAir_invokeFunc('window:open', { url: href });
+                    window._mywalletAir_invokeFunc('window:open', { url: href });
                 }
             }, false);
             window.addEventListener('message', function(e) {
@@ -110,8 +110,8 @@ object TonConnectHelper {
                     const message = JSON.parse(e.data);
                     console.log(message)
                     if (message.type === '${WebViewBridgeMessageType.FUNCTION_RESPONSE.key}') {
-                        console.log(window._mtwAir_promises)
-                        const promise = window._mtwAir_promises[message.invocationId];
+                        console.log(window._mywalletAir_promises)
+                        const promise = window._mywalletAir_promises[message.invocationId];
                         if (!promise) {
                             return;
                         }
@@ -123,10 +123,10 @@ object TonConnectHelper {
                         } else {
                             promise.reject(new Error(message.data));
                         }
-                        delete window._mtwAir_promises[message.invocationId];
+                        delete window._mywalletAir_promises[message.invocationId];
                     }
                     if (message.type === '${WebViewBridgeMessageType.EVENT.key}') {
-                        window._mtwAir_eventListeners.forEach(function(listener) {
+                        window._mywalletAir_eventListeners.forEach(function(listener) {
                             try {
                                 listener(message.event);
                             } catch (e) {}
@@ -146,7 +146,7 @@ object TonConnectHelper {
         ).joinToString(separator = "") { (funcName, invokeName) ->
             """
             '$funcName': (...args) => {
-                return new Promise((resolve, reject) => window._mtwAir_invokeFunc('$invokeName', args, resolve, reject))
+                return new Promise((resolve, reject) => window._mywalletAir_invokeFunc('$invokeName', args, resolve, reject))
             },
             """
         }
@@ -155,11 +155,11 @@ object TonConnectHelper {
         (function() {
             if (window.$tonConnectWalletJsBridgeKey) return;
             function listen(cb) {
-                window._mtwAir_eventListeners.push(cb);
+                window._mywalletAir_eventListeners.push(cb);
                 return function() {
-                    const index = window._mtwAir_eventListeners.indexOf(cb);
+                    const index = window._mywalletAir_eventListeners.indexOf(cb);
                     if (index > -1) {
-                        window._mtwAir_eventListeners.splice(index, 1);
+                        window._mywalletAir_eventListeners.splice(index, 1);
                     }
                 };
             }

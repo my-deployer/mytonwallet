@@ -13,6 +13,7 @@ import {
   isNftTransferPayload,
   isTokenTransferPayload,
 } from '../../util/ton/transfer';
+import { getDangerWarningText } from './helpers/getDangerWarningText';
 
 import useFlag from '../../hooks/useFlag';
 import useHistoryBack from '../../hooks/useHistoryBack';
@@ -91,6 +92,10 @@ function DappTransactionContent({
   return (
     <>
       {transaction.isDangerous ? (
+        <div className={buildClassName(styles.transferWarning, styles.warning, styles.warningDanger)}>
+          {renderText(getDangerWarningText(lang, transaction.dangerTitle))}
+        </div>
+      ) : transaction.isUnknown ? (
         <div className={buildClassName(styles.transferWarning, styles.warning)}>
           {renderText(lang('$hardware_payload_warning'))}
         </div>

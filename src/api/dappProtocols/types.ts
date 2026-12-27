@@ -34,7 +34,7 @@ import type {
   WalletConnectSignRequest,
 } from './adapters/walletConnect/types';
 import type { DappProtocolError } from './errors';
-import type { StoredDappConnection } from './storage';
+import type { StoredDappConnection, StoredSessionChain } from './storage';
 
 // =============================================================================
 // Protocol Types
@@ -178,6 +178,19 @@ export interface DappConnectionRequest<T extends string = any> {
   /** Requested permissions */
   permissions: ApiDappPermissions;
   protocolData: ProtocolSpecificData<T>['connect'];
+}
+
+/** A chain of a connection request, which a wallet picker checks an account against */
+export interface DappConnectionRequestChain extends StoredSessionChain {
+  /** The dApp can't connect without the chain */
+  isRequired?: boolean;
+  /** Only a wallet on this network can use the chain for this request */
+  requiresMatchingNetwork?: boolean;
+}
+
+/** The dApp of a connection request, as the user is asked about it */
+export interface DappConnectionRequestDapp extends Omit<StoredDappConnection, 'chains'> {
+  chains?: DappConnectionRequestChain[];
 }
 
 export interface DappDisconnectRequest {
@@ -425,7 +438,7 @@ export interface DappProtocolAdapter<T extends `${DappProtocolType}` = any> {
    * Let remote dApp know that local connection is revoked.
    * Only applicable for protocols that use deep links (SSE, WalletConnect).
    *
-   * @param accountId - MW accountId
+   * @param accountId - My Wallet accountId
    * @param url - The deep link URL
    */
   closeRemoteConnection(accountId: string, dapp: StoredDappConnection): Promise<void>;

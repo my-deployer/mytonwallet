@@ -196,6 +196,12 @@ internal fun agentV2ErrorText(code: String?): String = LocaleController.getStrin
 
         "recording_too_large" -> "\$agent_error_recording_too_large"
 
+        "dictation_downloading" -> "\$agent_dictation_downloading"
+
+        "dictation_interrupted" -> "\$agent_dictation_interrupted"
+
+        "dictation_offline" -> "No internet connection. Please check your connection and try again."
+
         "audio_unreadable" -> "\$agent_error_audio_unreadable"
 
         "transcription_unavailable" -> "\$agent_error_transcription_unavailable"

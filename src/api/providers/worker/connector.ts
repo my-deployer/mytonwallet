@@ -6,7 +6,7 @@ import type {
   MethodResponseWithMaybePrefix,
 } from '../../types/methods';
 
-import { IS_GRAM_WALLET } from '../../../config';
+import { IS_GRAMWALLET } from '../../../config';
 import { createCallbackManager } from '../../../util/callbacks';
 import { reportApiChunkLoadError } from '../../../util/chunkLoading';
 import { logDebugApi, logDebugError } from '../../../util/logs';
@@ -36,6 +36,7 @@ let readUiRestoreState: (() => UiRestoreState) | undefined;
 let initialization: { hasMigrationUpdate: boolean } | undefined;
 
 type UiRestoreState = {
+  preferences?: Pick<ApiInitArgs, 'langCode' | 'baseCurrency'>;
   current?: ApiAccountInitialization;
   isLegacyCoreMigrationCompleted?: boolean;
 };
@@ -61,10 +62,10 @@ export function initApi(
     // We use process.env.IS_EXTENSION instead of IS_EXTENSION in order to remove the irrelevant code during bundling
     if (process.env.IS_EXTENSION) {
       const onReconnect = () => {
-        initialize(initArgs);
+        initialize({ ...initArgs, ...readUiRestoreState?.()?.preferences });
       };
 
-      const extensionUpdate: OnApiUpdate = IS_GRAM_WALLET ? (update) => {
+      const extensionUpdate: OnApiUpdate = IS_GRAMWALLET ? (update) => {
         if (initialization && update.type === 'migrateLegacyCoreApplication') {
           initialization.hasMigrationUpdate = true;
         }
@@ -96,7 +97,7 @@ function initialize(initArgs: ApiInitArgs) {
   const attempt = { hasMigrationUpdate: !hasCompletedRestore && Boolean(initialization?.hasMigrationUpdate) };
   initialization = attempt;
   const sdkInit = connector!.init(initArgs);
-  if (!process.env.IS_EXTENSION || !IS_GRAM_WALLET) {
+  if (!process.env.IS_EXTENSION || !IS_GRAMWALLET) {
     initPromise = trackReadiness(sdkInit);
     return;
   }
@@ -172,7 +173,7 @@ export async function callApi<T extends keyof AllMethods>(
       args,
     }) as Promise<MethodResponseWithMaybePrefix<T>>);
 
-    if (isAgentV2Method(fnName)) {
+    if (shouldRedactApiCall(fnName)) {
       logDebugApi(`callApi: ${fnName}`, { status: 'completed' });
     } else {
       logDebugApi(`callApi: ${fnName}`, args, result);
@@ -188,8 +189,10 @@ export async function callApi<T extends keyof AllMethods>(
   }
 }
 
-export function isAgentV2Method(fnName: PropertyKey): boolean {
-  return typeof fnName === 'string' && fnName.includes('AgentV2');
+export function shouldRedactApiCall(fnName: PropertyKey): boolean {
+  return typeof fnName === 'string' && (
+    fnName.includes('AgentV2') || fnName.includes('Dictation') || fnName === 'recordWalletCardHomeVisit'
+  );
 }
 
 export async function callApiWithThrow<T extends keyof AllMethods>(

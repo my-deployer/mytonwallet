@@ -36,37 +36,23 @@ public struct WalletCoreWalletSearchSource: UniversalSearchSource {
         )
     }
 
+    /// The saved wallets. A temporary account is a wallet outside them, which its address finds.
     public static func documents(accounts: [MAccount]) -> [SearchDocument] {
-        accounts.map { account in
-            var fieldCandidates: [(String?, SearchFieldKind, SearchFieldMatchPolicy)] = [
-                (account.displayName, .title, .text),
-                (account.title, .alias, .text),
-            ]
-            for (_, chain) in account.orderedChains {
-                fieldCandidates.append((chain.domain, .domain, .text))
-                fieldCandidates.append((chain.address, .address, .text))
-            }
-
-            var traits: SearchTraits = []
-            if account.isTemporaryView {
-                traits.insert(.external)
-                traits.insert(.viewOnly)
-            } else {
-                traits.insert(.owned)
-                if account.isView {
-                    traits.insert(.viewOnly)
-                }
+        accounts.filter { !$0.isTemporaryView }.map { account in
+            var fields = makeSearchFields([(account.displayName, .title, .text)])
+            for (chain, info) in account.orderedChains {
+                fields += makeSearchFields([(info.domain, .domain, .text)])
+                    + makeAddressField(info.address, chain: chain, matchPolicy: .fragment)
             }
 
             return SearchDocument(
                 id: SearchEntityID("wallet:\(account.id)"),
                 kind: .wallet,
-                fields: makeSearchFields(fieldCandidates),
-                matchRequirement: account.isTemporaryView ? .exactIdentifier : .anyTerm,
+                fields: fields,
                 attributes: makeSearchAttributes([
                     (WalletCoreSearchAttributeKey.accountID, account.id),
                 ]),
-                signals: SearchSignals(traits: traits)
+                signals: SearchSignals(traits: account.isView ? .viewOnly : [])
             )
         }.sorted { $0.id < $1.id }
     }
@@ -75,7 +61,7 @@ public struct WalletCoreWalletSearchSource: UniversalSearchSource {
         context: UniversalSearchContext
     ) async throws -> [MAccount] {
         let accountsByID = AccountStore.accountsById
-        return AccountStore.orderedAccountIdsWithTemporary
+        return AccountStore.orderedAccountIds
             .compactMap { accountsByID[$0] }
             .filter { account in
                 context.network == nil || account.network.rawValue == context.network

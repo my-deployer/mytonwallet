@@ -1,6 +1,7 @@
 import BleTransport
 import Testing
 import WalletContext
+import WalletCore
 @testable import Ledger
 
 @MainActor
@@ -44,11 +45,26 @@ struct LedgerAppConnectionTests {
 
     @Test
     func appInfoErrorsShowAnActionInsteadOfParserDiagnostics() {
-        let error = BleStatusError.formatNotSupported(status: "9000")
-        #expect(LedgerFlowController.appConnectionErrorMessage(error) == lang("Unlock it and open the TON App"))
-        #expect(LedgerFlowController.appConnectionErrorMessage(BleStatusError.deviceLocked(status: "5515")) == lang("Unlock it and open the TON App"))
-        #expect(LedgerFlowController.appConnectionErrorMessage(BleStatusError.appNotAvailableInDevice(status: "6807")) == lang("Install the TON App on your Ledger and try again."))
-        #expect(LedgerFlowController.appConnectionErrorMessage(BleStatusError.userRejected(status: "5501")) == lang("Canceled by the user"))
-        #expect(LedgerFlowController.appConnectionErrorMessage(BleTransportError.readError(description: "disconnected")) == lang("$ledger_connection_broken"))
+        func message(_ error: Error) -> String {
+            LedgerFlowController.appConnectionErrorMessage(error, chain: .ton)
+        }
+        #expect(message(BleStatusError.formatNotSupported(status: "9000")) == "Unlock it and open the TON App")
+        #expect(message(BleStatusError.deviceLocked(status: "5515")) == "Unlock it and open the TON App")
+        #expect(message(BleStatusError.appNotAvailableInDevice(status: "6807")) == "Install the TON App on your Ledger and try again.")
+        #expect(message(BleStatusError.userRejected(status: "5501")) == lang("Canceled by the user"))
+        #expect(message(BleTransportError.readError(description: "disconnected")) == lang("$ledger_connection_broken"))
+    }
+
+    /// A chain of a standard is signed by the app of the standard, such as Base by the Ethereum app
+    @Test
+    func appErrorsNameTheLedgerAppOfTheOperationChain() {
+        #expect(LedgerFlowController.appConnectionErrorMessage(LedgerError.appNotOpen, chain: .solana)
+            == "Unlock it and open the Solana App")
+        #expect(LedgerFlowController.appConnectionErrorMessage(LedgerError.appNotOpen, chain: .base)
+            == "Unlock it and open the Ethereum App")
+        #expect(LedgerFlowController.appConnectionErrorMessage(BleStatusError.appNotAvailableInDevice(status: "6807"), chain: .base)
+            == "Install the Ethereum App on your Ledger and try again.")
+        #expect(LedgerFlowController.appConnectionErrorMessage(ApiAnyDisplayError.hardwareOutdated, chain: .base)
+            == "This action is not supported by your version of the Ledger Ethereum App. Please update it using Ledger Live.")
     }
 }

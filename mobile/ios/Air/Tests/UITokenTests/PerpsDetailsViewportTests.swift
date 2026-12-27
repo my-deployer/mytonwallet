@@ -1,6 +1,8 @@
+import Dependencies
 import Testing
 import UIKit
 import UIComponents
+import WalletCore
 import WalletResources
 @testable import UIToken
 
@@ -15,8 +17,13 @@ struct PerpsDetailsViewportTests {
         var data = PerpsPositionDisplayData(id: "position", market: market, direction: .long, leverage: 2,
             equity: .fromDouble(25, .USD), profitLoss: .init("$0"), invested: "$25", entryPrice: "$80 000",
             currentPrice: "$80 000", liquidationPrice: "$40 000", positionSize: "$50", fundingPayments: .init("$0"))
+        data.canClose = true
         var actions: [PerpsPositionAction] = []
-        let controller = PerpsPositionVC(data: data, onSelectPeriod: { _ in }, onAction: { actions.append($0) })
+        let controller = withDependencies {
+            $0.sensitiveData = SensitiveData.liveValue
+        } operation: {
+            PerpsPositionVC(data: data, onSelectPeriod: { _ in }, onAction: { actions.append($0) })
+        }
         controller.loadViewIfNeeded()
         func button(_ id: String, in view: UIView) -> WButton? {
             if let button = view as? WButton, button.accessibilityIdentifier == id { return button }
@@ -45,6 +52,7 @@ struct PerpsDetailsViewportTests {
         #expect(actions.count == 2)
 
         data.market.canTrade = false
+        data.canClose = false
         controller.update(data: data)
         #expect(!edit.isEnabled)
         #expect(close.accessibilityTraits.contains(.notEnabled))
@@ -52,6 +60,14 @@ struct PerpsDetailsViewportTests {
 
     @Test(arguments: [false, true], [false, true])
     func cardsScrollBehindBothBarsAndRemainReachable(isPosition: Bool, isRightToLeft: Bool) async throws {
+        try await withDependencies {
+            $0.sensitiveData = SensitiveData.liveValue
+        } operation: {
+            try await checkCardsScrollBehindBothBars(isPosition: isPosition, isRightToLeft: isRightToLeft)
+        }
+    }
+
+    private func checkCardsScrollBehindBothBars(isPosition: Bool, isRightToLeft: Bool) async throws {
         _ = WalletResourcesBundle.bundle.load()
         let controller = makeController(isPosition: isPosition)
         let navigation = UINavigationController(rootViewController: controller)

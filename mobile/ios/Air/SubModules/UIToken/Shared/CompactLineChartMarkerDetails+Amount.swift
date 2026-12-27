@@ -6,7 +6,7 @@ import WalletContext
 extension CompactLineChartMarkerDetails {
     init(timestamp: TimeInterval, title: String, amount: String, amountColor: UIColor, isAmountHidden: Bool) {
         self.init(
-            time: MwChartDateFormatter.portfolioChart.singleDateString(
+            time: ChartDateFormatter.portfolioChart.singleDateString(
                 from: Date(timeIntervalSince1970: timestamp), includesTime: true
             ),
             title: title,

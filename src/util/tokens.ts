@@ -39,10 +39,13 @@ export function getIsNativeToken(tokenId?: string) {
   return tokenId ? tokenId in chainByNativeTokenId : false;
 }
 
-export function getIsNativeStakedToken(tokenId?: string) {
-  if (!tokenId) return false;
-  if (tokenId === STAKED_TON_TOKEN_ID) return true;
-  return false;
+/** Whether the on-ramp sells the token for an exact amount, as it does with USDC on Arbitrum */
+export function getIsOnRampToken(tokenId: string) {
+  return Boolean(findChainConfig(getChainByTokenId(tokenId))?.onRampTokenIds?.includes(tokenId));
+}
+
+export function getIsNativeStakedToken(tokenId: string) {
+  return tokenId === STAKED_TON_TOKEN_ID;
 }
 
 export function getNativeToken(chain: ApiChain): ApiToken {

@@ -9,18 +9,16 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import androidx.annotation.RequiresApi
-import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.logger.Logger
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.moshi.MApiOperation
 import io.mywallet.app_air.walletcore.moshi.OPERATION_RUNNING
+import io.mywallet.app_air.walletcore.pushNotifications.OperationNotifications
 import io.mywallet.app_air.walletcore.stores.OperationsStore
 
 /**
@@ -34,7 +32,6 @@ import io.mywallet.app_air.walletcore.stores.OperationsStore
  */
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 object OperationsKeepAlive : WalletCore.EventObserver {
-    private const val CHANNEL_ID = "operations"
     private const val NOTIFICATION_ID = 2_401
 
     // WorkManager numbers the jobs it schedules up from 0
@@ -151,16 +148,9 @@ object OperationsKeepAlive : WalletCore.EventObserver {
     }
 
     private fun makeNotification(context: Context, operation: MApiOperation): Notification {
-        val manager = NotificationManagerCompat.from(context)
-        manager.createNotificationChannel(
-            NotificationChannelCompat.Builder(CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_LOW)
-                .setName(LocaleController.getString("In Progress"))
-                .setShowBadge(false)
-                .build()
-        )
         val data = OperationDisplayAdapter.make(operation)
-        return NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(smallIcon(context))
+        return NotificationCompat.Builder(context, OperationNotifications.progressChannel(context))
+            .setSmallIcon(OperationNotifications.smallIcon(context))
             .setContentTitle(data?.title ?: LocaleController.getString("In Progress"))
             .setContentText(data?.let { listOf(it.status, it.subtitle).joinToString(" · ") })
             .setProgress(100, ((data?.progress ?: 0.0) * 100).toInt(), data == null)
@@ -171,15 +161,6 @@ object OperationsKeepAlive : WalletCore.EventObserver {
             .setContentIntent(openAppIntent(context))
             .build()
     }
-
-    // The app's own notification icon, as push notifications use it
-    private fun smallIcon(context: Context): Int = try {
-        context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)
-            .metaData?.getInt("com.google.firebase.messaging.default_notification_icon")
-            ?.takeIf { it != 0 }
-    } catch (_: Exception) {
-        null
-    } ?: context.applicationInfo.icon
 
     private fun openAppIntent(context: Context): PendingIntent? {
         val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)

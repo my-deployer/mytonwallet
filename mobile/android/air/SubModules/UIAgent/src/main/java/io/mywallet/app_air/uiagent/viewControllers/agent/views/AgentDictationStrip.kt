@@ -71,21 +71,39 @@ internal class AgentDictationStrip(context: Context) :
         updateTheme()
     }
 
-    fun render(newState: AgentDictationState) {
+    /**
+     * Shows [newState]. A field that puts the recording's text in its own line passes [isPreviewShown] false, and
+     * [isRecognitionShown] false once that line holds what was heard, so that the strip doesn't show it again.
+     */
+    fun render(
+        newState: AgentDictationState,
+        isPreviewShown: Boolean = true,
+        isRecognitionShown: Boolean = true
+    ) {
         val previous = state
         state = newState
         val isHolding = newState.isHolding
-        val isRecognizing = newState.phase == AgentDictationPhase.RECOGNIZING
-        hintLabel.visibility = if (isHolding || isRecognizing) VISIBLE else GONE
+        val isRecognizing = newState.phase == AgentDictationPhase.RECOGNIZING && isRecognitionShown
+        val showsPreview =
+            isPreviewShown && newState.preview.isNotEmpty() &&
+                (isRecognizing || newState.holdZone == AgentDictationHoldZone.STOP)
+        ribbonView.visibility = if (showsPreview) INVISIBLE else VISIBLE
+        hintLabel.ellipsize =
+            if (showsPreview) TextUtils.TruncateAt.START else TextUtils.TruncateAt.END
+        hintLabel.visibility = if (showsPreview || isHolding || isRecognizing) VISIBLE else GONE
         // A held microphone tells what letting go does where the finger is
-        hintLabel.text = LocaleController.getString(
-            when {
-                isRecognizing -> "\$agent_dictation_recognizing"
-                newState.holdZone == AgentDictationHoldZone.CANCEL -> RELEASE_TO_CANCEL
-                newState.holdZone == AgentDictationHoldZone.SEND -> RELEASE_TO_SEND
-                else -> RELEASE_TO_STOP
-            }
-        )
+        hintLabel.text = if (showsPreview) {
+            newState.preview
+        } else {
+            LocaleController.getString(
+                when {
+                    isRecognizing -> "\$agent_dictation_recognizing"
+                    newState.holdZone == AgentDictationHoldZone.CANCEL -> RELEASE_TO_CANCEL
+                    newState.holdZone == AgentDictationHoldZone.SEND -> RELEASE_TO_SEND
+                    else -> RELEASE_TO_STOP
+                }
+            )
+        }
         updateRibbon(previous)
         requestLayout()
         val isRecognitionStarting =

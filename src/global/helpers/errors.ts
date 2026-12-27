@@ -1,6 +1,5 @@
 import {
   type ApiAnyDisplayError,
-  ApiAuthError,
   ApiCommonError,
   ApiHardwareError,
   ApiSwapError,
@@ -11,22 +10,8 @@ import {
 } from '../../api/types';
 
 import { getDoesUsePinPad } from '../../util/biometrics';
-
-const DISPLAY_ERRORS = new Set<string>([
-  ...Object.values(ApiCommonError),
-  ...Object.values(ApiAuthError),
-  ...Object.values(ApiTransactionDraftError),
-  ...Object.values(ApiTransactionError),
-  ...Object.values(ApiHardwareError),
-  ...Object.values(ApiTokenImportError),
-  ...Object.values(ApiSwapError),
-  ...Object.values(EvmSmartAccountError),
-]);
-
-/** The error is one of the API codes that `errorCodeToMessage` explains */
-export function isApiDisplayError(error: string): error is ApiAnyDisplayError {
-  return DISPLAY_ERRORS.has(error);
-}
+import { logDebugError } from '../../util/logs';
+import { checkIsWalletFileFailure, getStorageSpaceFailure, STORAGE_SPACE_MESSAGES } from '../../util/storageSpace';
 
 /**
  * Returns `true` if the error should be shown in the `<PasswordForm />` or `<LedgerConfirmOperation />` screen instead
@@ -161,7 +146,22 @@ export function errorCodeToMessage(error: ApiAnyDisplayError | string = ApiCommo
     case ApiSwapError.SlippageError:
       return '$swap_slippage_violation';
 
+    case ApiSwapError.SafetyCheckFailed:
+      return '$swap_safety_check_failed';
+
     default:
       return error;
   }
+}
+
+export function buildWalletSaveError(context: string, err: unknown) {
+  logDebugError(context, err);
+  return { error: getWalletSaveErrorMessage(err) };
+}
+
+export function getWalletSaveErrorMessage(err: unknown, fallback: string = ApiCommonError.Unexpected) {
+  const spaceFailure = getStorageSpaceFailure(err);
+  if (spaceFailure) return STORAGE_SPACE_MESSAGES[spaceFailure];
+
+  return checkIsWalletFileFailure(err) ? '$wallet_save_unavailable' : fallback;
 }

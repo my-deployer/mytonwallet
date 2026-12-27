@@ -18,9 +18,9 @@ struct AccountSelectorCell: View {
     
     var body: some View {
         WithPerceptionTracking {
-            MwCard(aspectRatio: LARGE_CARD_RATIO)
+            WalletCard(aspectRatio: LARGE_CARD_RATIO)
                 .background {
-                    CardBackground(accountContext: accountContext, isAnimationEnabled: accountContext.account.id == viewModel.selectedAccountId)
+                    CardBackground(nft: accountContext.nft, isAnimationEnabled: accountContext.account.id == viewModel.selectedAccountId)
                 }
                 .overlay {
                     _BalanceView(accountContext: accountContext)
@@ -43,21 +43,16 @@ struct AccountSelectorCell: View {
     }
 }
 
-private struct CardBackground: View {
-    
-    let accountContext: AccountContext
+private struct CardBackground: UIViewRepresentable {
+    let nft: ApiNft?
     let isAnimationEnabled: Bool
-    
-    var body: some View {
-        WithPerceptionTracking {
-            MwCardBackground(nft: accountContext.nft, isAnimationEnabled: isAnimationEnabled)
-                .transaction {
-                    // Focus changes swap the animated and static renderers during a swipe.
-                    // Crossfading them exposes the placeholder behind the artwork.
-                    $0.animation = nil
-                    $0.disablesAnimations = true
-                }
-        }
+
+    func makeUIView(context: Context) -> WalletCardBackgroundView {
+        WalletCardBackgroundView(fillsBounds: true)
+    }
+
+    func updateUIView(_ view: WalletCardBackgroundView, context: Context) {
+        view.configure(nft: nft, isAnimationEnabled: isAnimationEnabled)
     }
 }
 
@@ -71,7 +66,7 @@ private struct AccountTitle: View {
                 .font(.compactDisplay(size: 17, weight: .medium))
                 .lineLimit(1)
                 .allowsTightening(true)
-                .foregroundStyle(MwCardInverseCenteredGradientStyle(nft: accountContext.nft))
+                .foregroundStyle(WalletCardInverseCenteredGradientStyle(nft: accountContext.nft))
         }
     }
 }
@@ -82,10 +77,10 @@ private struct _BalanceView: View {
     
     var body: some View {
         WithPerceptionTracking {
-            MwCardBalanceView(balance: accountContext.balance, style: .customizeWalletCard)
+            WalletCardBalanceView(balance: accountContext.balance, style: .customizeWalletCard)
                 .padding(10)
                 .sourceAtop {
-                    MwCardBalanceGradient(nft: accountContext.nft)
+                    WalletCardBalanceGradient(nft: accountContext.nft)
                 }
                 .padding(-10)
         }
@@ -98,7 +93,7 @@ private struct GridAddressLine: View {
     
     var body: some View {
         WithPerceptionTracking {
-            MwCardAddressLine(addressLine: accountContext.topAddressLine, style: .customizeWalletCard, gradient: MwCardCenteredGradient(nft: accountContext.nft))
+            WalletCardAddressLine(addressLine: accountContext.topAddressLine, style: .customizeWalletCard, gradient: WalletCardCenteredGradient(nft: accountContext.nft))
         }
     }
 }

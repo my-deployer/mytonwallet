@@ -2724,6 +2724,37 @@ final class AgentV2ContractTests: XCTestCase {
     }
 
     @MainActor
+    func testUntouchedNewsDiscussionMenuCopiesThePostBeforeConsentWithoutSupport() async throws {
+        let client = FakeAgentV2Client()
+        client.hasConsent = false
+        let model = makeDeferredDiscussionModel(.news, client: client)
+        defer { model.stop() }
+        let chat = AgentVC(model: model)
+        chat.loadViewIfNeeded()
+        let button = try XCTUnwrap(AgentChatNavigation.findButton(in: chat.navigationItem.rightBarButtonItem))
+        XCTAssertTrue(button.isEnabled)
+        XCTAssertTrue(button.showsMenuAsPrimaryAction)
+        await model.waitForInitialLoad()
+
+        let actions = AgentChatActions(
+            model: model, viewController: chat, cancelDictation: {}, refreshNavigationItemMenu: {},
+            getDisappearanceCount: { 0 }, openSupportThread: { _ in }
+        )
+        let items = actions.makeOverflowMenu().children
+        XCTAssertEqual(items.map(\.title), [lang("Copy")])
+        let pasteboard = UIPasteboard.withUniqueName()
+        AgentClipboard.pasteboard = pasteboard
+        defer {
+            AgentClipboard.pasteboard = .general
+            UIPasteboard.remove(withName: pasteboard.name)
+        }
+        button.sendAction(try XCTUnwrap(items.first as? UIAction))
+        XCTAssertEqual(pasteboard.string, "Feed headline\n\nNews body")
+        XCTAssertNil(model.threadId)
+        XCTAssertTrue(client.startedCommands.isEmpty)
+    }
+
+    @MainActor
     func testUntouchedDiscussionMenuCallsSupportWithoutConsent() async throws {
         try await withAccountStores {
             for kind in DeferredDiscussion.allCases {
@@ -2731,6 +2762,14 @@ final class AgentV2ContractTests: XCTestCase {
                 let history = try decodeHydration(threadId: "discussion-support", messages: [])
                 let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true)
                 client.isAgentSupportEnabled = true
+                let supportThread = try makeThread(
+                    decodeHydration(threadId: "existing-support", messages: []).thread,
+                    revision: 3, support: .init(state: .waiting)
+                )
+                client.threadListResult = try JSONDecoder().decode(ApiAgentV2ThreadListResponse.self, from: JSONSerialization.data(withJSONObject: [
+                    "protocolVersion": 4,
+                    "threads": [["thread": try JSONSerialization.jsonObject(with: JSONEncoder().encode(supportThread))]]
+                ]))
                 client.hasConsent = false
                 let account = Self.makeWalletAccount(id: "wallet")
                 let model = makeDeferredDiscussionModel(kind, client: client, activeAccount: { account })
@@ -2740,8 +2779,10 @@ final class AgentV2ContractTests: XCTestCase {
                 await model.waitForInitialLoad()
                 XCTAssertNil(model.threadId)
                 var confirmations: [UIAlertController] = []
+                var openedThreads: [ApiAgentV2ThreadSummary] = []
                 let actions = AgentChatActions(
                     model: model, viewController: chat, cancelDictation: {}, refreshNavigationItemMenu: {},
+                    getDisappearanceCount: { 0 }, openSupportThread: { openedThreads.append($0) },
                     presentConfirmation: { alert, _ in confirmations.append(alert) }
                 )
                 let support = try XCTUnwrap(actions.makeOverflowMenu().children.compactMap { $0 as? UIAction }.first {
@@ -2752,6 +2793,17 @@ final class AgentV2ContractTests: XCTestCase {
                 let confirmation = try XCTUnwrap(confirmations.first)
                 XCTAssertEqual(confirmation.message, lang("$agent_support_confirm_text_no_wallet"))
                 performAlertAction(titled: lang("$agent_support_confirm_action"), in: confirmation)
+                try await waitForDiscussionUI { !openedThreads.isEmpty }
+                XCTAssertEqual(openedThreads, [supportThread])
+                XCTAssertNil(model.threadId)
+                XCTAssertTrue(client.startedCommands.isEmpty)
+                XCTAssertFalse(client.requestOrder.contains("createThread"))
+
+                client.threadListResult = try JSONDecoder().decode(ApiAgentV2ThreadListResponse.self, from: Data("""
+                {"protocolVersion":2,"threads":[]}
+                """.utf8))
+                actions.confirmMenuSupportRequest()
+                performAlertAction(titled: lang("$agent_support_confirm_action"), in: try XCTUnwrap(confirmations.last))
                 try await waitForDiscussionUI { client.startedCommands.count == 1 }
                 XCTAssertEqual(client.startedCommands.first?.input, .append(text: AgentSupportRequest.messageText))
                 XCTAssertEqual(client.startedCommands.first?.entryPoint, .supportRequest(source: .menu))
@@ -5352,9 +5404,13 @@ final class AgentV2ContractTests: XCTestCase {
         let presentation = AgentTestConsentSheetPresentation.install(in: self)
         let client = FakeAgentV2Client(hydrationResult: try decodeHydration(threadId: "consented", messages: []), shouldCompleteRun: true)
         client.hasConsent = false
+        client.isAgentSupportEnabled = true
         client.blocksRunStart = true
         let preloader = AgentPreloader(client: client)
-        let chat = try XCTUnwrap(AgentEntryPoint.makeNewChatViewController(query: "Question", preloader: preloader) as? AgentVC)
+        let entryPoint = ApiAgentV2EntryPoint.emptyState(hintId: "agent.capabilities", catalogVersion: "agent-starter-hints-v2")
+        let chat = try XCTUnwrap(AgentEntryPoint.makeNewChatViewController(
+            query: "Question", entryPoint: entryPoint, preloader: preloader
+        ) as? AgentVC)
         let model = try chatModel(in: chat)
         let inputID = try XCTUnwrap(presentedMessageID(in: model, role: .user))
         let navigation = UINavigationController(rootViewController: chat)
@@ -5367,6 +5423,18 @@ final class AgentV2ContractTests: XCTestCase {
         let consent = try await waitForConsentView(in: chat)
         XCTAssertTrue(model.needsOpeningConsent)
         XCTAssertEqual(presentedMessage(inputID, in: model)?.text, "Question")
+        XCTAssertNil(model.threadId)
+        let actions = AgentChatActions(
+            model: model, viewController: chat, cancelDictation: {}, refreshNavigationItemMenu: {},
+            getDisappearanceCount: { 0 },
+            openSupportThread: { _ in XCTFail("An opening question must not open another support chat") },
+            presentConfirmation: { _, _ in XCTFail("An opening question cannot confirm support") }
+        )
+        let support = try XCTUnwrap(actions.makeOverflowMenu().children.compactMap { $0 as? UIAction }.first {
+            $0.title == lang("$agent_support_contact")
+        })
+        XCTAssertTrue(support.attributes.contains(.disabled))
+        actions.confirmMenuSupportRequest()
         XCTAssertFalse(client.requestOrder.contains("createThread"))
         XCTAssertTrue(client.startedCommands.isEmpty)
 
@@ -5384,7 +5452,7 @@ final class AgentV2ContractTests: XCTestCase {
         XCTAssertEqual(client.requestOrder.first, "acceptConsent")
         XCTAssertEqual(client.requestOrder.filter { $0 == "createThread" }.count, 1)
         XCTAssertEqual(client.startedCommands.map(\.input), [.append(text: "Question")])
-        XCTAssertEqual(client.startedCommands.map(\.entryPoint), [.agentTab])
+        XCTAssertEqual(client.startedCommands.map(\.entryPoint), [entryPoint])
         XCTAssertEqual(presentedMessageID(in: model, role: .user), inputID)
         XCTAssertEqual(client.hydrationRequestCount, 0)
     }
@@ -5695,6 +5763,7 @@ final class AgentV2ContractTests: XCTestCase {
 
     @MainActor
     func testEmptyChatPicksItsHintsOncePerScreenAndKeepsThemWhileTheScreenShows() async throws {
+        try setSeasonalTheme(nil)
         try await withAccountStores {
             let history = try decodeHydration(threadId: "empty", messages: [])
             let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true)
@@ -5776,6 +5845,68 @@ final class AgentV2ContractTests: XCTestCase {
     }
 
     @MainActor
+    func testRetryingAnOfflineEmptyChatRestoresItsStarterHints() async throws {
+        try setSeasonalTheme(nil)
+        let history = try decodeHydration(threadId: "empty", messages: [])
+        let client = FakeAgentV2Client(hydrationResult: history)
+        client.hydrationError = URLError(.notConnectedToInternet)
+        let model = AgentV2Model(client: client, thread: history.thread)
+        defer { model.stop() }
+        await model.waitForInitialLoad()
+        XCTAssertNotNil(model.initialLoadError)
+        XCTAssertTrue(model.visibleHints.isEmpty)
+
+        client.hydrationError = nil
+        client.hintsResult = try initialHints()
+        model.retryLoad()
+        try await waitForDiscussionUI { model.visibleHints.map(\.id) == ["learn.swap"] }
+        XCTAssertNil(model.initialLoadError)
+        XCTAssertTrue(model.canSendMessage(draftText: "Next question"))
+    }
+
+    @MainActor
+    func testStarterHintNetworkFailuresReachTheCallerWithoutReportingAFault() async throws {
+        let probe = try installThreadBridgeProbe()
+        defer { Api.stop() }
+        let faults = UnfairLock(initialState: [String]())
+        Log.setFaultReporter { event in
+            faults.withLock { $0.append(event.message) }
+        }
+        defer { Log.setFaultReporter(nil) }
+
+        let loadFailure = #"{"name":"TypeError","message":"Load failed"}"#
+        for (payload, shouldReport) in [
+            (loadFailure, false),
+            (#"{"name":"TypeError","message":"Failed to fetch"}"#, false),
+            (#"{"name":"TimeoutError","message":"The operation timed out."}"#, false),
+            (#"{"name":"NetworkError","message":"The network connection was lost."}"#, false),
+            (#"{"name":"AgentV2ContractError","message":"Invalid Agent V2 contract at $.items"}"#, true),
+            (#"{"name":"TypeError","message":"Unexpected hint data"}"#, true)
+        ] {
+            faults.withLock { $0.removeAll() }
+            probe.exception = payload
+            do {
+                _ = try await Api.getAgentV2StarterHints(walletState: nil, host: nil)
+                XCTFail("Expected the hint request to fail")
+            } catch SdkError.javaScriptException(let exception) {
+                XCTAssertEqual(exception.data, payload)
+            }
+            let expected = shouldReport ? ["callAsyncJavaScript JavaScript exception method=getAgentV2StarterHints"] : []
+            XCTAssertEqual(faults.withLock { $0 }, expected)
+        }
+
+        faults.withLock { $0.removeAll() }
+        probe.exception = loadFailure
+        do {
+            _ = try await Api.getAgentV2Consent()
+            XCTFail("Expected the consent request to fail")
+        } catch SdkError.javaScriptException(let exception) {
+            XCTAssertEqual(exception.data, loadFailure)
+        }
+        XCTAssertEqual(faults.withLock { $0 }, ["callAsyncJavaScript JavaScript exception method=getAgentV2Consent"])
+    }
+
+    @MainActor
     func testListAndSearchHintsGoWithTheActiveAccountsContextWithoutPublishingIt() async throws {
         try await withAccountStores {
             let client = FakeAgentV2Client(hydrationResult: try decodeHydration(threadId: "unused", messages: []))
@@ -5847,6 +5978,7 @@ final class AgentV2ContractTests: XCTestCase {
 
     @MainActor
     func testEmptyChatWaitsForInitialSuggestions() async throws {
+        try setSeasonalTheme(nil)
         let client = FakeAgentV2Client(
             hydrationResult: try decodeHydration(threadId: "thread-a", messages: []), blockedHydrationAttempt: 1
         )
@@ -9469,6 +9601,7 @@ private final class AgentThreadBridgeWebView: WKWebView {
     }
 
     var response: String? = "{}"
+    var exception: String?
     private(set) var calls: [Call] = []
 
     override func evaluateJavaScript(
@@ -9490,7 +9623,14 @@ private final class AgentThreadBridgeWebView: WKWebView {
            let decoded = try? JSONSerialization.jsonObject(with: Data(argumentsString.utf8)) as? [Any] {
             calls.append(Call(method: method, arguments: decoded))
         }
-        completionHandler?(response, nil)
+        if let exception {
+            completionHandler?(nil, NSError(
+                domain: WKError.errorDomain, code: WKError.Code.javaScriptExceptionOccurred.rawValue,
+                userInfo: ["WKJavaScriptExceptionMessage": exception]
+            ))
+        } else {
+            completionHandler?(response, nil)
+        }
     }
 }
 

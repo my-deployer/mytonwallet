@@ -77,17 +77,32 @@ prepare() {
   echo "$bundle/$executable" >> "$work/binaries"
 }
 
-prepare "$app" "$APP_PROFILE" MyTonWallet_Preview.entitlements app ""
+app_identifier=$(plist_value "$app/Info.plist" CFBundleIdentifier)
+case "$app_identifier" in
+  org.mytonwallet.app.preview)
+    app_entitlements=MyWallet_Preview
+    widget_entitlements=AirWidgetExtension_Preview
+    notification_entitlements=MyWalletNotificationServiceExtension_Preview
+    ;;
+  io.gramwallet.app)
+    app_entitlements=GramWallet
+    widget_entitlements=GramWalletWidgetExtension
+    notification_entitlements=GramWalletNotificationServiceExtension
+    ;;
+  *) fail "no signing setup for app $app_identifier" ;;
+esac
+
+prepare "$app" "$APP_PROFILE" "$app_entitlements.entitlements" app ""
 found_widget='' found_notification=''
 for extension in "$app"/PlugIns/*.appex; do
   scope="PlugIns/$(basename "$extension")"
   case "$(plist_value "$extension/Info.plist" CFBundleIdentifier)" in
-    *.AirWidget)
-      prepare "$extension" "$WIDGET_PROFILE" AirWidgetExtension_Preview.entitlements widget "$scope"
+    *.AirWidget | *.widget)
+      prepare "$extension" "$WIDGET_PROFILE" "$widget_entitlements.entitlements" widget "$scope"
       found_widget=1
       ;;
     *.notification-service)
-      prepare "$extension" "$NOTIFICATION_PROFILE" MyTonWalletNotificationServiceExtension_Preview.entitlements notification "$scope"
+      prepare "$extension" "$NOTIFICATION_PROFILE" "$notification_entitlements.entitlements" notification "$scope"
       found_notification=1
       ;;
     *) fail "no signing setup for extension $scope" ;;
@@ -95,7 +110,7 @@ for extension in "$app"/PlugIns/*.appex; do
 done
 [ -n "$found_widget" ] && [ -n "$found_notification" ] || fail "the app lacks its widget or notification extension"
 outsiders=("widget=$work/widget.entitlements.plist" "notification=$work/notification.entitlements.plist")
-refusal=$(python3 -I "$here/wallet_keychain_groups.py" "$(plist_value "$app/Info.plist" CFBundleIdentifier)" \
+refusal=$(python3 -I "$here/wallet_keychain_groups.py" "$app_identifier" \
   "$work/app.entitlements.plist" "${outsiders[@]}" 2>&1) || fail "$refusal"
 
 # rcodesign prints names and values from the archive, so nothing it prints may act as a workflow command.

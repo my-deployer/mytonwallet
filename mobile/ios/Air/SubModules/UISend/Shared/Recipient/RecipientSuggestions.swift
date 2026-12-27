@@ -9,11 +9,14 @@ import Perception
 struct RecipientSuggestions: View {
 
     let model: SendRecipientModel
+    private let searchString: String
 
     @Dependency(\.accountStore) var accountStore
 
-    private var searchString: String {
-        model.textFieldInput.lowercased()
+    init(model: SendRecipientModel) {
+        self.model = model
+        // Keep the last focused query while the suggestions fade out after a paste
+        searchString = model.textFieldInput.lowercased()
     }
 
     private var addresses: [SavedAddressSuggestion] {

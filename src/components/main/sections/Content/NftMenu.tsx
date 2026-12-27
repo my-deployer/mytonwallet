@@ -18,6 +18,7 @@ import styles from './NftMenu.module.scss';
 
 interface OwnProps {
   nft: ApiNft;
+  isNftFetched?: boolean;
   ref?: ElementRef<HTMLButtonElement>;
   isWidget?: boolean;
   isContextMenuMode?: boolean;
@@ -33,6 +34,7 @@ function NftMenu({
   isWidget,
   isContextMenuMode,
   nft,
+  isNftFetched,
   ref,
   dnsExpireInDays,
   menuAnchor,
@@ -86,6 +88,7 @@ function NftMenu({
       {isMenuMountedRef.current && (
         <NftMenuDropdown
           nft={nft}
+          isNftFetched={isNftFetched}
           isOpen={isOpen}
           triggerRef={buttonRef}
           isWidget={isWidget}

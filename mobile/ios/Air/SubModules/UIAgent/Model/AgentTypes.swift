@@ -42,6 +42,7 @@ struct AgentHint: Decodable, Hashable {
 
 extension AgentHint {
     private static let supportRequestID = "client.supportRequest"
+    private static let snowRequestID = "client.snowRequest"
 
     /// Contact Support, which the client adds after the server's suggestions
     static var supportRequest: AgentHint {
@@ -50,6 +51,19 @@ extension AgentHint {
 
     var isSupportRequest: Bool {
         id == Self.supportRequestID
+    }
+
+    /// The phrase that brings snow to the chat, in the app's language, which the client adds while the New Year theme
+    /// is on
+    static var snowRequest: AgentHint {
+        let phrase = "\(AgentSnowPhrase.start.text) ❄️"
+        // A chat shows no suggestion without a subtitle
+        return AgentHint(id: snowRequestID, title: phrase, subtitle: phrase, prompt: phrase)
+    }
+
+    /// The server doesn't know this suggestion, so its question goes as one typed in the field
+    var isSnowRequest: Bool {
+        id == Self.snowRequestID
     }
 }
 

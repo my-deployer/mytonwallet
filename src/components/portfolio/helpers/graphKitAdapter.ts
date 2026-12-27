@@ -5,6 +5,8 @@ import type {
 } from '../../../api/types';
 import type { LangFn } from '../../../hooks/useLang';
 
+import { getIsCurrencySymbolAtStart } from '../../../util/formatNumber';
+
 // Dust threshold for stacked area; matches iOS `normalizedForPortfolioDisplay`
 const MIN_VISIBLE_VALUE = 0.01;
 
@@ -25,7 +27,7 @@ export function buildNetWorthChartParams(
   lang: LangFn,
   response: ApiPortfolioHistoryResponse,
   baseCurrencySymbol: string,
-  onLimitedRangeClick?: NoneToVoidFunction,
+  onLimitedRangeClick: NoneToVoidFunction,
 ) {
   return buildSeriesChartParams(lang, 'area', lang('Total Value'), response, baseCurrencySymbol, onLimitedRangeClick);
 }
@@ -120,8 +122,9 @@ function buildSeriesChartParams(
     dateLocale: buildDateLocale(lang),
     labels: grid.slice(startIndex).map(([timestamp]) => timestamp * 1000),
     datasets,
-    valuePrefix: baseCurrencySymbol,
-    isCurrencyPrefix: true,
+    ...(getIsCurrencySymbolAtStart(baseCurrencySymbol)
+      ? { valuePrefix: baseCurrencySymbol, isCurrencyPrefix: true }
+      : { valueSuffix: ` ${baseCurrencySymbol}` }),
     isStacked: type !== 'line' && datasets.length > 1,
     // Show the minimap opened on the full range (the library default would be the last 20%)
     withMinimap: true,

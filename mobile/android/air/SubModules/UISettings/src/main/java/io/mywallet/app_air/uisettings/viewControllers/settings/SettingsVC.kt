@@ -12,6 +12,7 @@ import androidx.core.view.doOnLayout
 import androidx.core.view.isGone
 import androidx.core.view.setPadding
 import androidx.recyclerview.widget.RecyclerView
+import io.mywallet.app_air.uicomponents.base.IBottomBarHost
 import io.mywallet.app_air.uicomponents.base.ITabsVC
 import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WNavigationController.PresentationConfig
@@ -27,6 +28,7 @@ import io.mywallet.app_air.uicomponents.extensions.startActivityCatching
 import io.mywallet.app_air.uicomponents.helpers.AccountDialogHelpers
 import io.mywallet.app_air.uicomponents.helpers.HomeStatusController
 import io.mywallet.app_air.uicomponents.helpers.LinearLayoutManagerAccurateOffset
+import io.mywallet.app_air.uicomponents.search.ScreenSearch
 import io.mywallet.app_air.uicomponents.widgets.WCell
 import io.mywallet.app_air.uicomponents.widgets.WImageButton
 import io.mywallet.app_air.uicomponents.widgets.WProtectedView
@@ -34,8 +36,6 @@ import io.mywallet.app_air.uicomponents.widgets.WRecyclerView
 import io.mywallet.app_air.uicomponents.widgets.menu.WMenuPopup
 import io.mywallet.app_air.uicomponents.widgets.setOnMenuClickListener
 import io.mywallet.app_air.uiinappbrowser.InAppBrowserVC
-import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeConfirmVC
-import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeViewState.Default
 import io.mywallet.app_air.uiportfolio.viewControllers.portfolio.PortfolioVC
 import io.mywallet.app_air.uireceive.ReceiveVC
 import io.mywallet.app_air.uisettings.R
@@ -56,7 +56,7 @@ import io.mywallet.app_air.uisettings.viewControllers.settings.cells.SettingsVer
 import io.mywallet.app_air.uisettings.viewControllers.settings.models.SettingsItem
 import io.mywallet.app_air.uisettings.viewControllers.settings.models.SettingsSection
 import io.mywallet.app_air.uisettings.viewControllers.settings.views.SettingsHeaderView
-import io.mywallet.app_air.uisettings.viewControllers.subwallets.SubWalletsVC
+import io.mywallet.app_air.uisettings.viewControllers.subwallets.makeSubwalletsScreen
 import io.mywallet.app_air.uisettings.viewControllers.userResponsibility.UserResponsibilityVC
 import io.mywallet.app_air.uisettings.viewControllers.walletVersions.WalletVersionsVC
 import io.mywallet.app_air.walletbasecontext.R as BaseR
@@ -70,7 +70,6 @@ import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
 import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
-import io.mywallet.app_air.walletcontext.helpers.BiometricHelpers
 import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import io.mywallet.app_air.walletcontext.models.MWalletSettingsViewMode
 import io.mywallet.app_air.walletcontext.utils.IndexPath
@@ -82,11 +81,12 @@ import io.mywallet.app_air.walletcore.helpers.ExplorerHelpers
 import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
 import io.mywallet.app_air.walletcore.moshi.api.ApiUpdate
 import io.mywallet.app_air.walletcore.stores.AccountStore
-import io.mywallet.app_air.walletcore.stores.AuthSessionLifetime
 import java.lang.ref.WeakReference
+import kotlin.math.max
 
 class SettingsVC(context: Context) :
     WViewController(context),
+    IBottomBarHost,
     WRecyclerViewAdapter.WRecyclerViewDataSource,
     WalletCore.EventObserver,
     WalletCore.UpdatesObserver,
@@ -119,6 +119,19 @@ class SettingsVC(context: Context) :
 
     override val isSwipeBackAllowed: Boolean
         get() = isPushedOverMainNavigation
+
+    // Over the tabs only; beside the side panel of a tablet the toolbar's field searches from here
+    private val search = ScreenSearch(this, R.id.settings_search_input, isShown = false)
+
+    override val bottomBarTop: Int
+        get() = search.bottomBarTop
+
+    override val additionalBottomGradientHeight: Int
+        get() = search.gradientHeight
+
+    /** The text of the field, which another layout of the app takes over */
+    val searchText: String
+        get() = search.text
 
     private val settingsVM = SettingsVM()
     private var pendingReload = false
@@ -318,6 +331,8 @@ class SettingsVC(context: Context) :
             toEnd(qrButton, 56f)
         }
 
+        search.setupViews()
+
         updateMainNavigationBackButton()
 
         updateTheme()
@@ -340,6 +355,8 @@ class SettingsVC(context: Context) :
             rvAdapter.reloadData()
             pendingReload = false
         }
+
+        search.searchResume.onShown()
     }
 
     override fun viewDidAppear() {
@@ -355,9 +372,12 @@ class SettingsVC(context: Context) :
             rvAdapter.reloadData()
             pendingReload = false
         }
+
+        search.searchResume.onShown()
     }
 
     override fun viewWillDisappear() {
+        search.searchResume.onHidden()
         super.viewWillDisappear()
         headerView.viewWillDisappear()
     }
@@ -382,6 +402,7 @@ class SettingsVC(context: Context) :
             setTint(WColor.SecondaryText.color)
         }
         qrButton.setImageDrawable(qrDrawable)
+        search.updateTheme()
     }
 
     override fun updateProtectedView() {
@@ -404,6 +425,25 @@ class SettingsVC(context: Context) :
                 toCenterX(headerView, -ViewConstants.HORIZONTAL_PADDINGS.toFloat())
             }
         }
+
+        search.insetsUpdated()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldW: Int, oldH: Int) {
+        super.onSizeChanged(w, h, oldW, oldH)
+        search.onSizeChanged(w, oldW)
+    }
+
+    override fun onBackPressed(): Boolean = search.onBackPressed() && super.onBackPressed()
+
+    /** Opens the search of [text] here again, after another layout of the app had it open */
+    fun restoreSearch(text: String) {
+        search.isShown = isPushedOverMainNavigation
+        search.restore(text)
+    }
+
+    fun closeSearch() {
+        search.searchResume.close()
     }
 
     override fun scrollToTop() {
@@ -435,6 +475,7 @@ class SettingsVC(context: Context) :
                     navigationBar?.bringToFront()
                     moreButton.bringToFront()
                     qrButton.bringToFront()
+                    search.bringToFront()
                 } finally {
                     isReparenting = false
                 }
@@ -477,6 +518,9 @@ class SettingsVC(context: Context) :
             moreButton.bringToFront()
             qrButton.bringToFront()
         }
+
+        search.isShown = shouldShow
+        search.bringToFront()
     }
 
     private fun adjustScrollingPosition(): Boolean {
@@ -615,12 +659,7 @@ class SettingsVC(context: Context) :
             }
 
             SettingsItem.Identifier.SUBWALLETS -> {
-                pushProtectedScreen(
-                    "Subwallets",
-                    // Listing the variants reads the secret, and creating the one that was picked
-                    // reads it again
-                    extraAuthUsages = 1
-                ) { enclaveToken -> SubWalletsVC(context, enclaveToken) }
+                settingsNavigationController?.push(makeSubwalletsScreen(context))
             }
 
             SettingsItem.Identifier.WALLET_VERSIONS -> {
@@ -641,7 +680,7 @@ class SettingsVC(context: Context) :
                 }
             }
 
-            SettingsItem.Identifier.MW_FEATURES -> {
+            SettingsItem.Identifier.APP_FEATURES -> {
                 val lang = LocaleController.activeLanguage.langCode
                 val usernameRes = if (lang == "ru") {
                     BaseR.string.app_tips_telegram_username_ru
@@ -653,10 +692,10 @@ class SettingsVC(context: Context) :
                 if (username.isNotEmpty()) openExternalUrl("https://t.me/$username")
             }
 
-            SettingsItem.Identifier.MW_CARDS_NFT -> {
+            SettingsItem.Identifier.MYWALLET_CARDS_NFT -> {
                 openUrl(
                     item.title.toString(),
-                    ExplorerHelpers.getMwCardsUrl(MBlockchainNetwork.MAINNET)
+                    ExplorerHelpers.getMyWalletCardsUrl(MBlockchainNetwork.MAINNET)
                 )
             }
 
@@ -665,7 +704,7 @@ class SettingsVC(context: Context) :
                 if (url.isNotEmpty()) openExternalUrl(url)
             }
 
-            SettingsItem.Identifier.ABOUT_MW -> {
+            SettingsItem.Identifier.ABOUT_APP -> {
                 settingsNavigationController?.push(
                     AppInfoVC(context)
                 )
@@ -702,7 +741,8 @@ class SettingsVC(context: Context) :
                 (SettingsHeaderView.HEIGHT_NORMAL - SettingsHeaderView.HEIGHT_COLLAPSED).dp
             val contentHeight = settingsVM.contentHeight()
             val topInset = (navigationController?.getSystemBars()?.top ?: 0)
-            val bottomInset = (navigationController?.bottomInset ?: 0)
+            val bottomInset =
+                max(navigationController?.bottomInset ?: 0, search.contentBottomInset)
             val recyclerViewPaddingBottom =
                 (view.height - contentHeight - topInset + additionalPadding)
                     .coerceAtLeast(bottomInset)
@@ -739,40 +779,6 @@ class SettingsVC(context: Context) :
 
     private fun openExternalUrl(url: String) {
         window?.startActivityCatching(Intent(Intent.ACTION_VIEW, url.toUri()))
-    }
-
-    private fun pushProtectedScreen(
-        destinationTitle: String,
-        extraAuthUsages: Int = 0,
-        destinationBuilder: (String) -> WViewController
-    ) {
-        val nav = settingsNavigationController
-        val passcodeConfirmVC = PasscodeConfirmVC(
-            context,
-            Default(
-                LocaleController.getString("Locked"),
-                LocaleController.getString(
-                    if (WGlobalStorage.isAnyBiometricActivated() &&
-                        BiometricHelpers.canAuthenticate(context)
-                    ) {
-                        "Enter passcode or use fingerprint"
-                    } else {
-                        "Enter Passcode"
-                    }
-                ),
-                LocaleController.getString(destinationTitle)
-            ),
-            // The screen behind the passcode keeps the token for as long as it is open and spends it
-            // when the user acts on it, not when it appears.
-            authSessionLifetime = AuthSessionLifetime.USER_PACED_FLOW,
-            task = { enclaveToken ->
-                nav?.push(destinationBuilder(enclaveToken), onCompletion = {
-                    nav.removePrevViewControllerOnly()
-                })
-            },
-            extraAuthUsages = extraAuthUsages
-        )
-        nav?.push(passcodeConfirmVC)
     }
 
     override fun recyclerViewNumberOfSections(rv: RecyclerView): Int = visibleSections.size + 2
@@ -1030,6 +1036,7 @@ class SettingsVC(context: Context) :
     }
 
     override fun onDestroy() {
+        search.onDestroy()
         super.onDestroy()
 
         HomeStatusController.removeListener(navStatusListener)

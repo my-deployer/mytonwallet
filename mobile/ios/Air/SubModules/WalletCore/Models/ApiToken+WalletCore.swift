@@ -81,7 +81,7 @@ extension ApiToken {
     /// These are shown when account is created and there are no transactions yet.
     /// The order is defined as for displaying in UI.
     public static func defaultTokenIds(forNetwork network: ApiNetwork, account: MAccount? = nil) -> OrderedSet<String> {
-        if IS_GRAM_WALLET {
+        if IS_GRAMWALLET {
             return OrderedSet(defaultTokenIds(for: .ton, network: network, account: nil))
         }
 

@@ -100,13 +100,16 @@ class MintButtonEffectsView(context: Context, private val button: WButton) : Vie
     val labelOverlay: Drawable = object : Drawable() {
         override fun draw(canvas: Canvas) {
             val flip = flip ?: return
-            val elapsed = (now() - flip.startedAt).toFloat()
-            if (elapsed >= flipDuration(flip) || !areAnimationsOn) {
-                this@MintButtonEffectsView.flip = null
-                button.isLabelDrawn = true
-                return
+            val duration = flipDuration(flip)
+            val elapsed = if (areAnimationsOn) {
+                min((now() - flip.startedAt).toFloat(), duration)
+            } else {
+                duration
             }
             drawFlip(canvas, flip, elapsed)
+            // The button has already skipped its own text in this frame, so the flip draws its end
+            // state here, and the button takes over from the next frame
+            if (elapsed >= duration) cancelFlip()
         }
 
         override fun setAlpha(alpha: Int) = Unit

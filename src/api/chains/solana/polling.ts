@@ -23,6 +23,7 @@ import { swapReplaceActivities } from '../../common/swap';
 import { sendUpdateTokens } from '../../common/tokens';
 import { txCallbacks } from '../../common/txCallbacks';
 import { BalanceStream } from '../../common/websocket/balanceStream';
+import { subscribeToSharedBalances } from '../../common/websocket/sharedBalanceStream';
 import { FIRST_TRANSACTIONS_LIMIT, MINUTE } from '../../constants';
 import { isBackendTransportEnabled } from '../../transport/config';
 import { getTokenActivitySlice } from './activities';
@@ -113,46 +114,35 @@ function setupBalancePolling(
     });
   }
 
-  const balanceStream = new BalanceStream({
-    chain: 'solana',
-    wsClient: getHeliusSocket(network),
-    network,
-    address,
-    sendUpdateTokens: () => sendUpdateTokens(onUpdate),
-    fallbackPollingOptions: isActive ? activeSolanaWalletTiming : inactiveSolanaWalletTiming,
-    fetchBalancesCb: async (...args) => ({ balances: await fetchAccountAssets(...args) }),
-    fetchCrosschainBalancesCb: undefined,
-    importUnknownTokens: undefined,
-    loadingConcurrencyLimiter: isActive ? undefined : getConcurrencyLimiter('solana', network),
-    ensureIsPollingNeeded: checkIsWalletActive,
-  });
-
-  balanceStream.onUpdate((balances) => {
-    onUpdate({
-      type: 'updateBalances',
-      accountId,
+  return subscribeToSharedBalances(`solana:${network}:${address}`, {
+    isActive,
+    createStream: ({ isActive: isStreamActive, isRestart, paceFetch }) => new BalanceStream({
       chain: 'solana',
-      balances,
-    });
-    activityUpdate();
+      wsClient: getHeliusSocket(network),
+      network,
+      address,
+      sendUpdateTokens: () => sendUpdateTokens(onUpdate),
+      fallbackPollingOptions: {
+        ...(isStreamActive ? activeSolanaWalletTiming : inactiveSolanaWalletTiming),
+        pollOnEverySocketConnect: isRestart,
+      },
+      fetchBalancesCb: (...args) => paceFetch(async () => ({ balances: await fetchAccountAssets(...args) })),
+      fetchCrosschainBalancesCb: undefined,
+      importUnknownTokens: undefined,
+      loadingConcurrencyLimiter: isStreamActive ? undefined : getConcurrencyLimiter('solana', network),
+      ensureIsPollingNeeded: checkIsWalletActive,
+    }),
+    onUpdate: (balances) => {
+      onUpdate({
+        type: 'updateBalances',
+        accountId,
+        chain: 'solana',
+        balances,
+      });
+      activityUpdate();
+    },
+    onLoadingChange: onUpdatingStatusChange,
   });
-
-  if (onUpdatingStatusChange) {
-    balanceStream.onLoadingChange(onUpdatingStatusChange);
-  }
-  balanceStream.start();
-
-  return {
-    stop() {
-      balanceStream.destroy();
-    },
-    getBalances() {
-      return balanceStream.getBalances();
-    },
-    markWalletActiveAndForcePoll() {
-      balanceStream.markWalletActiveAndForcePoll();
-    },
-  };
 }
 
 function setupActivityPolling(

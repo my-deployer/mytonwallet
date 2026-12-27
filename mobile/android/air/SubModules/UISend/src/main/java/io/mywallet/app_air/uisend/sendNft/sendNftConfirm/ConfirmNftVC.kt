@@ -1,12 +1,8 @@
 package io.mywallet.app_air.uisend.sendNft.sendNftConfirm
 
 import android.content.Context
-import android.graphics.Paint
-import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
-import android.text.TextPaint
-import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
@@ -22,6 +18,10 @@ import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.base.showAlert
 import io.mywallet.app_air.uicomponents.commonViews.ReversedCornerViewUpsideDown
 import io.mywallet.app_air.uicomponents.commonViews.cells.HeaderCell
+import io.mywallet.app_air.uicomponents.commonViews.confirmation.ConfirmationAsset
+import io.mywallet.app_air.uicomponents.commonViews.successToast.ActivityWaiter
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToast
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastOverlay
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingDp
 import io.mywallet.app_air.uicomponents.extensions.styleDots
@@ -49,7 +49,6 @@ import io.mywallet.app_air.uipasscode.ProtectedActionAuth
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeConfirmVC
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeViewState
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.views.PasscodeScreenView
-import io.mywallet.app_air.uisend.sendNft.views.NftStackView
 import io.mywallet.app_air.uisend.sendNft.views.WNftTagsChipGroup
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.logger.Logger
@@ -83,8 +82,7 @@ class ConfirmNftVC(
     private val nfts: List<ApiNft>,
     private val comment: String?
 ) : WViewController(context),
-    ConfirmNftVM.Delegate,
-    WalletCore.EventObserver {
+    ConfirmNftVM.Delegate {
 
     @Suppress("PropertyName")
     override val TAG = "ConfirmNft"
@@ -106,9 +104,6 @@ class ConfirmNftVC(
 
     private companion object {
         const val NFT_BATCH_SIZE = 4
-        const val NFT_STACK_VERTICAL_OFFSET_DP = 4
-        const val TRANSFERS_COUNT_SIZE_SP = 28f
-        const val TRANSFERS_WORD_SIZE_SP = 22f
         const val BURN_CHUNK_DURATION_APPROX_SEC = 30
     }
 
@@ -124,6 +119,10 @@ class ConfirmNftVC(
             val isScam: Boolean = false
         ) : Mode()
 
+        data class ReturnTestCard(val accountId: String) : Mode() {
+            override val chain = MBlockchain.ton
+        }
+
         data class Burn(override val chain: MBlockchain) : Mode()
     }
 
@@ -131,12 +130,13 @@ class ConfirmNftVC(
     private val scamLabelSpan by lazy {
         ScamLabelSpan(LocaleController.getString("Scam").uppercase())
     }
-    private val showsRecipient = mode is Mode.Send
+    private val showsRecipient = mode !is Mode.Burn
 
     override var title: String?
         get() = LocaleController.getString(
             when (mode) {
                 is Mode.Send -> if (nfts.size > 1) "Send Collectibles" else "Send NFT"
+                is Mode.ReturnTestCard -> "Return Test Card"
                 is Mode.Burn -> if (nfts.size > 1) "Burn Collectibles" else "Burn NFT"
             }
         )
@@ -333,10 +333,10 @@ class ConfirmNftVC(
         }
     }
 
-    private val burnWarningLabel by lazy {
+    private val warningLabel by lazy {
         WAlertLabel(
             context,
-            burnWarningText(),
+            warningText(),
             WColor.Red.color,
             coloredText = true
         ).apply {
@@ -347,7 +347,6 @@ class ConfirmNftVC(
     override fun setupViews() {
         super.setupViews()
 
-        WalletCore.registerObserver(this)
         setNavTitle(title ?: "")
         setupNavBar(true)
 
@@ -364,9 +363,9 @@ class ConfirmNftVC(
             )
         )
         view.addView(confirmButton, ViewGroup.LayoutParams(0, 50.dp))
-        if (mode is Mode.Burn) {
+        if (mode !is Mode.Send) {
             view.addView(
-                burnWarningLabel,
+                warningLabel,
                 ConstraintLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
                     constrainedWidth = true
                 }
@@ -375,10 +374,10 @@ class ConfirmNftVC(
         view.setConstraints {
             toCenterX(scrollView)
             navigationBar?.let { topToBottom(scrollView, it) }
-            if (mode is Mode.Burn) {
-                bottomToTop(scrollView, burnWarningLabel, 20f)
-                bottomToTop(burnWarningLabel, confirmButton, 35f)
-                toCenterX(burnWarningLabel, 20f)
+            if (mode !is Mode.Send) {
+                bottomToTop(scrollView, warningLabel, 20f)
+                bottomToTop(warningLabel, confirmButton, 35f)
+                toCenterX(warningLabel, 20f)
             } else {
                 bottomToTop(scrollView, confirmButton, 20f)
             }
@@ -401,10 +400,10 @@ class ConfirmNftVC(
 
         confirmButton.setOnClickListener {
             when (mode) {
-                is Mode.Burn -> {
+                is Mode.Burn, is Mode.ReturnTestCard -> {
                     showAlert(
                         title,
-                        burnWarningText(),
+                        warningText(),
                         button = LocaleController.getString("Confirm"),
                         buttonPressed = {
                             confirmSend()
@@ -426,11 +425,11 @@ class ConfirmNftVC(
         updateTheme()
 
         when (mode) {
-            is Mode.Burn -> {
+            is Mode.Burn, is Mode.ReturnTestCard -> {
                 confirmButton.isLoading = true
                 viewModel.requestFee(
                     nfts = nfts,
-                    isNftBurn = true,
+                    isNftBurn = mode is Mode.Burn,
                     comment = comment
                 )
             }
@@ -442,7 +441,11 @@ class ConfirmNftVC(
         }
     }
 
-    private fun burnWarningText(): String = if (nfts.size > 1) {
+    private fun warningText(): String = if (mode is Mode.ReturnTestCard) {
+        LocaleController.getString(
+            "Return this test card to the reserve? The purchase price will not be refunded."
+        )
+    } else if (nfts.size > 1) {
         val duration = burnDurationText()
         LocaleController.getString("\$multi_burn_nft_warning")
             .replace("%amount%", nfts.size.toString())
@@ -549,28 +552,17 @@ class ConfirmNftVC(
         } else {
             super.showError(error)
         }
-        sentNftAddresses = null
     }
 
     override fun showPartialFailure(completedCount: Int, totalCount: Int) {
-        sentNftAddresses = null
-        WalletCore.unregisterObserver(this)
         val currentWindow = window ?: return
-        val showFeedback: () -> Unit = {
+        navigationController?.closeFlow {
             currentWindow.topNavigationController?.viewControllers?.lastOrNull()?.showAlert(
                 LocaleController.getString("Action Partially Completed"),
                 LocaleController.getString("\$action_partially_completed_description")
                     .replace("%completed%", completedCount.toString())
                     .replace("%total%", totalCount.toString())
             )
-        }
-        if (currentWindow.topNavigationController != navigationController) {
-            currentWindow.dismissNav(navigationController, animated = false)
-            showFeedback()
-        } else if (currentWindow.navigationControllers.size > 1) {
-            currentWindow.dismissLastNav(onCompletion = showFeedback)
-        } else {
-            navigationController?.popToRoot(onCompletion = showFeedback)
         }
     }
 
@@ -654,15 +646,11 @@ class ConfirmNftVC(
 
     private fun confirmSend() {
         if (isAutoConfirmSubmitting) return
+        if (!viewModel.canConfirm(nfts)) {
+            showError(MBridgeError.Type.UNEXPECTED_ERROR)
+            return
+        }
         if (account?.isHardware == true) {
-            val tonAddress = account.tonAddress ?: run {
-                Logger.e(
-                    Logger.LogTag.SEND,
-                    "Hardware NFT submission blocked: TON address is missing"
-                )
-                showError(null)
-                return
-            }
             val signData = viewModel.signNftTransferData(nfts, mode is Mode.Burn, comment)
                 ?: run {
                     Logger.e(
@@ -672,21 +660,28 @@ class ConfirmNftVC(
                     showError(null)
                     return
                 }
-            sentNftAddresses = nfts.mapTo(mutableSetOf()) { it.address }
+            val address = account.byChain[signData.appChain.name]?.address ?: run {
+                Logger.e(
+                    Logger.LogTag.SEND,
+                    "Hardware NFT submission blocked: ${signData.appChain.name} address is missing"
+                )
+                showError(null)
+                return
+            }
             push(
                 LedgerConnectVC(
                     context,
                     LedgerConnectVC.Mode.ConnectToSubmitTransfer(
-                        tonAddress,
-                        signData
-                    ) {
-                        // Wait for Pending Activity event...
-                    },
+                        address,
+                        signData,
+                        successToast = successToast
+                    ) {},
                     headerView = headerView
                 )
             )
         } else {
             ProtectedActionAuth.confirm(
+                requiresFreshAuthentication = mode is Mode.ReturnTestCard,
                 onConfirmed = { token ->
                     isAutoConfirmSubmitting = true
                     view.lockView()
@@ -701,7 +696,8 @@ class ConfirmNftVC(
                                 headerView,
                                 LocaleController.getString("Confirm")
                             ),
-                            task = { token -> submitNftTransfer(token, true) }
+                            task = { token -> submitNftTransfer(token, true) },
+                            ignoreBiometry = mode is Mode.ReturnTestCard
                         )
                     )
                 }
@@ -710,15 +706,12 @@ class ConfirmNftVC(
     }
 
     private fun submitNftTransfer(token: String, hasPasscodeScreen: Boolean) {
-        sentNftAddresses = nfts.mapTo(mutableSetOf()) { it.address }
         viewModel.submitTransferNft(
             nfts,
             mode is Mode.Burn,
             comment,
             token,
-            onSent = {
-                // Wait for Pending Activity event...
-            },
+            onSent = ::finishWithSuccessToast,
             onMfaRequested = { hash ->
                 if (isAutoConfirmSubmitting) {
                     isAutoConfirmSubmitting = false
@@ -737,7 +730,8 @@ class ConfirmNftVC(
                             .viewControllers.MfaActionConfirmVC.Chip(
                                 leading = null,
                                 text = chipText
-                            )
+                            ),
+                        successToast = successToast
                     )
                 navigationController?.push(mfaVC, onCompletion = {
                     if (hasPasscodeScreen) navigationController?.removePrevViewControllerOnly()
@@ -748,128 +742,79 @@ class ConfirmNftVC(
 
     private val headerView: View
         get() {
-            val isMultiple = nfts.size > 1
             val header = PasscodeHeaderSendView(
                 WeakReference(this@ConfirmNftVC),
                 (view.height * PasscodeScreenView.TOP_HEADER_MAX_HEIGHT_RATIO).roundToInt(),
-                if (isMultiple) {
-                    PasscodeHeaderSendView.TITLE_SIZE_SP
-                } else {
-                    PasscodeHeaderSendView.TEXT_TITLE_SIZE_SP
-                }
+                PasscodeHeaderSendView.TEXT_TITLE_SIZE_SP
             )
-            val subtitle = header.buildSendToSubtitle(
-                LocaleController.getString("Sending to"),
-                resolvedAddress(),
-                mode.chain,
-                displayedAccount.network
-            )
-            if (isMultiple) {
-                header.config(
-                    NftStackView(context, nfts),
-                    multipleTransfersTitle(),
-                    subtitle,
-                    iconVerticalInset = NftStackView.RING_WIDTH_DP.dp,
-                    iconVerticalOffset = -NFT_STACK_VERTICAL_OFFSET_DP.dp
+            val subtitle = if (showsRecipient) {
+                header.buildSendToSubtitle(
+                    LocaleController.getString("Send to"),
+                    resolvedAddress(),
+                    mode.chain,
+                    displayedAccount.network
                 )
             } else {
-                header.config(
-                    Content.ofUrl(firstNft.image ?: ""),
-                    firstNft.name ?: "",
-                    subtitle,
-                    Content.Rounding.Radius(12f.dp)
-                )
+                ""
             }
+            val title = if (nfts.size > 1) {
+                PasscodeHeaderSendView.nftCountTitle(nfts.size)
+            } else {
+                PasscodeHeaderSendView.nftNameTitle(nftsSubject)
+            }
+            header.config(nfts.map(ConfirmationAsset::Nft), title, subtitle)
             return header
         }
 
-    private fun multipleTransfersTitle(): CharSequence {
-        val title = LocaleController.getPlural(nfts.size, "\$many_transactions")
-        val wordStart = title.indexOf(' ')
-        if (wordStart < 0) return title
-        return SpannableStringBuilder(title).apply {
-            setSpan(
-                RelativeSizeSpan(TRANSFERS_COUNT_SIZE_SP / PasscodeHeaderSendView.TITLE_SIZE_SP),
-                0,
-                wordStart,
-                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
-            setSpan(
-                RelativeSizeSpan(TRANSFERS_WORD_SIZE_SP / PasscodeHeaderSendView.TITLE_SIZE_SP),
-                wordStart,
-                length,
-                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
-            setSpan(
-                WForegroundColorSpan(WColor.SecondaryText),
-                wordStart,
-                length,
-                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
-        }
-    }
+    // An NFT's name, or how many are sent
+    private val nftsSubject: String
+        get() = firstNft.name?.takeIf { nfts.size == 1 && it.isNotEmpty() }
+            ?: LocaleController.getPlural(nfts.size, "%amount% NFTs", placeholder = "%amount%")
 
-    private var sentNftAddresses: MutableSet<String>? = null
-    private fun checkReceivedActivity(receivedActivity: MApiTransaction) {
+    // The flow closes under the toast, which opens the transfer in Activity once it comes
+    private fun finishWithSuccessToast() {
+        val flow = navigationController ?: return
         val accountId = displayedAccount.accountId ?: return
-        val pendingAddresses = sentNftAddresses ?: return
-        val nftAddress = (receivedActivity as? MApiTransaction.Transaction)?.nft?.address ?: return
-        if (!pendingAddresses.remove(nftAddress)) {
-            return
+        val addresses = nfts.mapTo(mutableSetOf()) { it.address }
+        val activity = ActivityWaiter(accountId) {
+            (it as? MApiTransaction.Transaction)?.nft?.address?.let(addresses::contains) == true
         }
-        if (pendingAddresses.isNotEmpty()) {
-            return
-        }
+        SuccessToastOverlay.play(
+            flow,
+            successToast,
+            onCovered = { if (!isDestroyed) navigationController?.closeFlow() },
+            onTap = activity::open,
+            // A remembered passcode skips its screen, whose header comes up in the flight instead
+            makeHeader = { headerView }
+        )
+    }
 
-        sentNftAddresses = null
-        WalletCore.unregisterObserver(this)
-        val completionTitle = if (mode is Mode.Burn) {
-            LocaleController.getPlural(nfts.size, "\$nfts_burned")
-        } else {
-            null
-        }
-        if (window?.topNavigationController != navigationController) {
-            window?.dismissNav(navigationController)
-            return
-        }
-        if ((window?.navigationControllers?.size ?: 0) > 1) {
-            window?.dismissLastNav {
-                WalletCore.notifyEvent(
-                    WalletEvent.OpenActivity(
-                        accountId,
-                        receivedActivity,
-                        completionTitle
+    // What was sent and where, or what was burned
+    private val successToast: SuccessToast
+        get() {
+            val isBurn = mode is Mode.Burn
+            val detail = if (isBurn) {
+                nftsSubject
+            } else {
+                LocaleController.getStringWithKeyValues(
+                    "%amount% to %address%",
+                    listOf(
+                        "%amount%" to nftsSubject,
+                        "%address%" to (
+                            resolvedName()
+                                ?: PasscodeHeaderSendView.recipientName(
+                                    resolvedAddress(),
+                                    mode.chain
+                                )
+                            )
                     )
                 )
             }
-        } else {
-            navigationController?.popToRoot {
-                WalletCore.notifyEvent(
-                    WalletEvent.OpenActivity(
-                        accountId,
-                        receivedActivity,
-                        completionTitle
-                    )
-                )
-            }
+            return SuccessToast(
+                if (isBurn) SuccessToast.Tint.RED else SuccessToast.Tint.BLUE,
+                LocaleController.getString(if (isBurn) "Burned" else "Sent"),
+                detail,
+                nfts.map(ConfirmationAsset::Nft)
+            )
         }
-    }
-
-    override fun onWalletEvent(walletEvent: WalletEvent) {
-        when (walletEvent) {
-            is WalletEvent.NewLocalActivities -> {
-                walletEvent.localActivities?.forEach {
-                    checkReceivedActivity(it)
-                }
-            }
-
-            is WalletEvent.ReceivedPendingActivities -> {
-                walletEvent.pendingActivities?.forEach {
-                    checkReceivedActivity(it)
-                }
-            }
-
-            else -> {}
-        }
-    }
 }

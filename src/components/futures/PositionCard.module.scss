@@ -18,25 +18,26 @@
   text-overflow: ellipsis;
 }
 
+// A pale chip in the color of the direction, smaller than the ticker, as in the header of the position on iOS
 .leverageBadge {
   flex-shrink: 0;
 
-  height: 1.75rem;
-  padding: 0.25rem 0.625rem;
-  border-radius: 1rem;
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.375rem;
 
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   font-weight: 600;
-  line-height: 1.25rem;
-  color: var(--color-green-button-text);
+  line-height: 1.125rem;
 }
 
 .leverageBadgeLong {
-  background-color: var(--color-activity-green-text);
+  color: var(--color-transaction-amount-green-text);
+  background-color: var(--color-transaction-amount-green-bg);
 }
 
 .leverageBadgeShort {
-  background-color: var(--color-activity-red-text);
+  color: var(--color-transaction-amount-red-text);
+  background-color: var(--color-transaction-amount-red-bg);
 }
 
 .summary {
@@ -87,6 +88,11 @@
   white-space: nowrap;
 }
 
+.actions {
+  flex-wrap: wrap;
+  width: 100%;
+}
+
 // Doubled to outweigh `.root` of `DetailRow`. The card has no padding of its own, so each row pads itself
 // and its separator runs to the end edge of the card.
 .detailsRow.detailsRow {
@@ -103,11 +109,11 @@
 
 // Doubled to outweigh the black of `.value` in `DetailRow`
 .positive.positive {
-  color: var(--color-activity-green-text);
+  color: var(--color-transaction-amount-green-text);
 }
 
 .negative.negative {
-  color: var(--color-activity-red-text);
+  color: var(--color-transaction-amount-red-text);
 }
 
 // Tripled to outweigh `.positive` and `.negative`

@@ -19,6 +19,10 @@
   mask-size: 100% 100%;
 }
 
+.loadingArtwork {
+  background-color: var(--card-loading-background, #262626);
+}
+
 // The image under the canvas is hidden once the canvas fades in. Two layers with the same
 // soft-edged mask on top of each other would make the edge look hard again.
 .fallbackCovered {

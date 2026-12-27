@@ -196,6 +196,17 @@ public enum AppStorageHelper {
         }
     }
 
+    public static var futuresActivityVisibleItemsLimit: HomeActivityVisibleItemsLimit {
+        get {
+            settingsStore.futuresActivityVisibleItemsLimit
+        }
+        set {
+            guard settingsStore.futuresActivityVisibleItemsLimit != newValue else { return }
+            settingsStore.setFuturesActivityVisibleItemsLimit(newValue)
+            WalletCoreData.notify(event: .futuresActivityVisibleItemsLimitChanged)
+        }
+    }
+
     // MARK: - Auth types & biometrics
 
     private static let authTypesKey = "authTypes"

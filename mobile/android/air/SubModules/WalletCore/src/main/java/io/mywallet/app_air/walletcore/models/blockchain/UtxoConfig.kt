@@ -1,5 +1,7 @@
 package io.mywallet.app_air.walletcore.models.blockchain
 
+import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
+
 private class UtxoConfig(
     override val symbolIcon: Int,
     override val symbolIconPadded: Int,
@@ -8,8 +10,15 @@ private class UtxoConfig(
     override val feeCheckAddress: String,
     override val defaultDerivationPath: String,
     private val addressRegex: Regex,
-    private val explorer: MBlockchainExplorer
+    private val explorer: MBlockchainExplorer,
+    /** The name of the chain's Ledger app, which has "Test" added for testnet */
+    ledgerAppName: String? = null
 ) : MBlockchainConfig {
+
+    override val isLedgerSupported = ledgerAppName != null
+    override val ledgerAppNames = ledgerAppName?.let {
+        mapOf(MBlockchainNetwork.MAINNET to it, MBlockchainNetwork.TESTNET to "$it Test")
+    } ?: emptyMap()
 
     override val gas = null
     override val qrIcon = null
@@ -45,8 +54,11 @@ object BitcoinConfig : MBlockchainConfig by UtxoConfig(
     defaultDerivationPath = "m/86'/0'/0'/0/{index}",
     addressRegex =
         Regex("""^(?:bc1|tb1)[a-z0-9]{25,62}$|^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$"""),
-    explorer = MBlockchainExplorer.MEMPOOL
-)
+    explorer = MBlockchainExplorer.MEMPOOL,
+    ledgerAppName = "Bitcoin"
+) {
+    override val pushNotificationNetworks = setOf(MBlockchainNetwork.MAINNET)
+}
 
 object LitecoinConfig : MBlockchainConfig by UtxoConfig(
     symbolIcon = io.mywallet.app_air.icons.R.drawable.ic_symbol_litecoin,
@@ -58,8 +70,15 @@ object LitecoinConfig : MBlockchainConfig by UtxoConfig(
     defaultDerivationPath = "m/84'/2'/0'/0/{index}",
     addressRegex =
         Regex("""^(?:ltc1|tltc1)[a-z0-9]{25,62}$|^[LM2lm][a-km-zA-HJ-NP-Z1-9]{26,33}$"""),
-    explorer = MBlockchainExplorer.BLOCKCHAIR_LITECOIN
+    explorer = MBlockchainExplorer.BLOCKCHAIR_LITECOIN,
+    ledgerAppName = "Litecoin"
 )
+
+private val BITCOIN_CASH_ADDRESS_PREFIXES = mapOf(
+    MBlockchainNetwork.MAINNET to "bitcoincash",
+    MBlockchainNetwork.TESTNET to "bchtest"
+)
+private val CASH_PREFIX_PATTERN = BITCOIN_CASH_ADDRESS_PREFIXES.values.joinToString("|")
 
 object BitcoinCashConfig : MBlockchainConfig by UtxoConfig(
     symbolIcon = io.mywallet.app_air.icons.R.drawable.ic_symbol_bitcoincash,
@@ -70,10 +89,11 @@ object BitcoinCashConfig : MBlockchainConfig by UtxoConfig(
     feeCheckAddress = "qrny4xkwvwvsxertkd2nue70wmc5s98kru7m2q7vk6",
     defaultDerivationPath = "m/44'/145'/0'/0/{index}",
     addressRegex = Regex(
-        """^(?:bitcoincash:|bchtest:)?[qp][a-z0-9]{41}$|^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$""",
+        """^(?:(?:$CASH_PREFIX_PATTERN):)?[qp][a-z0-9]{41}$|^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$""",
         RegexOption.IGNORE_CASE
     ),
-    explorer = MBlockchainExplorer.BLOCKCHAIR_BITCOINCASH
+    explorer = MBlockchainExplorer.BLOCKCHAIR_BITCOINCASH,
+    ledgerAppName = "Bitcoin Cash"
 ) {
     override fun normalizeAddress(address: String): String {
         val trimmed = address.trim()
@@ -81,9 +101,21 @@ object BitcoinCashConfig : MBlockchainConfig by UtxoConfig(
         if (separator <= 0) return trimmed
 
         val prefix = trimmed.substring(0, separator).lowercase()
-        if (prefix != "bitcoincash" && prefix != "bchtest") return trimmed
+        if (prefix !in BITCOIN_CASH_ADDRESS_PREFIXES.values) return trimmed
 
         return trimmed.substring(separator + 1)
+    }
+
+    override fun isAddressOfNetwork(address: String, network: MBlockchainNetwork): Boolean {
+        val prefix = address.substringBefore(':', missingDelimiterValue = "")
+        return prefix.isEmpty() ||
+            prefix.equals(BITCOIN_CASH_ADDRESS_PREFIXES[network], ignoreCase = true)
+    }
+
+    /** The case counts only in the legacy format, which the chain shares with Bitcoin */
+    override fun addressKey(address: String): String {
+        val normalized = normalizeAddress(address)
+        return if (BitcoinConfig.isValidAddress(normalized)) normalized else normalized.lowercase()
     }
 }
 
@@ -96,7 +128,8 @@ object DogecoinConfig : MBlockchainConfig by UtxoConfig(
     feeCheckAddress = "D596YFweJQuHY1BbjazZYmAbt8jJPbKehC",
     defaultDerivationPath = "m/44'/3'/0'/0/{index}",
     addressRegex = Regex("""^D[5-9A-HJ-NP-U][1-9A-HJ-NP-Za-km-z]{32}$"""),
-    explorer = MBlockchainExplorer.BLOCKCHAIR_DOGECOIN
+    explorer = MBlockchainExplorer.BLOCKCHAIR_DOGECOIN,
+    ledgerAppName = "Dogecoin"
 )
 
 object ZcashConfig : MBlockchainConfig by UtxoConfig(

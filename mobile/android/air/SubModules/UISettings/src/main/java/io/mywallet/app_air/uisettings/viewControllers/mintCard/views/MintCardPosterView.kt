@@ -20,8 +20,8 @@ import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uisettings.R
 import io.mywallet.app_air.uisettings.viewControllers.mintCard.MintCardVideoCache
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
-import io.mywallet.app_air.walletcore.MW_CARDS_MINT_BASE_URL
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
+import io.mywallet.app_air.walletcore.MYWALLET_CARDS_MINT_BASE_URL
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType
 import kotlin.math.roundToInt
 
 @SuppressLint("ViewConstructor")
@@ -33,22 +33,22 @@ class MintCardPosterView(context: Context) : FrameLayout(context) {
         private val videoEnabled: Boolean
             get() = WGlobalStorage.getAreAnimationsActive()
 
-        private fun slideBackgroundColor(type: ApiMwCardType): Int = when (type) {
-            ApiMwCardType.STANDARD -> "#1D2033".toColorInt()
-            ApiMwCardType.BLACK -> "#030303".toColorInt()
+        private fun slideBackgroundColor(type: ApiMyWalletCardType): Int = when (type) {
+            ApiMyWalletCardType.STANDARD -> "#1D2033".toColorInt()
+            ApiMyWalletCardType.BLACK -> "#030303".toColorInt()
             else -> "#181818".toColorInt()
         }
 
-        private fun posterRes(type: ApiMwCardType): Int = when (type) {
-            ApiMwCardType.STANDARD -> R.drawable.mw_card_standard_poster
-            ApiMwCardType.SILVER -> R.drawable.mw_card_silver_poster
-            ApiMwCardType.GOLD -> R.drawable.mw_card_gold_poster
-            ApiMwCardType.PLATINUM -> R.drawable.mw_card_platinum_poster
-            ApiMwCardType.BLACK -> R.drawable.mw_card_black_poster
+        private fun posterRes(type: ApiMyWalletCardType): Int = when (type) {
+            ApiMyWalletCardType.STANDARD -> R.drawable.mywallet_card_standard_poster
+            ApiMyWalletCardType.SILVER -> R.drawable.mywallet_card_silver_poster
+            ApiMyWalletCardType.GOLD -> R.drawable.mywallet_card_gold_poster
+            ApiMyWalletCardType.PLATINUM -> R.drawable.mywallet_card_platinum_poster
+            ApiMyWalletCardType.BLACK -> R.drawable.mywallet_card_black_poster
         }
     }
 
-    var type: ApiMwCardType? = null
+    var type: ApiMyWalletCardType? = null
         private set
     private var videoPrepared = false
 
@@ -155,7 +155,7 @@ class MintCardPosterView(context: Context) : FrameLayout(context) {
         )
     }
 
-    fun configure(type: ApiMwCardType) {
+    fun configure(type: ApiMyWalletCardType) {
         if (this.type != type) {
             releaseVideo()
             posterView.setImageResource(posterRes(type))
@@ -228,10 +228,8 @@ class MintCardPosterView(context: Context) : FrameLayout(context) {
             if (cached != null) {
                 player.setDataSource(cached.absolutePath)
             } else {
-                player.setDataSource(
-                    context,
-                    "${MW_CARDS_MINT_BASE_URL}mtw_card_${type.name.lowercase()}.h264.mp4".toUri()
-                )
+                val fileName = "mtw_card_${type.name.lowercase()}.h264.mp4"
+                player.setDataSource(context, "$MYWALLET_CARDS_MINT_BASE_URL$fileName".toUri())
             }
             player.prepareAsync()
         } catch (_: Exception) {

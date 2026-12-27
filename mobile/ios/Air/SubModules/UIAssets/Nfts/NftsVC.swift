@@ -663,7 +663,8 @@ extension NftsVC: ReorderableCollectionViewControllerDelegate {
         }
         var snapshot = dataSource.snapshot()
         let mainItems = snapshot.itemIdentifiers(inSection: NativeIdentifier(.main))
-        guard sourceIndexPath.item < mainItems.count, destinationIndexPath.item <= mainItems.count, sourceIndexPath.item != destinationIndexPath.item else {
+        guard mainItems.indices.contains(sourceIndexPath.item), mainItems.indices.contains(destinationIndexPath.item),
+              sourceIndexPath.item != destinationIndexPath.item else {
             return false
         }
         var reordered = Array(mainItems)
@@ -738,7 +739,7 @@ extension NftsVC: ReorderableCollectionViewControllerDelegate {
         guard let row = dataSource?.itemIdentifier(for: indexPath) else { return nil }
         guard case .nft(let nftId) = row.value, let displayNft = displayNfts?[nftId] else { return nil }
         
-        MwCardImagePreloader.preload(displayNft.nft)
+        MyWalletCardImagePreloader.preload(displayNft.nft)
         let menu = UIContextMenuConfiguration(identifier: indexPath as NSCopying, previewProvider: nil) { _ in
             return self.makeNftCellMenu(displayNft: displayNft)
         }
@@ -767,17 +768,19 @@ extension NftsVC: ReorderableCollectionViewControllerDelegate {
         do {
             var items: [UIMenuElement] = []
             if let mtwCardId = nft.metadata?.mtwCardId {
-                let isCurrent = mtwCardId == accountSettings.backgroundNft?.metadata?.mtwCardId
-                if isCurrent {
-                    items += UIAction(title: lang("Reset Card"), image: UIImage(systemName: "xmark.rectangle")) { _ in
-                        log.info("cardBackground.uiReset source=nftsMenu accountId=\(accountId, .public) nftAddress=\(nft.address, .public) nftChain=\(nft.chain.rawValue, .public) nftMwId=\(mtwCardId)")
-                        accountSettings.setBackgroundNft(nil)
-                    }
-                } else {
-                    items += UIAction(title: lang("Install Card"), image: .airBundle("MenuInstallCard26")) { _ in
-                        log.info("cardBackground.uiInstall source=nftsMenu accountId=\(accountId, .public) nftAddress=\(nft.address, .public) nftChain=\(nft.chain.rawValue, .public) nftMwId=\(mtwCardId)")
-                        accountSettings.setBackgroundNft(nft)
-                        accountSettings.setAccentColorNft(nft)
+                if !account.isView {
+                    let isCurrent = mtwCardId == accountSettings.backgroundNft?.metadata?.mtwCardId
+                    if isCurrent {
+                        items += UIAction(title: lang("Reset Card"), image: UIImage(systemName: "xmark.rectangle")) { _ in
+                            log.info("cardBackground.uiReset source=nftsMenu accountId=\(accountId, .public) nftAddress=\(nft.address, .public) nftChain=\(nft.chain.rawValue, .public) nftCardId=\(mtwCardId)")
+                            accountSettings.setBackgroundNft(nil)
+                        }
+                    } else {
+                        items += UIAction(title: lang("Install Card"), image: .airBundle("MenuInstallCard26")) { _ in
+                            log.info("cardBackground.uiInstall source=nftsMenu accountId=\(accountId, .public) nftAddress=\(nft.address, .public) nftChain=\(nft.chain.rawValue, .public) nftCardId=\(mtwCardId)")
+                            accountSettings.setBackgroundNft(nft)
+                            accountSettings.setAccentColorNft(nft)
+                        }
                     }
                 }
                 let isCurrentAccent = mtwCardId == accountSettings.accentColorNft?.metadata?.mtwCardId
@@ -805,6 +808,11 @@ extension NftsVC: ReorderableCollectionViewControllerDelegate {
                     items += UIAction(title: lang("Send"), image: .airBundle("MenuSend26")) { _ in
                         AppActions.showSend(accountContext: self.$account, prefilledValues: .init(mode: .sendNft, nfts: [nft]))
                     }
+                }
+            }
+            if let returnCard = makeTestCardReturnAction(accountContext: $account, nftId: nft.id) {
+                items += UIAction(title: lang("Return Test Card"), image: UIImage(systemName: "arrow.uturn.backward")) { _ in
+                    returnCard()
                 }
             }
             if account.supportsSend, nft.isRenewableDns, domains.expirationByAddress[nft.address] != nil {
@@ -1487,4 +1495,8 @@ final class _NoInsetsCollectionView: UICollectionView {
     
     override var safeAreaInsets: UIEdgeInsets { .zero }
     
+}
+
+extension NftsVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .collectibles }
 }

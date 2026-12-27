@@ -32,6 +32,8 @@ class SwapHintView(
     private val messageTopMargin: Int = 4,
     /** In the accent color, for a notice that warns of nothing */
     private val isInformational: Boolean = false,
+    /** In red, for a risk to the user's funds */
+    private val isAlert: Boolean = false,
     onAction: () -> Unit
 ) : LinearLayout(context),
     WThemedView {
@@ -100,13 +102,22 @@ class SwapHintView(
     override fun updateTheme() {
         val color = when (currentPromo?.type) {
             "oneToOneOffer" -> WColor.Green
+
             "oneToOneUnavailable" -> WColor.SecondaryText
-            else -> if (isInformational) WColor.Tint else WColor.Orange
+
+            else -> when {
+                isInformational -> WColor.Tint
+                isAlert -> WColor.Red
+                else -> WColor.Orange
+            }
         }.color
         paint.color = color
         setBackgroundColor(color.colorWithAlpha(31), 12f.dp, true)
-        val textColor =
-            if (currentPromo == null && !isInformational) WColor.StockBadge.color else color
+        val textColor = if (currentPromo == null && !isInformational && !isAlert) {
+            WColor.StockBadge.color
+        } else {
+            color
+        }
         titleLabel.setTextColor(textColor)
         messageLabel.setTextColor(textColor)
         chevron.setColorFilter(color)

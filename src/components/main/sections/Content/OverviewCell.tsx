@@ -33,15 +33,18 @@ interface OwnProps<T, MenuValue extends string = string> {
   isStretched?: boolean;
   className?: string;
   bodyClassName?: string;
+  showAllLimit?: number;
   children: TeactNode;
   onShowAllClick?: (arg: T) => void;
   onMenuItemClick?: (value: MenuValue, arg: T) => void;
+  onShowAllLimitChange?: (limit: number) => void;
 }
 
-type ShowAllIcon = 'showAll' | 'collectibles' | 'gift' | 'positions';
+type ShowAllIcon = 'showAll' | 'actions' | 'collectibles' | 'gift' | 'positions';
 
 const SHOW_ALL_ICON_CLASS: Record<ShowAllIcon, string> = {
   showAll: 'icon-show-all',
+  actions: 'icon-show-all-actions',
   collectibles: 'icon-show-all-collectibles',
   gift: buildClassName('icon-gift', styles.showAllIconGift),
   positions: 'icon-show-all-positions',
@@ -65,9 +68,11 @@ function OverviewCell<T = undefined, MenuValue extends string = string>({
   isStretched,
   className,
   bodyClassName,
+  showAllLimit,
   children,
   onShowAllClick,
   onMenuItemClick,
+  onShowAllLimitChange,
 }: OwnProps<T, MenuValue>) {
   const { isPortrait } = useDeviceScreen();
   const [menuAnchor, setMenuAnchor] = useState<IAnchorPosition | undefined>(undefined);
@@ -171,7 +176,9 @@ function OverviewCell<T = undefined, MenuValue extends string = string>({
             amount={showAllAmount}
             isFloating={!isPortrait}
             testId={showAllTestId}
+            limit={showAllLimit}
             onClick={handleShowAllClick}
+            onLimitChange={onShowAllLimitChange}
           />
         )}
       </div>

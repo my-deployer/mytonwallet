@@ -2,34 +2,27 @@ package io.mywallet.app_air.uifutures.viewControllers.futuresMarkets
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
-import android.view.Gravity
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import androidx.constraintlayout.widget.ConstraintLayout
-import androidx.core.widget.doOnTextChanged
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.mywallet.app_air.uicomponents.base.IBottomBarHost
 import io.mywallet.app_air.uicomponents.base.WRecyclerViewAdapter
 import io.mywallet.app_air.uicomponents.base.WViewController
-import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
-import io.mywallet.app_air.uicomponents.glass.GlassProviders
-import io.mywallet.app_air.uicomponents.glass.WGlassView
 import io.mywallet.app_air.uicomponents.helpers.SelectiveItemAnimator
+import io.mywallet.app_air.uicomponents.search.ScreenSearch
 import io.mywallet.app_air.uicomponents.widgets.WCell
-import io.mywallet.app_air.uicomponents.widgets.WFrameLayout
 import io.mywallet.app_air.uicomponents.widgets.WRecyclerView
-import io.mywallet.app_air.uicomponents.widgets.WSearchEditText
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uifutures.FuturesScreen
+import io.mywallet.app_air.uifutures.R
 import io.mywallet.app_air.uifutures.viewControllers.futures.FuturesVM
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.FuturesMarketRowCell
 import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.FuturesPositionVC
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
-import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.utils.IndexPath
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsListedAsset
@@ -39,39 +32,27 @@ import kotlin.math.max
 
 /** The markets of one Futures group, or every market by trading volume; opened from Show All. */
 @SuppressLint("ViewConstructor")
-class FuturesMarketsVC(
-    context: Context,
-    private val groupId: String? = null,
-    private val hasSearch: Boolean = false
-) : WViewController(context),
+class FuturesMarketsVC(context: Context, private val groupId: String) :
+    WViewController(context),
     FuturesScreen,
+    IBottomBarHost,
     WRecyclerViewAdapter.WRecyclerViewDataSource,
     FuturesVM.Delegate {
     @Suppress("PropertyName")
     override val TAG = "FuturesMarkets"
 
-    override val shouldDisplayBottomBar: Boolean
-        get() = !isInCenteredWindow
+    override val shouldDisplayBottomBar = true
 
     private val futuresVM by lazy { FuturesVM(this) }
-    private var query = ""
     private var markets: List<MApiPerpsListedAsset> = emptyList()
 
-    private val searchEditText = WSearchEditText(context).apply {
-        isSearchIconFixed = true
-        hint = LocaleController.getString("Search...")
-        doOnTextChanged { text, _, _, _ ->
-            query = text?.toString()?.trim().orEmpty()
-            updateMarkets()
-        }
-    }
+    private val search = ScreenSearch(this, R.id.futures_list_search_input)
 
-    // Floating search pill; its glass blurs the list behind it.
-    private val searchView = WFrameLayout(context).apply {
-        setBackgroundColor(Color.TRANSPARENT, SEARCH_HEIGHT.dp / 2f, clipToBounds = true)
-        addView(searchEditText, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-    }
-    private var searchGlass: WGlassView? = null
+    override val bottomBarTop: Int
+        get() = search.bottomBarTop
+
+    override val additionalBottomGradientHeight: Int
+        get() = search.gradientHeight
 
     private val rvAdapter = WRecyclerViewAdapter(WeakReference(this), arrayOf(MARKET_CELL)).apply {
         setHasStableIds(true)
@@ -98,28 +79,11 @@ class FuturesMarketsVC(
     override fun setupViews() {
         super.setupViews()
         setupNavBar(true)
-        navigationBar?.setTitleGravity(Gravity.CENTER)
-        navigationBar?.addCloseButton()
         setNavTitle(group?.title ?: LocaleController.getString("Futures Market"))
         view.addView(recyclerView, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        search.setupViews()
         view.setConstraints {
             allEdges(recyclerView)
-        }
-        if (hasSearch) {
-            view.addView(
-                searchView,
-                ConstraintLayout.LayoutParams(
-                    ConstraintLayout.LayoutParams.MATCH_CONSTRAINT,
-                    SEARCH_HEIGHT.dp
-                )
-            )
-            searchGlass = WGlassView.attachTo(
-                searchView,
-                SEARCH_HEIGHT.dp / 2f,
-                GlassProviders.pill(WColor.SearchFieldBackground),
-                view
-            )
-            WalletContextManager.delegate?.get()?.bindSearchDictation(searchView, searchEditText)
         }
         futuresVM.start()
         insetsUpdated()
@@ -130,43 +94,23 @@ class FuturesMarketsVC(
         super.updateTheme()
         view.setBackgroundColor(WColor.SecondaryBackground.color)
         rvAdapter.updateTheme()
-        if (hasSearch) {
-            searchGlass?.updateTheme()
-            searchEditText.updateTheme()
-        }
-    }
-
-    override fun didSetupViews() {
-        super.didSetupViews()
-        bringSearchToFront()
-    }
-
-    private fun bringSearchToFront() {
-        if (!hasSearch) return
-        searchGlass?.bringToFront()
-        searchView.bringToFront()
+        search.updateTheme()
     }
 
     override fun insetsUpdated() {
         super.insetsUpdated()
-        val bottomInset = max(
-            navigationController?.getSystemBars()?.bottom ?: 0,
-            navigationController?.imeInsetBottom ?: 0
-        )
-        if (hasSearch) {
-            view.setConstraints {
-                toStartPx(searchView, SEARCH_HORIZONTAL_MARGIN.dp + systemBarStartInset)
-                toEndPx(searchView, SEARCH_HORIZONTAL_MARGIN.dp + systemBarEndInset)
-                toBottomPx(searchView, bottomInset + SEARCH_BOTTOM_MARGIN.dp)
-            }
-            bringSearchToFront()
-        }
         recyclerView.setPaddingLocalized(
             additionalTabletPadding + systemBarStartInset,
             navigationBar?.calculatedMinHeight ?: 0,
             systemBarEndInset,
-            bottomInset + if (hasSearch) (SEARCH_BOTTOM_MARGIN * 2 + SEARCH_HEIGHT).dp else 0
+            max(navigationController?.bottomInset ?: 0, search.contentBottomInset)
         )
+        search.insetsUpdated()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldW: Int, oldH: Int) {
+        super.onSizeChanged(w, h, oldW, oldH)
+        search.onSizeChanged(w, oldW)
     }
 
     override fun scrollToTop() {
@@ -177,38 +121,46 @@ class FuturesMarketsVC(
         updateMarkets()
     }
 
+    override fun marketPricesUpdated() {
+        updateMarkets(isPriceUpdate = true)
+    }
+
     private val group: MApiPerpsMarketSection?
         get() = futuresVM.marketGroups.firstOrNull { it.id == groupId }
 
-    private fun updateMarkets() {
+    /** A price update rebinds only the rows whose markets changed, unless the list itself changed. */
+    private fun updateMarkets(isPriceUpdate: Boolean = false) {
+        val oldMarkets = markets
         setNavTitle(group?.title ?: LocaleController.getString("Futures Market"), animated = false)
-        val groupMarkets = group?.assets ?: futuresVM.markets
-        markets = if (query.isEmpty()) {
-            groupMarkets
-        } else {
-            groupMarkets.filter {
-                it.symbol.contains(query, ignoreCase = true) ||
-                    it.name.contains(query, ignoreCase = true) ||
-                    it.displayName?.contains(query, ignoreCase = true) == true ||
-                    it.keywords.orEmpty().any { keyword ->
-                        keyword.contains(query, ignoreCase = true)
-                    }
-            }
+        markets = group?.assets ?: futuresVM.markets
+        val isSameList = markets.map { it.id } == oldMarkets.map { it.id }
+        if (!isPriceUpdate || !isSameList) return rvAdapter.reloadData()
+        markets.forEachIndexed { index, market ->
+            if (market != oldMarkets[index]) rvAdapter.notifyItemChanged(index, REBIND_PAYLOAD)
         }
-        rvAdapter.reloadData()
     }
 
     override fun viewWillAppear() {
         super.viewWillAppear()
         futuresVM.isShown = true
+        search.searchResume.onShown()
     }
 
     override fun viewWillDisappear() {
+        search.searchResume.onHidden()
         super.viewWillDisappear()
         futuresVM.isShown = false
     }
 
+    override fun viewDidEnterForeground() {
+        super.viewDidEnterForeground()
+        search.searchResume.onShown()
+    }
+
+    override fun onBackPressed(): Boolean = search.onBackPressed() && super.onBackPressed()
+
     override fun onDestroy() {
+        search.onDestroy()
         futuresVM.stop()
         recyclerView.removeOnScrollListener(scrollListener)
         recyclerView.adapter = null
@@ -248,8 +200,8 @@ class FuturesMarketsVC(
 
     private companion object {
         val MARKET_CELL = WCell.Type(1)
-        const val SEARCH_HEIGHT = 48
-        const val SEARCH_HORIZONTAL_MARGIN = 16
-        const val SEARCH_BOTTOM_MARGIN = 8
+
+        // A payload rebinds without a crossfade
+        const val REBIND_PAYLOAD = "rebind"
     }
 }

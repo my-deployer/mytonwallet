@@ -11,7 +11,10 @@
  * flight, and only the settled result is dropped.
  */
 
+import { CircuitOpenError } from './circuitBreaker';
 import { FetchDemand, isFetchDemand } from './fetchDemand';
+
+import Deferred from './Deferred';
 
 /**
  * - `'always'` - the answer cannot change; a falsy value is as final as a truthy one
@@ -65,16 +68,35 @@ function createCachedFunction(
 
     const cachedEntry = fnCache.get(cacheKey);
     if (cachedEntry) {
-      return waitForEntry(cachedEntry, callerDemand);
+      try {
+        return await waitForEntry(cachedEntry, callerDemand);
+      } catch (err) {
+        if (!(err instanceof CircuitOpenError) || !callerDemand?.isUrgent()) {
+          throw err;
+        }
+      }
+
+      // The breaker refused the work as background before this caller lent its urgency, so the work runs once more
+      const restartedEntry = fnCache.get(cacheKey);
+      if (restartedEntry) {
+        return waitForEntry(restartedEntry, callerDemand);
+      }
     }
 
     const demand = shouldPassDemand ? new FetchDemand() : undefined;
-    const resultPromise = demand ? fn(demand, ...keyArgs) : fn(...args);
-    const entry = { promise: resultPromise, demand };
+    const work = new Deferred<any>();
+    const entry = { promise: work.promise, demand };
     fnCache.set(cacheKey, entry); // Putting into the cache early to prevent concurrent `fn` calls
 
     try {
-      const result = await waitForEntry(entry, callerDemand);
+      // The caller lends its urgency before the work starts, as the first request of the work reads it at once
+      const waiting = waitForEntry(entry, callerDemand);
+      try {
+        work.resolve(demand ? fn(demand, ...keyArgs) : fn(...args));
+      } catch (err) {
+        work.reject(err);
+      }
+      const result = await waiting;
       if (!canBeCached(result)) {
         fnCache.delete(cacheKey);
       }

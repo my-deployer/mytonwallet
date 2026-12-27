@@ -7,13 +7,13 @@ import android.graphics.drawable.LayerDrawable
 import androidx.core.graphics.toColorInt
 import io.mywallet.app_air.uicomponents.drawable.TiltGradientDrawable
 import io.mywallet.app_air.walletbasecontext.theme.ThemeManager
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardBorderShineType.DOWN
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardBorderShineType.LEFT
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardBorderShineType.RADIOACTIVE
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardBorderShineType.RIGHT
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardBorderShineType.UP
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType.BLACK
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardBorderShineType.DOWN
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardBorderShineType.LEFT
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardBorderShineType.RADIOACTIVE
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardBorderShineType.RIGHT
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardBorderShineType.UP
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType.BLACK
 import io.mywallet.app_air.walletcore.moshi.ApiNft
 import kotlin.math.atan2
 
@@ -21,62 +21,52 @@ class NftGradientHelpers(val nft: ApiNft?) {
     val tiltOffset = 0.25f
 
     fun gradient(width: Float, tiltX: Float, tiltY: Float): LayerDrawable? {
-        if (nft?.isMwCard != true) return null
+        if (nft?.isMyWalletCard != true) return null
         val radius = width * 0.58f * 1.41f / 2
         return when (nft.metadata?.mtwCardBorderShineType ?: UP) {
-            UP -> LayerDrawable(
-                arrayOf(
-                    createRadialGradient(
-                        (0.75f + tiltX * tiltOffset).coerceIn(0f, 1f),
-                        (-tiltY).coerceIn(-0.2f, 0.5f),
-                        radius
-                    ),
-                    createLinearGradient(-tiltX, tiltY)
-                )
+            UP -> createLayers(
+                createRadialGradient(
+                    (0.75f + tiltX * tiltOffset).coerceIn(0f, 1f),
+                    (-tiltY).coerceIn(-0.2f, 0.5f),
+                    radius
+                ),
+                createLinearGradient(-tiltX, tiltY)
             )
 
-            DOWN -> LayerDrawable(
-                arrayOf(
-                    createRadialGradient(
-                        (0.25f + tiltX * tiltOffset).coerceIn(0f, 1f),
-                        (1f - tiltY).coerceIn(0.5f, 1.2f),
-                        radius
-                    ),
-                    createLinearGradient(-tiltX, tiltY)
-                )
+            DOWN -> createLayers(
+                createRadialGradient(
+                    (0.25f + tiltX * tiltOffset).coerceIn(0f, 1f),
+                    (1f - tiltY).coerceIn(0.5f, 1.2f),
+                    radius
+                ),
+                createLinearGradient(-tiltX, tiltY)
             )
 
-            LEFT -> LayerDrawable(
-                arrayOf(
-                    createRadialGradient(
-                        (0f + tiltX).coerceIn(-0.2f, 0.5f),
-                        (0.25f - tiltY * tiltOffset).coerceIn(0f, 1f),
-                        radius
-                    ),
-                    createLinearGradient(-tiltX, tiltY)
-                )
+            LEFT -> createLayers(
+                createRadialGradient(
+                    (0f + tiltX).coerceIn(-0.2f, 0.5f),
+                    (0.25f - tiltY * tiltOffset).coerceIn(0f, 1f),
+                    radius
+                ),
+                createLinearGradient(-tiltX, tiltY)
             )
 
-            RIGHT -> LayerDrawable(
-                arrayOf(
-                    createRadialGradient(
-                        (1f + tiltX).coerceIn(0.5f, 1.2f),
-                        (0.75f - tiltY * tiltOffset).coerceIn(0f, 1f),
-                        radius
-                    ),
-                    createLinearGradient(-tiltX, tiltY)
-                )
+            RIGHT -> createLayers(
+                createRadialGradient(
+                    (1f + tiltX).coerceIn(0.5f, 1.2f),
+                    (0.75f - tiltY * tiltOffset).coerceIn(0f, 1f),
+                    radius
+                ),
+                createLinearGradient(-tiltX, tiltY)
             )
 
-            RADIOACTIVE -> {
-                LayerDrawable(
-                    arrayOf(
-                        createLinearGradient(-tiltX, tiltY)
-                    )
-                )
-            }
+            RADIOACTIVE -> createLayers(createLinearGradient(-tiltX, tiltY))
         }
     }
+
+    // Android 9 and older crash on a null layer, which a card type without gradient colors gives
+    private fun createLayers(vararg layers: Drawable?): LayerDrawable =
+        LayerDrawable(layers.filterNotNull().toTypedArray())
 
     private fun createRadialGradient(
         centerX: Float,
@@ -99,21 +89,21 @@ class NftGradientHelpers(val nft: ApiNft?) {
                 return intArrayOf(greenColor, greenColor)
             }
             return when (nft?.metadata?.mtwCardType) {
-                ApiMwCardType.SILVER -> {
+                ApiMyWalletCardType.SILVER -> {
                     intArrayOf(
                         Color.rgb(39, 39, 39),
                         Color.rgb(152, 152, 152)
                     )
                 }
 
-                ApiMwCardType.GOLD -> {
+                ApiMyWalletCardType.GOLD -> {
                     intArrayOf(
                         Color.rgb(76, 52, 3),
                         Color.rgb(176, 125, 29)
                     )
                 }
 
-                ApiMwCardType.PLATINUM -> {
+                ApiMyWalletCardType.PLATINUM -> {
                     intArrayOf(
                         Color.rgb(119, 119, 127),
                         Color.rgb(255, 255, 255)

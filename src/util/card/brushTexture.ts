@@ -1,4 +1,4 @@
-// Brushed metal rings of the Gram card, from iOS `CardBrushTexture.radial`
+// Brushed metal rings of the Gram Wallet card, from iOS `CardBrushTexture.radial`
 const WIDTH = 400;
 const HEIGHT = 232;
 const SCALE = 2;

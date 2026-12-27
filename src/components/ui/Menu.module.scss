@@ -20,7 +20,7 @@
   display: block;
 
   margin: 0;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-menu);
 
   list-style: none;
 
@@ -28,6 +28,8 @@
   box-shadow: var(--default-shadow);
 
   transition: var(--dropdown-transition) !important;
+
+  corner-shape: squircle;
 
   &:global(.open) {
     transform: scale(1);

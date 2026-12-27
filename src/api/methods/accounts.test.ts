@@ -15,7 +15,6 @@ jest.mock('../common/accounts', () => ({
   fetchMaybeStoredAccount: jest.fn(),
   fetchStoredAccount: jest.fn(),
   fetchStoredAccounts: jest.fn(),
-  getAccountChains: jest.fn().mockReturnValue({}),
   getCurrentAccountId: jest.fn(),
   loginResolve: jest.fn(),
   updateStoredWallet: jest.fn(),
@@ -24,13 +23,14 @@ jest.mock('../common/tokens', () => ({ sendUpdateTokens: jest.fn() }));
 jest.mock('../hooks', () => ({ callHook: jest.fn() }));
 jest.mock('../addons', () => ({ getApiAddon: () => mockAddon }));
 jest.mock('./polling', () => ({ setActivePollingAccount: jest.fn() }));
-jest.mock('../storages', () => ({
-  storage: {
+jest.mock('../storages', () => {
+  const storage = {
     getItem: jest.fn(),
     setItem: jest.fn(),
     removeItem: jest.fn(),
-  },
-}));
+  };
+  return { storage, getCurrentStorage: () => storage };
+});
 jest.mock('../../util/logs', () => ({ logDebugError: jest.fn() }));
 
 const CURRENT_ACCOUNT_ID = '0-ton-mainnet';

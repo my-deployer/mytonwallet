@@ -68,19 +68,18 @@
 .amount_positive,
 .amount_positive .symbol,
 .amount_positive .fraction {
-  color: var(--color-green);
-}
-
-.amount_negative,
-.amount_negative .symbol,
-.amount_negative .fraction {
-  color: var(--color-red);
+  color: var(--color-transaction-amount-green-text);
 }
 
 .amountBoxed {
   padding: 0.75rem 1rem;
   border-radius: 1.5rem;
   background-color: var(--color-transaction-amount-gray-bg);
+}
+
+.value {
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 .symbol {

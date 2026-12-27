@@ -83,7 +83,7 @@ class QRCodeVC(
     }
 
     private val qrCodeSize = QR_CODE_SIZE.dp
-    private val showsDiamond = ApplicationContextHolder.isGramApp && chain == MBlockchain.ton
+    private val showsDiamond = ApplicationContextHolder.isGramWallet && chain == MBlockchain.ton
     internal val diamondView = if (showsDiamond) {
         WBlueDiamondView(
             context,
@@ -206,7 +206,7 @@ class QRCodeVC(
         setImageDrawable(
             context.getDrawableCompat(io.mywallet.app_air.icons.R.drawable.ic_world)
         )
-        contentDescription = LocaleController.getString("Open in Explorer")
+        contentDescription = LocaleController.getString("View on Explorer")
         setOnClickListener {
             val config = ExplorerHelpers.createAddressExplorerConfig(
                 chain,

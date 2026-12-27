@@ -5,9 +5,9 @@ import type { SwapError } from '../helpers/resolveSwapError';
 import { SwapErrorType, SwapType } from '../../../global/types';
 
 import { ANIMATION_END_DELAY } from '../../../config';
-import buildClassName from '../../../util/buildClassName';
 import getTestId from '../../../util/getTestId';
 import { formatSwapLimit } from '../helpers/formatSwapLimit';
+import renderSwapPair from '../helpers/renderSwapPair';
 import { resolveSwapError } from '../helpers/resolveSwapError';
 
 import { useThrottledSignal } from '../../../hooks/useAsyncResolvers';
@@ -134,11 +134,7 @@ function SwapSubmitButton({
   const transitionKeyRef = useRef(0);
   const render = useDerivedSignal(() => {
     const renderedText = textStr === '$swap_from_to'
-      ? lang('$swap_from_to', {
-        from: tokenIn?.symbol,
-        icon: <i className={buildClassName('icon-chevron-right', styles.swapArrowIcon)} aria-hidden />,
-        to: tokenOut?.symbol,
-      })
+      ? renderSwapPair(lang, tokenIn?.symbol, tokenOut?.symbol)
       : textStr;
 
     return (

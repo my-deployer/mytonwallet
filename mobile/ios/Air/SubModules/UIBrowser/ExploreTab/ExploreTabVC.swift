@@ -394,3 +394,7 @@ extension ExploreTabVC: WPagingBackgroundTinting {
         exploreVC.setPagingBackgroundColor(color)
     }
 }
+
+extension ExploreTabVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .apps }
+}

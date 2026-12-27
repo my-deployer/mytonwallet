@@ -11,6 +11,7 @@ import type { AgentSupportHandedUpload } from '../../components/agentV2/agentSup
 import type { AgentThreadUnreadStart } from '../../components/agentV2/agentThreadReadState';
 import type { AgentMessage } from '../../global/types';
 
+import { createCallbackManager } from '../callbacks';
 import { throttleWithTickEnd } from '../schedulers';
 
 export interface ChatSelection {
@@ -91,6 +92,8 @@ interface AgentV2LocalState {
   /** The post on top of News's feed in each view while away from its newest, which it opens with again */
   newsFeedAnchorOnMount: Partial<Record<AgentNewsFeedView, AgentNewsFeedAnchor>>;
   threadReadState?: StoredReadState;
+  /** When the phrases that began and stopped each chat's snow were sent, by thread, as this device saved them */
+  snowChangeTimes?: Record<string, readonly number[]>;
   shownThreadCounts: Map<string, number>;
   /** The chats shown last, oldest first, which open again at once with the history they had */
   recentChats: Map<string, AgentV2CachedChat>;
@@ -141,13 +144,14 @@ interface AgentV2LeftQueue {
 }
 
 export const AGENT_THREAD_READ_STATE_STORAGE_KEY = 'mytonwallet-agent-thread-read-state';
+export const AGENT_SNOW_REQUESTS_STORAGE_KEY = 'mytonwallet-agent-snow-requests';
 // The keys of earlier versions, which nothing reads: the Agent's last chat and News's view
 const LEGACY_STORAGE_KEYS = ['mytonwallet-agent-last-thread', 'mytonwallet-agent-mypulse-news-view'];
 // As many recent chats as iOS keeps loaded
 const RECENT_CHAT_LIMIT = 8;
-export const agentThreadReadStateListeners = new Set<NoneToVoidFunction>();
-export const agentThreadListListeners = new Set<(threads: AgentThreadSummaryV2[]) => void>();
-export const agentV2BackgroundQueueListeners = new Set<NoneToVoidFunction>();
+export const agentThreadReadStateListeners = createCallbackManager<NoneToVoidFunction>();
+export const agentThreadListListeners = createCallbackManager<(threads: AgentThreadSummaryV2[]) => void>();
+export const agentV2BackgroundQueueListeners = createCallbackManager<NoneToVoidFunction>();
 
 let localState: AgentV2LocalState = createLocalState();
 
@@ -258,14 +262,11 @@ export interface AgentV2ThreadDeletion {
   screen: AgentV2Screen;
 }
 
-const threadDeletionListeners = new Set<NoneToVoidFunction>();
+const threadDeletionListeners = createCallbackManager<NoneToVoidFunction>();
 
 /** Hears a chat deleted on a screen, so that the other screens close it too */
 export function subscribeToAgentV2ThreadDeletion(listener: NoneToVoidFunction) {
-  threadDeletionListeners.add(listener);
-  return () => {
-    threadDeletionListeners.delete(listener);
-  };
+  return threadDeletionListeners.addCallback(listener);
 }
 
 /** A chat deleted on one screen leaves the others, mounted or as they mount again, for the chat under it or the root */
@@ -281,7 +282,7 @@ export function announceAgentV2ThreadDeletion(thread: AgentV2DeletedThread, scre
     screenState.openParentChatOnMount = parentChat;
   });
   localState.threadDeletions.push({ thread, screen });
-  threadDeletionListeners.forEach((listener) => listener());
+  threadDeletionListeners.runCallbacks();
 }
 
 export function getAgentV2ThreadDeletionCount() {
@@ -350,11 +351,12 @@ export function resetAgentV2LocalState() {
   localState = createLocalState();
   try {
     localStorage.removeItem(AGENT_THREAD_READ_STATE_STORAGE_KEY);
+    localStorage.removeItem(AGENT_SNOW_REQUESTS_STORAGE_KEY);
     LEGACY_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key));
   } catch {
     // An unavailable store does not block sign-out
   }
-  agentThreadReadStateListeners.forEach((listener) => listener());
+  agentThreadReadStateListeners.runCallbacks();
 }
 
 function createLocalState(): AgentV2LocalState {

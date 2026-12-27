@@ -1,10 +1,13 @@
 import type {
+  ApiActivity,
   ApiBaseCurrency,
   ApiFuturesActivity,
+  ApiOperation,
   ApiPerpsAccountPosition,
   ApiPerpsFill,
   ApiPerpsFundingSource,
   ApiPerpsListedAsset,
+  ApiPerpsLiveContext,
   ApiPerpsMarketAsset,
   ApiPerpsOperation,
   ApiPerpsOperationKind,
@@ -17,22 +20,28 @@ import type {
   PerpsCurrency,
   PerpsHistoryState,
   PerpsOpenedTrade,
+  PerpsOperationReceipt,
   PerpsTradeState,
 } from '../types';
 
 import { IS_PERPS_SUPPORTED } from '../../config';
 import { Big } from '../../lib/big.js';
 import { getIsActivityPendingForUser } from '../../util/activities';
+import { areDeepEqual } from '../../util/areDeepEqual';
 import { MINUTE, SECOND } from '../../util/dateFormat';
 import { buildCollectionByKey } from '../../util/iteratees';
 import memoize from '../../util/memoize';
+import { isPerpsMarginChange } from '../../api/common/perps';
 import { getPerpsBalanceFundingRequirements } from '../../api/common/perpsPresentation';
 import {
   buildFuturesActivityFill,
-  findPerpsOperationFill,
   getIsPerpsAccountDisabled,
-  getPerpsUncertainStep,
+  getPerpsFillKey,
   isPerpsNumber,
+  matchFuturesActivityFills,
+  matchFuturesActivityQuotes,
+  matchFuturesActivityWithdrawalStops,
+  mergePerpsFill,
   PERPS_ONBOARDING_BANNER_ID,
 } from '../helpers/perps';
 import {
@@ -45,7 +54,6 @@ import {
   selectIsCurrentAccountViewMode,
   selectIsWalletTabActive,
   selectNetworkAccounts,
-  selectOpenSection,
 } from './accounts';
 import { resolveReplacedActivityId } from './activities';
 import { selectDeveloperSettingsOverrides } from './settings';
@@ -62,6 +70,9 @@ const MARKET_MAX_AGE = 2 * MINUTE;
 const HISTORY_MAX_AGE = 5 * MINUTE;
 const CHART_MAX_AGE = 5 * MINUTE;
 
+// Activity on Futures Home shows the three newest trades until the user picks another number
+const DEFAULT_ACTIVITY_PREVIEW_LIMIT = 3;
+
 const buildPerpsCurrency = memoize((code: ApiBaseCurrency, rate: string): PerpsCurrency => ({ code, rate }));
 
 /** The currency the Futures screens show dollar amounts in */
@@ -69,6 +80,11 @@ export function selectPerpsCurrency(global: GlobalState) {
   const { baseCurrency } = global.settings;
 
   return buildPerpsCurrency(baseCurrency, global.currencyRates[baseCurrency]);
+}
+
+/** How many of the newest trades Activity shows on Futures Home */
+export function selectPerpsActivityPreviewLimit(global: GlobalState) {
+  return global.settings.perpsActivityPreviewLimit ?? DEFAULT_ACTIVITY_PREVIEW_LIMIT;
 }
 
 export function selectIsFuturesEnabled(global: GlobalState) {
@@ -111,6 +127,20 @@ export function selectPerpsRegionBlockReason(global: GlobalState, kind?: ApiPerp
   if (access === 'close_only' && kind !== 'close' && kind !== 'reduce') return PERPS_REGION_CLOSE_ONLY;
 
   return undefined;
+}
+
+/**
+ * The current account can pay into its Futures Balance: the region allows opening, and the latest snapshot shows
+ * a unified account that can trade
+ */
+export function selectCanDepositToPerpsBalance(global: GlobalState) {
+  const accountPerps = selectCurrentAccountPerps(global);
+  const snapshot = accountPerps?.snapshot;
+
+  return !selectPerpsRegionBlockReason(global, 'open')
+    && !accountPerps?.isSnapshotLoadFailed
+    && snapshot?.tradingAvailability?.isAvailable === true
+    && snapshot.abstractionMode === 'unifiedAccount';
 }
 
 export function getIsPerpsRegionReason(reason?: string) {
@@ -177,15 +207,98 @@ export function selectPerpsMarketAsset(global: GlobalState, assetId: string): Ap
 const buildFuturesRowTrade = memoize((
   activity: ApiFuturesActivity,
   asset: ApiPerpsMarketAsset | undefined,
-  fills: ApiPerpsFill[] | undefined,
+  fill: ApiPerpsFill | undefined,
 ): PerpsOpenedTrade | undefined => {
-  const { operation } = activity;
-  if (!operation) return undefined;
+  if (!activity.operation) return undefined;
 
-  const fill = findPerpsOperationFill(operation, fills, undefined, asset?.name)
-    ?? buildFuturesActivityFill(activity, asset);
+  const trade = fill ?? buildFuturesActivityFill(activity, asset);
 
-  return fill && { fill, isPending: getIsActivityPendingForUser(activity) };
+  return trade && { fill: trade, isPending: getIsActivityPendingForUser(activity) };
+});
+
+const selectFuturesRows = memoize((byId: Record<string, ApiActivity> | undefined) => (
+  Object.values(byId ?? {})
+    .filter((activity): activity is ApiFuturesActivity => activity.kind === 'perps' && Boolean(activity.operation))
+));
+
+const matchFuturesActivityFillsMemoized = memoize((
+  byId: Record<string, ApiActivity> | undefined,
+  fills: ApiPerpsFill[] | undefined,
+) => {
+  if (!fills) return undefined;
+
+  return matchFuturesActivityFills(selectFuturesRows(byId), fills);
+});
+
+/**
+ * The trade of a row of the wallet feed, by the row ID, for every perps row of the current account whose trade the
+ * Futures history has loaded (`matchFuturesActivityFills`)
+ */
+export function selectFuturesActivityFills(global: GlobalState) {
+  return matchFuturesActivityFillsMemoized(
+    selectCurrentAccountState(global)?.activities?.byId,
+    selectCurrentAccountPerps(global)?.history?.fills,
+  );
+}
+
+const matchFuturesActivityQuotesMemoized = memoize((
+  byId: Record<string, ApiActivity> | undefined,
+  operations: Record<string, ApiPerpsOperation> | undefined,
+  receipts: Record<string, PerpsOperationReceipt> | undefined,
+) => {
+  if (!operations || !receipts) return undefined;
+
+  return matchFuturesActivityQuotes(selectFuturesRows(byId), operations, receipts);
+});
+
+const matchFuturesActivityWithdrawalStopsMemoized = memoize((
+  byId: Record<string, ApiActivity> | undefined,
+  operations: Record<string, ApiPerpsOperation> | undefined,
+  longOperations: ApiOperation[] | undefined,
+) => {
+  if (!operations) return undefined;
+
+  return matchFuturesActivityWithdrawalStops(selectFuturesRows(byId), operations, longOperations);
+});
+
+/**
+ * How the withdrawal of the proceeds stopped, by the row ID, for the perps rows of the current account whose close or
+ * reduce of this app traded and brought the wallet nothing (`matchFuturesActivityWithdrawalStops`)
+ */
+export function selectFuturesActivityWithdrawalStops(global: GlobalState) {
+  const accountState = selectCurrentAccountState(global);
+
+  return matchFuturesActivityWithdrawalStopsMemoized(
+    accountState?.activities?.byId,
+    accountState?.perpsOperations,
+    accountState?.operations,
+  );
+}
+
+/**
+ * The reviewed quote of the order of a row of the wallet feed, by the row ID, for every perps row of the current account
+ * that closes or reduces a position with an order this app placed (`matchFuturesActivityQuotes`)
+ */
+export function selectFuturesActivityQuotes(global: GlobalState) {
+  const accountState = selectCurrentAccountState(global);
+
+  return matchFuturesActivityQuotesMemoized(
+    accountState?.activities?.byId,
+    accountState?.perpsOperations,
+    accountState?.perpsReceipts,
+  );
+}
+
+const refreshOpenedTrade = memoize((
+  opened: PerpsOpenedTrade, accountFills?: ApiPerpsFill[], marketFills?: ApiPerpsFill[],
+): PerpsOpenedTrade => {
+  const key = getPerpsFillKey(opened.fill);
+  const matches = (item: ApiPerpsFill) => getPerpsFillKey(item) === key;
+  const account = accountFills?.find(matches);
+  const market = marketFills?.find(matches);
+  const marketFill = market ? mergePerpsFill(opened.fill, market) : opened.fill;
+  const fill = account ? mergePerpsFill(marketFill, account) : marketFill;
+  return areDeepEqual(fill, opened.fill) ? opened : { fill };
 });
 
 /**
@@ -195,7 +308,13 @@ const buildFuturesRowTrade = memoize((
  */
 export function selectPerpsOpenedTrade(global: GlobalState): PerpsOpenedTrade | undefined {
   const openedActivity = global.perps.openedActivity;
-  if (!openedActivity || 'fill' in openedActivity) return openedActivity;
+  if (!openedActivity || 'marginTopUp' in openedActivity) return undefined;
+  if ('fill' in openedActivity) {
+    const account = selectCurrentAccountPerps(global);
+    const { assetId } = openedActivity.fill;
+    const market = assetId ? account?.marketDetailById?.[assetId] : undefined;
+    return refreshOpenedTrade(openedActivity, account?.history?.fills, market?.history?.fills);
+  }
 
   const activities = selectCurrentAccountState(global)?.activities;
   const activity = activities?.byId[resolveReplacedActivityId(activities, openedActivity.walletActivityId)];
@@ -203,12 +322,25 @@ export function selectPerpsOpenedTrade(global: GlobalState): PerpsOpenedTrade | 
   return activity?.kind === 'perps' ? selectFuturesRowTrade(global, activity) : undefined;
 }
 
+export function selectPerpsOpenedMarginTopUp(global: GlobalState) {
+  const activity = global.perps.openedActivity;
+  if (!activity || !('marginTopUp' in activity)) return undefined;
+  const { marginTopUp } = activity;
+  if (marginTopUp.status !== 'pending') return marginTopUp;
+
+  const account = selectCurrentAccountPerps(global);
+  const market = account?.marketDetailById?.[marginTopUp.assetId];
+  return account?.history?.marginTopUps?.find((item) => (
+    item.activityId === marginTopUp.activityId && item.status !== 'pending'
+  )) ?? market?.history?.marginTopUps?.find((item) => item.activityId === marginTopUp.activityId) ?? marginTopUp;
+}
+
 /** The trade of a perps row of the wallet feed: the one the Futures history has loaded, or what the row knows of it */
 export function selectFuturesRowTrade(global: GlobalState, activity: ApiFuturesActivity) {
   const assetId = activity.operation?.assetId;
   const asset = assetId ? selectPerpsMarketAsset(global, assetId) : undefined;
 
-  return buildFuturesRowTrade(activity, asset, selectCurrentAccountPerps(global)?.history?.fills);
+  return buildFuturesRowTrade(activity, asset, selectFuturesActivityFills(global)?.[activity.id]);
 }
 
 /** The description of the market. The catalogue may leave it out, and the market detail brings it then. */
@@ -255,23 +387,26 @@ const selectHasPerpsTradeMemoized = memoize((operations: Record<string, ApiPerps
   return Object.values(operations).some(({ kind, state }) => kind !== 'withdraw' && state === 'completed');
 });
 
-/** The newest order still being sent. A failed, finished or uncertain record is not one of them. */
+/** Prefer a conflict on the selected market over a newer one on another market */
 export function selectPerpsBlockingOperation(
   global: GlobalState,
   assetId?: string,
   kind?: ApiPerpsOperationKind,
+  shouldWithdrawToWallet?: boolean,
 ): ApiPerpsOperation | undefined {
-  return selectBlockingOperations(global)?.find((operation) => {
-    const isReleasedElsewhere = operation.state === 'partial'
-      && operation.orderStatus === 'filled'
-      && operation.orderId !== undefined
-      && (operation.kind === 'close' || operation.kind === 'reduce')
-      && assetId !== undefined
-      && operation.assetId !== assetId
-      && (kind === 'close' || kind === 'reduce');
+  const running = selectBlockingOperations(global);
+  if (!assetId || !running?.length) return running?.[0];
 
-    return !isReleasedElsewhere;
-  });
+  const sameMarket = running.find((operation) => operation.assetId === assetId);
+  if (sameMarket) return sameMarket;
+  if (kind === 'open') return running.find((operation) => !operation.canOpenOtherMarkets);
+  if (kind === 'increase') {
+    return running.find((operation) => !operation.canOpenOtherMarkets || operation.reservedBalance === undefined);
+  }
+  if (kind === 'close' && !shouldWithdrawToWallet) {
+    return running.find((operation) => !operation.canCloseOtherMarkets);
+  }
+  return running[0];
 }
 
 const selectOperationsMemoized = memoize((operations: Record<string, ApiPerpsOperation>) => (
@@ -290,11 +425,8 @@ export function selectPerpsToastFeedback(global: GlobalState) {
 
   const account = selectCurrentAccountState(global);
   const operation = account?.perpsOperations?.[feedback.operationId];
-  if (!operation || operation.kind === 'leverage') return undefined;
-  // On Futures a failure is told by its banner, while a step whose outcome is unknown gets the toast as well
-  if (feedback.phase === 'failed' && selectOpenSection(global) === 'futures'
-    && !getPerpsUncertainStep(operation, account?.operations)) return undefined;
-
+  if (!operation || operation.kind === 'leverage' || isPerpsMarginChange(operation.kind)) return undefined;
+  // A failure tells in the toast on every screen, Futures included, beside its banner, as on iOS and Android
   return operation.kind === 'withdraw' || account?.perpsReceipts?.[feedback.operationId]?.quote ? feedback : undefined;
 }
 
@@ -311,6 +443,7 @@ export function selectPerpsTradeBlockReason(
   global: GlobalState,
   assetId: string,
   kind?: ApiPerpsOperationKind,
+  shouldWithdrawToWallet?: boolean,
 ): string | undefined {
   const unavailableReason = selectPerpsUnavailableReason(global);
   if (unavailableReason) return unavailableReason;
@@ -333,7 +466,7 @@ export function selectPerpsTradeBlockReason(
   const availability = selectPerpsMarketAsset(global, assetId)?.tradingAvailability;
   if (!availability?.isAvailable) return availability?.reason ?? 'PerpsUnavailable';
 
-  if (selectPerpsBlockingOperation(global, assetId, kind)) return PERPS_OPERATION_PENDING;
+  if (selectPerpsBlockingOperation(global, assetId, kind, shouldWithdrawToWallet)) return PERPS_OPERATION_PENDING;
 
   return undefined;
 }
@@ -362,9 +495,26 @@ export function selectIsPerpsOnboardingExpected(global: GlobalState) {
   return !selectPerpsBlockingOperation(global);
 }
 
-/** Positions are fresh for a minute after a read of every book, as on iOS */
-export function isPerpsSnapshotStale(snapshot?: PerpsAccountSnapshot) {
-  return !snapshot || snapshot.unavailableDexs.length > 0 || !isFresh(SNAPSHOT_MAX_AGE, snapshot.timestamp);
+/** Account totals require every book, while an isolated margin change needs only its own DEX */
+export function isPerpsSnapshotStale(snapshot?: PerpsAccountSnapshot, dex?: string) {
+  if (!snapshot || !isFresh(SNAPSHOT_MAX_AGE, snapshot.timestamp)) return true;
+
+  return dex === undefined ? snapshot.unavailableDexs.length > 0 : snapshot.unavailableDexs.includes(dex);
+}
+
+/** Keep the account warning until the stream has a mark for this market. */
+export function isPerpsPositionAtRisk(
+  position: ApiPerpsAccountPosition, live: ApiPerpsLiveContext | undefined, isSnapshotStale: boolean,
+) {
+  const threshold = position.liquidationWarningPrice;
+  if (isSnapshotStale || !live || live.isFallbackMark || !isPerpsNumber(threshold) || !isPerpsNumber(live.markPx)) {
+    return Boolean(position.isNearLiquidation);
+  }
+
+  const mark = Big(live.markPx);
+  if (mark.lte(0) || Big(threshold).lte(0)) return Boolean(position.isNearLiquidation);
+
+  return position.side === 'long' ? mark.lte(threshold) : mark.gte(threshold);
 }
 
 export function selectIsPerpsMarketStale(global: GlobalState) {
@@ -399,7 +549,7 @@ const isPerpsBalanceEnough = memoize((
   if (!isPerpsNumber(availableCollateral)) return false;
 
   const collateral = Big(availableCollateral);
-  return collateral.gte(minimum) && (!isPerpsNumber(amount) || collateral.gte(amount));
+  return collateral.gte(minimum) && (!isPerpsNumber(amount) || Big(value ?? 0).gte(amount));
 });
 
 /**

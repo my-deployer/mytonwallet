@@ -102,6 +102,6 @@ final class AgentChatToastPlacementTests: XCTestCase {
         XCTAssertEqual(composer.bounds.height, composer.intrinsicContentSize.height, accuracy: 0.5, "The toast squeezes nothing")
         let fieldTop = composer.convert(composer.inputBackgroundFrame, to: chat.view).minY
         XCTAssertEqual(toastView.frame.maxY, fieldTop - AgentVCLayout.toastSpacingToComposer, accuracy: 0.5)
-        XCTAssertEqual(AgentVCLayout.toastSpacingToComposer, 23, "Telegram's 12 pt over the messages' inset, 11 pt above the field")
+        XCTAssertEqual(AgentVCLayout.toastSpacingToComposer, 15, "As far as toasts stand above the toolbar of the main screens")
     }
 }

@@ -2,62 +2,61 @@ package io.mywallet.app_air.uifutures.viewControllers.futures.cells
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.text.Spannable
-import android.text.SpannableString
-import android.text.SpannableStringBuilder
+import android.graphics.drawable.Drawable
 import android.text.TextUtils
-import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.LinearLayout
 import androidx.appcompat.widget.AppCompatImageView
+import androidx.core.view.isGone
 import androidx.core.view.setPadding
 import androidx.core.view.updateLayoutParams
 import androidx.dynamicanimation.animation.FloatValueHolder
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import io.mywallet.app_air.icons.R as IconsR
+import io.mywallet.app_air.uicomponents.R as UIComponentsR
 import io.mywallet.app_air.uicomponents.commonViews.cells.activity.ActivityCell
+import io.mywallet.app_air.uicomponents.commonViews.cells.activity.PerpsActivityRow
+import io.mywallet.app_air.uicomponents.commonViews.cells.activity.PerpsBadgeLabel
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
-import io.mywallet.app_air.uicomponents.extensions.GradientDrawables
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.adaptiveFontSize
+import io.mywallet.app_air.uicomponents.image.Content
+import io.mywallet.app_air.uicomponents.image.WActivityImageView
+import io.mywallet.app_air.uicomponents.widgets.WEvaporateLabel
 import io.mywallet.app_air.uicomponents.widgets.WLabel
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.uicomponents.widgets.sensitiveDataContainer.WSensitiveDataContainer
-import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
-import io.mywallet.app_air.uifutures.viewControllers.futures.FuturesChangeArrowDrawable
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toFuturesAmountString
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.setAnimatedText
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.FuturesOperationActivity
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
+import io.mywallet.app_air.walletbasecontext.theme.ThemeManager
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
-import io.mywallet.app_air.walletbasecontext.theme.signColor
 import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
-import io.mywallet.app_air.walletbasecontext.utils.DateUtils
 import io.mywallet.app_air.walletbasecontext.utils.formatTime
+import io.mywallet.app_air.walletbasecontext.utils.formatTimeOrDate
 import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
 import io.mywallet.app_air.walletcontext.utils.AnimUtils.Companion.lerp
-import io.mywallet.app_air.walletcontext.utils.VerticalImageSpan
-import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
-import io.mywallet.app_air.walletcore.moshi.MApiPerpsActivityType
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
+import io.mywallet.app_air.walletcore.moshi.PerpsWithdrawalStop
 import java.util.Date
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 @SuppressLint("ViewConstructor")
 internal class FuturesActivityRowView(
     context: Context,
-    private val onTap: (MApiPerpsFill) -> Unit
+    private val onTap: (MApiPerpsFill) -> Unit,
+    private val onOperationTap: (String) -> Unit = {}
 ) : WView(context),
     WThemedView {
 
     private companion object {
         const val MASK_MIN_COLS = 4
         const val MASK_COLS_RANGE = 8
-        const val ARROW_PLACEHOLDER = "→"
-        const val ARROW_GAP = 6
     }
 
     private var ripple = WRippleDrawable.create(0f)
@@ -69,6 +68,13 @@ internal class FuturesActivityRowView(
         setPadding(iconSize / 4)
     }
 
+    // The icon of an order that runs as a long operation, with a clock or a cross in its corner, as a transfer's has, and
+    // of a failed trade, with a cross in its corner, as a failed swap's has
+    private val operationIconView = WActivityImageView(context, iconSize).apply {
+        id = generateViewId()
+        isGone = true
+    }
+
     private val topLeftLabel = WLabel(context).apply {
         setStyle(adaptiveFontSize(), WFont.Medium)
         setSingleLine()
@@ -77,27 +83,46 @@ internal class FuturesActivityRowView(
         gravity = Gravity.CENTER_VERTICAL
     }
 
-    private val badgeLabel = WLabel(context).apply {
-        setStyle(11f, WFont.Medium)
-        setPadding(3.5f.dp.roundToInt(), 0, 3.5f.dp.roundToInt(), 0)
-        gravity = Gravity.CENTER_VERTICAL
-        setSingleLine()
-    }
+    private val badgeLabel = PerpsBadgeLabel(context)
 
     private val bottomLeftLabel = WLabel(context).apply {
         setStyle(13f, WFont.Regular)
         setSingleLine()
     }
 
+    // The amount changes as token rows change theirs
     private val rightLabel = WSensitiveDataContainer(
-        WLabel(context).apply {
+        WEvaporateLabel(context).apply {
             setStyle(adaptiveFontSize())
             setSingleLine()
         },
         WSensitiveDataContainer.MaskConfig(0, 2, Gravity.END or Gravity.CENTER_VERTICAL)
-    ).apply { id = generateViewId() }
+    )
+
+    // What the amount is, as on iOS and Classic. Hidden balances hide it with its own bar, as the amount above it.
+    private val captionLabel = WSensitiveDataContainer(
+        WLabel(context).apply {
+            setStyle(13f, WFont.Regular)
+            setSingleLine()
+        },
+        WSensitiveDataContainer.MaskConfig(0, 2, Gravity.END or Gravity.CENTER_VERTICAL)
+    )
+
+    private val rightColumn = LinearLayout(context).apply {
+        id = generateViewId()
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.END
+        addView(rightLabel, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        addView(captionLabel, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+    }
 
     private var activity: MApiPerpsFill? = null
+    private var withdrawalStop: PerpsWithdrawalStop? = null
+    private var failedOrder: FuturesOperationActivity? = null
+    private var operation: FuturesOperationActivity? = null
+
+    // Whether the amount being set replaces the one of the same row, which it then animates to
+    private var animatesAmount = false
     private var heightSpringAnimation: SpringAnimation? = null
     var isRemoving = false
         private set
@@ -106,16 +131,27 @@ internal class FuturesActivityRowView(
         super.setupViews()
 
         background = ripple
-        setOnClickListener { activity?.let(onTap) }
+        clipChildren = false
+        setOnClickListener {
+            val activity = activity
+            if (activity != null) {
+                onTap(activity)
+            } else {
+                operation?.let { onOperationTap(it.id) }
+            }
+        }
         addView(iconView, LayoutParams(iconSize, iconSize))
+        addView(operationIconView, LayoutParams(iconSize + 2.dp, iconSize + 2.dp))
         addView(topLeftLabel, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-        addView(badgeLabel, LayoutParams(WRAP_CONTENT, 16.dp))
+        addView(badgeLabel, LayoutParams(WRAP_CONTENT, PerpsBadgeLabel.HEIGHT.dp))
         addView(bottomLeftLabel, LayoutParams(0, WRAP_CONTENT))
-        addView(rightLabel, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        addView(rightColumn, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         setConstraints {
             // Icon View
             toTop(iconView, ApplicationContextHolder.adaptiveIconTopMargin)
             toStart(iconView, 12f)
+            toTop(operationIconView, ApplicationContextHolder.adaptiveIconTopMargin)
+            toStart(operationIconView, 12f)
 
             // Top Left View
             toStart(topLeftLabel, ApplicationContextHolder.adaptiveContentStart)
@@ -124,12 +160,12 @@ internal class FuturesActivityRowView(
             centerYToCenterY(badgeLabel, topLeftLabel)
 
             // Right View
-            toEnd(rightLabel, 16f)
-            toCenterY(rightLabel)
+            toEnd(rightColumn, 16f)
+            toCenterY(rightColumn)
 
             // Bottom View
             startToStart(bottomLeftLabel, topLeftLabel)
-            endToStart(bottomLeftLabel, rightLabel, 8f)
+            endToStart(bottomLeftLabel, rightColumn, 8f)
             toBottom(bottomLeftLabel, 10f)
         }
     }
@@ -146,36 +182,90 @@ internal class FuturesActivityRowView(
         setMeasuredDimension(measuredWidth, MeasureSpec.getSize(heightMeasureSpec))
     }
 
-    /** Under a day header only the time is shown, as on the home screen. */
-    fun configure(activity: MApiPerpsFill, showsTimeOnly: Boolean) {
+    /**
+     * Under a day header only the time is shown, and in a card without day headers the time of today or else the date,
+     * as on the home screen. A failed trade reads as a failed swap does: its icon in red with a cross in the corner, and
+     * "Failed" before its date, and the amount and caption of [failedOrder], the order of this app it failed for, when
+     * there is one. A trade whose proceeds didn't reach the wallet ([withdrawalStop]) tells that before its date, marked
+     * as failed when the withdrawal failed.
+     */
+    fun configure(
+        activity: MApiPerpsFill,
+        showsTimeOnly: Boolean,
+        withdrawalStop: PerpsWithdrawalStop? = null,
+        failedOrder: FuturesOperationActivity? = null
+    ) {
+        animatesAmount = isAttachedToWindow && this.activity?.identity == activity.identity
         this.activity = activity
+        this.withdrawalStop = withdrawalStop
+        this.failedOrder = failedOrder
+        operation = null
+        val hasCornerIcon = activity.isShownFailed || activity.isPending
+        iconView.isGone = hasCornerIcon
+        operationIconView.isGone = !hasCornerIcon
+        badgeLabel.isGone = false
         rightLabel.setMaskCols(
             MASK_MIN_COLS + abs(activity.identity.hashCode() % MASK_COLS_RANGE)
         )
         topLeftLabel.text = activity.title
         badgeLabel.text = activity.badgeText
-        bottomLeftLabel.text = if (showsTimeOnly) {
+        val date = if (showsTimeOnly) {
             Date(activity.time).formatTime()
         } else {
-            DateUtils.formatDateAndTimeDotSeparated(activity.time)
+            Date(activity.time).formatTimeOrDate()
         }
-        iconView.setImageDrawable(
-            context.getDrawableCompat(
-                when {
-                    activity.isFailed ||
-                        activity.activityType == MApiPerpsActivityType.LIQUIDATED ||
-                        activity.isPartialLiquidation == true ->
-                        IconsR.drawable.ic_act_liquidated
+        bottomLeftLabel.text = when {
+            activity.isFailed -> "${LocaleController.getString("Failed")} · $date"
 
-                    activity.activityType == MApiPerpsActivityType.OPENED ||
-                        activity.activityType == MApiPerpsActivityType.INCREASED ->
-                        IconsR.drawable.ic_act_sent
+            withdrawalStop != null ->
+                "${LocaleController.getString(withdrawalStop.statusKey)} · $date"
 
-                    else -> IconsR.drawable.ic_act_received
-                }
-            )
-        )
+            activity.isPending -> "${LocaleController.getString("In Progress")} · $date"
+
+            else -> date
+        }
+        if (!hasCornerIcon) {
+            iconView.setImageDrawable(context.getDrawableCompat(iconRes(activity)))
+        }
         updateTheme()
+        animatesAmount = false
+    }
+
+    /**
+     * An order that runs as a long operation, or stopped, which its row opens as its toast does. It reads as a swap in
+     * progress or failed: its trade's title and badge, a clock or a cross in the corner of its icon, red once it failed,
+     * and the status before its date. One whose withdrawal may have gone through has neither.
+     */
+    fun configure(operation: FuturesOperationActivity, showsTimeOnly: Boolean) {
+        animatesAmount = isAttachedToWindow && this.operation?.id == operation.id
+        activity = null
+        withdrawalStop = null
+        failedOrder = null
+        this.operation = operation
+        rightLabel.setMaskCols(MASK_MIN_COLS + abs(operation.id.hashCode() % MASK_COLS_RANGE))
+        topLeftLabel.text = operation.title
+        badgeLabel.text = operation.badgeText
+        badgeLabel.isGone = operation.badgeText == null
+        val date = if (showsTimeOnly) {
+            Date(operation.time).formatTime()
+        } else {
+            Date(operation.time).formatTimeOrDate()
+        }
+        // A completed order stands in for its trade until that is read, with the date alone, as the trade has
+        bottomLeftLabel.text = when {
+            operation.isCompleted -> date
+            operation.note != null -> "${operation.note} · $date"
+            else -> "${LocaleController.getString(operation.statusKey)} · $date"
+        }
+        iconView.isGone = operation.hasCornerIcon
+        operationIconView.isGone = !operation.hasCornerIcon
+        if (!operation.hasCornerIcon) {
+            iconView.setImageDrawable(
+                context.getDrawableCompat(PerpsActivityRow.icon(operation.kind, operation.side))
+            )
+        }
+        updateTheme()
+        animatesAmount = false
     }
 
     /** Rounds the ripple at the bottom of a card whose background is drawn behind the list. */
@@ -230,76 +320,106 @@ internal class FuturesActivityRowView(
 
     override fun updateTheme() {
         ripple.rippleColor = WColor.BackgroundRipple.color
-        val activity = activity ?: return
-        iconView.background = if (
-            activity.isFailed ||
-            activity.activityType == MApiPerpsActivityType.LIQUIDATED ||
-            activity.isPartialLiquidation == true
-        ) {
-            GradientDrawables.redDrawable
-        } else {
-            GradientDrawables.blueDrawable
+        operation?.let {
+            updateOperationTheme(it)
+            return
         }
+        val activity = activity ?: return
+        val background = PerpsActivityRow.iconBackground(
+            PerpsActivityRow.kind(activity),
+            activity.isShownFailed
+        )
+        // Added margin the venue has yet to confirm reads as an order in progress does
+        if (activity.isShownFailed || activity.isPending) {
+            updateCornerIcon(iconRes(activity), background, activity.isShownFailed)
+        } else {
+            iconView.background = background
+        }
+        updateLabelColors()
+        val failedOrder = failedOrder
+        if (failedOrder != null) {
+            setAmount(failedOrder.amountText, failedOrder.amountColor.color)
+            setCaption(failedOrder.captionKey, activity.identity)
+        } else {
+            setAmount(
+                PerpsActivityRow.amount(activity),
+                PerpsActivityRow.amountColor(activity).color
+            )
+            setCaption(PerpsActivityRow.captionKey(activity), activity.identity)
+        }
+    }
+
+    private fun updateOperationTheme(operation: FuturesOperationActivity) {
+        val background = PerpsActivityRow.iconBackground(operation.kind, operation.isFailed)
+        if (operation.hasCornerIcon) {
+            updateCornerIcon(
+                PerpsActivityRow.icon(operation.kind, operation.side),
+                background,
+                operation.isFailed
+            )
+        } else {
+            iconView.background = background
+        }
+        updateLabelColors()
+        setAmount(operation.amountText, operation.amountColor.color)
+        // An order under way names what it puts in or realizes, as its trade will
+        setCaption(operation.captionKey, operation.id)
+    }
+
+    // The label takes its color when its text is set, so a theme change sets the text again
+    private fun setAmount(text: CharSequence, color: Int) {
+        val label = rightLabel.contentView
+        label.setTextColor(color)
+        if (animatesAmount) label.setAnimatedText(text, true) else label.animateText(text, false)
+    }
+
+    private fun updateLabelColors() {
         topLeftLabel.setTextColor(WColor.PrimaryText.color)
         bottomLeftLabel.setTextColor(WColor.SecondaryText.color)
-        badgeLabel.setTextColor(WColor.SecondaryText.color)
-        badgeLabel.setBackgroundColor(
-            WColor.SecondaryText.color.colorWithAlpha(26),
-            4f.dp
-        )
-        rightLabel.contentView.setTextColor(WColor.PrimaryText.color)
-        rightLabel.contentView.text = amountText(activity)
+        badgeLabel.updateTheme()
     }
 
-    private fun amountText(activity: MApiPerpsFill): CharSequence {
-        if (activity.isFailed) return LocaleController.getString("Failed")
-        val amount = activity.amount
-        return when (activity.activityType) {
-            MApiPerpsActivityType.OPENED -> amount.toFuturesAmountString()
-
-            MApiPerpsActivityType.INCREASED,
-            MApiPerpsActivityType.REDUCED -> {
-                val text = amount.toFuturesAmountString()
-                val previous = activity.previousAmount?.toFuturesAmountString()
-                    ?.takeIf { it != text }
-                    ?: return text
-                val arrow = FuturesChangeArrowDrawable().apply {
-                    setBounds(0, 0, intrinsicWidth, intrinsicHeight)
+    // The cross, or the clock of an order still running, follows the theme, as a transfer's does
+    private fun updateCornerIcon(imageRes: Int, background: Drawable, isFailed: Boolean) {
+        operationIconView.set(
+            Content(
+                image = Content.Image.Res(imageRes),
+                subImageRes = when {
+                    !isFailed -> 0
+                    ThemeManager.isDark -> IconsR.drawable.ic_failed_dark
+                    else -> IconsR.drawable.ic_failed
+                },
+                subImageAnimation = when {
+                    isFailed -> 0
+                    ThemeManager.isDark -> UIComponentsR.raw.clock_dark_gray
+                    else -> UIComponentsR.raw.clock_light_gray
                 }
-                SpannableStringBuilder(previous).apply {
-                    setSpan(
-                        ForegroundColorSpan(WColor.SecondaryText.color),
-                        0,
-                        previous.length,
-                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                    append(
-                        ARROW_PLACEHOLDER,
-                        VerticalImageSpan(arrow, ARROW_GAP.dp, ARROW_GAP.dp),
-                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                    append(text)
-                }
-            }
-
-            MApiPerpsActivityType.CLOSED -> colored(
-                amount.toFuturesAmountString(showPositiveSign = true),
-                amount.signColor().color
             )
+        )
+        operationIconView.imageView.setPadding(iconSize / 4)
+        operationIconView.imageView.background = background
+        operationIconView.updateTheme()
+    }
 
-            MApiPerpsActivityType.LIQUIDATED -> colored(
-                abs(amount).toFuturesAmountString(),
-                WColor.Red.color
-            )
+    private fun iconRes(activity: MApiPerpsFill): Int =
+        PerpsActivityRow.icon(PerpsActivityRow.kind(activity), activity.resolvedSide)
+
+    private fun setCaption(key: String?, maskSeed: String) {
+        captionLabel.contentView.text = key?.let(LocaleController::getString)
+        captionLabel.contentView.setTextColor(WColor.SecondaryText.color)
+        captionLabel.setMaskCols(if (key == null) 0 else PerpsActivityRow.captionMaskCols(maskSeed))
+        val wasGone = captionLabel.isGone
+        captionLabel.isGone = key == null
+        // A gone container takes no bar, so a caption shown again takes it once laid out, as on attaching
+        if (wasGone && key != null) {
+            captionLabel.contentView.post { captionLabel.updateProtectedView(false) }
         }
     }
 
-    private fun colored(text: String, color: Int): CharSequence = SpannableString(text).apply {
-        setSpan(
-            ForegroundColorSpan(color),
-            0,
-            text.length,
-            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-        )
-    }
+    private val MApiPerpsFill.isPending: Boolean
+        get() = status == "pending"
+
+    // A trade whose withdrawal of its proceeds failed reads as failed, as a failed trade does
+    private val MApiPerpsFill.isShownFailed: Boolean
+        get() = isFailed || withdrawalStop == PerpsWithdrawalStop.FAILED
 }

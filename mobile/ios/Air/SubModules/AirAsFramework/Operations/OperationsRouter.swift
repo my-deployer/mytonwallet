@@ -1,11 +1,13 @@
 import ProtectedAction
 import UIComponents
 import UIKit
+import UISwap
 import UIToken
 import WalletContext
 import WalletCore
 
-/// Opens what a long operation's toast or card leads to, and continues an operation that waits for the user
+/// Opens what a long operation's toast or card leads to, and continues an operation that waits for the user. Acting on
+/// an operation, as on its banner, puts its result toast away, which tells the same.
 @MainActor final class OperationsRouter {
     static let shared = OperationsRouter()
 
@@ -13,11 +15,14 @@ import WalletCore
 
     /// An operation that waits for authorization asks for it; any other opens its details
     func show(operationId: String) {
+        OperationResultToasts.shared.dismiss(operationId: operationId)
         guard let operation = OperationsStore.shared.operation(id: operationId), let presenter = topViewController() else { return }
         if operation.state == .needsAuthorization {
             finish(operation, from: presenter)
         } else if OperationDisplayAdapter.isPerpsOrder(operation) {
             PerpsCoordinator(accountId: operation.accountId).showRecordedOperation(operation, from: presenter)
+        } else if OperationDisplayAdapter.isSwapRoute(operation) {
+            SwapRouteFlows.showProgress(operation)
         } else {
             OperationAddons.addon(for: operation)?.showDetails(operation, presenter)
         }
@@ -25,8 +30,16 @@ import WalletCore
 
     /// Finishes an operation that waits for authorization, and clears one that stopped
     func `continue`(operationId: String) {
+        OperationResultToasts.shared.dismiss(operationId: operationId)
         guard let operation = OperationsStore.shared.operation(id: operationId) else { return }
         if operation.state == .needsAuthorization {
+            #if DEBUG
+            // A sample, which the SDK has no record of to resume, completes at once
+            if OperationSamples.isSample(id: operationId) {
+                OperationSamples.complete(operation)
+                return
+            }
+            #endif
             if let presenter = topViewController() { finish(operation, from: presenter) }
             return
         }
@@ -47,13 +60,23 @@ import WalletCore
     }
 
     /// Makes an operation that stopped again: an order comes up in its form over its market or position, filled in as it
-    /// was, or as the review of the close, and an add-on opens its own place. A withdrawal, or an order that traded and
-    /// only failed to send its proceeds to the wallet, opens the withdrawal of the Futures balance instead. The operation
-    /// is cleared once that has come up, so its banner stays while there is nothing in its place.
+    /// was, or as the review of the close, a swap route opens the swap form with its pair and amount, and an add-on opens
+    /// its own place. A withdrawal, or an order that traded and only failed to send its proceeds to the wallet, opens the
+    /// withdrawal of the Futures balance instead, and a close that left the rest of the position open opens the review of
+    /// closing what is left. The operation is cleared once that has come up, so its banner stays while there is nothing in
+    /// its place.
     func retry(operationId: String) {
+        OperationResultToasts.shared.dismiss(operationId: operationId)
+        let isPartialClose = OperationsStore.shared.operation(id: operationId).map(OperationDisplayAdapter.isPartialClose) == true
         guard let operation = OperationsStore.shared.operation(id: operationId),
-              operation.state == .needsAttention || operation.state == .failed else { return }
+              operation.isStopped || isPartialClose else { return }
         let clear: @MainActor () -> Void = { [self] in `continue`(operationId: operationId) }
+        if OperationDisplayAdapter.isSwapRoute(operation) {
+            Task {
+                if await SwapRouteFlows.retry(operation) { clear() }
+            }
+            return
+        }
         guard OperationDisplayAdapter.isPerpsOrder(operation), let order = operation.order else {
             if let addon = OperationAddons.addon(for: operation) {
                 addon.retry(operation)
@@ -62,7 +85,10 @@ import WalletCore
             return
         }
         let coordinator = PerpsCoordinator(accountId: operation.accountId)
-        if order.kind == "withdraw" || operation.stepState("trade") == "done" {
+        // The rest of a position a close left open closes as the position's own Close does
+        if isPartialClose {
+            if let origin = topWViewController() { coordinator.retryOrder(order, from: origin, onPresented: clear) }
+        } else if order.kind == "withdraw" || operation.stepState("trade") == "done" {
             if let presenter = topViewController() { coordinator.showBalanceWithdrawal(from: presenter, onPresented: clear) }
         } else if let origin = topWViewController() {
             coordinator.retryOrder(order, from: origin, onPresented: clear)
@@ -72,6 +98,8 @@ import WalletCore
     private func finish(_ operation: ApiOperation, from presenter: UIViewController) {
         if OperationDisplayAdapter.isPerpsOrder(operation) {
             PerpsCoordinator(accountId: operation.accountId).finishWithdrawal(operation, from: presenter)
+        } else if OperationDisplayAdapter.isSwapRoute(operation) {
+            SwapRouteFlows.finish(operation)
         } else {
             OperationAddons.addon(for: operation)?.finish(operation, presenter)
         }

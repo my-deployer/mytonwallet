@@ -5,8 +5,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PorterDuff
 import android.os.Build
-import android.text.Spannable
-import android.text.SpannableString
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -32,36 +32,57 @@ import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.base.showAlert
 import io.mywallet.app_air.uicomponents.commonViews.KeyValueRowView
 import io.mywallet.app_air.uicomponents.commonViews.ReversedCornerViewUpsideDown
+import io.mywallet.app_air.uicomponents.commonViews.cells.SwitchCell
+import io.mywallet.app_air.uicomponents.commonViews.confirmation.ConfirmationAsset
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToast
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastOverlay
 import io.mywallet.app_air.uicomponents.extensions.GradientDrawables
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingDp
 import io.mywallet.app_air.uicomponents.helpers.WFont
-import io.mywallet.app_air.uicomponents.helpers.spans.WTypefaceSpan
-import io.mywallet.app_air.uicomponents.helpers.typeface
+import io.mywallet.app_air.uicomponents.helpers.toFuturesAmountString
+import io.mywallet.app_air.uicomponents.helpers.toFuturesMoneyString
 import io.mywallet.app_air.uicomponents.image.Content
 import io.mywallet.app_air.uicomponents.image.WActivityImageView
 import io.mywallet.app_air.uicomponents.viewControllers.StatementsConsentVC
 import io.mywallet.app_air.uicomponents.widgets.WAlertLabel
 import io.mywallet.app_air.uicomponents.widgets.WButton
 import io.mywallet.app_air.uicomponents.widgets.WLabel
+import io.mywallet.app_air.uicomponents.widgets.menu.WMenuPopup
+import io.mywallet.app_air.uicomponents.widgets.menu.WMenuPopup.BackgroundStyle
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uifutures.FuturesPasscodeConfirmVC
 import io.mywallet.app_air.uifutures.FuturesScreen
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.pendingDepositAmount
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.FUTURES_SLIPPAGE_OPTIONS
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.budgetEstimate
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.feeEstimate
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.formatFuturesChange
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toFuturesAmountString
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.futuresHint
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.isolateInRtl
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.reviewedPrice
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toFuturesTokenEstimate
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toPriceString
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toSlippageString
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toTokenPaymentText
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toUsdcString
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.wrapLtrInRtl
 import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.FuturesActivityHeaderView
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.FuturesReceipt
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.presentFuturesOperationReceipt
+import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.FuturesOperationFlows
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.FuturesOperationHandoff
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.FuturesOrderFeedback
-import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.depositsFromWallet
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.futuresOperationSymbol
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.futuresOperationTitle
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.futuresSubmissionFailure
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.hasOrderFeedback
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.movesFunds
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.paysFromArbitrum
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsPresentation
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsRouter
+import io.mywallet.app_air.uifutures.viewControllers.statusRow.StatusRow
+import io.mywallet.app_air.uifutures.viewControllers.statusRow.StatusRowView
 import io.mywallet.app_air.uipasscode.ProtectedActionAuth
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeViewState
 import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
@@ -69,8 +90,10 @@ import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
-import io.mywallet.app_air.walletbasecontext.utils.toString
+import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
+import io.mywallet.app_air.walletcontext.utils.VerticalImageSpan
+import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
@@ -78,8 +101,8 @@ import io.mywallet.app_air.walletcore.moshi.MApiPerpsDraftRequest
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsNativePosition
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsOperation
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsQuote
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
 import io.mywallet.app_air.walletcore.moshi.PERPS_FUNDING_BALANCE
-import io.mywallet.app_air.walletcore.moshi.PERPS_FUNDING_NEAR
 import io.mywallet.app_air.walletcore.moshi.PERPS_OPERATION_COMPLETED
 import io.mywallet.app_air.walletcore.moshi.PERPS_OPERATION_FAILED
 import io.mywallet.app_air.walletcore.moshi.PERPS_OPERATION_PARTIAL
@@ -88,31 +111,97 @@ import io.mywallet.app_air.walletcore.moshi.PERPS_PARTIAL_FILL_ERROR
 import io.mywallet.app_air.walletcore.moshi.PERPS_PAYMENT_TOKEN_ID
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_CLOSE
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_INCREASE
+import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_MARGIN
+import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_MARGIN_REMOVAL
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_OPEN
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_REDUCE
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
+import io.mywallet.app_air.walletcore.moshi.isPerpsMarginChange
+import io.mywallet.app_air.walletcore.moshi.isPerpsSwapFunding
 import io.mywallet.app_air.walletcore.stores.AccountStore
+import io.mywallet.app_air.walletcore.stores.AuthStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.PerpsDemo
 import io.mywallet.app_air.walletcore.stores.PerpsStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
-import java.text.BreakIterator
-import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+/**
+ * A Futures order above its passcode, as on iOS: the position's summary, its coin with the direction and leverage on it
+ * and the amount, and what the order does under it
+ */
+internal fun futuresConfirmationHeader(context: Context, summary: View, title: String) =
+    LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(0, CONFIRM_HEADER_GAP.dp, 0, CONFIRM_HEADER_BOTTOM_PADDING.dp)
+        addView(summary, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        addView(
+            WLabel(context).apply {
+                setStyle(CONFIRM_TITLE_SIZE)
+                setLineHeight(CONFIRM_TITLE_LINE_HEIGHT)
+                gravity = Gravity.CENTER
+                setTextColor(WColor.PrimaryText)
+                text = title
+            },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                topMargin = CONFIRM_OPERATION_GAP.dp
+            }
+        )
+    }
+
+private const val CONFIRM_HEADER_GAP = 20
+private const val CONFIRM_HEADER_BOTTOM_PADDING = 32
+private const val CONFIRM_OPERATION_GAP = 8
+private const val CONFIRM_TITLE_SIZE = 16f
+private const val CONFIRM_TITLE_LINE_HEIGHT = 24f
 
 enum class FuturesPositionChange(
     private val kind: String,
     val titleKey: String,
-    val paymentKey: String
+    val paymentKey: String,
+    /** What the order did, as its receipt titles it */
+    val completedTitleKey: String,
+    /** What the order has set out to do with `%position%`, as the banners of a long operation say it */
+    val startedTitleKey: String
 ) {
-    INCREASE(PERPS_QUOTE_INCREASE, "Increase Position", "You Pay"),
-    REDUCE(PERPS_QUOTE_REDUCE, "Reduce Position", "You Receive"),
-    CLOSE(PERPS_QUOTE_CLOSE, "Close Position", "You Receive"),
-    OPEN(PERPS_QUOTE_OPEN, "Open Position", "You Pay");
+    REMOVE_MARGIN(
+        PERPS_QUOTE_MARGIN_REMOVAL,
+        "Remove Margin",
+        "You Receive",
+        "Margin Removed",
+        "Remove Margin"
+    ),
+    MARGIN(PERPS_QUOTE_MARGIN, "Add Margin", "You Pay", "Margin Added", "Add Margin"),
+    INCREASE(
+        PERPS_QUOTE_INCREASE,
+        "Increase Position",
+        "You Pay",
+        "Position Increased",
+        "\$perps_toast_increasing"
+    ),
+    REDUCE(
+        PERPS_QUOTE_REDUCE,
+        "Reduce Position",
+        "You Receive",
+        "Position Reduced",
+        "\$perps_toast_reducing"
+    ),
+    CLOSE(
+        PERPS_QUOTE_CLOSE,
+        "Close Position",
+        "You Receive",
+        "Position Closed",
+        "\$perps_toast_closing"
+    ),
+    OPEN(PERPS_QUOTE_OPEN, "Open Position", "You Pay", "Position Opened", "\$perps_toast_opening");
 
     companion object {
         fun of(quote: MApiPerpsQuote): FuturesPositionChange? =
@@ -129,7 +218,7 @@ class FuturesModifyReviewVC(
     private val position: MApiPerpsNativePosition?,
     private val displayName: String,
     initialQuote: MApiPerpsQuote,
-    private val draft: MApiPerpsDraftRequest
+    private var draft: MApiPerpsDraftRequest
 ) : WViewController(context),
     FuturesScreen,
     WalletCore.EventObserver {
@@ -144,14 +233,29 @@ class FuturesModifyReviewVC(
     private var submittingOperationId: String? = null
     private var orderFeedback: FuturesOrderFeedback? = null
 
-    // Takes an order that moves funds to the toast, which follows it as a long operation
+    // Hands an order that moves funds to its banners, which follow it as a long operation
     private var handoff: FuturesOperationHandoff? = null
     private var isRefreshing = false
     private var positionChanged = false
-    private var quote = initialQuote
+    private var quote = PerpsDemo.shortenExpiry(initialQuote)
+    private val change = FuturesPositionChange.of(initialQuote)!!
+    private val showsWithdrawalChoice = change == FuturesPositionChange.CLOSE
+    private val withdrawalSwitch: SwitchCell by lazy {
+        SwitchCell(
+            context,
+            LocaleController.getString("PerpsKeepFundsOnExchange"),
+            draft.withdrawToWallet == false,
+            isFirst = true,
+            isLast = true
+        ) { checked ->
+            draft = draft.copy(withdrawToWallet = !checked)
+            bindQuote()
+            updateTheme()
+            refreshReview()
+        }.apply { minimumHeight = PAYMENT_ROW_HEIGHT.dp }
+    }
 
     // A refreshed quote can only replace this review for the same operation.
-    private val change = FuturesPositionChange.of(initialQuote)!!
 
     private val margin
         get() = quote.previousCollateral?.toDoubleOrNull() ?: position?.invested
@@ -161,6 +265,10 @@ class FuturesModifyReviewVC(
             ?: 0.0
     private val badgeText
         get() = "${quote.leverage}x ${quote.side.title}"
+
+    // What a close comes out at, as its header shows it
+    private val closeResult
+        get() = quote.profitLoss?.toDoubleOrNull() ?: position?.pnl ?: 0.0
 
     private val scrollView = NestedScrollView(context).apply {
         id = View.generateViewId()
@@ -176,12 +284,29 @@ class FuturesModifyReviewVC(
         setLineHeight(20f)
         setPaddingDp(16, 12, 12, 12)
     }
+
+    // The row Futures home shows for data it couldn't update, as on iOS and Classic
+    private val pricesUpdatedRow = StatusRowView(context) {}.apply {
+        isVisible = false
+    }
+
+    private fun configureUpdateRow(title: String) {
+        pricesUpdatedRow.configure(
+            StatusRow(
+                io.mywallet.app_air.uifutures.R.drawable.ic_futures_status_updated,
+                title,
+                LocaleController.getString("\$perps_review_updated_message"),
+                isWarning = true
+            )
+        )
+    }
     private val reviewRows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private var expiryRefresh: Job? = null
 
     // Above the Confirm button rather than in the rows, so it shows without scrolling however tall the rows grow
     private val liquidationWarning by lazy { warningCard().apply { id = View.generateViewId() } }
     private val showsLiquidationWarning
-        get() = change != FuturesPositionChange.CLOSE
+        get() = change != FuturesPositionChange.CLOSE && !isPerpsMarginChange(quote.kind)
 
     private val bottomPanel by lazy { ReversedCornerViewUpsideDown(context, scrollView) }
 
@@ -201,8 +326,10 @@ class FuturesModifyReviewVC(
 
         content.addView(headerCard, sectionLayoutParams())
         content.addView(reviewNotice, sectionLayoutParams())
+        content.addView(pricesUpdatedRow, sectionLayoutParams())
         content.addView(reviewRows, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         bindQuote()
+        scheduleExpiryRefresh()
 
         scrollView.addView(content, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         view.addView(scrollView, ConstraintLayout.LayoutParams(MATCH_PARENT, 0))
@@ -233,6 +360,7 @@ class FuturesModifyReviewVC(
             styleCard(reviewRows.getChildAt(index))
         }
         if (showsLiquidationWarning) styleCard(liquidationWarning)
+        pricesUpdatedRow.updateTheme()
     }
 
     override fun insetsUpdated() {
@@ -300,35 +428,125 @@ class FuturesModifyReviewVC(
         headerCard.removeAllViews()
         headerCard.addView(headerView(), FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         reviewRows.removeAllViews()
-        if (change == FuturesPositionChange.CLOSE) addCloseSections() else addChangeSections()
+        when (change) {
+            FuturesPositionChange.REMOVE_MARGIN,
+            FuturesPositionChange.MARGIN -> {
+                if (quote.funding != PERPS_FUNDING_BALANCE) addSection(paymentRow())
+                val changes = quote.marginChanges(sizeDecimals).map { row(it.first, it.second) }
+                val fees = listOfNotNull(
+                    quote.bridgeFee.takeIf { (it.toDoubleOrNull() ?: 0.0) > 0 }?.let {
+                        row("PerpsBridgeFee", "$it USDC")
+                    },
+                    quote.networkFeeText()?.let { row("Network Fee", it) }
+                )
+                addSection(card(changes + fees))
+                if (change == FuturesPositionChange.REMOVE_MARGIN) {
+                    addSection(noticeCard(LocaleController.getString("PerpsMarginRemovalWarning")))
+                }
+            }
+
+            FuturesPositionChange.CLOSE -> addCloseSections()
+
+            else -> addChangeSections()
+        }
     }
 
-    private fun refreshReview() {
+    private val needsSlippageQuote: Boolean
+        get() = quote.slippage != null && draft.slippage != null && draft.slippage != quote.slippage
+
+    private val needsWithdrawalQuote: Boolean
+        get() = (draft.withdrawToWallet != false) != (quote.withdrawToWallet != false)
+
+    /**
+     * An automatic refresh that fails leaves the quote, which Confirm then asks for again. With
+     * [isRenewal], Confirm goes on with the new quote if its terms are no worse. When
+     * [isConfirming], a dialog says why the passcode didn't come, so the user looks at the new
+     * prices before confirming again. A quote the user asked for with another slippage brings no
+     * row about updated prices.
+     */
+    private fun refreshReview(
+        isAutomatic: Boolean = false,
+        isConfirming: Boolean = false,
+        isRenewal: Boolean = false,
+        hasFeeChanged: Boolean = false
+    ) {
         if (isRefreshing) return
+        val isWithdrawalChange = needsWithdrawalQuote
+        val isSlippageChange = needsSlippageQuote
         isRefreshing = true
+        if (showsWithdrawalChoice) withdrawalSwitch.isEnabled = false
         confirmButton.isLoading = true
         scope.launch {
-            val refreshed = prepareFuturesQuote(accountId, draft, loadsFunding = false)
+            val refreshed = prepareFuturesQuote(
+                accountId,
+                draft,
+                loadsFunding = false,
+                confirmedQuoteId = quote.id.takeIf { isRenewal }
+            )
             isRefreshing = false
             confirmButton.isLoading = false
-            val updated = refreshed.quote
+            if (showsWithdrawalChoice) withdrawalSwitch.isEnabled = true
+            val updated = refreshed.quote?.takeIf {
+                !isSlippageChange || it.slippage == draft.slippage
+            }
             if (refreshed.error in POSITION_CHANGED_ERRORS ||
                 (updated != null && !quote.matchesReviewedPosition(updated))
             ) {
                 showPositionChanged()
                 return@launch
             }
+            if (updated == null && isAutomatic) {
+                scheduleExpiryRefresh()
+                return@launch
+            }
             if (updated == null) {
                 showAlert(
                     LocaleController.getString("Error"),
-                    failureText(refreshed.error)
+                    failureText(refreshed.error, refreshed.errorDetails)
                 )
                 return@launch
             }
-            quote = updated
+            if (isSlippageChange) PerpsStore.slippage = updated.slippage
+            quote = PerpsDemo.shortenExpiry(updated)
             bindQuote()
             updateTheme()
-            updateReviewNotice(pricesUpdatedText())
+            if (isRenewal && quote.confirmedWorstPrice != null) {
+                updateReviewNotice(null)
+                scheduleExpiryRefresh()
+                confirm()
+                return@launch
+            }
+            val title = if (hasFeeChanged) {
+                LocaleController.getString(PERPS_NETWORK_FEE_CHANGED_ERROR)
+            } else {
+                LocaleController.getString("\$perps_review_updated_title")
+            }
+            configureUpdateRow(title)
+            updateReviewNotice(null, arePricesUpdated = !isSlippageChange && !isWithdrawalChange)
+            scheduleExpiryRefresh()
+            if (isConfirming) {
+                showAlert(
+                    title,
+                    LocaleController.getString("\$perps_review_updated_message")
+                )
+            }
+        }
+    }
+
+    // As in Classic, a quote that expires on screen is asked for again, so the prices the user
+    // confirms are current. While a confirmation runs or another screen covers this one, the next
+    // try comes a little later.
+    private fun scheduleExpiryRefresh() {
+        expiryRefresh?.cancel()
+        expiryRefresh = scope.launch {
+            val expiresIn = quote.expiresAt - System.currentTimeMillis()
+            delay((expiresIn + 1_000).coerceAtLeast(EXPIRY_RETRY_MS))
+            val isShown = window?.topViewController === this@FuturesModifyReviewVC
+            if (isShown && submittingOperationId == null && !positionChanged) {
+                refreshReview(isAutomatic = true)
+            } else if (!positionChanged) {
+                scheduleExpiryRefresh()
+            }
         }
     }
 
@@ -336,52 +554,48 @@ class FuturesModifyReviewVC(
         accountId == refreshed.accountId && assetId == refreshed.assetId &&
             kind == refreshed.kind && side == refreshed.side &&
             previousSize == refreshed.previousSize &&
-            previousLeverage == refreshed.previousLeverage && isCross == refreshed.isCross
+            previousLeverage == refreshed.previousLeverage && isCross == refreshed.isCross &&
+            (!isPerpsMarginChange(kind) || matchesMargin(refreshed))
+
+    private fun MApiPerpsQuote.matchesMargin(refreshed: MApiPerpsQuote): Boolean =
+        refreshed.marginTopUp != null && refreshed.marginTopUp?.error == null &&
+            refreshed.funding == funding &&
+            refreshed.swapDeposit?.tokenId == swapDeposit?.tokenId &&
+            refreshed.marginTopUp?.amount == marginTopUp?.amount &&
+            previousCollateral == refreshed.previousCollateral &&
+            collateral == refreshed.collateral && entryPrice == refreshed.entryPrice &&
+            paymentAmount == refreshed.paymentAmount && leverage == refreshed.leverage
 
     private fun showPositionChanged() {
         positionChanged = true
+        if (showsWithdrawalChoice) withdrawalSwitch.isEnabled = false
         confirmButton.isEnabled = false
         updateReviewNotice(LocaleController.getString("PerpsPositionChanged"))
     }
 
-    private fun updateReviewNotice(text: CharSequence?) {
-        val isVisible = text != null
+    /** Shows [text] in the alert, or the row of updated prices, or neither. */
+    private fun updateReviewNotice(text: CharSequence?, arePricesUpdated: Boolean = false) {
+        val isVisible = text != null || arePricesUpdated
         val systemAnimationsAllowed =
             !DEBUG_MODE || Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
                 ValueAnimator.areAnimatorsEnabled()
         val animates = content.isLaidOut && WGlobalStorage.getAreAnimationsActive() &&
             systemAnimationsAllowed
-        if (reviewNotice.isVisible != isVisible && animates) {
+        val changes = reviewNotice.isVisible != (text != null) ||
+            pricesUpdatedRow.isVisible != arePricesUpdated
+        if (changes && animates) {
             val transition = TransitionSet()
                 .addTransition(ChangeBounds().addTarget(reviewRows))
-                .addTransition(Fade().addTarget(reviewNotice))
+                .addTransition(Fade().addTarget(reviewNotice).addTarget(pricesUpdatedRow))
                 .setDuration(AnimationConstants.VERY_QUICK_ANIMATION)
                 .setInterpolator(DecelerateInterpolator())
             TransitionManager.beginDelayedTransition(content, transition)
         }
         if (text != null) reviewNotice.text = text
-        reviewNotice.isVisible = isVisible
+        reviewNotice.isVisible = text != null
+        pricesUpdatedRow.isVisible = arePricesUpdated
         if (isVisible && scrollView.scrollY > 0) {
             if (animates) scrollView.smoothScrollTo(0, 0) else scrollView.scrollTo(0, 0)
-        }
-    }
-
-    private fun pricesUpdatedText(): CharSequence {
-        val text = LocaleController.getString("PerpsReviewUpdated")
-        val sentences = BreakIterator.getSentenceInstance(
-            Locale.forLanguageTag(LocaleController.activeLanguage.langCode)
-        ).apply { setText(text) }
-        val end = sentences.following(0)
-        if (end <= 0 || end >= text.length) return text
-
-        val title = text.substring(0, end).trimEnd()
-        return SpannableString("$title\n${text.substring(end).trimStart()}").apply {
-            setSpan(
-                WTypefaceSpan(WFont.Medium.typeface),
-                0,
-                title.length,
-                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
         }
     }
 
@@ -389,34 +603,65 @@ class FuturesModifyReviewVC(
         addSection(card(listOf(positionSizeRow())))
         addSection(
             card(
-                listOf(
-                    row(priceTitle("\$perps_asset_price"), markPriceText()),
+                listOfNotNull(
+                    row(priceTitle("\$perps_asset_price"), reviewPriceText()),
+                    slippageRow(),
                     row(
                         "Liquidation Price",
                         formatFuturesChange(
                             quote.liquidationPrice,
                             quote.estimatedLiquidationPrice,
                             isAfterKnown = false,
-                            isPrice = true
+                            isPrice = true,
+                            sizeDecimals = sizeDecimals
                         ),
                         "\$perps_liquidation_price_hint"
                     )
                 )
             )
         )
-        addSection(card(listOf(reviewPaymentRow())))
-        quote.estimatedRemainingCollateral?.toDoubleOrNull()?.takeIf { it > 0 }?.let {
+        val breakdown = quote.openPayment?.breakdown
+        if (breakdown != null) {
+            val feesHint = if (isPerpsSwapFunding(quote.funding)) {
+                "PerpsOpenSwapFeesHint"
+            } else {
+                "\$perps_fees_hint"
+            }
             addSection(
                 card(
                     listOf(
+                        reviewPaymentRow(),
                         row(
-                            "PerpsUnallocatedCollateral",
-                            it.toUsdcString(futuresPaymentSymbol, isEstimated = true),
-                            "PerpsUnallocatedCollateralHint"
+                            "Position Margin",
+                            quote.estimatedCollateral.budgetEstimate(futuresPaymentSymbol)
+                        ),
+                        row("Fees", breakdown.feeEstimate(futuresPaymentSymbol), feesHint),
+                        row(
+                            "PerpsFreeRemainder",
+                            breakdown.remaining.budgetEstimate(futuresPaymentSymbol),
+                            "PerpsFreeRemainderHint"
                         )
                     )
                 )
             )
+        } else {
+            val networkFee = quote.openPayment?.networkFee?.let {
+                row("Network Fee", it.amount.toFuturesTokenEstimate(it.symbol))
+            }
+            addSection(card(listOfNotNull(reviewPaymentRow(), networkFee)))
+            quote.estimatedRemainingCollateral?.toDoubleOrNull()?.takeIf { it > 0 }?.let {
+                addSection(
+                    card(
+                        listOf(
+                            row(
+                                "PerpsUnallocatedCollateral",
+                                it.toUsdcString(futuresPaymentSymbol, isEstimated = true),
+                                "PerpsUnallocatedCollateralHint"
+                            )
+                        )
+                    )
+                )
+            }
         }
         if (quote.switchesToUnified == true) {
             addSection(noticeCard(LocaleController.getString("PerpsSwitchesToUnifiedAccount")))
@@ -436,9 +681,9 @@ class FuturesModifyReviewVC(
         return LocaleController.getStringWithKeyValues(
             "PerpsReviewPositionSizeHint",
             listOf(
-                "%collateral%" to newMargin.toFuturesAmountString(),
+                "%collateral%" to wrapLtrInRtl(newMargin.toFuturesAmountString()),
                 "%leverage%" to quote.leverage.toString(),
-                "%position_size%" to size.toFuturesAmountString()
+                "%position_size%" to wrapLtrInRtl(size.toFuturesAmountString())
             )
         )
     }
@@ -453,12 +698,13 @@ class FuturesModifyReviewVC(
                 listOf(
                     row(
                         "Invested",
-                        invested?.toFuturesAmountString() ?: "—",
+                        invested?.toFuturesMoneyString() ?: "—",
                         "\$perps_invested_hint"
                     ),
+                    // With cents rounded half up, as the value of a token row on Home
                     row(
                         "Current Value",
-                        value?.toFuturesAmountString() ?: "—",
+                        value?.toFuturesMoneyString() ?: "—",
                         "\$perps_current_value_hint"
                     )
                 )
@@ -466,30 +712,87 @@ class FuturesModifyReviewVC(
         )
         addSection(
             card(
-                listOf(
+                listOfNotNull(
                     row(
                         priceTitle("\$perps_price_when_opened"),
-                        entryPrice?.toPriceString() ?: "—"
+                        entryPrice?.toPriceString(sizeDecimals) ?: "—"
                     ),
-                    row(priceTitle("\$perps_price_now"), markPriceText())
+                    row(priceTitle("\$perps_price_now"), reviewPriceText()),
+                    slippageRow()
                 )
             )
         )
         addSection(paymentRow())
+        if (showsWithdrawalChoice) addSection(withdrawalSwitch)
+    }
+
+    // How far the order may fill from the price above. The row opens a menu of others under its
+    // value, and its hint's icon explains it.
+    private fun slippageRow(): KeyValueRowView? {
+        val slippage = quote.slippage?.let { draft.slippage ?: it } ?: return null
+        return row("Max. Slippage", slippageText(slippage), "\$perps_max_slippage_hint").apply {
+            valueLabel.setPadding(16.dp, 14.dp, 0, 14.dp)
+            setOnClickListener { presentSlippageMenu(valueLabel, slippage) }
+        }
+    }
+
+    private fun slippageText(slippage: Double) =
+        SpannableStringBuilder(slippage.toSlippageString()).apply {
+            val arrow = context.getDrawableCompat(
+                io.mywallet.app_air.icons.R.drawable.ic_arrows_14
+            )?.mutate() ?: return@apply
+            arrow.setTint(WColor.SecondaryText.color)
+            arrow.setBounds(0, 0, 7.dp, 14.dp)
+            append("  ")
+            append(" ", VerticalImageSpan(arrow), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+
+    private fun presentSlippageMenu(anchor: View, current: Double) {
+        if (isRefreshing || submittingOperationId != null || positionChanged) return
+        WMenuPopup.present(
+            anchor,
+            FUTURES_SLIPPAGE_OPTIONS.map { option ->
+                WMenuPopup.Item(
+                    WMenuPopup.Item.Config.SelectableItem(
+                        option.toSlippageString(),
+                        null,
+                        option == current
+                    ),
+                    onTap = { changeSlippage(option) }
+                )
+            },
+            popupWidth = WRAP_CONTENT,
+            positioning = WMenuPopup.Positioning.BELOW,
+            isAlignedToEnd = true,
+            windowBackgroundStyle = BackgroundStyle.Cutout.fromView(anchor, roundRadius = 16f.dp)
+        )
+    }
+
+    // The quote binds the order to its slippage, so another one asks for a new quote, and later
+    // orders keep it until the app restarts
+    private fun changeSlippage(slippage: Double) {
+        if (isRefreshing || slippage == (draft.slippage ?: quote.slippage)) return
+        draft = draft.copy(slippage = slippage)
+        bindQuote()
+        updateTheme()
+        if (needsSlippageQuote) refreshReview()
     }
 
     private fun priceTitle(key: String) =
         LocaleController.getStringWithKeyValues(key, listOf("%asset%" to displayName))
 
-    private fun markPriceText() = quote.markPrice.toDoubleOrNull()?.toPriceString() ?: "—"
+    private val sizeDecimals get() = PerpsStore.assetsById[quote.assetId]?.szDecimals
+
+    private fun reviewPriceText() =
+        quote.reviewedPrice.toDoubleOrNull()?.toPriceString(sizeDecimals) ?: "—"
 
     private fun paymentRow() = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = PAYMENT_ROW_HEIGHT.dp
         setPaddingRelative(12.dp, 0, 20.dp, 0)
-        val near = quote.nearIntents?.takeIf { quote.funding == PERPS_FUNDING_NEAR }
-        val paymentTokenId = near?.tokenId ?: PERPS_PAYMENT_TOKEN_ID
+        val swap = quote.swapDeposit?.takeIf { isPerpsSwapFunding(quote.funding) }
+        val paymentTokenId = swap?.tokenId ?: PERPS_PAYMENT_TOKEN_ID
         addView(
             WActivityImageView(context, 28.dp).apply {
                 chainSize = 12.dp
@@ -497,7 +800,9 @@ class FuturesModifyReviewVC(
                     TokenStore.getToken(paymentTokenId)?.let {
                         Content.of(it, showChain = true)
                     }?.let {
-                        if (quote.funding == PERPS_FUNDING_BALANCE) {
+                        if (quote.funding == PERPS_FUNDING_BALANCE ||
+                            draft.withdrawToWallet == false
+                        ) {
                             it.copy(subImageRes = MBlockchain.hyperliquid.icon)
                         } else {
                             it
@@ -507,8 +812,10 @@ class FuturesModifyReviewVC(
             },
             LinearLayout.LayoutParams(30.dp, 30.dp)
         )
-        val title = LocaleController.getString(change.paymentKey)
-        val hint = if (paysForPosition) null else receiveEstimateHint()
+        val title = LocaleController.getString(
+            if (draft.withdrawToWallet == false) "PerpsToFuturesBalance" else change.paymentKey
+        )
+        val hint = if (paysForPosition || needsWithdrawalQuote) null else receiveEstimateHint()
         addView(
             LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -544,7 +851,7 @@ class FuturesModifyReviewVC(
                 setStyle(17f)
                 setSingleLine()
                 setTextColor(WColor.PrimaryText.color)
-                text = paymentText()
+                text = if (needsWithdrawalQuote) "—" else paymentText()
             },
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
         )
@@ -573,8 +880,18 @@ class FuturesModifyReviewVC(
             PerpsStore.assetsById[quote.assetId],
             quote.side,
             badgeText,
-            quote.profitLoss?.toDoubleOrNull() ?: position?.pnl ?: 0.0,
+            closeResult,
             showsSign = true
+        )
+    } else if (isPerpsMarginChange(quote.kind)) {
+        // The collateral change excludes deposit fees.
+        FuturesActivityHeaderView(
+            context,
+            PerpsStore.assetsById[quote.assetId],
+            quote.side,
+            badgeText,
+            (quote.marginTopUp?.amount ?: quote.paymentAmount).toDoubleOrNull(),
+            amountSymbol = FuturesReceipt.USDC
         )
     } else {
         FuturesActivityHeaderView(
@@ -597,7 +914,7 @@ class FuturesModifyReviewVC(
 
     private fun row(key: String, value: CharSequence, hintKey: String? = null) =
         KeyValueRowView(context, LocaleController.getString(key), value).apply {
-            hintKey?.let { setHint { showAlert(this.key, LocaleController.getString(it)) } }
+            hintKey?.let { setHint { showAlert(this.key, futuresHint(it)) } }
         }
 
     private fun reviewPaymentRow(): KeyValueRowView {
@@ -639,7 +956,8 @@ class FuturesModifyReviewVC(
     }
 
     private val paysForPosition: Boolean
-        get() = change == FuturesPositionChange.OPEN || change == FuturesPositionChange.INCREASE
+        get() = change == FuturesPositionChange.OPEN || change == FuturesPositionChange.INCREASE ||
+            change == FuturesPositionChange.MARGIN
 
     private fun receiveEstimateHint(): String? =
         quote.estimatedReceiveAmount?.toDoubleOrNull()?.let {
@@ -650,23 +968,24 @@ class FuturesModifyReviewVC(
         }
 
     private fun paymentText(): String {
-        val near = quote.nearIntents?.takeIf {
+        val swap = quote.swapDeposit?.takeIf {
             paysForPosition &&
-                quote.funding == PERPS_FUNDING_NEAR
+                isPerpsSwapFunding(quote.funding)
         }
-        if (near != null) {
-            return near.amountIn.toDoubleOrNull()?.toString(
-                near.decimals.coerceAtMost(6),
-                near.symbol,
-                near.decimals.coerceAtMost(6),
-                smartDecimals = true,
-                forceCurrencyToRight = true
-            ).orEmpty().ifEmpty { "—" }
+        if (swap != null) {
+            return (quote.openPayment?.transferAmount ?: swap.amountIn).toDoubleOrNull()
+                ?.toTokenPaymentText(swap.symbol) ?: "—"
         }
-        val amount = (if (paysForPosition) quote.chargedAmount else quote.estimatedReceiveAmount)
-            ?.toDoubleOrNull()
-            ?: return "—"
-        return amount.toUsdcString(futuresPaymentSymbol, isEstimated = !paysForPosition)
+        if (isPerpsMarginChange(quote.kind)) return quote.paymentAmount + " USDC"
+        val amount = if (paysForPosition) {
+            quote.displayPaymentAmount
+        } else {
+            quote.estimatedReceiveAmount
+        }
+        return amount?.toDoubleOrNull()?.toUsdcString(
+            futuresPaymentSymbol,
+            isEstimated = !paysForPosition
+        ) ?: "—"
     }
 
     private fun noticeCard(text: String) = WLabel(context).apply {
@@ -703,7 +1022,9 @@ class FuturesModifyReviewVC(
 
     private fun confirm() {
         if (submittingOperationId != null || isRefreshing || positionChanged) return
-        if (window?.topViewController !== this || !isOrderAllowed(quote)) return
+        // The quote can still have the other destination if its refresh failed
+        val withdrawsToWallet = draft.withdrawToWallet != false
+        if (window?.topViewController !== this || !isOrderAllowed(quote, withdrawsToWallet)) return
         if (change != FuturesPositionChange.REDUCE && change != FuturesPositionChange.CLOSE &&
             !WGlobalStorage.isFuturesRiskDisclosureAccepted()
         ) {
@@ -728,8 +1049,13 @@ class FuturesModifyReviewVC(
             )
             return
         }
-        if (quote.expiresAt <= System.currentTimeMillis()) {
-            refreshReview()
+        if (quote.expiresAt <= System.currentTimeMillis() ||
+            needsWithdrawalQuote || needsSlippageQuote
+        ) {
+            refreshReview(
+                isConfirming = true,
+                isRenewal = !needsWithdrawalQuote && !needsSlippageQuote
+            )
             return
         }
         updateReviewNotice(null)
@@ -747,36 +1073,39 @@ class FuturesModifyReviewVC(
                             createConfirmationHeader(),
                             LocaleController.getString("Confirm")
                         ),
-                        task = task
+                        task = task,
+                        extraAuthUsages = extraAuthUsages(reviewedQuote)
                     )
                 )
             }
         )
     }
 
-    private fun createConfirmationHeader() = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(0, CONFIRM_HEADER_GAP.dp, 0, CONFIRM_HEADER_BOTTOM_PADDING.dp)
-        addView(headerView(), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        addView(
-            WLabel(context).apply {
-                setStyle(16f)
-                setLineHeight(24f)
-                gravity = Gravity.CENTER
-                setTextColor(WColor.PrimaryText)
-                text = LocaleController.getString(change.titleKey)
-            },
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                topMargin = CONFIRM_OPERATION_GAP.dp
-            }
-        )
-    }
+    /** The swap history proof and origin transfer share the confirmation. */
+    private fun extraAuthUsages(quote: MApiPerpsQuote) = if (quote.swapDeposit != null) 2 else 0
 
-    private fun isOrderAllowed(quote: MApiPerpsQuote): Boolean {
+    private fun releaseAuthUsages(quote: MApiPerpsQuote, enclaveToken: String) =
+        AuthStore.releaseAuthUsages(enclaveToken, 1 + extraAuthUsages(quote))
+
+    private fun createConfirmationHeader() = futuresConfirmationHeader(
+        context,
+        headerView(),
+        LocaleController.getString(change.titleKey)
+    )
+
+    private fun isOrderAllowed(quote: MApiPerpsQuote, withdrawsToWallet: Boolean): Boolean {
         val refusal = if (!ConfigStore.isFuturesEnabled ||
             AccountStore.activeAccountId != accountId
         ) {
             "This action is no longer available."
+        } else if (PerpsStore.pendingOperation(
+                accountId,
+                quote.assetId,
+                quote.kind,
+                withdrawsToWallet
+            ) != null
+        ) {
+            "PerpsOperationPending"
         } else {
             ConfigStore.perpsRegionAccess.tradeRefusalCode(quote.kind) ?: return true
         }
@@ -787,7 +1116,8 @@ class FuturesModifyReviewVC(
     /** Signs the quote shown at confirmation, even if it has expired since. */
     private fun submit(reviewedQuote: MApiPerpsQuote, enclaveToken: String) {
         if (submittingOperationId != null) return
-        if (!isOrderAllowed(reviewedQuote)) {
+        if (!isOrderAllowed(reviewedQuote, reviewedQuote.withdrawToWallet != false)) {
+            releaseAuthUsages(reviewedQuote, enclaveToken)
             popPasscodeIfShown()
             return
         }
@@ -808,13 +1138,17 @@ class FuturesModifyReviewVC(
                 estimatedLiquidationPrice = null
             )
         )
-        val handoff = FuturesOperationHandoff(
-            accountId,
-            operationId,
-            waitsForDeposit = reviewedQuote.depositsFromWallet
-        ) {
+        val handoff = FuturesOperationHandoff(accountId, operationId) { handedOff ->
             submittingOperationId = null
-            finish()
+            // The order goes on after the passcode, so the toast says what it has set out to do, and its banners
+            // follow it
+            finishWithSuccessToast(
+                handedOff.id,
+                title = startedTitle(),
+                onCovered = ::finish,
+                onTap = { screen -> OperationsRouter.open(screen, handedOff.id) },
+                namesPosition = false
+            )
         }.takeIf { reviewedQuote.movesFunds }
         handoff?.start()
         this.handoff = handoff
@@ -827,14 +1161,19 @@ class FuturesModifyReviewVC(
         val execution = PerpsStore.execute(
             operation,
             submit = {
-                WalletCore.call(
-                    ApiMethod.Perps.ExecuteReviewedOrder(
-                        accountId,
-                        enclaveToken,
-                        reviewedQuote.id,
-                        operationId
-                    )
-                )
+                try {
+                    WalletCore.call(
+                        ApiMethod.Perps.ExecuteReviewedOrder(
+                            accountId,
+                            enclaveToken,
+                            reviewedQuote.id,
+                            operationId
+                        )
+                    ).also { releaseAuthUsages(reviewedQuote, enclaveToken) }
+                } catch (e: JSWebViewBridge.ApiError) {
+                    releaseAuthUsages(reviewedQuote, enclaveToken)
+                    throw e
+                }
             },
             resolveFailure = ::futuresSubmissionFailure
         )
@@ -842,20 +1181,49 @@ class FuturesModifyReviewVC(
         scope.launch {
             val result = execution.await()
             if (submittingOperationId != operationId) return@launch
-            // Ended before the toast took it, so the review says how it ended
+            // Ended before the banners took it, so the review says how it ended
             handoff?.stop()
             submittingOperationId = null
-            view.unlockView()
-            confirmButton.isLoading = false
-            if (feedback != null && result.state == PERPS_OPERATION_COMPLETED &&
-                result.error != PERPS_PARTIAL_FILL_ERROR
+            if (result.state == PERPS_OPERATION_RUNNING &&
+                !isPerpsMarginChange(reviewedQuote.kind)
             ) {
-                feedback.dismissConfirmation(result) { dismissed ->
-                    window?.dismissLastNav(onCompletion = dismissed) ?: false
-                }
+                // Its banner follows it from here
+                feedback?.releaseConfirmation(operationId)
+                window?.dismissNav(navigationController)
                 return@launch
             }
+            view.unlockView()
+            confirmButton.isLoading = false
             feedback?.keepInReview(result)
+            // The receipt follows the margin transfer to completion.
+            if (isPerpsMarginChange(reviewedQuote.kind) &&
+                (
+                    result.state == PERPS_OPERATION_COMPLETED ||
+                        result.state == PERPS_OPERATION_RUNNING
+                    )
+            ) {
+                showMarginReceipt(reviewedQuote, result)
+                return@launch
+            }
+            if (result.state == PERPS_OPERATION_COMPLETED &&
+                result.error != PERPS_PARTIAL_FILL_ERROR
+            ) {
+                finishWithSuccessToast(
+                    result.id,
+                    LocaleController.getString(change.completedTitleKey),
+                    onCovered = ::finish,
+                    onTap = { screen ->
+                        FuturesOperationFlows.showOrder(
+                            screen,
+                            accountId,
+                            result.assetId,
+                            result.kind,
+                            result.orderId
+                        )
+                    }
+                )
+                return@launch
+            }
             when (result.state) {
                 PERPS_OPERATION_COMPLETED -> {
                     if (result.error != PERPS_PARTIAL_FILL_ERROR) {
@@ -878,7 +1246,10 @@ class FuturesModifyReviewVC(
                         return@launch
                     }
                     if (result.error in REVIEW_CHANGED_ERRORS) {
-                        refreshReview()
+                        // A failed refresh must not let Confirm reuse a consumed quote.
+                        quote = quote.copy(expiresAt = 0L)
+                        val hasFeeChanged = result.error == PERPS_NETWORK_FEE_CHANGED_ERROR
+                        refreshReview(isConfirming = true, hasFeeChanged = hasFeeChanged)
                         return@launch
                     }
                     showAlert(
@@ -902,16 +1273,97 @@ class FuturesModifyReviewVC(
                     showAlert(
                         LocaleController.getString("Error"),
                         LocaleController.getString("PerpsExecutionUnknown"),
-                        buttonPressed = ::finish
+                        buttonPressed = {
+                            if (result.isUnconfirmed) {
+                                PerpsStore.dismissOperationStatus(result.id)
+                            }
+                            finish()
+                        }
                     )
                 }
             }
         }
     }
 
-    private fun failureText(error: String?): String = when (error) {
+    // The review closes under the toast, which opens what the order changed and holds back the order's banner. A title
+    // that names the position, such as "Closing 10x Long BTC", leaves the amount alone under it.
+    private fun finishWithSuccessToast(
+        operationId: String,
+        title: String,
+        onCovered: () -> Unit,
+        onTap: (WViewController) -> Unit,
+        namesPosition: Boolean = true
+    ) {
+        val navigationController = navigationController ?: return
+        val asset = PerpsStore.assetsById[quote.assetId]
+        // A long opens green and a short red, and a close or a reduction lights as it comes out: green at a profit and
+        // red at a loss, as the close's result and the position's profit or loss show
+        val isRed = when (change) {
+            FuturesPositionChange.OPEN,
+            FuturesPositionChange.INCREASE,
+            FuturesPositionChange.REMOVE_MARGIN,
+            FuturesPositionChange.MARGIN -> quote.side == MApiPerpsSide.SHORT
+
+            FuturesPositionChange.CLOSE -> closeResult < 0
+
+            FuturesPositionChange.REDUCE -> {
+                val current = PerpsStore.snapshotFor(accountId)?.positions
+                    ?.firstOrNull { it.assetId == quote.assetId } ?: position
+                (current?.pnl ?: 0.0) < 0
+            }
+        }
+        val tint = if (isRed) SuccessToast.Tint.RED else SuccessToast.Tint.GREEN
+        val window = navigationController.window
+        SuccessToastOverlay.play(
+            navigationController,
+            SuccessToast(
+                tint,
+                title,
+                if (namesPosition) {
+                    "${wrapLtrInRtl(asset?.name ?: displayName)} $badgeText · " +
+                        isolateInRtl(paymentText())
+                } else {
+                    paymentText()
+                },
+                listOfNotNull(asset?.let { ConfirmationAsset.Market(it.image, it.isRwaStock) })
+            ),
+            onCovered = onCovered,
+            onTap = { window.topViewController?.let(onTap) }
+        )
+        OperationsPresentation.holdBannerUnderSuccessToast(operationId)
+    }
+
+    // What the order has set out to do, such as "Closing 10x Long BTC"
+    private fun startedTitle(): String {
+        val position = LocaleController.getStringWithKeyValues(
+            "\$perps_feedback_position",
+            listOf(
+                "%leverage%" to "${quote.leverage}x",
+                "%direction%" to quote.side.title,
+                "%asset%" to (PerpsStore.assetsById[quote.assetId]?.name ?: displayName)
+            )
+        )
+        return LocaleController.getStringWithKeyValues(
+            change.startedTitleKey,
+            listOf("%position%" to position)
+        )
+    }
+
+    private fun showMarginReceipt(reviewed: MApiPerpsQuote, result: MApiPerpsOperation) {
+        val window = window ?: return
+        window.dismissLastNav(onCompletion = {
+            if (AccountStore.activeAccountId == accountId) {
+                window.topViewController?.presentFuturesOperationReceipt(
+                    result.copy(reviewedQuote = reviewed),
+                    fill = null
+                )
+            }
+        })
+    }
+
+    private fun failureText(error: String?, details: JSONObject? = null): String = when (error) {
         "InsufficientBalance" -> LocaleController.getString("Insufficient Balance")
-        else -> futuresErrorText(error.orEmpty())
+        else -> futuresErrorText(error.orEmpty(), details)
     }
 
     // The text refers to the amount below
@@ -933,11 +1385,14 @@ class FuturesModifyReviewVC(
         const val HEADER_VERTICAL_PADDING = 24
         const val BUTTON_BOTTOM_MARGIN = 16
         const val WARNING_ICON_SIZE = 40
-        const val CONFIRM_HEADER_GAP = 20
-        const val CONFIRM_HEADER_BOTTOM_PADDING = 32
-        const val CONFIRM_OPERATION_GAP = 8
         const val PAYMENT_ROW_HEIGHT = 50
+        const val EXPIRY_RETRY_MS = 5_000L
         val POSITION_CHANGED_ERRORS = setOf("PerpsPositionChanged", "PerpsPositionExists")
-        val REVIEW_CHANGED_ERRORS = setOf(PERPS_QUOTE_EXPIRED_ERROR, PERPS_REVIEW_CHANGED_ERROR)
+        val REVIEW_CHANGED_ERRORS =
+            setOf(
+                PERPS_QUOTE_EXPIRED_ERROR,
+                PERPS_REVIEW_CHANGED_ERROR,
+                PERPS_NETWORK_FEE_CHANGED_ERROR
+            )
     }
 }

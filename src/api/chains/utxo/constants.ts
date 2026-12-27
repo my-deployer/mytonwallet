@@ -5,6 +5,8 @@ import {
   UTXO_TESTNET_RPC_URL,
 } from '../../../config';
 
+export const UTXO_EDGE_CACHE_MS = 10000;
+
 export const UTXO_ADDRESS_TYPES = ['legacy', 'wrapped-segwit', 'segwit', 'taproot'] as const;
 
 export type UtxoAddressType = typeof UTXO_ADDRESS_TYPES[number];

@@ -6,10 +6,34 @@ import Testing
 import WalletContext
 import WalletResources
 
-@Suite("Sell 100%")
+@Suite("Token trade amounts")
 @MainActor
 struct TokenTradeMaxAmountTests {
     init() { _ = WalletResourcesBundle.bundle.load() }
+
+    @Test
+    func usdcTopUpPreservesTheExactAmountAcrossPaymentMethods() {
+        withDependencies {
+            $0[_TokenStore.self] = TokenStore
+            $0[_BalancesStore.self] = _BalancesStore.liveValue
+        } operation: {
+            let context = AccountContext(source: .constant(MAccount(
+                id: "usdc-buy-0-mainnet", title: nil, type: .mnemonic,
+                byChain: [.arbitrum: .init(address: "0x1111111111111111111111111111111111111111")]
+            )))
+            let usdc = PerpsFormatting.usdc
+            let swap = SwapModel(delegate: MaxAmountDelegate.shared, defaults: .init(tokenIn: .ARBITRUM, tokenOut: usdc),
+                                 defaultSellingAmount: nil, accountContext: context, estimateLoader: { _, _ in throw CancellationError() })
+            defer { swap.estimate.pause() }
+            let model = TokenTradeModel(swap: swap, direction: .buy, token: usdc, accountContext: context)
+            model.prefillUsdc("233.000001", preferCard: true)
+            #expect(model.cardCurrency != nil)
+            #expect(model.input.text == "233.000001")
+            model.selectToken(.ARBITRUM)
+            #expect(model.cardCurrency == nil)
+            #expect(model.typedTokenAmount.amount == 233_000_001)
+        }
+    }
 
     @Test
     func `selling rejects USD and accepts EUR without changing the token amount`() {
@@ -51,7 +75,7 @@ struct TokenTradeMaxAmountTests {
     func `100% for a card becomes the card maximum, while a larger typed amount stays an error`() async throws {
         let model = makeSale(balance: TokenAmount.fromDouble(3_000, .TONCOIN).amount)
         defer { model.swap.estimate.pause() }
-        let cardMaximum = TokenAmount.fromDouble(try #require(Moonpay.Offramp.limitsByTokenId[TONCOIN_TOKEN_ID]), .TONCOIN).amount
+        let cardMaximum = TokenAmount.fromDouble(2_000, .TONCOIN).amount
         model.useFraction(100)
 
         model.selectCard(.EUR)
@@ -69,6 +93,19 @@ struct TokenTradeMaxAmountTests {
         #expect(model.hasAmountError)
         #expect(!model.canContinue)
         #expect(model.actionTitle == lang("Insufficient Balance"))
+    }
+
+    @Test
+    func `100% for a card leaves the transfer fee when the balance is below the provider limit`() async {
+        let model = makeSale(balance: 1_000_000_000_000)
+        defer { model.swap.estimate.pause() }
+        model.selectCard(.EUR)
+        await model.refreshCardMaximum()
+        model.useFraction(100)
+
+        #expect(model.typedTokenAmount.amount == 999_990_000_000)
+        #expect(!model.hasAmountError)
+        #expect(model.canContinue)
     }
 
     @Test
@@ -105,7 +142,12 @@ private func makeSale(balance: BigInt, response: ApiSwapEstimateResponse? = nil)
             return SwapEstimateUpdate(changedFrom: request.side, estimatedAmounts: nil, backendMaxAmount: nil,
                                       stateUpdate: SwapEstimateResult(changedFrom: request.side, response: response))
         })
-        let model = TokenTradeModel(swap: swap, direction: .sell, token: .TONCOIN, accountContext: context)
+        let model = TokenTradeModel(swap: swap, direction: .sell, token: .TONCOIN, accountContext: context,
+                                    checkDraft: { chain, options in
+            #expect(chain == .ton)
+            #expect(options.accountId == id)
+            return try transferDraft()
+        })
         model.isTokenAmount = true
         return model
     }
@@ -119,6 +161,16 @@ private func feeResponse() throws -> ApiSwapEstimateResponse {
         "impact": 0.1, "dieselStatus": DieselStatus.notAvailable.rawValue,
         "networkFee": "0.1", "realNetworkFee": "0.05", "swapFeePercent": 0,
         "ourFee": "0", "ourFeePercent": 0
+    ]))
+}
+
+/// A transfer to the card provider with a fee of 0.01 GRAM.
+private func transferDraft() throws -> ApiCheckTransactionDraftResult {
+    try JSONDecoder().decode(ApiCheckTransactionDraftResult.self, from: JSONSerialization.data(withJSONObject: [
+        "explainedFee": [
+            "isGasless": false, "canTransferFullBalance": true,
+            "fullFee": ["precision": "exact", "terms": ["native": "10000000"], "nativeSum": "10000000"],
+        ],
     ]))
 }
 

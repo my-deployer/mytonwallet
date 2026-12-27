@@ -1,5 +1,10 @@
 import type {
-  ApiBaseCurrency, ApiCurrencyRates, ApiDappTransfer, ApiNetwork, ApiTokenWithPrice,
+  ApiBaseCurrency,
+  ApiCurrencyRates,
+  ApiDappTransfer,
+  ApiDappTransferDangerTitle,
+  ApiNetwork,
+  ApiTokenWithPrice,
 } from '../../api/types';
 import type { Account, GlobalState } from '../types';
 import { SignDataState, TransferState, WalletConnectPayState } from '../types';
@@ -52,13 +57,19 @@ const selectCurrentDappTransferTotalsMemoized = memoize((
   };
 
   let isScam = false;
+  let isUnknown = false;
   let isDangerous = false;
+  let dangerTitle: ApiDappTransferDangerTitle | undefined;
   let hasStateInit = false;
   let nftCount = 0;
 
   for (const transaction of transactions ?? []) {
     if (transaction.isScam) isScam = true;
-    if (transaction.isDangerous) isDangerous = true;
+    if (transaction.isUnknown) isUnknown = true;
+    if (transaction.isDangerous) {
+      isDangerous = true;
+      dangerTitle ??= transaction.dangerTitle;
+    }
     if (transaction.stateInit) hasStateInit = true;
 
     addTokenIdAmount(
@@ -76,7 +87,9 @@ const selectCurrentDappTransferTotalsMemoized = memoize((
   return {
     amountsByTokenId,
     isScam,
+    isUnknown,
     isDangerous,
+    dangerTitle,
     hasStateInit,
     nftCount,
   };

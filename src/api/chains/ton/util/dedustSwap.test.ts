@@ -2,7 +2,7 @@ import type { Cell, TupleItem } from '@ton/core';
 import { Address, beginCell, TupleReader } from '@ton/core';
 
 import { buildTokenId } from '../../../../util/tokenId';
-import { isTransferPayloadDangerous } from '../../../dappProtocols/adapters/tonConnect';
+import { getTransferPayloadDanger } from '../../../dappProtocols/adapters/tonConnect';
 import { parsePayloadBase64 } from './metadata';
 
 const mockGetContractInfo = jest.fn();
@@ -101,14 +101,14 @@ describe('DeDust native swap payload classification', () => {
       poolAddress: POOL, toTokenId: buildTokenId('ton', DUST.toString()), toToken: DUST_TOKEN,
       minimumAmountOut: 2_586_492_350n, recipientAddress: Address.parse(SIGNER).toString(), deadline: 1792711027,
     });
-    expect(isTransferPayloadDangerous(result, SIGNER)).toBe(false);
+    expect(getTransferPayloadDanger(result, SIGNER).isUnknown).toBe(false);
   });
 
   it('requires a client that supports the swap presentation', async () => {
     for (const supportsDedustSwap of [undefined, false]) {
       const result = await parsePayloadBase64('mainnet', VAULT, CAPTURED_PAYLOAD, { ...OPTIONS, supportsDedustSwap });
       expect(result.type).toBe('unknown');
-      expect(isTransferPayloadDangerous(result, SIGNER)).toBe(true);
+      expect(getTransferPayloadDanger(result, SIGNER).isUnknown).toBe(true);
     }
     expect(mockGetContractInfo).not.toHaveBeenCalled();
   });
@@ -134,7 +134,7 @@ describe('DeDust native swap payload classification', () => {
     mockFetchToken.mockResolvedValue(metadata);
     const result = await parsePayloadBase64('mainnet', VAULT, CAPTURED_PAYLOAD, OPTIONS);
     expect(result.type).toBe('unknown');
-    expect(isTransferPayloadDangerous(result, SIGNER)).toBe(true);
+    expect(getTransferPayloadDanger(result, SIGNER).isUnknown).toBe(true);
   });
 
   it('supports absent notifications and an explicit signer recipient', async () => {
@@ -160,7 +160,7 @@ describe('DeDust native swap payload classification', () => {
   ] as const)('keeps %s unknown', async (_name, options) => {
     const result = await parsePayloadBase64('mainnet', VAULT, buildPayload(options), OPTIONS);
     expect(result.type).toBe('unknown');
-    expect(isTransferPayloadDangerous(result, SIGNER)).toBe(true);
+    expect(getTransferPayloadDanger(result, SIGNER).isUnknown).toBe(true);
   });
 
   it.each([

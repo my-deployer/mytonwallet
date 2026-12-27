@@ -6,7 +6,9 @@ import type {
   TransportSubscriptionHandlers,
 } from './types';
 
+import Deferred from '../../util/Deferred';
 import { balanceRefreshRequests } from '../common/polling/balanceRefresh';
+import { tokenRepository } from '../db';
 import { setupTransportConnection } from './polling';
 
 const mockSdk = {
@@ -27,12 +29,8 @@ jest.mock('./BackendTransportSdk', () => ({
   getBackendTransportSdk: () => mockSdk,
 }));
 
-jest.mock('./sidecar', () => ({
-  ingestOffCatalogTokens: jest.fn().mockResolvedValue(undefined),
-  applyActivitySidecars: ({ activities, hasMore }: AccountInitData['activities']) => ({ activities, hasMore }),
-  readPastEmptyActivityPages: (...args: unknown[]) => (
-    jest.requireActual('./sidecar').readPastEmptyActivityPages(...args)
-  ),
+jest.mock('../db', () => ({
+  tokenRepository: { bulkPut: jest.fn().mockResolvedValue(undefined) },
 }));
 
 // TON pages its NFTs with a pause between the pages
@@ -59,6 +57,7 @@ const makeActivitiesPush = (
 const makeTransfer = (id: string, nftAddress?: string, isIncoming = false) => ({
   id,
   kind: 'transaction',
+  metadata: {},
   tokenId: 'ton:native',
   type: nftAddress ? 'nftTransferred' : undefined,
   nftAddress,
@@ -89,7 +88,8 @@ describe('setupTransportConnection', () => {
   let stop: NoneToVoidFunction;
   let onSubscribe: NonNullable<TransportSubscriptionHandlers['onSubscribe']>;
   let onInit: NonNullable<TransportSubscriptionHandlers['onInit']>;
-  let onBeforeActivitiesPush: NonNullable<TransportSubscriptionHandlers['onBeforeActivitiesPush']>;
+  let onBalancesPush: NonNullable<TransportSubscriptionHandlers['onBalancesPush']>;
+  let onActivitiesPush: NonNullable<TransportSubscriptionHandlers['onActivitiesPush']>;
   let onNftsPush: NonNullable<TransportSubscriptionHandlers['onNftsPush']>;
 
   const getUpdateTypes = () => onUpdate.mock.calls.map(([update]) => update.type);
@@ -100,7 +100,8 @@ describe('setupTransportConnection', () => {
     mockSdk.subscribe.mockImplementation((_scope: unknown, handlers: TransportSubscriptionHandlers) => {
       onSubscribe = handlers.onSubscribe!;
       onInit = handlers.onInit!;
-      onBeforeActivitiesPush = handlers.onBeforeActivitiesPush!;
+      onBalancesPush = handlers.onBalancesPush!;
+      onActivitiesPush = handlers.onActivitiesPush!;
       onNftsPush = handlers.onNftsPush!;
       return { destroy: jest.fn() };
     });
@@ -321,6 +322,24 @@ describe('setupTransportConnection', () => {
     expect(getNftUpdates().at(-1)).toMatchObject({ isFullLoading: false, streamedAddresses: ['a', 'b'] });
   });
 
+  it.each(['balances', 'activities'])('drops the %s push if polling stops while caching its tokens', async (event) => {
+    const caching = new Deferred<undefined>();
+    jest.mocked(tokenRepository.bulkPut).mockReturnValueOnce(caching.promise);
+    const tokenAddress = `jetton-${event}`;
+    const tokenId = `ton:${tokenAddress}`;
+    const tokens = { [tokenId]: { name: 'Jetton', symbol: 'JET', tokenId, tokenAddress, decimals: 9, chain: 'ton' } };
+    const applied = event === 'balances'
+      ? onBalancesPush({ type: 'updateBalances', accountId: ACCOUNT_ID, chain: 'ton', balances: {}, tokens })
+      : onActivitiesPush({ ...makeActivitiesPush('ton', []), tokens });
+
+    stop();
+    caching.resolve(undefined);
+    await applied;
+
+    // The tokens belong to every account, but the push belongs to the stopped subscription.
+    expect(getUpdateTypes()).toEqual(['updateTokens']);
+  });
+
   it('applies an activity push that moves an NFT at once, though the NFTs of its chain still load', async () => {
     mockSdk.getAccountNfts.mockReturnValueOnce(createNftPage().promise);
 
@@ -328,7 +347,8 @@ describe('setupTransportConnection', () => {
     await flushAsyncWork();
 
     // The balances and the activities that come after it are applied at once too
-    expect(onBeforeActivitiesPush(makeActivitiesPush('ton', [makeTransfer('1', 'c', true)]))).toBeUndefined();
+    await onActivitiesPush(makeActivitiesPush('ton', [makeTransfer('1', 'c', true)]));
+    expect(getUpdateTypes().at(-1)).toBe('newActivities');
   });
 
   it('keeps an NFT an activity brought while the NFTs of its chain loaded, though the pages lack it', async () => {
@@ -338,7 +358,7 @@ describe('setupTransportConnection', () => {
     await onInit(makeInitData({ ton: { nfts: [makeNft('a')], hasMore: true } }));
     await flushAsyncWork();
     // The wallet receives `c` while the second page, read before, is in flight
-    void onBeforeActivitiesPush({
+    await onActivitiesPush({
       ...makeActivitiesPush('ton', [makeTransfer('1', 'c', true)]),
       nfts: { c: makeNft('c') },
     });
@@ -355,7 +375,7 @@ describe('setupTransportConnection', () => {
     await onInit(makeInitData({ ton: { nfts: [makeNft('a')], hasMore: true } }));
     await flushAsyncWork();
     // The backend keys the NFTs of a push by chain and address, as one contract may hold a token on two chains
-    void onBeforeActivitiesPush({
+    await onActivitiesPush({
       ...makeActivitiesPush('ton', [makeTransfer('1', 'ton:c', true)]),
       nfts: { 'ton:c': makeNft('c') },
     });
@@ -371,11 +391,11 @@ describe('setupTransportConnection', () => {
 
     await onInit(makeInitData({ ton: { nfts: [makeNft('a')], hasMore: true } }));
     await flushAsyncWork();
-    void onBeforeActivitiesPush(makeActivitiesPush('ton', [
+    await onActivitiesPush(makeActivitiesPush('ton', [
       makeTransfer('1', 'd'),
       { ...makeTransfer('2', 'e', true), status: 'failed' } as ApiActivity,
     ]));
-    void onBeforeActivitiesPush(makeActivitiesPush('solana', [makeTransfer('3', 'f', true)]));
+    await onActivitiesPush(makeActivitiesPush('solana', [makeTransfer('3', 'f', true)]));
     secondPage.resolve({ nfts: [makeNft('b')], hasMore: false });
     await flushAsyncWork();
 

@@ -1107,3 +1107,7 @@ extension NftDetailsBaseVC: UIGestureRecognizerDelegate {
         gestureRecognizer === inlinePinchGesture && otherGestureRecognizer is UIPanGestureRecognizer
     }
 }
+
+extension NftDetailsBaseVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .collectibles }
+}

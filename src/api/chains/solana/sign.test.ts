@@ -25,6 +25,11 @@ import solanaSdk from './index';
 import { signPayload } from './sign';
 import { getSignDataRefusal } from './signData';
 
+// Every account here keeps its key, so none signs on a Ledger
+jest.mock('../../common/accounts', () => ({
+  ...jest.requireActual('../../common/accounts'),
+  fetchMaybeLedgerWallet: jest.fn(),
+}));
 jest.mock('./auth', () => ({
   ...jest.requireActual('./auth'),
   fetchPrivateKeyString: jest.fn(),

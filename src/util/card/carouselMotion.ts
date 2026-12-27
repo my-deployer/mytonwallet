@@ -1,29 +1,69 @@
-import type { Point } from './surfaceMotion';
-
-import { clamp } from '../math';
-import { spring } from './surfaceMotion';
+import { clamp, lerp } from '../math';
 
 const MAX_ROTATION_DEGREES = 15;
 const ROTATION_PER_CARD_OFFSET = 1.7;
 const PERSPECTIVE_PER_WIDTH = 150 / 84;
 const PIVOT_PER_WIDTH = 0.6;
-const SNAP_FREQUENCY = 40;
-const SNAP_SETTLED_DISTANCE_PX = 0.5;
-const SNAP_SETTLED_VELOCITY_PX_PER_S = 12;
-const DEFAULT_IDLE_DELAY_MS = 16;
+// The perspective of the native NFT cover flow for its 144 pt tile
+const COVER_FLOW_TILE = 144;
+const COVER_FLOW_PERSPECTIVE = 150;
+const COVER_FLOW_NEIGHBOR_OPACITY = 0.5;
+const COVER_FLOW_NEIGHBOR_SCALE = 0.92;
+
+/**
+ * The distance between the centres of a card of the cover flow and its neighbour, whose turned and shrunk outer edge
+ * peeks out
+ */
+export function getCoverFlowNeighborDistance(width: number, peek: number) {
+  const { project } = getTurn(1, width, getCoverFlowPerspective(width));
+  const outerEdge = width / 2;
+
+  return outerEdge + peek - COVER_FLOW_NEIGHBOR_SCALE * project(outerEdge);
+}
 
 /** Native cover flow `P * T(pivot) * Ry * T(-pivot)`, including projected inner-edge correction */
 export function getCarouselPose(cardOffset: number, width: number) {
+  const { matrix, project } = getTurn(cardOffset, width, PERSPECTIVE_PER_WIDTH * width);
+  const innerEdge = cardOffset > 0 ? -width / 2 : width / 2;
+
+  return {
+    matrix,
+    edgeCorrection: (innerEdge - project(innerEdge)) * Math.min(1, Math.abs(cardOffset)),
+  };
+}
+
+/**
+ * The centre of a card of the cover flow from the centre of the strip, and its turn, as in the native NFT cover flow.
+ * A neighbour is half transparent and a little smaller. Farther cards fade out right behind it, turned and shrunk the
+ * same way, so that only the neighbour peeks out. The scale applies to the turned card, about its centre.
+ */
+export function getCoverFlowPose(cardOffset: number, width: number, neighborDistance: number) {
+  const distance = Math.abs(cardOffset);
+  const nearness = Math.min(1, distance);
+
+  return {
+    center: clamp(cardOffset, -1, 1) * neighborDistance,
+    matrix: getTurn(cardOffset, width, getCoverFlowPerspective(width)).matrix,
+    scale: lerp(1, COVER_FLOW_NEIGHBOR_SCALE, nearness),
+    opacity: lerp(lerp(1, COVER_FLOW_NEIGHBOR_OPACITY, nearness), 0, clamp(distance - 1, 0, 1)),
+  };
+}
+
+function getCoverFlowPerspective(width: number) {
+  return (COVER_FLOW_PERSPECTIVE * width) / COVER_FLOW_TILE;
+}
+
+function getTurn(cardOffset: number, width: number, perspective: number) {
   const angle = (-clamp(cardOffset * ROTATION_PER_CARD_OFFSET, -1, 1) * MAX_ROTATION_DEGREES * Math.PI) / 180;
-  const perspective = PERSPECTIVE_PER_WIDTH * width;
   const pivot = PIVOT_PER_WIDTH * width * (cardOffset > 0 ? 1 : -1);
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
   const translateX = pivot * (1 - cos);
   const translateZ = pivot * sin;
-  const innerEdge = cardOffset > 0 ? -width / 2 : width / 2;
-  const projectedInnerEdge = (innerEdge * cos + translateX)
-    / ((innerEdge * sin) / perspective + 1 - translateZ / perspective);
+
+  function project(edge: number) {
+    return (edge * cos + translateX) / ((edge * sin) / perspective + 1 - translateZ / perspective);
+  }
 
   return {
     matrix: [
@@ -32,66 +72,6 @@ export function getCarouselPose(cardOffset: number, width: number) {
       sin, 0, cos, -cos / perspective,
       translateX, 0, translateZ, 1 - translateZ / perspective,
     ],
-    edgeCorrection: (innerEdge - projectedInnerEdge) * Math.min(1, Math.abs(cardOffset)),
-  };
-}
-
-/** Critically damped snapping with velocity continuity across interrupted selections */
-export function createCarouselSnap(initialPosition: number, target: number, initialVelocity = 0) {
-  const distance = target - initialPosition;
-  const position: Point = [initialPosition, 0];
-  const targetPoint: Point = [target, 0];
-
-  // The limits keep a fast fling from reversing away from the selected card or overshooting it
-  const velocity: Point = [
-    Math.sign(distance) * Math.min(
-      Math.max(0, initialVelocity * Math.sign(distance)),
-      Math.abs(distance) * SNAP_FREQUENCY,
-    ),
-    0,
-  ];
-
-  return {
-    get position() {
-      return position[0];
-    },
-    get velocity() {
-      return velocity[0];
-    },
-    get isSettled() {
-      return Math.abs(target - position[0]) < SNAP_SETTLED_DISTANCE_PX
-        && Math.abs(velocity[0]) < SNAP_SETTLED_VELOCITY_PX_PER_S;
-    },
-    advance(elapsedSeconds: number) {
-      spring(position, velocity, targetPoint, SNAP_FREQUENCY, Math.max(0, elapsedSeconds));
-
-      return position[0];
-    },
-  };
-}
-
-/** Waits briefly, then lets the input and scroll events of the next frame cancel the callback */
-export function createCarouselIdle(onIdle: NoneToVoidFunction, delayMs = DEFAULT_IDLE_DELAY_MS) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let frame = 0;
-
-  function cancel() {
-    clearTimeout(timer);
-    cancelAnimationFrame(frame);
-    frame = 0;
-  }
-
-  return {
-    cancel,
-    schedule() {
-      cancel();
-
-      timer = setTimeout(() => {
-        frame = requestAnimationFrame(() => {
-          frame = 0;
-          onIdle();
-        });
-      }, delayMs);
-    },
+    project,
   };
 }

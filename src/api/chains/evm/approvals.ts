@@ -13,6 +13,7 @@ import { buildTokenId } from '../../../util/tokenId';
 import { isUnlimitedEvmAllowance } from './util/allowance';
 import { collectZerionApprovals, resolveZerionActMetadata } from './util/approvals';
 import { getEvmProvider } from './util/client';
+import { getZerionNextPageCursor } from './util/cursor';
 import { updateTokensMetadataByAddress } from './util/metadata';
 import { collectZerionTxTokenAddresses, getZerionFungibleImplementation } from './util/tokens';
 import { fetchStoredChainAccount } from '../../common/accounts';
@@ -385,15 +386,7 @@ async function fetchZerionPermissionCandidates(
 
     if (response.data.length < PAGE_SIZE) break;
 
-    // Extract cursor from the next link to avoid using a third-party URL directly
-    const nextLink = response.links.next;
-    if (!nextLink) break;
-
-    try {
-      afterCursor = new URL(nextLink).searchParams.get('page[after]') ?? undefined;
-    } catch {
-      break;
-    }
+    afterCursor = getZerionNextPageCursor(response.links);
     if (!afterCursor) break;
   }
 
@@ -465,7 +458,7 @@ function buildDelegationPermission(
   chain: EVMChain,
   activeDelegateAddress: string,
   delegationCandidates: Map<string, DelegationCandidate>,
-): ApiWalletPermission | undefined {
+): ApiWalletPermission {
   const candidate = delegationCandidates.get(activeDelegateAddress);
 
   const knownName = EVM_DALEGATOR_ADDRESSES[activeDelegateAddress];

@@ -74,6 +74,8 @@ export interface Layout {
   menuElMinWidth?: number;
   doNotCoverTrigger?: boolean;
   isCenteredHorizontally?: boolean;
+  /** Places the menu over the middle of the trigger, which it covers. It needs `withPortal`. */
+  isCenteredOnTrigger?: boolean;
   deltaX?: number;
   topShiftY?: number;
   shouldAvoidNegativePosition?: boolean;
@@ -391,6 +393,30 @@ function applyBoundaryConstraints(
   return { x, y };
 }
 
+function centerOnTrigger(
+  triggerRect: Bounds,
+  rootRect: Bounds,
+  { width, height, marginTop }: MenuDimensions,
+): Pick<PositionResult, 'positionX' | 'positionY'> & Coordinates {
+  const { VISUAL_COMFORT_SPACE } = POSITIONING;
+
+  return {
+    positionX: 'left',
+    positionY: 'top',
+    x: clamp(
+      triggerRect.left + (triggerRect.width - width) / 2,
+      rootRect.left + VISUAL_COMFORT_SPACE,
+      rootRect.right - width - VISUAL_COMFORT_SPACE,
+    ),
+    // `height` includes the margin, which shifts the menu down from its place
+    y: clamp(
+      triggerRect.top + (triggerRect.height - height - marginTop) / 2,
+      rootRect.top + VISUAL_COMFORT_SPACE - marginTop,
+      rootRect.top + rootRect.height - height - VISUAL_COMFORT_SPACE,
+    ),
+  };
+}
+
 function calculateTransformOrigin(
   anchor: Coordinates,
   finalCoordinates: Coordinates,
@@ -436,7 +462,9 @@ function processDynamically(
     anchor,
   });
 
-  const { positionX, x } = determineHorizontalPosition(
+  const centered = layout.isCenteredOnTrigger ? centerOnTrigger(triggerRect, rootRect, menuDimensions) : undefined;
+
+  const { positionX, x } = centered ?? determineHorizontalPosition(
     anchor,
     rootRect,
     menuDimensions.width,
@@ -444,7 +472,7 @@ function processDynamically(
     layout.preferredPositionX,
   );
 
-  const { positionY, y } = determineVerticalPosition(
+  const { positionY, y } = centered ?? determineVerticalPosition(
     anchor,
     triggerRect,
     rootRect,
@@ -452,7 +480,7 @@ function processDynamically(
     layout,
   );
 
-  const finalCoordinates = applyBoundaryConstraints(
+  const finalCoordinates = centered ?? applyBoundaryConstraints(
     { x, y },
     positionX,
     triggerRect,

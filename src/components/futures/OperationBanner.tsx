@@ -1,19 +1,25 @@
+// The wallet can show Retry and Finish before the Futures screen has loaded.
+import '../../global/actions/api/perpsTrade';
+
 import type { TeactNode } from '../../lib/teact/teact';
 import React, { memo } from '../../lib/teact/teact';
 import { getActions } from '../../global';
 
 import type { ApiPerpsOperation, ApiPerpsQuote } from '../../api/types';
-import type { PerpsUncertainStep } from '../../global/helpers/perps';
+import type { PerpsStoppedProceedsWithdrawal, PerpsUncertainStep } from '../../global/helpers/perps';
 import type { PerpsCurrency } from '../../global/types';
 
+import { SENSITIVE_DATA_MASK } from '../../config';
 import {
-  getPerpsChargedAmount, getPerpsUncertainHintKey, isPerpsOperationStopped, isPerpsTradeFilled,
+  getPerpsUncertainHintKey, isPerpsOperationStopped, isPerpsPartialClose, isPerpsTradeFilled,
   isPerpsWithdrawalRejected,
 } from '../../global/helpers/perps';
 import { MINUTE } from '../../util/dateFormat';
+import { isolateLtr } from '../../util/stringFormat';
+import { isPerpsMarginChange } from '../../api/common/perps';
+import { formatPerpsOrderAmount } from './helpers/buildPerpsSuccessToast';
 import {
   formatOrderInProgressTitle,
-  formatPerpsFeedbackMoney,
   formatPerpsUsdc,
   getOperationBannerTitle,
   getOperationMessage,
@@ -39,6 +45,8 @@ interface OwnProps {
   symbol?: string;
   /** The step whose outcome the app could not confirm, which the positions or the wallet activity tell */
   uncertainStep?: PerpsUncertainStep;
+  /** The withdrawal of an order's proceeds that stopped, as the order's long operation says */
+  stoppedWithdrawal?: PerpsStoppedProceedsWithdrawal;
   currency: PerpsCurrency;
   isSensitiveDataHidden?: true;
   isMotionDisabled?: boolean;
@@ -82,11 +90,11 @@ function OperationBanner({ operation, isMotionDisabled, ...props }: OwnProps) {
 }
 
 function OperationBannerContent({
-  operation, quote, symbol, uncertainStep, currency, isSensitiveDataHidden,
+  operation, quote, symbol, uncertainStep, stoppedWithdrawal, currency, isSensitiveDataHidden,
 }: Omit<OwnProps, 'operation' | 'isMotionDisabled'> & { operation: ApiPerpsOperation }) {
   const {
     openPerpsOperation, hidePerpsOperationBanner, reconcilePerpsOperations, loadPerpsSnapshot, loadPerpsHistory,
-    retryPerpsOrder, startPerpsBalanceWithdrawal, preparePerpsWithdrawal,
+    retryPerpsOrder, startPerpsBalanceWithdrawal, preparePerpsWithdrawal, startPerpsTrade,
   } = getActions();
 
   const lang = useLang();
@@ -106,18 +114,24 @@ function OperationBannerContent({
 
   // A filled close or reduce is a payout once its withdrawal starts. Until then it is still the trade.
   const isPayout = Boolean((operation.kind === 'close' || operation.kind === 'reduce')
-    && isPerpsTradeFilled(operation)
+    && (operation.state === 'partial' || isPerpsTradeFilled(operation))
     && !(operation.state === 'running' && operation.stage !== 'withdrawal')
     && (operation.withdrawalAmount !== undefined || operation.state !== 'completed' || operation.error));
-  const isWithdraw = operation.kind === 'withdraw' || isPayout;
+  // A stopped withdrawal of proceeds is one even where the order's record no longer tells its trade filled
+  const isWithdraw = operation.kind === 'withdraw' || isPayout || Boolean(stoppedWithdrawal);
 
   const retry = useLastCallback(() => {
-    hidePerpsOperationBanner({ operationId: operation.id });
     if (isWithdraw) {
-      startPerpsBalanceWithdrawal();
+      startPerpsBalanceWithdrawal({ retryOperationId: operation.id });
     } else {
       retryPerpsOrder({ operationId: operation.id });
     }
+  });
+
+  // The rest of a position that a close left open closes as the position's own Close does. The banner stays until a
+  // newer order takes its place, so a close that couldn't start or was not sent leaves it.
+  const closeRest = useLastCallback(() => {
+    startPerpsTrade({ kind: 'close', assetId: operation.assetId });
   });
 
   // `preparePerpsWithdrawal` works only on the operation status, so the status opens first
@@ -129,42 +143,53 @@ function OperationBannerContent({
   const isWithdrawing = isWithdraw && operation.state === 'running';
   const remainingTime = isWithdrawing ? operation.createdAt + WITHDRAWAL_USUAL_DURATION - Date.now() : undefined;
   useTimeout(forceUpdate, remainingTime && remainingTime > 0 ? remainingTime : undefined);
+  function formatShownUsdc(value?: string) {
+    return isolateLtr(lang, isSensitiveDataHidden ? SENSITIVE_DATA_MASK : formatPerpsUsdc(value));
+  }
+
   const { kind, state, stage } = operation;
-  const isStopped = isPerpsOperationStopped(operation);
+  const isStopped = isPerpsOperationStopped(operation) || Boolean(stoppedWithdrawal);
   const retryAction = isStopped ? { label: lang('Retry'), onClick: retry } : undefined;
   const title = getOperationBannerTitle(lang, operation, symbol);
-  const amount = isSensitiveDataHidden ? '••••' : formatPerpsUsdc(
-    operation.balanceWithdrawal?.receiveAmount ?? operation.withdrawalAmount,
-  );
-  // A failed withdrawal paid no bridge fee, so all of it stayed in the balance
-  const grossAmount = operation.balanceWithdrawal?.amount ?? operation.withdrawalAmount;
-  const returnedAmount = isSensitiveDataHidden ? '••••' : formatPerpsUsdc(grossAmount);
+  const amount = formatShownUsdc(operation.balanceWithdrawal?.receiveAmount ?? operation.withdrawalAmount);
+  // A failed withdrawal paid no bridge fee, so all of it stayed in the balance. What a stopped withdrawal of proceeds
+  // tried to send comes first, as its status shows it.
+  const grossAmount = stoppedWithdrawal
+    ? stoppedWithdrawal.amount
+    : operation.balanceWithdrawal?.amount ?? operation.withdrawalAmount;
+  const returnedAmount = formatShownUsdc(grossAmount);
   const isTakingLonger = remainingTime !== undefined && remainingTime <= 0;
-  const orderTitle = symbol && quote && kind !== 'leverage' && kind !== 'withdraw'
+  const orderTitle = symbol && quote && kind !== 'leverage' && !isPerpsMarginChange(kind) && kind !== 'withdraw'
     ? formatOrderInProgressTitle(lang, kind, symbol, quote.leverage, quote.side) : undefined;
   const refreshAction = { label: lang('Refresh'), onClick: refresh };
   const progress = getOperationProgress(operation, quote, isPayout);
 
   // An order or a withdrawal that may have gone through is neither failed nor sent again: it reads as it did while that
   // step ran, beside where its outcome shows, and is only hidden
-  if (uncertainStep && isStopped) {
+  if (uncertainStep && (isStopped || state === 'partial')) {
     return (
       <StatusCard
-        title={getUncertainOperationTitle(lang, operation, uncertainStep, { quote, symbol, isSensitiveDataHidden })}
+        title={getUncertainOperationTitle(lang, operation, uncertainStep, {
+          quote, symbol, isSensitiveDataHidden, stoppedWithdrawal,
+        })}
         description={lang(getPerpsUncertainHintKey(uncertainStep))}
         phase="needsAction"
         onDetails={handleClick}
-        onClose={handleClose}
+        onClose={isStopped ? handleClose : undefined}
       />
     );
   }
 
   if (isWithdraw) {
-    if (isStopped && (state === 'failed' || isPerpsWithdrawalRejected(operation))) {
+    // An uncertain withdrawal read as under way above, so a stopped one of proceeds here failed, as on iOS and Android
+    if (isStopped && (state === 'failed' || isPerpsWithdrawalRejected(operation) || stoppedWithdrawal)) {
       return (
         <StatusCard
           title={getWithdrawalFailedTitle(lang, isSensitiveDataHidden ? undefined : grossAmount)}
-          description={lang('$perps_withdrawal_failed_status', { amount: returnedAmount })}
+          // A withdrawal that stopped before it knew its amount names none
+          description={grossAmount === undefined
+            ? lang('$perps_operation_in_balance')
+            : lang('$perps_withdrawal_failed_status', { amount: returnedAmount })}
           phase="failed"
           action={retryAction}
           onDetails={handleClick}
@@ -208,6 +233,21 @@ function OperationBannerContent({
     );
   }
 
+  // A close filled in part did trade, which its toast told, and left the rest of the position open, as on iOS and
+  // Android
+  if (isPerpsPartialClose(operation)) {
+    return (
+      <StatusCard
+        title={lang('Position Partially Closed')}
+        description={lang('$perps_partial_close_rest_open')}
+        phase="needsAction"
+        action={{ label: lang('Close the Rest'), onClick: closeRest }}
+        onDetails={handleClick}
+        onClose={handleClose}
+      />
+    );
+  }
+
   if (state === 'unknown') {
     return (
       <StatusCard
@@ -227,29 +267,26 @@ function OperationBannerContent({
   const isAdding = isDepositing && !operation.depositTxHash;
   const isAwaitingDeposit = isDepositing && Boolean(operation.depositTxHash);
   let cardTitle: TeactNode = title;
-  let description: TeactNode = getOperationMessage(lang, operation);
+  let description: TeactNode = getOperationMessage(lang, operation, currency);
   if (isAdding) {
-    const addingAmount = isSensitiveDataHidden ? '••••' : formatPerpsUsdc(quote.paymentAmount);
-    cardTitle = lang('$perps_adding', { amount: addingAmount });
+    cardTitle = lang('$perps_adding', { amount: formatShownUsdc(quote.paymentAmount) });
     description = lang('PerpsAddingDescription');
   } else if (state === 'running' && orderTitle && quote) {
     cardTitle = orderTitle;
     if (isAwaitingDeposit) {
       description = lang('$operation_step_arrival');
     } else if (kind === 'open' || kind === 'increase') {
-      const openingAmount = isSensitiveDataHidden
-        ? '••••'
-        : formatPerpsFeedbackMoney(getPerpsChargedAmount(quote), currency);
-      description = `${openingAmount} · ${lang('In Progress')}`;
+      // What it puts in, as Activity names it Invested and as its toast tells it once it fills
+      const openingAmount = formatPerpsOrderAmount(quote, currency, isSensitiveDataHidden);
+      description = openingAmount ? `${isolateLtr(lang, openingAmount)} · ${lang('In Progress')}` : lang('In Progress');
     } else {
       description = lang('In Progress');
     }
-  } else if (isFailed && kind !== 'leverage' && kind !== 'withdraw') {
+  } else if (isFailed && kind !== 'leverage' && !isPerpsMarginChange(kind) && kind !== 'withdraw') {
     cardTitle = lang(FAILED_TITLES[kind]);
     if ((kind === 'open' || kind === 'increase') && isStopped) {
       if (quote?.funding === 'balance') {
-        const remaining = isSensitiveDataHidden ? '••••' : formatPerpsUsdc(quote.paymentAmount);
-        description = lang('$perps_open_failed_balance', { amount: remaining });
+        description = lang('$perps_open_failed_balance', { amount: formatShownUsdc(quote.paymentAmount) });
       } else if (operation.depositTxHash) {
         description = lang('$perps_operation_in_balance');
       }

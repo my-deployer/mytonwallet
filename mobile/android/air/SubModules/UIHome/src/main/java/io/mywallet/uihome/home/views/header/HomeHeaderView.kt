@@ -38,9 +38,11 @@ import io.mywallet.app_air.uicomponents.commonViews.SkeletonView
 import io.mywallet.app_air.uicomponents.commonViews.UpdateStatusView
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
+import io.mywallet.app_air.uicomponents.extensions.getLocationInWindow
 import io.mywallet.app_air.uicomponents.helpers.CubicBezierInterpolator
 import io.mywallet.app_air.uicomponents.helpers.HapticType
 import io.mywallet.app_air.uicomponents.helpers.Haptics
+import io.mywallet.app_air.uicomponents.helpers.HomeStatusController
 import io.mywallet.app_air.uicomponents.helpers.HomeToolbarActions
 import io.mywallet.app_air.uicomponents.helpers.RevealUpdates
 import io.mywallet.app_air.uicomponents.helpers.WFont
@@ -69,6 +71,7 @@ import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
 import io.mywallet.app_air.walletbasecontext.utils.toBigInteger
+import io.mywallet.app_air.walletbasecontext.utils.y
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.models.MToolbarConfiguration
 import io.mywallet.app_air.walletcontext.utils.AnimUtils.Companion.lerp
@@ -81,6 +84,7 @@ import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.BalanceStore
 import io.mywallet.uihome.home.views.header.WalletCardView.BalanceSnapshot
+import io.mywallet.uihome.home.views.header.seasonal.GarlandTouch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -161,6 +165,12 @@ open class HomeHeaderView(
             return currentExpandProgress.coerceIn(minExpandProgress, maxExpandProgress)
         }
     private var currentExpandProgress = if (DEFAULT_MODE == Mode.Expanded) 1f else 0f
+
+    private val cardRadius: Float
+        get() = (
+            WalletCardView.COLLAPSED_RADIUS +
+                expandProgress * (WalletCardView.EXPANDED_RADIUS - WalletCardView.COLLAPSED_RADIUS)
+            ).dp
 
     // If user scrolls down a little bit, we increase this
     private var minExpandProgress = 0f
@@ -492,6 +502,13 @@ open class HomeHeaderView(
     fun viewWillDisappear() {
         isHomeVisible = false
         balanceView.interruptAnimation()
+        cancelAccountScroll()
+        cardViews.forEach { it.viewWillDisappear() }
+        balanceLabel.setHeroActive(false)
+        (walletNameView as? WSensitiveDataContainer<*>)?.setHeroActive(false)
+    }
+
+    private fun cancelAccountScroll() {
         val interruptedAccountScroll = isAccountSwipeGesture || isHorizontalScrolling ||
             horizontalScrollAnimator != null || horizontalScrollOffset != 0f
         cancelHorizontalSettle()
@@ -501,10 +518,11 @@ open class HomeHeaderView(
         heavyAnimationDone()
         isHorizontalScrolling = false
         horizontalScrollOffset = 0f
-        if (interruptedAccountScroll) finishAccountScroll()
-        cardViews.forEach { it.viewWillDisappear() }
-        balanceLabel.setHeroActive(false)
-        (walletNameView as? WSensitiveDataContainer<*>)?.setHeroActive(false)
+        if (interruptedAccountScroll) {
+            finishAccountScroll()
+            // Home cross-fades its lists by the last offset it was told, so it stays between two wallets without this
+            notifyVerticalOffsetChange(0f)
+        }
     }
 
     fun viewWillAppear() {
@@ -558,10 +576,6 @@ open class HomeHeaderView(
         }
         removeCallbacks(cardEffectsIdle)
         postDelayed(cardEffectsIdle, 80L)
-    }
-
-    fun setReparenting(reparenting: Boolean) {
-        cardViews.forEach { it.setReparenting(reparenting) }
     }
 
     override fun updateTheme() {
@@ -817,6 +831,8 @@ open class HomeHeaderView(
 
     private fun collapse(velocity: Float?, isGoingBack: Boolean, instant: Boolean = false) {
         mode = Mode.Collapsed
+        // The same drag can cross the wallet switch threshold once the card shrinks.
+        if (isAccountSwipeGesture) cancelAccountScroll()
         cardViews.forEach { it.headerMode = Mode.Collapsed }
         onModeChange?.invoke(!instant)
         cardView.collapse(!instant)
@@ -858,21 +874,20 @@ open class HomeHeaderView(
 
     fun update(state: UpdateStatusView.State, animated: Boolean) {
         cardViews.forEach { it.setStatusViewState(state, animated && it == cardView) }
-        updateBalanceLoadingState()
+        updateBalanceLoading()
     }
 
-    private fun updateBalanceLoadingState() {
-        cardViews.forEach { card ->
-            card.isBalanceRefreshing = card.account?.accountId?.let { accountId ->
-                accountId != AccountStore.activeAccountId || WalletCore.nextAccountId != null ||
-                    AccountStore.updatingBalance ||
-                    BalanceStore.totalBalanceInBaseCurrency(accountId) == null
-            } == true
-        }
-        balanceViewMaskWrapper.isLoading =
-            cardView.isBalanceRefreshing ||
-            cardView.statusViewState == UpdateStatusView.State.Updating ||
-            cardView.statusViewState == UpdateStatusView.State.WaitingForNetwork
+    /**
+     * The phone header misses status changes while the tablet header is shown. Read the ring's current state
+     * on every bind. After a Futures order settles the total stays unknown even if the ring has stopped.
+     */
+    fun updateBalanceLoading() {
+        val isLoading = cardView.account?.accountId?.let { accountId ->
+            HomeStatusController.state !is UpdateStatusView.State.Updated ||
+                BalanceStore.totalBalanceInBaseCurrency(accountId) == null
+        } == true
+        cardViews.forEach { it.isBalanceLoading = it === cardView && isLoading }
+        balanceViewMaskWrapper.isLoading = isLoading
     }
 
     fun updateAccountData(activeAccount: MAccount) {
@@ -905,10 +920,13 @@ open class HomeHeaderView(
         val nextView = getViewForAccountId(nextAccountId)
         if (nextView != null) cardViewsCopy.remove(nextView)
 
+        // The neighbours round as the shown card does, so a swipe that makes one of them the shown card redraws neither
+        val neighbourRadius =
+            if (expandProgress > 0.9f) cardRadius else WalletCardView.EXPANDED_RADIUS.dp.toFloat()
         prevCardView = (prevView ?: cardViewsCopy.removeAt(0)).apply {
             bindCard(this, AccountStore.accountById(prevAccountId))
             expand(false)
-            setRoundingParam(WalletCardView.EXPANDED_RADIUS.dp.toFloat())
+            setRoundingParam(neighbourRadius)
         }
         prevCardView.isInGoneState = expandProgress <= 0.9f
         cardView = (currentView ?: cardViewsCopy.removeAt(0)).apply {
@@ -917,20 +935,14 @@ open class HomeHeaderView(
                 setStatusViewState(it, animated = false)
             }
             if (this@HomeHeaderView.mode == Mode.Expanded) expand(false) else collapse(false)
-            setRoundingParam(
-                (
-                    WalletCardView.COLLAPSED_RADIUS +
-                        expandProgress *
-                        (WalletCardView.EXPANDED_RADIUS - WalletCardView.COLLAPSED_RADIUS)
-                    ).dp
-            )
+            setRoundingParam(cardRadius)
         }
         cardView.isInGoneState = false
         cardView.alpha = 1f
         nextCardView = (nextView ?: cardViewsCopy.removeAt(0)).apply {
             bindCard(this, AccountStore.accountById(nextAccountId))
             expand(false)
-            setRoundingParam(WalletCardView.EXPANDED_RADIUS.dp.toFloat())
+            setRoundingParam(neighbourRadius)
         }
         nextCardView.isInGoneState = expandProgress <= 0.9f
         prevCardView.setTestViewIdsEnabled(false)
@@ -941,7 +953,7 @@ open class HomeHeaderView(
             nextCardView.syncEffectsFrom(cardView)
         }
         layoutCardView()
-        updateBalanceLoadingState()
+        updateBalanceLoading()
         if (accountChanged) {
             prevBalance = null
             applyBalance(
@@ -974,6 +986,14 @@ open class HomeHeaderView(
             if (it.account?.accountId == accountId) it.updateAddressLabel()
         }
     }
+
+    /** Where the cards start in the window, or null while art shows over their top edge */
+    val cardsTopInWindow: Int?
+        get() = if (cardViews.any { it.hasArtOverTopEdge }) {
+            null
+        } else {
+            cardView.getLocationInWindow().y
+        }
 
     val isAnimating: Boolean
         get() {
@@ -1071,7 +1091,7 @@ open class HomeHeaderView(
         )
         updateBalanceViews(snapshot, animated)
         updateSideCardBalanceViews(animated)
-        updateBalanceLoadingState()
+        updateBalanceLoading()
 
         if (snapshot != null) hideSkeletons() else showSkeletons()
     }
@@ -1155,7 +1175,7 @@ open class HomeHeaderView(
                         shownBalance,
                         animated = animated && cardView.alpha > 0.05f && !isAccountSwipeGesture
                     )
-                    updateBalanceLoadingState()
+                    if (cardView === this@HomeHeaderView.cardView) updateBalanceLoading()
                 }
             }
         }
@@ -1207,7 +1227,7 @@ open class HomeHeaderView(
     }
 
     fun accountRenamed(accountId: String, accountName: String) {
-        cardViews.find { it.account?.accountId == accountId }?.account?.name = accountName
+        cardViews.find { it.account?.accountId == accountId }?.accountRenamed(accountName)
     }
 
     fun updateMintIconVisibility() {
@@ -1418,13 +1438,7 @@ open class HomeHeaderView(
             )
         } ?: defaultCardY
         // Roundings
-        cardView.setRoundingParam(
-            (
-                WalletCardView.COLLAPSED_RADIUS +
-                    expandProgress *
-                    (WalletCardView.EXPANDED_RADIUS - WalletCardView.COLLAPSED_RADIUS)
-                ).dp
-        )
+        cardView.setRoundingParam(cardRadius)
         // Address Container
         val actionsTransformProgress = if (expandProgress <= 0.9f) {
             0f
@@ -1650,8 +1664,55 @@ open class HomeHeaderView(
         }
     }
 
+    // The card whose garland the current touch went down on. It gets the whole touch straight
+    // away, past the views over it and wherever the finger goes, as the garland reaches above the
+    // card's top edge, so a swipe along the bulbs never pages the cards.
+    private var garlandTouchCard: WalletCardView? = null
+    private val garlandTouchPoint = FloatArray(2)
+    private val garlandTouchMatrix = Matrix()
+    private val cardInverseMatrix = Matrix()
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            garlandTouchCard = cardView.takeIf {
+                updateCardTouchMatrix(it)
+                garlandTouchPoint[0] = event.x
+                garlandTouchPoint[1] = event.y
+                garlandTouchMatrix.mapPoints(garlandTouchPoint)
+                it.isGarlandTouchAt(garlandTouchPoint[0], garlandTouchPoint[1])
+            }
+        }
+        val card = garlandTouchCard ?: return super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP ||
+            event.actionMasked == MotionEvent.ACTION_CANCEL
+        ) {
+            garlandTouchCard = null
+        }
+        val mapped = MotionEvent.obtain(event)
+        try {
+            updateCardTouchMatrix(card)
+            mapped.transform(garlandTouchMatrix)
+            card.dispatchTouchEvent(mapped)
+        } finally {
+            mapped.recycle()
+        }
+        return true
+    }
+
+    // Maps the header into the card the way a touch goes down to it: by the view's own scroll, not by the list's
+    // `scrollY` the header follows, which has nothing to do with where its children are
+    private fun updateCardTouchMatrix(card: WalletCardView) {
+        garlandTouchMatrix.setTranslate(
+            super.getScrollX() - card.left.toFloat(),
+            super.getScrollY() - card.top.toFloat()
+        )
+        if (!card.matrix.isIdentity && card.matrix.invert(cardInverseMatrix)) {
+            garlandTouchMatrix.postConcat(cardInverseMatrix)
+        }
+    }
+
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-        if (isCardPlaying) return false
+        if (isCardPlaying || GarlandTouch.owns(event.downTime)) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val interrupted =
@@ -1687,7 +1748,7 @@ open class HomeHeaderView(
     }
 
     private fun detectHorizontalDrag(event: MotionEvent): Boolean {
-        if (scrollDirectionLocked) return false
+        if (scrollDirectionLocked || GarlandTouch.owns(event.downTime)) return false
         val dx = abs(event.x - initialTouchX)
         val dy = abs(event.y - initialTouchY)
         if (dy > touchSlop && dy > dx) {
@@ -1705,7 +1766,11 @@ open class HomeHeaderView(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (mode != Mode.Expanded || expandProgress < .95f) return super.onTouchEvent(event)
+        if (!isHorizontalScrolling && (mode != Mode.Expanded || expandProgress < .95f)) {
+            return super.onTouchEvent(event)
+        }
+        // The garland's touch never scrolls the cards, whichever way it gets here
+        if (GarlandTouch.owns(event.downTime)) return true
         if (event.actionMasked != MotionEvent.ACTION_DOWN) horizontalVelocity?.addMovement(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> return true
@@ -1739,6 +1804,8 @@ open class HomeHeaderView(
     }
 
     private fun onTouchEnd(cancelled: Boolean = false): Boolean {
+        // Moving the header back into the list can send ACTION_CANCEL after the flick has ended
+        if (cancelled && isAnimating) return false
         if (!isHorizontalScrolling && horizontalScrollOffset == 0f) return false
         horizontalVelocity?.computeCurrentVelocity(
             1000,
@@ -1818,7 +1885,8 @@ open class HomeHeaderView(
             override fun onAnimationEnd(animator: Animator) {
                 if (horizontalScrollAnimator !== animation) return
                 horizontalScrollAnimator = null
-                if (abs(horizontalScrollOffset) < .5f.dp) onScrollOffsetChanged(0f)
+                // The target was set for the card width at the start: a resize since leaves the card short of it
+                onScrollOffsetChanged(0f)
                 heavyAnimationDone()
                 endHorizontalScroll()
             }
@@ -1851,7 +1919,10 @@ open class HomeHeaderView(
                     WalletCore.activateAccount(
                         nextAccountId,
                         notifySDK = true,
-                        fromHome = true
+                        fromHome = true,
+                        onSkipped = {
+                            if (changingAccountTo == nextAccountId) changingAccountTo = null
+                        }
                     ) { res, err ->
                         if (res == null || err != null) {
                             if (err?.type == MBridgeError.Type.BRIDGE_INTERRUPTED) {

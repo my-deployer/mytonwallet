@@ -7,21 +7,21 @@ import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcore.MYCOIN_TOKEN_ID
 import io.mywallet.app_air.walletcore.TONCOIN_TOKEN_ID
 import io.mywallet.app_air.walletcore.USDE_TOKEN_ID
-import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletCore.moshi
 import io.mywallet.app_air.walletcore.WalletCore.notifyEvent
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.buildVirtualStakingTokenId
 import io.mywallet.app_air.walletcore.models.MAssetsAndActivityData
-import io.mywallet.app_air.walletcore.moshi.ApiSubmitTransferResult
 import io.mywallet.app_air.walletcore.moshi.MUpdateStaking
-import io.mywallet.app_air.walletcore.moshi.StakingState
-import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import java.math.BigInteger
 import java.util.concurrent.ConcurrentHashMap
 
 object StakingStore : IStore {
     private var stakingData = ConcurrentHashMap<String, MUpdateStaking?>()
+
+    private val cacheAdapter: JsonAdapter<List<MUpdateStaking>> by lazy {
+        moshi.adapter(Types.newParameterizedType(List::class.java, MUpdateStaking::class.java))
+    }
 
     fun loadCachedStates() {
         val accountIds = WGlobalStorage.accountIds()
@@ -29,13 +29,14 @@ object StakingStore : IStore {
         stakingData.clear()
         for (account in accountIds) {
             WCacheStorage.getStakingData(account)?.let { updateString ->
-                val listType = Types.newParameterizedType(
-                    List::class.java,
-                    MUpdateStaking::class.java
-                )
-                val jsonAdapter: JsonAdapter<List<MUpdateStaking>> = moshi.adapter(listType)
                 try {
-                    setStakingState(jsonAdapter.fromJson(updateString) ?: emptyList())
+                    // A key can also hold copies of other accounts' states, which may be stale or
+                    // belong to removed accounts: only the key's own account is current
+                    setStakingState(
+                        cacheAdapter.fromJson(updateString)
+                            ?.filter { it.accountId == account }
+                            ?: emptyList()
+                    )
                 } catch (e: Throwable) {
                     e.printStackTrace()
                 }
@@ -59,16 +60,9 @@ object StakingStore : IStore {
             stakingData.remove(accountId)
         }
 
-        val jsonAdapter: JsonAdapter<List<MUpdateStaking>> =
-            moshi.adapter(
-                Types.newParameterizedType(
-                    List::class.java,
-                    MUpdateStaking::class.java
-                )
-            )
         WCacheStorage.setStakingData(
             accountId,
-            jsonAdapter.toJson(stakingData.values.filterNotNull())
+            stakingState?.let { cacheAdapter.toJson(listOf(it)) }
         )
 
         if (stakingState == null) {
@@ -119,26 +113,6 @@ object StakingStore : IStore {
     }
 
     fun getStakingState(accountId: String): MUpdateStaking? = stakingData[accountId]
-
-    suspend fun submitUnstake(
-        accountId: String,
-        amount: BigInteger,
-        stakingState: StakingState,
-        enclaveToken: String,
-        realFee: BigInteger
-    ): ApiSubmitTransferResult {
-        val unstakeDraft =
-            WalletCore.call(ApiMethod.Staking.CheckUnstakeDraft(accountId, amount, stakingState))
-        return WalletCore.call(
-            ApiMethod.Staking.SubmitUnstake(
-                accountId,
-                unstakeDraft.tokenAmount,
-                stakingState,
-                enclaveToken,
-                realFee
-            )
-        )
-    }
 
     override fun wipeData() {
         clearCache()

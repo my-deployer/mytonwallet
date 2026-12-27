@@ -7,6 +7,7 @@ import android.text.style.AbsoluteSizeSpan
 import android.text.style.ClickableSpan
 import android.view.Gravity
 import android.view.View
+import androidx.core.text.buildSpannedString
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -20,6 +21,7 @@ import io.mywallet.app_air.uicomponents.helpers.FakeLoading
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.spans.WForegroundColorSpan
 import io.mywallet.app_air.uicomponents.helpers.spans.WSpacingSpan
+import io.mywallet.app_air.uicomponents.helpers.spans.appendScamLabel
 import io.mywallet.app_air.uicomponents.helpers.typeface
 import io.mywallet.app_air.uicomponents.image.Content
 import io.mywallet.app_air.uitonconnect.viewControllers.send.adapter.TonConnectItem
@@ -236,20 +238,61 @@ internal fun convertEip712TypesToMaps(
     fields.map { mapOf("name" to it.name, "type" to it.type) }
 }
 
-private fun warningKey(isDangerous: Boolean, hasStateInit: Boolean): String? = when {
-    isDangerous -> "\$hardware_payload_warning"
-    hasStateInit -> "\$signature_warning"
+/**
+ * The warning of a request or of one of its messages, as localization keys: a dangerous one is most likely a scam and
+ * is told in red, under the heading the SDK gave it; an unknown one only asks for care
+ */
+internal data class DappRequestWarning(
+    val textKey: String,
+    val titleKey: String? = null,
+    val isDanger: Boolean = false
+)
+
+private fun dappRequestWarning(
+    isDangerous: Boolean,
+    dangerTitle: String?,
+    isUnknown: Boolean,
+    hasStateInit: Boolean
+): DappRequestWarning? = when {
+    isDangerous -> DappRequestWarning(
+        "\$dangerous_transaction_warning",
+        dangerTitle,
+        isDanger = true
+    )
+
+    isUnknown -> DappRequestWarning("\$hardware_payload_warning")
+
+    hasStateInit -> DappRequestWarning("\$signature_warning")
+
     else -> null
 }
 
-internal fun requestWarningKey(update: ApiUpdate.ApiUpdateDappSendTransactions): String? =
-    warningKey(update.isDangerous, update.hasStateInit)
+internal fun requestWarning(update: ApiUpdate.ApiUpdateDappSendTransactions): DappRequestWarning? =
+    dappRequestWarning(
+        update.isDangerous,
+        update.dangerTitle,
+        update.isUnknown,
+        update.hasStateInit
+    )
 
-internal fun messageWarningKey(transaction: ApiDappTransfer): String? =
-    warningKey(transaction.isDangerous, !transaction.stateInit.isNullOrEmpty())
+internal fun messageWarning(transaction: ApiDappTransfer): DappRequestWarning? = dappRequestWarning(
+    transaction.isDangerous,
+    transaction.dangerTitle,
+    transaction.isUnknown,
+    !transaction.stateInit.isNullOrEmpty()
+)
 
-private fun warningItem(key: String?): Item.Alert? = key?.let {
-    Item.Alert(LocaleController.getString(it).toProcessedSpannableStringBuilder())
+internal fun hasScamRecipient(update: ApiUpdate.ApiUpdateDappSendTransactions): Boolean =
+    update.transactions.any { it.isScam == true }
+
+private fun warningItem(warning: DappRequestWarning?): Item.Alert? = warning?.let {
+    val text = LocaleController.getString(it.textKey)
+    val markdown = when {
+        it.titleKey != null -> "**${LocaleController.getString(it.titleKey)}** $text"
+        it.isDanger -> "**$text**"
+        else -> text
+    }
+    Item.Alert(markdown.toProcessedSpannableStringBuilder(), isDanger = it.isDanger)
 }
 
 internal fun stateInitSummary(parsed: ApiParsedStateInit): String {
@@ -620,7 +663,7 @@ class TonConnectRequestSendViewModel private constructor(
                         )
                     )
                 } else {
-                    warningItem(requestWarningKey(update))?.let { alert ->
+                    warningItem(requestWarning(update))?.let { alert ->
                         uiItems.add(alert)
                         uiItems.add(Item.Gap())
                     }
@@ -1067,12 +1110,18 @@ class TonConnectRequestSendViewModel private constructor(
                 uiItems.add(
                     Item.IconDualLine(
                         image = tokenIcon,
-                        title = formatTransactionAmountString(
-                            update.operationChain,
-                            transaction,
-                            tokens,
-                            true
-                        ),
+                        title = buildSpannedString {
+                            // A long title is cut at its end
+                            if (transaction.isScam == true) appendScamLabel()
+                            append(
+                                formatTransactionAmountString(
+                                    update.operationChain,
+                                    transaction,
+                                    tokens,
+                                    true
+                                )
+                            )
+                        },
                         subtitle = formatAddressSubtitle(transaction),
                         clickable = Item.Clickable.Items(
                             buildUiItemsSingleTransaction(
@@ -1108,7 +1157,7 @@ class TonConnectRequestSendViewModel private constructor(
                 }
             }
 
-            warningItem(requestWarningKey(update))?.let { alert ->
+            warningItem(requestWarning(update))?.let { alert ->
                 summaryItems.add(alert)
                 summaryItems.add(Item.Gap())
             }
@@ -1137,7 +1186,7 @@ class TonConnectRequestSendViewModel private constructor(
                 "Contract Address"
             }
 
-            warningItem(messageWarningKey(transaction))?.let { alert ->
+            warningItem(messageWarning(transaction))?.let { alert ->
                 uiItems.add(alert)
                 uiItems.add(Item.Gap())
             }
@@ -1151,7 +1200,8 @@ class TonConnectRequestSendViewModel private constructor(
                     TonConnectItem.Address(
                         accountId = accountId,
                         chain = chain,
-                        address = transaction.toAddress
+                        address = transaction.toAddress,
+                        isScam = transaction.isScam == true
                     ),
                     Item.Gap()
                 )

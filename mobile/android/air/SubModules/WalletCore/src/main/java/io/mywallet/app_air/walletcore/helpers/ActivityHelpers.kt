@@ -2,6 +2,7 @@ package io.mywallet.app_air.walletcore.helpers
 
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
+import io.mywallet.app_air.walletcore.moshi.ActivityExtra
 import io.mywallet.app_air.walletcore.moshi.ApiSwapStatus
 import io.mywallet.app_air.walletcore.moshi.ApiTransactionStatus
 import io.mywallet.app_air.walletcore.moshi.ApiTransactionType
@@ -107,10 +108,61 @@ class ActivityHelpers {
                 it.extra?.reconciliation?.reason == MApiTransaction.PERPS_TRANSFER_REASON
         }
 
+        fun isPendingBalanceDeposit(activity: MApiTransaction): Boolean {
+            val deposit = activity.extra?.perpsDeposit ?: return false
+            return activity is MApiTransaction.Transaction && deposit.isPending &&
+                deposit.backendSwapId.isEmpty()
+        }
+
+        // Apply only the provider outcome. A newer chain transfer may already have replaced this row.
+        fun applyBalanceDepositOutcome(
+            current: MApiTransaction?,
+            update: MApiTransaction
+        ): MApiTransaction? {
+            val outcome = update.extra?.perpsDeposit
+            if (update !is MApiTransaction.Transaction || outcome == null ||
+                outcome.backendSwapId.isNotEmpty()
+            ) {
+                return update
+            }
+            if (current !is MApiTransaction.Transaction || !isPendingBalanceDeposit(current) ||
+                current.extra?.perpsDeposit?.swapId != outcome.swapId
+            ) {
+                return null
+            }
+            return current.copy(
+                extra = current.extra.copy(perpsDeposit = outcome),
+                status = if (update.status ==
+                    ApiTransactionStatus.FAILED
+                ) {
+                    update.status
+                } else {
+                    current.status
+                }
+            )
+        }
+
         fun selectActivityForCache(
             existingActivity: MApiTransaction?,
             incomingActivity: MApiTransaction
         ): MApiTransaction {
+            // Chain snapshots do not carry the provider reference or the outcome of a conversion.
+            val deposit = existingActivity?.extra?.perpsDeposit
+            if (existingActivity is MApiTransaction.Transaction &&
+                incomingActivity is MApiTransaction.Transaction &&
+                existingActivity.id == incomingActivity.id &&
+                deposit != null && deposit.backendSwapId.isEmpty() &&
+                incomingActivity.extra?.perpsDeposit == null
+            ) {
+                val failed = deposit.status == "failed" || deposit.status == "refunded"
+                return incomingActivity.copy(
+                    type = ApiTransactionType.PERPS_DEPOSIT,
+                    extra = (incomingActivity.extra ?: ActivityExtra()).copy(
+                        perpsDeposit = deposit
+                    ),
+                    status = if (failed) ApiTransactionStatus.FAILED else incomingActivity.status
+                )
+            }
             if (existingActivity is MApiTransaction.Transaction &&
                 existingActivity.type == ApiTransactionType.APPROVAL &&
                 incomingActivity is MApiTransaction.Transaction &&

@@ -12,7 +12,7 @@ import {
   INACTIVE_MARKER,
   IS_ANDROID_DIRECT,
   IS_EXPLORER,
-  IS_GRAM_WALLET,
+  IS_GRAMWALLET,
 } from '../config';
 import {
   selectCurrentAccountId,
@@ -215,6 +215,12 @@ function App({
     isPortrait,
     appState,
   });
+  // The landscape layout opens a section beside Home, in Home's own slide, so the slide alone does not tell whether
+  // Home is the screen in front
+  const isSectionOpen = Boolean(
+    areSettingsOpen || isAgentOpen || isNewsOpen || isExploreOpen || isMarketOpen || isFuturesOpen || isAddonOpen
+    || isPortfolioOpen || currentTokenId || isContentListOpen,
+  );
   const withBottomBar = isPortrait && (!IS_EXPLORER || isAppReady) && APP_STATES_WITH_BOTTOM_BAR.has(renderingKey);
   // Explorer shows its toolbar with the bottom bar, once the wallet it shows is ready
   const hasPortraitToolbar = isPortrait && (!IS_EXPLORER || isAppReady);
@@ -262,7 +268,7 @@ function App({
   );
 
   // Gram Wallet Web is deployed to a domain we do not own and has no store presence, so there is no version to nag about
-  useInterval(checkAppVersion, IS_GRAM_WALLET ? undefined : APP_UPDATE_INTERVAL);
+  useInterval(checkAppVersion, IS_GRAMWALLET ? undefined : APP_UPDATE_INTERVAL);
 
   useEffect(() => {
     document.documentElement.classList.toggle('with-bottombar', withBottomBar);
@@ -306,7 +312,7 @@ function App({
   }, [accountId]);
 
   const accountContentRef = useAccountContentFade(
-    getAccountContentKey(accountId, isWalletLoading),
+    getAccountContentKey(isWalletLoading, accountId),
     !isPortrait || renderingKey === AppState.Main,
   );
   const appTheme = useAppTheme(theme);
@@ -335,7 +341,7 @@ function App({
             className={styles.mainTab}
             slideClassName={slideFullClassName}
           >
-            <Main key={mainKey} accountId={accountId} />
+            <Main key={mainKey} accountId={accountId} isActive={isActive && !isSectionOpen} />
           </Transition>
         );
       }

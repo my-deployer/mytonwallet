@@ -36,9 +36,11 @@ $labelSidePadding: 0.5rem;
 
   width: 100%;
   padding: 0.875rem 1rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 // The pills stand 0.625rem from the modal edges, closer than the 1rem content padding
@@ -132,6 +134,7 @@ $labelSidePadding: 0.5rem;
 
 // The whole and fractional parts have their own line heights and sit on a common bottom edge
 .headerPillBalance {
+  direction: ltr;
   display: flex;
   align-items: flex-end;
 }
@@ -194,9 +197,11 @@ $labelSidePadding: 0.5rem;
 
   width: 5rem;
   height: 5rem;
-  border-radius: var(--border-radius-content);
+  border-radius: 1.25rem;
 
   object-fit: cover;
+
+  corner-shape: squircle;
 
   &_icon {
     display: flex;
@@ -219,9 +224,11 @@ $labelSidePadding: 0.5rem;
 
   width: 2.25rem;
   height: 2.25rem;
-  border-radius: var(--border-radius-tiny);
+  border-radius: 0.5rem;
 
   object-fit: cover;
+
+  corner-shape: squircle;
 
   &_icon {
     display: flex;
@@ -237,6 +244,8 @@ $labelSidePadding: 0.5rem;
     width: 2rem;
     height: 2rem;
     border-radius: 50%;
+
+    corner-shape: round;
   }
 }
 
@@ -439,8 +448,10 @@ $labelSidePadding: 0.5rem;
 
 .transactionList {
   margin-bottom: $fieldGap;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
   background: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .transactionRow {
@@ -467,13 +478,17 @@ $labelSidePadding: 0.5rem;
   }
 
   &:first-child {
-    border-start-start-radius: var(--border-radius-default);
-    border-start-end-radius: var(--border-radius-default);
+    border-start-start-radius: var(--border-radius-block);
+    border-start-end-radius: var(--border-radius-block);
+
+    corner-shape: squircle;
   }
 
   &:last-child {
-    border-end-start-radius: var(--border-radius-default);
-    border-end-end-radius: var(--border-radius-default);
+    border-end-start-radius: var(--border-radius-block);
+    border-end-end-radius: var(--border-radius-block);
+
+    corner-shape: squircle;
   }
 
   @media (hover: hover) {
@@ -583,7 +598,9 @@ $labelSidePadding: 0.5rem;
 .rowSkeleton {
   width: 100%;
   height: 3rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
+
+  corner-shape: squircle;
 }
 
 .rowLargeSkeleton {
@@ -656,6 +673,12 @@ $labelSidePadding: 0.5rem;
   }
 }
 
+// A warning of a likely scam, where the orange one only asks for care
+.warningDanger {
+  color: var(--color-red);
+  background-color: var(--color-background-red-second);
+}
+
 .signDataWarnings {
   display: flex;
   flex-direction: column;
@@ -669,7 +692,7 @@ $labelSidePadding: 0.5rem;
 .previewUnavailable {
   margin-bottom: $fieldGap;
   padding: 0.875rem 1rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   font-size: 0.875rem;
   font-weight: 600;
@@ -677,6 +700,8 @@ $labelSidePadding: 0.5rem;
   text-align: center;
 
   background: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 // Opens over the transfer modal (`.modalDialog`), so it stays 1rem narrower on each side to keep that modal visible

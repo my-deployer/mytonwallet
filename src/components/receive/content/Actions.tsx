@@ -1,11 +1,8 @@
 import React, { memo } from '../../../lib/teact/teact';
-import { getActions, withGlobal } from '../../../global';
+import { getActions } from '../../../global';
 
-import type { ApiChain, ApiCountryCode } from '../../../api/types';
+import type { ApiChain } from '../../../api/types';
 
-import {
-  selectIsCurrentAccountReadOnly, selectIsCurrentAccountViewMode, selectIsOnRampAllowed,
-} from '../../../global/selectors';
 import buildClassName from '../../../util/buildClassName';
 import { getChainConfig } from '../../../util/chain';
 import getTestId from '../../../util/getTestId';
@@ -19,31 +16,18 @@ import styles from './Actions.module.scss';
 interface OwnProps {
   chain: ApiChain;
   isActive?: boolean;
-  isLedger?: boolean;
-  className?: string;
+  isSwapAllowed: boolean;
+  isOnRampAllowed: boolean;
   onClose?: NoneToVoidFunction;
-}
-
-interface StateProps {
-  isTestnet?: boolean;
-  isSwapDisabled?: boolean;
-  isOnRampDisabled?: boolean;
-  isViewMode?: boolean;
-  countryCode?: ApiCountryCode;
 }
 
 function Actions({
   chain,
   isActive,
-  className,
-  isTestnet,
-  isLedger,
-  isSwapDisabled,
-  isOnRampDisabled,
-  isViewMode,
-  countryCode,
+  isSwapAllowed,
+  isOnRampAllowed,
   onClose,
-}: OwnProps & StateProps) {
+}: OwnProps) {
   const {
     startSwap,
     openOnRampWidgetModal,
@@ -53,13 +37,7 @@ function Actions({
 
   const lang = useLang();
 
-  const { canBuyWithCardInRussia, formatTransferUrl } = getChainConfig(chain);
-  // Whether the chain supports the ramp at all is answered by `isOnRampDisabled`, which reads the same
-  // chain config; asking it a second time here is how the two answers used to drift apart
-  const canBuyWithCard = canBuyWithCardInRussia || countryCode !== 'RU';
-  const isSwapAllowed = !isViewMode && !isTestnet && !isLedger && !isSwapDisabled;
-  const isOnRampAllowed = !isViewMode && !isTestnet && !isOnRampDisabled && canBuyWithCard;
-  const isDepositLinkSupported = !!formatTransferUrl;
+  const isDepositLinkSupported = Boolean(getChainConfig(chain).formatTransferUrl);
   const shouldRender = Boolean(isSwapAllowed || isOnRampAllowed || isDepositLinkSupported);
 
   const handleBuyFiat = useLastCallback(() => {
@@ -78,22 +56,17 @@ function Actions({
     onClose?.();
   });
 
-  const contentClassName = buildClassName(
-    styles.actionButtons,
-    className,
-  );
-
   if (!shouldRender) {
     return undefined;
   }
 
   return (
-    <div className={contentClassName}>
+    <div className={styles.actionButtons}>
       {isOnRampAllowed && (
         <div
-          className={buildClassName(styles.actionButton, !canBuyWithCard && styles.disabled)}
+          className={styles.actionButton}
           data-testid={isActive ? getTestId('receive_buy_card') : undefined}
-          onClick={canBuyWithCard ? handleBuyFiat : undefined}
+          onClick={handleBuyFiat}
         >
           <i className={buildClassName(styles.actionIcon, 'icon-card')} aria-hidden />
           {lang('Buy with Card')}
@@ -126,17 +99,4 @@ function Actions({
   );
 }
 
-export default memo(withGlobal<OwnProps>((global, { chain }): StateProps => {
-  const {
-    isSwapDisabled,
-    countryCode,
-  } = global.restrictions;
-
-  return {
-    isTestnet: global.settings.isTestnet,
-    isSwapDisabled: isSwapDisabled || selectIsCurrentAccountReadOnly(global),
-    isOnRampDisabled: !selectIsOnRampAllowed(global, chain),
-    isViewMode: selectIsCurrentAccountViewMode(global),
-    countryCode,
-  };
-})(Actions));
+export default memo(Actions);

@@ -97,6 +97,15 @@ export const EVM_DALEGATOR_ADDRESSES: Record<string, string> = {
   '0x4Cd241E8d1510e30b2076397afc7508Ae59C66c9': 'Eth Foundation',
 };
 
+/** The most the paymaster may debit for one operation, in the base units of the chain's stablecoin */
+export const EVM_PAYMASTER_MAX_DEBIT_BY_CHAIN: Partial<Record<EVMChain, bigint>> = {
+  ethereum: 10_000_000n, // 10
+  base: 1_000_000n, // 1
+  bnb: 10n * 10n ** 17n, // 1
+  arbitrum: 1_000_000n, // 1
+  optimism: 1_000_000n, // 1
+};
+
 export const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 
 /** Uniswap Permit2 — same address on all supported EVM chains. */

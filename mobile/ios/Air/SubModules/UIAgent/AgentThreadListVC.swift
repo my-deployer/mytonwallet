@@ -97,6 +97,8 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
     /// before it is chosen, so `view.window` does not mean the list is on screen.
     private var isOnScreen = false
     private var conversationChangedSubscription: AnyCancellable?
+    /// The snow suggestion follows whether the snow can fall
+    private var canFallObservation: AnyCancellable?
     private var sections: [AgentThreadListSection] = []
     private var itemsById: [String: ApiAgentV2ThreadListItem] = [:]
     private var suggestions: [AgentHint] = []
@@ -232,6 +234,7 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         conversationChangedSubscription = AgentSearchProvider.shared.conversationChanged.sink { [weak self] in
             self?.refresh()
         }
+        canFallObservation = AgentSnowfallView.observeCanFall { [weak self] in self?.configureSuggestions() }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleThreadReadStateChange),
@@ -1181,7 +1184,7 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         }
 
         var entryPoint: ApiAgentV2EntryPoint? {
-            guard case .suggestion(let hint) = self else { return nil }
+            guard case .suggestion(let hint) = self, !hint.isSnowRequest else { return nil }
             return .emptyState(hintId: hint.id, catalogVersion: hint.catalogVersion)
         }
     }
@@ -1647,6 +1650,7 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         // Beside the field the headset offers support once the list has chats, grey until support can be called; without
         // them and while a question is written, the suggestions offer it
         updateComposerSupportOffer(isShowingSuggestions: isVisible)
+        bottomBar.keepsSendWithSuggestions = isVisible
         if isLoadingList { skeletonView.setVisible(!shouldHideList, animated: animated) }
         if isVisible { attachSuggestionsToField() }
         guard isShowingSuggestions != isVisible || isComposing != shouldHideList else { return }
@@ -2162,4 +2166,8 @@ private final class SupportConfirmationCloser: WalletCoreData.EventsObserver {
         alert?.presentingViewController?.dismiss(animated: false)
         alert = nil
     }
+}
+
+extension AgentThreadListVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .chats }
 }

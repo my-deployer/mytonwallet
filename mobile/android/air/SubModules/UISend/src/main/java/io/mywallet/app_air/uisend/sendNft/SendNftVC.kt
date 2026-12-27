@@ -838,27 +838,9 @@ class SendNftVC(context: Context, val nfts: List<ApiNft>) :
 
         sentNftAddress = null
         WalletCore.unregisterObserver(this)
-        if (window?.topNavigationController != navigationController) {
-            window?.dismissNav(navigationController)
-            return
-        }
-        if ((window?.navigationControllers?.size ?: 0) > 1) {
-            window?.dismissLastNav {
-                WalletCore.notifyEvent(
-                    WalletEvent.OpenActivity(
-                        accountId,
-                        receivedActivity
-                    )
-                )
-            }
-        } else {
-            navigationController?.popToRoot {
-                WalletCore.notifyEvent(
-                    WalletEvent.OpenActivity(
-                        accountId,
-                        receivedActivity
-                    )
-                )
+        navigationController?.closeFlow { wasOnTop ->
+            if (wasOnTop) {
+                WalletCore.notifyEvent(WalletEvent.OpenActivity(accountId, receivedActivity))
             }
         }
     }

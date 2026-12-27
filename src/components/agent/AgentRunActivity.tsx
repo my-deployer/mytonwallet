@@ -237,7 +237,7 @@ function useActivitySteps(
   const [steps, setSteps] = useState<ActivitySteps>(() => {
     if (isHandedOffStepLeaving) {
       return {
-        currentKey: langKey, leavingKey: handedOffStep!.langKey, hasChanged: true, ...buildGlint(GLINT_DELAY),
+        currentKey: langKey, leavingKey: handedOffStep!.langKey, hasChanged: true, ...buildGlint(),
       };
     }
     if (handedOffStep) {
@@ -248,7 +248,7 @@ function useActivitySteps(
         glintStartsAt: handedOffStep.glintStartsAt,
       };
     }
-    return { currentKey: langKey, hasChanged: false, ...buildGlint(GLINT_DELAY) };
+    return { currentKey: langKey, hasChanged: false, ...buildGlint() };
   });
   const shownAtRef = useRef(handedOffStep && !isHandedOffStepLeaving ? handedOffStep.shownAt : Date.now());
   const { currentKey, leavingKey } = steps;
@@ -259,7 +259,7 @@ function useActivitySteps(
     // The first step shows at once
     if (!currentKey) {
       shownAtRef.current = Date.now();
-      setSteps({ currentKey: langKey, hasChanged: false, ...buildGlint(GLINT_DELAY) });
+      setSteps({ currentKey: langKey, hasChanged: false, ...buildGlint() });
       return undefined;
     }
 
@@ -268,7 +268,7 @@ function useActivitySteps(
     const timer = window.setTimeout(() => {
       shownAtRef.current = Date.now();
       setSteps({
-        currentKey: langKey, leavingKey: currentKey, hasChanged: true, ...buildGlint(GLINT_DELAY),
+        currentKey: langKey, leavingKey: currentKey, hasChanged: true, ...buildGlint(),
       });
     }, delay);
 
@@ -288,6 +288,6 @@ function useActivitySteps(
   return { ...steps, currentKey: currentKey ?? langKey, shownAt: shownAtRef.current };
 }
 
-function buildGlint(delay: number) {
-  return { glintDelay: delay, glintStartsAt: Date.now() + delay };
+function buildGlint() {
+  return { glintDelay: GLINT_DELAY, glintStartsAt: Date.now() + GLINT_DELAY };
 }

@@ -4,7 +4,7 @@ import io.mywallet.app_air.walletcore.MINT_CARD_ADDRESS
 import io.mywallet.app_air.walletcore.MINT_CARD_CLOCK_TOLERANCE_MS
 import io.mywallet.app_air.walletcore.MINT_CARD_PENDING_TIMEOUT_MS
 import io.mywallet.app_air.walletcore.MINT_CARD_REFUND_COMMENT
-import io.mywallet.app_air.walletcore.MW_CARDS_COLLECTION
+import io.mywallet.app_air.walletcore.MYWALLET_CARDS_COLLECTION
 import io.mywallet.app_air.walletcore.TON_USDT_TOKEN_ID
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiNft
@@ -30,7 +30,7 @@ class PendingCardMintsTest {
         address = "minted-card",
         thumbnail = null,
         image = null,
-        collectionAddress = MW_CARDS_COLLECTION,
+        collectionAddress = MYWALLET_CARDS_COLLECTION,
         isOnSale = false,
         metadata = ApiNftMetadata(fragmentUrl = "https://fragment.com")
     )

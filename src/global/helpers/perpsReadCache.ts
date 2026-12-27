@@ -64,11 +64,14 @@ export function buildPerpsReadCache(global: GlobalState): PerpsReadCache {
   for (const [accountId, state] of Object.entries(global.byAccountId)) {
     const history = state.perps?.history;
     const address = global.accounts?.byId[accountId]?.byChain.arbitrum?.address;
-    if (!history?.fills.length || !address) continue;
+    if (!address || !history) continue;
+    if (!history.fills.length && !history.marginTopUps?.length && !history.leverageChanges?.length) continue;
 
     historyByAccountId[accountId] = {
       address,
       fills: history.fills.slice(0, FILLS_LIMIT),
+      marginTopUps: history.marginTopUps?.slice(0, FILLS_LIMIT),
+      leverageChanges: history.leverageChanges?.slice(0, FILLS_LIMIT),
       fetchedAt: history.fetchedAt,
     };
   }

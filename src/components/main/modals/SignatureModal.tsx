@@ -108,6 +108,7 @@ function SignatureModal({
           error={error}
           submitLabel={lang('Sign')}
           cancelLabel={lang('Cancel')}
+          hasSticker
           noAutoConfirm
           onAuthorize={handleAuthorize}
           onCancel={closeModal}

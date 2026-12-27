@@ -48,7 +48,8 @@ final class AgentChatDeletionTests: XCTestCase {
 
         XCTAssertTrue(model.canDeleteChat)
         let actions = AgentChatActions(
-            model: model, viewController: UIViewController(), cancelDictation: {}, refreshNavigationItemMenu: {}
+            model: model, viewController: UIViewController(), cancelDictation: {}, refreshNavigationItemMenu: {},
+            getDisappearanceCount: { 0 }, openSupportThread: { _ in }
         )
         XCTAssertTrue(actions.canDeleteChat)
         XCTAssertTrue(actions.makeOverflowMenu().children.contains { ($0 as? UIAction)?.title == lang("Delete Chat") })
@@ -106,7 +107,8 @@ final class AgentChatDeletionTests: XCTestCase {
         let button = try XCTUnwrap(AgentChatNavigation.findButton(in: chat.navigationItem.rightBarButtonItem))
         let actions = AgentChatActions(
             model: model, viewController: chat, cancelDictation: {},
-            refreshNavigationItemMenu: { chat.refreshNavigationItemMenu() }
+            refreshNavigationItemMenu: { chat.refreshNavigationItemMenu() },
+            getDisappearanceCount: { 0 }, openSupportThread: { _ in }
         )
         actions.deleteChat()
         try await waitUntil { deletion != nil }
@@ -145,6 +147,7 @@ final class AgentChatDeletionTests: XCTestCase {
         var errors: [String] = []
         var actions: AgentChatActions? = AgentChatActions(
             model: model, viewController: try XCTUnwrap(chat), cancelDictation: {}, refreshNavigationItemMenu: {},
+            getDisappearanceCount: { 0 }, openSupportThread: { _ in },
             showToast: { errors.append($0) }
         )
         actions?.deleteChat()
@@ -178,6 +181,7 @@ final class AgentChatDeletionTests: XCTestCase {
         var toastCount = 0
         let actions = AgentChatActions(
             model: model, viewController: chat, cancelDictation: {}, refreshNavigationItemMenu: {},
+            getDisappearanceCount: { 0 }, openSupportThread: { _ in },
             showToast: { _ in
                 XCTAssertEqual(navigation.viewControllers.count, 1)
                 XCTAssertNil(chat.viewIfLoaded?.window)
@@ -202,6 +206,7 @@ final class AgentChatDeletionTests: XCTestCase {
         try await waitUntil { client.requestOrder.contains("createThread") }
         let actions = AgentChatActions(
             model: model, viewController: chat, cancelDictation: {}, refreshNavigationItemMenu: {},
+            getDisappearanceCount: { 0 }, openSupportThread: { _ in },
             showToast: { _ in XCTFail("Creation cancellation should not show an error") }
         )
         actions.deleteChat()
@@ -228,6 +233,7 @@ final class AgentChatDeletionTests: XCTestCase {
         }
         let actions = AgentChatActions(
             model: model, viewController: chat, cancelDictation: {}, refreshNavigationItemMenu: {},
+            getDisappearanceCount: { 0 }, openSupportThread: { _ in },
             showToast: { _ in XCTFail("There is no server thread to delete") }
         )
         XCTAssertTrue(actions.canDeleteChat)
@@ -251,7 +257,8 @@ final class AgentChatDeletionTests: XCTestCase {
             model.stop()
         }
         let actions = AgentChatActions(
-            model: model, viewController: chat, cancelDictation: {}, refreshNavigationItemMenu: {}
+            model: model, viewController: chat, cancelDictation: {}, refreshNavigationItemMenu: {},
+            getDisappearanceCount: { 0 }, openSupportThread: { _ in }
         )
         XCTAssertTrue(model.needsOpeningConsent)
         try await waitUntil { presentation.presentedViewController(of: chat) != nil }
@@ -350,6 +357,7 @@ final class AgentChatDeletionTests: XCTestCase {
             viewController: controller,
             cancelDictation: { dictationCancellations += 1 },
             refreshNavigationItemMenu: {},
+            getDisappearanceCount: { 0 }, openSupportThread: { _ in },
             showError: { errors.append($0) },
             showToast: { _ in XCTFail("A failed report must not show a success message") }
         )
@@ -387,6 +395,7 @@ final class AgentChatDeletionTests: XCTestCase {
             viewController: try XCTUnwrap(controller),
             cancelDictation: { dictationCancellations += 1 },
             refreshNavigationItemMenu: {},
+            getDisappearanceCount: { 0 }, openSupportThread: { _ in },
             showError: { errors.append($0) },
             showToast: { _ in XCTFail("A failed report must not show a success message") }
         )

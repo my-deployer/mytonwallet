@@ -18,7 +18,7 @@ for (const [target, flags] of [
   ['Firefox', { IS_FIREFOX_EXTENSION: '1' }],
   ['Firefox staging', { IS_FIREFOX_EXTENSION: '1', APP_ENV: 'staging' }],
   ['Opera', { IS_OPERA_EXTENSION: '1' }],
-  ['Gram', { IS_GRAM_WALLET: '1' }],
+  ['Gram Wallet', { IS_GRAMWALLET: '1' }],
 ]) {
   test(`${target} extension distributes the installed polyfill license and readable source`, (context) => {
     const output = build(context, { IS_EXTENSION: '1', ...flags });
@@ -67,7 +67,7 @@ function build(context, flags) {
       IS_EXTENSION: '',
       IS_FIREFOX_EXTENSION: '',
       IS_OPERA_EXTENSION: '',
-      IS_GRAM_WALLET: '',
+      IS_GRAMWALLET: '',
       ...flags,
     },
     stdio: 'pipe',

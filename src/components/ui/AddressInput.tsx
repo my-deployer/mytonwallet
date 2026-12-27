@@ -204,13 +204,13 @@ function AddressInput({
     resetIndex,
   } = useKeyboardListNavigation(
     isAddressBookOpen,
+    `.${SUGGESTION_ITEM_CLASS_NAME}`,
     (index) => {
       const item = addressBookItems[index];
       if (item) {
         handleAddressBookItemSelect(item.address);
       }
     },
-    `.${SUGGESTION_ITEM_CLASS_NAME}`,
   );
 
   const isLocalErrorExplainedByForm = Boolean(onError);
@@ -312,7 +312,7 @@ function AddressInput({
     }
   });
 
-  function handleAddressErrorCheck(address?: string) {
+  function handleAddressErrorCheck(address: string) {
     // Skip error check if address was just selected from AddressBook
     if (isAddressBookSelectionRef.current) {
       isAddressBookSelectionRef.current = false;

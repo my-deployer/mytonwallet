@@ -62,11 +62,13 @@ struct UniversalSearchResultsPresenterTests {
     func `futures follow apps and a token keeps the top hit`() {
         let token = SearchDocument(
             id: SearchEntityID("token:btc"), kind: .token,
-            fields: [.init("Bitcoin", kind: .title)]
+            fields: [.init("Bitcoin", kind: .title)],
+            signals: .init(traits: [.hasMarketData])
         )
         let futures = SearchDocument(
             id: SearchEntityID("futures:btc"), kind: .futuresMarket,
             fields: [.init("Bitcoin", kind: .title)],
+            asset: .init(names: ["Bitcoin"], symbol: "BTC"),
             signals: .init(traits: [.held])
         )
         let app = SearchDocument(
@@ -83,30 +85,22 @@ struct UniversalSearchResultsPresenterTests {
     }
 
     @Test
-    func `an add-on's items never take the top hit, lead with those it marks and end with its footer`() {
-        UniversalSearchPresentationAddons.hooks.install(Self.sampleAddon)
-        let addonAttribute = SearchAttribute(key: WalletCoreSearchAttributeKey.addonID, value: Self.sampleAddon.addonID)
-        // The later match ranks higher here, as its title is the query itself
-        let later = SearchDocument(
-            id: SearchEntityID("addon:later"), kind: .addonItem,
-            fields: [.init("Bitcoin", kind: .title)], attributes: [addonAttribute]
-        )
-        let shown = SearchDocument(
-            id: SearchEntityID("addon:shown"), kind: .addonItem,
-            fields: [.init("Bitcoin above 60,000", kind: .title)], attributes: [addonAttribute],
-            signals: .init(traits: [.curated])
-        )
-        let token = SearchDocument(
-            id: SearchEntityID("token:wbtc"), kind: .token,
-            fields: [.init("Wrapped Bitcoin", kind: .title)]
-        )
+    func `an add-on's items take their section, which ends with the way to all of them`() throws {
+        _ = Self.installSampleAddon
+        let items = (0..<10).map { index in
+            SearchDocument(
+                id: SearchEntityID("addon:\(index)"), kind: .addonItem, addonSectionID: Self.sampleAddon.sectionID,
+                fields: [.init("Bitcoin", kind: .title)], signals: .init(traits: [.featured])
+            )
+        }
         let presentation = makePresenter().presentation(
-            for: rankedSnapshot(query: "bitcoin", documents: [later, shown, token]), context: context
+            for: rankedSnapshot(query: " bitcoin ", documents: items), context: context
         )
+        let section = try #require(presentation.sections.first)
 
-        #expect(presentation.sections.map(\.id) == ["top-hit", "addon-sample", "ask-agent", "search-google"])
-        #expect(presentation.preselectedItemID == token.id.rawValue)
-        #expect(presentation.sections[1].items.map(\.id) == [shown.id.rawValue, later.id.rawValue, "sample:footer"])
+        #expect(presentation.sections.map(\.id) == ["addon-sample", "ask-agent", "search-google"])
+        #expect(presentation.preselectedItemID == "web-action:google:bitcoin")
+        #expect(section.items.map(\.id) == items.prefix(9).map(\.id.rawValue) + ["sample:footer"])
         guard case .tabSearch(let tabID, let query) = presentation.routesByItemID["sample:footer"] else {
             Issue.record("The footer should open the tab's search")
             return
@@ -115,54 +109,70 @@ struct UniversalSearchResultsPresenterTests {
         #expect(query == "bitcoin")
     }
 
+    @Test(arguments: ["https://bitcoin.example", "mtw://swap"])
+    func `an add-on has no section for a page or an app link`(query: String) {
+        _ = Self.installSampleAddon
+        let item = SearchDocument(
+            id: SearchEntityID("addon:1"), kind: .addonItem, addonSectionID: Self.sampleAddon.sectionID,
+            fields: [.init("https mtw", kind: .title)]
+        )
+        let presentation = makePresenter().presentation(for: rankedSnapshot(query: query, documents: [item]), context: context)
+
+        #expect(!presentation.sections.contains { $0.id == "addon-sample" })
+    }
+
+    @Test
+    func `an add-on follows Futures in an empty query under the name of its only list`() throws {
+        _ = Self.installSampleAddon
+        let items = (0..<10).map { index in
+            SearchDocument(
+                id: SearchEntityID("addon:\(index)"), kind: .addonItem, addonSectionID: Self.sampleAddon.sectionID, fields: []
+            )
+        }
+        let app = makeDocument(id: "app:1", kind: .application)
+        let snapshot = UniversalSearchBrowseSnapshot(trendingDocuments: [Self.sampleAddon.sectionID: items, .apps: [app]])
+        let market = makeDocument(id: "futures:1", kind: .futuresMarket)
+
+        let presentation = makePresenter().browsePresentation(for: snapshot, trendingFutures: [market], context: context)
+        let section = try #require(presentation.sections.last)
+        #expect(presentation.sections.map(\.id) == ["chats", "apps", "futures", "addon-sample"])
+        #expect(section.items.map(\.id) == items.prefix(9).map(\.id.rawValue))
+        guard case .text(let label) = section.headerAccessory else {
+            Issue.record("Expected the name of the only list")
+            return
+        }
+        #expect(label == lang("Trending"))
+        #expect(makePresenter().browsePresentation(for: snapshot, context: context).sections.map(\.id) == ["chats", "apps", "addon-sample"])
+    }
+
+    /// The add-ons of a process stay installed, so the tests share one
+    private static let installSampleAddon: Void = UniversalSearchPresentationAddons.hooks.install(sampleAddon)
+
     private static let sampleAddon = UniversalSearchPresentationAddon(
-        addonID: "sample",
+        sectionID: .addon("sample"),
         sectionTitle: { "Sample" },
         resolve: { _, _ in nil },
-        leadsSection: { $0.signals.traits.contains(.curated) },
         makeSectionFooter: { query in
             UniversalSearchResolvedResult(
                 item: UniversalSearchItem(id: "sample:footer", content: .chat(UniversalSearchChatResult(title: "All", subtitle: ""))),
                 route: .tabSearch(tabID: AppTabId("sample"), query: query)
             )
         },
-        observeSources: { _ in nil }
+        observeSources: { _ in nil },
+        searchDidOpen: {}
     )
 
     @Test
-    func `a futures ticker gives the top hit to a token naming it as a word`() {
-        let futures = SearchDocument(
-            id: SearchEntityID("futures:btc"), kind: .futuresMarket,
-            fields: [.init("BTC", kind: .symbol)]
-        )
-        let token = SearchDocument(
-            id: SearchEntityID("token:wbtc"), kind: .token,
-            fields: [.init("Wrapped BTC", kind: .title)]
-        )
+    func `the origin's section follows the best match`() {
+        let setting = SearchDocument(id: .init("setting:a"), kind: .setting, fields: [.init("Gold", kind: .title)])
+        let app = SearchDocument(id: .init("app:a"), kind: .application, fields: [.init("Gold Shop", kind: .title)])
+        let tokens = ["a", "b"].map { SearchDocument(id: .init("token:\($0)"), kind: .token, fields: [.init("Gold", kind: .title)]) }
         let presentation = makePresenter().presentation(
-            for: rankedSnapshot(query: "btc", documents: [futures, token]), context: context
+            for: rankedSnapshot(query: "gold", documents: [setting, app] + tokens, origin: .apps), origin: .apps, context: context
         )
 
-        #expect(presentation.sections.map(\.id) == ["top-hit", "futures", "ask-agent", "search-google"])
-        #expect(presentation.preselectedItemID == token.id.rawValue)
-    }
-
-    @Test
-    func `a futures market keeps the top hit over tokens that only contain the query`() {
-        let futures = SearchDocument(
-            id: SearchEntityID("futures:tsla"), kind: .futuresMarket,
-            fields: [.init("Tesla", kind: .title)]
-        )
-        let token = SearchDocument(
-            id: SearchEntityID("token:neotesla"), kind: .token,
-            fields: [.init("Neotesla", kind: .title)]
-        )
-        let presentation = makePresenter().presentation(
-            for: rankedSnapshot(query: "tesla", documents: [token, futures]), context: context
-        )
-
-        #expect(presentation.sections.map(\.id) == ["top-hit", "tokens", "ask-agent", "search-google"])
-        #expect(presentation.preselectedItemID == futures.id.rawValue)
+        #expect(presentation.sections.map(\.id) == ["top-hit", "apps", "tokens", "ask-agent", "search-google"])
+        #expect(presentation.sections.map(\.showsLeadingSeparator) == [false, false, true, true, true])
     }
 
     @Test
@@ -254,11 +264,15 @@ struct UniversalSearchResultsPresenterTests {
         #expect(presentation.preselectedItemID == "agent-action:what is staking")
     }
 
-    private func rankedSnapshot(query: String, documents: [SearchDocument]) -> UniversalSearchResultSnapshot {
+    private func rankedSnapshot(
+        query: String,
+        documents: [SearchDocument],
+        origin: SearchSectionID? = nil
+    ) -> UniversalSearchResultSnapshot {
         let query = UniversalSearchQuery(query)
-        let hits = UniversalSearchEngine().search(query, in: documents)
+        let hits = UniversalSearchEngine().search(query, in: documents, origin: origin)
         return UniversalSearchResultSnapshot(
-            query: query, hits: hits, totalHitCount: hits.count,
+            query: query, hits: hits,
             corpusRevision: 1, rankingPolicyVersion: "test", generatedAt: Date()
         )
     }
@@ -270,7 +284,6 @@ struct UniversalSearchResultsPresenterTests {
         let snapshot = UniversalSearchResultSnapshot(
             query: UniversalSearchQuery("wallet"),
             hits: hits,
-            totalHitCount: hits.count,
             corpusRevision: 1,
             rankingPolicyVersion: "test",
             generatedAt: Date(timeIntervalSince1970: 1)
@@ -300,7 +313,6 @@ struct UniversalSearchResultsPresenterTests {
         let snapshot = UniversalSearchResultSnapshot(
             query: UniversalSearchQuery(""),
             hits: [],
-            totalHitCount: 0,
             corpusRevision: 0,
             rankingPolicyVersion: "test",
             generatedAt: Date(timeIntervalSince1970: 1)
@@ -340,7 +352,6 @@ struct UniversalSearchResultsPresenterTests {
         let snapshot = UniversalSearchResultSnapshot(
             query: UniversalSearchQuery("Test"),
             hits: hits,
-            totalHitCount: hits.count,
             corpusRevision: 1,
             rankingPolicyVersion: "test",
             generatedAt: Date(timeIntervalSince1970: 1)
@@ -367,13 +378,14 @@ struct UniversalSearchResultsPresenterTests {
     }
 
     @Test
-    func `token without a balance uses its ticker as trailing amount`() throws {
+    func `token without a balance shows a zero amount and its value`() throws {
         let token = ApiToken(
             tokenId: "ton-fragment-test",
             name: "Fragment",
             symbol: "FRAG",
             decimals: 9,
-            chain: .ton
+            chain: .ton,
+            priceUsd: 2
         )
         let document = SearchDocument(
             id: SearchEntityID("token:\(token.tokenId)"),
@@ -388,7 +400,6 @@ struct UniversalSearchResultsPresenterTests {
         let snapshot = UniversalSearchResultSnapshot(
             query: UniversalSearchQuery("fragment"),
             hits: hits,
-            totalHitCount: hits.count,
             corpusRevision: 1,
             rankingPolicyVersion: "test",
             generatedAt: Date(timeIntervalSince1970: 1)
@@ -412,9 +423,8 @@ struct UniversalSearchResultsPresenterTests {
             return
         }
 
-        #expect(result.amount == "FRAG")
-        #expect(!result.isAmountSensitive)
-        #expect(result.balanceValue == nil)
+        #expect(result.amount == "0 FRAG")
+        #expect(result.isAmountSensitive)
     }
 
     @Test
@@ -446,7 +456,7 @@ struct UniversalSearchResultsPresenterTests {
             return
         }
 
-        #expect(result.amount != token.symbol)
+        #expect(result.amount == "2.5 HELD")
         #expect(result.isAmountSensitive)
     }
 
@@ -475,55 +485,103 @@ struct UniversalSearchResultsPresenterTests {
 
         #expect(result.badge == (token.label?.isEmpty == false ? token.label : nil))
         #expect(result.badgeStyle == (token.isRwaStock ? .stock : .regular))
-        #expect(result.amount == token.symbol)
         if token.isRwaStock {
             #expect(result.title == "Walmart")
         }
     }
 
     @Test
-    func `resolving domain reserves top hit without exposing a wallet action`() throws {
+    func `unresolved-domain - a pending check reserves the top hit and leaves the found results available`() throws {
         let domain = "wolf.t.me"
-        let pendingWallet = SearchDocument(
-            id: SearchEntityID("wallet:external:mainnet:ton:\(domain)"),
-            kind: .wallet,
-            fields: [SearchField(domain, kind: .domain, matchPolicy: .exact)],
-            attributes: [SearchAttribute(
-                key: WalletCoreSearchAttributeKey.isResolvingDomain,
-                value: "true"
-            )],
-            signals: SearchSignals(traits: [.external, .viewOnly])
-        )
         let site = SearchDocument(
             id: SearchEntityID("site:\(domain)"),
             kind: .site,
-            fields: [SearchField("Telegram: Contact @wolf", kind: .title)],
+            fields: [SearchField(domain, kind: .title)],
             attributes: [
-                SearchAttribute(key: SearchAttributeKey("universal-search.title"), value: "Telegram: Contact @wolf"),
+                SearchAttribute(key: UniversalSearchFeatureAttributeKey.title, value: "Telegram: Contact @wolf"),
                 SearchAttribute(key: WalletCoreSearchAttributeKey.url, value: "https://\(domain)"),
             ]
         )
-        let snapshot = UniversalSearchResultSnapshot(
-            query: UniversalSearchQuery(domain),
-            hits: [makeSearchHit(site), makeSearchHit(pendingWallet)],
-            totalHitCount: 2,
-            corpusRevision: 1,
-            rankingPolicyVersion: "test",
-            generatedAt: Date(timeIntervalSince1970: 1)
+        let presentation = UniversalSearchResultsPresenter().presentation(
+            for: rankedSnapshot(query: domain, documents: [site]), lookups: [.wallet: .loading], context: context
         )
-
-        let presentation = UniversalSearchResultsPresenter().presentation(for: snapshot, context: context)
-        let item = try #require(presentation.sections.first?.items.first)
-        guard case .resolvingDomain(let resolvingDomain) = item.content else {
-            Issue.record("Expected a domain skeleton")
+        let topSection = try #require(presentation.sections.first)
+        guard case .loading = topSection.items.first?.content else {
+            Issue.record("Expected a placeholder")
             return
         }
-        #expect(resolvingDomain == domain)
+        #expect(topSection.title == lang("View Wallet"))
         #expect(presentation.sections.map(\.id) == ["top-hit", "sites", "ask-agent", "search-google"])
         #expect(presentation.preselectedItemID == nil)
-        #expect(presentation.routesByItemID[item.id] == nil)
-        #expect(presentation.routesByItemID[pendingWallet.id.rawValue] == nil)
+        #expect(presentation.routesByItemID["top-hit:loading"] == nil)
         #expect(presentation.routesByItemID[site.id.rawValue] != nil)
+    }
+
+    @Test
+    func `check-failed - a failed check has a row that repeats it and Return does nothing`() throws {
+        let presentation = UniversalSearchResultsPresenter().presentation(
+            for: rankedSnapshot(query: "mwme.ton", documents: []),
+            lookups: [.wallet: .failed, .token: .failed], context: context
+        )
+
+        #expect(presentation.sections.map(\.id) == ["tokens", "wallets", "ask-agent", "search-google"])
+        #expect(presentation.sections.map(\.title).prefix(2) == [lang("Tokens and Stocks"), lang("View Wallet")])
+        #expect(presentation.preselectedItemID == nil)
+        #expect(presentation.failedLookupsByItemID == ["tokens:failed": .token, "wallets:failed": .wallet])
+        guard case .app(let row) = presentation.sections[1].items.first?.content else {
+            Issue.record("Expected a row with an action")
+            return
+        }
+        #expect(row.title == lang("Failed to Load"))
+        #expect(row.actionTitle == lang("Retry"))
+    }
+
+    @Test
+    func `Recent Searches can be cleared`() throws {
+        let search = SearchDocument(
+            id: .init("web-search-history:gold"), kind: .webSearchHistory, fields: [.init("gold price", kind: .title)],
+            attributes: [.init(key: UniversalSearchFeatureAttributeKey.query, value: "gold price")]
+        )
+        let setting = SearchDocument(id: .init("app:a"), kind: .application, fields: [.init("Gold", kind: .title)],
+                                     attributes: [.init(key: WalletCoreSearchAttributeKey.url, value: "https://gold.example")])
+        let presentation = UniversalSearchResultsPresenter().presentation(
+            for: rankedSnapshot(query: "gold", documents: [search, setting]), context: context
+        )
+        let section = try #require(presentation.sections.first { $0.id == "recent-searches" })
+        guard case .action(let title) = section.headerAccessory else {
+            Issue.record("Expected an action in the header")
+            return
+        }
+        #expect(title == lang("Clear All"))
+        guard case .google(let query) = presentation.routesByItemID[search.id.rawValue] else {
+            Issue.record("Expected a past search to repeat")
+            return
+        }
+        #expect(query == "gold price")
+    }
+
+    @Test
+    func `clear-all - the best match has Clear All only when it is a past search`() throws {
+        func makeSearch(_ text: String) -> SearchDocument {
+            SearchDocument(
+                id: .init("web-search-history:\(text)"), kind: .webSearchHistory, fields: [.init(text, kind: .title)],
+                attributes: [.init(key: UniversalSearchFeatureAttributeKey.query, value: text)]
+            )
+        }
+        func getClearableSections(_ documents: [SearchDocument]) -> [String] {
+            UniversalSearchResultsPresenter()
+                .presentation(for: rankedSnapshot(query: "gold", documents: documents), context: context)
+                .sections
+                .filter { if case .action(lang("Clear All")) = $0.headerAccessory { true } else { false } }
+                .map(\.id)
+        }
+        let app = SearchDocument(id: .init("app:a"), kind: .application, fields: [.init("Gold", kind: .title)],
+                                 attributes: [.init(key: WalletCoreSearchAttributeKey.url, value: "https://gold.example")])
+
+        #expect(getClearableSections([makeSearch("gold")]) == ["top-hit"])
+        #expect(getClearableSections([makeSearch("gold"), makeSearch("gold bar")]) == ["top-hit", "recent-searches"])
+        #expect(getClearableSections([app, makeSearch("gold price")]) == ["recent-searches"])
+        #expect(getClearableSections([app]).isEmpty)
     }
 
     @Test
@@ -533,11 +591,11 @@ struct UniversalSearchResultsPresenterTests {
             id: SearchEntityID("wallet:external:mainnet:ton:mwme.ton"),
             kind: .wallet,
             fields: [SearchField("mwme.ton", kind: .domain, matchPolicy: .exact)],
-            matchRequirement: .exactIdentifier,
             attributes: [
                 SearchAttribute(key: WalletCoreSearchAttributeKey.address, value: address),
                 SearchAttribute(key: WalletCoreSearchAttributeKey.addressName, value: "My Wallet"),
                 SearchAttribute(key: WalletCoreSearchAttributeKey.chain, value: "ton"),
+                SearchAttribute(key: WalletCoreSearchAttributeKey.compatibleChains, value: "ton"),
                 SearchAttribute(key: WalletCoreSearchAttributeKey.domain, value: "mwme.ton"),
                 SearchAttribute(
                     key: WalletCoreSearchAttributeKey.inputAddressOrDomain,
@@ -551,7 +609,6 @@ struct UniversalSearchResultsPresenterTests {
         let snapshot = UniversalSearchResultSnapshot(
             query: UniversalSearchQuery("mwme.ton"),
             hits: hits,
-            totalHitCount: hits.count,
             corpusRevision: 1,
             rankingPolicyVersion: "test",
             generatedAt: Date(timeIntervalSince1970: 1)
@@ -600,11 +657,8 @@ struct UniversalSearchResultsPresenterTests {
         let recentApp = makeDocument(id: "app:recent", kind: .application)
         let trendingApp = makeDocument(id: "app:trending", kind: .application)
         let snapshot = UniversalSearchBrowseSnapshot(
-            recentDocuments: [recentToken, recentApp],
-            trendingDocuments: [trendingToken, trendingApp],
-            corpusRevision: 1,
-            corpusDocumentCount: 4,
-            generatedAt: Date(timeIntervalSince1970: 1)
+            recentDocuments: [.tokens: [recentToken], .apps: [recentApp]],
+            trendingDocuments: [.tokens: [trendingToken], .apps: [trendingApp]]
         )
 
         let presentation = makePresenter().browsePresentation(
@@ -628,11 +682,8 @@ struct UniversalSearchResultsPresenterTests {
             makeDocument(id: "token:trending-\(index)", kind: .token)
         }
         let snapshot = UniversalSearchBrowseSnapshot(
-            recentDocuments: [recent],
-            trendingDocuments: trending,
-            corpusRevision: 1,
-            corpusDocumentCount: 5,
-            generatedAt: Date(timeIntervalSince1970: 1)
+            recentDocuments: [.tokens: [recent]],
+            trendingDocuments: [.tokens: trending]
         )
 
         let presentation = makePresenter().browsePresentation(
@@ -646,15 +697,12 @@ struct UniversalSearchResultsPresenterTests {
     }
 
     @Test
-    func `futures browse switches between recent selections and markets by volume`() throws {
+    func `futures browse switches between recently opened markets and markets by volume`() throws {
         let recent = makeDocument(id: "futures:recent", kind: .futuresMarket)
         let app = makeDocument(id: "app:trending", kind: .application)
         let snapshot = UniversalSearchBrowseSnapshot(
-            recentDocuments: [recent],
-            trendingDocuments: [app],
-            corpusRevision: 1,
-            corpusDocumentCount: 2,
-            generatedAt: Date(timeIntervalSince1970: 1)
+            recentDocuments: [.futures: [recent]],
+            trendingDocuments: [.apps: [app]]
         )
         let market = try JSONDecoder().decode(ApiPerpsMarketSnapshot.self, from: Data("""
         {
@@ -738,11 +786,8 @@ struct UniversalSearchResultsPresenterTests {
         let trendingToken = makeDocument(id: "token:trending", kind: .token)
         let trendingApp = makeDocument(id: "app:trending", kind: .application)
         let snapshot = UniversalSearchBrowseSnapshot(
-            recentDocuments: [recentToken],
-            trendingDocuments: [trendingToken, trendingApp],
-            corpusRevision: 1,
-            corpusDocumentCount: 3,
-            generatedAt: Date(timeIntervalSince1970: 1)
+            recentDocuments: [.tokens: [recentToken]],
+            trendingDocuments: [.tokens: [trendingToken], .apps: [trendingApp]]
         )
         return MixedBrowseFixture(
             presentation: makePresenter().browsePresentation(for: snapshot, context: context),

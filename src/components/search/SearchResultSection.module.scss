@@ -55,10 +55,10 @@
   margin-inline-end: -0.75rem;
 }
 
-// The next column peeks out from the edge, as on iOS. Without the zero minimum width a long title would widen
-// the column to its own length instead of being cut with an ellipsis.
+// The next column peeks out from the edge. Without the zero minimum width a long title widens the column
+// instead of being cut with an ellipsis.
 .column {
-  scroll-snap-align: start;
+  scroll-snap-align: center;
 
   display: flex;
   flex: 0 0 calc(100% - 4rem);

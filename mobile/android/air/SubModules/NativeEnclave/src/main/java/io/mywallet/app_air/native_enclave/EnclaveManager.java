@@ -16,11 +16,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.SecretKey;
 
 public class EnclaveManager {
@@ -278,6 +281,32 @@ public class EnclaveManager {
             zeroize(masterKey);
         }
         return new String(decrypted, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Reads several secrets for one use of the session: the master key is opened once and every secret is decrypted
+     * with it. A storage migration reads every account it upgrades this way, so the authorization that hands it a
+     * token needs no budget sized to the accounts. An id with no secret stored, or with a damaged one, is left out
+     * of the result.
+     */
+    public Map<String, String> exportSecrets(List<String> ids, String token) throws Exception {
+        requireCurrentStorageVersion();
+        byte[] masterKey = sessionManager.validateSessionAndGetMasterKey(token, true);
+        Map<String, String> secrets = new LinkedHashMap<>();
+        try {
+            for (String id : ids) {
+                if (!storage.hasSecret(id)) continue;
+                try {
+                    byte[] decrypted = decryptFromStorage(storage.loadSecret(id), masterKey);
+                    secrets.put(id, new String(decrypted, StandardCharsets.UTF_8));
+                } catch (AEADBadTagException | IllegalArgumentException | ArrayIndexOutOfBoundsException ignored) {
+                    // Damaged data never opens, unlike a locked device or a Keystore failure, which a retry may pass
+                }
+            }
+        } finally {
+            zeroize(masterKey);
+        }
+        return secrets;
     }
 
     public void duplicateSecret(String fromId, String toId) throws Exception {

@@ -155,7 +155,7 @@ export async function fetchWithRetry(url: string | URL, init?: RequestInit, opti
     }
   }
 
-  const slot = breaker.acquire(bucketKey);
+  const slot = breaker.acquire(bucketKey, { isUrgent: demand?.isUrgent() });
   if (!slot) throw new CircuitOpenError(bucketKey);
 
   let message = 'Unknown error.';

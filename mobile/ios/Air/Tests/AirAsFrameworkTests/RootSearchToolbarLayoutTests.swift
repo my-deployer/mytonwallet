@@ -30,6 +30,24 @@ final class RootSearchToolbarLayoutTests: XCTestCase {
         super.tearDown()
     }
 
+    func testKeyboardHideAfterTheToolbarHostIsReleased() {
+        let controller = RootSearchToolbarController()
+        weak var hostView: UIView?
+        autoreleasepool {
+            let host = Host()
+            controller.attach(to: host)
+            hostView = host.navigation.view
+            XCTAssertTrue(controller.searchToolbar.isDescendant(of: host.navigation.view))
+        }
+        XCTAssertNil(hostView)
+
+        NotificationCenter.default.post(name: UIResponder.keyboardWillHideNotification, object: nil)
+
+        let replacement = Host()
+        controller.attach(to: replacement)
+        XCTAssertTrue(controller.searchToolbar.isDescendant(of: replacement.navigation.view))
+    }
+
     func testBottomSpacingTracksMinimizeExpandAndClose() async throws {
         // Keep the host quiet: unrelated screen updates can mask a missed toolbar layout.
         let host = Host()

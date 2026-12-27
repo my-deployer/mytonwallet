@@ -2,6 +2,7 @@ import Perception
 import SwiftUI
 import UIComponents
 import WalletContext
+import WalletCore
 
 struct PerpsOrderReviewView: View {
     let state: PerpsOrderReviewState
@@ -16,7 +17,7 @@ struct PerpsOrderReviewView: View {
         WithPerceptionTracking {
             VStack(spacing: 20) {
                 PerpsPositionSummaryView(token: state.data.token, direction: state.data.direction,
-                                         leverage: state.data.leverage, margin: state.data.margin,
+                                         leverage: state.data.leverage, margin: state.data.margin, amountText: state.data.marginPayment,
                                          previousMargin: state.data.mode.previous?.margin,
                                          showsPlus: state.data.mode.operation == .close, amountTone: state.data.summaryTone,
                                          accessibilityPrefix: "futures_review")
@@ -28,20 +29,39 @@ struct PerpsOrderReviewView: View {
                     TradeNoticeView(title: "", message: message, isWarning: true)
                         .accessibilityIdentifier("futures_review_unavailable")
                 case .ready, .loading:
-                    if state.data.arePricesUpdated {
+                    if let title = state.data.updateTitle {
                         // The row Futures home shows for data it couldn't update, as on Android and Classic
-                        StatusRow(.init(symbol: "arrow.clockwise", title: lang("$perps_review_updated_title"),
+                        StatusRow(.init(symbol: "arrow.clockwise", title: title,
                                         detail: lang("$perps_review_updated_message"), tone: .warning, accessory: .plain))
                             .accessibilityIdentifier("futures_review_updated")
                             .transition(.opacity)
                     }
                 }
-                if case .close(let closing) = state.data.mode {
+                if case .marginChange(let changes) = state.data.mode {
+                    InsetSection(dividersTrailingInset: 16, horizontalPadding: 0) {
+                        AssetInfoMetricRow(title: lang(changes.isRemoval ? "You Receive" : "You Pay"), value: state.data.paymentAmount)
+                        if let balance = changes.balance {
+                            AssetInfoMetricRow(title: lang("PerpsBalance"), value: balance)
+                        }
+                        if let fee = changes.bridgeFee {
+                            AssetInfoMetricRow(title: lang("PerpsBridgeFee"), value: fee)
+                        }
+                        if let fee = state.data.networkFee {
+                            AssetInfoMetricRow(title: lang("Network Fee"), value: fee)
+                        }
+                        AssetInfoMetricRow(title: lang("Invested"), info: lang("$perps_invested_hint"), value: changes.invested)
+                        AssetInfoMetricRow(title: lang("Liquidation Price"), value: changes.liquidation)
+                    }
+                    if changes.isRemoval {
+                        TradeNoticeView(title: "", message: lang("PerpsMarginRemovalWarning"), isWarning: true)
+                    }
+                } else if case .close(let closing) = state.data.mode {
                     closingDetails(closing)
                 } else {
                     PerpsPositionMetricsView(tokenName: state.data.token.name, positionSize: state.data.positionSize,
                                              price: state.data.price, liquidationPriceRow: liquidationPriceRow,
-                                             paymentAmount: state.data.paymentAmount, previous: state.data.mode.previous,
+                                             paymentAmount: state.data.paymentAmount, networkFee: state.data.networkFee,
+                                             budgetBreakdown: state.data.budgetBreakdown, previous: state.data.mode.previous,
                                              paymentTitle: lang(state.data.mode.operation == .reduce ? "You Receive" : "You Pay"),
                                              paymentHint: state.data.paymentHint, slippage: slippagePicker)
                     riskNotice
@@ -59,9 +79,11 @@ struct PerpsOrderReviewView: View {
     }
 
     private func closingDetails(_ closing: PerpsPositionClosing) -> some View {
-        VStack(spacing: 20) {
+        // The toggle reads its binding outside the view's tracking
+        let keepsFundsOnExchange = !state.data.withdrawToWallet
+        return VStack(spacing: 20) {
             InsetSection(dividersTrailingInset: 16, horizontalPadding: 0) {
-                AssetInfoMetricRow(title: lang("Invested"), info: lang("$perps_invested_hint"), value: closing.invested)
+                AssetInfoMetricRow(title: lang("Invested"), info: PerpsFormatting.investedHint, value: closing.invested)
                 AssetInfoMetricRow(title: lang("Current Value"), info: lang("$perps_current_value_hint"), value: closing.currentValue)
             }
             InsetSection(dividersTrailingInset: 16, horizontalPadding: 0) {
@@ -70,15 +92,24 @@ struct PerpsOrderReviewView: View {
                 if let slippagePicker { slippagePicker }
             }
             InsetSection(dividersTrailingInset: 16, horizontalPadding: 0) {
-                AssetInfoMetricRow(title: lang("You Receive"), info: state.data.paymentHint, value: state.data.paymentAmount)
+                AssetInfoMetricRow(title: lang(state.data.withdrawToWallet ? "You Receive" : "PerpsToFuturesBalance"),
+                                   info: state.data.paymentHint, value: state.data.paymentAmount)
                     .accessibilityIdentifier("futures_review_payment")
+                InsetCell {
+                    Toggle(lang("PerpsKeepFundsOnExchange"), isOn: Binding(
+                        get: { keepsFundsOnExchange },
+                        set: { state.onWithdrawalChange(!$0) }
+                    ))
+                        .disabled(!state.canChangeReviewOptions || state.data.status == .positionChanged)
+                        .accessibilityIdentifier("futures_review_withdraw_to_wallet")
+                }
             }
         }
     }
 
     private var slippagePicker: PerpsSlippagePicker? {
         state.data.slippage.map { slippage in
-            PerpsSlippagePicker(selection: slippage, isEnabled: state.canChangeSlippage) { state.onSlippageChange($0) }
+            PerpsSlippagePicker(selection: slippage, isEnabled: state.canChangeReviewOptions) { state.onSlippageChange($0) }
         }
     }
 
@@ -101,14 +132,17 @@ struct PerpsOrderReviewView: View {
     }
 }
 
-struct PerpsOrderReviewFooter: View {
-    let state: PerpsOrderReviewState
+typealias PerpsOrderReviewFooter = PerpsReviewFooter<PerpsOrderReviewDisplayData>
+
+struct PerpsReviewFooter<Data: PerpsReviewData>: View {
+    let state: PerpsReviewState<Data>
+    var accessibilityIdentifier = "futures_review_confirm"
 
     var body: some View {
         WithPerceptionTracking {
             TradeContinueButton(configuration: .init(title: .text(lang("Confirm")), isEnabled: state.canConfirm,
                                                       showLoading: state.data.status == .loading),
-                                tintColor: AirTintColor, accessibilityIdentifier: "futures_review_confirm") {
+                                tintColor: AirTintColor, accessibilityIdentifier: accessibilityIdentifier) {
                 state.confirm()
             }
             .frame(height: 52)

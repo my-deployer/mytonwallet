@@ -4,6 +4,7 @@ import { PRIVATE_KEY_HEX_LENGTH } from '../../config';
 import { requestMeasure } from '../../lib/fasterdom/fasterdom';
 import buildClassName from '../../util/buildClassName';
 import captureKeyboardListeners from '../../util/captureKeyboardListeners';
+import { getIsInputMethodKey } from '../../util/domEvents';
 import { callApi } from '../../api';
 
 import useFlag from '../../hooks/useFlag';
@@ -61,9 +62,7 @@ function InputMnemonic({
     if (nextId) {
       requestMeasure(() => {
         requestMeasure(() => {
-          const nextInput = document.getElementById(nextId);
-          nextInput?.focus();
-          (nextInput as HTMLInputElement)?.select();
+          focusInput(nextId);
         });
       });
     }
@@ -76,8 +75,8 @@ function InputMnemonic({
     resetIndex,
   } = useKeyboardListNavigation(
     shouldRenderSuggestions,
-    handleSelectWithEnter,
     `.${SUGGESTION_ITEM_CLASS_NAME}`,
+    handleSelectWithEnter,
   );
 
   const { position: suggestionsPosition, isPositionReady } = useSuggestionsPosition(
@@ -121,13 +120,22 @@ function InputMnemonic({
   };
 
   const handleKeyDown = useLastCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
-    // Call `onEnter` when Enter button is pressed without suggestions
-    if (e.key === 'Enter' && !shouldRenderSuggestions && onEnter) {
-      onEnter();
+    if (getIsInputMethodKey(e)) return;
+
+    // A suggestion highlighted with the arrow keys is picked by the list navigation
+    const isSuggestionHighlighted = shouldRenderSuggestions && activeIndex >= 0;
+    if (e.key !== 'Enter' || isSuggestionHighlighted) {
+      handleKeyDownNavigation(e);
       return;
     }
 
-    handleKeyDownNavigation(e);
+    if (nextId) {
+      e.preventDefault();
+      // The value stays as it is, so no render has to come before the focus
+      focusInput(nextId);
+    } else if (!shouldRenderSuggestions) {
+      onEnter?.();
+    }
   });
 
   // Handle Tab key separately for Enter-like behavior
@@ -158,9 +166,7 @@ function InputMnemonic({
       // During the second render, the component is re-rendered and ready for focus.
       requestMeasure(() => {
         requestMeasure(() => {
-          const nextInput = document.getElementById(nextId);
-          nextInput?.focus();
-          (nextInput as HTMLInputElement)?.select();
+          focusInput(nextId);
         });
       });
     }
@@ -249,6 +255,12 @@ function InputMnemonic({
 // Keeps the focus in the input on press, otherwise the button hides before the click
 function preventFocusLoss(e: React.MouseEvent) {
   e.preventDefault();
+}
+
+function focusInput(id: string) {
+  const input = document.getElementById(id) as HTMLInputElement | null;
+  input?.focus();
+  input?.select();
 }
 
 // One request for all inputs instead of a 2048-word copy for each

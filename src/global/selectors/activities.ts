@@ -1,7 +1,7 @@
 import type { ApiActivity, ApiActivityTimestamps, ApiChain } from '../../api/types';
 import type { AccountState, GlobalState } from '../types';
 
-import { getActivityContinuationTimestamp, getIsTxIdLocal } from '../../util/activities';
+import { getActivityContinuationTimestamp, getIsTxIdLocal, parseTxId } from '../../util/activities';
 import { compact, mapValues } from '../../util/iteratees';
 import { selectAccountState } from './accounts';
 
@@ -60,6 +60,13 @@ export function selectRecentNonLocalActivitiesSlow(global: GlobalState, accountI
   }
 
   return result;
+}
+
+/** The newest activity of the history that carries the transaction's hash in `externalMsgHashNorm` or its ID */
+export function selectActivityIdByHashSlow(global: GlobalState, accountId: string, hash: string) {
+  const { byId = {}, idsMain = [] } = selectAccountState(global, accountId)?.activities ?? {};
+
+  return idsMain.find((id) => byId[id]?.externalMsgHashNorm === hash || parseTxId(id).hash === hash);
 }
 
 export function selectIsHistoryEndReached(global: GlobalState, accountId: string, tokenId?: string) {

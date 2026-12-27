@@ -506,6 +506,30 @@ struct AgentV2NewsTests {
     }
 
     @Test @MainActor
+    func newsSwitchRestoresTheLastAcceptedModeUntilReset() async {
+        let name = "AgentNewsSwitch.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        func makeStore() -> AgentNewsNotificationSettings {
+            AgentNewsNotificationSettings(
+                userDefaults: defaults, getToken: { "token" }, ensureToken: { "token" }, apply: { $0.mode != .digest }
+            )
+        }
+        let first = makeStore()
+        #expect(first.lastEnabledMode == .digest)
+        #expect(await first.setMode(.news) == .ok)
+        #expect(await first.setMode(.digest) == .failed)
+        #expect(await first.setMode(.off) == .ok)
+        let restored = makeStore()
+        #expect(restored.mode == .off)
+        #expect(restored.lastEnabledMode == .news)
+        #expect(await restored.setMode(restored.lastEnabledMode) == .ok)
+        #expect(restored.mode == .news)
+        _ = await restored.reset().value
+        #expect(makeStore().lastEnabledMode == .digest)
+    }
+
+    @Test @MainActor
     func digestTimePersistsImmediatelyAndOnlyReappliesDigestMode() async {
         let name = "AgentNewsHour.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
@@ -555,6 +579,7 @@ struct AgentV2NewsTests {
         var calls: [ApiSetNewsNotificationsProps] = []
         let store = AgentNewsNotificationSettings(
             userDefaults: defaults, getToken: { "token" }, language: { "en" }, timeZone: { "Europe/Moscow" },
+            canRenew: { true },
             apply: { calls.append($0); return true }
         )
         #expect(store.mode == .digest)
@@ -562,9 +587,76 @@ struct AgentV2NewsTests {
         #expect(store.digestMinute == 0)
         #expect(store.newsFeedView == .digests)
         #expect(await store.reapplyIfNeeded() == .ok)
-        #expect(calls.isEmpty)
+        // The old record has no renewal date. Refresh it once at the saved hour.
+        #expect(calls.map(\.digestMinute) == [0])
         #expect(await store.setDigestTime(hour: 9, minute: 15) == .ok)
-        #expect(calls.map(\.digestMinute) == [15])
+        #expect(calls.map(\.digestMinute) == [0, 15])
+    }
+
+    @Test(arguments: [AgentNewsNotificationSettings.Mode.digest, .news]) @MainActor
+    func enabledNewsRenewsDailyWithPermissionAndRetriesUntilAccepted(mode: AgentNewsNotificationSettings.Mode) async {
+        let name = "AgentNewsRenewal.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        var date = Date(timeIntervalSince1970: 0)
+        var token: String? = "token"
+        var allowed = true
+        var online = true
+        var requests: [AgentNewsNotificationSettings.Mode] = []
+        func launch() -> AgentNewsNotificationSettings {
+            AgentNewsNotificationSettings(
+                userDefaults: defaults, getToken: { token }, ensureToken: { token },
+                language: { "en" }, timeZone: { "UTC" }, canRenew: { allowed }, now: { date },
+                apply: { requests.append($0.mode); return online }
+            )
+        }
+
+        #expect(await launch().setMode(mode) == .ok)
+        date.addTimeInterval(86_399)
+        #expect(await launch().reapplyIfNeeded() == .ok)
+        #expect(requests == [mode])
+        date.addTimeInterval(1)
+        token = nil
+        #expect(await launch().reapplyIfNeeded() == .failed)
+        token = "token"
+        allowed = false
+        #expect(await launch().reapplyIfNeeded() == .permissionDenied)
+        #expect(requests == [mode])
+        allowed = true
+        online = false
+        #expect(await launch().reapplyIfNeeded() == .failed)
+        online = true
+        #expect(await launch().reapplyIfNeeded() == .ok)
+        #expect(await launch().reapplyIfNeeded() == .ok)
+        #expect(requests == [mode, mode, mode])
+
+        date.addTimeInterval(31 * 86_400)
+        #expect(await launch().reapplyIfNeeded() == .ok)
+        #expect(await launch().setMode(.off) == .ok)
+        date.addTimeInterval(31 * 86_400)
+        #expect(await launch().reapplyIfNeeded() == .ok)
+        #expect(requests == [mode, mode, mode, mode, .off])
+    }
+
+    @Test @MainActor
+    func partialNewsChangeReconcilesToOff() async {
+        let name = "AgentNewsRenewal.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        var calls: [AgentNewsNotificationSettings.Mode] = []
+        let first = AgentNewsNotificationSettings(
+            userDefaults: defaults, getToken: { "token" }, ensureToken: { "token" },
+            now: { date }, apply: { calls.append($0.mode); return false }
+        )
+        #expect(await first.setMode(.news) == .failed)
+        let restored = AgentNewsNotificationSettings(
+            userDefaults: defaults, getToken: { "token" }, ensureToken: { "token" },
+            now: { date }, apply: { calls.append($0.mode); return true }
+        )
+        #expect(await restored.reapplyIfNeeded() == .ok)
+        #expect(await restored.reapplyIfNeeded() == .ok)
+        #expect(calls == [.news, .off])
     }
 
     @Test @MainActor
@@ -578,7 +670,7 @@ struct AgentV2NewsTests {
         var calls: [ApiSetNewsNotificationsProps] = []
         let store = AgentNewsNotificationSettings(
             userDefaults: defaults, getToken: { token }, ensureToken: { token },
-            language: { language }, timeZone: { zone }, apply: { calls.append($0); return true }
+            language: { language }, timeZone: { zone }, canRenew: { true }, apply: { calls.append($0); return true }
         )
         #expect(await store.reapplyIfNeeded() == .ok)
         #expect(calls.isEmpty)

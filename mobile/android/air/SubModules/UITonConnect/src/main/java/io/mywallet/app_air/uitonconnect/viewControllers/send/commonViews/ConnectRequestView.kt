@@ -162,11 +162,7 @@ class ConnectRequestView(context: Context) :
                 )
             linkTextView.text = buildDappAddressLabel(dApp)
             linkTextView.movementMethod = LinkMovementMethod.getInstance()
-            dApp.iconUrl?.let { iconUrl ->
-                imageView.set(Content.ofUrl(iconUrl))
-            } ?: run {
-                imageView.clear()
-            }
+            imageView.set(Content.ofDapp(dApp.iconUrl))
         } ?: run {
             showSkeleton()
         }

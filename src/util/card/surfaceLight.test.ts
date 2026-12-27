@@ -12,7 +12,7 @@ const old = {
   time: 9,
   blobTime: 4,
   tilt: [0.7, -0.4],
-  gramRotation: (179 * Math.PI) / 180,
+  gramwalletRotation: (179 * Math.PI) / 180,
   touch: [0.3, 0.2, 0.8],
   isTouchActive: true,
   touchExtent: 120,
@@ -23,7 +23,7 @@ const target = {
   time: 10,
   blobTime: 5,
   tilt: [-0.6, 0.3],
-  gramRotation: (-179 * Math.PI) / 180,
+  gramwalletRotation: (-179 * Math.PI) / 180,
   touchExtent: 160,
 };
 
@@ -84,9 +84,9 @@ it('keeps live input and does not restart on a repeated activation/configuration
   expect(resume.frame(moved, 0.28)).toEqual(moved);
 });
 
-it('uses a short arc for the Gram angle and interpolates light channels', () => {
+it('uses a short arc for the Gram Wallet angle and interpolates light channels', () => {
   const half = blendLight(old, target, 0.14);
-  expect(half.gramRotation).toBeCloseTo(Math.PI);
+  expect(half.gramwalletRotation).toBeCloseTo(Math.PI);
   expect(half.touchExtent).toBe(140);
 });
 
@@ -95,7 +95,7 @@ it('filters noise against the last publication while accumulating slow movement'
   let count = 0;
 
   for (let i = 1; i <= 100; i++) {
-    const candidate = { ...published, tilt: [i * 0.00001, 0], gramRotation: i * 0.00001 };
+    const candidate = { ...published, tilt: [i * 0.00001, 0], gramwalletRotation: i * 0.00001 };
 
     if (!visuallyMatches(candidate, published)) {
       published = candidate;
@@ -112,8 +112,8 @@ it('filters noise against the last publication while accumulating slow movement'
   );
 });
 
-it('compares Gram across its angle seam without treating a full turn as new light', () => {
-  expect(visuallyMatches({ ...old, gramRotation: old.gramRotation + 2 * Math.PI }, old)).toBe(
+it('compares Gram Wallet across its angle seam without treating a full turn as new light', () => {
+  expect(visuallyMatches({ ...old, gramwalletRotation: old.gramwalletRotation + 2 * Math.PI }, old)).toBe(
     true,
   );
 });

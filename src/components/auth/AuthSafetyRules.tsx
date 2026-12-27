@@ -13,9 +13,11 @@ import styles from './Auth.module.scss';
 
 interface OwnProps {
   isActive?: boolean;
+  isLoading?: boolean;
+  isWalletCreated?: boolean;
 }
 
-const AuthSafetyRules = ({ isActive }: OwnProps) => {
+const AuthSafetyRules = ({ isActive, isLoading, isWalletCreated }: OwnProps) => {
   const { resetAuth, openMnemonicPage } = getActions();
 
   const lang = useLang();
@@ -46,6 +48,8 @@ const AuthSafetyRules = ({ isActive }: OwnProps) => {
           textFirst={lang('$safety_rules_one')}
           textSecond={lang('$safety_rules_two')}
           textThird={lang('$safety_rules_three')}
+          isSubmitLoading={isLoading}
+          isSubmitDisabled={!isWalletCreated}
           isFirstCheckboxSelected={firstChecked}
           onFirstCheckboxClick={setFirstChecked}
           isSecondCheckboxSelected={secondChecked}

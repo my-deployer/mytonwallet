@@ -9,6 +9,8 @@ struct PerpsPositionMetricsView: View {
     let price: String
     var liquidationPriceRow: AssetInfoMetricRow? = nil
     let paymentAmount: String
+    var networkFee: String? = nil
+    var budgetBreakdown: PerpsOrderReviewDisplayData.BudgetBreakdown? = nil
     var feeSummary: PerpsFeeSummaryRow? = nil
     var previous: PerpsPositionChange? = nil
     var paymentTitle: String = lang("You Pay")
@@ -43,6 +45,18 @@ struct PerpsPositionMetricsView: View {
             .background(Color.air.groupedItem, in: .rect(cornerRadius: 26))
             VStack(spacing: 0) {
                 AssetInfoMetricRow(title: paymentTitle, info: paymentHint, value: paymentAmount)
+                if let budgetBreakdown {
+                    Divider().padding(.horizontal, 16)
+                    AssetInfoMetricRow(title: lang("Position Margin"), value: budgetBreakdown.margin)
+                    Divider().padding(.horizontal, 16)
+                    AssetInfoMetricRow(title: lang("Fees"), info: budgetBreakdown.feesHint, value: budgetBreakdown.fees)
+                    Divider().padding(.horizontal, 16)
+                    AssetInfoMetricRow(title: lang("PerpsFreeRemainder"), info: lang("PerpsFreeRemainderHint"), value: budgetBreakdown.remaining)
+                }
+                if let networkFee {
+                    Divider().padding(.horizontal, 16)
+                    AssetInfoMetricRow(title: lang("Network Fee"), value: networkFee)
+                }
                 if let feeSummary {
                     Divider().padding(.horizontal, 16)
                     feeSummary
@@ -137,7 +151,7 @@ struct PerpsFeeSummaryRow: View {
             sections.append(lang("PerpsFeesAtExecution"))
         }
         if !rows.isEmpty {
-            sections.append(rows.map { $0.title + ": " + $0.value }.joined(separator: "\n"))
+            sections.append(rows.map { $0.title + ": " + $0.value.leftToRightIsolated }.joined(separator: "\n"))
         } else if fee != nil {
             sections.append(lang("$perps_fees_hint"))
         }
@@ -168,7 +182,7 @@ struct PerpsTransferIDSection: View {
     var body: some View {
         InsetSection(horizontalPadding: 0) {
             InsetDetailCell {
-                Text(lang("Transfer ID"))
+                Text(lang("Operation ID"))
                     .foregroundStyle(Color.air.secondaryLabel)
                     .fixedSize()
                     .accessibilityHidden(true)
@@ -176,7 +190,7 @@ struct PerpsTransferIDSection: View {
                 TappableTransactionId(chain: chain, txId: hash, isTraceId: false)
                     .fixedSize()
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(lang("Transfer ID") + ", " + hash)
+                    .accessibilityLabel(lang("Operation ID") + ", " + hash)
                     .accessibilityAddTraits(.isButton)
             }
         }

@@ -2,9 +2,9 @@ import type { ApiTonWalletVersion } from '../chains/ton/types';
 import type { StorageKey } from '../storages/types';
 import type { OnApiUpdate } from '../types';
 
-import { runStorageMigration } from '../common/helpers';
 import { storage } from '../storages';
 import { start as migrateAccountChains } from './00019';
+import { runStorageMigration } from './runStorageMigration';
 
 const LEGACY_KEYS = ['walletVersion', 'isTestnet', 'address', 'words', 'publicKey'] as const;
 const LEGACY_CREDENTIAL_KEYS = ['address', 'words', 'publicKey'] as const;

@@ -20,6 +20,7 @@ import io.mywallet.app_air.walletcore.deeplink.Deeplink;
 import io.mywallet.app_air.walletcore.deeplink.DeeplinkNavigator;
 import io.mywallet.app_air.walletcore.deeplink.DeeplinkParser;
 import io.mywallet.app_air.walletcore.deeplink.LaunchSender;
+import io.mywallet.app_air.walletcore.pushNotifications.NewsExperiment;
 
 abstract class PendingTask {
     private PendingTask() {
@@ -81,10 +82,10 @@ public class AirLauncher {
     }
 
     private void initGlobalStorageProvider(Activity hostActivity) {
-        Log.i("MWAirApplication", "Initializing CapacitorGlobalStorageProvider");
+        Log.i("WalletAirApplication", "Initializing CapacitorGlobalStorageProvider");
 
         capacitorGlobalStorageProvider = new CapacitorGlobalStorageProvider(applicationContext, success -> {
-            Log.i("MWAirApplication", "CapacitorGlobalStorageProvider Initialized");
+            Log.i("WalletAirApplication", "CapacitorGlobalStorageProvider Initialized");
             storageProviderReady = true;
             AirAsFrameworkApplication.Companion.onCreate(
                 applicationContext,
@@ -123,7 +124,7 @@ public class AirLauncher {
 
         isOnTheAir = true;
 
-        Log.i("MWAirApplication", "CapacitorGlobalStorageProvider Ready — Opening Air");
+        Log.i("WalletAirApplication", "CapacitorGlobalStorageProvider Ready — Opening Air");
         openAir(currentActivity);
     }
 
@@ -185,6 +186,17 @@ public class AirLauncher {
         }
         if (deeplink == null)
             return false;
+        if (allowExtras && businessIntent.getData() == null && deeplink instanceof Deeplink.NotificationUrl) {
+            String deliveryId = businessIntent.getStringExtra("deliveryId");
+            String digestId = businessIntent.getStringExtra("digestId");
+            if (deliveryId != null && digestId != null) {
+                String url = ((Deeplink.NotificationUrl) deeplink).getConfig().getUrl();
+                Deeplink target = DeeplinkParser.Companion.parse(android.net.Uri.parse(url));
+                if (target instanceof Deeplink.Agent && digestId.equals(((Deeplink.Agent) target).getDigestId())) {
+                    NewsExperiment.opened(applicationContext, deliveryId);
+                }
+            }
+        }
         DeeplinkNavigator deeplinkNavigator = SplashVC.Companion.getSharedInstance();
         if (deeplinkNavigator != null) {
             deeplinkNavigator.handle(deeplink);

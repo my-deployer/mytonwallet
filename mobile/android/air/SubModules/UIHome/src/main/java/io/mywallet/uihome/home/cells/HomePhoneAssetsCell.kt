@@ -252,19 +252,9 @@ class HomePhoneAssetsCell(
         }
         val itemsChanged =
             newSegmentItems.size != segmentedController.items.size ||
+                // An account change gives pinned collections new controllers under the same modes
                 newSegmentItems.zip(oldSegmentItems).any { (new, old) ->
-                    if (old.viewController is TokensVC && new.viewController !is TokensVC) {
-                        return@any true
-                    }
-                    if (old.viewController is AssetsVC) {
-                        if (new.viewController !is AssetsVC) return@any true
-                        if ((old.viewController as AssetsVC).collectionMode !=
-                            (new.viewController as AssetsVC).collectionMode
-                        ) {
-                            return@any true
-                        }
-                    }
-                    return@any false
+                    new.viewController !== old.viewController
                 }
         if (itemsChanged) {
             val prevActiveIndex = segmentedController.currentOffset.toInt()
@@ -580,6 +570,9 @@ class HomePhoneAssetsCell(
         if (pool.host === this) pool.host = null
         segmentedController.onDestroy()
     }
+
+    override val isShowingCollectibles: Boolean
+        get() = !excludeTokens && segmentedController.currentItem is AssetsVC
 
     override val isDraggingCollectible: Boolean
         get() {

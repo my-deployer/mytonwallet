@@ -4,7 +4,7 @@ import React, {
 import { getActions, getGlobal, withGlobal } from '../../global';
 
 import type { TonConnectProof } from '../../api/dappProtocols/adapters';
-import type { StoredDappConnection } from '../../api/dappProtocols/storage';
+import type { DappConnectionRequestChain, DappConnectionRequestDapp } from '../../api/dappProtocols/types';
 import type { ApiDappPermissions } from '../../api/types';
 import type { Account } from '../../global/types';
 import { AppState, DappConnectState } from '../../global/types';
@@ -16,6 +16,7 @@ import {
   selectIsEnclaveSessionValid,
   selectNetworkAccounts,
 } from '../../global/selectors';
+import { parseAccountId } from '../../util/account';
 import buildClassName from '../../util/buildClassName';
 import captureKeyboardListeners from '../../util/captureKeyboardListeners';
 import { isKeyCountGreater } from '../../util/isEmptyObject';
@@ -52,7 +53,7 @@ interface DappConnectOpenProps {
   hasConnectRequest: true;
   state?: DappConnectState;
   promiseId?: string;
-  dapp?: StoredDappConnection;
+  dapp?: DappConnectionRequestDapp;
   error?: string;
   requiredPermissions?: ApiDappPermissions;
   requiredProof?: TonConnectProof;
@@ -226,14 +227,24 @@ function DappConnectModal({
     setDappConnectRequestState({ state: DappConnectState.Info });
   });
 
-  function getIsAccountCompatible(byChain: Account['byChain']) {
-    return !dapp?.chains?.length || dapp.chains.every(({ chain }) => Boolean(byChain[chain]));
+  // An account connects with the dApp's chains that it has, which must include every chain the dApp requires
+  function getIsAccountCompatible(accountId: string, account?: Account) {
+    const chains = dapp?.chains;
+    if (!chains?.length) return true;
+    if (!account) return false;
+
+    const { network } = parseAccountId(accountId);
+    const hasChain = (request: DappConnectionRequestChain) => (
+      Boolean(account.byChain[request.chain]) && (!request.requiresMatchingNetwork || request.network === network)
+    );
+
+    return chains.every((request) => !request.isRequired || hasChain(request)) && chains.some(hasChain);
   }
 
-  const getIsAccountDisabled = useLastCallback((account: Account) => {
+  const getIsAccountDisabled = useLastCallback((account: Account, accountId: string) => {
     if (isNoCompatibleWallet) return true;
 
-    const isCompatible = getIsAccountCompatible(account.byChain);
+    const isCompatible = getIsAccountCompatible(accountId, account);
 
     return !isCompatible || (!!requiredProof && isViewAccount(account.type));
   });
@@ -243,7 +254,7 @@ function DappConnectModal({
     && isViewAccount(accounts?.[selectedAccount]?.type)
     && requiredProof,
   );
-  const isSelectedAccountCompatible = getIsAccountCompatible(accounts?.[selectedAccount]?.byChain ?? {});
+  const isSelectedAccountCompatible = getIsAccountCompatible(selectedAccount, accounts?.[selectedAccount]);
 
   useEffect(() => {
     if (state !== DappConnectState.Info || isLoading || isViewMode || isAppLocked) return undefined;

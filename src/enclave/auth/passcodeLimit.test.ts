@@ -11,7 +11,7 @@ describe('checkWithPasscodeLimit', () => {
 
   beforeEach(() => {
     jest.useFakeTimers();
-    clearPasscodeFailures();
+    void clearPasscodeFailures();
     wrong.mockClear();
     right.mockClear();
   });
@@ -115,7 +115,7 @@ describe('checkWithPasscodeLimit', () => {
     const onReset = jest.fn();
     otherTab.onmessage = onReset;
 
-    clearPasscodeFailures();
+    void clearPasscodeFailures();
     await pause(20);
     otherTab.close();
 

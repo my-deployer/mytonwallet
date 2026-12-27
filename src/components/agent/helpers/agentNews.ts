@@ -34,7 +34,7 @@ export function stripAgentNewsMarkdown(text: string) {
 }
 
 /** The link, when it is a web or Telegram link the app can open */
-function getOpenableSourceUrl(url?: string) {
+function getOpenableSourceUrl(url: string) {
   if (!url) return undefined;
 
   try {

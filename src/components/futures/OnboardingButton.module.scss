@@ -1,0 +1,52 @@
+@use "../../styles/mixins";
+
+.root {
+  cursor: var(--custom-cursor, pointer);
+
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.375rem;
+  align-items: center;
+  align-self: center;
+
+  width: fit-content;
+  height: 2rem;
+  // Centers the button in block layouts too, where `align-self` has no effect
+  margin-inline: auto;
+  padding-inline: 0.875rem;
+  border: none;
+  border-radius: 1rem;
+
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--color-accent);
+
+  background-color: var(--color-accent-10o);
+
+  :global(html.theme-dark) & {
+    background-color: #469CEC33;
+  }
+
+  @include mixins.transition(opacity 150ms);
+
+  @include mixins.active-transition-optimization();
+
+  @media (hover: hover) {
+    &:hover,
+    &:focus-visible {
+      opacity: 0.85;
+    }
+  }
+
+  &:active {
+    opacity: 0.85;
+  }
+}
+
+.icon {
+  flex-shrink: 0;
+  width: 0.5625rem;
+  height: 0.625rem;
+  fill: currentColor;
+}

@@ -10,6 +10,7 @@ const FULL_JOB_MINUTES = {
   'desktop-chromium': 27,
   'mobile-chromium-funded': 12,
   'mobile-chromium-multichain': 2,
+  'mobile-chromium-futures': 2,
   'mobile-chromium-testnet': 4,
   'mobile-chromium-mainnet': 30,
 };
@@ -30,33 +31,50 @@ const WALLET_SUFFIX_PATTERN = /-wallet-\d+$/;
 const MS_IN_MINUTE = 60_000;
 const FARM_VMS_PATTERN = /^[1-9]\d{0,2}$/;
 const OVERFLOW_MINUTES_PATTERN = /^\d{1,4}$/;
+// About a third of a layout's job: a shorter wait is cheaper than running the layouts one after the other
+const MERGE_WAIT_MINUTES = 10;
 
-// Reads `FARM_RUNNER`, `FARM_VMS` and `OVERFLOW_MINUTES`; without the numbers the run stays on the farm
+// Reads `FARM_RUNNER`, `FARM_VMS` and `OVERFLOW_MINUTES`; without the numbers the run stays on the farm. `wait` is
+// the farm's queue in minutes, unknown without the numbers.
 export async function pickChromiumRunner({ github, context, core }) {
   const { FARM_RUNNER: farmRunner, FARM_VMS: farmVms, OVERFLOW_MINUTES: overflowMinutes } = process.env;
-  if (!farmRunner) return '';
+  if (!farmRunner) return { runner: '' };
   if (!FARM_VMS_PATTERN.test(farmVms ?? '') || !OVERFLOW_MINUTES_PATTERN.test(overflowMinutes ?? '')) {
     if (farmVms || overflowMinutes) {
       core.warning('Set both CI_CHROMIUM_FARM_VMS and CI_CHROMIUM_OVERFLOW_MINUTES to numbers; staying on the farm');
     }
-    return farmRunner;
+    return { runner: farmRunner };
   }
   try {
     const wait = await measureFarmWait({ github, context, farmRunner, farmVms: Number(farmVms) });
     core.info(`The farm's queue takes about ${Math.round(wait)} minutes`);
-    return wait >= Number(overflowMinutes) ? '' : farmRunner;
+    return { runner: wait >= Number(overflowMinutes) ? '' : farmRunner, wait };
   } catch (err) {
     core.warning(`Could not measure the farm's queue, staying on the farm: ${err.message}`);
-    return farmRunner;
+    return { runner: farmRunner };
   }
 }
 
-// The minutes of each job a Web run plans, the pull request ones scaled by the share of the cases they pick
-export function estimateJobMinutes(projects, pickedCases, totalCases) {
+// On a busy farm the desktop Chromium job would wait for a machine of its own, often long after the mobile one
+// ended, so the mobile job runs both layouts one after the other
+export function mergeLayouts(jobs, wait) {
+  const layouts = new Set(jobs.filter(isPlainChromium).map(({ layout }) => layout));
+  // An unknown wait leaves the layouts apart
+  if (!(wait >= MERGE_WAIT_MINUTES) || !layouts.has('mobile') || !layouts.has('desktop')) return jobs;
+
+  return jobs
+    .filter((job) => !(isPlainChromium(job) && job.layout === 'desktop'))
+    .map((job) => (isPlainChromium(job) ? { ...job, sibling: 'desktop' } : job));
+}
+
+// The minutes of each Chromium job a Web run plans, the pull request ones scaled by the share of the cases they pick
+export function estimateJobMinutes(jobs, pickedCases, totalCases) {
   const share = pickedCases && totalCases ? Math.min(1, pickedCases / totalCases) : 1;
-  return Object.fromEntries(projects.map((project) => {
-    const fullMinutes = FULL_JOB_MINUTES[project] ?? UNKNOWN_JOB_MINUTES;
-    return [project, Math.round(SETUP_MINUTES + (fullMinutes - SETUP_MINUTES) * share)];
+  return Object.fromEntries(jobs.filter(({ browser }) => browser === 'chromium').map((job) => {
+    const project = formatProject(job);
+    const caseMinutes = estimateCaseMinutes(project)
+      + (job.sibling ? estimateCaseMinutes(formatProject({ ...job, layout: job.sibling })) : 0);
+    return [project, Math.round(SETUP_MINUTES + caseMinutes * share)];
   }));
 }
 
@@ -130,4 +148,16 @@ function countRunMinutes(jobs, plannedMinutes, farmRunner, now) {
     if (!listed.has(project)) minutes += jobMinutes;
   }
   return minutes;
+}
+
+function formatProject({ browser, layout, wallet }) {
+  return [layout, browser, wallet].filter(Boolean).join('-');
+}
+
+function isPlainChromium({ browser, wallet }) {
+  return browser === 'chromium' && !wallet;
+}
+
+function estimateCaseMinutes(project) {
+  return (FULL_JOB_MINUTES[project] ?? UNKNOWN_JOB_MINUTES) - SETUP_MINUTES;
 }

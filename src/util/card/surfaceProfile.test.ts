@@ -26,12 +26,13 @@ it.each([
   ['platinum', 1, 0.22],
   ['black', 2, 0.22],
 ] as const)('uses the native material and strength for %s', (type, material, intensity) => {
-  expect(getCardSurfaceProfile(nft(type), false)).toMatchObject({ material, intensity, isCustom: true, isGram: false });
+  expect(getCardSurfaceProfile(nft(type), false))
+    .toMatchObject({ material, intensity, isCustom: true, isGramWallet: false });
 });
 
 it('distinguishes both default wallets without treating them as an NFT material', () => {
-  expect(getCardSurfaceProfile(undefined, false)).toMatchObject({ isCustom: false, isGram: false });
-  expect(getCardSurfaceProfile(undefined, true)).toMatchObject({ isCustom: false, isGram: true });
+  expect(getCardSurfaceProfile(undefined, false)).toMatchObject({ isCustom: false, isGramWallet: false });
+  expect(getCardSurfaceProfile(undefined, true)).toMatchObject({ isCustom: false, isGramWallet: true });
 });
 
 it.each([
@@ -64,7 +65,7 @@ it('hashes the native trait recipe, so identical artwork keeps its phase across 
   expect(getNativeCardMotionSeed({ ...card, address: 'another-owner-card' })).toBe(recipe.seed);
 });
 
-// Home screen presets from iOS `CardMotionPreset.swift` (PR #13087): only the Gram card shines
+// Home screen presets from iOS `CardMotionPreset.swift` (PR #13087): only the Gram Wallet card shines
 it.each([undefined, 'standard', 'silver', 'gold', 'platinum', 'black'] as const)(
   'leaves %s without shine in both brands', (type) => {
     for (const brand of [false, true]) {
@@ -75,9 +76,9 @@ it.each([undefined, 'standard', 'silver', 'gold', 'platinum', 'black'] as const)
   },
 );
 
-it('keeps Gram cyan reflection independent from material lighting', () => {
+it('keeps Gram Wallet cyan reflection independent from material lighting', () => {
   expect(getCardSurfaceProfile(undefined, true)).toMatchObject({
-    shineOpacity: 0.33, gramWidth: 120, gramBlur: 18, intensity: 0,
+    shineOpacity: 0.33, gramwalletWidth: 120, gramwalletBlur: 18, intensity: 0,
   });
   expect(getCardSurfaceProfile(undefined, false).intensity).toBe(0.28);
 });

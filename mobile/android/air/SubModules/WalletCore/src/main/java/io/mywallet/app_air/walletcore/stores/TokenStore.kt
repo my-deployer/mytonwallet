@@ -238,6 +238,13 @@ object TokenStore : IStore {
                 current[tokenId],
                 kind.arePricesFresh && tokenId !in unpricedTokenIds
             )
+            // Until its first backend answer, the SDK does not know which tokens are listed
+            if (kind == ApiTokenUpdateKind.FROM_CACHE && !token.isFromBackend) {
+                current[tokenId]?.takeIf { it.isFromBackend }?.let {
+                    token.isFromBackend = true
+                    token.isPopular = it.isPopular
+                }
+            }
         }
         tokens = ConcurrentHashMap(
             mergeTokenUpdateMaps(
@@ -436,12 +443,14 @@ object TokenStore : IStore {
             MBridgeError?
         ) -> Unit
     ) {
-        val cachedData = WGlobalStorage.getPriceHistory(token.tokenId, period.value)
-        if (cachedData != null && isPriceHistoryFresh(cachedData, period)) {
-            callback(cachedData, null, true, null)
-        }
+        cachedPriceHistory(token.tokenId, period)?.let { callback(it, null, true, null) }
         updatePriceHistory(token, period, callback)
     }
+
+    fun cachedPriceHistory(tokenId: String, period: MHistoryTimePeriod): Array<Array<Double>>? =
+        WGlobalStorage.getPriceHistory(tokenId, period.value)?.takeIf {
+            isPriceHistoryFresh(it, period)
+        }
 
     private fun isPriceHistoryFresh(
         data: Array<Array<Double>>,
@@ -458,8 +467,8 @@ object TokenStore : IStore {
         return System.currentTimeMillis() / 1000 - lastTimestamp <= maxAgeHours * 3600
     }
 
-    // Update price history data for a specific token and time period
-    private fun updatePriceHistory(
+    /** Loads the price history from the network and caches it; drops a response for a base currency no longer used */
+    fun updatePriceHistory(
         token: MToken,
         period: MHistoryTimePeriod,
         callback: (

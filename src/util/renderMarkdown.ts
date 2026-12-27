@@ -6,7 +6,6 @@ import {
   removeAnswerLinkMarkers,
   STRAY_ANSWER_LINK_MARKER_PATTERN,
 } from './agent/answerLinkMarkers';
-import { SELF_PROTOCOL } from './deeplink/constants';
 
 // Bold and italics stay within a line, so a marker the text never closes cannot reach into the next one
 export const MARKDOWN_BOLD_PATTERN = /\*\*(\S(?:[^*\n]|\*(?!\*))*?)\*\*/gu;
@@ -16,6 +15,9 @@ const MARKDOWN_HEADING_PATTERN = /^(#{1,6}) +(\S.*)$/u;
 
 const UNORDERED_LIST_ITEM_PATTERN = /^[-+*]\s+(\S[\s\S]*)$/u;
 const ORDERED_LIST_ITEM_PATTERN = /^(\d+)[.)]\s+(\S[\s\S]*)$/u;
+
+// An answer in one app can hold a link of the other app's scheme
+const APP_LINK_PATTERN = /^(?:mtw|gramwallet):\/\//u;
 
 const MARKDOWN_FENCE_PATTERN = /^\s*(`{3,}|~{3,})([A-Za-z0-9_+-]*)\s*$/u;
 
@@ -295,10 +297,10 @@ export function renderAgentV2Inline(text: string, areLinksEnabled: boolean): str
       return `${tokenPrefix}CONTENT_${protectedContent.length - 1}%%`;
     })
     .replace(
-      /(?<!!)\[([^\]\n]+)\]\(((?:https?:\/\/|mtw:\/\/)(?:[^()\s]|\([^()\s]*\))+)\)/gu,
+      /(?<!!)\[([^\]\n]+)\]\(((?:https?|mtw|gramwallet):\/\/(?:[^()\s]|\([^()\s]*\))+)\)/gu,
       (match, label: string, destination: string) => {
         const url = destination.replace(escapedPattern, (_token, index: string) => escapedCharacters[Number(index)]);
-        if (url.startsWith(SELF_PROTOCOL)) return label;
+        if (APP_LINK_PATTERN.test(url)) return label;
         if (!areLinksEnabled) return `${label} (${destination})`;
         if (!label.trim() || url.includes(tokenPrefix) || !isAgentLinkUrl(url)) return match;
         protectedContent.push(renderLink(url, label));

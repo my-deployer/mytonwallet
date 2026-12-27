@@ -1,4 +1,4 @@
-import type { ApiChain } from '../api/types';
+import type { ApiChain, ApiNetwork } from '../api/types';
 
 import { getChainConfig, getSupportedChains } from './chain';
 import { isTonChainDns } from './dns';
@@ -12,8 +12,18 @@ export function isValidAddress(address: string, chain: ApiChain, allowPrefix?: b
 }
 
 export function isValidAddressOrDomain(address: string, chain: ApiChain, allowPrefix?: boolean) {
-  return isValidAddress(address, chain, allowPrefix)
-    || (getChainConfig(chain).isDnsSupported && isTonChainDns(address));
+  return isValidAddress(address, chain, allowPrefix) || isValidDomain(address, chain);
+}
+
+export function isValidDomain(domain: string, chain: ApiChain) {
+  return getChainConfig(chain).isDnsSupported && isTonChainDns(domain);
+}
+
+export function normalizeTypedAddress(text: string, chain: ApiChain, network: ApiNetwork) {
+  const { normalizeTypedAddress: normalize } = getChainConfig(chain);
+  const address = normalize ? normalize(text, network) : text;
+
+  return address !== undefined && isValidAddress(address, chain) ? address : undefined;
 }
 
 export function getChainFromAddress(

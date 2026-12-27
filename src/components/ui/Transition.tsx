@@ -313,7 +313,7 @@ function Transition({
           },
         );
       } else {
-        waitForAnimationEnd(watchedNode, onAnimationEnd, undefined, FALLBACK_ANIMATION_END);
+        waitForAnimationEnd(watchedNode, onAnimationEnd, FALLBACK_ANIMATION_END);
       }
     } else {
       onAnimationEnd();

@@ -1,5 +1,7 @@
 import type { ApiChain, ApiNetwork } from '../../../api/types';
-import type { Account, AuthType, EnclaveSession, GlobalState, MigrationErrorPresentation } from '../../types';
+import type {
+  Account, ActionPayloads, AuthType, EnclaveSession, GlobalState, MigrationErrorPresentation,
+} from '../../types';
 import { ApiAuthError, ApiCommonError } from '../../../api/types';
 import { AppState, AuthState, BiometricsState } from '../../types';
 
@@ -12,6 +14,7 @@ import {
 } from '../../../config';
 import { generateAccountTitle, generateNextSubwalletTitle, parseAccountId } from '../../../util/account';
 import { getDoesUsePinPad, getIsBiometricAuthSupported } from '../../../util/biometrics';
+import { getChainTitle } from '../../../util/chain';
 import { copyTextToClipboard } from '../../../util/clipboard';
 import { vibrateOnError, vibrateOnSuccess } from '../../../util/haptics';
 import isEmptyObject from '../../../util/isEmptyObject';
@@ -21,16 +24,19 @@ import { getTranslation } from '../../../util/langProvider';
 import { logDebugError } from '../../../util/logs';
 import { clearPoisoningCache, updatePoisoningCacheFromGlobalState } from '../../../util/poisoningHash';
 import { pause } from '../../../util/schedulers';
+import { checkIsWalletFileFailure, getStorageSpaceFailure } from '../../../util/storageSpace';
 import {
   CAN_AUTHENTICATE_WITH_BIOMETRIC_ONLY,
+  DOES_BIOMETRICS_REPLACE_PASSCODE,
   IS_ANDROID,
   IS_IOS,
 } from '../../../util/windowEnvironment';
-import { callApi } from '../../../api';
+import { callApi, callApiWithThrow } from '../../../api';
 import {
   checkIsMigrationFailure,
   describeThrownError,
   enclave,
+  getTokenAuthType,
   legacyAuth,
   type LegacyAuthConfig,
   type MigrationStep,
@@ -42,15 +48,24 @@ import {
   peekAbortDappConnectWalletCreation,
   takeAbortDappConnectWalletCreationIfRequested,
 } from '../../helpers/abortDappConnectWalletCreation';
+import { removeAccountSecrets } from '../../helpers/accountSecrets';
 import {
   dropAccountCreationSession,
   handleExplorerMode,
   handleStandardMode,
   removeTemporaryAccount,
 } from '../../helpers/auth';
-import { dropEnclaveSessionHold, holdEnclaveSession, withEnclaveSessionRelease } from '../../helpers/enclave';
+import {
+  beginSecretMigrationRun,
+  dropEnclaveSessionHold,
+  endSecretMigrationRun,
+  holdEnclaveSession,
+  withEnclaveSessionRelease,
+} from '../../helpers/enclave';
+import { buildWalletSaveError, getWalletSaveErrorMessage } from '../../helpers/errors';
 import { presentMigrationFailure } from '../../helpers/migrationFailure';
 import { formatPasscodeCooldown } from '../../helpers/passcodeCooldown';
+import { omitReusedAccounts } from '../../helpers/storedAccounts';
 import { isErrorTransferResult } from '../../helpers/transfer';
 import { INITIAL_STATE } from '../../initialState';
 import {
@@ -76,6 +91,7 @@ import {
   selectCurrentNetwork,
   selectEnclaveToken,
   selectHasPassword,
+  selectIsAuthMigrationPending,
   selectIsDappRequestOpen,
   selectIsOneAccount,
   selectNetworkAccounts,
@@ -93,6 +109,7 @@ const SWITHCHING_ACCOUNT_DURATION_MS = IS_IOS ? 450 : IS_ANDROID ? 350 : 300;
 
 let lastSwitchId = 0;
 let pendingSwitchCount = 0;
+let startupActivation: { accountId: string } | undefined;
 
 let isCardAccountSwitching = false;
 let requestedCardAccountId = '';
@@ -118,9 +135,14 @@ export async function switchAccount(
 
   const newestActivityTimestamps = selectNewestActivityTimestamps(global, accountId);
 
+  const prevStartupActivation = startupActivation;
   pendingSwitchCount++;
   try {
-    await callApi('activateAccount', accountId, newestActivityTimestamps);
+    await callApiWithThrow('activateAccount', accountId, newestActivityTimestamps);
+  } catch (err) {
+    logDebugError('switchAccount', err);
+    actions.showError({ error: getWalletSaveErrorMessage(err) });
+    return undefined;
   } finally {
     pendingSwitchCount--;
   }
@@ -130,6 +152,11 @@ export async function switchAccount(
 
   global = getGlobal();
   setGlobal(switchAccountAndClearGlobal(global, accountId));
+
+  // The start came in between and put the previous account after this one in the SDK
+  if (startupActivation && startupActivation !== prevStartupActivation && selectAccount(global, accountId)) {
+    void callApi('activateAccount', accountId, newestActivityTimestamps, undefined, startupActivation.accountId);
+  }
 
   clearPoisoningCache();
 
@@ -144,6 +171,11 @@ export async function switchAccount(
   }
 
   return switchId;
+}
+
+/** Lets a pending switch know that the start activates the account that is still current */
+export function noteStartupActivation(accountId: string) {
+  startupActivation = { accountId };
 }
 
 export function getIsAccountSwitchCurrent(switchId: number | undefined) {
@@ -355,7 +387,7 @@ async function authorizeOrSetupAuth(authType: AuthType, passcode?: string): Prom
     return {
       isProvisioned,
       enclaveSession: isProvisioned
-        ? await enclave.authorize('biometric', false)
+        ? await authorizeProvisionedAuth('biometric')
         : await enclave.setupAuth('biometric'),
     };
   }
@@ -363,19 +395,22 @@ async function authorizeOrSetupAuth(authType: AuthType, passcode?: string): Prom
   return {
     isProvisioned,
     enclaveSession: isProvisioned
-      ? await authorizeProvisionedPasscode(passcode!)
+      ? await authorizeProvisionedAuth('passcode', passcode)
       : await enclave.setupAuth('passcode', passcode!),
   };
 }
 
 /**
- * Returns `undefined` for a wrong code. A code refused during a cooldown was never checked, so it throws
- * an error whose message tells the user how long to wait.
+ * Returns `undefined` for a wrong code or a refused biometric check. A code refused during a cooldown was never
+ * checked, so it throws an error whose message tells the user how long to wait. A storage without space and a wallet
+ * file that cannot be read also leave the code unchecked, so they throw their own errors.
  */
-async function authorizeProvisionedPasscode(passcode: string) {
+async function authorizeProvisionedAuth(authType: AuthType, passcode?: string) {
   try {
-    return await enclave.authorizeOrThrow('passcode', false, passcode);
+    return await enclave.authorizeOrThrow(authType, false, passcode);
   } catch (err) {
+    if (checkIsWalletFileFailure(err) || getStorageSpaceFailure(err)) throw err;
+
     const cooldownEnd = getErrorCooldownEnd(err);
     if (cooldownEnd !== undefined) throw new Error(formatPasscodeCooldown(cooldownEnd));
 
@@ -384,7 +419,7 @@ async function authorizeProvisionedPasscode(passcode: string) {
 }
 
 addActionHandler('createPassword', async (global, actions, { password, isNumeric }) => {
-  global = updateAuth(global, { isLoading: true });
+  global = updateAuth(global, { isLoading: true, error: undefined });
   setGlobal(global);
 
   try {
@@ -401,7 +436,7 @@ addActionHandler('createPassword', async (global, actions, { password, isNumeric
     // clearing the flag afterwards would leave the button live for the whole account import.
     actions.createAccount({ isPasswordNumeric: isNumeric });
   } catch (err: any) {
-    const error = err?.message || 'Failed to setup auth';
+    const error = getWalletSaveErrorMessage(err, err?.message || 'Failed to setup auth');
 
     global = getGlobal();
     global = updateAuth(global, { isLoading: false, error });
@@ -427,7 +462,7 @@ addActionHandler('setupBiometricAuth', async (global, actions) => {
     // clearing the flag afterwards would leave both protection buttons live for the whole import.
     actions.createAccount();
   } catch (err: any) {
-    const error = err?.message || 'Biometric setup failed.';
+    const error = getWalletSaveErrorMessage(err, err?.message || 'Biometric setup failed.');
     global = getGlobal();
     global = updateAuth(global, { isLoading: false, error });
     setGlobal(global);
@@ -473,10 +508,11 @@ addActionHandler('createAccount', async (global, actions) => {
   const networks: ApiNetwork[] = [mainNetwork];
 
   const isPrivateKeyBased = isMnemonicPrivateKey(mnemonic);
-  const accounts = isPrivateKeyBased
+  const accounts = await (isPrivateKeyBased
     // TODO: Create a separate screen for private key importing, where users will choose the chain
-    ? await callApi('importPrivateKey', 'ton', networks, mnemonic[0])
-    : await callApi('importMnemonic', networks, mnemonic, !isImporting);
+    ? callApiWithThrow('importPrivateKey', 'ton', networks, mnemonic[0])
+    : callApiWithThrow('importMnemonic', networks, mnemonic, !isImporting)
+  ).catch((err) => buildWalletSaveError('createAccount', err));
 
   global = getGlobal();
 
@@ -488,7 +524,9 @@ addActionHandler('createAccount', async (global, actions) => {
     if (global.dappConnectRequest?.isCreatingAccount) {
       global = clearDappConnectRequest(global);
     }
-    setGlobal(updateAuth(global, { isLoading: undefined }));
+    global = updateAuth(global, { isLoading: undefined });
+    global = updateAccounts(global, { isLoading: undefined });
+    setGlobal(global);
     actions.showError({ error: accounts?.error });
     return;
   }
@@ -511,7 +549,7 @@ addActionHandler('createAccount', async (global, actions) => {
     global = updateAuth(getGlobal(), { isLoading: undefined });
     global = updateAccounts(global, { isLoading: undefined });
     setGlobal(global);
-    actions.showError({ error: ApiCommonError.Unexpected });
+    actions.showError({ error: getWalletSaveErrorMessage(err) });
     return;
   }
 
@@ -541,6 +579,7 @@ addActionHandler('createAccount', async (global, actions) => {
       global = updateDappConnectRequest(global, { pendingConnectAccountId });
     }
   }
+  global = omitReusedAccounts(global, accounts.map(({ accountId }) => accountId));
   global = updateAuth(global, {
     isLoading: undefined,
     // TODO mnemonic: undefined, ?
@@ -549,6 +588,8 @@ addActionHandler('createAccount', async (global, actions) => {
     // TODO Confirm not needed
     // ...(isPasswordNumeric && { isPasswordNumeric: true }),
   });
+  // The account selector clears its flag once its close animation ends, but opening the Auth screen can unmount it first
+  global = updateAccounts(global, { isLoading: undefined });
   global = clearIsPinAccepted(global);
 
   if (isImporting) {
@@ -558,6 +599,18 @@ addActionHandler('createAccount', async (global, actions) => {
   }
 
   setGlobal(global);
+
+  // Chains whose node failed the import's wallet discovery took their default wallet, which may hold no funds
+  const undiscoveredChains = unique(accounts.flatMap((account) => (
+    (account as { undiscoveredChains?: ApiChain[] }).undiscoveredChains ?? []
+  )));
+  if (undiscoveredChains.length) {
+    actions.showDialog({
+      message: getTranslation('$import_discovery_incomplete', {
+        chains: undiscoveredChains.map(getChainTitle).join(', '),
+      }),
+    });
+  }
 
   // Settings outranks the Auth screen on a phone, so it has to close for Create Backup to show
   if (global.appState === AppState.Auth && global.areSettingsOpen) {
@@ -589,7 +642,7 @@ async function duplicateSecretOrShowError(fromAccountId: string, toAccountId: st
     return true;
   } catch (err: any) {
     logDebugError('duplicateSecret', err);
-    getActions().showError({ error: ApiCommonError.Unexpected });
+    getActions().showError({ error: getWalletSaveErrorMessage(err) });
 
     return false;
   }
@@ -619,13 +672,26 @@ addActionHandler('createHardwareAccounts', async (global, actions) => {
 
   setGlobal(updateAuth(global, { isLoading: true }));
 
-  const importedAccounts = compact(await Promise.all(
-    selectedAccounts.map(
-      (account) => callApi('importLedgerAccount', network, account),
-    ),
-  ));
+  const accounts: ActionPayloads['addHardwareAccounts']['accounts'] = [];
 
-  actions.addHardwareAccounts({ accounts: importedAccounts });
+  for (const account of selectedAccounts) {
+    try {
+      accounts.push(await callApiWithThrow('importLedgerAccount', network, account));
+    } catch (err) {
+      logDebugError('createHardwareAccounts', err);
+      actions.showError({ error: getWalletSaveErrorMessage(err) });
+      break;
+    }
+  }
+
+  if (!accounts.length) {
+    setGlobal(updateAuth(getGlobal(), { isLoading: false }));
+    return;
+  }
+
+  // A removed wallet may have left its secret under a new ID
+  await removeAccountSecrets(accounts.map(({ accountId }) => accountId));
+  actions.addHardwareAccounts({ accounts });
 });
 
 addActionHandler('addHardwareAccounts', (global, actions, { accounts }) => {
@@ -651,12 +717,6 @@ addActionHandler('addHardwareAccounts', (global, actions, { accounts }) => {
     actions.closeSettings();
   }
 
-  accounts.forEach((hardwareWallet) => {
-    if (hardwareWallet?.accountId) {
-      actions.tryAddNotificationAccount({ accountId: hardwareWallet?.accountId });
-    }
-  });
-
   global = updateAuth(getGlobal(), { state: AuthState.congratulations });
   setGlobal(global);
 });
@@ -676,9 +736,6 @@ addActionHandler('afterCongratulations', (global, actions, { isImporting }) => {
   if (isImporting) {
     actions.afterConfirmDisclaimer();
   } else {
-    if (global.auth.accounts?.[0]) {
-      actions.tryAddNotificationAccount({ accountId: global.auth.accounts[0].accountId });
-    }
     actions.afterSignIn();
 
     if (selectIsOneAccount(global)) {
@@ -719,8 +776,6 @@ addActionHandler('skipCheckMnemonic', (global, actions) => {
 
   global = updateAccountState(global, newAccountId, { isBackupRequired: true });
   setGlobal(global);
-
-  actions.tryAddNotificationAccount({ accountId: global.auth.accounts![0].accountId });
 
   actions.afterSignIn();
   if (selectIsOneAccount(global)) {
@@ -809,8 +864,6 @@ addActionHandler('afterConfirmDisclaimer', (global, actions) => {
   global = updateCurrentAccountId(global, accountId);
   global = updateAuth(global, { state: AuthState.ready });
   setGlobal(global);
-
-  actions.tryAddNotificationAccount({ accountId });
 
   actions.afterSignIn();
   if (selectIsOneAccount(global)) {
@@ -953,7 +1006,7 @@ addActionHandler('enableBiometrics', async (global, actions, { isLoginFlow } = {
     const currentToken = selectEnclaveToken(getGlobal());
     if (!currentToken) throw new Error('No enclave session token available');
 
-    const shouldReplace = CAN_AUTHENTICATE_WITH_BIOMETRIC_ONLY;
+    const shouldReplace = DOES_BIOMETRICS_REPLACE_PASSCODE;
     const newEnclaveSession = await enclave.migrateAuth(currentToken, 'biometric', undefined, shouldReplace);
     if (!newEnclaveSession) throw new Error('Failed to enable biometrics.');
 
@@ -980,7 +1033,7 @@ addActionHandler('enableBiometrics', async (global, actions, { isLoginFlow } = {
 
     void vibrateOnSuccess();
   } catch (err: any) {
-    const error = err?.message || 'Biometric setup failed.';
+    const error = getWalletSaveErrorMessage(err, err?.message || 'Biometric setup failed.');
 
     global = getGlobal();
 
@@ -1005,19 +1058,23 @@ addActionHandler('enableBiometrics', async (global, actions, { isLoginFlow } = {
   }
 });
 
-addActionHandler('disableBiometrics', async (global, actions, { newPassword, isPasswordNumeric, onError } = {}) => {
-  const currentToken = selectEnclaveToken(global);
-
+addActionHandler('disableBiometrics', async (global, actions, {
+  enclaveToken: currentToken, newPassword, isPasswordNumeric, onError,
+}) => {
   if (newPassword && currentToken) {
     // WebAuthn biometric-only: replace biometric with passcode
+    let migrateError: unknown;
     const newSession = await enclave.migrateAuth(currentToken, 'passcode', newPassword, true)
       .catch((err) => {
         logDebugError('disableBiometrics', err);
+        migrateError = err;
         return undefined;
       });
     if (!newSession) {
+      const error = getWalletSaveErrorMessage(migrateError, 'Failed to create password');
+
       global = getGlobal();
-      global = updateBiometrics(global, { error: 'Failed to create password' });
+      global = updateBiometrics(global, { error });
       setGlobal(global);
       onError?.();
       return;
@@ -1042,16 +1099,28 @@ addActionHandler('disableBiometrics', async (global, actions, { newPassword, isP
     if (!currentToken) {
       global = updateBiometrics(global, { error: 'Authentication required' });
       setGlobal(global);
+      actions.showError({ error: 'Failed to disable biometrics.' });
       onError?.();
       return;
     }
 
     // Native: just remove biometric, keep passcode
-    await enclave.removeAuth('biometric');
+    try {
+      await enclave.removeAuth('biometric', currentToken);
+    } catch (err) {
+      logDebugError('disableBiometrics', err);
+      actions.showError({ error: getWalletSaveErrorMessage(err, 'Failed to disable biometrics.') });
+      onError?.();
+      return;
+    }
 
     global = getGlobal();
     global = updateBiometrics(global, { state: BiometricsState.TurnOffComplete, error: undefined });
-    global = { ...global, authTypes: ['passcode'] };
+    // A biometric session died with its auth, and a token kept for it would be refused on the next read
+    const enclaveSession = global.enclaveSession && getTokenAuthType(global.enclaveSession.token) !== 'biometric'
+      ? global.enclaveSession
+      : undefined;
+    global = { ...global, authTypes: ['passcode'], enclaveSession };
     setGlobal(global);
   }
 });
@@ -1117,14 +1186,19 @@ addActionHandler('importAccountByVersion', async (global, actions, { version, is
   const accountId = selectCurrentAccountId(global)!;
   const { title: currentWalletTitle, type } = selectAccount(global, accountId)!;
 
-  const wallet = (await callApi('importNewWalletVersion', accountId, version, isTestnetSubwalletId))!;
+  const wallet = await callApiWithThrow('importNewWalletVersion', accountId, version, isTestnetSubwalletId)
+    .catch((err) => buildWalletSaveError('importAccountByVersion', err));
   if ('error' in wallet) {
     actions.showError({ error: wallet.error });
     return;
   }
 
-  // A view wallet keeps no secret in the enclave
-  if (type !== 'view' && !await duplicateSecretOrShowError(accountId, wallet.accountId)) return;
+  if (type === 'view') {
+    // A view wallet has no secret to copy. A removed wallet may have left its secret under the new ID.
+    if (wallet.isNew) await removeAccountSecrets([wallet.accountId]);
+  } else if (!await duplicateSecretOrShowError(accountId, wallet.accountId)) {
+    return;
+  }
 
   global = getGlobal();
 
@@ -1145,21 +1219,20 @@ addActionHandler('importAccountByVersion', async (global, actions, { version, is
   setGlobal(global);
 
   await callApi('activateAccount', wallet.accountId);
-
-  actions.tryAddNotificationAccount({ accountId: wallet.accountId });
 });
 
 addActionHandler('createSubWallet', withEnclaveSessionRelease(async (global, actions, { enclaveToken }) => {
   const accountId = selectCurrentAccountId(global)!;
 
-  const result = await callApi('createSubWallet', accountId, enclaveToken);
+  const result = await callApiWithThrow('createSubWallet', accountId, enclaveToken)
+    .catch((err) => buildWalletSaveError('createSubWallet', err));
 
   global = getGlobal();
   global = clearIsPinAccepted(global);
   setGlobal(global);
 
-  if (!result || 'error' in result) {
-    actions.showError({ error: result?.error ?? ApiCommonError.Unexpected });
+  if ('error' in result) {
+    actions.showError({ error: result.error });
     return;
   }
 
@@ -1195,8 +1268,6 @@ addActionHandler('createSubWallet', withEnclaveSessionRelease(async (global, act
 
     global = updateCurrentAccountId(global, result.accountId);
     setGlobal(global);
-
-    void actions.tryAddNotificationAccount({ accountId: result.accountId });
   }
 
   actions.showToast({
@@ -1207,40 +1278,28 @@ addActionHandler('createSubWallet', withEnclaveSessionRelease(async (global, act
   });
 }));
 
-addActionHandler('upgradeMultichainAccounts', async (global, actions, { enclaveToken, accountIds }) => {
-  // `PasswordForm` starts this upgrade after every authorization, so a second password entry
-  // during a running upgrade would start the same upgrade again. Clearing the list right away
-  // prevents that; filling it again when the run ends allows a retry on the next password entry.
-  const pendingAccountIds = global.multichainUpgradeAccountIds;
-  if (!pendingAccountIds?.length) return;
+// The app unlock hands its token over while a storage migration that needs the secrets is pending. The SDK picks the
+// accounts and reads all their secrets for one use of the token, which the unlock itself does not spend, so the
+// lock screen asks for no extra budget. The token reads nothing else and is released when the run ends.
+addActionHandler('runSecretMigrations', async (global, actions, { enclaveToken }) => {
+  if (!selectIsAuthMigrationPending(global)) return;
 
-  setGlobal({ ...global, multichainUpgradeAccountIds: undefined });
+  const run = beginSecretMigrationRun(enclaveToken);
+  if (!run) return;
 
-  // This rides along on the operation's session rather than asking for one, so it takes a hold: the
-  // operation usually finishes first, and its release would otherwise land between two of the reads
-  // below and leave the accounts half upgraded
   holdEnclaveSession(enclaveToken);
 
   try {
-    const result = await callApi('upgradeMultichainAccounts', enclaveToken, accountIds);
+    const result = await callApiWithThrow('runSecretMigrations', enclaveToken).catch((err) => {
+      if (getStorageSpaceFailure(err)) actions.showError({ error: getWalletSaveErrorMessage(err) });
+      return { error: err };
+    });
 
     if (result && 'error' in result) {
-      logDebugError('upgradeMultichainAccounts', result.error);
+      logDebugError('runSecretMigrations', result.error);
     }
-
-    // Asked again after any outcome: a success and a lost transport both answer `undefined`, and the
-    // run covers only the budgeted accounts. Putting back the list taken before the run would not do -
-    // the accounts upgraded meanwhile are no longer candidates, and the list becomes a secret-read
-    // budget on the next password entry, where reads granted and not taken outlive the operation. An
-    // unanswered question is not an empty answer - dropping the list there would lose the upgrade
-    // until the app starts again, so the stale list is the better of the two wrong answers
-    global = getGlobal();
-    const candidateIds = await callApi('getMultichainUpgradeCandidateIds', Object.keys(global.accounts?.byId ?? {}));
-    setGlobal({
-      ...getGlobal(),
-      multichainUpgradeAccountIds: candidateIds ?? pendingAccountIds,
-    });
   } finally {
+    endSecretMigrationRun(run);
     if (dropEnclaveSessionHold(enclaveToken)) {
       actions.releaseEnclaveSession({ enclaveToken });
     }
@@ -1257,16 +1316,12 @@ addActionHandler('addSubWallet', async (global, actions, { group }) => {
     }),
   );
 
-  const result = await callApi('addSubWallet', accountId, partialByChain);
+  const result = await callApiWithThrow('addSubWallet', accountId, partialByChain)
+    .catch((err) => buildWalletSaveError('addSubWallet', err));
 
   global = getGlobal();
   global = clearIsPinAccepted(global);
   setGlobal(global);
-
-  if (!result) {
-    actions.showError({ error: ApiCommonError.Unexpected });
-    return;
-  }
 
   if ('error' in result) {
     actions.showError({ error: result.error });
@@ -1305,8 +1360,6 @@ addActionHandler('addSubWallet', async (global, actions, { group }) => {
 
     global = updateCurrentAccountId(global, result.accountId);
     setGlobal(global);
-
-    void actions.tryAddNotificationAccount({ accountId: result.accountId });
   }
 
   actions.showToast({
@@ -1327,16 +1380,12 @@ addActionHandler('addAllFoundSubwallets', async (global, actions, { foundSubwall
     }),
   ));
 
-  const result = await callApi('addAllFoundSubwallets', accountId, partialByChainList);
+  const result = await callApiWithThrow('addAllFoundSubwallets', accountId, partialByChainList)
+    .catch((err) => buildWalletSaveError('addAllFoundSubwallets', err));
 
   global = getGlobal();
   global = clearIsPinAccepted(global);
   setGlobal(global);
-
-  if (!result) {
-    actions.showError({ error: ApiCommonError.Unexpected });
-    return;
-  }
 
   if ('error' in result) {
     actions.showError({ error: result.error });
@@ -1376,8 +1425,6 @@ addActionHandler('addAllFoundSubwallets', async (global, actions, { foundSubwall
       }
 
       setGlobal(global);
-
-      void actions.tryAddNotificationAccount({ accountId: entry.accountId });
     } else if (isLast && !entry.isNew) {
       actions.switchAccount({ accountId: entry.accountId });
     }
@@ -1418,7 +1465,10 @@ addActionHandler('importViewAccount', async (global, actions, { addressByChain }
   }
   setGlobal(global);
 
-  const result = await callApi('importViewAccount', network, addressByChain);
+  const result = await callApiWithThrow(
+    'importViewAccount', network, addressByChain, undefined, undefined, Object.keys(accounts),
+  )
+    .catch((err) => buildWalletSaveError('importViewAccount', err));
 
   global = getGlobal();
   if (isFirstAccount) {
@@ -1432,6 +1482,9 @@ addActionHandler('importViewAccount', async (global, actions, { addressByChain }
     actions.showError({ error: result?.error });
     return;
   }
+
+  // A removed wallet may have left its secret under the new ID
+  await removeAccountSecrets([result.accountId]);
 
   global = getGlobal();
   global = createAccount({
@@ -1447,8 +1500,6 @@ addActionHandler('importViewAccount', async (global, actions, { addressByChain }
   if (getGlobal().areSettingsOpen) {
     actions.closeSettings();
   }
-
-  actions.tryAddNotificationAccount({ accountId: result.accountId });
 
   actions.afterSignIn();
   if (isFirstAccount) {
@@ -1490,7 +1541,7 @@ addActionHandler('openTemporaryViewAccount', async (global, actions, { addressBy
   }
 });
 
-addActionHandler('saveTemporaryAccount', (global, actions) => {
+addActionHandler('saveTemporaryAccount', async (global, actions) => {
   if (IS_EXPLORER) return;
 
   const newAccountId = global.currentTemporaryViewAccountId!;
@@ -1518,9 +1569,11 @@ addActionHandler('saveTemporaryAccount', (global, actions) => {
   };
   setGlobal(global);
 
-  actions.tryAddNotificationAccount({ accountId: newAccountId });
   actions.showToast({ message: getTranslation('Account Saved'), icon: 'icon-check' });
   void vibrateOnSuccess();
+
+  // A removed wallet may have left its secret under the new ID
+  await removeAccountSecrets([newAccountId]);
 });
 
 addActionHandler('rollbackEnclaveMigration', async (global, actions) => {

@@ -143,7 +143,10 @@ enum AgentChatNavigation {
         let navigationItem = viewController.navigationItem
         guard let navigationController = viewController.navigationController,
               navigationController.viewControllers.first !== viewController else {
-            if findButton(in: navigationItem.leftBarButtonItem)?.accessibilityIdentifier == threadsButtonIdentifier {
+            if let column = viewController.navigationController?.parent as? AgentNewsDiscussionColumn,
+               navigationItem.leftBarButtonItem?.accessibilityIdentifier != closeButtonIdentifier {
+                column.installCloseButton(on: viewController)
+            } else if findButton(in: navigationItem.leftBarButtonItem)?.accessibilityIdentifier == threadsButtonIdentifier {
                 navigationItem.leftBarButtonItem = nil
             }
             navigationItem.hidesBackButton = false

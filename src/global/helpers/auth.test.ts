@@ -89,8 +89,8 @@ describe('handleStandardMode', () => {
     });
     (getActions as jest.Mock).mockReturnValue({ showError: jest.fn() });
     callApiMock.mockReset();
-    callApiMock.mockResolvedValue(IMPORT_RESULT);
     callApiWithThrowMock.mockReset();
+    callApiWithThrowMock.mockResolvedValueOnce(IMPORT_RESULT);
   });
 
   it('keeps the imported preview when restoring the current account fails', async () => {
@@ -121,5 +121,23 @@ describe('handleStandardMode', () => {
     expect(callApiWithThrowMock).toHaveBeenCalledWith('removeAccount', PREVIEW_ACCOUNT_ID, undefined);
     expect(actions.showError).toHaveBeenCalledWith({ error: undefined });
     expect(actions.resumeSearch).toHaveBeenCalled();
+  });
+
+  it('opens the preview beside a saved wallet that the SDK has lost', async () => {
+    const savedWallet = { type: 'mnemonic', byChain: { ton: { address: '0:saved' } } } as const;
+    store = { ...store, accounts: { byId: { [CURRENT_ACCOUNT_ID]: savedWallet } } };
+    // The empty SDK storage gives the lowest ID that the caller has not reserved
+    callApiWithThrowMock.mockReset().mockImplementation(((name: string, ...args: unknown[]) => {
+      const reservedIds = args[4] as string[] | undefined;
+      const accountId = reservedIds?.includes(CURRENT_ACCOUNT_ID) ? PREVIEW_ACCOUNT_ID : CURRENT_ACCOUNT_ID;
+      return Promise.resolve(name === 'importViewAccount' ? { ...IMPORT_RESULT, accountId } : undefined);
+    }) as typeof callApiWithThrow);
+
+    await handleStandardMode(store, makeActions(), 'mainnet', { ton: '0:preview' }, 300, () => false);
+
+    expect(store.accounts!.byId).toMatchObject({
+      [CURRENT_ACCOUNT_ID]: savedWallet, [PREVIEW_ACCOUNT_ID]: { type: 'view', isTemporary: true },
+    });
+    expect(store.currentTemporaryViewAccountId).toBe(PREVIEW_ACCOUNT_ID);
   });
 });

@@ -1,7 +1,6 @@
 package io.mywallet.app_air.uiassets.viewControllers.token.views
 
 import android.annotation.SuppressLint
-import android.net.Uri
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -210,7 +209,7 @@ class TokenHeaderView(
                 lastGroupItems.add(
                     WMenuPopup.Item(
                         R.drawable.ic_world,
-                        LocaleController.getString("Open in Explorer")
+                        LocaleController.getString("View on Explorer")
                     ) {
                         open(url)
                     }
@@ -228,20 +227,9 @@ class TokenHeaderView(
     }
 
     private fun shareLink() {
-        val uriBuilder = Uri.Builder()
-            .scheme("https")
-            .authority(ApplicationContextHolder.universalShortUrlHost)
-            .appendPath("token")
-        val chain = token.chain
-        val tokenAddress = token.tokenAddress
-        if (chain.isNotEmpty() && !tokenAddress.isNullOrEmpty()) {
-            uriBuilder.appendPath(chain).appendPath(tokenAddress)
-        } else {
-            uriBuilder.appendPath(token.tokenId)
-        }
         ShareHelpers.shareText(
             context,
-            uriBuilder.build().toString(),
+            "https://${ApplicationContextHolder.universalShortUrlHost}/token/${token.tokenId}",
             LocaleController.getString("Share")
         )
     }
@@ -260,7 +248,7 @@ class TokenHeaderView(
         chainSizeGap = 2f.dp
     }
 
-    private val diamondView = if (ApplicationContextHolder.isGramApp &&
+    private val diamondView = if (ApplicationContextHolder.isGramWallet &&
         token.tokenId == TONCOIN_TOKEN_ID
     ) {
         WBlueDiamondView(context, DIAMOND_MAX_GROW)

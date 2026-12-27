@@ -1,5 +1,6 @@
 package io.mywallet.app_air.uiassets.viewControllers.assets
 
+import io.mywallet.app_air.uiassets.helpers.DomainExpirationHelpers
 import io.mywallet.app_air.uiassets.models.ExpiringDomainsData
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
@@ -8,7 +9,6 @@ import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.NftStore
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
-import kotlin.math.ceil
 import kotlin.time.Duration.Companion.days
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +63,9 @@ class AssetsVM(
     val areAnimationsPaused: Boolean
         get() = animationsPaused == true
     private var expiringDomains: List<ApiNft> = emptyList()
+
+    // The domains the banner counts and renews: the expired ones once any has expired
+    private var bannerDomains: List<ApiNft> = emptyList()
     private var expiringDomainsRefreshJob: Job? = null
 
     private val hasReadOnlyNfts: Boolean
@@ -95,6 +98,7 @@ class AssetsVM(
         isViewOnlyAccount = AccountStore.accountById(accountId)?.supportsSend == false
         assetRows = emptyList()
         expiringDomains = emptyList()
+        bannerDomains = emptyList()
         expiringDomainsData = null
         expiringDomainsRefreshJob?.cancel()
         expiringDomainsRefreshJob = null
@@ -255,7 +259,7 @@ class AssetsVM(
         assetRows = visibleNfts.map { nft ->
             val expMs = expirationByAddress?.get(nft.address)
             val daysUntilExpiration = if (expMs != null && expMs <= expiryThresholdMs) {
-                ceil((expMs - nowMs).toDouble() / dayMs).toInt()
+                DomainExpirationHelpers.daysLeft(expMs, nowMs)
             } else {
                 null
             }
@@ -272,13 +276,13 @@ class AssetsVM(
     private fun rebuildExpiringDomainsData(expirationByAddress: Map<String, Long>?) {
         if (isViewOnlyAccount || expirationByAddress == null) {
             expiringDomains = emptyList()
+            bannerDomains = emptyList()
             expiringDomainsData = null
             return
         }
 
         val ignoredAddresses = NftStore.getIgnoredExpiringAddresses(showingAccountId)
         val nowMs = System.currentTimeMillis()
-        val dayMs = 1.days.inWholeMilliseconds
         val thresholdMs = nowMs +
             EXPIRING_DOMAINS_DAYS_THRESHOLD.days.inWholeMilliseconds
 
@@ -286,14 +290,20 @@ class AssetsVM(
             val expMs = expirationByAddress[nft.address] ?: return@filter false
             expMs <= thresholdMs && nft.address !in ignoredAddresses
         }
+        // Once any has expired, the banner counts, shows and renews only those, never a domain that is still active.
+        // Closing it still dismisses them all, as Classic does
+        bannerDomains = expiringDomains.filter { nft ->
+            val expMs = expirationByAddress[nft.address] ?: return@filter false
+            DomainExpirationHelpers.daysLeft(expMs, nowMs) < 0
+        }.ifEmpty { expiringDomains }
 
-        expiringDomainsData = expiringDomains.takeIf { it.isNotEmpty() }?.let { domains ->
+        expiringDomainsData = bannerDomains.takeIf { it.isNotEmpty() }?.let { domains ->
             ExpiringDomainsData(
                 domainNfts = domains.take(3),
                 count = domains.size,
                 minDays = domains
                     .mapNotNull { nft -> expirationByAddress[nft.address] }
-                    .minOfOrNull { expMs -> ceil((expMs - nowMs).toDouble() / dayMs).toInt() } ?: 0
+                    .minOfOrNull { expMs -> DomainExpirationHelpers.daysLeft(expMs, nowMs) } ?: 0
             )
         }
     }
@@ -483,7 +493,7 @@ class AssetsVM(
     fun getAllNfts(): List<ApiNft>? = nfts?.toList()
 
     @Synchronized
-    fun firstExpiringDomain(): ApiNft? = expiringDomains.firstOrNull()
+    fun expiringDomainsToRenew(): List<ApiNft> = bannerDomains
 
     @Synchronized
     fun ignoredExpiringDomainAddresses(): List<String> = expiringDomains.map { it.address }

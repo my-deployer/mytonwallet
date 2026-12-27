@@ -13,7 +13,7 @@ import { callApi, callApiWithThrow, onApiReady } from '../../../api';
 import { RESERVE_KEY_SELF_TRANSFER_AMOUNT } from '../../../api/chains/ton/constants';
 import { persistCache } from '../../cache';
 import { withEnclaveSessionRelease } from '../../helpers/enclave';
-import { errorCodeToMessage } from '../../helpers/errors';
+import { errorCodeToMessage, getWalletSaveErrorMessage } from '../../helpers/errors';
 import { RESERVE_KEY_BANNER_ID, RESERVE_KEY_UNSUPPORTED_VERSION } from '../../helpers/reserveKey';
 import { addActionHandler, getActions, getGlobal, setGlobal } from '../../index';
 import { updateAccountSettings, updateAccountState } from '../../reducers';
@@ -330,8 +330,8 @@ function markPublicationSubmitted(accountId: string, publication: ReserveKeyPubl
   let error: string | undefined;
   try {
     if (!persistCache()) error = SAVE_FAILURE_REASON;
-  } catch {
-    error = SAVE_FAILURE_REASON;
+  } catch (err) {
+    error = getWalletSaveErrorMessage(err, SAVE_FAILURE_REASON);
   }
   // A mark kept only in memory would let a reload offer to pay again, so the transfer waits for a saved one
   if (error) {

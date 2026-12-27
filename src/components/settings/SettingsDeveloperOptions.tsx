@@ -6,7 +6,7 @@ import type { Account, AuthType, DeveloperSettingsOverrides } from '../../global
 import type { DropdownItem } from '../ui/Dropdown';
 
 import {
-  IS_GRAM_WALLET,
+  IS_GRAMWALLET,
   SHOULD_CLEANUP_LEGACY_AUTH,
 } from '../../config';
 import { CAN_DOWNLOAD_LOGS, exportLogs } from '../../global/helpers/logsExport';
@@ -286,7 +286,7 @@ function SettingsDeveloperOptions({
 
         {isAddonEnabled && AddonDeveloperOptions && <AddonDeveloperOptions />}
 
-        {!IS_GRAM_WALLET && (
+        {!IS_GRAMWALLET && (
           <div className={buildClassName(styles.item, styles.item_small)} onClick={handleGramDiamondToggle}>
             <span className={styles.itemTitle}>{lang('3D Gram Diamond')}</span>
 

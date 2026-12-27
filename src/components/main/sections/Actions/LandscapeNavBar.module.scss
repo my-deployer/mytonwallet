@@ -5,9 +5,11 @@
   flex-direction: column;
 
   margin-top: 1rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .button {
@@ -30,11 +32,15 @@
   -webkit-touch-callout: none;
 
   &:first-child {
-    border-radius: var(--border-radius-default) var(--border-radius-default) 0 0;
+    border-radius: var(--border-radius-block) var(--border-radius-block) 0 0;
+
+    corner-shape: squircle;
   }
 
   &:last-child {
-    border-radius: 0 0 var(--border-radius-default) var(--border-radius-default);
+    border-radius: 0 0 var(--border-radius-block) var(--border-radius-block);
+
+    corner-shape: squircle;
   }
 
   @include mixins.transition('background-color 200ms');
@@ -67,9 +73,14 @@
 
 .dragged {
   z-index: 1;
-  border-radius: var(--border-radius-default);
+  transform: translateY(var(--tab-drag-offset, 0px));
+
+  border-radius: var(--border-radius-block);
+
   background-color: var(--color-background-first);
   box-shadow: 0 0.25rem 1rem 0 #00000014, 0 0 0.25rem 0 #00000014;
+
+  corner-shape: squircle;
 
   @include mixins.transition('background-color 200ms, box-shadow 200ms');
 }

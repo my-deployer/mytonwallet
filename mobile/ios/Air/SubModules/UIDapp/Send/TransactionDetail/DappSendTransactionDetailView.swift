@@ -25,8 +25,8 @@ struct DappSendTransactionDetailView: View {
                     .padding(.bottom, 2)
             }
 
-            if message.isDangerous {
-                SendDappWarningView()
+            if message.isDangerous || message.isUnknown {
+                SendDappWarningView(isDangerous: message.isDangerous, dangerTitle: message.dangerTitle)
                     .padding(.horizontal, 16)
             } else if message.stateInit?.nilIfEmpty != nil {
                 WarningView(text: lang("$signature_warning"), kind: .warning)

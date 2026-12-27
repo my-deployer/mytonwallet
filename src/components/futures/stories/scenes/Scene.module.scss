@@ -1,0 +1,655 @@
+// The stories look the same in both themes, in the colors of the light one
+$black: #2C333E;
+$gray1: #616770;
+$gray2: #8B8F96;
+$green: #2CD36F;
+$red: #F35B5B;
+$greenText: #10B853;
+$redText: #E64F4F;
+$separator: rgba(44, 51, 62, 0.12);
+$track: rgba(120, 120, 120, 0.2);
+$accent: #2C92F0;
+
+// A backdrop root, as the group is on the boards while it fades in: the glass inside it blurs only what the group draws
+// under it, whether the group fades in or takes over from the previous page
+.group {
+  will-change: opacity;
+
+  position: absolute;
+  top: 0;
+  left: 2.5rem;
+
+  width: 20.125rem;
+}
+
+.layer,
+.pillIconArt + .pillIconArt {
+  position: absolute;
+  inset: 0;
+}
+
+.surface,
+.box,
+.shadowBlob,
+.surfaceContent {
+  position: absolute;
+}
+
+.surfaceBody,
+.overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.overlay {
+  pointer-events: none;
+}
+
+.shadowShape {
+  width: 100%;
+  height: 100%;
+}
+
+.glassHighlight {
+  background-color: rgba(255, 255, 255, 0.95);
+}
+
+.glassRim {
+  background-color: rgba(255, 255, 255, 0.6);
+}
+
+.chartHeader {
+  position: absolute;
+  top: 1rem;
+  inset-inline: 1rem;
+
+  display: flex;
+  gap: 0.625rem;
+  align-items: center;
+
+  height: 3rem;
+}
+
+.chartLogo {
+  display: block;
+  flex-shrink: 0;
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+.chartHeading {
+  display: flex;
+  flex-direction: column;
+}
+
+.priceLabel {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  color: $gray2;
+}
+
+.price {
+  display: flex;
+  align-items: baseline;
+
+  height: 1.75rem;
+
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.75rem;
+  color: $black;
+  white-space: nowrap;
+}
+
+// Time runs from left to right in every language
+.plot {
+  position: absolute;
+  left: 0;
+  direction: ltr;
+}
+
+.plotLayer {
+  position: absolute;
+  top: 0;
+  left: 0;
+
+  overflow: visible;
+  display: block;
+}
+
+.tipShadow {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.18));
+}
+
+// Amounts read from left to right in every language
+.ticker {
+  direction: ltr;
+  unicode-bidi: isolate;
+  overflow: hidden;
+  display: inline-block;
+
+  font-variant-numeric: tabular-nums;
+  vertical-align: top;
+}
+
+.tickerColumn,
+.entryDiscArt,
+.pillIconArt {
+  display: block;
+}
+
+.tickerItem {
+  display: block;
+  white-space: nowrap;
+}
+
+.levelLabel {
+  position: absolute;
+
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1rem;
+  color: $gray1;
+  white-space: nowrap;
+}
+
+.entryLabel {
+  right: 1rem;
+}
+
+.liquidationLabel {
+  left: 1rem;
+  color: $redText;
+}
+
+.entryDisc {
+  position: absolute;
+  width: 0.9375rem;
+  height: 0.9375rem;
+}
+
+.directionIcon {
+  display: block;
+  flex-shrink: 0;
+}
+
+.actionButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  height: 3rem;
+  border-radius: 1.5rem;
+
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1;
+  color: #FFFFFF;
+}
+
+.actionButtonContent {
+  display: flex;
+  gap: 0.375rem;
+  align-items: center;
+}
+
+.long {
+  background-color: $green;
+}
+
+.short {
+  background-color: $red;
+}
+
+.longDisc {
+  background-image: linear-gradient(#A0DE7E, #54CB68);
+}
+
+.shortDisc {
+  background-image: linear-gradient(#FF885E, #FF516A);
+}
+
+// The P&L pill of Long and Short: the pressed button turns into it
+.pillShadow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 20.125rem;
+}
+
+.pillShell {
+  position: absolute;
+  inset: 0;
+  background-color: #FFFFFF;
+}
+
+.pillRow {
+  position: absolute;
+  inset-inline: 0 0.25rem;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  height: 2.5rem;
+}
+
+.pillDiscSlot {
+  position: relative;
+
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.pillDisc {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+
+.pillIcon {
+  position: relative;
+}
+
+// Long's last value over the start of Short's own, as Short takes over from Long
+.turningValue {
+  position: relative;
+  display: inline-block;
+  vertical-align: top;
+}
+
+.turningValueAfter {
+  display: inline-block;
+  vertical-align: top;
+}
+
+.turningValueBefore {
+  position: absolute;
+  top: 0;
+  left: 0;
+
+  direction: ltr;
+
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+// Long's arrow and label, giving way to Short's as Short takes over from Long
+.pillLabelBefore {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+}
+
+.pillLabel {
+  position: relative;
+
+  flex-shrink: 0;
+
+  margin-inline-start: 0.5rem;
+
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  color: $black;
+  white-space: nowrap;
+}
+
+.pillAmount {
+  flex-shrink: 0;
+
+  height: 1.25rem;
+  margin-inline-start: 0.5rem;
+
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.pillAmountEnd {
+  text-align: right;
+}
+
+.leverageTitle {
+  position: absolute;
+  top: 1rem;
+  inset-inline: 0;
+
+  height: 1.125rem;
+
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.125rem;
+  color: $black;
+  text-align: center;
+}
+
+// The slider of the order form, in the colors of the light theme as the stories always are
+.leverageSlider {
+  --color-accent: #2C92F0;
+  --color-black: #2C333E;
+  --color-background-first: #FFFFFF;
+  --color-gray-button-background-light: #E5E6E8;
+  --color-gray-button-background-light-hover: #D9DBDE;
+
+  position: absolute;
+  inset-inline: 0.75rem;
+
+  // Its controls take their own touches, which never pass to the story under them
+  button,
+  input {
+    pointer-events: auto;
+  }
+}
+
+.leverageValueField {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 5.75rem;
+  height: 3.75rem;
+
+  background-color: #FFFFFF;
+}
+
+.leverageValue {
+  direction: ltr;
+  display: inline-flex;
+  align-items: center;
+
+  height: 3.75rem;
+
+  font-size: 2.5rem;
+  font-weight: 800;
+  line-height: 3rem;
+  color: $black;
+}
+
+.leverageSuffix,
+.metricLabel {
+  color: $gray2;
+}
+
+// The controls of a page take their own touches, which never pass to the story under them. A pointer shows hover,
+// and only a touch shows a press.
+.storyControl {
+  pointer-events: auto;
+  cursor: var(--custom-cursor, pointer);
+
+  padding: 0;
+  border: none;
+
+  font-family: inherit;
+
+  transition: background-color 150ms;
+
+  -webkit-tap-highlight-color: transparent;
+
+  @media (hover: hover) {
+    &:hover {
+      background-color: rgba(139, 143, 150, 0.2);
+    }
+  }
+
+  @media (hover: none) {
+    &:active {
+      background-color: rgba(139, 143, 150, 0.24);
+    }
+  }
+
+  &:focus-visible {
+    outline: 0.125rem solid $accent;
+    outline-offset: 0.125rem;
+  }
+}
+
+.touchCatcher {
+  pointer-events: auto;
+}
+
+.metricRow {
+  position: absolute;
+  top: 0;
+  inset-inline: 0;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  box-sizing: border-box;
+  height: 3rem;
+  padding: 0 1rem;
+
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+}
+
+.metricValue {
+  direction: ltr;
+  display: inline-flex;
+
+  height: 1.25rem;
+
+  font-variant-numeric: tabular-nums;
+  color: $black;
+}
+
+.metricSeparator {
+  position: absolute;
+  bottom: 0;
+  inset-inline: 1rem;
+  transform-origin: bottom;
+  transform: scaleY(0.5);
+
+  height: 0.0625rem;
+
+  background-color: $separator;
+}
+
+.liquidatedWord {
+  position: absolute;
+  left: 0;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 25.125rem;
+  height: 8.25rem;
+}
+
+// The art is drawn at a point per unit of its lettering, and the English word shows 344 px wide
+.liquidatedArt {
+  transform: scale(0.99193);
+  display: block;
+  flex-shrink: 0;
+}
+
+.fundingChipRow {
+  position: absolute;
+  top: 1rem;
+  inset-inline: 0;
+  height: 2rem;
+}
+
+.fundingChip {
+  position: absolute;
+  inset: 0;
+
+  overflow: hidden;
+
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 2rem;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.fundingRate {
+  position: absolute;
+  top: 0;
+  inset-inline: 0;
+}
+
+.fundingRateText {
+  display: inline-block;
+}
+
+.positiveRate,
+.rising {
+  color: $greenText;
+}
+
+.negativeRate,
+.falling {
+  color: $redText;
+}
+
+.fundingParty {
+  position: absolute;
+  top: 4.5rem;
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+
+  width: 5rem;
+}
+
+.fundingDisc {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 50%;
+}
+
+.fundingPartyLabel {
+  margin-top: 0.375rem;
+
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  color: $black;
+}
+
+.coin {
+  position: absolute;
+  top: 0;
+  left: 0;
+
+  width: 2.25rem;
+  height: 2.25rem;
+}
+
+.coinArt {
+  display: block;
+  width: 2.25rem;
+  height: 2.25rem;
+}
+
+// The finale's tiles, which turn into the onboarding banner's card as one
+.finaleGrid {
+  position: absolute;
+  left: 0;
+}
+
+.marketDivider {
+  position: absolute;
+  top: 0;
+  inset-inline: 0;
+
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: center;
+
+  height: 1.375rem;
+
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.marketDividerLine {
+  transform: scaleY(0.66);
+
+  flex-shrink: 0;
+
+  width: 4rem;
+  height: 0.0625rem;
+  margin-top: 0.125rem;
+
+  background-color: rgba(255, 255, 255, 0.36);
+}
+
+.tileContent {
+  position: absolute;
+  inset: 0;
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.tileLogo {
+  display: block;
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+.tileName {
+  margin-top: 0.3125rem;
+
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.125rem;
+  color: $black;
+}
+
+.tileChange {
+  direction: ltr;
+  display: inline-flex;
+  gap: 0.125rem;
+  align-items: center;
+
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.125rem;
+}
+
+// A tile of a market the user can open
+.tileButton {
+  width: 100%;
+  height: 100%;
+  background-color: transparent;
+
+  @media (hover: hover) {
+    &:hover {
+      background-color: rgba(139, 143, 150, 0.1);
+    }
+  }
+
+  @media (hover: none) {
+    &:active {
+      background-color: rgba(139, 143, 150, 0.14);
+    }
+  }
+
+  &:focus-visible {
+    border-radius: 1.25rem;
+    outline-offset: -0.25rem;
+  }
+}

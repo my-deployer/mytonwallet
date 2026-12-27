@@ -1,4 +1,4 @@
-import { IS_GRAM_WALLET, IS_PRODUCTION, IS_STAGING, PRODUCTION_URL } from '../config';
+import { IS_GRAMWALLET, IS_PRODUCTION, IS_STAGING, PRODUCTION_URL } from '../config';
 
 export interface WebFunnelContext {
   visitId: string | null;
@@ -14,9 +14,9 @@ export function getWebFunnelVisitId(search: string): string | null {
   return values.length === 1 && UUID_V4.test(values[0]) ? values[0] : null;
 }
 
-// Build constants pick the origin so production bundles carry no staging host, which the Gram release rejects
+// Build constants pick the origin so production bundles carry no staging host, which the Gram Wallet release rejects
 const WEB_FUNNEL_ORIGIN = IS_PRODUCTION ? PRODUCTION_URL
-  : IS_STAGING && !IS_GRAM_WALLET ? 'https://web-beta.mywallet.io' : undefined;
+  : IS_STAGING && !IS_GRAMWALLET ? 'https://web-beta.mywallet.io' : undefined;
 
 export function isWebFunnelOrigin(origin: string) {
   return origin === WEB_FUNNEL_ORIGIN;

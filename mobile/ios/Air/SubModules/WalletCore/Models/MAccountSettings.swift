@@ -5,6 +5,9 @@ import WalletContext
 public struct MAccountSettings: Equatable, Hashable, Codable, Sendable, FetchableRecord, PersistableRecord {
     public let accountId: String
     public var cardBackgroundNft: ApiNft?
+    public var publicCard: ApiNft?
+    /// The TON address whose card choice is synced, including a reset
+    public var syncedCardOwner: String?
     public var accentColorNft: ApiNft?
     public var accentColorIndex: Int?
     public var isAllowSuspiciousActions: Bool?
@@ -15,6 +18,8 @@ public struct MAccountSettings: Equatable, Hashable, Codable, Sendable, Fetchabl
     public init(
         accountId: String,
         cardBackgroundNft: ApiNft?,
+        publicCard: ApiNft? = nil,
+        syncedCardOwner: String?,
         accentColorNft: ApiNft?,
         accentColorIndex: Int?,
         isAllowSuspiciousActions: Bool?,
@@ -24,6 +29,8 @@ public struct MAccountSettings: Equatable, Hashable, Codable, Sendable, Fetchabl
     ) {
         self.accountId = accountId
         self.cardBackgroundNft = cardBackgroundNft
+        self.publicCard = publicCard
+        self.syncedCardOwner = syncedCardOwner
         self.accentColorNft = accentColorNft
         self.accentColorIndex = accentColorIndex
         self.isAllowSuspiciousActions = isAllowSuspiciousActions
@@ -36,6 +43,7 @@ public struct MAccountSettings: Equatable, Hashable, Codable, Sendable, Fetchabl
         self.init(
             accountId: accountId,
             cardBackgroundNft: settingsDict["cardBackgroundNft"].flatMap { try? JSONSerialization.decode(ApiNft.self, from: $0) },
+            syncedCardOwner: settingsDict["syncedCardOwner"] as? String,
             accentColorNft: settingsDict["accentColorNft"].flatMap { try? JSONSerialization.decode(ApiNft.self, from: $0) },
             accentColorIndex: settingsDict["accentColorIndex"] as? Int,
             isAllowSuspiciousActions: settingsDict["isAllowSuspiciousActions"] as? Bool,
@@ -52,6 +60,8 @@ public struct MAccountSettings: Equatable, Hashable, Codable, Sendable, Fetchabl
 extension MAccountSettings {
     public var hasData: Bool {
         cardBackgroundNft != nil
+            || publicCard != nil
+            || syncedCardOwner != nil
             || accentColorNft != nil
             || accentColorIndex != nil
             || isAllowSuspiciousActions != nil

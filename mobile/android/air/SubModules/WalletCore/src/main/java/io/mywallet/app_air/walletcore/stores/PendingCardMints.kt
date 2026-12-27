@@ -3,7 +3,7 @@ package io.mywallet.app_air.walletcore.stores
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcore.MINT_CARD_CLOCK_TOLERANCE_MS
 import io.mywallet.app_air.walletcore.MINT_CARD_PENDING_TIMEOUT_MS
-import io.mywallet.app_air.walletcore.MW_CARDS_COLLECTION
+import io.mywallet.app_air.walletcore.MYWALLET_CARDS_COLLECTION
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiNft
 import io.mywallet.app_air.walletcore.moshi.ApiTransactionStatus
@@ -146,7 +146,7 @@ internal class PendingCardMints(
 
     private fun isCardDelivery(transaction: MApiTransaction.Transaction) =
         transaction.nft?.chain == MBlockchain.ton &&
-            transaction.nft?.collectionAddress == MW_CARDS_COLLECTION
+            transaction.nft?.collectionAddress == MYWALLET_CARDS_COLLECTION
 
     /**
      * A history read after a relaunch may already hold the card leaving the wallet. Only a confirmed

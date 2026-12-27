@@ -12,8 +12,6 @@ import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.models.MAccount
-import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
-import io.mywallet.app_air.walletcore.moshi.ApiNotificationAddress
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -21,6 +19,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -45,6 +45,34 @@ object AirPushNotifications {
         }
     }
 
+    // FCM issued a token before the app read its storage, which the token waits for
+    private var hasPendingTokenRefresh = false
+
+    /**
+     * Registers a token FCM issued, as at once as the app's storage allows: one issued before the app read it, as at a
+     * cold start, goes once it has, whether or not the user allows notifications, as one issued later does.
+     */
+    fun onNewToken() {
+        val isReady = synchronized(this) {
+            WGlobalStorage.isInitialized.also { if (!it) hasPendingTokenRefresh = true }
+        }
+        if (isReady) register(subscribePreviousAccountsIfEmpty = false)
+    }
+
+    /**
+     * Registers a token FCM issued before the app read its storage, now that it has, once the bridge can also take the
+     * previous token's subscriptions away
+     */
+    fun onStorageReady() {
+        val isPending = synchronized(this) {
+            hasPendingTokenRefresh.also { hasPendingTokenRefresh = false }
+        }
+        if (!isPending) return
+        WalletCore.doOnBridgeReady {
+            register(subscribePreviousAccountsIfEmpty = false)
+        }
+    }
+
     fun register(subscribePreviousAccountsIfEmpty: Boolean) {
         notificationScope.launch {
             val token = try {
@@ -52,6 +80,10 @@ object AirPushNotifications {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                if (WGlobalStorage.isInitialized) {
+                    walletSyncFailed = true
+                    updates.tryEmit(Unit)
+                }
                 Logger.w(
                     Logger.LogTag.AIR_APPLICATION,
                     LogMessage.Builder()
@@ -75,6 +107,7 @@ object AirPushNotifications {
         WalletCore.doOnBridgeReady {
             resubscribeAll(subscribePreviousAccountsIfEmpty = false)
             registerSupportPushToken()
+            registerOperationWakeTarget()
         }
         token
     }
@@ -112,7 +145,23 @@ object AirPushNotifications {
 
     fun refreshNewsSubscription() {
         WalletCore.doOnBridgeReady {
-            notificationScope.launch { AgentNewsNotificationSettings.shared.reapplyIfNeeded() }
+            notificationScope.launch {
+                val settings = AgentNewsNotificationSettings.shared
+                if (settings.isEnrolled) {
+                    NewsExperiment.observe(
+                        ApplicationContextHolder.applicationContext
+                    )
+                }
+                settings.reapplyIfNeeded()
+                settings.flushObservations()
+            }
+        }
+    }
+
+    internal fun flushNewsEvents() {
+        if (!WGlobalStorage.isInitialized || !WalletCore.isBridgeReady) return
+        notificationScope.launch {
+            AgentNewsNotificationSettings.shared.flushObservations()
         }
     }
 
@@ -131,6 +180,7 @@ object AirPushNotifications {
                 resubscribeAll(subscribePreviousAccountsIfEmpty)
                 refreshNewsSubscription()
                 registerSupportPushToken()
+                registerOperationWakeTarget()
             }
         }
     }
@@ -138,8 +188,40 @@ object AirPushNotifications {
     // The SDK keeps the token and gives it to support once a support request of the user is open. Called on the main
     // thread, as the bridge is, so the SDK gets the tokens in the order they were stored and the newest goes last.
     private fun registerSupportPushToken() {
+        val token = if (WGlobalStorage.supportRepliesEnabled) {
+            WGlobalStorage.getPushNotificationsToken() ?: return
+        } else {
+            null
+        }
+        WalletCore.call(ApiMethod.AgentV2.SetSupportPushToken(token)) { _, error ->
+            if (WGlobalStorage.supportRepliesEnabled == (token != null) &&
+                (token == null || token == WGlobalStorage.getPushNotificationsToken())
+            ) {
+                supportSyncFailed = error != null
+                updates.tryEmit(Unit)
+            }
+        }
+    }
+
+    fun setSupportReplies(enabled: Boolean) {
+        WGlobalStorage.supportRepliesEnabled = enabled
+        if (enabled && WGlobalStorage.getPushNotificationsToken() == null) {
+            register(subscribePreviousAccountsIfEmpty = false)
+        } else {
+            registerSupportPushToken()
+        }
+    }
+
+    /** The SDK holds the wake target in memory only, so every bridge gets it once it is ready */
+    fun onBridgeReady() {
+        registerOperationWakeTarget()
+    }
+
+    // Where the backend wakes the app when a step of an operation it started stalls. Called on the main thread, as
+    // `registerSupportPushToken` is, so the newest token goes last.
+    private fun registerOperationWakeTarget() {
         val token = WGlobalStorage.getPushNotificationsToken() ?: return
-        WalletCore.call(ApiMethod.AgentV2.SetSupportPushToken(token)) { _, _ -> }
+        WalletCore.call(ApiMethod.Operations.SetWakeTarget(token)) { _, _ -> }
     }
 
     private suspend fun updateTokenLocked(newToken: String) {
@@ -148,22 +230,14 @@ object AirPushNotifications {
         WGlobalStorage.setPushNotificationsToken(newToken)
 
         val prevAccounts = WGlobalStorage.getPushNotificationsEnabledAccounts()
-        val prevAccountsAddresses = prevAccounts?.mapNotNull {
-            WGlobalStorage.getAccountTonAddress(it)
-        } ?: emptyList()
-        if (!prevToken.isNullOrEmpty() && prevAccountsAddresses.isNotEmpty()) {
+        val prevAccountIds = prevAccounts.orEmpty()
+        if (!prevToken.isNullOrEmpty() && prevAccountIds.isNotEmpty()) {
             try {
                 WalletCore.call(
                     ApiMethod.Notifications.UnsubscribeNotifications(
                         ApiMethod.Notifications.UnsubscribeNotifications.Props(
                             prevToken,
-                            prevAccountsAddresses.map {
-                                ApiNotificationAddress(
-                                    title = null,
-                                    address = it,
-                                    chain = MBlockchain.ton
-                                )
-                            }
+                            prevAccountIds
                         )
                     )
                 )
@@ -172,204 +246,194 @@ object AirPushNotifications {
         }
     }
 
-    private fun resubscribeAll(subscribePreviousAccountsIfEmpty: Boolean) {
-        notificationScope.launch {
-            withQueue {
-                val token = WGlobalStorage.getPushNotificationsToken() ?: return@withQueue
-                val allAccounts = WalletCore.getAllAccounts()
-                val activeAccountId = WGlobalStorage.getActiveAccountId() ?: return@withQueue
-                val activeAccount =
-                    allAccounts.find { it.accountId == activeAccountId } ?: return@withQueue
-                val prevAccounts = WGlobalStorage.getPushNotificationsEnabledAccounts()
-                var newAccounts: List<MAccount>
-                if (prevAccounts.isNullOrEmpty() && subscribePreviousAccountsIfEmpty) {
-                    // It's first time, choose accounts
-                    newAccounts =
-                        allAccounts.filter { it.tonAddress != null }
-                            .take(MAX_PUSH_NOTIFICATIONS_ACCOUNT_COUNT)
+    private val updates = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val changes = updates.asSharedFlow()
 
-                    // Make sure we subscribe active account if contains ton address
-                    if (activeAccount.tonAddress != null &&
-                        newAccounts.find { it.accountId == activeAccountId } == null
-                    ) {
-                        newAccounts =
-                            newAccounts.take(MAX_PUSH_NOTIFICATIONS_ACCOUNT_COUNT - 1) +
-                            activeAccount
-                    }
-                } else {
-                    // Some accounts already exist, resubscribe those
-                    newAccounts =
-                        prevAccounts?.mapNotNull { acc ->
-                            allAccounts.find {
-                                it.accountId == acc &&
-                                    it.tonAddress != null
-                            }
-                        }
-                            ?: emptyList()
+    @Volatile private var walletSyncFailed = false
+
+    @Volatile private var supportSyncFailed = false
+    val needsRetry get() = walletSyncFailed || supportSyncFailed
+
+    val enabledIds: List<String>
+        get() = WGlobalStorage.getPushNotificationsEnabledAccounts().orEmpty()
+
+    fun setWalletNotifications(enabled: Boolean, accounts: List<MAccount>) {
+        val ids = accounts.filter(::supportsAccount).map { it.accountId }
+        val paused = WGlobalStorage.pausedNotificationAccounts.filter { it in ids }
+        selectAccounts(
+            if (enabled) {
+                paused.ifEmpty {
+                    ids.take(MAX_PUSH_NOTIFICATIONS_ACCOUNT_COUNT)
                 }
-                try {
-                    val res = WalletCore.call(
-                        ApiMethod.Notifications.SubscribeNotifications(
-                            ApiMethod.Notifications.SubscribeNotifications.Props(
-                                token,
-                                newAccounts.mapNotNull { account ->
-                                    account.tonAddress?.let { address ->
-                                        ApiNotificationAddress(
-                                            account.name,
-                                            address,
-                                            MBlockchain.ton
-                                        )
-                                    }
-                                },
-                                WGlobalStorage.getLangCode()
-                            )
-                        )
-                    )
-                    val resAddressKeys = res.optJSONObject("addressKeys") ?: return@withQueue
-                    WGlobalStorage.setPushNotificationAccounts(
-                        newAccounts.filter {
-                            resAddressKeys.optJSONObject(
-                                it.tonAddress
-                            ) != null
-                        }.map { it.accountId }
-                    )
-                } catch (err: Throwable) {
-                    err.printStackTrace()
-                }
+            } else {
+                emptyList()
             }
+        )
+    }
+
+    @Synchronized
+    fun selectAccounts(ids: List<String>) {
+        val selected = ids.distinct().take(MAX_PUSH_NOTIFICATIONS_ACCOUNT_COUNT)
+        if (selected == enabledIds) return
+        WGlobalStorage.pausedNotificationAccounts =
+            if (selected.isEmpty()) enabledIds else emptyList()
+        WGlobalStorage.setPushNotificationAccounts(selected)
+        refreshSubscriptions()
+    }
+
+    fun setGroup(accountId: String, group: WalletNotificationGroup, enabled: Boolean) {
+        if (accountId !in enabledIds) return
+        WGlobalStorage.setWalletNotificationEnabled(accountId, group.channel, enabled)
+        refreshSubscriptions()
+    }
+
+    fun setOffers(enabled: Boolean) {
+        WGlobalStorage.notificationOffersEnabled = enabled
+        refreshSubscriptions()
+    }
+
+    fun retry() {
+        if (WGlobalStorage.getPushNotificationsToken() == null) {
+            register(subscribePreviousAccountsIfEmpty = false)
+            return
         }
+        refreshSubscriptions()
+        registerSupportPushToken()
     }
 
     fun refreshSubscriptions() {
-        resubscribeAll(subscribePreviousAccountsIfEmpty = false)
+        if (WGlobalStorage.getPushNotificationsToken() == null) {
+            register(subscribePreviousAccountsIfEmpty = false)
+        } else {
+            resubscribeAll(subscribePreviousAccountsIfEmpty = false)
+        }
+    }
+
+    @Synchronized
+    private fun selectDefaultsIfNeeded() {
+        if (enabledIds.isNotEmpty() ||
+            WGlobalStorage.pausedNotificationAccounts.isNotEmpty()
+        ) {
+            return
+        }
+        val accounts = WalletCore.getAllAccounts().filter(::supportsAccount)
+        val active = accounts.find { it.accountId == WGlobalStorage.getActiveAccountId() }
+        val first = accounts.take(MAX_PUSH_NOTIFICATIONS_ACCOUNT_COUNT)
+        val selected = if (active == null || active in first) first else first.dropLast(1) + active
+        WGlobalStorage.setPushNotificationAccounts(selected.map { it.accountId })
+    }
+
+    private fun resubscribeAll(subscribePreviousAccountsIfEmpty: Boolean, added: MAccount? = null) {
+        notificationScope.launch {
+            withQueue {
+                val token = WGlobalStorage.getPushNotificationsToken() ?: return@withQueue
+                try {
+                    if (subscribePreviousAccountsIfEmpty) selectDefaultsIfNeeded()
+                    walletSyncFailed = !sendSelection(token, added)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    walletSyncFailed = true
+                }
+                updates.tryEmit(Unit)
+            }
+        }
+    }
+
+    // Read the latest choices inside the token queue. A reply for a previous selection cannot
+    // restore an account the user has since cleared, removed or reset.
+    private suspend fun sendSelection(token: String, added: MAccount?): Boolean {
+        val selected = enabledIds
+        val accounts = selected.map { id ->
+            added?.takeIf { it.accountId == id } ?: storedAccount(id) ?: return false
+        }.filter(::supportsAccount)
+        val ids = accounts.map { it.accountId }
+        val response = WalletCore.call(
+            ApiMethod.Notifications.SubscribeNotifications(
+                ApiMethod.Notifications.SubscribeNotifications.Props(
+                    userToken = token,
+                    accountIds = ids,
+                    langCode = WGlobalStorage.getLangCode(),
+                    accountTitles = accounts.associate { it.accountId to it.name },
+                    preferencesByAccountId = ids.associateWith(::walletNotificationPreferences),
+                    isMarketingEnabled = WGlobalStorage.notificationOffersEnabled
+                )
+            )
+        )
+        if (!response.optBoolean("ok") ||
+            !response.optBoolean("arePreferencesApplied")
+        ) {
+            return false
+        }
+        val accepted = response.optJSONArray("accountIds") ?: return false
+        val acceptedIds = List(accepted.length()) { accepted.getString(it) }.toSet()
+        synchronized(this) {
+            if (selected == enabledIds && token == WGlobalStorage.getPushNotificationsToken()) {
+                WGlobalStorage.setPushNotificationAccounts(
+                    ids.filter { it in acceptedIds && WGlobalStorage.getAccount(it) != null }
+                )
+            }
+        }
+        return true
     }
 
     fun subscribe(accountId: String, ignoreIfLimitReached: Boolean) {
-        WGlobalStorage.getAccount(accountId)?.let { accountObj ->
-            subscribe(
-                MAccount(accountId, accountObj),
-                ignoreIfLimitReached = ignoreIfLimitReached
-            )
-        }
+        storedAccount(accountId)?.let { subscribe(it, ignoreIfLimitReached) }
     }
 
+    @Synchronized
     fun subscribe(account: MAccount, ignoreIfLimitReached: Boolean) {
-        notificationScope.launch {
-            withQueue {
-                val token = WGlobalStorage.getPushNotificationsToken() ?: return@withQueue
-                val tonAddress = account.tonAddress ?: return@withQueue
-                val enabledAccounts =
-                    WGlobalStorage.getPushNotificationsEnabledAccounts().orEmpty()
-                if (enabledAccounts.contains(account.accountId)) return@withQueue
-                if (enabledAccounts.size >= MAX_PUSH_NOTIFICATIONS_ACCOUNT_COUNT) {
-                    if (ignoreIfLimitReached) return@withQueue
-                    val removingAccount = enabledAccounts.last()
-                    val removingTonAddress =
-                        WGlobalStorage.getAccountTonAddress(removingAccount)
-                    if (removingTonAddress == null) {
-                        // This only happens if that account is removed and unsubscribe failed that time
-                        // (TODO:: Should fix this known issue later)
-                        // For now, we can just drop it and continue
-                        WGlobalStorage.removePushNotificationAccount(removingAccount)
-                    } else {
-                        unsubscribeAsync(token, removingAccount, removingTonAddress)
-                    }
-                }
-                subscribeAsync(token, account.accountId, tonAddress, account.name)
-            }
+        if (!supportsAccount(account) || WGlobalStorage.getPushNotificationsToken() == null) return
+        val selected = enabledIds
+        if (account.accountId in selected ||
+            WGlobalStorage.pausedNotificationAccounts.isNotEmpty()
+        ) {
+            return
         }
+        if (selected.size >= MAX_PUSH_NOTIFICATIONS_ACCOUNT_COUNT && ignoreIfLimitReached) return
+        WGlobalStorage.setPushNotificationAccounts(
+            selected.take(MAX_PUSH_NOTIFICATIONS_ACCOUNT_COUNT - 1) + account.accountId
+        )
+        resubscribeAll(subscribePreviousAccountsIfEmpty = false, added = account)
     }
 
     fun accountNameChanged(account: MAccount) {
-        notificationScope.launch {
-            withQueue {
-                val token = WGlobalStorage.getPushNotificationsToken() ?: return@withQueue
-                val tonAddress = account.tonAddress ?: return@withQueue
-                val enabledAccounts = WGlobalStorage.getPushNotificationsEnabledAccounts()
-                if (enabledAccounts?.contains(account.accountId) != true) return@withQueue
-                subscribeAsync(token, account.accountId, tonAddress, account.name)
-            }
+        if (account.accountId in
+            enabledIds
+        ) {
+            resubscribeAll(subscribePreviousAccountsIfEmpty = false, added = account)
         }
     }
 
     fun unsubscribe(account: MAccount, onCompletion: ((success: Boolean) -> Unit)? = null) {
         notificationScope.launch {
             withQueue {
-                val token = WGlobalStorage.getPushNotificationsToken() ?: return@withQueue
-                val tonAddress = account.tonAddress
-                if (tonAddress == null) {
+                if (account.accountId !in enabledIds) {
                     onCompletion?.invoke(true)
                     return@withQueue
                 }
-                val success = unsubscribeAsync(token, account.accountId, tonAddress)
-                onCompletion?.invoke(success)
+                WGlobalStorage.removePushNotificationAccount(account.accountId)
+                val token = WGlobalStorage.getPushNotificationsToken()
+                walletSyncFailed =
+                    token == null || !runCatching { sendSelection(token, null) }.getOrDefault(false)
+                updates.tryEmit(Unit)
+                onCompletion?.invoke(!walletSyncFailed)
             }
         }
     }
 
-    fun unsubscribeAll(shouldResetNews: Boolean = false) {
-        val addresses = WGlobalStorage.accountIds().mapNotNull { accountId ->
-            WGlobalStorage.getAccountTonAddress(accountId)?.let { accountId to it }
-        }
-        notificationScope.launch {
-            if (shouldResetNews) AgentNewsNotificationSettings.shared.reset()
-            withQueue {
-                val token = WGlobalStorage.getPushNotificationsToken() ?: return@withQueue
-                for ((accountId, address) in addresses) {
-                    unsubscribeAsync(token, accountId, address)
-                }
+    fun clearAccounts(shouldResetNews: Boolean = false) {
+        WGlobalStorage.setPushNotificationAccounts(emptyList())
+        WGlobalStorage.pausedNotificationAccounts = emptyList()
+        if (shouldResetNews) {
+            notificationScope.launch {
+                AgentNewsNotificationSettings.shared.reset()
             }
         }
     }
 
-    suspend fun subscribeAsync(
-        token: String,
-        accountId: String,
-        tonAddress: String,
-        accountName: String
-    ) {
-        try {
-            WalletCore.call(
-                ApiMethod.Notifications.SubscribeNotifications(
-                    ApiMethod.Notifications.SubscribeNotifications.Props(
-                        token,
-                        listOf(
-                            ApiNotificationAddress(
-                                title = accountName,
-                                address = tonAddress,
-                                chain = MBlockchain.ton
-                            )
-                        ),
-                        WGlobalStorage.getLangCode()
-                    )
-                )
-            )
-            WGlobalStorage.setPushNotificationAccount(accountId)
-        } catch (err: Throwable) {
-            err.printStackTrace()
-        }
-    }
+    fun supportsAccount(account: MAccount): Boolean = account.notificationGroups.isNotEmpty()
 
-    suspend fun unsubscribeAsync(token: String, accountId: String, tonAddress: String): Boolean {
-        try {
-            WalletCore.call(
-                ApiMethod.Notifications.UnsubscribeNotifications(
-                    ApiMethod.Notifications.UnsubscribeNotifications.Props(
-                        token,
-                        listOf(
-                            ApiNotificationAddress(
-                                title = null,
-                                address = tonAddress,
-                                chain = MBlockchain.ton
-                            )
-                        )
-                    )
-                )
-            )
-            WGlobalStorage.removePushNotificationAccount(accountId)
-            return true
-        } catch (_: Throwable) {
-        }
-        return false
-    }
+    private fun storedAccount(accountId: String): MAccount? =
+        WGlobalStorage.getAccount(accountId)?.let { MAccount(accountId, it) }
 }

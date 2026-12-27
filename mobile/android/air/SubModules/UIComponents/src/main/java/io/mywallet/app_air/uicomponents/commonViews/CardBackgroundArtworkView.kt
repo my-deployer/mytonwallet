@@ -2,6 +2,7 @@ package io.mywallet.app_air.uicomponents.commonViews
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
@@ -14,11 +15,14 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.View
+import android.view.WindowManager
+import androidx.core.animation.doOnEnd
 import androidx.core.graphics.withRotation
 import androidx.core.graphics.withTranslation
 import io.mywallet.app_air.uicomponents.AnimationConstants
@@ -46,7 +50,7 @@ import kotlin.math.sin
 class CardBackgroundArtworkView(context: Context) :
     View(context),
     WalletCore.EventObserver {
-    private class GramStar(val x: Float, val y: Float, val radius: Float) {
+    private class GramWalletStar(val x: Float, val y: Float, val radius: Float) {
         val azimuth = atan2(x - 0.5f, 0.5f - y)
     }
     private class ColorBlob(
@@ -79,25 +83,35 @@ class CardBackgroundArtworkView(context: Context) :
     }
 
     companion object {
-        private val gramShineBitmap by lazy {
+        private val gramwalletShineBitmap by lazy {
             BitmapFactory.decodeResource(
                 ApplicationContextHolder.applicationContext.resources,
-                R.drawable.img_gram_card_shine
+                R.drawable.img_gramwallet_card_shine
             )
         }
-        private val gramStars = arrayOf(
-            GramStar(30f / 400, 28f / 232, 6f), GramStar(74f / 400, 18f / 232, 3f),
-            GramStar(127f / 400, 30f / 232, 4f), GramStar(211f / 400, 18f / 232, 2.5f),
-            GramStar(293f / 400, 24f / 232, 3f), GramStar(368f / 400, 32f / 232, 8f),
-            GramStar(344f / 400, 63f / 232, 3.5f), GramStar(26f / 400, 85f / 232, 4f),
-            GramStar(379f / 400, 119f / 232, 5f), GramStar(27f / 400, 147f / 232, 3f),
-            GramStar(59f / 400, 179f / 232, 7.5f), GramStar(28f / 400, 214f / 232, 3f),
-            GramStar(101f / 400, 209f / 232, 4.5f), GramStar(170f / 400, 214f / 232, 3f),
-            GramStar(238f / 400, 209f / 232, 2.5f), GramStar(316f / 400, 212f / 232, 4f),
-            GramStar(370f / 400, 154f / 232, 6f), GramStar(340f / 400, 165f / 232, 3.5f),
-            GramStar(377f / 400, 69f / 232, 4f), GramStar(85f / 400, 56f / 232, 3f)
+        private val gramwalletStars = arrayOf(
+            GramWalletStar(30f / 400, 28f / 232, 6f),
+            GramWalletStar(74f / 400, 18f / 232, 3f),
+            GramWalletStar(127f / 400, 30f / 232, 4f),
+            GramWalletStar(211f / 400, 18f / 232, 2.5f),
+            GramWalletStar(293f / 400, 24f / 232, 3f),
+            GramWalletStar(368f / 400, 32f / 232, 8f),
+            GramWalletStar(344f / 400, 63f / 232, 3.5f),
+            GramWalletStar(26f / 400, 85f / 232, 4f),
+            GramWalletStar(379f / 400, 119f / 232, 5f),
+            GramWalletStar(27f / 400, 147f / 232, 3f),
+            GramWalletStar(59f / 400, 179f / 232, 7.5f),
+            GramWalletStar(28f / 400, 214f / 232, 3f),
+            GramWalletStar(101f / 400, 209f / 232, 4.5f),
+            GramWalletStar(170f / 400, 214f / 232, 3f),
+            GramWalletStar(238f / 400, 209f / 232, 2.5f),
+            GramWalletStar(316f / 400, 212f / 232, 4f),
+            GramWalletStar(370f / 400, 154f / 232, 6f),
+            GramWalletStar(340f / 400, 165f / 232, 3.5f),
+            GramWalletStar(377f / 400, 69f / 232, 4f),
+            GramWalletStar(85f / 400, 56f / 232, 3f)
         )
-        private val gramStarPath = Path().apply {
+        private val gramwalletStarPath = Path().apply {
             moveTo(0f, -1f)
             cubicTo(.08f, -.3f, .3f, -.08f, 1f, 0f)
             cubicTo(.3f, .08f, .08f, .3f, 0f, 1f)
@@ -108,18 +122,18 @@ class CardBackgroundArtworkView(context: Context) :
     }
 
     private val artworkPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val gramStarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val gramwalletStarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val spotPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         alpha = CardBackgroundArtwork.SPOT_ALPHA
     }
-    private val myWalletBlobs = arrayOf(
+    private val mywalletBlobs = arrayOf(
         ColorBlob(335f, 30f, 190f, 160f, Color.argb(184, 13, 240, 255)),
         ColorBlob(65f, 205f, 175f, 145f, Color.argb(153, 15, 181, 255)),
         ColorBlob(100f, -10f, 180f, 140f, Color.argb(153, 4, 59, 237))
     )
-    private val gramArtworkBounds = RectF()
-    private val gramShineBounds = RectF()
-    private val gramShinePaint = if (ApplicationContextHolder.isGramApp) {
+    private val gramwalletArtworkBounds = RectF()
+    private val gramwalletShineBounds = RectF()
+    private val gramwalletShinePaint = if (ApplicationContextHolder.isGramWallet) {
         Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
             color = Color.WHITE
             xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
@@ -146,15 +160,20 @@ class CardBackgroundArtworkView(context: Context) :
     }
     private val linearShine = CardLinearShineMotion()
     private var profile = CardMotionProfile.from(null)
-    private var surfaceMotion = CardSurfaceMotion(profile.gram)
+    private var surfaceMotion = CardSurfaceMotion(profile.gramwallet)
     private val surfaceSensor = CardMotionSensor(context)
+
+    // The window fixes its configuration as it attaches, so its display keeps telling the rotation of that moment. The
+    // application's display tells the current one, as for the card tilt.
+    private val windowManager =
+        context.applicationContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
     private var surfaceRenderer: CardSurfaceRenderer? = null
     private var savedSurfaceFrame: CardSurfaceFrame? = null
     private var surfacePreparation: Any? = null
     private var motionOwner: String? = null
     private var artworkLoadOwner: Any? = null
     private var surfaceFrameDirty = true
-    private val needsBackgroundFrames get() = profile.custom || profile.gram
+    private val needsBackgroundFrames get() = profile.custom || profile.gramwallet
     private var publishedLight = CardSurfaceLight.ZERO
     private var activationLight: CardSurfaceLight? = null
     private var activationElapsed = 0.0
@@ -187,7 +206,7 @@ class CardBackgroundArtworkView(context: Context) :
         motionOwner = accountId
         artworkLoadOwner = null
         resetSurface()
-        surfaceMotion = CardSurfaceMotion(profile.gram)
+        surfaceMotion = CardSurfaceMotion(profile.gramwallet)
         if (currentEffects) {
             activationLight = publishedLight
             scheduleFrame()
@@ -228,13 +247,13 @@ class CardBackgroundArtworkView(context: Context) :
         surfaceMotion.advance(
             dt,
             surfaceSensor.sample,
-            display?.rotation ?: 0,
+            windowManager?.defaultDisplay?.rotation ?: 0,
             surfaceSensor.angularSpeed,
             advanceBackgroundClock = false
         )
         var light = CardSurfaceLight.from(
             surfaceMotion,
-            profile.gram,
+            profile.gramwallet,
             height / width.coerceAtLeast(1).toDouble()
         )
         activationLight?.let { start ->
@@ -271,7 +290,7 @@ class CardBackgroundArtworkView(context: Context) :
         val selectedProfile = profile
         val selectedArtwork = artwork
         val logicalWidth = referenceWidth / resources.displayMetrics.density
-        CardSurfaceResources.prepare(context, logicalWidth, selectedProfile.gram) {
+        CardSurfaceResources.prepare(context, logicalWidth, selectedProfile.gramwallet) {
                 defaults,
                 glow,
                 source
@@ -303,7 +322,7 @@ class CardBackgroundArtworkView(context: Context) :
                 }
             }
             if (currentEffects) next.activate(animated = true)
-            invalidate()
+            if (currentEffects || next.hasFrame) invalidate()
             scheduleFrame()
         }
     }
@@ -318,10 +337,10 @@ class CardBackgroundArtworkView(context: Context) :
     private var motionShader: CardBackgroundMotionShader? = null
     private var motionMesh: CardBackgroundMotionMesh? = null
     val hasArtwork: Boolean get() = artwork != null
-    private var cardNumber: Int? = null
+    private var artworkKey: CardBackgroundArtwork.Key? = null
     private var isDefaultCard = true
     private val supportsSurfaceMotion: Boolean
-        get() = Build.VERSION.SDK_INT >= 33 && (isDefaultCard || cardNumber != null)
+        get() = Build.VERSION.SDK_INT >= 33 && (isDefaultCard || artworkKey != null)
     private var requestedEffects = false
     private var fadeOutRequested = false
     private var currentEffects = false
@@ -329,7 +348,6 @@ class CardBackgroundArtworkView(context: Context) :
     var onEffectsChanged: ((Boolean) -> Unit)? = null
     var onArtworkChanged: ((Boolean) -> Unit)? = null
     var shineEnabled = false
-    var preserveFadeOnReparent = false
     private var tiltX = 0f
     private var tiltY = 0f
     private var press = 0f
@@ -400,15 +418,65 @@ class CardBackgroundArtworkView(context: Context) :
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    fun setNft(nft: ApiNft?, resolution: Int = 800) {
+    private var boundAccountId: String? = null
+    private var switchFade: ValueAnimator? = null
+    private var outgoing: BitmapDrawable? = null
+
+    private fun clearSwitch() {
+        switchFade?.cancel()
+        switchFade = null
+        outgoing?.let { overlay.remove(it) }
+        outgoing = null
+    }
+
+    private fun drawArtworkOverlays(canvas: Canvas, layers: CardBackgroundArtwork.Artwork) {
+        val image = layers.base
+        val layerSave = canvas.save()
+        canvas.scale(image.width / 400f, image.height / 232f)
+        val spotsSave = canvas.save()
+        canvas.rotate((blobTime * .7 * 360 / 40).toFloat(), 200f, 116f)
+        layers.spots.forEach { canvas.drawBitmap(it, -128f, -128f, spotPaint) }
+        canvas.restoreToCount(spotsSave)
+        layers.contrast?.let {
+            canvas.drawRect(0f, 0f, 400f, 232f, it.overlay)
+            it.base?.let { base -> canvas.drawRect(0f, 0f, 400f, 232f, base) }
+        }
+        canvas.restoreToCount(layerSave)
+    }
+
+    private fun stillArtwork(layers: CardBackgroundArtwork.Artwork): Bitmap {
+        if (layers.spots.isEmpty() && layers.contrast == null) return layers.base
+        // Standard cards draw spots and text contrast over the cached base. Keep both in the outgoing frame.
+        val still = layers.base.copy(Bitmap.Config.ARGB_8888, true) ?: return layers.base
+        drawArtworkOverlays(Canvas(still), layers)
+        return still
+    }
+
+    private fun fadePreviousArtwork() {
+        val still = outgoing ?: return
+        switchFade = ValueAnimator.ofInt(255, 0).apply {
+            duration = 250
+            addUpdateListener { still.alpha = it.animatedValue as Int }
+            doOnEnd {
+                overlay.remove(still)
+                if (outgoing === still) outgoing = null
+            }
+            start()
+        }
+    }
+
+    fun setNft(nft: ApiNft?, resolution: Int = 800, accountId: String? = null) {
+        val sameAccount = accountId != null && accountId == boundAccountId
+        if (!sameAccount) clearSwitch()
+        boundAccountId = accountId
         val wasSurface = supportsSurfaceMotion
         val nextProfile = CardMotionProfile.from(nft)
         if (nextProfile != profile) {
             resetSurface()
             profile = nextProfile
-            surfaceMotion = CardSurfaceMotion(profile.gram)
+            surfaceMotion = CardSurfaceMotion(profile.gramwallet)
         }
-        val colors = nft?.metadata?.mwCardColors
+        val colors = nft?.metadata?.mywalletCardColors
         borderColors = if (profile.black) {
             intArrayOf(0x0FFFFFFF, 0x1FFFFFFF)
         } else if (profile.material != 0 && colors != null) {
@@ -419,17 +487,34 @@ class CardBackgroundArtworkView(context: Context) :
         } else {
             intArrayOf(0x808C94B0.toInt(), 0xD9BABCC2.toInt())
         }
-        val number = nft?.metadata?.mtwCardId?.takeIf { nft.isMwCard }
+        val key = CardBackgroundArtwork.key(nft, resolution)
         val defaultChanged = isDefaultCard != (nft == null)
         isDefaultCard = nft == null
-        if (!defaultChanged && number == cardNumber && (number == null || artwork != null)) {
+        if (!defaultChanged && key == artworkKey &&
+            (key == null || artwork != null || artworkLoadOwner != null)
+        ) {
             onArtworkChanged?.invoke(artwork != null)
             if (surfaceRenderer == null) prepareSurface()
             return
         }
+        // Preserve the last still while loading, including on a cached switch or reset to the blue card.
+        val shouldAnimate = sameAccount && isShown && width > 0 && height > 0 &&
+            WGlobalStorage.getAreAnimationsActive() &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ValueAnimator.areAnimatorsEnabled())
+        val previous = if (shouldAnimate) artwork?.let(::stillArtwork) ?: outgoing?.bitmap else null
+        clearSwitch()
+        if (previous != null) {
+            val scale = max(width.toFloat() / previous.width, height.toFloat() / previous.height)
+            val dx = ((previous.width * scale - width) / 2).toInt()
+            val dy = ((previous.height * scale - height) / 2).toInt()
+            outgoing = BitmapDrawable(resources, previous).apply {
+                setBounds(-dx, -dy, width + dx, height + dy)
+                overlay.add(this)
+            }
+        }
         animate().cancel()
         alpha = 1f
-        cardNumber = number
+        artworkKey = key
         if (wasSurface != supportsSurfaceMotion && currentEffects) {
             currentEffects = false
             surfaceSensor.stop(reset = true)
@@ -441,7 +526,7 @@ class CardBackgroundArtworkView(context: Context) :
         motionMesh = null
         resetSurface()
         artworkLoadOwner = null
-        surfaceMotion = CardSurfaceMotion(profile.gram)
+        surfaceMotion = CardSurfaceMotion(profile.gramwallet)
         lineTime = 0.0
         blobTime = 0.0
         boost = 0.0
@@ -451,16 +536,20 @@ class CardBackgroundArtworkView(context: Context) :
         onArtworkChanged?.invoke(false)
         updateEffects()
         invalidate()
-        if (number == null || nft == null) {
+        if (key == null || nft == null) {
             prepareSurface()
+            fadePreviousArtwork()
             return
         }
         var loadingSynchronously = true
         val loadOwner = Any()
         artworkLoadOwner = loadOwner
         CardBackgroundArtwork.load(context, nft, resolution) { image ->
-            if (artworkLoadOwner !== loadOwner || cardNumber != number) return@load
-            val shouldFadeIn = image != null && !loadingSynchronously && isShown
+            if (artworkLoadOwner !== loadOwner || artworkKey != key) return@load
+            artworkLoadOwner = null
+            val animateLoad = !loadingSynchronously && WGlobalStorage.getAreAnimationsActive()
+            val shouldFadeIn = image != null && outgoing == null && isShown &&
+                (shouldAnimate || animateLoad)
             if (shouldFadeIn) alpha = 0f
             artwork = image
             prepareSurface()
@@ -469,6 +558,7 @@ class CardBackgroundArtworkView(context: Context) :
             onArtworkChanged?.invoke(image != null)
             updateEffects()
             invalidate()
+            fadePreviousArtwork()
             if (shouldFadeIn) fadeIn(AnimationConstants.VERY_QUICK_ANIMATION)
         }
         loadingSynchronously = false
@@ -506,7 +596,7 @@ class CardBackgroundArtworkView(context: Context) :
     }
 
     fun pressShine(x: Float, y: Float) {
-        if (!currentEffects || !shineEnabled || gramShinePaint != null) return
+        if (!currentEffects || !shineEnabled || gramwalletShinePaint != null) return
         val offsetX = x * width
         val offsetY = y * height
         val angle = if (offsetX == 0f && offsetY == 0f) {
@@ -521,7 +611,12 @@ class CardBackgroundArtworkView(context: Context) :
     fun releaseShine(cancelled: Boolean = false) {
         surfaceMotion.release()
         linearShine.release(cancelled || !currentEffects)
-        postInvalidateOnAnimation()
+        invalidateLight()
+    }
+
+    // A paused light looks the same whatever its state is, and the artwork is a heavy picture to draw again
+    private fun invalidateLight() {
+        if (currentEffects || effectsLevel > 0f) postInvalidateOnAnimation()
     }
 
     fun updateShinePressStrength(strength: Float, x: Float = 0f, y: Float = 0f) {
@@ -529,7 +624,7 @@ class CardBackgroundArtworkView(context: Context) :
         surfaceMotion.pressX = x.toDouble()
         surfaceMotion.pressY = y.toDouble()
         linearShine.updatePressStrength(strength)
-        postInvalidateOnAnimation()
+        invalidateLight()
     }
 
     fun setDeviceTilt(pitch: Float, roll: Float, recentered: Boolean) {
@@ -589,6 +684,8 @@ class CardBackgroundArtworkView(context: Context) :
 
     override fun onDetachedFromWindow() {
         WalletCore.unregisterObserver(this)
+        clearSwitch()
+        boundAccountId = null
         animate().cancel()
         alpha = 1f
         stopFrameLoop()
@@ -596,24 +693,20 @@ class CardBackgroundArtworkView(context: Context) :
         currentEffects = false
         if (Build.VERSION.SDK_INT >= 33) {
             surfaceRenderer?.pause()
-            if (!preserveFadeOnReparent) resetSurface(preserveFrame = true)
+            resetSurface(preserveFrame = true)
             surfaceMotion.resetInput()
             activationLight = null
             lastMotionFrameNanos = 0L
             publishLight(CardSurfaceLight.ZERO, true)
         }
-        if (!preserveFadeOnReparent || !fadeOutRequested) {
-            effectsLevel = 0f
-            levelTo = 0f
-            resetLightActivity()
-        }
+        effectsLevel = 0f
+        levelTo = 0f
+        resetLightActivity()
         if (wasActive) onEffectsChanged?.invoke(false)
-        surfaceSensor.stop(reset = !preserveFadeOnReparent)
-        if (!preserveFadeOnReparent) {
-            surfaceMotion.resetInput()
-            surfacePreparation = null
-            onSurfaceFrame?.invoke(0f, 0f)
-        }
+        surfaceSensor.stop(reset = true)
+        surfaceMotion.resetInput()
+        surfacePreparation = null
+        onSurfaceFrame?.invoke(0f, 0f)
         super.onDetachedFromWindow()
     }
 
@@ -639,15 +732,14 @@ class CardBackgroundArtworkView(context: Context) :
             WGlobalStorage.getAreAnimationsActive() && systemAnimationsEnabled &&
                 !WGlobalStorage.getIs3dCardDisabled() && power?.isPowerSaveMode != true
         val canRetain =
-            (artwork != null || (isDefaultCard && gramShinePaint == null) || shineEnabled) &&
+            (artwork != null || (isDefaultCard && gramwalletShinePaint == null) || shineEnabled) &&
                 isAttachedToWindow &&
                 isShown &&
                 policyAllowsMotion
         val canAnimate = canRetain && hasWindowFocus()
         val allowed = requestedEffects && canAnimate
         if (supportsSurfaceMotion) {
-            val retaining = ((retainSurfaceRequested || requestedEffects) && canRetain) ||
-                (preserveFadeOnReparent && !isAttachedToWindow)
+            val retaining = (retainSurfaceRequested || requestedEffects) && canRetain
             // A retained display list still executes its shader when an ancestor moves.
             // Cache the finished surface in a GPU layer until its own inputs change.
             val cachedSurface = (allowed && !needsBackgroundFrames) ||
@@ -701,8 +793,7 @@ class CardBackgroundArtworkView(context: Context) :
         }
         val fadeOut = !requestedEffects && fadeOutRequested && canAnimate
         if (allowed == currentEffects) {
-            val reparenting = preserveFadeOnReparent && fadeOutRequested && !isAttachedToWindow
-            if (!allowed && !fadeOut && !reparenting && (effectsLevel > 0f || levelTo > 0f)) {
+            if (!allowed && !fadeOut && (effectsLevel > 0f || levelTo > 0f)) {
                 setEffectsLevel(0f, 0L)
             }
             return
@@ -841,20 +932,20 @@ class CardBackgroundArtworkView(context: Context) :
             return
         }
         advanceAnimation(now)
-        if (isDefaultCard && gramShinePaint != null && shineEnabled) {
+        if (isDefaultCard && gramwalletShinePaint != null && shineEnabled) {
             val scale = max(width / 400f, height / 232f)
             val artworkWidth = 400f * scale
             val artworkHeight = 232f * scale
-            gramArtworkBounds.set(
+            gramwalletArtworkBounds.set(
                 (width - artworkWidth) / 2,
                 (height - artworkHeight) / 2,
                 (width + artworkWidth) / 2,
                 (height + artworkHeight) / 2
             )
             canvas.drawBitmap(
-                GramDefaultCardArtwork.base,
+                GramWalletDefaultCardArtwork.base,
                 null,
-                gramArtworkBounds,
+                gramwalletArtworkBounds,
                 artworkPaint
             )
         }
@@ -872,31 +963,21 @@ class CardBackgroundArtworkView(context: Context) :
                 } else {
                     canvas.drawBitmap(image, 0f, 0f, artworkPaint)
                 }
-                val layerSave = canvas.save()
-                canvas.scale(image.width / 400f, image.height / 232f)
-                val spotsSave = canvas.save()
-                canvas.rotate((blobTime * .7 * 360 / 40).toFloat(), 200f, 116f)
-                layers.spots.forEach { canvas.drawBitmap(it, -128f, -128f, spotPaint) }
-                canvas.restoreToCount(spotsSave)
-                layers.contrast?.let {
-                    canvas.drawRect(0f, 0f, 400f, 232f, it.overlay)
-                    it.base?.let { base -> canvas.drawRect(0f, 0f, 400f, 232f, base) }
-                }
-                canvas.restoreToCount(layerSave)
+                drawArtworkOverlays(canvas, layers)
             }
         }
-        if (isDefaultCard && gramShinePaint == null) drawMyWalletBlobs(canvas)
-        if (shineEnabled && gramShinePaint != null) {
+        if (isDefaultCard && gramwalletShinePaint == null) drawMyWalletBlobs(canvas)
+        if (shineEnabled && gramwalletShinePaint != null) {
             val angle = -90f + (tiltX * 90f + tiltY * 60f) * effectsLevel
-            if (effectsLevel > 0f && shineEnabled) drawGramShine(canvas, angle, effectsLevel)
+            if (effectsLevel > 0f && shineEnabled) drawGramWalletShine(canvas, angle, effectsLevel)
         } else if (!profile.custom && effectsLevel > 0f && shineEnabled &&
             linearShine.isAnimating
         ) {
             drawArtworkShine(canvas, effectsLevel)
         }
-        if (isDefaultCard && gramShinePaint != null && shineEnabled) {
+        if (isDefaultCard && gramwalletShinePaint != null && shineEnabled) {
             val angle = -90f + (tiltX * 90f + tiltY * 60f) * effectsLevel
-            drawGramStars(canvas, angle)
+            drawGramWalletStars(canvas, angle)
         }
     }
 
@@ -911,7 +992,7 @@ class CardBackgroundArtworkView(context: Context) :
         }
         lastAnimationAt = now
         if (dt == 0.0) return
-        if (gramShinePaint == null) {
+        if (gramwalletShinePaint == null) {
             linearShine.advance(devicePitch, deviceRoll, dt)
         }
         val movement = if (now - motionAt < 100L) motionTarget else 0f
@@ -948,7 +1029,7 @@ class CardBackgroundArtworkView(context: Context) :
         val save = canvas.save()
         canvas.scale(width / 400f, height / 232f)
         canvas.rotate((blobTime * .7 * 360 / 40).toFloat(), 200f, 116f)
-        for (blob in myWalletBlobs) {
+        for (blob in mywalletBlobs) {
             val spotSave = canvas.save()
             canvas.translate(blob.x, blob.y)
             canvas.scale(
@@ -978,8 +1059,8 @@ class CardBackgroundArtworkView(context: Context) :
         mesh.draw(canvas, lineTime, strength)
     }
 
-    private fun drawGramShine(canvas: Canvas, angle: Float, strength: Float) {
-        val paint = gramShinePaint ?: return
+    private fun drawGramWalletShine(canvas: Canvas, angle: Float, strength: Float) {
+        val paint = gramwalletShinePaint ?: return
         drawRadialShine(canvas, angle, strength, paint)
     }
 
@@ -1006,15 +1087,15 @@ class CardBackgroundArtworkView(context: Context) :
         val top = (height - size) / 2f
         canvas.withRotation(angle, width / 2f, height / 2f) {
             paint.alpha = (255 * strength).toInt()
-            gramShineBounds.set(left, top, left + size, top + size)
-            canvas.drawBitmap(gramShineBitmap, null, gramShineBounds, paint)
+            gramwalletShineBounds.set(left, top, left + size, top + size)
+            canvas.drawBitmap(gramwalletShineBitmap, null, gramwalletShineBounds, paint)
         }
     }
 
-    private fun drawGramStars(canvas: Canvas, angle: Float) {
+    private fun drawGramWalletStars(canvas: Canvas, angle: Float) {
         val lightAngle = Math.toRadians((angle + 54f).toDouble())
         val time = SystemClock.uptimeMillis() / 1000.0
-        for ((index, star) in gramStars.withIndex()) {
+        for ((index, star) in gramwalletStars.withIndex()) {
             val phase = index * 2.3999632
             val pulse = ((.5 + .5 * sin(phase) - .15) / .85).coerceIn(0.0, 1.0)
             val resting = pulse * pulse * (3 - 2 * pulse)
@@ -1023,25 +1104,25 @@ class CardBackgroundArtworkView(context: Context) :
             val twinkle = resting +
                 (animated * animated * (3 - 2 * animated) - resting) * effectsLevel.toDouble()
             val light = 1f + .35f * abs(cos(lightAngle - star.azimuth)).toFloat() * effectsLevel
-            val scale = gramArtworkBounds.width() / 400f * star.radius *
+            val scale = gramwalletArtworkBounds.width() / 400f * star.radius *
                 (.15f + .85f * twinkle.toFloat()) * light
             canvas.withTranslation(
-                gramArtworkBounds.left + gramArtworkBounds.width() * star.x,
-                gramArtworkBounds.top + gramArtworkBounds.height() * star.y
+                gramwalletArtworkBounds.left + gramwalletArtworkBounds.width() * star.x,
+                gramwalletArtworkBounds.top + gramwalletArtworkBounds.height() * star.y
             ) {
                 canvas.scale(scale, scale)
-                gramStarPaint.alpha =
+                gramwalletStarPaint.alpha =
                     (255 * .65f * twinkle.toFloat() * light).toInt().coerceIn(0, 255)
-                canvas.drawPath(gramStarPath, gramStarPaint)
+                canvas.drawPath(gramwalletStarPath, gramwalletStarPaint)
             }
         }
     }
     private fun drawSurfaceBorder(canvas: Canvas, w: Float, h: Float, level: Float) {
         val density = resources.displayMetrics.density
-        val stroke = if (profile.black) 2f else 1.333f
-        val inset = stroke / 2
-        val radius = (surfaceRadius / density - inset).coerceAtLeast(0f)
-        surfaceBorder.strokeWidth = stroke
+        val borderWidth = if (profile.black) 2f else 1.333f
+        val radius = surfaceRadius / density
+        // The container clips off the outer half, so the artwork does not show through the smoothed edge
+        surfaceBorder.strokeWidth = borderWidth * 2
         surfaceBorder.alpha = 255
         val dx = -.2f * w * w
         val dy = .15f * h * h
@@ -1065,7 +1146,7 @@ class CardBackgroundArtworkView(context: Context) :
             borderGradientColors = borderColors
         }
         surfaceBorder.shader = borderGradient
-        canvas.drawRoundRect(inset, inset, w - inset, h - inset, radius, radius, surfaceBorder)
+        canvas.drawRoundRect(0f, 0f, w, h, radius, radius, surfaceBorder)
         val angle = profile.restAngle * PI / 180
         val lightX = publishedLight.border?.x ?: publishedLight.x
         val lightY = publishedLight.border?.y ?: publishedLight.y
@@ -1098,7 +1179,7 @@ class CardBackgroundArtworkView(context: Context) :
         )
         surfaceBorder.shader = gradient
         surfaceBorder.alpha = (255 * level).toInt()
-        canvas.drawRoundRect(inset, inset, w - inset, h - inset, radius, radius, surfaceBorder)
+        canvas.drawRoundRect(0f, 0f, w, h, radius, radius, surfaceBorder)
         surfaceBorder.shader = null
     }
 }

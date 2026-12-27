@@ -171,7 +171,7 @@ final class TokenSendReviewViewController: WViewController {
                 case .continueToReview:
                     confirmedSend = try model.makeConfirmedSend()
                 case .unavailable, .validating,
-                     .awaitingPreviousDiesel:
+                     .awaitingPreviousDiesel, .selectMaximum:
                     return
                 }
             }
@@ -200,7 +200,8 @@ final class TokenSendReviewViewController: WViewController {
         _ confirmed: ConfirmedTokenSend
     ) async {
         let action = ProtectedAction.tokenSend(
-            confirmed: confirmed
+            confirmed: confirmed,
+            requiresPasscode: model.requiresPasscode
         )
         _ = await ProtectedActionExecutor.execute(action, on: self)
     }
@@ -222,7 +223,7 @@ final class TokenSendReviewViewController: WViewController {
                 : lang("Invalid address")
         case .unavailable(.insufficientAmount):
             lang("Insufficient Balance")
-        case .unavailable(.insufficientFee):
+        case .unavailable(.insufficientFee), .selectMaximum:
             lang("Insufficient Fee")
         case .authorizeDiesel:
             L10n.authorizeTokenFeeCapitalized(token: model.token.symbol)

@@ -32,7 +32,7 @@ class WalletSelectionVC(
     context: Context,
     private val dappHost: String,
     private val requiresProof: Boolean,
-    private val requiredChains: List<ApiDappSessionChain> = emptyList()
+    private val dappChains: List<ApiDappSessionChain> = emptyList()
 ) : WViewController(context),
     WThemedView,
     WRecyclerViewAdapter.WRecyclerViewDataSource {
@@ -209,9 +209,7 @@ class WalletSelectionVC(
     }
 
     private fun isWalletSelectable(account: MAccount): Boolean {
-        if (!account.supports(requiredChains)) return false
-        val hasTonWallet = account.tonAddress != null
-        if (!hasTonWallet) return false
+        if (!account.supports(dappChains)) return false
         // View-only accounts can't sign. Block them whenever the dapp needs a
         // signature: either a TON Connect proof OR a Telegram MFA approval.
         if (account.isViewOnly &&

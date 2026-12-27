@@ -6,6 +6,8 @@ sealed class WordCheckMode {
         val isFirstWalletToAdd: Boolean,
         val isFirstPasscodeProtectedWallet: Boolean,
         // Used when adding new account (not first account!)
-        var passedEnclaveToken: String?
+        var passedEnclaveToken: String?,
+        // Runs once the wallet is saved, with the flow still open, and closes it
+        val onWalletCreated: ((accountId: String) -> Unit)? = null
     ) : WordCheckMode()
 }

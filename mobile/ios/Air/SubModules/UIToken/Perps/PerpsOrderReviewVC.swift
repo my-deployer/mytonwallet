@@ -10,8 +10,10 @@ public final class PerpsOrderReviewVC: WViewController {
     private let state: PerpsOrderReviewState
 
     public init(data: PerpsOrderReviewDisplayData, onSlippageChange: @escaping (Double) -> Void = { _ in },
+                onWithdrawalChange: @escaping (Bool) -> Void = { _ in },
                 onConfirm: @escaping (PerpsOrderReviewRequest) -> Void) {
-        state = PerpsOrderReviewState(data: data, onSlippageChange: onSlippageChange, onConfirm: onConfirm)
+        state = PerpsOrderReviewState(data: data, onSlippageChange: onSlippageChange,
+                                      onWithdrawalChange: onWithdrawalChange, onConfirm: onConfirm)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -23,13 +25,13 @@ public final class PerpsOrderReviewVC: WViewController {
     @discardableResult
     public func update(data: PerpsOrderReviewDisplayData, for request: PerpsOrderReviewRequest? = nil) -> Bool {
         // New prices can come while the user just looks at the screen, so their row slides in instead of shoving the rest
-        let animated = data.arePricesUpdated && viewIfLoaded?.window != nil && AppStorageHelper.animations
+        let animated = data.updateTitle != nil && viewIfLoaded?.window != nil && AppStorageHelper.animations
             && UIView.areAnimationsEnabled && !UIAccessibility.isReduceMotionEnabled
         let isUpdated = withAnimation(animated ? .default : nil) {
             state.update(data: data, for: request)
         }
         guard isUpdated else { return false }
-        if (data.status == .positionChanged || (data.status == .ready && data.arePricesUpdated)),
+        if (data.status == .positionChanged || (data.status == .ready && data.updateTitle != nil)),
            let scroll = contentLayout?.scrollView {
             scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: animated)
         }

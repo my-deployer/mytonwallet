@@ -4,6 +4,7 @@ import { logDebugError } from '../../util/logs';
 import { fetchBackendReferrer } from '../common/backend';
 import { addHooks } from '../hooks';
 import init, { destroy } from './init';
+import { runPendingWalletCleanups } from './walletCleanup';
 import { startWebFirstLaunchReporting, stopWebFirstLaunchReporting } from './webFunnel';
 import * as methods from '.';
 
@@ -38,6 +39,7 @@ jest.mock('./extra', () => ({
   initMfa: jest.fn(), initStaking: jest.fn(), initSwap: jest.fn(), initPerps: jest.fn(), initPerpsTrading: jest.fn(),
 }));
 jest.mock('./polling', () => ({ destroyPolling: jest.fn() }));
+jest.mock('./walletCleanup', () => ({ runPendingWalletCleanups: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('.', () => ({
   initAccounts: jest.fn(), initAuth: jest.fn(), initPolling: jest.fn(), initActivities: jest.fn(),
   initTransfer: jest.fn(), initTokens: jest.fn(), initNfts: jest.fn(), initDapps: jest.fn(),
@@ -143,4 +145,19 @@ it('preserves an explicitly supplied referrer without a backend request', async 
 
   expect(fetchBackendReferrer).not.toHaveBeenCalled();
   expect(mockSetItem).toHaveBeenCalledWith('referrer', 'test-campaign');
+});
+
+it('runs the recorded wallet cleanups once started and keeps the wallet running when they fail', async () => {
+  const error = new Error('IndexedDB write failed');
+  jest.mocked(runPendingWalletCleanups).mockRejectedValueOnce(error);
+  const updater = jest.fn();
+
+  await expect(init(updater, {})).resolves.toBeUndefined();
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+
+  expect(runPendingWalletCleanups).toHaveBeenCalledTimes(1);
+  expect(logDebugError).toHaveBeenCalledWith('runPendingWalletCleanups', error);
+  expect(mockUpdater).toBe(updater);
 });

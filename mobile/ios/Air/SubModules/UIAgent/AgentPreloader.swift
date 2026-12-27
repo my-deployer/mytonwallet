@@ -315,6 +315,7 @@ final class AgentPreloader: WalletCoreData.EventsObserver {
     private func invalidateDeletedThread(_ threadId: String) {
         deletedThreadIds.insert(threadId)
         cachedHistories.remove(threadId: threadId)
+        AgentSnowRequests.shared.setChangeDates([], threadId: threadId)
         let deleted = recentModels.filter { $0.threadId == threadId }
         recentModels.removeAll { $0.threadId == threadId }
         deleted.forEach { $0.releasePresentation() }
@@ -325,6 +326,7 @@ final class AgentPreloader: WalletCoreData.EventsObserver {
         switch event {
         case .accountsReset:
             client.forgetKnownConsent()
+            AgentSnowRequests.shared.removeAll()
             setWalletReady(false)
         case .agentThreadDeleted(let threadId):
             invalidateDeletedThread(threadId)

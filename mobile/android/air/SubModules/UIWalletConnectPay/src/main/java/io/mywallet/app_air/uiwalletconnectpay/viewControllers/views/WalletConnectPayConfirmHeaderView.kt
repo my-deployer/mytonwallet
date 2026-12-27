@@ -29,7 +29,9 @@ class WalletConnectPayConfirmHeaderView(
     context: Context,
     merchant: WcPayMerchant,
     token: MToken? = null,
-    amount: Amount? = null
+    amount: Amount? = null,
+    /** What the line with the merchant starts with, such as "Send to" */
+    prefix: String? = null
 ) : WView(context),
     WThemedView {
 
@@ -44,6 +46,7 @@ class WalletConnectPayConfirmHeaderView(
     companion object {
         private const val ICON_SIZE = 80
         private const val SUBTITLE_ICON_SIZE = 18
+        private const val PREFIX_GAP = 6
     }
 
     private val iconView = WCustomImageView(context).apply {
@@ -108,11 +111,27 @@ class WalletConnectPayConfirmHeaderView(
         text = merchant.name
     }
 
+    private val prefixLabel = prefix?.let {
+        WLabel(context).apply {
+            setStyle(17f)
+            maxLines = 1
+            text = it
+        }
+    }
+
     private val subtitleRow = LinearLayout(context).apply {
         id = generateViewId()
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
         clipChildren = false
+        prefixLabel?.let {
+            addView(
+                it,
+                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                    marginEnd = PREFIX_GAP.dp
+                }
+            )
+        }
         addView(
             subtitleIconView,
             LinearLayout.LayoutParams(SUBTITLE_ICON_SIZE.dp, SUBTITLE_ICON_SIZE.dp).apply {
@@ -147,9 +166,10 @@ class WalletConnectPayConfirmHeaderView(
         amountLabel.currencyColor = WColor.SecondaryText.color
         amountLabel.updateColors(
             primaryColor = WColor.PrimaryText.color,
-            secondaryColor = WColor.PrimaryText.color,
+            secondaryColor = WColor.SecondaryText.color,
             drawGradient = false
         )
         subtitleLabel.setTextColor(WColor.SecondaryText.color)
+        prefixLabel?.setTextColor(WColor.PrimaryText.color)
     }
 }

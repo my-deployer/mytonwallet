@@ -25,9 +25,14 @@ import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.isSameDayAs
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.utils.IndexPath
+import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.helpers.ActivityLoader
 import io.mywallet.app_air.walletcore.helpers.IActivityLoader
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
+import io.mywallet.app_air.walletcore.stores.OperationsStore
+import io.mywallet.app_air.walletcore.stores.PerpsStore
+import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.lang.ref.WeakReference
 import java.util.Date
 
@@ -64,6 +69,49 @@ class AllActivitiesVC(
     private var oldTransactions: Set<String>? = null
     private var oldTransactionsFirstDt: Date? = null
     private var isApplyingUpdate = false
+
+    // The transfers that started long operations, which follow them
+    private var operationStatuses = OperationsStore.activityStatuses(accountId)
+
+    // How the closes of the perps rows stopped at sending their proceeds, which the rows tell
+    private var perpsWithdrawalStops = OperationsStore.perpsWithdrawalStops(accountId)
+
+    // The Futures history whose trades the perps rows show
+    private var perpsFills = PerpsStore.fillsFor(accountId)
+
+    // The rate of the base currency the perps rows show their amounts at
+    private var shownRate = TokenStore.baseCurrencyRate
+    private val operationsObserver = object : WalletCore.EventObserver {
+        override fun onWalletEvent(walletEvent: WalletEvent) {
+            when (walletEvent) {
+                WalletEvent.OperationsUpdated -> {
+                    val statuses = OperationsStore.activityStatuses(accountId)
+                    val stops = OperationsStore.perpsWithdrawalStops(accountId)
+                    if (statuses == operationStatuses && stops == perpsWithdrawalStops) return
+                    operationStatuses = statuses
+                    perpsWithdrawalStops = stops
+                    rvAdapter.reloadData()
+                }
+
+                // Perps rows show their trades as the Futures history loads them
+                WalletEvent.PerpsUpdated -> {
+                    val fills = PerpsStore.fillsFor(accountId)
+                    if (fills == perpsFills) return
+                    perpsFills = fills
+                    rvAdapter.reloadData()
+                }
+
+                WalletEvent.BaseCurrencyChanged, WalletEvent.TokensChanged -> {
+                    val rate = TokenStore.baseCurrencyRate
+                    if (walletEvent == WalletEvent.TokensChanged && rate == shownRate) return
+                    shownRate = rate
+                    rvAdapter.reloadData()
+                }
+
+                else -> {}
+            }
+        }
+    }
 
     private val rvAdapter =
         WRecyclerViewAdapter(
@@ -130,6 +178,7 @@ class AllActivitiesVC(
 
         activityLoader = ActivityLoader(context, accountId, null, WeakReference(this))
         activityLoader?.askForActivities()
+        WalletCore.registerObserver(operationsObserver)
 
         updateTheme()
     }
@@ -152,6 +201,7 @@ class AllActivitiesVC(
     }
 
     override fun onDestroy() {
+        WalletCore.unregisterObserver(operationsObserver)
         activityLoader?.clean()
         activityLoader = null
         recyclerView.removeOnScrollListener(scrollListener)

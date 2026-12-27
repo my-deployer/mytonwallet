@@ -1,5 +1,6 @@
 package io.mywallet.app_air.uiagent.agentV2
 
+import io.mywallet.app_air.walletcore.DictationException
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2TranscriptionResponse
 import kotlin.math.log10
 import kotlinx.coroutines.CancellationException
@@ -23,6 +24,13 @@ private const val AGENT_DICTATION_CANCEL_ZONE_DP = 90f
 private const val AGENT_DICTATION_SEND_ZONE_DP = 24f
 
 internal interface AgentDictationRecorder {
+    val isLocal: Boolean get() = false
+
+    /** The SDK chooses a mode before capture and keeps it until the returned finalizer runs. */
+    suspend fun startStream(
+        scope: CoroutineScope,
+        preview: (text: String, stableLength: Int) -> Unit
+    ): (suspend () -> String)? = null
     fun start()
 
     /** The peak amplitude since the last call, out of 32767 */
@@ -69,6 +77,9 @@ internal enum class AgentDictationCancelDirection(val sign: Int) {
 internal data class AgentDictationState(
     val phase: AgentDictationPhase = AgentDictationPhase.IDLE,
     val locked: Boolean = false,
+    val preview: String = "",
+    /** How much of [preview], from its start, recognition has committed: it may still revise the rest */
+    val previewStableLength: Int = 0,
     /** The time recorded so far */
     val elapsedMs: Long = 0,
     val level: Float = 0f,
@@ -119,6 +130,7 @@ internal class AgentDictationController(
         private set
 
     private var operation: Job? = null
+    private var awaitingPermission: Job? = null
     private var failureReset: Job? = null
     private var currentRecorder: AgentDictationRecorder? = null
     private var finishSignal: CompletableDeferred<Boolean>? = null
@@ -202,7 +214,7 @@ internal class AgentDictationController(
         (now - recordingStartedAtMs).coerceIn(0L, AGENT_DICTATION_MAX_DURATION_MS)
 
     fun onAppBackground() {
-        if (state.phase == AgentDictationPhase.PRESSING && state.locked) return
+        if (state.locked && operation != null && awaitingPermission === operation) return
         cancel()
     }
 
@@ -252,24 +264,42 @@ internal class AgentDictationController(
             fun failIfCurrent(failure: AgentDictationFailure) {
                 if (operation === recordingOperation) fail(failure)
             }
-            try {
+
+            // A capture or SDK child failing must end this attempt through the same error path as stopping it.
+            suspend fun CoroutineScope.record() {
                 if (!locked) delay(HOLD_DURATION_MS)
-                if (!requestPermission()) {
+                awaitingPermission = recordingOperation
+                val hasPermission = try {
+                    requestPermission()
+                } finally {
+                    if (awaitingPermission === recordingOperation) awaitingPermission = null
+                }
+                if (!hasPermission) {
                     currentCoroutineContext().ensureActive()
                     failIfCurrent(AgentDictationFailure.MicrophoneDenied)
-                    return@launch
+                    return
                 }
                 currentCoroutineContext().ensureActive()
                 val activeRecorder = recorderFactory()
                 recorder = activeRecorder
                 currentRecorder = activeRecorder
-                activeRecorder.start()
+                val finishStream = activeRecorder.startStream(this) { text, stableLength ->
+                    if (operation === recordingOperation &&
+                        state.phase == AgentDictationPhase.RECORDING &&
+                        (state.preview != text || state.previewStableLength != stableLength)
+                    ) {
+                        update(state.copy(preview = text, previewStableLength = stableLength))
+                    }
+                }
+                currentCoroutineContext().ensureActive()
+                if (finishStream == null) activeRecorder.start()
                 currentCoroutineContext().ensureActive()
                 recordingStartedAtMs = nowMs()
                 var hasSpeech = false
                 fun sample() {
                     val amplitude = activeRecorder.amplitude().coerceIn(0, MAX_AMPLITUDE)
-                    hasSpeech = hasSpeech || amplitude >= SPEECH_AMPLITUDE
+                    hasSpeech =
+                        hasSpeech || amplitude >= SPEECH_AMPLITUDE || state.preview.isNotBlank()
                     val dbfs = 20 * log10(amplitude.coerceAtLeast(1).toDouble() / MAX_AMPLITUDE)
                     val level = ((dbfs + 40) / 36).coerceIn(0.0, 1.0).toFloat()
                     update(
@@ -312,12 +342,12 @@ internal class AgentDictationController(
                 if (state.elapsedMs < MIN_DURATION_MS) {
                     releaseRecorder(activeRecorder)
                     failIfCurrent(AgentDictationFailure.TooShort)
-                    return@launch
+                    return
                 }
-                if (!hasSpeech) {
+                if (!activeRecorder.isLocal && !hasSpeech) {
                     releaseRecorder(activeRecorder)
                     failIfCurrent(AgentDictationFailure.NoSpeech)
-                    return@launch
+                    return
                 }
                 update(
                     state.copy(
@@ -328,13 +358,17 @@ internal class AgentDictationController(
                         lockDragDp = 0f
                     )
                 )
-                val audio = activeRecorder.finish()
-                currentCoroutineContext().ensureActive()
-                val response = transcribe(audio)
+                val transcript = if (finishStream != null) {
+                    finishStream()
+                } else {
+                    val audio = activeRecorder.finish()
+                    currentCoroutineContext().ensureActive()
+                    val response = transcribe(audio)
+                    response.text.takeUnless { response.outcome == "no_speech" }
+                }
                 currentCoroutineContext().ensureActive()
                 releaseRecorder(activeRecorder)
-                val transcript = response.text
-                if (response.outcome == "no_speech" || transcript.isNullOrBlank()) {
+                if (transcript.isNullOrBlank()) {
                     failIfCurrent(AgentDictationFailure.NoSpeech)
                 } else {
                     operation = null
@@ -344,11 +378,19 @@ internal class AgentDictationController(
                     update(AgentDictationState())
                     if (isSending) onSendTranscript(transcript) else onTranscript(transcript)
                 }
+            }
+            try {
+                coroutineScope { record() }
             } catch (error: CancellationException) {
+                if (operation === recordingOperation) cancel()
                 throw error
             } catch (error: Throwable) {
                 currentCoroutineContext().ensureActive()
                 releaseRecorder(recorder)
+                val preview = state.preview.takeIf {
+                    operation === recordingOperation && error is DictationException &&
+                        it.isNotBlank()
+                }
                 failIfCurrent(
                     if (error is SecurityException) {
                         AgentDictationFailure.MicrophoneDenied
@@ -358,6 +400,7 @@ internal class AgentDictationController(
                         )
                     }
                 )
+                if (preview != null) onTranscript(preview)
             } finally {
                 releaseRecorder(recorder)
             }

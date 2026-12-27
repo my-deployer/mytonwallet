@@ -23,7 +23,7 @@ beforeEach(() => {
   jest.mocked(setGlobal).mockReset();
 });
 
-it('serializes every populated UI chain into the initialization identity', async () => {
+it('restores every populated UI chain and the latest display settings', async () => {
   const global = {
     auth: {},
     currentAccountId: ACCOUNT_ID,
@@ -40,16 +40,22 @@ it('serializes every populated UI chain into the initialization identity', async
     },
     byAccountId: { [ACCOUNT_ID]: {} },
     isDerivationsSynced: true,
-    settings: { langCode: 'en', isTestnet: false, byAccountId: {} },
+    settings: { langCode: 'en', baseCurrency: 'USD', isTestnet: false, byAccountId: {} },
   } as unknown as GlobalState;
   jest.mocked(getGlobal).mockReturnValue(global);
   const handler = jest.mocked(addActionHandler).mock.calls
     .find(([action]) => action === 'initApi')![1] as Handler;
 
   await handler(global, { apiUpdate: jest.fn() });
-  const readInitialization = jest.mocked(initApi).mock.calls[0][2]!;
+  const [, args, readInitialization] = jest.mocked(initApi).mock.calls[0];
+  expect(args).toMatchObject({ langCode: 'en', baseCurrency: 'USD' });
 
-  expect(readInitialization()).toEqual({
+  jest.mocked(getGlobal).mockReturnValue({
+    ...global,
+    settings: { ...global.settings, langCode: 'it', baseCurrency: 'EUR' },
+  });
+  expect(readInitialization!()).toEqual({
+    preferences: { langCode: 'it', baseCurrency: 'EUR' },
     current: {
       accountId: ACCOUNT_ID,
       type: 'view',

@@ -1,4 +1,5 @@
 import type { ApiTonWalletVersion } from '../chains/ton/types';
+import type { WalletOrigin } from '../common/walletEvents';
 import type {
   ApiAccountAny,
   ApiAccountWithChain,
@@ -16,68 +17,88 @@ import type {
   ApiLedgerAccountInfo,
   ApiLedgerWalletInfo,
   ApiNetwork,
+  ApiNotificationRemovalContext,
   ApiTonWallet,
   ApiViewAccount,
   ApiWalletByChain,
   OnApiUpdate,
 } from '../types';
+import type { WalletCleanup } from './walletCleanup';
 import { ApiCommonError, ApiTransactionError } from '../types';
 
-import { IS_EXTENSION, IS_GRAM_WALLET } from '../../config';
+import { IS_AIR_APP, IS_EXTENSION, IS_GRAMWALLET, IS_HEADLESS } from '../../config';
+import { mergeAbortSignalsWithTimeout, raceWithAbortSignal } from '../../util/abortSignal';
 import { parseAccountId } from '../../util/account';
+import { getAccountChains } from '../../util/accountChains';
 import { getChainConfig, getChainsByStandard, getOrderedAccountChains, getSupportedChains } from '../../util/chain';
 import isMnemonicPrivateKey from '../../util/isMnemonicPrivateKey';
 import { range } from '../../util/iteratees';
 import { logDebug, logDebugError } from '../../util/logs';
-import { createTaskQueue } from '../../util/schedulers';
+import { pause } from '../../util/schedulers';
+import { checkIsWalletFileFailure, getStorageSpaceFailure } from '../../util/storageSpace';
 import { getChainByTokenId } from '../../util/tokens';
-import { getApiAddon } from '../addons';
 import chains from '../chains';
 // The TON backend auth token is signed from the already-decrypted mnemonic during import; it is a backend
 // concern rather than a chain capability, so it stays a direct import until it gets its own SDK group.
 import * as ton from '../chains/ton';
+import { isBackendAuthTokenValid } from '../chains/ton/backendAuth';
 import { getIsTestnetSubwalletId, getTelegramWalletInfo } from '../chains/ton/wallet';
 import {
   fetchMaybeStoredAccount,
   fetchStoredAccount,
   fetchStoredAccounts,
   fetchStoredChainAccount,
-  getAccountChains,
+  getAccountIds,
   getCurrentAccountId,
   getNewAccountId,
   removeAccountValue,
+  removeAllAccounts,
   removeNetworkAccountsValue,
   setAccountValue,
   updateStoredAccount,
   updateStoredWallet,
 } from '../common/accounts';
+import { releaseBackendRequests } from '../common/backendHold';
+import { setStateVersion } from '../common/helpers';
 import {
   generateBip39Mnemonic,
   getMnemonic,
+  getMnemonics,
+  mnemonicToBip39Seed,
   validateBip39Mnemonic,
 } from '../common/mnemonic';
 import { removeNftSyncSnapshots } from '../common/nftSync';
-import { removeOperations } from '../common/operations';
+import { actualStateVersion, LAST_STATE_VERSION_WITHOUT_SECRETS } from '../common/stateVersion';
+import { createStorageTaskQueue } from '../common/storageTaskQueue';
 import { sendUpdateTokens } from '../common/tokens';
 import { bytesToHex, hexToBytes } from '../common/utils';
-import { tokenRepository } from '../db';
-import { getEnvironment } from '../environment';
+import { reportWalletAdded } from '../common/walletEvents';
 import { ApiServerError, handleServerError } from '../errors';
+import { findMultichainUpgradeCandidates } from '../migrations/00023';
 import { retireLegacyCoreMigration } from '../migrations/legacyCore';
+import { runStorageMigration } from '../migrations/runStorageMigration';
 import { storage } from '../storages';
 import { getWalletAssetsViaDataSource } from '../transport';
 import { activateAccount, deactivateAllAccounts } from './accounts';
-import { resetAgentV2 } from './agentV2Lifecycle';
-import { removeAccountDapps, removeAllDapps, removeNetworkDapps } from './dapps';
-import { isBackendAuthTokenValid } from './other';
+import { prepareNotificationsUnsubscribe } from './notifications';
 import {
   addPollingAccount,
   removeAllPollingAccounts,
-  removeNetworkPollingAccounts,
   removePollingAccount,
+  restartPollingAccount,
 } from './polling';
+import {
+  checkHasPendingWideCleanup,
+  getPendingCleanupAccountIds,
+  removeWalletAccounts,
+  runPendingWalletCleanups,
+} from './walletCleanup';
 
 let onUpdate: OnApiUpdate;
+let resetNotificationsCompletion: Promise<unknown> | undefined;
+
+/** Tokens of the found sub-wallets by public key: the seed that signs them is gone by the time the user adds one */
+const foundWalletAuthTokens = new Map<string, string>();
 
 /** HD index gap so extra UTXO address-format accounts do not share wallets on other chains. */
 const ADDRESS_FORMAT_IMPORT_INDEX_OFFSET = 1000;
@@ -96,10 +117,15 @@ function getWalletForReplacement<
 
 /**
  * Signs the backend auth token using the already decrypted mnemonic, so creating it costs
- * no extra Enclave export. Returns `undefined` when the token does not match the wallet's
+ * no extra Enclave export. A caller that holds the BIP-39 seed of the words passes it, so the
+ * seed is not derived again. Returns `undefined` when the token does not match the wallet's
  * stored public key (e.g. the mnemonic holds a private key of another chain).
  */
-async function buildTonBackendAuthToken(mnemonic: string[], account: ApiAccountWithMnemonic) {
+async function buildTonBackendAuthToken(
+  mnemonic: string[],
+  account: ApiAccountWithMnemonic,
+  bip39Seed?: Uint8Array,
+) {
   const tonWallet = account.byChain.ton;
   if (!tonWallet?.publicKey || tonWallet.authToken) return undefined;
 
@@ -107,7 +133,7 @@ async function buildTonBackendAuthToken(mnemonic: string[], account: ApiAccountW
   // needs the flag read inline, as here
   if (process.env.NO_TON !== '1') {
     try {
-      const keyPair = await ton.getKeyPairFromStoredMnemonic(mnemonic, account);
+      const keyPair = await ton.getKeyPairFromStoredMnemonic(mnemonic, account, undefined, bip39Seed);
       const authToken = ton.buildBackendAuthToken(keyPair.secretKey);
       const tokenPublicKey = tonWallet.version === 'telegram' ? bytesToHex(keyPair.publicKey) : tonWallet.publicKey;
 
@@ -118,6 +144,14 @@ async function buildTonBackendAuthToken(mnemonic: string[], account: ApiAccountW
   }
 
   return undefined;
+}
+
+/** The storage migration signs missing tokens once, so a wallet added later has to be stored with its own */
+function withTonAuthToken<T extends ApiAccountWithMnemonic>(account: T, authToken: string | undefined): T {
+  const tonWallet = account.byChain.ton;
+  if (!authToken || !tonWallet?.publicKey || !isBackendAuthTokenValid(authToken, tonWallet.publicKey)) return account;
+
+  return { ...account, byChain: { ...account.byChain, ton: { ...tonWallet, authToken } } };
 }
 
 export function initAuth(_onUpdate: OnApiUpdate) {
@@ -145,6 +179,52 @@ export function generateMnemonic(isBip39: boolean) {
   if (isBip39) return generateBip39Mnemonic();
 
   return resolveNativeMnemonic().generateMnemonic();
+}
+
+export async function checkAccountSecret(accountId: string, secret: string) {
+  const account = await fetchStoredAccount(accountId);
+  let seed: Uint8Array | undefined;
+
+  try {
+    if (account.type !== 'bip39' && account.type !== 'ton') return false;
+
+    const { network } = parseAccountId(accountId);
+    const words = secret.split(' ');
+    const storedChains = Object.keys(account.byChain) as ApiChain[];
+    if (!storedChains.length) return false;
+
+    const isPrivateKey = isMnemonicPrivateKey(words);
+    if (!isPrivateKey && account.type === 'bip39') seed = mnemonicToBip39Seed(words);
+
+    for (const chain of storedChains) {
+      const sdk = chains[chain];
+      const wallet = account.byChain[chain];
+      if (!sdk || !wallet?.address) return false;
+
+      if (sdk.nativeMnemonic) {
+        const isMatching = await sdk.nativeMnemonic.checkStoredWallet(network, account, words, seed);
+        if (!isMatching) return isMatching;
+        continue;
+      }
+
+      if (!seed && !isPrivateKey) return false;
+      const derived = seed
+        ? (await sdk.getWalletFromBip39Seed(network, seed, wallet.derivation, true))[0]
+        : await sdk.getWalletFromPrivateKey(network, words[0]);
+      if (!derived || sdk.normalizeAddress(derived.address, network) !== sdk.normalizeAddress(wallet.address, network)
+        || (wallet.publicKey && !checkIsSamePublicKey(derived.publicKey, wallet.publicKey))) return false;
+    }
+
+    return true;
+  } catch {
+    return false;
+  } finally {
+    seed?.fill(0);
+  }
+}
+
+function checkIsSamePublicKey(derived: string | undefined, stored: string) {
+  return derived?.replace(/^0x/i, '') === stored.replace(/^0x/i, '');
 }
 
 export async function validateMnemonic(mnemonic: string[]) {
@@ -176,6 +256,9 @@ export async function importMnemonic(
     throw new Error('Invalid mnemonic');
   }
 
+  // Every chain and network of the import shares one seed, wiped when the import ends
+  const bip39Seed = isBip39Mnemonic ? mnemonicToBip39Seed(mnemonic) : undefined;
+
   try {
     // Phase 1: derive every network's wallets without touching storage. The TON history probe can throw on an
     // unreachable node, so deriving up front means such a failure aborts before anything is persisted; a partial
@@ -183,9 +266,13 @@ export async function importMnemonic(
     let derivationError: ApiAnyDisplayError | undefined;
     const derivedByNetwork: {
       network: ApiNetwork;
-      sortedAccounts: (ApiAccountWithMnemonic & { id?: string; derivedFromIndex?: number })[];
+      sortedAccounts: (ApiAccountWithMnemonic & {
+        id?: string;
+        derivedFromIndex?: number;
+        undiscoveredChains?: ApiChain[];
+      })[];
     }[] = await Promise.all(networks.map(async (network) => {
-      let accounts: (ApiAccountWithMnemonic & { derivedFromIndex?: number })[] = [];
+      let accounts: (ApiAccountWithMnemonic & { derivedFromIndex?: number; undiscoveredChains?: ApiChain[] })[] = [];
       let tonWallet: ApiTonWallet & { lastTxId?: string } | undefined;
       let shouldForceTonMnemonic = false;
 
@@ -222,8 +309,8 @@ export async function importMnemonic(
         }
       }
 
-      if (isBip39Mnemonic && !shouldForceTonMnemonic) {
-        accounts = await buildBip39Accounts(network, mnemonic, shouldSkipDiscovery);
+      if (bip39Seed && !shouldForceTonMnemonic) {
+        accounts = await buildBip39Accounts(network, bip39Seed, shouldSkipDiscovery);
       } else {
         tonWallet ||= await nativeMnemonic!.getWalletFromMnemonic(network, mnemonic);
         accounts = [{
@@ -235,7 +322,11 @@ export async function importMnemonic(
       }
 
       // We need to preserve accountId in account object for return
-      const sortedAccounts: (ApiAccountWithMnemonic & { id?: string; derivedFromIndex?: number })[]
+      const sortedAccounts: (ApiAccountWithMnemonic & {
+        id?: string;
+        derivedFromIndex?: number;
+        undiscoveredChains?: ApiChain[];
+      })[]
       = accounts.sort((a, b) => (a.derivedFromIndex ?? 0) - (b.derivedFromIndex ?? 0));
 
       return { network, sortedAccounts };
@@ -247,7 +338,11 @@ export async function importMnemonic(
 
     // Phase 2: every network derived successfully, so the storage writes below cannot be interrupted part way
     // through by a probe failure on another network.
-    const imported: { accountId: string; byChain: ReturnType<typeof getAccountChains> }[] = [];
+    const imported: {
+      accountId: string;
+      byChain: ReturnType<typeof getAccountChains>;
+      undiscoveredChains?: ApiChain[];
+    }[] = [];
     let firstPrimaryAccountId: string | undefined;
 
     for (const { network, sortedAccounts } of derivedByNetwork) {
@@ -257,8 +352,9 @@ export async function importMnemonic(
         const accountToSave = { ...account };
         delete accountToSave.id;
         delete accountToSave.derivedFromIndex;
+        delete accountToSave.undiscoveredChains;
 
-        const authToken = await buildTonBackendAuthToken(mnemonic, accountToSave);
+        const authToken = await buildTonBackendAuthToken(mnemonic, accountToSave, bip39Seed);
         if (authToken) {
           accountToSave.byChain = {
             ...accountToSave.byChain,
@@ -266,10 +362,15 @@ export async function importMnemonic(
           };
         }
 
-        const accountId = await addAccount(network, accountToSave);
+        const accountId = await addAccount(network, accountToSave, shouldSkipDiscovery ? 'created' : 'imported');
         firstPrimaryAccountId ??= accountId;
 
-        imported.push({ accountId, byChain: getAccountChains(accountToSave) });
+        imported.push({
+          accountId,
+          byChain: getAccountChains(accountToSave),
+          // Chains whose discovery failed got their default wallet, so the user may not see funds on another path
+          ...(account.undiscoveredChains && { undiscoveredChains: account.undiscoveredChains }),
+        });
       }
     }
 
@@ -281,28 +382,37 @@ export async function importMnemonic(
   } catch (err) {
     logDebugError('importMnemonic', err);
 
+    // Only Classic gets a full disk error thrown, so it can ask the user to free up space.
+    // It also gets a wallet file error thrown, so it can ask the user to restart the app.
+    // Air and headless callers expect the returned `{ error }` only.
+    if (!IS_AIR_APP && !IS_HEADLESS && (getStorageSpaceFailure(err) || checkIsWalletFileFailure(err))) throw err;
+
     // Provider exceptions can contain technical diagnostics that must not reach the import UI.
     return { error: err instanceof ApiServerError ? ApiCommonError.ServerError : ApiCommonError.Unexpected };
+  } finally {
+    bip39Seed?.fill(0);
   }
 }
 
 async function buildBip39Accounts(
   network: ApiNetwork,
-  mnemonic: string[],
+  seed: Uint8Array,
   shouldSkipDiscovery?: boolean,
-): Promise<(ApiAccountWithMnemonic & { derivedFromIndex?: number })[]> {
+): Promise<(ApiAccountWithMnemonic & { derivedFromIndex?: number; undiscoveredChains?: ApiChain[] })[]> {
   if (shouldSkipDiscovery) {
     return [{
       derivedFromIndex: 0,
       type: 'bip39',
-      byChain: await getNewMnemonicWallets(network, mnemonic),
+      byChain: await getNewMnemonicWallets(network, seed),
     }];
   }
 
-  const walletGroupsByIndex = await findBip39WalletGroups(network, mnemonic);
+  const undiscoveredChains = new Set<ApiChain>();
+  const walletGroupsByIndex = await findBip39WalletGroups(network, seed, undiscoveredChains);
 
   return walletGroupsByIndex.map(({ index, wallets }) => ({
     derivedFromIndex: index,
+    ...(undiscoveredChains.size && { undiscoveredChains: [...undiscoveredChains] }),
     type: 'bip39' as const,
     byChain: Object.fromEntries(wallets.map((e) => [e.chain, e])),
   }));
@@ -310,26 +420,29 @@ async function buildBip39Accounts(
 
 async function deriveChainWallets(
   network: ApiNetwork,
-  mnemonic: string[],
+  seed: Uint8Array,
   chain: ApiChain,
   derivation?: ApiDerivation,
+  shouldSkipDiscovery?: boolean,
 ): Promise<WalletWithChain[]> {
   // TypeScript emits false notices, because it doesn't see relations between the key and value types in record
   // mapping. We lock the key type to one of the possible values to resolve the TS notices and have at least
   // some type checking.
   const typedChain = chain as 'ton';
-  const wallets = await chains[typedChain].getWalletFromBip39Mnemonic(network, mnemonic, derivation);
+  const wallets = await chains[typedChain].getWalletFromBip39Seed(
+    network, seed, derivation, shouldSkipDiscovery,
+  );
 
   return wallets.map((wallet) => ({ ...wallet, chain } as WalletWithChain));
 }
 
 async function deriveChainWallet(
   network: ApiNetwork,
-  mnemonic: string[],
+  seed: Uint8Array,
   chain: ApiChain,
   derivation?: ApiDerivation,
 ): Promise<WalletWithChain | undefined> {
-  const [wallet] = await deriveChainWallets(network, mnemonic, chain, derivation);
+  const [wallet] = await discoverChainWallets(network, seed, chain, derivation);
 
   return wallet;
 }
@@ -344,10 +457,68 @@ function buildDerivationAtIndex(chain: ApiChain, index: number, template?: ApiDe
   };
 }
 
-async function findBip39WalletGroups(network: ApiNetwork, mnemonic: string[]) {
+// Pauses before each repeat of a chain's failed discovery, doubling each time
+const DISCOVERY_RETRY_PAUSES_MS = [1000, 2000];
+// Covers the repeats too. `ethers` alone waits 5 minutes for a node that never answers
+const DISCOVERY_TIMEOUT_MS = 60_000;
+
+/**
+ * Derives a chain's wallets for an import, repeating a failed discovery twice, and takes the chain's default wallet
+ * with no discovery when it still fails or runs out of time. Discovery of every chain runs in one `Promise.all`, so
+ * one chain's failing node, whatever its error, would otherwise fail the whole import. The cost is that this import
+ * misses the chain's funds on a non-default path, which Classic warns about through `undiscoveredChains`.
+ * A chain whose discovery decides which address holds the funds (`isImportDiscoveryRequired`, TON) aborts the import
+ * instead on an error its own discovery throws. TON's discovery takes its default wallet itself on a backend failure
+ * (`ApiServerError`), with no warning.
+ */
+async function discoverChainWallets(
+  network: ApiNetwork,
+  seed: Uint8Array,
+  chain: ApiChain,
+  derivation?: ApiDerivation,
+  undiscoveredChains?: Set<ApiChain>,
+): Promise<WalletWithChain[]> {
+  if (getChainConfig(chain).isImportDiscoveryRequired) {
+    return deriveChainWalletsWithRetries(network, seed, chain, derivation);
+  }
+
+  const { signal, cleanup } = mergeAbortSignalsWithTimeout(DISCOVERY_TIMEOUT_MS);
+  try {
+    return await raceWithAbortSignal(deriveChainWalletsWithRetries(network, seed, chain, derivation, signal), signal);
+  } catch (err) {
+    logDebugError(`discoverChainWallets:${chain}`, err);
+    undiscoveredChains?.add(chain);
+    return deriveChainWallets(network, seed, chain, derivation, true);
+  } finally {
+    cleanup();
+  }
+}
+
+/** A node's failure is often brief, such as a lagging node's JSON-RPC error that no transport retry repeats */
+async function deriveChainWalletsWithRetries(
+  network: ApiNetwork,
+  seed: Uint8Array,
+  chain: ApiChain,
+  derivation?: ApiDerivation,
+  signal?: AbortSignal,
+): Promise<WalletWithChain[]> {
+  for (const pauseMs of DISCOVERY_RETRY_PAUSES_MS) {
+    try {
+      return await deriveChainWallets(network, seed, chain, derivation);
+    } catch (err) {
+      logDebugError(`deriveChainWalletsWithRetries:${chain}`, err);
+      await pause(pauseMs);
+      if (signal?.aborted) throw err;
+    }
+  }
+
+  return deriveChainWallets(network, seed, chain, derivation);
+}
+
+async function findBip39WalletGroups(network: ApiNetwork, seed: Uint8Array, undiscoveredChains: Set<ApiChain>) {
   const chainKeys = Object.keys(chains) as (keyof typeof chains)[];
   const walletGroups = await Promise.all(chainKeys.map((chain) => (
-    deriveChainWallets(network, mnemonic, chain)
+    discoverChainWallets(network, seed, chain, undefined, undiscoveredChains)
   )));
 
   const walletsByDerivationIndex = new Map<number, WalletWithChain[]>();
@@ -377,11 +548,11 @@ async function findBip39WalletGroups(network: ApiNetwork, mnemonic: string[]) {
       const fillerWallet = chain0Wallet?.derivation?.path
         ? await deriveChainWallet(
           network,
-          mnemonic,
+          seed,
           chain,
           buildDerivationAtIndex(chain, derivationIndex, chain0Wallet.derivation),
         )
-        : await deriveChainWallet(network, mnemonic, chain);
+        : await deriveChainWallet(network, seed, chain);
 
       if (fillerWallet) {
         groupWallets.push(fillerWallet);
@@ -398,7 +569,7 @@ async function findBip39WalletGroups(network: ApiNetwork, mnemonic: string[]) {
         return [{ index, wallets: [telegramWallet] }];
       }
 
-      const splitGroups = await splitWalletGroupByDistinctAddresses(network, mnemonic, wallets);
+      const splitGroups = await splitWalletGroupByDistinctAddresses(network, seed, wallets);
 
       return splitGroups.map((group) => ({ index, wallets: group }));
     }),
@@ -409,7 +580,7 @@ async function findBip39WalletGroups(network: ApiNetwork, mnemonic: string[]) {
 
 async function splitWalletGroupByDistinctAddresses(
   network: ApiNetwork,
-  mnemonic: string[],
+  seed: Uint8Array,
   wallets: WalletWithChain[],
 ): Promise<WalletWithChain[][]> {
   const byChain = new Map<ApiChain, WalletWithChain[]>();
@@ -455,7 +626,7 @@ async function splitWalletGroupByDistinctAddresses(
 
       const derivedWallet = await deriveChainWallet(
         network,
-        mnemonic,
+        seed,
         wallet.chain,
         buildDerivationAtIndex(wallet.chain, offsetIndex, wallet.derivation),
       );
@@ -467,7 +638,7 @@ async function splitWalletGroupByDistinctAddresses(
   return [primary, ...extraGroups];
 }
 
-async function getNewMnemonicWallets(network: ApiNetwork, mnemonic: string[]) {
+async function getNewMnemonicWallets(network: ApiNetwork, seed: Uint8Array) {
   const byChain: ApiBip39Account['byChain'] = {};
 
   await Promise.all((Object.keys(chains) as ApiChain[]).map(async (_chain) => {
@@ -477,8 +648,8 @@ async function getNewMnemonicWallets(network: ApiNetwork, mnemonic: string[]) {
     const chain = _chain as 'ton';
     const derivation = chains[chain].getDefaultDerivation();
 
-    const [wallet] = await chains[chain].getWalletFromBip39Mnemonic(
-      network, mnemonic, derivation, true,
+    const [wallet] = await chains[chain].getWalletFromBip39Seed(
+      network, seed, derivation, true,
     );
 
     if (wallet) {
@@ -496,11 +667,12 @@ export async function importPrivateKey(
 ) {
   return Promise.all(networks.map(async (network) => {
     const wallet = await chains[chain].getWalletFromPrivateKey(network, privateKey);
-    const account: ApiBip39Account = {
+    const newAccount: ApiBip39Account = {
       type: 'bip39',
       byChain: { [chain]: wallet },
     };
-    const accountId = await addAccount(network, account);
+    const account = withTonAuthToken(newAccount, await buildTonBackendAuthToken([privateKey], newAccount));
+    const accountId = await addAccount(network, account, 'private_key');
 
     return {
       accountId,
@@ -514,13 +686,15 @@ export async function importLedgerAccount(network: ApiNetwork, accountInfo: ApiL
 
   const account: ApiLedgerAccount = {
     type: 'ledger',
-    byChain,
+    byChain: Object.fromEntries(Object.entries(byChain).flatMap(([chain, wallet]) => (
+      getChainsOfWallet(chain as ApiChain).map((walletChain) => [walletChain, wallet])
+    ))),
     driver,
     deviceId,
     deviceName,
   };
 
-  const accountId = await addAccount(network, account);
+  const accountId = await addAccount(network, account, 'hardware');
 
   return { accountId, byChain: getAccountChains(account) };
 }
@@ -550,233 +724,316 @@ export async function getLedgerWallets(
   }));
 }
 
-// When multiple Ledger accounts are imported, they all are created simultaneously. This causes a race condition causing
-// multiple accounts having the same id. `createTaskQueue(1)` forces the accounts to be imported sequentially.
-const addAccountMutex = createTaskQueue(1);
+/**
+ * Adds the wallet of the chain that the user has picked from `getLedgerWallets` to a Ledger account that lacks the
+ * chain. Ledger apps share no identity the wallet can read, so the device can't be proven to be the one the account
+ * was imported from: the signing checks the wallet against the device instead.
+ */
+export async function addLedgerAccountChain<T extends ApiChain>(
+  accountId: string,
+  chain: T,
+  wallet: ApiWalletByChain[T],
+): Promise<{ address: string }> {
+  if (process.env.NO_LEDGER === '1') throw new Error('Ledger is disabled');
 
-async function addAccount(network: ApiNetwork, account: ApiAccountAny, preferredId?: number) {
-  const accountId = await addAccountMutex.run(async () => {
-    const accountId = await getNewAccountId(network, preferredId);
+  const account = await fetchStoredAccount(accountId);
+
+  if (account.type !== 'ledger' || !getChainConfig(chain).isLedgerSupported) {
+    throw new Error(`${chain} can't be added to account ${accountId}`);
+  }
+
+  const existingWallet = account.byChain[chain];
+  if (existingWallet) return { address: existingWallet.address };
+
+  const newChains = getChainsOfWallet(chain).filter((walletChain) => !account.byChain[walletChain]);
+  const updated: ApiLedgerAccount = {
+    ...account,
+    byChain: { ...account.byChain, ...Object.fromEntries(newChains.map((newChain) => [newChain, wallet])) },
+  };
+  await updateStoredAccount<ApiLedgerAccount>(accountId, { byChain: updated.byChain });
+  await restartPollingAccount(accountId, updated);
+
+  for (const newChain of newChains) {
+    onUpdate({
+      type: 'updateAccount',
+      accountId,
+      chain: newChain,
+      address: wallet.address,
+      derivation: wallet.derivation,
+      ledgerIndex: wallet.index,
+    });
+  }
+
+  return { address: wallet.address };
+}
+
+/** A Ledger wallet of a chain with a standard, such as an EVM chain, is the wallet of every chain of the standard */
+function getChainsOfWallet(chain: ApiChain) {
+  const { chainStandard } = getChainConfig(chain);
+  return chainStandard ? getChainsByStandard(chainStandard) : [chain];
+}
+
+// `accountIdMutex` runs imports and removals one at a time. A new account takes the ID after the largest stored one,
+// so Ledger accounts imported together get different IDs. An import can take a removed ID only after the removal is
+// complete.
+const accountIdMutex = createStorageTaskQueue();
+
+async function addAccount(
+  network: ApiNetwork, account: ApiAccountAny, origin?: WalletOrigin, reservedAccountIds: string[] = [],
+) {
+  const accountId = await accountIdMutex.run(async () => {
+    try {
+      await runPendingWalletCleanups();
+    } catch (err) {
+      // A failed cleanup of all wallets or of this network stops the import, because its retry would remove the data
+      // of the new wallet. A failed cleanup of single accounts only keeps their IDs unused.
+      if (await checkHasPendingWideCleanup(network)) throw err;
+      logDebugError('addAccount: pending cleanups', err);
+    }
+
+    const accountId = await getNewAccountId(network, [
+      ...await getPendingCleanupAccountIds(), ...reservedAccountIds,
+    ]);
     await setAccountValue(accountId, 'accounts', account);
     return accountId;
   });
 
   addPollingAccount(accountId, account);
+  if (origin) reportWalletAdded(network, account, origin);
 
   return accountId;
 }
 
-export async function removeNetworkAccounts(network: ApiNetwork) {
-  if (IS_EXTENSION && IS_GRAM_WALLET) await retireLegacyCoreMigration(`0-ton-${network}`);
+export async function removeNetworkAccounts(network: ApiNetwork, notifications?: ApiNotificationRemovalContext) {
+  if (IS_EXTENSION && IS_GRAMWALLET) await retireLegacyCoreMigration(`0-ton-${network}`);
   const currentAccountId = await getCurrentAccountId();
   const shouldDeactivate = currentAccountId && parseAccountId(currentAccountId).network === network;
 
   await Promise.all([
-    shouldDeactivate ? deactivateAllAccounts() : undefined,
-    removeNetworkAccountsValue(network, 'accounts').then(async () => {
-      await removeNetworkPollingAccounts(network);
-      await removeNftSyncSnapshots(undefined, network);
-    }),
-    getEnvironment().isDappSupported && removeNetworkDapps(network),
-    removeAddonStorage(network),
-    removeOperations((operation) => parseAccountId(operation.accountId).network === network),
+    shouldDeactivate ? settleBesideRemoval(deactivateAllAccounts()) : undefined,
+    removeStoredAccounts(async () => ({
+      scope: 'network',
+      network,
+      accountIds: (await getAccountIds()).filter((accountId) => parseAccountId(accountId).network === network),
+    }), () => removeNetworkAccountsValue(network, 'accounts'), notifications),
   ]);
 
-  await clearDnsCaches();
+  await cleanRemovedWallets();
 }
 
-export async function resetAccounts() {
-  if (IS_EXTENSION && IS_GRAM_WALLET) await retireLegacyCoreMigration();
+export async function resetAccounts(notifications?: ApiNotificationRemovalContext) {
+  if (IS_EXTENSION && IS_GRAMWALLET) await retireLegacyCoreMigration();
 
-  let agentV2Reset: Promise<void> | undefined;
-  if (process.env.NO_EXTRA_FEATURES !== '1') {
-    agentV2Reset = resetAgentV2();
-  }
-
-  await Promise.all([
-    deactivateAllAccounts(),
-    storage.removeItem('accounts').then(async () => {
-      await removeAllPollingAccounts();
-      await removeNftSyncSnapshots();
-    }),
-    getEnvironment().isDappSupported && removeAllDapps(),
-    removeAddonStorage(),
-    storage.removeItem('operations'),
-    tokenRepository.clear(),
-    agentV2Reset,
+  const [, { notificationsCompletion }] = await Promise.all([
+    settleBesideRemoval(deactivateAllAccounts()),
+    removeStoredAccounts(async () => ({
+      scope: 'all', accountIds: await getAccountIds(),
+    }), removeAllAccounts, notifications),
   ]);
 
-  await clearDnsCaches();
+  resetNotificationsCompletion = notificationsCompletion;
+  foundWalletAuthTokens.clear();
+  // No account is left to migrate, and a new one must not wait for the backend behind a hold made for the old ones,
+  // even when the finish fails. The failure must not reject: the caller would keep the removed wallets' secrets.
+  try {
+    await runStorageMigration(finishSecretMigrations);
+  } catch (err) {
+    logDebugError('resetAccounts: finish migration', err);
+  } finally {
+    releaseBackendRequests();
+    await cleanRemovedWallets();
+  }
+}
+
+/** Keeps a bridge call alive when iOS replaces its SDK page after the local reset */
+export async function waitForResetNotifications() {
+  await resetNotificationsCompletion;
 }
 
 export async function removeAccount(
   accountId: string,
-  nextAccountId: string | undefined,
+  nextAccountId: string | undefined | null,
   newestActivityTimestamps?: ApiActivityTimestamps,
   onlySwitchIfActive = false,
+  notifications?: ApiNotificationRemovalContext,
 ) {
-  if (IS_EXTENSION && IS_GRAM_WALLET) await retireLegacyCoreMigration(accountId);
-  const removedAccount = await fetchMaybeStoredAccount(accountId);
+  if (IS_EXTENSION && IS_GRAMWALLET) await retireLegacyCoreMigration(accountId);
 
-  await Promise.all([
-    removeAccountValue(accountId, 'accounts').then(async () => {
-      await removePollingAccount(accountId);
-      await removeNftSyncSnapshots(accountId);
-    }),
-    getEnvironment().isDappSupported && removeAccountDapps(accountId),
-    removeOperations((operation) => operation.accountId === accountId),
-  ]);
+  await removeStoredAccounts(async () => ({
+    scope: 'account', accountId, account: await fetchMaybeStoredAccount(accountId),
+  }), () => removeAccountValue(accountId, 'accounts'), notifications);
+  await cleanRemovedWallets();
 
-  try {
-    const { network } = parseAccountId(accountId);
-    const accounts = await fetchStoredAccounts();
-    if (!Object.keys(accounts).some((id) => parseAccountId(id).network === network)) {
-      await clearDnsCaches();
-    }
-    if (removedAccount) {
-      await getApiAddon()?.onAccountRemoved?.(removedAccount, Object.values(accounts));
-    }
-  } catch (err) {
-    logDebugError('removeAccount: check remaining accounts', err);
-  }
-
-  if (nextAccountId !== undefined) {
+  if (typeof nextAccountId === 'string') {
     // Closing a preview can finish after another wallet has already taken over polling.
     const expectedCurrentAccountId = onlySwitchIfActive ? accountId : undefined;
-    await activateAccount(nextAccountId, newestActivityTimestamps, undefined, expectedCurrentAccountId);
-  }
-}
-
-function removeAddonStorage(network?: ApiNetwork) {
-  const addon = getApiAddon();
-  if (!addon?.storageKeys || (network && addon.storageNetwork && addon.storageNetwork !== network)) return undefined;
-  return Promise.all(addon.storageKeys.map((key) => storage.removeItem(key)));
-}
-
-async function clearDnsCaches() {
-  for (const chain of Object.values(chains)) {
-    try {
-      if (chain.dns) await chain.dns.clearCache();
-    } catch (err) {
-      logDebugError('clearDnsCaches', err);
-    }
-  }
-}
-
-function findMultichainUpgradeCandidates(accounts: Record<string, ApiAccountAny>, accountIds?: string[]) {
-  const supportedChains = getSupportedChains();
-  const allowedAccountIds = accountIds ? new Set(accountIds) : undefined;
-
-  return Object.entries(accounts).filter(([accountId, account]) => {
-    if (allowedAccountIds && !allowedAccountIds.has(accountId)) return false;
-    if (account.type !== 'bip39' && account.type !== 'ton') return false;
-
-    const hasMissingChains = account.type === 'bip39'
-      && account.byChain.ton?.version !== 'telegram'
-      && supportedChains.some(
-        (chain) => !account.byChain?.[chain]?.derivation && getChainConfig(chain).isSubwalletsSupported,
-      );
-
-    const tonWallet = account.byChain?.ton;
-    const hasMissingAuthToken = Boolean(tonWallet?.publicKey && !tonWallet.authToken);
-
-    return hasMissingChains || hasMissingAuthToken;
-  }) as [string, ApiAccountWithMnemonic][];
-}
-
-export async function getMultichainUpgradeCandidateIds(accountIds?: string[]) {
-  const accounts = await fetchStoredAccounts();
-
-  return findMultichainUpgradeCandidates(accounts, accountIds).map(([accountId]) => accountId);
-}
-
-export async function upgradeMultichainAccounts(enclaveToken: string, accountIds?: string[]) {
-  const supportedChains = getSupportedChains();
-
-  const accounts = await fetchStoredAccounts();
-
-  const accountsToUpgrade = findMultichainUpgradeCandidates(accounts, accountIds);
-
-  if (accountsToUpgrade.length) {
-    logDebug('Upgrade multichain accounts', accountsToUpgrade.map((e) => e[0]));
-  }
-
-  for (const [accountId, account] of accountsToUpgrade) {
-    const mnemonic = await getMnemonic(accountId, enclaveToken);
-
-    if (!mnemonic) {
-      return { error: ApiCommonError.InvalidPassword };
-    }
-
-    // The mnemonic is already decrypted here, so creating the missing auth token costs no extra Enclave export
-    const backfilledAuthToken = await buildTonBackendAuthToken(mnemonic, account);
-    if (backfilledAuthToken) {
-      await updateStoredWallet(accountId, 'ton', { authToken: backfilledAuthToken });
-    }
-
-    if (isMnemonicPrivateKey(mnemonic) || account.type !== 'bip39' || account.byChain.ton?.version === 'telegram') {
-      continue;
-    }
-
-    const { network } = parseAccountId(accountId);
-
-    const chainsToAdd = supportedChains.filter(
-      (chain) => getChainConfig(chain).isSubwalletsSupported && !account.byChain?.[chain]?.derivation,
+    await settleBesideRemoval(
+      activateAccount(nextAccountId, newestActivityTimestamps, undefined, expectedCurrentAccountId),
     );
+  }
+}
 
-    const derived = await Promise.all(chainsToAdd.map(async (chain) => {
-      try {
-        const [wallet] = await (chains[chain].getWalletFromBip39Mnemonic as any)(network, mnemonic, undefined, true);
-        return wallet ? { chain, wallet } : undefined;
-      } catch (err) {
-        logDebugError('upgradeMultichainAccounts: chain failed', { accountId, chain }, err);
-        return undefined;
-      }
-    }));
+function removeStoredAccounts(
+  buildCleanup: () => Promise<WalletCleanup>, remove: () => Promise<unknown>,
+  notifications?: ApiNotificationRemovalContext,
+) {
+  return accountIdMutex.run(async () => {
+    const cleanup = await buildCleanup();
+    const unsubscribe = notifications?.userToken ? await prepareNotificationsUnsubscribe(
+      cleanup.scope === 'account' ? [cleanup.accountId] : cleanup.accountIds,
+      notifications.userToken, notifications.temporaryAccountIds,
+    ) : undefined;
+    await removeWalletAccounts(cleanup, remove);
+    return { notificationsCompletion: unsubscribe?.() };
+  });
+}
 
-    const addedWallets = derived.filter(Boolean);
-    if (!addedWallets.length) {
-      continue;
-    }
+async function cleanRemovedWallets() {
+  try {
+    await runPendingWalletCleanups();
+  } catch (err) {
+    logDebugError('cleanRemovedWallets', err);
+  }
+}
 
-    // Re-read before writing so changes made meanwhile (e.g. in another tab) are not lost
-    const fresh = await fetchStoredAccount<ApiBip39Account>(accountId);
-    const mergedByChain = { ...(fresh.byChain ?? {}) };
-    const persistedWallets = addedWallets.filter(({ chain }) => !mergedByChain[chain]?.derivation);
-    for (const { chain, wallet } of persistedWallets) {
-      (mergedByChain as Record<ApiChain, ApiWalletByChain[ApiChain]>)[chain] = wallet;
-    }
+async function settleBesideRemoval(step: Promise<void>) {
+  try {
+    await step;
+  } catch (err) {
+    logDebugError('removeAccounts: switch the current account', err);
+  }
+}
 
-    await updateStoredAccount<ApiBip39Account>(accountId, { byChain: mergedByChain });
+let secretMigrationRun: Promise<unknown> | undefined;
 
-    for (const { chain, wallet } of persistedWallets) {
-      onUpdate({
-        type: 'updateAccount',
-        accountId,
-        chain,
-        address: wallet.address,
-        derivation: wallet.derivation,
-        version: wallet.version,
+/** Runs all pending migrations that need the password, see `docs/technical/secret-migrations.md` */
+export function runSecretMigrations(enclaveToken: string) {
+  const run = executeSecretMigrations(enclaveToken);
+  secretMigrationRun = run.catch(() => undefined);
+  return run;
+}
+
+async function executeSecretMigrations(enclaveToken: string) {
+  try {
+    const result = await runMultichainUpgrade(enclaveToken);
+    if ('error' in result) return result;
+
+    if (!result.hasFailedChains) {
+      await runStorageMigration(finishSecretMigrations).catch((err) => {
+        logDebugError('runSecretMigrations: finish migration', err);
       });
     }
+
+    return undefined;
+  } finally {
+    releaseBackendRequests();
   }
 }
 
-export async function repairInvalidBip39TonAuthTokens() {
-  const accounts = await fetchStoredAccounts();
+/**
+ * Lets the backend requests go when the app has no way to ask for a password, so no unlock will ever run the
+ * migrations: no auth method yet, or a host without a lock screen. The migration stays pending for a later unlock.
+ */
+export function skipSecretMigrations() {
+  releaseBackendRequests();
+}
 
-  for (const [accountId, account] of Object.entries(accounts)) {
-    if (account.type !== 'bip39') continue;
+// Finishes even if some accounts could not be upgraded, or the app would ask for the password at every start.
+// Writes only the last version, because the app locks again on any earlier one.
+async function finishSecretMigrations() {
+  const version = Number(await storage.getItem('stateVersion'));
+  if (!(version >= LAST_STATE_VERSION_WITHOUT_SECRETS && version < actualStateVersion)) return;
 
-    const tonWallet = account.byChain.ton;
-    if (!tonWallet?.authToken || !tonWallet.publicKey) continue;
+  await setStateVersion(actualStateVersion);
+}
 
-    // Older subwallet creation could retain a parent signature after TON identity changed, which backend auth rejects.
-    // Clear that cache so normal password-backed signing regenerates it for the current wallet.
-    if (!isBackendAuthTokenValid(tonWallet.authToken, tonWallet.publicKey)) {
-      await updateStoredWallet(accountId, 'ton', { authToken: undefined });
+async function runMultichainUpgrade(enclaveToken: string) {
+  const supportedChains = getSupportedChains();
+
+  const accountsToUpgrade = findMultichainUpgradeCandidates(await fetchStoredAccounts());
+  if (!accountsToUpgrade.length) {
+    return { hasFailedChains: false };
+  }
+
+  logDebug('Upgrade multichain accounts', accountsToUpgrade.map((e) => e[0]));
+
+  const mnemonics = await getMnemonics(accountsToUpgrade.map(([accountId]) => accountId), enclaveToken);
+  if (!mnemonics) {
+    return { error: ApiCommonError.InvalidPassword };
+  }
+
+  let hasFailedChains = false;
+
+  for (const [accountId, account] of accountsToUpgrade) {
+    const mnemonic = mnemonics[accountId];
+    if (!mnemonic) continue;
+
+    const isBip39Wallet = !isMnemonicPrivateKey(mnemonic)
+      && account.type === 'bip39'
+      && account.byChain.ton?.version !== 'telegram';
+    const chainsToAdd = isBip39Wallet
+      ? supportedChains.filter(
+        (chain) => getChainConfig(chain).isSubwalletsSupported && !account.byChain?.[chain]?.derivation,
+      )
+      : [];
+    // The auth token and the chains to add share one seed, wiped once the account is upgraded
+    const seed = chainsToAdd.length ? mnemonicToBip39Seed(mnemonic) : undefined;
+
+    try {
+      // The mnemonic is already decrypted here, so creating the missing auth token costs no extra Enclave export
+      const backfilledAuthToken = await buildTonBackendAuthToken(mnemonic, account, seed);
+      if (backfilledAuthToken) {
+        await updateStoredWallet(accountId, 'ton', { authToken: backfilledAuthToken });
+      }
+
+      if (!seed) {
+        continue;
+      }
+
+      const { network } = parseAccountId(accountId);
+
+      const derived = await Promise.all(chainsToAdd.map(async (chain) => {
+        try {
+          const [wallet] = await (chains[chain].getWalletFromBip39Seed as any)(network, seed, undefined, true);
+          return wallet ? { chain, wallet } : undefined;
+        } catch (err) {
+          logDebugError('runSecretMigrations: chain failed', { accountId, chain }, err);
+          hasFailedChains = true;
+          return undefined;
+        }
+      }));
+
+      const addedWallets = derived.filter(Boolean);
+      if (!addedWallets.length) {
+        continue;
+      }
+
+      // Re-read before writing so changes made meanwhile (e.g. in another tab) are not lost
+      const fresh = await fetchStoredAccount<ApiBip39Account>(accountId);
+      const mergedByChain = { ...(fresh.byChain ?? {}) };
+      const persistedWallets = addedWallets.filter(({ chain }) => !mergedByChain[chain]?.derivation);
+      for (const { chain, wallet } of persistedWallets) {
+        (mergedByChain as Record<ApiChain, ApiWalletByChain[ApiChain]>)[chain] = wallet;
+      }
+
+      await updateStoredAccount<ApiBip39Account>(accountId, { byChain: mergedByChain });
+
+      for (const { chain, wallet } of persistedWallets) {
+        onUpdate({
+          type: 'updateAccount',
+          accountId,
+          chain,
+          address: wallet.address,
+          derivation: wallet.derivation,
+          version: wallet.version,
+        });
+      }
+    } finally {
+      seed?.fill(0);
     }
   }
+
+  return { hasFailedChains };
 }
 
 export async function importViewAccount(
@@ -784,6 +1041,7 @@ export async function importViewAccount(
   addressByChain: ApiImportAddressByChain,
   isTemporary?: true,
   shouldSkipActivation = false,
+  reservedAccountIds?: string[],
 ): Promise<{ error: ApiAnyDisplayError } | { error: string; chain: ApiChain } | ApiAuthImportViewAccountResult> {
   try {
     const account: ApiViewAccount = {
@@ -819,7 +1077,8 @@ export async function importViewAccount(
       }
     }
 
-    const accountId = await addAccount(network, account);
+    // An address the user only looks at is not theirs to report
+    const accountId = await addAccount(network, account, undefined, reservedAccountIds);
     if (!shouldSkipActivation) void activateAccount(accountId);
 
     return {
@@ -899,12 +1158,16 @@ export async function importNewWalletVersion(
     };
   }
 
-  const newAccountId = await addAccount(network, newAccount);
+  // Every version of a wallet has the same key, so the token of the current one fits
+  const accountToSave = newAccount.type === 'ledger' || newAccount.type === 'view'
+    ? newAccount
+    : withTonAuthToken(newAccount, account.byChain.ton.authToken);
+  const newAccountId = await addAccount(network, accountToSave, 'subwallet');
 
   return {
     isNew: true,
     accountId: newAccountId,
-    byChain: getAccountChains(newAccount),
+    byChain: getAccountChains(accountToSave),
   };
 }
 
@@ -967,107 +1230,118 @@ export async function getWalletVariants(
   const pageGroups: ApiGroupedWalletVariant[] = [];
 
   const knownChains = getSupportedChains();
+  const seed = mnemonicToBip39Seed(mnemonic);
 
-  await Promise.all(Array.from({ length: SETTINGS_SUBWALLET_PAGE_SIZE }, async (_, i) => {
-    const index = offset + i;
-    const byChain: ApiGroupedWalletVariant['byChain'] = {};
-    let anyPositive = false;
+  try {
+    await Promise.all(Array.from({ length: SETTINGS_SUBWALLET_PAGE_SIZE }, async (_, i) => {
+      const index = offset + i;
+      const byChain: ApiGroupedWalletVariant['byChain'] = {};
+      let anyPositive = false;
 
-    await Promise.all(knownChains.map(async (chain) => {
-      const parentWallet = account.byChain[chain];
+      await Promise.all(knownChains.map(async (chain) => {
+        const parentWallet = account.byChain[chain];
 
-      if (!parentWallet) return;
+        if (!parentWallet) return;
 
-      const config = getChainConfig(chain);
+        const config = getChainConfig(chain);
 
-      if (config.chainStandard && config.chainStandard !== chain) {
-        return;
-      }
-
-      let pathTemplate = parentWallet.derivation?.path;
-
-      if (!pathTemplate) {
-        pathTemplate = getChainConfig(chain).defaultDerivationPath;
-      }
-
-      if (!pathTemplate) {
-        return { error: ApiCommonError.Unexpected };
-      }
-
-      const derivation: ApiDerivation = {
-        path: pathTemplate,
-        index,
-        label: parentWallet.derivation?.label,
-      };
-
-      const wallets = await chains[chain].getWalletFromBip39Mnemonic(network, mnemonic, derivation);
-      const wallet = wallets[0];
-
-      if (!wallet) {
-        return { error: ApiCommonError.Unexpected };
-      }
-
-      const { index: _walletIndex, ...walletRest } = wallet;
-
-      if (config.chainStandard) {
-        const crosschainAssets = await chains[chain]
-          .crosschain!.fetchCrosschainAccountAssets(network, walletRest.address, () => {});
-
-        if (Object.values(crosschainAssets).some((balance) => balance > 0n)) {
-          anyPositive = true;
+        if (config.chainStandard && config.chainStandard !== chain) {
+          return;
         }
 
-        const crosschainAssetsByChain = new Map<ApiChain, ApiBalanceByTokenId>();
+        let pathTemplate = parentWallet.derivation?.path;
 
-        for (const [tokenId, balance] of Object.entries(crosschainAssets)) {
-          const assetChain = getChainByTokenId(tokenId);
+        if (!pathTemplate) {
+          pathTemplate = getChainConfig(chain).defaultDerivationPath;
+        }
 
-          if (!knownChains.includes(assetChain)) {
-            continue;
+        if (!pathTemplate) {
+          return { error: ApiCommonError.Unexpected };
+        }
+
+        const derivation: ApiDerivation = {
+          path: pathTemplate,
+          index,
+          label: parentWallet.derivation?.label,
+        };
+
+        const wallets = await chains[chain].getWalletFromBip39Seed(network, seed, derivation);
+        const wallet = wallets[0];
+
+        if (!wallet) {
+          return { error: ApiCommonError.Unexpected };
+        }
+
+        const { index: _walletIndex, ...walletRest } = wallet;
+
+        if (chain === 'ton') {
+          const foundAccount: ApiBip39Account = { type: 'bip39', byChain: { ton: wallet as ApiTonWallet } };
+          const authToken = await buildTonBackendAuthToken(mnemonic, foundAccount, seed);
+          if (authToken) foundWalletAuthTokens.set((wallet as ApiTonWallet).publicKey!, authToken);
+        }
+
+        if (config.chainStandard) {
+          const crosschainAssets = await chains[chain]
+            .crosschain!.fetchCrosschainAccountAssets(network, walletRest.address, () => {});
+
+          if (Object.values(crosschainAssets).some((balance) => balance > 0n)) {
+            anyPositive = true;
           }
 
-          crosschainAssetsByChain.set(assetChain, {
-            ...crosschainAssetsByChain.get(assetChain),
-            [tokenId]: balance,
-          });
-        }
+          const crosschainAssetsByChain = new Map<ApiChain, ApiBalanceByTokenId>();
 
-        const chainsByStandard = getChainsByStandard(config.chainStandard);
+          for (const [tokenId, balance] of Object.entries(crosschainAssets)) {
+            const assetChain = getChainByTokenId(tokenId);
 
-        for (const chainOfStandard of chainsByStandard) {
-          byChain[chainOfStandard] = {
-            wallet: walletRest as Omit<ApiWalletByChain[typeof chainOfStandard], 'index'>,
-            balancesByTokenId: crosschainAssetsByChain.get(chainOfStandard) ?? {},
+            if (!knownChains.includes(assetChain)) {
+              continue;
+            }
+
+            crosschainAssetsByChain.set(assetChain, {
+              ...crosschainAssetsByChain.get(assetChain),
+              [tokenId]: balance,
+            });
+          }
+
+          const chainsByStandard = getChainsByStandard(config.chainStandard);
+
+          for (const chainOfStandard of chainsByStandard) {
+            byChain[chainOfStandard] = {
+              wallet: walletRest as Omit<ApiWalletByChain[typeof chainOfStandard], 'index'>,
+              balancesByTokenId: crosschainAssetsByChain.get(chainOfStandard) ?? {},
+              hasDerivation: true,
+            };
+          }
+        } else {
+          const balancesByTokenId = await getWalletAssetsViaDataSource(
+            network,
+            chain,
+            walletRest.address,
+            () => {},
+          );
+
+          if (Object.values(balancesByTokenId).some((balance) => balance > 0n)) anyPositive = true;
+
+          byChain[chain] = {
+            wallet: walletRest as Omit<ApiWalletByChain[typeof chain], 'index'>,
+            balancesByTokenId,
             hasDerivation: true,
           };
         }
-      } else {
-        const balancesByTokenId = await getWalletAssetsViaDataSource(
-          network,
-          chain,
-          walletRest.address,
-          () => {},
-        );
+      }));
 
-        if (Object.values(balancesByTokenId).some((balance) => balance > 0n)) anyPositive = true;
-
-        byChain[chain] = {
-          wallet: walletRest as Omit<ApiWalletByChain[typeof chain], 'index'>,
-          balancesByTokenId,
-          hasDerivation: true,
-        };
+      if (!anyPositive || isGroupedVariantSameAsCurrentAccount(account, byChain)) {
+        return;
       }
+
+      pageGroups.push({
+        index,
+        byChain,
+      });
     }));
-
-    if (!anyPositive || isGroupedVariantSameAsCurrentAccount(account, byChain)) {
-      return;
-    }
-
-    pageGroups.push({
-      index,
-      byChain,
-    });
-  }));
+  } finally {
+    seed.fill(0);
+  }
 
   pageGroups.sort((a, b) => a.index - b.index);
 
@@ -1114,7 +1388,11 @@ function getNextSubWalletIndex(
 }
 
 export async function createSubWallet(accountId: string, enclaveToken: string) {
+  let seed: Uint8Array | undefined;
+
   try {
+    // The same password can start a migration, and a wallet copied from a parent it has not upgraded would miss chains
+    await secretMigrationRun;
     const account = await fetchStoredAccount<ApiBip39Account>(accountId);
 
     if (account.type !== 'bip39') {
@@ -1149,6 +1427,7 @@ export async function createSubWallet(accountId: string, enclaveToken: string) {
 
     const newIndex = getNextSubWalletIndex(account, siblings, chainKeys);
     const newByChain: ApiBip39Account['byChain'] = {};
+    seed = mnemonicToBip39Seed(mnemonic);
 
     for (const chain of chainKeys) {
       const parentWallet = account.byChain[chain]!;
@@ -1166,7 +1445,7 @@ export async function createSubWallet(accountId: string, enclaveToken: string) {
         }
         : undefined;
 
-      const wallets = await chains[chain].getWalletFromBip39Mnemonic(network, mnemonic, derivation);
+      const wallets = await chains[chain].getWalletFromBip39Seed(network, seed, derivation);
       const wallet = wallets[0];
 
       if (!wallet) {
@@ -1214,7 +1493,7 @@ export async function createSubWallet(accountId: string, enclaveToken: string) {
       byChain: newByChain,
     };
 
-    const authToken = await buildTonBackendAuthToken(mnemonic, newAccountData);
+    const authToken = await buildTonBackendAuthToken(mnemonic, newAccountData, seed);
     if (authToken) {
       newAccountData.byChain = {
         ...newAccountData.byChain,
@@ -1222,7 +1501,7 @@ export async function createSubWallet(accountId: string, enclaveToken: string) {
       };
     }
 
-    const newAccountId = await addAccount(network, newAccountData);
+    const newAccountId = await addAccount(network, newAccountData, 'subwallet');
 
     for (const chain of chainKeys) {
       const w = newByChain[chain]!;
@@ -1245,6 +1524,8 @@ export async function createSubWallet(accountId: string, enclaveToken: string) {
     };
   } catch (err) {
     return handleServerError(err);
+  } finally {
+    seed?.fill(0);
   }
 }
 
@@ -1298,12 +1579,12 @@ export async function addSubWallet(
     } as ApiWalletByChain[typeof chain]; // merged chain wallet shapes differ per chain
   }
 
-  const newAccountData: ApiBip39Account = {
-    type: 'bip39',
-    byChain: newByChain,
-  };
+  const newAccountData = withTonAuthToken<ApiBip39Account>(
+    { type: 'bip39', byChain: newByChain },
+    foundWalletAuthTokens.get(newByChain.ton?.publicKey ?? ''),
+  );
 
-  const newAccountId = await addAccount(network, newAccountData);
+  const newAccountId = await addAccount(network, newAccountData, 'subwallet');
 
   for (const chain of chainKeys) {
     const w = newByChain[chain]!;
@@ -1382,10 +1663,18 @@ export async function clearStorageForExplorerMode() {
       .filter((accountId) => accountId !== currentAccountId)
       .map(async (accountId) => {
         await removePollingAccount(accountId);
-        await removeNftSyncSnapshots(accountId);
+        await removeExplorerNftSyncSnapshots(accountId);
       }));
   } else {
     await removeAllPollingAccounts();
-    await removeNftSyncSnapshots();
+    await removeExplorerNftSyncSnapshots();
+  }
+}
+
+async function removeExplorerNftSyncSnapshots(accountId?: string) {
+  try {
+    await removeNftSyncSnapshots(accountId);
+  } catch (err) {
+    logDebugError('clearStorageForExplorerMode', err);
   }
 }

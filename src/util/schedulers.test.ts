@@ -1,4 +1,4 @@
-import { createTaskQueue, pause, throttle, withTimeout } from './schedulers';
+import { createTaskQueue, onBeforeUnload, pause, throttle, withTimeout } from './schedulers';
 
 import Deferred from './Deferred';
 
@@ -180,5 +180,21 @@ describe('withTimeout', () => {
     const onTimeout = jest.fn();
     await expect(withTimeout(Promise.resolve('ok'), 1000, 'fallback', onTimeout)).resolves.toBe('ok');
     expect(onTimeout).not.toHaveBeenCalled();
+  });
+});
+
+describe('onBeforeUnload', () => {
+  it('runs the callbacks in order on browsers that only fire pagehide, until they unsubscribe', () => {
+    const calls: string[] = [];
+    const unsubscribeLast = onBeforeUnload(() => calls.push('last'), true);
+    const unsubscribe = onBeforeUnload(() => calls.push('regular'));
+
+    window.dispatchEvent(new Event('pagehide'));
+    expect(calls).toEqual(['regular', 'last']);
+
+    unsubscribe();
+    unsubscribeLast();
+    window.dispatchEvent(new Event('pagehide'));
+    expect(calls).toEqual(['regular', 'last']);
   });
 });

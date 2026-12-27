@@ -236,6 +236,22 @@ function answerTechnical(projection: Record<string, unknown>) {
 
 const playInstalledAt = 1760000000000;
 
+it.each([
+  ['invalid_source', 'invalid_slug', 'other', { invalidSourceReason: 'invalid_slug' }],
+  ['not_play_install', 'invalid_slug', 'rustore', { installerKind: 'rustore' }],
+  ['not_play_install', 'invalid_slug', 'secret.app', {}],
+  ['invalid_source', 'secret.app', 'rustore', {}],
+  ['organic', 'invalid_slug', 'rustore', {}],
+] as const)('filters %s diagnostics', async (sourceOutcome, invalidSourceReason, installerKind, fields) => {
+  answerTechnical({ technicalKind: 'direct', sourceOutcome, invalidSourceReason, installerKind });
+  const connector = createDirectApiConnector();
+  connector.initApi(jest.fn(), { isAndroidApp: true });
+  await settle();
+  expect(mockPost).toHaveBeenCalledWith('/attribution/claim', {
+    channel: '', platform: 'android', attributionKind: 'direct', sourceOutcome, ...fields,
+  }, claimOptions);
+});
+
 it('sends the Play outcome and install time with the first technical claim and only once', async () => {
   answerTechnical({ technicalKind: 'referral', sourceOutcome: 'referral', playInstalledAt });
   const connector = createDirectApiConnector();

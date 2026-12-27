@@ -16,7 +16,6 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
-import android.widget.Toast
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
 import androidx.constraintlayout.widget.ConstraintSet
 import androidx.core.view.children
@@ -59,6 +58,7 @@ import io.mywallet.app_air.uicomponents.extensions.unspecified
 import io.mywallet.app_air.uicomponents.helpers.CubicBezierInterpolator
 import io.mywallet.app_air.uicomponents.helpers.SelectiveItemAnimator
 import io.mywallet.app_air.uicomponents.helpers.SpacesItemDecoration
+import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.uicomponents.helpers.hideChromeOverlapping
 import io.mywallet.app_air.uicomponents.widgets.INavigationPopup
 import io.mywallet.app_air.uicomponents.widgets.WCell
@@ -1395,7 +1395,7 @@ class AssetsVC(
             } else {
                 "\$nft_batch_on_sale"
             }
-            Toast.makeText(context, LocaleController.getString(key), Toast.LENGTH_SHORT).show()
+            ToastHelper.show(context, LocaleController.getString(key))
             return false
         }
         val nav = (injectedWindow ?: window)?.navigationControllers?.lastOrNull() ?: return false
@@ -1531,7 +1531,7 @@ class AssetsVC(
     }
 
     fun openRenewForExpiringDomains() {
-        val nft = assetsVM.firstExpiringDomain() ?: return
+        val nfts = assetsVM.expiringDomainsToRenew().takeIf { it.isNotEmpty() } ?: return
         val activeWindow = injectedWindow ?: window ?: return
         val navVC = WNavigationController(
             activeWindow,
@@ -1539,7 +1539,7 @@ class AssetsVC(
                 style = WNavigationController.PresentationStyle.BottomSheet
             )
         )
-        navVC.setRoot(RenewVC(context, nft))
+        navVC.setRoot(RenewVC(context, nfts))
         activeWindow.present(navVC)
     }
 

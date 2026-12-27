@@ -154,132 +154,64 @@ export type SolanaSPLTokenByAddressRaw = {
   id: string;
 };
 
+/** An item of the Helius Parsed Events API, which has no `parsed` when the transaction cannot be read */
+export type SolanaParsedEvent = {
+  signature: string;
+  parserStatus: 'OK' | 'ERROR';
+  parsed?: Omit<SolanaParsedTransaction, 'signature' | 'nftMoves'>;
+};
+
+/** A top-level or inner instruction, in the order of execution */
 export type SolanaParsedInstruction = {
-  accounts: string[];
-  data: string;
+  instructionIndex: number;
+  innerInstructionIndex: number | null;
   programId: string;
-  innerInstructions: {
-    accounts: string[];
-    data: string;
-    programId: string;
-  }[];
+  rawAccounts: string[];
+  rawData: string;
 };
 
 export type SolanaParsedTransaction = {
-  description: string;
-  type: string;
-  source: string;
+  signature: string;
+  blockTime: number;
   fee: number;
   feePayer: string;
-  signature: string;
-  slot: number;
-  timestamp: number;
-  tokenTransfers: {
-    fromTokenAccount: string;
-    toTokenAccount: string;
-    fromUserAccount: string;
-    toUserAccount: string;
-    tokenAmount: number;
-    mint: string;
-    tokenStandard: 'Fungible' | 'ProgrammableNonFungible' | 'NonFungible';
-  }[];
+  transactionStatus: 'OK' | 'ERROR';
   nativeTransfers: {
     fromUserAccount: string;
     toUserAccount: string;
     amount: number;
   }[];
-  accountData: {
-    account: string;
-    nativeBalanceChange: number;
-    tokenBalanceChanges: {
-      userAccount: string;
-      tokenAccount: string;
-      rawTokenAmount: {
-        tokenAmount: string;
-        decimals: number;
-      };
-      mint: string;
-    }[];
+  /** A side is `null` when tokens are minted or burned */
+  tokenTransfers: {
+    fromUserAccount: string | null;
+    toUserAccount: string | null;
+    fromTokenAccount: string | null;
+    toTokenAccount: string | null;
+    rawTokenAmount: number;
+    decimals: number;
+    mint: string;
+    tokenStandard: string;
   }[];
-  transactionError: Record<string, any> | null;
+  summary: {
+    type: string;
+    parsedData: {
+      input_mint?: string;
+      output_mint?: string;
+      in_amount?: string;
+      actual_out_amount?: string;
+    } | null;
+  } | null;
   instructions: SolanaParsedInstruction[];
-  lighthouseData: null; // ??
-  events: {
-    compressed?: [
-      {
-        type: string;
-        treeId: string;
-        leafIndex: number;
-        seq: number;
-        assetId: string;
-        instructionIndex: number;
-        innerInstructionIndex: null;
-        newLeafOwner: string | null;
-        oldLeafOwner: string | null;
-        newLeafDelegate: string | null;
-        oldLeafDelegate: string | null;
-        treeDelegate: string | null;
-        metadata: null; // ??
-        updateArgs: null; // ??
-      },
-    ];
-    nft?: {
-      description: string;
-      type: string;
-      source: string;
-      amount: number;
-      fee: number;
-      feePayer: string;
-      signature: string;
-      slot: number;
-      timestamp: number;
-      saleType: string;
-      buyer: string;
-      seller: string;
-      staker: string;
-      nfts: [
-        {
-          mint: string;
-          tokenStandard: string;
-        },
-      ];
-    };
-    swap?: {
-      nativeInput: {
-        account: string;
-        amount: string;
-      } | null;
-      nativeOutput: {
-        account: string;
-        amount: string;
-      } | null;
-      tokenInputs: [
-        {
-          userAccount: string;
-          tokenAccount: string;
-          rawTokenAmount: {
-            tokenAmount: string;
-            decimals: number;
-          };
-          mint: string;
-        },
-      ];
-      tokenOutputs: [
-        {
-          userAccount: string;
-          tokenAccount: string;
-          rawTokenAmount: {
-            tokenAmount: string;
-            decimals: number;
-          };
-          mint: string;
-        },
-      ];
-      nativeFees: []; // ??
-      tokenFees: []; // ??
-      innerSwaps: []; // ??
-    };
-  };
+  /** Decoded from the transaction when it is read */
+  nftMoves: SolanaNftMove[];
+};
+
+export type SolanaNftMove = {
+  address: string;
+  /** Absent when the NFT is minted */
+  fromAddress?: string;
+  /** Absent when the NFT is burned */
+  toAddress?: string;
 };
 
 export type SolanaTransaction = ReturnType<GetTransactionApi['getTransaction']>;
@@ -543,13 +475,6 @@ export type AccountLogsSubMessage = {
   ];
 };
 
-// Use RPC-method with random payload as ping
-export type PingMessage = {
-  jsonrpc: '2.0';
-  id: string;
-  method: 'ping';
-};
-
 export type UnsubscribeMethod = 'accountUnsubscribe' | 'programUnsubscribe' | 'logsUnsubscribe';
 
 export type UnsubscribeMessage = {
@@ -565,7 +490,6 @@ export type ClientSocketMessage =
   | AccountStateChangeSubMessage
   | AccountTokensSubMessage
   | AccountLogsSubMessage
-  | PingMessage
   | UnsubscribeMessage;
 
 // Mimic @solana/kit signer type

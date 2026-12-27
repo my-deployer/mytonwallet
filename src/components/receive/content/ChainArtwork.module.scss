@@ -1,0 +1,35 @@
+@use "sass:list";
+
+@use "sass:map";
+
+@use "../../../styles/mixins";
+
+.artwork {
+  position: absolute;
+  inset: -7rem;
+
+  width: calc(100% + 14rem);
+  height: calc(100% + 14rem);
+
+  filter: blur(3.5rem);
+
+  @include mixins.byChainClass() using ($variables) {
+    $colors: map.get($variables, receiveArtwork);
+
+    --color-artwork-light: #{list.nth($colors, 1)};
+    --color-artwork-deep: #{list.nth($colors, 2)};
+    --color-artwork-bright: #{list.nth($colors, 3)};
+  }
+}
+
+.artworkShapeLight {
+  fill: var(--color-artwork-light);
+}
+
+.artworkShapeDeep {
+  fill: var(--color-artwork-deep);
+}
+
+.artworkShapeBright {
+  fill: var(--color-artwork-bright);
+}

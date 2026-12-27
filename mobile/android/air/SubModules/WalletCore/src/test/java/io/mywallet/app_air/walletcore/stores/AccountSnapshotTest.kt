@@ -1,6 +1,8 @@
 package io.mywallet.app_air.walletcore.stores
 
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
+import io.mywallet.app_air.walletcore.moshi.ActivityExtra
+import io.mywallet.app_air.walletcore.moshi.ApiActivityPerpsDeposit
 import io.mywallet.app_air.walletcore.moshi.ApiSwapStatus
 import io.mywallet.app_air.walletcore.moshi.ApiTransactionStatus
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
@@ -374,6 +376,41 @@ class AccountSnapshotTest {
         val gap = planSnapshotEffects(page, emptyMap(), hadHistory = true, isHistoryDropped = true)
         assertEquals(listOf("new"), gap.newActivities.map { it.id })
         assertEquals(false, gap.isListKept)
+    }
+
+    @Test
+    fun restoresNoLocalOrChainPendingRowFromTheStoredHistory() {
+        // The relaunch starts with empty local and pending lists, so such a row would stay beside what settles it
+        val waitingDeposit = ActivityExtra(
+            perpsDeposit = ApiActivityPerpsDeposit(
+                swapId = "exchange",
+                depositAddress = "deposit",
+                status = "pending"
+            )
+        )
+        val stored = listOf(
+            transaction("sent-pending", ApiTransactionStatus.PENDING),
+            transaction("sent-pending-trusted", ApiTransactionStatus.PENDING_TRUSTED),
+            transaction("settled"),
+            transaction("sent::local", ApiTransactionStatus.PENDING),
+            swap("swap-sent::local", ApiSwapStatus.PENDING_TRUSTED),
+            swap("swap-pending::backend-swap", ApiSwapStatus.PENDING_TRUSTED),
+            perps("perps-pending::backend-perps", "pendingTrusted"),
+            transaction("deposit-pending", ApiTransactionStatus.PENDING)
+                .copy(extra = waitingDeposit),
+            // The chain has settled this one, and only the exchange has not answered
+            transaction("deposit-sent").copy(extra = waitingDeposit)
+        )
+
+        assertEquals(
+            listOf(
+                "settled",
+                "swap-pending::backend-swap",
+                "perps-pending::backend-perps",
+                "deposit-sent"
+            ),
+            stored.filter(::isRestorableActivity).map { it.id }
+        )
     }
 
     private fun held(vararg activities: MApiTransaction) = activities.associateBy { it.id }

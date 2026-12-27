@@ -26,7 +26,7 @@ async function writeFile(relativePath: string, content: string, modifiedAt?: Dat
 
 describe('collectDiskStorageSnapshot', () => {
   beforeEach(async () => {
-    userDataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'mtw-storage-diagnostics-'));
+    userDataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'mywallet-storage-diagnostics-'));
   });
 
   afterEach(async () => {

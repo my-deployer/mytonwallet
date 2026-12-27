@@ -115,20 +115,16 @@ data class MAssetsAndActivityData(
             addAll(defaultShownTokenIds)
             addAll(addedTokens)
         }
-        val addedTokenObjects = tokenIdsToAdd
-            .distinct()
+        tokenIdsToAdd
             .filterNot { deletedTokens.contains(it) }
             .mapNotNull { tokenId -> TokenStore.getToken(tokenId) }
-            .filter { token -> account == null || account.isChainSupported(token.chain) }
-            .toList()
+            .filterTo(tokensArray) { token ->
+                account == null ||
+                    account.isChainSupported(token.chain)
+            }
 
-        val shouldBeAddedTokens = addedTokenObjects.filter { addedToken ->
-            !tokensArray.any { it.tokenId == addedToken.tokenId }
-        }
-
-        tokensArray.addAll(shouldBeAddedTokens)
-
-        val tokenBalances = tokensArray.map { token ->
+        // Two identifiers can resolve to the same token, and lists key their rows by its ID
+        val tokenBalances = tokensArray.distinctBy { it.tokenId }.map { token ->
             MTokenBalance.fromParameters(
                 token = token,
                 amount = BalanceStore.getBalances(accountId)

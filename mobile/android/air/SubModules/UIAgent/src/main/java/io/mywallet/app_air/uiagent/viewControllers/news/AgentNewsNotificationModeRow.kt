@@ -67,6 +67,11 @@ internal class AgentNewsNotificationModeRow(context: Context, title: String) :
 
     fun configure(hint: String?, isSelected: Boolean) {
         // TalkBack reads the current choice as selected
+        if (isSelected && !this.isSelected && isShown && canAgentNewsAnimate) {
+            radioView.scaleX = 0.8f
+            radioView.scaleY = 0.8f
+            radioView.animate().scaleX(1f).scaleY(1f).setDuration(180).start()
+        }
         this.isSelected = isSelected
         hintLabel.text = hint
         hintLabel.isGone = hint == null

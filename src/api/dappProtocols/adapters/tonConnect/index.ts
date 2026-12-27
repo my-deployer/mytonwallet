@@ -670,9 +670,9 @@ class TonConnectAdapter implements DappProtocolAdapter<DappProtocolType.TonConne
         approvedMessages,
         checkResult.emulation,
         vestingAddress ?? address,
-        checkResult.parsedPayloads,
         this.supportsDedustSwap,
         demand,
+        checkResult.parsedPayloads,
       );
 
       // Air renders from its native token store, which this cache does not mirror right after a cold start
@@ -775,6 +775,7 @@ class TonConnectAdapter implements DappProtocolAdapter<DappProtocolType.TonConne
         type: 'dappTransferComplete',
         promiseId,
         accountId,
+        externalMsgHashNorm,
       });
 
       finishTonConnectFlow(promiseId, 'wallet-transaction-sent', { normalized_hash: externalMsgHashNorm });
@@ -1571,7 +1572,7 @@ async function checkIsHisVestingWallet(
   network: ApiNetwork,
   ownerPublicKey: Uint8Array,
   address: string,
-  demand?: FetchDemand,
+  demand: FetchDemand,
 ) {
   const [info, publicKey] = await Promise.all([
     getContractInfo(network, address, undefined, demand),
@@ -1581,25 +1582,15 @@ async function checkIsHisVestingWallet(
   return info.contractInfo?.name === 'vesting' && areDeepEqual(ownerPublicKey, publicKey);
 }
 
-function sendMessage(
+async function sendMessage(
   message: AnyLiteral, secretKey: string, walletClientId: string, appClientId: string,
-  topic?: 'signTransaction' | 'signData',
 ) {
   const buffer = Buffer.from(JSON.stringify(message));
-  const encryptedMessage = encryptMessage(buffer, appClientId, secretKey);
-  return sendRawMessage(encryptedMessage, walletClientId, appClientId, topic);
-}
-
-async function sendRawMessage(
-  body: string, walletClientId: string, appClientId: string, topic?: 'signTransaction' | 'signData',
-) {
+  const body = encryptMessage(buffer, appClientId, secretKey);
   const url = new URL(`${SSE_BRIDGE_URL}message`);
   url.searchParams.set('client_id', walletClientId);
   url.searchParams.set('to', appClientId);
   url.searchParams.set('ttl', TTL_SEC.toString());
-  if (topic) {
-    url.searchParams.set('topic', topic);
-  }
 
   const response = await fetch(url, { method: 'POST', body });
 
@@ -1632,7 +1623,7 @@ async function checkTransactionMessages(
   accountId: string,
   messages: TonConnectTransactionMessage[],
   network: ApiNetwork,
-  demand?: FetchDemand,
+  demand: FetchDemand,
 ) {
   const preparedMessages: TonTransferParams[] = messages.map((msg) => {
     const {
@@ -1675,23 +1666,31 @@ async function checkTransactionMessages(
   return checkResult;
 }
 
-export function isTransferPayloadDangerous(
+/**
+ * How cautious the user should be with a transfer of the given payload: an unclear payload is unknown, and an auction
+ * started for a beneficiary other than the signer is most likely a scam, as the proceeds go to a third party
+ */
+export function getTransferPayloadDanger(
   payload: ApiParsedPayload | undefined,
   signerAddress?: string,
-) {
+): Pick<ApiDappTransfer, 'isUnknown' | 'isDangerous' | 'dangerTitle'> {
   if (payload?.type === 'unknown') {
-    return true;
+    return { isUnknown: true, isDangerous: false };
   }
 
   if (payload?.type === 'teleitem:start-auction') {
+    // Without the signer there is nothing to tell the beneficiary from
+    if (!signerAddress) return { isUnknown: true, isDangerous: false };
     try {
-      return !signerAddress || !areAddressesEqual(payload.beneficiaryAddress, signerAddress);
+      if (!areAddressesEqual(payload.beneficiaryAddress, signerAddress)) {
+        return { isUnknown: false, isDangerous: true, dangerTitle: '$auction_third_party_proceeds' };
+      }
     } catch {
-      return true;
+      return { isUnknown: true, isDangerous: false };
     }
   }
 
-  return false;
+  return { isUnknown: false, isDangerous: false };
 }
 
 async function prepareTransactionForRequest(
@@ -1699,9 +1698,9 @@ async function prepareTransactionForRequest(
   messages: TonConnectTransactionMessage[],
   emulation: ApiEmulationWithFallbackResult,
   expectedOwnerAddress: string,
+  supportsDedustSwap: boolean,
+  demand: FetchDemand,
   parsedPayloads?: (ApiParsedPayload | undefined)[],
-  supportsDedustSwap = false,
-  demand?: FetchDemand,
 ) {
   const nftsByRawAddress = await preloadPayloadNfts(network, messages, demand);
 
@@ -1737,7 +1736,7 @@ async function prepareTransactionForRequest(
         parsedStateInit: stateInit ? parseStateInit(stateInit, toAddress) : undefined,
         normalizedAddress,
         isScam,
-        isDangerous: isTransferPayloadDangerous(payload, expectedOwnerAddress),
+        ...getTransferPayloadDanger(payload, expectedOwnerAddress),
         displayedToAddress: toAddress,
         networkFee: emulation.isFallback
           ? bigintDivideToNumber(emulation.networkFee, messages.length)

@@ -11,15 +11,25 @@ if (!IS_DISABLED) {
   localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, tabKey);
 }
 
-let callback: NoneToVoidFunction;
+let interval: number | undefined;
 
-const interval = window.setInterval(() => {
-  if (!IS_DISABLED && callback && localStorage.getItem(ACTIVE_TAB_STORAGE_KEY) !== tabKey) {
+/** Tells whether a later tab has taken over, which the listener may learn only in a while */
+export function getIsTabReplaced() {
+  if (IS_DISABLED) return false;
+
+  const activeTabKey = localStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
+
+  return Boolean(activeTabKey) && activeTabKey !== tabKey;
+}
+
+export function setActiveTabChangeListener(callback: NoneToVoidFunction) {
+  if (IS_DISABLED) return;
+
+  window.clearInterval(interval);
+  interval = window.setInterval(() => {
+    if (localStorage.getItem(ACTIVE_TAB_STORAGE_KEY) === tabKey) return;
+
+    window.clearInterval(interval);
     callback();
-    clearInterval(interval);
-  }
-}, INTERVAL);
-
-export function setActiveTabChangeListener(_callback: NoneToVoidFunction) {
-  callback = _callback;
+  }, INTERVAL);
 }

@@ -162,6 +162,16 @@ describe('SwapInitial', () => {
     expect(jest.mocked(SwapProviderTermsDialog).mock.calls.every(([props]) => !props.isOpen)).toBe(true);
   });
 
+  it('warns of a route\'s price impact even when its first hop goes through an exchange', async () => {
+    const swapRoute = { impact: 12, hops: [] } as unknown as GlobalState['currentSwap']['swapRoute'];
+
+    await renderSwap(true, { priceImpact: 12 });
+    expect(root.textContent).not.toContain('The exchange rate is below market value!');
+
+    await renderSwap(true, { priceImpact: 12, swapRoute });
+    expect(root.textContent).toContain('The exchange rate is below market value!');
+  });
+
   async function renderSwap(
     areProviderTermsAccepted: boolean,
     swapOverrides: Partial<GlobalState['currentSwap']> = {},

@@ -2,7 +2,9 @@ import type { TeactNode } from '../../lib/teact/teact';
 import React, { memo, useMemo, useState } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
-import type { ApiHistoryList, ApiPerpsMarketAsset, ApiPriceHistoryPeriod, ApiToken } from '../../api/types';
+import type {
+  ApiHistoryList, ApiPerpsLiveContext, ApiPerpsMarketAsset, ApiPriceHistoryPeriod, ApiToken,
+} from '../../api/types';
 import type { PerpsChartState, PerpsCurrency } from '../../global/types';
 import type { PlotAnnotations } from '../tokenInfo/sections/Plot';
 
@@ -37,6 +39,8 @@ interface OwnProps {
 interface StateProps {
   chartsByPeriod?: Partial<Record<ApiPriceHistoryPeriod, PerpsChartState>>;
   context?: ApiPerpsMarketAsset['context'];
+  /** The live data the price stream has for the market */
+  liveContext?: ApiPerpsLiveContext;
   currency: PerpsCurrency;
 }
 
@@ -46,8 +50,13 @@ const REFRESH_INTERVAL = MINUTE;
 const NO_SELECTION = -1;
 
 function Chart({
-  assetId, token, annotations, renderMarkerDetails, isActive, className, chartsByPeriod, context, currency,
+  assetId, token, annotations, renderMarkerDetails, isActive, className, chartsByPeriod,
+  context: catalogueContext, liveContext, currency,
 }: OwnProps & StateProps) {
+  const context = useMemo(
+    () => (catalogueContext && liveContext ? { ...catalogueContext, ...liveContext } : catalogueContext),
+    [catalogueContext, liveContext],
+  );
   const { loadPerpsCandles } = getActions();
   const [period, setPeriod] = useState<ApiPriceHistoryPeriod>(DEFAULT_PRICE_HISTORY_PERIOD);
   const [selectedIndex, setSelectedIndex] = useState(NO_SELECTION);
@@ -78,7 +87,7 @@ function Chart({
     loadPerpsCandles({ assetId, period });
   });
 
-  usePolling(loadHistory, isActive, REFRESH_INTERVAL, [period]);
+  usePolling(loadHistory, isActive, REFRESH_INTERVAL, [period], 'hide');
 
   const lastPoint = history?.length ? history[history.length - 1] : undefined;
   const selectedPoint = selectedIndex >= 0 ? history?.[selectedIndex] : undefined;
@@ -129,6 +138,7 @@ export default memo(withGlobal<OwnProps>((global, { assetId }): StateProps => {
   return {
     chartsByPeriod: global.perps.chartsByAssetId[assetId],
     context: selectPerpsMarketAsset(global, assetId)?.context,
+    liveContext: global.perps.liveContextById?.[assetId],
     currency: selectPerpsCurrency(global),
   };
 })(Chart));

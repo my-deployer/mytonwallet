@@ -58,14 +58,14 @@ final class AgentNewsFeedTests: XCTestCase {
         let updated = item(1, hour: 13)
         client.pages = [
             .success(page([second, first], cursor: "older")),
-            .success(page([item(3, hour: 10), updated, item(2, hour: 9)]))
+            .success(page([item(3, hour: 10), updated, item(2, hour: 9), item(4, hour: 12)]))
         ]
         let model = AgentNewsFeedModel(client: client, readState: state, language: { "pt-BR" })
 
         await model.refresh()
         await model.loadMore()
 
-        XCTAssertEqual(model.items.map(\.eventId), [3, 2, 1])
+        XCTAssertEqual(model.items.map(\.eventId), [3, 2, 4, 1])
         XCTAssertEqual(model.items.last?.deliveredAt, updated.deliveredAt)
         XCTAssertEqual(model.items.first { $0.eventId == 2 }?.deliveredAt, second.deliveredAt)
         XCTAssertEqual(client.requests.map(\.lang), ["pt-BR", "pt-BR"])
@@ -136,8 +136,12 @@ final class AgentNewsFeedTests: XCTestCase {
         await model.refresh()
         await model.loadMore()
         XCTAssertEqual(model.unreadEventId, 2)
+
+        var publishedIds: [[Int]] = []
+        model.onChange = { [unowned model] in publishedIds.append(model.items.map(\.eventId)) }
         await model.refresh()
 
+        XCTAssertEqual(publishedIds, [[2, 3, 4]])
         XCTAssertEqual(model.items.map(\.eventId), [2, 3, 4])
         XCTAssertEqual(model.unreadEventId, 2)
         XCTAssertEqual(state.readThrough, item(4, hour: 13).deliveredAt)
@@ -784,6 +788,41 @@ final class AgentNewsFeedTests: XCTestCase {
         }
     }
 
+    func testNewsSwitchKeepsTheSavedModeAndDigestTimeAcrossPresentations() async {
+        let defaults = makeDefaults()
+        var calls: [ApiSetNewsNotificationsProps] = []
+        func openSettings() -> AgentDigestSettingsModel {
+            let settings = AgentNewsNotificationSettings(
+                userDefaults: defaults, getToken: { "token" }, ensureToken: { "token" },
+                apply: { calls.append($0); return true }
+            )
+            return AgentDigestSettingsModel(settings: settings, pendingState: .init())
+        }
+
+        let model = openSettings()
+        XCTAssertFalse(model.isEnabled)
+        await model.setEnabled(true)
+        XCTAssertEqual(AgentDigestSettingsModel.deliveryModes, [.digest, .news])
+        XCTAssertEqual(model.mode, .digest)
+        await model.selectHour(7)
+        await model.selectMinute(45)
+        await model.selectMode(.news)
+
+        let enabled = openSettings()
+        XCTAssertTrue(enabled.isEnabled)
+        await enabled.setEnabled(true)
+        XCTAssertEqual(enabled.mode, .news)
+        await enabled.setEnabled(false)
+
+        let disabled = openSettings()
+        XCTAssertFalse(disabled.isEnabled)
+        await disabled.setEnabled(true)
+        XCTAssertEqual(disabled.digestTime, .init(hour: 7, minute: 45))
+        XCTAssertEqual(calls.map(\.mode), [.digest, .digest, .digest, .news, .off, .news])
+        XCTAssertEqual(calls.last?.digestHour, 7)
+        XCTAssertEqual(calls.last?.digestMinute, 45)
+    }
+
     /// Each notification choice and its time go to the settings and show at once; a choice turned down gives way to the
     /// previous one, and the last choice or time picked while another is applied goes next
     func testDigestSettingsAppliesChoicesAndTimeAndKeepsThePreviousChoiceWhenOneFails() async throws {
@@ -816,8 +855,8 @@ final class AgentNewsFeedTests: XCTestCase {
         XCTAssertEqual(errors, 0)
 
         settings.outcome = .failed
-        await model.selectMode(.digest)
-        XCTAssertEqual(model.mode, .off)
+        await model.setEnabled(true)
+        XCTAssertFalse(model.isEnabled)
         XCTAssertEqual(errors, 1)
 
         settings.outcome = .ok
@@ -888,15 +927,17 @@ final class AgentNewsFeedTests: XCTestCase {
         settings.isSuspended = true
         let pendingState = AgentDigestSettingsModel.PendingState()
         let model = AgentDigestSettingsModel(settings: settings, pendingState: pendingState)
-        let pending = Task { await model.selectMode(.digest) }
+        let pending = Task { await model.setEnabled(true) }
         try await waitUntil { settings.pending != nil }
-        await model.selectMode(.news)
+        XCTAssertTrue(model.isEnabled)
+        await model.setEnabled(false)
         model.clearCallbacks()
 
         let reopened = AgentDigestSettingsModel(settings: settings, pendingState: pendingState)
+        XCTAssertFalse(reopened.isEnabled)
         model.clearCallbacks()
         settings.isSuspended = false
-        await reopened.selectMode(.digest)
+        await reopened.setEnabled(true)
         XCTAssertEqual(settings.modes, [.digest])
         XCTAssertEqual(reopened.mode, .digest)
         settings.resume()
@@ -1272,6 +1313,7 @@ final class AgentNewsFeedTests: XCTestCase {
 
 @MainActor
 private final class DigestSettingsStub: AgentDigestNotificationSettings {
+    let lastEnabledMode: AgentNewsNotificationSettings.Mode = .digest
     private(set) var mode: AgentNewsNotificationSettings.Mode = .off
     private(set) var digestHour = 21
     private(set) var digestMinute = 0

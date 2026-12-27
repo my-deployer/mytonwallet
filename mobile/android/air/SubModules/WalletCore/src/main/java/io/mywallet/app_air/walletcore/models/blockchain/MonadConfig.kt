@@ -4,6 +4,14 @@ import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import java.math.BigDecimal
 
 object MonadConfig : MBlockchainConfig {
+    override val pushNotificationNetworks = setOf(MBlockchainNetwork.MAINNET)
+
+    override val isLedgerSupported = true
+
+    override val additionalStablecoinIds = setOf(
+        "monad:0x754704Bc059F8C67012fEd69BC8A327a5aafb603", // USDC
+        "monad:0xe7cd86e13AC4309349F30B3435a9d337750fC82D" // USDT0
+    )
 
     override val gas = MBlockchain.Gas(
         maxSwap = null,

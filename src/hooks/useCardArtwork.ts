@@ -7,6 +7,7 @@ import { getCachedImageUrl } from '../util/getCachedImageUrl';
 import { logDebugError } from '../util/logs';
 import { onIdle } from '../util/schedulers';
 import { getCardNftImageUrl } from '../util/url';
+import useForceUpdate from './useForceUpdate';
 import useLastCallback from './useLastCallback';
 
 interface CardArtwork {
@@ -27,12 +28,12 @@ const retainCountBySrc = new Map<string, number>();
 const accountCardSrcs = new Set<string>();
 
 // Nothing is drawn under the card face, so the hook keeps the last loaded artwork until the next one is ready
-export default function useCardArtwork(nft?: ApiNft, isGram = false) {
-  const defaultImageUrl = getDefaultCardImageUrl(isGram);
+export default function useCardArtwork(nft?: ApiNft, isGramWallet = false) {
+  const defaultImageUrl = getDefaultCardImageUrl(isGramWallet);
   const imageSrc = nft ? getCardNftImageUrl(nft) : defaultImageUrl;
   const [artwork, setArtwork] = useState<CardArtwork>(() => {
-    const readyUrl = nft && readyUrlBySrc.get(imageSrc);
-    return readyUrl ? { nft, imageUrl: readyUrl } : { imageUrl: defaultImageUrl };
+    // At startup a known card has no previous face to crossfade from
+    return nft ? { nft, imageUrl: readyUrlBySrc.get(imageSrc) } : { imageUrl: defaultImageUrl };
   });
   const getNft = useLastCallback(() => nft);
   const shownSrc = artwork.nft && getCardNftImageUrl(artwork.nft);
@@ -72,7 +73,7 @@ export default function useCardArtwork(nft?: ApiNft, isGram = false) {
 /** The artwork URL for a still card picture. It is shared with `useCardArtwork`, so each image is in memory once. */
 export function useCardArtworkUrl(nft?: ApiNft) {
   const src = nft && getCardNftImageUrl(nft);
-  const [imageUrl, setImageUrl] = useState(src && readyUrlBySrc.get(src));
+  const forceUpdate = useForceUpdate();
 
   useRetainCardArtwork(src);
 
@@ -81,8 +82,8 @@ export function useCardArtworkUrl(nft?: ApiNft) {
 
     let isCancelled = false;
 
-    void loadCardArtwork(src, true).then((url) => {
-      if (!isCancelled) setImageUrl(url);
+    void loadCardArtwork(src, true).then(() => {
+      if (!isCancelled) forceUpdate();
     }, (error: unknown) => {
       logDebugError('useCardArtworkUrl', error);
     });
@@ -90,22 +91,24 @@ export function useCardArtworkUrl(nft?: ApiNft) {
     return () => {
       isCancelled = true;
     };
-  }, [src]);
+  }, [src, forceUpdate]);
 
-  return src ? imageUrl : undefined;
+  // The caller draws the frame of the current card, so the picture of the previous one must not stay in it
+  return src && readyUrlBySrc.get(src);
+}
+
+export function preloadCardArtwork(nft: ApiNft) {
+  const src = getCardNftImageUrl(nft);
+  accountCardSrcs.add(src);
+  return loadCardArtwork(src, true).catch(() => undefined);
 }
 
 export function preloadCardArtworks(nfts: ApiNft[]) {
   const [nft, ...rest] = nfts;
   if (!nft) return;
 
-  const src = getCardNftImageUrl(nft);
-  accountCardSrcs.add(src);
-
   onIdle(() => {
-    void loadCardArtwork(src, true)
-      .catch(() => undefined)
-      .finally(() => preloadCardArtworks(rest));
+    void preloadCardArtwork(nft).finally(() => preloadCardArtworks(rest));
   });
 }
 

@@ -1,25 +1,24 @@
 import type { StoredDappConnection } from '../../../api/dappProtocols/storage';
-import type {
-  ApiNft, ApiPerpsAccountPosition, ApiPerpsMarketAsset, ApiSite, ApiWalletWithVersionInfo,
+import type { ApiPerpsAccountPosition, ApiSite, ApiWalletWithVersionInfo,
 } from '../../../api/types';
-import type { Account } from '../../../global/types';
-import type { LangFn } from '../../../util/langProvider';
+import type { Account, UserSwapToken, UserToken } from '../../../global/types';
 import type { SearchActionAvailability, SearchResultDocument, SearchSettingAvailability } from './sources';
 import { SettingsState } from '../../../global/types';
 
+import { MYCOIN_MAINNET, MYCOIN_TESTNET, TON_USDT_MAINNET, TON_USDT_TESTNET } from '../../../config';
+import { getChainConfig, getSupportedChains } from '../../../util/chain';
 import { searchDocuments } from '../../../util/search/searchEngine';
+import { makeSearchMarket, makeSearchNft, searchLang as lang } from '../../../../tests/helpers/search';
 import {
   buildActionDocuments,
   buildAppDocuments,
-  buildExternalWalletDocument,
   buildFuturesMarketDocuments,
   buildSettingDocuments,
   buildSiteDocuments,
+  buildTokenDocuments,
   buildWalletDocuments,
   getHasHiddenNfts,
 } from './sources';
-
-const lang = ((key: string) => key) as unknown as LangFn;
 
 const ACTIONS_AVAILABLE: SearchActionAvailability = {
   isViewMode: false,
@@ -59,7 +58,8 @@ function getIds(documents: SearchResultDocument[]) {
 }
 
 function findIds(documents: SearchResultDocument[], query: string) {
-  return searchDocuments(documents, query).map(({ document }) => document.id);
+  return searchDocuments(documents, query, () => ({ preferences: [], priorities: [] }))
+    .map(({ document }) => document.id);
 }
 
 function getSettingStates(availability: Partial<SearchSettingAvailability>) {
@@ -72,26 +72,14 @@ function makeVersion(version: ApiWalletWithVersionInfo['version'], lastTxId?: st
   return { address: `UQ-${version}`, balance: 0n, version, lastTxId } as ApiWalletWithVersionInfo;
 }
 
-function makeNft(partial: Partial<ApiNft> = {}): ApiNft {
-  return {
-    chain: 'ton',
-    interface: 'default',
-    index: 0,
-    address: 'EQ-nft',
-    isOnSale: false,
-    metadata: {},
-    ...partial,
-  };
-}
-
 describe('buildActionDocuments', () => {
   it('offers every action of the home screen', () => {
     expect(getIds(buildActionDocuments(lang, ACTIONS_AVAILABLE))).toEqual([
-      'action:fund',
-      'action:send',
-      'action:swap',
-      'action:earn',
-      'action:buyWithCard',
+      'fund',
+      'send',
+      'swap',
+      'earn',
+      'buyWithCard',
     ]);
   });
 
@@ -107,17 +95,18 @@ describe('buildActionDocuments', () => {
       canBuyWithCard: false,
     });
 
-    expect(getIds(documents)).toEqual(['action:fund', 'action:send']);
+    expect(getIds(documents)).toEqual(['fund', 'send']);
   });
 
   it('finds an action by its title, alias and keyword', () => {
     const documents = buildActionDocuments(lang, ACTIONS_AVAILABLE);
 
-    expect(findIds(documents, 'Fund')[0]).toBe('action:fund');
-    expect(findIds(documents, 'receive')[0]).toBe('action:fund');
-    expect(findIds(documents, 'deposit')[0]).toBe('action:fund');
-    expect(findIds(documents, 'trade')[0]).toBe('action:swap');
-    expect(findIds(documents, 'stake')[0]).toBe('action:earn');
+    expect(findIds(documents, 'Fund')[0]).toBe('fund');
+    expect(findIds(documents, 'receive')[0]).toBe('fund');
+    expect(findIds(documents, 'deposit')[0]).toBe('fund');
+    expect(findIds(documents, 'swap')[0]).toBe('swap');
+    expect(findIds(documents, 'trade')[0]).toBe('swap');
+    expect(findIds(documents, 'stake')[0]).toBe('earn');
   });
 });
 
@@ -168,16 +157,16 @@ describe('buildSettingDocuments', () => {
   it('finds a setting by its alias and keyword', () => {
     const documents = buildSettingDocuments(lang, SETTINGS_BASE);
 
-    expect(findIds(documents, 'theme')[0]).toBe(`setting:${SettingsState.Appearance}`);
-    expect(findIds(documents, 'dark mode')[0]).toBe(`setting:${SettingsState.Appearance}`);
-    expect(findIds(documents, 'sounds')[0]).toBe(`setting:${SettingsState.PushNotifications}`);
+    expect(findIds(documents, 'theme')[0]).toBe('appearance');
+    expect(findIds(documents, 'dark mode')[0]).toBe('appearance');
+    expect(findIds(documents, 'sounds')[0]).toBe('notifications');
   });
 });
 
 describe('getHasHiddenNfts', () => {
   it('counts the NFTs hidden by the user, by the indexer and as unverified', () => {
-    const plainNft = makeNft({ address: 'EQ-plain' });
-    const unverifiedNft = makeNft({ address: 'EQ-unverified', isUnverified: true });
+    const plainNft = makeSearchNft({ address: 'EQ-plain' });
+    const unverifiedNft = makeSearchNft({ address: 'EQ-unverified', isUnverified: true });
 
     expect(getHasHiddenNfts({ [plainNft.address]: plainNft })).toBe(false);
     expect(getHasHiddenNfts({ [plainNft.address]: plainNft }, [plainNft.address])).toBe(true);
@@ -194,20 +183,16 @@ describe('buildWalletDocuments', () => {
   ];
   const documents = buildWalletDocuments(accounts);
 
-  it('ranks own wallets above view-only ones', () => {
-    expect(documents.map(({ typePriority }) => typePriority)).toEqual([1000, 900]);
-  });
-
-  it('finds a wallet by its name and its exact domain', () => {
-    expect(findIds(documents, 'sav')).toEqual(['wallet:1-mainnet']);
-    expect(findIds(documents, 'alice.ton')).toEqual(['wallet:0-mainnet']);
-    expect(findIds(documents, 'alice')).toEqual([]);
+  it('finds a wallet by its name and by its domain in full or in part', () => {
+    expect(findIds(documents, 'sav')).toEqual(['1-mainnet']);
+    expect(findIds(documents, 'alice.ton')).toEqual(['0-mainnet']);
+    expect(findIds(documents, 'ali')).toEqual(['0-mainnet']);
   });
 
   it('finds a wallet by a part of its address from 4 characters', () => {
-    expect(findIds(documents, 'VzrZ')).toEqual(['wallet:0-mainnet']);
+    expect(findIds(documents, 'VzrZ')).toEqual(['0-mainnet']);
     expect(findIds(documents, 'Vzr')).toEqual([]);
-    expect(findIds(documents, ADDRESS)).toEqual(['wallet:0-mainnet']);
+    expect(findIds(documents, ADDRESS)).toEqual(['0-mainnet']);
   });
 });
 
@@ -233,8 +218,8 @@ describe('buildSiteDocuments', () => {
   it('finds a site by its title and its address', () => {
     const documents = buildSiteDocuments([CATALOG_URL, 'https://news.site.org/today'], {}, catalogSites);
 
-    expect(findIds(documents, 'example')).toEqual([`site:${CATALOG_URL}`]);
-    expect(findIds(documents, 'today')).toEqual(['site:https://news.site.org/today']);
+    expect(findIds(documents, 'example')).toEqual([`${CATALOG_URL}/`]);
+    expect(findIds(documents, 'today')).toEqual(['https://news.site.org/today']);
   });
 });
 
@@ -248,67 +233,101 @@ describe('buildAppDocuments', () => {
     { url: 'https://dedust.io', name: 'DeDust', connectedAt: 2 } as StoredDappConnection,
   ];
 
-  it('ranks a connected app above a catalog one and adds the connected apps missing from the catalog', () => {
+  it('tells the connected apps of the catalog and adds the ones missing from it', () => {
     const documents = buildAppDocuments(catalogSites, dapps);
 
-    expect(documents.map(({ id, typePriority }) => [id, typePriority])).toEqual([
-      ['app:https://app.ston.fi', 1500],
-      ['app:https://getgems.io', 500],
-      ['app:https://dedust.io', 1500],
-    ]);
-  });
-
-  it('tells the Telegram mini apps apart by their bots, and ignores `www.` in a host', () => {
-    const documents = buildAppDocuments([
-      { url: 'https://t.me/wallet', name: 'Wallet', description: '' } as ApiSite,
-      { url: 'https://t.me/notcoin_bot/app', name: 'Notcoin', description: '' } as ApiSite,
-      { url: 'https://www.getgems.io', name: 'Getgems', description: '' } as ApiSite,
-    ], [
-      { url: 'https://t.me/Wallet?startapp=1', name: 'Wallet', connectedAt: 1 } as StoredDappConnection,
-      { url: 'https://getgems.io', name: 'Getgems', connectedAt: 2 } as StoredDappConnection,
-    ]);
-
-    expect(documents.map(({ id, typePriority }) => [id, typePriority])).toEqual([
-      ['app:https://t.me/wallet', 1500],
-      ['app:https://t.me/notcoin_bot/app', 500],
-      ['app:https://www.getgems.io', 1500],
+    expect(documents.map(({ id, payload }) => [id, payload.kind === 'app' && payload.isConnected])).toEqual([
+      ['app.ston.fi', true],
+      ['getgems.io', undefined],
+      ['dedust.io', true],
     ]);
   });
 });
 
-describe('buildExternalWalletDocument', () => {
-  it('is found only by its exact domain or address, above every other result', () => {
-    const byDomain = buildExternalWalletDocument({
-      kind: 'externalWallet', chain: 'ton', address: 'UQ-durov', addressName: 'Pavel Durov', domain: 'wolf.t.me',
-    });
-    const byAddress = buildExternalWalletDocument({ kind: 'externalWallet', chain: 'tron', address: 'T-someone' });
-    const documents = [...buildSiteDocuments(['https://wolf.t.me']), byDomain, byAddress];
+describe('buildTokenDocuments', () => {
+  const TOKEN = {
+    tokenId: 'ton:EQ', name: 'Tesla', symbol: 'TSLA', chain: 'ton', amount: 0n, priceUsd: 1,
+  } as UserToken;
 
-    expect(findIds(documents, 'wolf.t.me')).toEqual([byDomain.id, 'site:https://wolf.t.me']);
-    expect(findIds(documents, 'Pavel')).not.toContain(byDomain.id);
-    expect(findIds(documents, 't-someone')[0]).toBe(byAddress.id);
-    expect(findIds(documents, 'T-some')).not.toContain(byAddress.id);
+  it('finds a token of both lists once, also by what only the swap one says of it', () => {
+    const documents = buildTokenDocuments(lang, 'mainnet', { ton: { address: 'UQ' } }, [TOKEN], [
+      { ...TOKEN, label: 'xStocks', keywords: ['motors'], isPopular: false } as UserSwapToken,
+    ]);
+
+    expect(getIds(documents)).toEqual(['ton:EQ']);
+    expect(findIds(documents, 'xstocks')).toEqual(['ton:EQ']);
+    expect(findIds(documents, 'motors')).toEqual(['ton:EQ']);
+  });
+
+  it('finds a token by the ticker of the swap list that the catalog has only as a keyword', () => {
+    const documents = buildTokenDocuments(lang, 'mainnet', { ton: { address: 'UQ' } }, [
+      { ...TOKEN, tokenId: 'ton:a', name: 'Alpha', symbol: 'OLD', keywords: ['NEWT'] },
+      { ...TOKEN, tokenId: 'ton:b', name: 'Newt Farm', symbol: 'FARM' },
+    ], [{ ...TOKEN, tokenId: 'ton:a', name: 'Alpha', symbol: 'NEWT', isPopular: false } as UserSwapToken]);
+
+    expect(findIds(documents, 'newt')).toEqual(['ton:a', 'ton:b']);
+  });
+
+  it('takes the popularity and the price that only the swap list has, and the rest from the catalog', () => {
+    const catalogToken = { ...TOKEN, amount: 5n, price: 1, totalValue: '5' };
+    const unpricedToken = { ...catalogToken, tokenId: 'ton:unpriced', price: 0, priceUsd: 0, totalValue: '0' };
+    const documents = buildTokenDocuments(lang, 'mainnet', { ton: { address: 'UQ' } }, [catalogToken, unpricedToken], [
+      { ...catalogToken, name: 'Other', price: 3, priceUsd: 3, totalValue: '15', isPopular: true } as UserSwapToken,
+      { ...unpricedToken, price: 3, priceUsd: 3, totalValue: '15', isPopular: false } as UserSwapToken,
+    ]);
+
+    expect(documents.map(({ payload }) => payload.kind === 'token' && payload.token)).toEqual([
+      { ...catalogToken, isPopular: true },
+      { ...unpricedToken, price: 3, priceUsd: 3, totalValue: '15' },
+    ]);
+  });
+
+  it('leaves out the built-in tokens of the other network', () => {
+    const tokens = [TON_USDT_MAINNET, TON_USDT_TESTNET, MYCOIN_MAINNET, MYCOIN_TESTNET] as unknown as UserToken[];
+    const chains = { ton: { address: 'UQ' } };
+
+    expect(getIds(buildTokenDocuments(lang, 'mainnet', chains, tokens)))
+      .toEqual([TON_USDT_MAINNET.tokenId, MYCOIN_MAINNET.tokenId]);
+    expect(getIds(buildTokenDocuments(lang, 'testnet', chains, tokens)))
+      .toEqual([TON_USDT_TESTNET.tokenId, MYCOIN_TESTNET.tokenId]);
+  });
+
+  it.each(['mainnet', 'testnet'] as const)('keeps the stablecoins of every chain on the %s', (network) => {
+    const chains = Object.fromEntries(getSupportedChains().map((chain) => [chain, { address: chain }]));
+    const tokens = getSupportedChains().flatMap((chain) => {
+      const { usdtTokenId, usdcTokenId } = getChainConfig(chain);
+
+      return [usdtTokenId[network], usdcTokenId?.[network]]
+        .filter(Boolean)
+        .map((tokenId) => ({ ...TOKEN, tokenId, chain }));
+    });
+
+    expect(tokens.length).toBeGreaterThan(1);
+    expect(getIds(buildTokenDocuments(lang, network, chains, tokens)).sort())
+      .toEqual(tokens.map(({ tokenId }) => tokenId).sort());
+  });
+
+  it('leaves out the tokens of the chains the wallet lacks', () => {
+    expect(buildTokenDocuments(lang, 'mainnet', { tron: { address: 'T' } }, [TOKEN])).toEqual([]);
   });
 });
 
 describe('buildFuturesMarketDocuments', () => {
-  const BTC = makePerpsAsset({
-    id: 'hyperliquid:hl:BTC', symbol: 'BTC', displayName: 'Bitcoin', keywords: ['digital gold'],
-  });
-  const TSLA = makePerpsAsset({ id: 'hyperliquid:xyz:TSLA', symbol: 'TSLA', label: 'Stock' });
-  const DELISTED = makePerpsAsset({ id: 'hyperliquid:hl:OLD', symbol: 'OLD', isDelisted: true });
+  const BTC = makeSearchMarket('hyperliquid:hl:BTC', 'BTC', { displayName: 'Bitcoin', keywords: ['digital gold'] });
+  const TSLA = makeSearchMarket('hyperliquid:xyz:TSLA', 'TSLA', { label: 'Stock' });
+  const DELISTED = makeSearchMarket('hyperliquid:hl:OLD', 'OLD', { isDelisted: true });
 
   it('finds a market by its name, ticker, label and keyword', () => {
     const documents = buildFuturesMarketDocuments([BTC, TSLA]);
 
-    expect(findIds(documents, 'bitcoin')).toEqual(['futuresMarket:hyperliquid:hl:BTC']);
-    expect(findIds(documents, 'btc')).toEqual(['futuresMarket:hyperliquid:hl:BTC']);
-    expect(findIds(documents, 'digital gold')).toEqual(['futuresMarket:hyperliquid:hl:BTC']);
-    expect(findIds(documents, 'stock')).toEqual(['futuresMarket:hyperliquid:xyz:TSLA']);
+    expect(findIds(documents, 'bitcoin')).toEqual(['hyperliquid:hl:BTC']);
+    expect(findIds(documents, 'btc')).toEqual(['hyperliquid:hl:BTC']);
+    expect(findIds(documents, 'digital gold')).toEqual(['hyperliquid:hl:BTC']);
+    expect(findIds(documents, 'stock')).toEqual(['hyperliquid:xyz:TSLA']);
   });
 
   it('leaves out a delisted market, unless the account holds a position in it', () => {
-    expect(getIds(buildFuturesMarketDocuments([BTC, DELISTED]))).toEqual(['futuresMarket:hyperliquid:hl:BTC']);
+    expect(getIds(buildFuturesMarketDocuments([BTC, DELISTED]))).toEqual(['hyperliquid:hl:BTC']);
 
     const position = makePerpsPosition(DELISTED.id);
     expect(buildFuturesMarketDocuments([BTC, DELISTED], [position]).map(({ payload }) => payload)).toEqual([
@@ -316,17 +335,7 @@ describe('buildFuturesMarketDocuments', () => {
       { kind: 'futuresMarket', asset: DELISTED, position },
     ]);
   });
-
-  it('ranks a market with a position above one without', () => {
-    const documents = buildFuturesMarketDocuments([BTC, TSLA], [makePerpsPosition(TSLA.id)]);
-
-    expect(documents.map(({ typePriority }) => typePriority)).toEqual([-200, -100]);
-  });
 });
-
-function makePerpsAsset(partial: Partial<ApiPerpsMarketAsset>) {
-  return { chain: 'hyperliquid', context: { markPx: '1' }, ...partial } as ApiPerpsMarketAsset;
-}
 
 function makePerpsPosition(assetId: string) {
   return { id: `position-${assetId}`, assetId } as ApiPerpsAccountPosition;

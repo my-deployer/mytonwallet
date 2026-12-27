@@ -1,139 +1,112 @@
 package io.mywallet.app_air.uibrowser.search
 
-import android.os.Build
 import java.text.Normalizer
 import java.util.Locale
 
-/**
- * A single query or field term together with the alternative spellings it can match through, such
- * as a Latin transliteration of a Cyrillic word.
- */
-data class NormalizedSearchTerm(val alternatives: List<String>)
-
-data class NormalizedSearchText(
-    val canonical: String,
-    val transliterated: String?,
-    val terms: List<NormalizedSearchTerm>
+/** A text as the search compares it. Every phrase and word lists its spellings: the original and the Latin one. */
+internal class NormalizedSearchText(
+    val phrases: List<String>,
+    val terms: List<List<String>>,
+    /** Whether whitespace stands between two of the words */
+    val hasSpacedTerms: Boolean
 ) {
-    val phraseAlternatives: List<String>
-        get() {
-            val values = ArrayList<String>(2)
-            if (canonical.isNotEmpty()) values.add(canonical)
-            transliterated?.let { values.add(it) }
-            return values.distinct()
-        }
-
-    val isEmpty: Boolean get() = canonical.isEmpty()
+    val isEmpty: Boolean get() = terms.isEmpty()
 }
 
-data class UniversalSearchQuery(val text: String) {
-    val normalizedText: NormalizedSearchText = SearchTextNormalizer.normalize(text)
-    val normalizedIdentifier: String = SearchTextNormalizer.normalizeIdentifier(text)
-
-    val isEmpty: Boolean get() = normalizedText.isEmpty
-    val termCount: Int get() = normalizedText.terms.size
-
-    /**
-     * Long, unbroken input is much more likely to be an address or another identifier than
-     * human-language text. It may match an exact identifier field, but must not produce incidental
-     * word matches from small address fragments while a query source resolves it.
-     */
-    val requiresExactIdentifierMatch: Boolean
-        get() {
-            val trimmed = text.trim()
-            return trimmed.length >= MIN_IDENTIFIER_LENGTH && trimmed.none { it.isWhitespace() }
-        }
-
-    private companion object {
-        const val MIN_IDENTIFIER_LENGTH = 24
-    }
-}
-
-object SearchTextNormalizer {
-    private val locale: Locale = Locale.US
-
-    // Transliterator arrived in API 29; below that a query keeps only its canonical spelling.
-    private val transliterator by lazy {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            runCatching {
-                android.icu.text.Transliterator.getInstance("Any-Latin; Latin-ASCII")
-            }.getOrNull()
-        } else {
-            null
-        }
-    }
+/** Uses only what every supported Android version has: the platform's ICU transliterator needs API 29 */
+internal object SearchTextNormalizer {
+    private const val TUGRIK_SIGN = '₮'
+    private val COMBINING_MARKS = Regex("\\p{Mn}+")
+    private val CYRILLIC_TO_LATIN = mapOf(
+        'а' to "a", 'б' to "b", 'в' to "v", 'г' to "g", 'д' to "d", 'е' to "e", 'ё' to "e",
+        'ж' to "zh", 'з' to "z", 'и' to "i", 'й' to "y", 'к' to "k", 'л' to "l", 'м' to "m",
+        'н' to "n", 'о' to "o", 'п' to "p", 'р' to "r", 'с' to "s", 'т' to "t", 'у' to "u",
+        'ф' to "f", 'х' to "kh", 'ц' to "ts", 'ч' to "ch", 'ш' to "sh", 'щ' to "shch",
+        'ъ' to "", 'ы' to "y", 'ь' to "", 'э' to "e", 'ю' to "yu", 'я' to "ya",
+        'ґ' to "g", 'є' to "ye", 'і' to "i", 'ї' to "yi", 'ў' to "u"
+    )
 
     fun normalize(text: String): NormalizedSearchText {
-        val canonical = normalizeWords(text)
-        val terms = canonical
-            .split(' ')
-            .filter { it.isNotEmpty() }
-            .map { token ->
-                val alternatives = ArrayList<String>(2)
-                alternatives.add(token)
-                transliterate(token)?.let { transliterated ->
-                    val normalized = normalizeWords(transliterated)
-                    if (normalized.isNotEmpty()) alternatives.add(normalized)
-                }
-                NormalizedSearchTerm(alternatives.distinct())
+        val lowercase = lowercase(text)
+        val terms = ArrayList<List<String>>()
+        var hasSpacedTerms = false
+        var hasSpace = false
+        var index = 0
+        while (index < lowercase.length) {
+            val start = index
+            while (index < lowercase.length) {
+                val codePoint = lowercase.codePointAt(index)
+                if (!isWordPart(codePoint)) break
+                index += Character.charCount(codePoint)
             }
-        val transliterated = transliterate(canonical)
-            ?.let { normalizeWords(it) }
-            ?.takeIf { it.isNotEmpty() && it != canonical }
+            if (index == start) {
+                hasSpace = hasSpace || lowercase[index].isWhitespace()
+                index += Character.charCount(lowercase.codePointAt(index))
+                continue
+            }
 
+            val spellings = spellings(lowercase.substring(start, index))
+            if (spellings.isEmpty()) continue
+            if (terms.isNotEmpty() && hasSpace) hasSpacedTerms = true
+            terms.add(spellings)
+            hasSpace = false
+        }
+
+        val phrase = terms.joinToString(" ") { it.first() }
+        val latinPhrase = terms.joinToString(" ") { it.last() }
         return NormalizedSearchText(
-            canonical = canonical,
-            transliterated = transliterated,
-            terms = terms
+            phrases = if (terms.isEmpty()) emptyList() else listOf(phrase, latinPhrase).distinct(),
+            terms = terms,
+            hasSpacedTerms = hasSpacedTerms
         )
     }
 
-    fun normalizeIdentifier(text: String): String = fold(text).trim()
+    /** Keeps the punctuation, which tells identifiers apart */
+    fun normalizeIdentifier(text: String): String = removeMarks(lowercase(text)).trim()
 
     /** Case and diacritic insensitive prefix test that keeps [prefix].length characters aligned. */
     fun hasPrefix(text: String, prefix: String): Boolean {
         if (text.startsWith(prefix, ignoreCase = true)) return true
-        val folded = fold(text)
-        val foldedPrefix = fold(prefix)
+        val folded = removeMarks(lowercase(text))
+        val foldedPrefix = removeMarks(lowercase(prefix))
         return folded.length == text.length &&
             foldedPrefix.length == prefix.length &&
             folded.startsWith(foldedPrefix)
     }
 
-    /** Folds the text and collapses every non-alphanumeric run into a single separator. */
-    private fun normalizeWords(text: String): String {
-        val folded = fold(text)
-        val result = StringBuilder(folded.length)
-        var needsSeparator = false
-        for (character in folded) {
-            if (character.isLetterOrDigit()) {
-                if (needsSeparator && result.isNotEmpty()) result.append(' ')
-                result.append(character)
-                needsSeparator = false
-            } else {
-                needsSeparator = true
-            }
+    /** The Latin spelling comes last. It is built before the marks are removed, so `й` stays apart from `и`. */
+    private fun spellings(word: String): List<String> {
+        val original = removeMarks(word)
+        if (word.none { it in CYRILLIC_TO_LATIN }) {
+            return if (original.isEmpty()) emptyList() else listOf(original)
         }
-        return result.toString()
+        val latin = removeMarks(
+            buildString { word.forEach { append(CYRILLIC_TO_LATIN[it] ?: it) } }
+        )
+        return listOf(original, latin).filter { it.isNotEmpty() }.distinct()
     }
 
-    /** Case, width, and diacritic insensitive form, so `Tether` and `tèther` compare equal. */
-    private fun fold(text: String): String {
-        if (text.all { it.code < 128 }) return text.lowercase(locale)
-        return Normalizer.normalize(text, Normalizer.Form.NFKD)
-            .replace(DIACRITICS, "")
-            .lowercase(locale)
+    /** Lowercase without character width differences, with every letter and its marks composed */
+    private fun lowercase(text: String): String {
+        val composed = if (isAscii(text)) text else Normalizer.normalize(text, Normalizer.Form.NFKC)
+        return composed.lowercase(Locale.ROOT).replace(TUGRIK_SIGN, 't')
     }
 
-    /**
-     * ICU transliteration is comparatively expensive. The overwhelming majority of token names,
-     * symbols, tokenIds, URLs, and addresses are already ASCII and cannot gain another useful
-     * representation from it.
-     */
-    private fun transliterate(text: String): String? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || text.all { it.code < 128 }) return null
-        return runCatching { transliterator?.transliterate(text) }.getOrNull()
+    private fun removeMarks(text: String): String {
+        if (isAscii(text)) return text
+        val decomposed = Normalizer.normalize(text, Normalizer.Form.NFD)
+        return Normalizer.normalize(decomposed.replace(COMBINING_MARKS, ""), Normalizer.Form.NFC)
     }
 
-    private val DIACRITICS = Regex("\\p{Mn}+")
+    private fun isAscii(text: String): Boolean = text.all { it.code < 128 }
+
+    private fun isWordPart(codePoint: Int): Boolean = when (Character.getType(codePoint).toByte()) {
+        Character.UPPERCASE_LETTER, Character.LOWERCASE_LETTER, Character.TITLECASE_LETTER,
+        Character.MODIFIER_LETTER, Character.OTHER_LETTER,
+        Character.DECIMAL_DIGIT_NUMBER, Character.LETTER_NUMBER, Character.OTHER_NUMBER,
+        Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK
+        -> true
+
+        else -> false
+    }
 }

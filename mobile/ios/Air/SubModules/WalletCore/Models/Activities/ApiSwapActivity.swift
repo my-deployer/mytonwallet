@@ -22,7 +22,7 @@ public struct ApiSwapActivity: BaseActivity, Codable, Equatable, Hashable, Senda
     public let fromAmount: MDouble
     public var to: String
     public var toAmount: MDouble
-    public let networkFee: MDouble? // FIXME: Had to add ? for comatibility
+    public var networkFee: MDouble? // FIXME: Had to add ? for comatibility
     public let swapFee: MDouble? // FIXME: Had to add ? for comatibility
     public let ourFee: MDouble?
     public let cexLabel: ApiSwapCexLabel?

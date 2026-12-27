@@ -50,7 +50,9 @@
 
   aspect-ratio: 16 / 9;
   width: calc(100% + 2rem);
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
+
+  corner-shape: squircle;
 
   &_img {
     display: block;

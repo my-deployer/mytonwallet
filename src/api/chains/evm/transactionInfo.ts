@@ -11,7 +11,7 @@ export async function fetchTransactionById(
   const txId = 'txId' in options ? options.txId : options.txHash;
 
   try {
-    const tx = await fetchEvmTx(chain, network, txId);
+    const tx = await fetchEvmTx(chain, network, txId, walletAddress);
 
     if (!tx) {
       return [];

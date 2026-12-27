@@ -42,6 +42,7 @@ public struct PerpsPositionReceiptDisplayData {
 
     public enum Event {
         case opened
+        case marginChange(previous: BaseCurrencyAmount?, isRemoval: Bool)
         case leverageChanged
         case increased(PerpsPositionChange)
         case reduced(PerpsPositionChange, profitLoss: PerpsPositionDisplayData.Value, entryPrice: String)
@@ -52,6 +53,7 @@ public struct PerpsPositionReceiptDisplayData {
         public var title: String {
             switch self {
             case .opened: lang("Position Opened")
+            case .marginChange(_, let isRemoval): lang(isRemoval ? "Margin Removed" : "Margin Added")
             case .leverageChanged: lang("Leverage")
             case .increased: lang("Position Increased")
             case .reduced: lang("Position Reduced")
@@ -104,15 +106,20 @@ public struct PerpsPositionReceiptDisplayData {
     public var margin: BaseCurrencyAmount
     public var summaryTradeSize: BaseCurrencyAmount?
     var summaryAmount: BaseCurrencyAmount { summaryTradeSize ?? margin }
-    var summaryTone: PerpsValue.Tone { event.outcome == nil ? .neutral : .init(signOf: margin.amount) }
-    var summaryPreviousMargin: BaseCurrencyAmount? { summaryTradeSize == nil ? event.previous?.margin : nil }
+    /// A profit is green, and a loss reads in the text color, as a sent transfer does
+    var summaryTone: PerpsValue.Tone { event.outcome != nil && margin.amount > 0 ? .positive : .neutral }
+    var summaryPreviousMargin: BaseCurrencyAmount? {
+        if case .marginChange(let previous, _) = event { return previous }
+        return summaryTradeSize == nil ? event.previous?.margin : nil
+    }
     var summaryTitle: String? {
         guard summaryAmount.optionalAmount != nil else { return nil }
         // A result is one or the other
-        if event.outcome != nil { return lang(summaryTone == .negative ? "Loss" : "Profit") }
+        if event.outcome != nil { return lang(margin.amount < 0 ? "Loss" : "Profit") }
         if summaryTradeSize != nil { return lang("Trade Size") }
         // What an open or an increase put in, as the activity names it
         switch event {
+        case .marginChange: return lang("Equity")
         case .opened, .increased: return lang("Invested")
         default: return nil
         }
@@ -126,7 +133,7 @@ public struct PerpsPositionReceiptDisplayData {
     /// How far the trade went from the price the user confirmed, once that is worth showing
     public var slippage: PerpsFillSlippage?
     public var paymentAmount: String
-    public let fee: String
+    public var fee: String
     public var feeRows: [PerpsFeeRow] = []
     public var feesAreEstimated = false
     public var remainingCollateral: String?
@@ -143,7 +150,7 @@ public struct PerpsPositionReceiptDisplayData {
             ? [AssetInfoField(id: "closingValue", title: lang("Closing Value"), info: lang("$perps_closing_value_hint"), value: outcome.closingValue)]
             : []
         var prices: [AssetInfoField] = []
-        if Self.isKnownValue(outcome.entryPrice), Self.isKnownValue(outcome.exitPrice) {
+        if Self.isKnownValue(outcome.entryPrice) || Self.isKnownValue(outcome.exitPrice) {
             prices.append(.init(id: "prices", title: lang(event.isLiquidated ? "Entry / Liquidation Price" : "Entry / Exit Price"),
                                 value: outcome.entryPrice + " / " + outcome.exitPrice))
         }
@@ -152,13 +159,14 @@ public struct PerpsPositionReceiptDisplayData {
                                 info: L10n.perpsSlippageReceiptHint(price: slippage.reviewedPrice), value: slippage.value))
         }
         let sections: [[AssetInfoField]] = [
-            [.init(id: "invested", title: lang("Invested"), info: lang("$perps_invested_hint"), value: outcome.invested)] + result,
+            [.init(id: "invested", title: lang("Invested"), info: PerpsFormatting.investedHint, value: outcome.invested)] + result,
             [.init(id: "size", title: positionSizeTitle, info: isTradeSize ? nil : lang("$perps_position_size_details_hint"), value: positionSize)] + prices,
             [.init(id: "heldDuration", title: lang("Time in Position"), value: outcome.heldDuration ?? "")],
-            [.init(id: "received", title: lang("You Received"), value: paymentAmount)]
-                + (availableFeeRows.isEmpty ? [.init(id: "fee", title: lang("Fees"), info: lang("$perps_fees_hint"), value: fee)] : []),
+            [.init(id: "received", title: lang("You Received"), value: paymentAmount),
+             .init(id: "fee", title: lang("Fees"), info: lang("$perps_fees_hint"), value: fee)],
         ]
-        return sections.map { $0.filter { Self.isKnownValue($0.value) } }.filter { !$0.isEmpty }
+        return sections.map { $0.filter { Self.isKnownValue($0.value) || ($0.id == "fee" && !availableFeeRows.isEmpty) } }
+            .filter { !$0.isEmpty }
     }
 
     private static func isKnownValue(_ value: String) -> Bool { !value.isEmpty && value != "—" }
@@ -182,7 +190,7 @@ public struct PerpsPositionReceiptDisplayData {
 
     /// A withdrawal has no position, so the receipt reads only the event and leaves the position fields empty.
     public init(balanceWithdrawal: PerpsBalanceWithdrawalReviewDisplayData, timestamp: Int64) {
-        self.init(token: balanceWithdrawal.token, direction: .long, leverage: 0, margin: PerpsFormatting.usd(nil),
+        self.init(token: balanceWithdrawal.token, direction: .long, leverage: 0, margin: PerpsFormatting.baseCurrency(nil),
                   timestamp: timestamp, positionSize: "", price: "",
                   paymentAmount: balanceWithdrawal.formattedReceiveAmount, fee: "", event: .balanceWithdrawal(balanceWithdrawal))
     }

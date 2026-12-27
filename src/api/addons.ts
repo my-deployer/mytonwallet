@@ -1,6 +1,6 @@
 import type { StorageKey } from './storages/types';
 import type {
-  ApiAccountAny, ApiAddonConfigFields, ApiBackendConfig, ApiNetwork, ApiOperation, OnApiUpdate,
+  ApiAccountAny, ApiAddonConfigFields, ApiBackendConfig, ApiNetwork, OnApiUpdate,
 } from './types';
 
 /**
@@ -25,17 +25,6 @@ export interface ApiAddon {
   ) => { stop: NoneToVoidFunction } | undefined;
   /** The fields the addon adds to `updateConfig`, given whether the config turns it on */
   getConfigFields?: (isEnabled: boolean) => ApiAddonConfigFields;
-  /** Handlers of the operation kinds the addon adds */
-  operations?: Record<string, ApiAddonOperationHandler>;
-}
-
-export interface ApiAddonOperationHandler {
-  resume: (operation: ApiOperation, enclaveToken?: string) => Promise<ApiOperation>;
-  isSigning: (operation: ApiOperation) => boolean;
-  /** Upgrades an operation stored by an older version */
-  migrate?: (operation: ApiOperation) => ApiOperation;
-  /** Called after each write of an operation, with the record it replaced; it must return at once */
-  onSave?: (previous: ApiOperation | undefined, operation: ApiOperation) => void;
 }
 
 let apiAddon: ApiAddon | undefined;
@@ -48,8 +37,4 @@ export function setApiAddons(list: ApiAddon[]) {
 
 export function getApiAddon() {
   return apiAddon;
-}
-
-export function getApiAddonOperationHandler(kind: string) {
-  return apiAddon?.operations?.[kind];
 }

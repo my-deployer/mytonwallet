@@ -22,6 +22,9 @@ import io.mywallet.app_air.icons.R
 import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.commonViews.AccountIconView
 import io.mywallet.app_air.uicomponents.commonViews.TelegramAvatarView
+import io.mywallet.app_air.uicomponents.commonViews.successToast.ActivityWaiter
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToast
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastOverlay
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.buildConfirmWithTelegramTitle
@@ -79,7 +82,9 @@ class MfaActionConfirmVC(
     private val isUnstake: Boolean = false,
     private val onConfirmed: ((txHash: String?) -> Unit)? = null,
     private val onFinishOverride: ((txHash: String?) -> Unit)? = null,
-    private val onClosedBeforeFinish: ((wasMfaConfirmed: Boolean, txHash: String?) -> Unit)? = null
+    private val onClosedBeforeFinish: ((wasMfaConfirmed: Boolean, txHash: String?) -> Unit)? = null,
+    /** The end of the approved action, which a tap opens the activity of */
+    private val successToast: SuccessToast? = null
 ) : WViewController(context),
     WalletCore.EventObserver {
     @Suppress("PropertyName")
@@ -391,8 +396,10 @@ class MfaActionConfirmVC(
         )
     }
 
-    private fun matchesPendingTxHash(activity: MApiTransaction): Boolean {
-        val hash = pendingTxHash ?: return false
+    private fun matchesPendingTxHash(activity: MApiTransaction): Boolean =
+        pendingTxHash?.let { matchesTxHash(activity, it) } ?: false
+
+    private fun matchesTxHash(activity: MApiTransaction, hash: String): Boolean {
         if (activity.parsedTxId.hash == hash) return true
         if (activity.externalMsgHashNorm == hash) return true
         return activity.getTxHash() == hash
@@ -412,6 +419,39 @@ class MfaActionConfirmVC(
         val onFinishOverride = onFinishOverride
         if (onFinishOverride != null) {
             onFinishOverride(txHash)
+            return
+        }
+        val navigationController = navigationController
+        if (successToast != null && navigationController != null) {
+            val payoutAt = estimatedUnstakePayoutAt.takeIf { accountId == unstakeAccountId }
+            // The activity can come after the wait for it ended, so the toast keeps looking for it as the send's does
+            val waiter = if (matchedActivity == null && accountId != null && txHash != null) {
+                ActivityWaiter(accountId, payoutAt, isUnstake) { matchesTxHash(it, txHash) }
+            } else {
+                null
+            }
+            SuccessToastOverlay.play(
+                navigationController,
+                successToast,
+                onCovered = {
+                    navigationController.window.dismissNav(navigationController)
+                    onConfirmed?.invoke(txHash)
+                },
+                onTap = if (matchedActivity != null && accountId != null) {
+                    {
+                        WalletCore.notifyEvent(
+                            WalletEvent.OpenActivity(
+                                accountId,
+                                matchedActivity,
+                                estimatedUnstakePayoutAt = payoutAt,
+                                isUnstakeResult = isUnstake
+                            )
+                        )
+                    }
+                } else {
+                    waiter?.let { activityWaiter -> { activityWaiter.open() } }
+                }
+            )
             return
         }
         navigationController?.window?.dismissLastNav {

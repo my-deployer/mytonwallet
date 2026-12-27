@@ -6,9 +6,13 @@ $listHorizontalPadding: 1rem;
   --color-site-border: linear-gradient(var(--color-accent) 0 0);
 
   cursor: var(--custom-cursor, pointer);
+
   position: relative;
+
   max-width: max-content;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
+
+  corner-shape: squircle;
 
   @include mixins.transition('background-color 150ms, color 150ms');
 
@@ -44,7 +48,9 @@ $listHorizontalPadding: 1rem;
   aspect-ratio: 1;
   width: 11.5625rem;
   height: auto;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
+
+  corner-shape: squircle;
 
   &.extended {
     aspect-ratio: 2 / 1;
@@ -124,7 +130,9 @@ $listHorizontalPadding: 1rem;
     bottom: 0;
     left: 0;
 
-    border-radius: 0 0 var(--border-radius-default) var(--border-radius-default);
+    border-radius: 0 0 var(--border-radius-block) var(--border-radius-block);
+
+    corner-shape: squircle;
   }
 
   &::after {

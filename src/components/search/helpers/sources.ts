@@ -2,6 +2,7 @@ import type { UiAddonSearchItem } from '../../../addons';
 import type { AgentThreadListItemV2 } from '../../../api/agentV2/protocol/types';
 import type { StoredDappConnection } from '../../../api/dappProtocols/storage';
 import type {
+  ApiNetwork,
   ApiNft,
   ApiPerpsAccountPosition,
   ApiPerpsMarketAsset,
@@ -10,25 +11,35 @@ import type {
 } from '../../../api/types';
 import type { Account, AccountState, UserSwapToken, UserToken } from '../../../global/types';
 import type { LangFn } from '../../../util/langProvider';
-import type { SearchDocument, SearchFieldValue, SearchHit } from '../../../util/search/searchEngine';
+import type { SearchDocument, SearchField, SearchFieldValue } from '../../../util/search/searchEngine';
 import type { TokenType } from '../../../util/tokenSearch';
 import type { SettingsAvailability } from '../../settings/helpers/settingsAvailability';
-import type { SearchActionEntry, SearchAppEntry, SearchResult, SearchSettingEntry } from '../types';
+import type { SearchAppEntry, SearchResult } from '../types';
+import type { AddressMatch } from './addressLookup';
 
+import { MYCOIN_MAINNET, MYCOIN_TESTNET } from '../../../config';
 import { buildNftCollectionIndex, getIsNftHideable, getIsNftVisible } from '../../../global/helpers/nfts';
 import { getAccountTitle } from '../../../util/account';
-import isViewAccount from '../../../util/isViewAccount';
-import { buildCollectionByKey } from '../../../util/iteratees';
+import { getChainStablecoinTokenIds, getSupportedChains } from '../../../util/chain';
+import compareCodePoints from '../../../util/compareCodePoints';
+import { buildCollectionByKey, compact, unique } from '../../../util/iteratees';
 import { buildSearchFields } from '../../../util/search/searchEngine';
 import { findSiteByUrl } from '../../../util/sites';
-import { buildTokenSearchDocument, compareTokenHits } from '../../../util/tokenSearch';
-import { getHostnameFromUrl, safeParseUrl } from '../../../util/url';
+import { getIsPopularToken, getTokenSearchFields } from '../../../util/tokenSearch';
+import { getHostnameFromUrl } from '../../../util/url';
+import withCache from '../../../util/withCache';
 import { getAgentThreadTitle } from '../../agentV2/agentThreadListSections';
 import { isListedAsset } from '../../futures/helpers/buildPerpsSections';
 import { getIsSettingAvailable, getIsWalletVersionListed } from '../../settings/helpers/settingsAvailability';
+import { getAccountWalletIds } from './addressLookup';
 import { SEARCH_ACTION_ENTRIES, SEARCH_SETTING_ENTRIES } from './appEntries';
+import { getAppId, getPageId, getResultId } from './resultIdentity';
 
 export type SearchResultDocument = SearchDocument<SearchResult>;
+
+type AppRecord = Pick<
+  Extract<SearchResult, { kind: 'app' }>, 'url' | 'name' | 'description' | 'iconUrl' | 'isExternal'
+>;
 
 export interface SearchActionAvailability {
   isViewMode: boolean;
@@ -47,56 +58,52 @@ export interface SearchSettingAvailability {
   walletVersions?: ApiWalletWithVersionInfo[];
 }
 
-// Type priorities of the iOS universal search. The token ones come from `buildTokenSearchDocument`.
-const EXTERNAL_WALLET_PRIORITY = 1600;
-const CONNECTED_APP_PRIORITY = 1500;
-const NFT_PRIORITY = 1200;
-const COLLECTION_PRIORITY = 1100;
-const OWN_WALLET_PRIORITY = 1000;
-const VIEW_WALLET_PRIORITY = 900;
-const ACTION_PRIORITY = 800;
-const SETTING_PRIORITY = 700;
-const CATALOG_APP_PRIORITY = 500;
-const SITE_PRIORITY = 400;
-const RECENT_SEARCH_PRIORITY = 300;
-const CHAT_PRIORITY = 200;
-// Below every token, so a token that shares the name or the ticker of a market ranks above it
-const HELD_FUTURES_MARKET_PRIORITY = -100;
-const FUTURES_MARKET_PRIORITY = -200;
-const ADDON_ITEM_PRIORITY = -300;
-
 const WALLET_ADDRESS_MIN_SUBSTRING_LENGTH = 4;
-const TELEGRAM_HOSTS = new Set(['t.me', 'telegram.me']);
-const WWW_PREFIX_REGEX = /^www\./;
 
-/** The token catalog with the swap tokens it lacks, limited to the networks of the account */
+const getBuiltInTokenIds = withCache((network: ApiNetwork) => new Set(compact([
+  (network === 'mainnet' ? MYCOIN_MAINNET : MYCOIN_TESTNET).tokenId,
+  ...getSupportedChains().flatMap((chain) => getChainStablecoinTokenIds(chain, network)),
+])));
+
+/** Merges the two records of a token that both the catalog and the swap list have */
 export function buildTokenDocuments(
   lang: LangFn,
+  network: ApiNetwork,
   accountChains: Account['byChain'],
-  catalogTokens?: UserToken[],
-  swapTokens?: UserSwapToken[],
-  trackedTokenIds?: string[],
+  catalogTokens: UserToken[] = [],
+  swapTokens: UserSwapToken[] = [],
 ): SearchResultDocument[] {
-  const documents: SearchResultDocument[] = [];
-  const addedTokenIds = new Set<string>();
+  const documentsByTokenId = new Map<string, SearchResultDocument>();
 
-  function addToken(token: TokenType) {
-    if (addedTokenIds.has(token.tokenId) || !(token.chain in accountChains)) return;
+  for (const token of [...catalogTokens, ...swapTokens]) {
+    if (!(token.chain in accountChains) || getIsOtherNetworkToken(token.tokenId, network)) continue;
 
-    addedTokenIds.add(token.tokenId);
-    const payload: SearchResult = { kind: 'token', token };
-    documents.push(buildTokenSearchDocument(lang, token, `token:${token.tokenId}`, payload, trackedTokenIds));
+    const document = documentsByTokenId.get(token.tokenId);
+    if (!document) {
+      documentsByTokenId.set(token.tokenId, buildDocument({ kind: 'token', token }, getTokenSearchFields(lang, token)));
+      continue;
+    }
+
+    const extraFields = buildExtraTokenFields(document.fields, token);
+    if (extraFields.length) document.fields = [...document.fields, ...extraFields];
+
+    const { payload } = document;
+    if (payload.kind === 'token') {
+      document.payload = { ...payload, token: mergeSwapToken(payload.token, token), swapToken: token };
+    }
   }
 
-  catalogTokens?.forEach(addToken);
-  swapTokens?.forEach(addToken);
-
-  return documents;
+  return [...documentsByTokenId.values()];
 }
 
-/** Ranks the results with the token rules of the token search, so a look-alike never outranks trusted USDT */
-export function compareResultHits(a: SearchHit<SearchResult>, b: SearchHit<SearchResult>) {
-  return compareTokenHits(a, b, getResultToken(a.document.payload), getResultToken(b.document.payload));
+export function markTokenDocumentsAtAddress(
+  documents: SearchResultDocument[], { field, tokenIds }: AddressMatch,
+): SearchResultDocument[] {
+  return documents.map((document) => (
+    document.payload.kind === 'token' && tokenIds.has(document.id)
+      ? { ...document, fields: [...document.fields, field], payload: { ...document.payload, isAtAddress: true } }
+      : document
+  ));
 }
 
 /** The visible NFTs of the account and the collections they belong to */
@@ -113,32 +120,25 @@ export function buildCollectibleDocuments(
   for (const nft of Object.values(nftsByAddress)) {
     if (!getIsNftVisible(nft, blacklistedSet, whitelistedSet, areUnverifiedNftsHidden)) continue;
 
-    documents.push({
-      id: `nft:${nft.chain}_${nft.address}`,
-      typePriority: NFT_PRIORITY,
-      fields: buildSearchFields([
-        [nft.name, 'title'],
-        [nft.collectionName, 'alias'],
-        [nft.address, 'address'],
-        [nft.description, 'description'],
-      ]),
-      payload: { kind: 'nft', nft },
-    });
+    documents.push(buildDocument({ kind: 'nft', nft }, buildSearchFields([
+      [nft.name, 'title'],
+      [nft.collectionName, 'alias'],
+      [nft.address, 'address'],
+      [nft.description, 'description'],
+    ])));
   }
 
   const { byKey } = buildNftCollectionIndex(
     nftsByAddress, blacklistedAddresses, whitelistedAddresses, areUnverifiedNftsHidden,
   );
-  for (const [key, collection] of byKey) {
-    const { name } = collection;
+  for (const collection of byKey.values()) {
+    const { name, address } = collection;
     if (!name) continue;
 
-    documents.push({
-      id: `collection:${key}`,
-      typePriority: COLLECTION_PRIORITY,
-      fields: buildSearchFields([[name, 'title'], [collection.address, 'address']]),
-      payload: { kind: 'collection', collection: { ...collection, name } },
-    });
+    documents.push(buildDocument(
+      { kind: 'collection', collection: { ...collection, name } },
+      buildSearchFields([[name, 'title'], [address, 'address']]),
+    ));
   }
 
   return documents;
@@ -156,36 +156,44 @@ export function getHasHiddenNfts(
 }
 
 /**
- * The Explore catalog and the connected apps. A catalog app connected to the account ranks as a connected one,
- * and a connected app missing from the catalog gets a document of its own. A catalog app and a connected app are the
- * same app when `getAppIdentity` of their links is the same.
+ * The Explore catalog and the connected apps, each app once (`getAppId`). An app opens the first of its catalog links,
+ * and without any the first of its connected ones by their text. It is found by what all of its records say.
  */
-export function buildAppDocuments(catalogSites?: ApiSite[], dapps?: StoredDappConnection[]): SearchResultDocument[] {
-  const connectedIdentities = new Set(dapps?.map(({ url }) => getAppIdentity(url)));
-  const catalogIdentities = new Set<string>();
-  const addedUrls = new Set<string>();
-  const documents: SearchResultDocument[] = [];
+export function buildAppDocuments(
+  catalogSites: ApiSite[] = [], dapps: StoredDappConnection[] = [],
+): SearchResultDocument[] {
+  const connectedApps = [...dapps].sort((a, b) => compareCodePoints(a.url, b.url));
+  const connectedIds = new Set(connectedApps.map(({ url }) => getAppId(url)));
+  const recordsById = new Map<string, AppRecord[]>();
 
-  catalogSites?.forEach(({ url, name, description, icon, isExternal }) => {
-    if (addedUrls.has(url)) return;
+  function addRecord(record: AppRecord) {
+    const id = getAppId(record.url);
+    const records = recordsById.get(id);
+    if (records) {
+      records.push(record);
+    } else {
+      recordsById.set(id, [record]);
+    }
+  }
 
-    const identity = getAppIdentity(url);
-    addedUrls.add(url);
-    catalogIdentities.add(identity);
-    documents.push(buildAppDocument(
-      { kind: 'app', url, name, description, iconUrl: icon, isExternal },
-      connectedIdentities.has(identity),
-    ));
+  catalogSites.forEach(({ url, name, description, icon, isExternal }) => {
+    addRecord({ url, name, description, iconUrl: icon, isExternal });
+  });
+  connectedApps.forEach(({ url, name, iconUrl }) => {
+    addRecord({ url, name, iconUrl });
   });
 
-  dapps?.forEach(({ url, name, iconUrl }) => {
-    if (catalogIdentities.has(getAppIdentity(url)) || addedUrls.has(url)) return;
-
-    addedUrls.add(url);
-    documents.push(buildAppDocument({ kind: 'app', url, name, iconUrl }, true));
-  });
-
-  return documents;
+  return [...recordsById].map(([id, records]) => buildDocument({
+    ...records[0],
+    kind: 'app',
+    isConnected: connectedIds.has(id) || undefined,
+    pageUrls: unique(records.map(({ url }) => url)),
+  }, buildSearchFields([
+    ...records.map(({ name }): SearchFieldValue => [name, 'title']),
+    ...records.map(({ description }): SearchFieldValue => [description, 'description']),
+    ...records.map(({ url }): SearchFieldValue => [url, 'url']),
+    ...records.map(({ url }): SearchFieldValue => [getHostnameFromUrl(url), 'domain']),
+  ])));
 }
 
 /**
@@ -208,12 +216,7 @@ export function buildFuturesMarketDocuments(
       values.push([keyword, 'keyword']);
     }
 
-    documents.push({
-      id: `futuresMarket:${asset.id}`,
-      typePriority: position ? HELD_FUTURES_MARKET_PRIORITY : FUTURES_MARKET_PRIORITY,
-      fields: buildSearchFields(values),
-      payload: { kind: 'futuresMarket', asset, position },
-    });
+    documents.push(buildDocument({ kind: 'futuresMarket', asset, position }, buildSearchFields(values)));
   }
 
   return documents;
@@ -223,59 +226,55 @@ export function buildFuturesMarketDocuments(
 export function buildAddonItemDocuments(items: UiAddonSearchItem[]): SearchResultDocument[] {
   const documentsById = new Map<string, SearchResultDocument>();
   for (const item of items) {
-    const document = buildAddonItemDocument(item, true);
-    if (!documentsById.has(document.id)) documentsById.set(document.id, document);
+    if (documentsById.has(item.key)) continue;
+
+    documentsById.set(item.key, buildDocument(
+      { kind: 'addonItem', item, isFeatured: true },
+      buildSearchFields([[item.title, 'title'], [item.originalTitle, 'title']]),
+    ));
   }
 
   return [...documentsById.values()];
 }
 
 /**
- * The items the addon found, in its order. They are never searched, and one that the addon shows at once too keeps its
- * document among `featuredDocuments`, so it shows once.
+ * The items the addon found, in its order. They are never searched, and one that the addon shows at once too is the same
+ * result as among `featuredDocuments`, so it shows once.
  */
-export function buildFoundAddonItemDocuments(
+export function buildFoundAddonItemResults(
   items: UiAddonSearchItem[], featuredDocuments: SearchResultDocument[],
-): SearchResultDocument[] {
+): SearchResult[] {
   const featuredById = buildCollectionByKey(featuredDocuments, 'id');
 
-  return items.map((item) => {
-    const document = buildAddonItemDocument(item);
-
-    return featuredById[document.id] ?? document;
-  });
+  return items.map((item) => featuredById[item.key]?.payload ?? { kind: 'addonItem', item });
 }
 
-/** Every wallet of the network: by its name and domains, and by any part of its address from 4 characters */
-export function buildWalletDocuments(accounts: Array<[string, Account]>): SearchResultDocument[] {
+export function buildWalletDocuments(
+  accounts: Array<[string, Account]>, addressMatch?: AddressMatch,
+): SearchResultDocument[] {
   return accounts.map(([accountId, account]) => {
-    const fields = buildSearchFields([[getAccountTitle(account), 'title']]);
-    for (const { address, domain } of Object.values(account.byChain)) {
-      if (domain) fields.push({ kind: 'domain', value: domain });
-      fields.push({ kind: 'address', value: address, minSubstringLength: WALLET_ADDRESS_MIN_SUBSTRING_LENGTH });
-    }
+    const chainWallets = Object.values(account.byChain);
+    const isAtAddress = addressMatch && getAccountWalletIds(account).some((id) => addressMatch.walletIds.has(id));
+    const fields: SearchField[] = [
+      ...buildSearchFields([[getAccountTitle(account), 'title']]),
+      ...unique(compact(chainWallets.map(({ domain }) => domain))).map((domain): SearchField => (
+        { kind: 'domain', value: domain, isText: true }
+      )),
+      ...unique(chainWallets.map(({ address }) => address)).map((address): SearchField => (
+        { kind: 'address', value: address, minSubstringLength: WALLET_ADDRESS_MIN_SUBSTRING_LENGTH }
+      )),
+      ...(isAtAddress ? [addressMatch.field] : []),
+    ];
+    const payload: SearchResult = { kind: 'wallet', accountId, account, ...(isAtAddress && { isAtAddress }) };
 
-    return {
-      id: `wallet:${accountId}`,
-      typePriority: isViewAccount(account.type) ? VIEW_WALLET_PRIORITY : OWN_WALLET_PRIORITY,
-      fields,
-      payload: { kind: 'wallet', accountId, account },
-    };
+    return { ...buildDocument(payload, fields), isFoundByLongTitle: true };
   });
 }
 
-/** A wallet found by its typed address or domain. Only the same address or domain matches it. */
-export function buildExternalWalletDocument(
-  wallet: Extract<SearchResult, { kind: 'externalWallet' }>,
-): SearchResultDocument {
-  const { chain, address, domain } = wallet;
-
-  return {
-    id: `externalWallet:${chain}:${address}`,
-    typePriority: EXTERNAL_WALLET_PRIORITY,
-    fields: [domain ? { kind: 'domain', value: domain } : { kind: 'address', value: address }],
-    payload: wallet,
-  };
+export function buildExternalWalletDocuments(
+  wallets: Extract<SearchResult, { kind: 'externalWallet' }>[], { field }: AddressMatch,
+): SearchResultDocument[] {
+  return wallets.map((wallet) => buildDocument(wallet, [field]));
 }
 
 /** The actions of the home screen buttons. A view-only wallet has none. */
@@ -298,7 +297,7 @@ export function buildActionDocuments(
           return true;
       }
     })
-    .map((entry) => buildActionDocument(lang, entry));
+    .map((entry) => buildDocument({ kind: 'action', entry }, buildAppEntryFields(lang, entry)));
 }
 
 /** The settings screens, each available under the same conditions as its item in Settings */
@@ -315,106 +314,75 @@ export function buildSettingDocuments(
 
   return SEARCH_SETTING_ENTRIES
     .filter(({ state }) => getIsSettingAvailable(state, settingsAvailability))
-    .map((entry) => buildSettingDocument(lang, entry));
+    .map((entry) => buildDocument({ kind: 'setting', entry }, buildAppEntryFields(lang, entry, entry.subtitleKey)));
 }
 
-/** The browser history, titled from the Explore catalog or by the host */
 export function buildSiteDocuments(
   urls: string[],
   visitDatesByUrl?: Record<string, number>,
   catalogSites?: ApiSite[],
 ): SearchResultDocument[] {
-  return urls.map((url) => {
+  const documentsById = new Map<string, SearchResultDocument>();
+
+  for (const url of urls) {
+    const id = getPageId(url);
+    if (documentsById.has(id)) continue;
+
     const site = findSiteByUrl(catalogSites, url);
     const title = site?.name ?? getHostnameFromUrl(url);
+    documentsById.set(id, buildDocument(
+      { kind: 'site', url, title, isExternal: site?.isExternal, visitedAt: visitDatesByUrl?.[url] },
+      buildSearchFields([[title, 'title'], [url, 'url']]),
+    ));
+  }
 
-    return {
-      id: `site:${url}`,
-      typePriority: SITE_PRIORITY,
-      fields: buildSearchFields([[title, 'title'], [url, 'url']]),
-      payload: { kind: 'site', url, title, isExternal: site?.isExternal, visitedAt: visitDatesByUrl?.[url] },
-    };
-  });
+  return [...documentsById.values()];
 }
 
 export function buildRecentSearchDocuments(
   searchHistory: NonNullable<AccountState['searchHistory']>,
 ): SearchResultDocument[] {
-  return searchHistory.map(({ query, date }) => ({
-    id: `recentSearch:${query.toLowerCase()}`,
-    typePriority: RECENT_SEARCH_PRIORITY,
-    fields: buildSearchFields([[query, 'title']]),
-    payload: { kind: 'recentSearch', query, searchedAt: date },
-  }));
+  return searchHistory.map(({ query, date }) => buildDocument(
+    { kind: 'recentSearch', query, searchedAt: date }, buildSearchFields([[query, 'title']]),
+  ));
 }
 
 /** The Agent's chats that its own search found, by their titles and previews */
 export function buildChatDocuments(lang: LangFn, items: AgentThreadListItemV2[]): SearchResultDocument[] {
-  return items.map((item) => ({
-    id: `chat:${item.thread.id}`,
-    typePriority: CHAT_PRIORITY,
-    fields: buildSearchFields([[getAgentThreadTitle(lang, item), 'title'], [item.preview, 'description']]),
-    payload: { kind: 'chat', item },
-  }));
+  return items.map((item) => buildDocument({ kind: 'chat', item }, buildSearchFields([
+    [getAgentThreadTitle(lang, item), 'title'], [item.preview, 'description'],
+  ])));
 }
 
-function getResultToken(result: SearchResult) {
-  return result.kind === 'token' ? result.token : undefined;
+function buildDocument(payload: SearchResult, fields: SearchField[]): SearchResultDocument {
+  return { id: getResultId(payload)!, fields, payload };
 }
 
-function buildAppDocument(app: Extract<SearchResult, { kind: 'app' }>, isConnected: boolean): SearchResultDocument {
+// The catalog holds the built-in tokens of both networks, and some of them share an ID
+function getIsOtherNetworkToken(tokenId: string, network: ApiNetwork) {
+  return !getBuiltInTokenIds(network).has(tokenId)
+    && getBuiltInTokenIds(network === 'mainnet' ? 'testnet' : 'mainnet').has(tokenId);
+}
+
+function mergeSwapToken(token: TokenType, swapToken: TokenType): TokenType {
+  const hasOnlySwapPrice = !token.priceUsd && swapToken.priceUsd > 0;
+  const isOnlySwapPopular = !getIsPopularToken(token) && getIsPopularToken(swapToken);
+  if (!hasOnlySwapPrice && !isOnlySwapPopular) return token;
+
+  const { price, priceUsd, totalValue } = hasOnlySwapPrice ? swapToken : token;
+
   return {
-    id: `app:${app.url}`,
-    typePriority: isConnected ? CONNECTED_APP_PRIORITY : CATALOG_APP_PRIORITY,
-    fields: buildSearchFields([
-      [app.name, 'title'],
-      [app.description, 'description'],
-      [app.url, 'url'],
-      [getHostnameFromUrl(app.url), 'domain'],
-    ]),
-    payload: app,
+    ...token, price, priceUsd, totalValue, ...(isOnlySwapPopular && { isPopular: true }),
   };
 }
 
-/**
- * The app behind a link, identified as on iOS: by the host without `www.`. Every Telegram mini app is on the same
- * host, so a Telegram link is identified by its bot.
- */
-export function getAppIdentity(url: string) {
-  const parsedUrl = safeParseUrl(url);
-  if (!parsedUrl) return url;
-
-  const host = parsedUrl.hostname.replace(WWW_PREFIX_REGEX, '');
-  const bot = TELEGRAM_HOSTS.has(host) ? parsedUrl.pathname.split('/').find(Boolean) : undefined;
-
-  return bot ? `t.me/${bot.toLowerCase()}` : host;
-}
-
-function buildAddonItemDocument(item: UiAddonSearchItem, isFeatured?: boolean): SearchResultDocument {
-  return {
-    id: `addonItem:${item.key}`,
-    typePriority: ADDON_ITEM_PRIORITY,
-    fields: buildSearchFields([[item.title, 'title']]),
-    payload: { kind: 'addonItem', item, isFeatured },
-  };
-}
-
-function buildActionDocument(lang: LangFn, entry: SearchActionEntry): SearchResultDocument {
-  return {
-    id: `action:${entry.id}`,
-    typePriority: ACTION_PRIORITY,
-    fields: buildAppEntryFields(lang, entry),
-    payload: { kind: 'action', entry },
-  };
-}
-
-function buildSettingDocument(lang: LangFn, entry: SearchSettingEntry): SearchResultDocument {
-  return {
-    id: `setting:${entry.state}`,
-    typePriority: SETTING_PRIORITY,
-    fields: buildAppEntryFields(lang, entry, entry.subtitleKey),
-    payload: { kind: 'setting', entry },
-  };
+function buildExtraTokenFields(fields: SearchField[], { name, symbol, label, keywords = [] }: TokenType) {
+  return buildSearchFields([
+    [symbol, 'symbol'],
+    [name, 'alias'],
+    [label, 'label'],
+    ...keywords.map((keyword): SearchFieldValue => [keyword, 'keyword']),
+  ], fields);
 }
 
 /** The fields of the iOS `UniversalSearchAppEntries`: the title, then each key and alias in English and translated */

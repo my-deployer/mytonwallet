@@ -39,8 +39,8 @@ import io.mywallet.app_air.uiagent.agentV2.AgentDictationFailure
 import io.mywallet.app_air.uiagent.agentV2.AgentDictationHoldZone
 import io.mywallet.app_air.uiagent.agentV2.AgentDictationPhase
 import io.mywallet.app_air.uiagent.agentV2.AgentDictationState
-import io.mywallet.app_air.uiagent.agentV2.filterDraftEdit
 import io.mywallet.app_air.uiagent.agentV2.getAgentDictationFailureText
+import io.mywallet.app_air.uiagent.agentV2.isHeld
 import io.mywallet.app_air.uiagent.viewControllers.agent.AGENT_COMPOSER_FIELD_BOTTOM
 import io.mywallet.app_air.uiagent.viewControllers.agent.AGENT_COMPOSER_FIELD_TOP
 import io.mywallet.app_air.uiagent.viewControllers.agent.AgentAttachmentKind
@@ -247,7 +247,7 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
             applySendButtonTheme()
         }
 
-    private val editText = AppCompatEditText(context).apply {
+    private val editText = AgentInputEditText(context).apply {
         id = UIComponentsR.id.agent_input
         isSaveEnabled = false
         setTextSize(TypedValue.COMPLEX_UNIT_SP, adaptiveFontSize())
@@ -348,7 +348,7 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
         }
 
     // The microphone inside the field, as in Claude's: at the field's end, stepping aside for the send button or Stop
-    private val microphoneButton = ImageView(context).apply {
+    private val microphoneButton = AgentDictationMicrophone(context).apply {
         id = UIComponentsR.id.agent_microphone
         scaleType = ImageView.ScaleType.CENTER
         isClickable = true
@@ -418,10 +418,22 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
         true
     }
 
-    // A transcript comes into the field character by character
+    // The recording's text comes into the field where the caret was as it is heard, and its transcript in its place,
+    // character by character, while the user may type and move the caret
     private val transcriptReveal = AgentTranscriptReveal(editText).apply {
         onFinished = { updateGlow() }
     }
+
+    // A recording that ended takes its text out of the field unless its transcript came in the same turn, as the
+    // controller ends the recording before it hands the transcript over
+    private val dropLiveTranscript = Runnable {
+        if (!dictationState.isActive) transcriptReveal.drop()
+        updateGlow()
+    }
+
+    // The recording's row stands under the field's text, and the text shows: what the field was laid out for last
+    private var isDraftRowShown = false
+    private var isDraftShown = true
 
     // Grows out of the microphone while recording, over everything else
     private val recordingCircle = AgentDictationCircle(microphoneButton).apply {
@@ -562,20 +574,26 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
         applySupportCircle()
 
         editText.setOnFocusChangeListener { _, hasFocus -> onInputFocusChanged?.invoke(hasFocus) }
+        // While the microphone is held, typing changes nothing in the field. A hands-free recording takes what the user
+        // types beside what it hears.
         editText.filters = editText.filters + InputFilter { _, _, _, original, start, end ->
-            if (transcriptReveal.isAppending) {
-                null
-            } else {
-                dictationState.filterDraftEdit(original, start, end)
-                    ?: transcriptReveal.filterEdit(original, start, end)
+            when {
+                transcriptReveal.isAppending -> null
+                dictationState.isHeld -> original.subSequence(start, end)
+                else -> transcriptReveal.filterEdit(original, start, end)
             }
         }
+        editText.onSelectionChange = transcriptReveal::onSelectionChanged
         editText.setOnTouchListener { _, event ->
-            if (dictationState.isActive) return@setOnTouchListener true
+            if (dictationState.isHeld) return@setOnTouchListener true
             trackKeyboardSwipe(event)
             false
         }
         editText.doAfterTextChanged { editable ->
+            transcriptReveal.onTextChanged()
+            // Typing while the field records or recognizes, as while the service recognizes with no text heard, shows
+            // the text over the recording's row at once
+            updateTextUnderRecording()
             if (!isApplyingEmoji && editable != null) {
                 isApplyingEmoji = true
                 EmojiHelper.replaceEmojiInPlace(editable, editText)
@@ -711,6 +729,7 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
 
     override fun onDetachedFromWindow() {
         draftRoomAnimator?.end()
+        removeCallbacks(dropLiveTranscript)
         transcriptReveal.finish()
         recordingCircle.detach()
         microphonePress.end()
@@ -721,33 +740,34 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
     }
 
     /**
-     * Puts a transcript into the field after its draft character by character, each out of a blur, as iOS does. Without
-     * motion, and for TalkBack, which reads the field as it comes, the whole text fades in.
+     * Puts a transcript into the field after its draft, in place of the recording's text as it was heard: the
+     * characters that text showed stay, and the rest come in one by one, as on iOS. Without motion, and for TalkBack,
+     * which reads the field as it comes, the text is put in at once, fading in unless the field showed it already or
+     * the app's animations are off.
      */
     internal fun setDictationText(text: String) {
-        val areAnimatorsEnabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-            ValueAnimator.areAnimatorsEnabled()
-        val canReveal = isAttachedToWindow && WGlobalStorage.getAreAnimationsActive() &&
-            areAnimatorsEnabled && !isAccessibilityEnabled()
-        if (canReveal) {
-            transcriptReveal.start(text)
-            updateGlow()
-            return
-        }
-        val draft = editText.text?.toString().orEmpty()
-        setDraftText(getAgentDictationPrefix(draft) + text, focusInput = false)
-        if (!isAttachedToWindow) return
+        val canReveal = canRevealTranscript()
+        val wasShown = transcriptReveal.showsLiveText
+        transcriptReveal.reveal(text, isAnimated = canReveal)
+        updateGlow()
+        val canFade = isAttachedToWindow && WGlobalStorage.getAreAnimationsActive()
+        if (canReveal || wasShown || !canFade) return
         editText.animate().cancel()
         editText.alpha = 0f
         editText.animate().alpha(1f).setDuration(TRANSCRIPT_FADE_MS).start()
     }
 
-    /** Sends a transcript at once, after the draft's text, as Send does */
+    private fun canRevealTranscript(): Boolean {
+        val areAnimatorsEnabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            ValueAnimator.areAnimatorsEnabled()
+        return isAttachedToWindow && WGlobalStorage.getAreAnimationsActive() &&
+            areAnimatorsEnabled && !isAccessibilityEnabled()
+    }
+
+    /** Sends a transcript at once with the field's text around it, as Send does */
     internal fun sendDictationText(text: String) {
-        transcriptReveal.finish()
         sendAgentDictationText(
-            draft = editText.text?.toString().orEmpty(),
-            text = text,
+            question = transcriptReveal.takeTextWith(text),
             onDraftChanged = { setDraftText(it, focusInput = false) },
             onSend = onSend
         )
@@ -770,8 +790,9 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
         if (editText.hasFocus() && !dictationState.isActive) editText.showKeyboard()
     }
 
+    // The recording's text in the field isn't the user's until its transcript comes
     internal val draftText: String
-        get() = editText.text?.toString().orEmpty()
+        get() = transcriptReveal.draftText ?: editText.text?.toString().orEmpty()
 
     fun setDraftText(text: String, focusInput: Boolean = true) {
         transcriptReveal.finish()
@@ -1238,10 +1259,15 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
         fieldRim.translationY = inputBackground.translationY
     }
 
-    // The field glows while a question is recognised and until its transcript has come in, never while recording
+    // The field glows while a question is recognised and until its transcript has come in, never while recording,
+    // also before the first word or with recognition on the service, nor for a recording whose text it showed as it was
+    // heard
     private fun updateGlow() {
-        val isGlowing = dictationState.phase == AgentDictationPhase.RECOGNIZING ||
-            transcriptReveal.isRunning
+        val isGlowing = (
+            dictationState.phase == AgentDictationPhase.RECOGNIZING &&
+                !transcriptReveal.showsLiveText
+            ) ||
+            (transcriptReveal.isCommitted && !transcriptReveal.isLive)
         if (isGlowing) followField()
         fieldGlow.setGlowing(isGlowing)
         fieldRim.setGlowing(isGlowing)
@@ -1339,26 +1365,35 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
             microphonePress.end()
         }
         val isRecording = state.phase == AgentDictationPhase.RECORDING
-        val showsStrip = isRecording || state.phase == AgentDictationPhase.RECOGNIZING
-        if (state.isActive) transcriptReveal.finish()
+        val isRecognizing = state.phase == AgentDictationPhase.RECOGNIZING
+        val showsStrip = isRecording || isRecognizing
+        // A new recording settles the transcript of the one before, and puts what it hears where the caret is
+        if (state.isActive) transcriptReveal.settle()
+        if (state.isActive && !previous.isActive) {
+            transcriptReveal.start(isAnimated = canRevealTranscript())
+        }
+        if (showsStrip) {
+            removeCallbacks(dropLiveTranscript)
+            if (state.preview != previous.preview ||
+                state.previewStableLength != previous.previewStableLength ||
+                !previous.isActive
+            ) {
+                transcriptReveal.showLive(state.preview, state.previewStableLength)
+            }
+        } else if (previous.isActive) {
+            removeCallbacks(dropLiveTranscript)
+            post(dropLiveTranscript)
+        }
         updateGlow()
-        val hasBeenShowingStrip = previous.phase == AgentDictationPhase.RECORDING ||
-            previous.phase == AgentDictationPhase.RECOGNIZING
-        if (showsStrip != hasBeenShowingStrip) {
-            // With a draft, the recording's row goes under it, as on iOS: the draft stays, and the field grows by
-            // the row
-            val isUnderDraft = showsStrip && !editText.text.isNullOrBlank()
-            fadeDraft(isDraftVisible = !showsStrip || isUnderDraft)
-            setDraftRowRoom(isUnderDraft)
-        }
-        editText.importantForAccessibility = if (showsStrip) {
-            IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        } else {
-            IMPORTANT_FOR_ACCESSIBILITY_AUTO
-        }
+        updateTextUnderRecording()
         layoutRecording(state)
         recordingStrip.visibility = if (showsStrip) VISIBLE else GONE
-        recordingStrip.render(state)
+        // The recording's text comes into the field's own line, so the strip shows the voice or the hint
+        recordingStrip.render(
+            state,
+            isPreviewShown = false,
+            isRecognitionShown = !transcriptReveal.showsLiveText
+        )
         updateMicrophoneDescription()
         // A recording slid away to cancel keeps the finger's drag, so the rest of it doesn't start a swipe back
         if (!state.isActive && !microphonePress.isGesture) {
@@ -1367,6 +1402,31 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
         applySendButtonTheme()
         moveAccessibilityFocus(previous, state)
         updateFieldInUse()
+    }
+
+    // With text in the field, a draft, what the recording has heard or what the user types meanwhile, the recording's
+    // row goes under it, as on iOS: the text stays, and the field grows by the row. An empty field shows the row in
+    // the text's place until it has text.
+    private fun updateTextUnderRecording() {
+        val showsStrip = dictationState.phase == AgentDictationPhase.RECORDING ||
+            dictationState.phase == AgentDictationPhase.RECOGNIZING
+        val isUnderText = showsStrip && !editText.text.isNullOrBlank()
+        val isTextShown = !showsStrip || isUnderText
+        if (isTextShown != isDraftShown) {
+            isDraftShown = isTextShown
+            fadeDraft(isDraftVisible = isTextShown)
+        }
+        if (isUnderText != isDraftRowShown) {
+            isDraftRowShown = isUnderText
+            setDraftRowRoom(isUnderText)
+        }
+        // TalkBack reads and edits the field's text, what the recording has heard too, while the field shows it; an
+        // empty field gives way to the strip
+        editText.importantForAccessibility = if (showsStrip && !isUnderText) {
+            IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        } else {
+            IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        }
     }
 
     private fun updateFieldInUse() {
@@ -1409,8 +1469,8 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
             .start()
     }
 
-    // Hands-free, TalkBack goes to the microphone that finishes; recognizing, to the strip's status;
-    // back from recognizing, to the field
+    // Hands-free, TalkBack goes to the microphone that finishes; recognizing, to the field where it shows text, as
+    // iOS's VoiceOver does, or else to the strip's status; back from recognizing, to the field
     private fun moveAccessibilityFocus(previous: AgentDictationState, state: AgentDictationState) {
         if (!isAccessibilityEnabled()) return
         val hasBeenLocked = previous.phase == AgentDictationPhase.RECORDING && previous.locked
@@ -1419,7 +1479,8 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
                 microphoneButton
 
             state.phase == AgentDictationPhase.RECOGNIZING &&
-                previous.phase != AgentDictationPhase.RECOGNIZING -> recordingStrip.statusView
+                previous.phase != AgentDictationPhase.RECOGNIZING ->
+                if (editText.text.isNullOrBlank()) recordingStrip.statusView else editText
 
             state.phase == AgentDictationPhase.IDLE &&
                 previous.phase == AgentDictationPhase.RECOGNIZING -> editText
@@ -1433,7 +1494,15 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
     /** A recording produced no transcript: the circle turns red, and TalkBack hears why */
     internal fun showDictationFailure(failure: AgentDictationFailure) {
         Haptics.play(this, HapticType.ERROR)
-        if (isAccessibilityEnabled()) {
+        if (failure is AgentDictationFailure.Error &&
+            failure.code?.startsWith("dictation_") == true
+        ) {
+            android.widget.Toast.makeText(
+                context,
+                getAgentDictationFailureText(failure),
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        } else if (isAccessibilityEnabled()) {
             @Suppress("DEPRECATION")
             announceForAccessibility(getAgentDictationFailureText(failure))
         }
@@ -1490,16 +1559,16 @@ internal fun ImageView.applyAgentDictationCancelColors(state: AgentDictationStat
     setColorFilter(if (isHighlighted) WColor.TextOnTint.color else WColor.PrimaryText.color)
 }
 
+/** Sends a recording's [question] at once, leaving it in the field if it doesn't go */
 internal fun sendAgentDictationText(
-    draft: String,
-    text: String,
+    question: String,
     onDraftChanged: (String) -> Unit,
     onSend: ((String) -> Boolean)?
 ) {
-    val question = listOf(draft.trim(), text.trim()).filter { it.isNotEmpty() }.joinToString(" ")
-    if (question.isEmpty()) return
-    onDraftChanged(question)
-    if (onSend?.invoke(question) == true) onDraftChanged("")
+    val trimmed = question.trim()
+    if (trimmed.isEmpty()) return
+    onDraftChanged(trimmed)
+    if (onSend?.invoke(trimmed) == true) onDraftChanged("")
 }
 
 /**
@@ -1566,4 +1635,14 @@ internal fun agentComposerButtons(
         // The support circle stands beside the empty field and merges into it for a draft or a recording
         isCircleApart = isSupportOffered && isIdle && !hasText
     )
+}
+
+// The field tells where the user moves the caret, which a dictation puts what it hears next at
+private class AgentInputEditText(context: Context) : AppCompatEditText(context) {
+    var onSelectionChange: ((Int, Int) -> Unit)? = null
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        onSelectionChange?.invoke(selStart, selEnd)
+    }
 }

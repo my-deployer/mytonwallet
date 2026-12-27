@@ -5,7 +5,7 @@ jest.mock('../../config', () => ({
   GLOBAL_STATE_CACHE_KEY: 'tonwallet-global-state',
   IS_AIR_APP: false,
   IS_EXTENSION: true,
-  IS_GRAM_WALLET: true,
+  IS_GRAMWALLET: true,
 }));
 jest.mock('../storages/extension', () => ({ __esModule: true, default: {} }));
 jest.mock('../storages/idb', () => ({
@@ -104,7 +104,7 @@ describe('unopened legacy Core storage', () => {
 
     await withStorage(storage, () => migrateStorage(onUpdate));
 
-    expect(values.get('stateVersion')).toBe(23);
+    expect(values.get('stateVersion')).toBe(24);
     expect(Object.fromEntries(Object.keys(flags).map((key) => [key, values.get(key)]))).toEqual(flags);
     expect(onUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'migrateLegacyCoreApplication' }));
   });

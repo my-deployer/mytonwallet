@@ -1,6 +1,6 @@
 import { requestMeasure, requestMutation } from '../../lib/fasterdom/fasterdom';
 import { animate } from '../../util/animation';
-import { cacheWhileConnected } from '../agent/helpers/agentMotion';
+import { AGENT_CONVERSATION_SELECTOR, cacheWhileConnected } from '../agent/helpers/agentMotion';
 import getCanAnimate from '../agent/helpers/getCanAnimate';
 import {
   createSentTextPicture,
@@ -20,7 +20,6 @@ interface OpeningQuestion {
 
 // The chat shows its question by then, while what the question came from still is the question's
 const QUESTION_WAIT = 1000;
-const CONVERSATION_SELECTOR = '[data-agent-conversation]';
 const QUESTION_TEXT_SELECTOR = '[data-agent-question-text]';
 const COMPOSER_SELECTOR = '[data-agent-composer]';
 
@@ -114,7 +113,7 @@ function playOpeningQuestion(
 
 // The chat that opened last
 function findLastConversation() {
-  const conversations = document.querySelectorAll<HTMLElement>(CONVERSATION_SELECTOR);
+  const conversations = document.querySelectorAll<HTMLElement>(AGENT_CONVERSATION_SELECTOR);
   return conversations.length ? conversations[conversations.length - 1] : undefined;
 }
 

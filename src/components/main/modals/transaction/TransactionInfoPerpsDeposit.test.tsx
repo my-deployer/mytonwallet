@@ -31,7 +31,7 @@ const TONCOIN_TOKEN: ApiTokenWithPrice = {
 };
 const SWAP_ID_LABEL = 'Swap ID for NEAR Intents';
 const DEPOSIT: ApiActivityPerpsDeposit = {
-  backendSwapId: '4242', swapId: 'swap-1', depositAddress: 'UQDeposit', status: 'pending',
+  backendSwapId: '4242', source: 'nearIntents', swapId: 'swap-1', depositAddress: 'UQDeposit', status: 'pending',
 };
 
 describe('Transaction modal of a Futures deposit paid through NEAR Intents', () => {

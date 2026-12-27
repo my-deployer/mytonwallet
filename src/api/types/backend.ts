@@ -2,7 +2,8 @@ import type { DieselStatus } from '../../global/types';
 import type { AgentProtocolVersion } from '../../util/agent/agentOverride';
 import type { StakingPoolConfig } from '../chains/ton/contracts/JettonStaking/StakingPool';
 import type { ApiTonWalletVersion } from '../chains/ton/types';
-import type { ApiChain, ApiCountryCode, ApiLoyaltyType, ApiMwCardType, ApiTokenWithPrice } from './misc';
+import type { ApiAddonBackendConfigFields } from './addons';
+import type { ApiChain, ApiCountryCode, ApiLoyaltyType, ApiMyWalletCardType, ApiTokenWithPrice } from './misc';
 
 export type ApiTokenPriceDetails = Pick<
   ApiTokenWithPrice, 'tokenId' | 'type' | 'priceUsd' | 'percentChange24h' | 'localizedName' | 'precision'
@@ -59,7 +60,7 @@ export interface ApiTokenVolume {
 export type ApiSwapDexRouterLabel = 'dedust-router-v2' | 'omniston' | 'jupiter' | 'uniswap' | 'lifi' | 'layerzero';
 
 export type ApiSwapDexLabel = 'dedust' | 'ston';
-export type ApiSwapCexLabel = 'changelly' | 'near-intents';
+export type ApiSwapCexLabel = 'changelly' | 'near-intents' | 'relay';
 /** Which venue priced the swap. Independent of whether the two tokens share a chain. */
 export type ApiSwapRouteType = 'dex' | 'cex';
 export type ApiSwapFeeMode = 'extra' | 'included';
@@ -330,6 +331,7 @@ export type ApiSwapAsset = {
   decimals: number;
   precision?: number;
   isPopular: boolean;
+  isImported?: boolean;
   priceUsd: number;
   priceUsdForTrade?: number;
   image?: string;
@@ -383,6 +385,11 @@ export type ApiSwapHistoryItem = BaseApiSwapHistoryItem & {
    * and hands it back, which keeps the polling of pending swaps asking about it.
    */
   perpsDeposit?: { activityId: string };
+  /**
+   * The swap of a route hop the app gave up before it sent anything, which another swap took over: it never shows, and
+   * the swap that took over stands for the exchange
+   */
+  isReplaced?: true;
   /** Provider settlement is separate from the requested token and quoted amount. */
   layerzero?: { quoteId: string; status?: string };
   lifi?: {
@@ -567,7 +574,7 @@ export type ApiCardInfo = {
   };
 };
 
-export type ApiCardsInfo = Record<ApiMwCardType, ApiCardInfo>;
+export type ApiCardsInfo = Record<ApiMyWalletCardType, ApiCardInfo>;
 
 export type ApiAccountConfig = {
   cardsInfo?: ApiCardsInfo;
@@ -582,7 +589,7 @@ export type ApiAccountConfig = {
     current: number;
     total: number;
     remaining: number;
-    nextPrices?: Partial<Record<ApiMwCardType, number>>;
+    nextPrices?: Partial<Record<ApiMyWalletCardType, number>>;
   };
   activePromotion?: ApiPromotion;
   infoBanners?: ApiInfoBannerPromotion[];
@@ -689,7 +696,7 @@ export type ApiAgentSupportEntryPoint =
   | 'agentChatListHint'
   | 'agentChatListHeadset';
 
-export type ApiBackendConfig = {
+export type ApiBackendConfig = ApiAddonBackendConfigFields & {
   isLimited: boolean;
   /** Narrower than `isLimited`: covers only swaps and the on-ramp. Absent on older backends */
   isSwapAndOnRampLimited?: boolean;
@@ -704,6 +711,7 @@ export type ApiBackendConfig = {
   // (retry-break on deterministic 4xx). Absent/false = safe legacy behavior. Global kill switch.
   isNegVerdictCacheEnabled?: boolean;
   isTonConnectAnalyticsEnabled?: boolean;
+  isTinyAsrEnabled?: boolean;
   swapVersion?: ApiSwapVersion;
   seasonalTheme?: 'newYear' | 'valentine';
   knowledgeBaseVersion?: string;
@@ -724,6 +732,8 @@ export type ApiBackendConfig = {
    * nothing.
    */
   perpsRegionAccess?: 'available' | 'close_only' | 'restricted';
+  /** The text at the end of Futures Home by language code. `en` serves the languages the backend does not name. */
+  futuresFootnote?: Record<string, string>;
   /**
    * Whether the wallet loads the account data through the backend transport: only `true` turns it on. The SDK reports
    * it in `updateConfig`, and the app switches the SDK (`setIsTransportEnabled`).

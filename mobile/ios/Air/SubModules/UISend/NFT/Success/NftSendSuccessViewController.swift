@@ -56,6 +56,23 @@ final class NftSendSuccessViewController: WViewController {
         sheetPresentationController?.selectedDetentIdentifier = .large
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+
+        guard model.confirmed.mode == .send,
+              let navigationController,
+              var source = navigationController.presentingViewController else { return }
+
+        // The status bar follows the screen under the sheet. `visibleViewController` can point to the sheet itself.
+        while let child = source.childForStatusBarStyle {
+            source = child
+        }
+        if let artwork = source as? any ContentOverlayAppearanceProviding,
+           artwork.contentOverlayAppearance(in: .zero).userInterfaceStyle == .dark {
+            navigationController.overrideUserInterfaceStyle = .dark
+        }
+    }
+
     func animateToCollapsed() {
         guard let sheetPresentationController else { return }
         sheetPresentationController.animateChanges {

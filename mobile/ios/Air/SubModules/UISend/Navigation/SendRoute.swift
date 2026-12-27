@@ -14,7 +14,7 @@ enum SendRoute: Equatable, Sendable {
             let configuration = try NftSendConfiguration(
                 prefilledValues: prefilledValues
             )
-            self = configuration.mode == .burn
+            self = configuration.mode == .burn || configuration.isTestCardReturn
                 ? .nftReview(configuration)
                 : .nftCompose(configuration)
         } else {
@@ -55,7 +55,8 @@ private extension TokenSendConfiguration {
             jettonAddress: prefilledValues.jetton?.nilIfEmpty,
             initialComment: prefilledValues.commentOrMemo ?? "",
             binaryPayload: prefilledValues.binaryPayload?.nilIfEmpty,
-            stateInit: prefilledValues.stateInit
+            stateInit: prefilledValues.stateInit,
+            requiresPasscode: prefilledValues.requiresPasscode
         )
     }
 }
@@ -74,7 +75,8 @@ private extension NftSendConfiguration {
             initialAddress: prefilledValues.address,
             nfts: nfts,
             chain: chain,
-            initialComment: prefilledValues.commentOrMemo ?? ""
+            initialComment: prefilledValues.commentOrMemo ?? "",
+            isTestCardReturn: prefilledValues.mode == .returnTestCard
         )
     }
 }

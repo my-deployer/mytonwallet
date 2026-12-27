@@ -95,7 +95,7 @@ public enum IntroAuthMode: Sendable {
     func onLedger() {
         topWViewController()?.dismiss(animated: true, completion: {
             Task { @MainActor in
-                let model = LedgerAddAccountModel()
+                let model = LedgerAddAccountModel(mode: .addAccount(network: self.network))
                 let vc = LedgerAddAccountVC(model: model)
                 let hadExistingAccounts = !AccountStore.accountsById.isEmpty
                 vc.onDone = { vc in

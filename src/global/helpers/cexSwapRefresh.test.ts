@@ -123,7 +123,8 @@ describe('CEX refresh context of a Futures deposit', () => {
       isIncoming: false,
       extra: {
         perpsDeposit: {
-          backendSwapId: '4242', swapId: 'a16d2003', depositAddress: '0xDepositAddress', status: 'pending',
+          backendSwapId: '4242', source: 'nearIntents', swapId: 'a16d2003', depositAddress: '0xDepositAddress',
+          status: 'pending',
         },
       },
     };
@@ -161,7 +162,11 @@ describe('getPolledBackendSwapIds', () => {
       ...makeTransaction(id),
       type: 'perps_deposit' as const,
       isIncoming: false,
-      extra: { perpsDeposit: { backendSwapId, swapId: 'a16d2003', depositAddress: '0xDepositAddress', status } },
+      extra: {
+        perpsDeposit: {
+          backendSwapId, source: 'nearIntents' as const, swapId: 'a16d2003', depositAddress: '0xDepositAddress', status,
+        },
+      },
     };
   }
 

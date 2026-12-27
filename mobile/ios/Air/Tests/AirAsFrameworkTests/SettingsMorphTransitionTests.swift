@@ -1,5 +1,6 @@
 import Dependencies
 import GRDB
+import SwiftUI
 import UIKit
 import XCTest
 import UISettings
@@ -81,6 +82,29 @@ final class SettingsMorphTransitionTests: XCTestCase {
         try await waitForNavigation(navigation, on: root)
         XCTAssertTrue(navigation.delegate === navigation)
         XCTAssertFalse(navigation.view.subviews.contains { $0.accessibilityIdentifier == "settings_morph_overlay" })
+    }
+
+    func testSlideKeepsHostedContentAtItsLayoutPosition() async throws {
+        let (window, root, navigation) = try await makeRoot()
+        defer { window.isHidden = true }
+        let walletContent = root.addHostingController(Text("Wallet"), constraints: .fill)
+        window.layoutIfNeeded()
+        let walletFrame = walletContent.view.convert(walletContent.view.bounds, to: window)
+
+        root.selectTab(.settings, animated: true)
+        let settings = try XCTUnwrap(navigation.topViewController as? SettingsVC)
+        _ = try await waitForMorphGlasses(in: navigation)
+        XCTAssertEqual(walletContent.view.convert(walletContent.view.bounds, to: window), walletFrame)
+        try await waitForNavigation(navigation, on: settings)
+
+        let settingsContent = settings.addHostingController(Text("Settings"), constraints: .fill)
+        window.layoutIfNeeded()
+        let settingsFrame = settingsContent.view.convert(settingsContent.view.bounds, to: window)
+        _ = navigation.popViewController(animated: true)
+        _ = try await waitForMorphGlasses(in: navigation)
+        XCTAssertEqual(settingsContent.view.convert(settingsContent.view.bounds, to: window), settingsFrame)
+        try await waitForNavigation(navigation, on: root)
+        XCTAssertEqual(walletContent.view.convert(walletContent.view.bounds, to: window), walletFrame)
     }
 
     func testScrolledSettingsKeepsItsAvatarStateAndScrollPositionAcrossMorphs() async throws {

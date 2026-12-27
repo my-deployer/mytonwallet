@@ -36,7 +36,9 @@
 
   @include mixins.respond-below(xs) {
     // The menu background is only displayed on devices with portrait orientation
-    border-radius: var(--border-radius-default);
+    border-radius: var(--border-radius-block);
+
+    corner-shape: squircle;
   }
 }
 

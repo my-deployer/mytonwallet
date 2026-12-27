@@ -5,6 +5,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.text.TextPaint
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -40,6 +42,7 @@ import io.mywallet.app_air.uiagent.viewControllers.threadList.AgentThreadRowMetr
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
+import io.mywallet.app_air.uicomponents.helpers.typeface
 import io.mywallet.app_air.uicomponents.viewControllers.mediaViewer.MediaViewerVC
 import io.mywallet.app_air.uicomponents.widgets.WCell
 import io.mywallet.app_air.uicomponents.widgets.WLabel
@@ -447,8 +450,7 @@ internal class AgentNewsStreamCell(context: Context, textCache: AgentMessageText
 /**
  * A day of the feed's posts in the middle of the hairline between them, which it splits in two;
  * also the line under the posts that came since the user last read the feed. The newest day's row,
- * over the first post, keeps no room and shows nothing, the capsule pinned under the header telling
- * the day.
+ * over the first post, names its day without the hairline, as no post stands above it.
  */
 @SuppressLint("ViewConstructor")
 internal class AgentNewsStreamDayCell(context: Context) :
@@ -467,7 +469,6 @@ internal class AgentNewsStreamDayCell(context: Context) :
     private val leadingLine = View(context).apply { id = generateViewId() }
     private val trailingLine = View(context).apply { id = generateViewId() }
     private val titleLocation = IntArray(2)
-    private var isCollapsed = false
 
     init {
         addView(leadingLine, ConstraintLayout.LayoutParams(0, 1))
@@ -491,9 +492,10 @@ internal class AgentNewsStreamDayCell(context: Context) :
     }
 
     /**
-     * A day, as the capsule pinned under the header writes it; [isCollapsed]: the newest day's row
+     * A day, as the capsule pinned under the header writes it; [isLineHidden]: the newest day's row,
+     * which names its day over the first post without the hairline
      */
-    fun configure(date: Date, isCollapsed: Boolean) {
+    fun configure(date: Date, isLineHidden: Boolean) {
         configure(
             AgentThreadDateFormatting.formatDayText(
                 date,
@@ -502,7 +504,7 @@ internal class AgentNewsStreamDayCell(context: Context) :
                 yesterday = LocaleController.getString("Yesterday"),
                 langCode = LocaleController.activeLanguage.langCode
             ),
-            isCollapsed
+            isLineHidden
         )
     }
 
@@ -510,32 +512,21 @@ internal class AgentNewsStreamDayCell(context: Context) :
     fun configureCaughtUp() =
         configure(LocaleController.getString("\$agent_news_all_caught_up"), false)
 
-    private fun configure(title: String, isCollapsed: Boolean) {
+    private fun configure(title: String, isLineHidden: Boolean) {
         if (appliedIsDark != ThemeManager.isDark || appliedTint != WColor.Tint.color) updateTheme()
-        this.isCollapsed = isCollapsed
         titleLabel.text = title
-        contentDescription = title.takeUnless { isCollapsed }
-        importantForAccessibility = if (isCollapsed) {
-            IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        } else {
-            IMPORTANT_FOR_ACCESSIBILITY_YES
-        }
-        listOf(titleLabel, leadingLine, trailingLine).forEach { it.isInvisible = isCollapsed }
-        layoutParams = layoutParams?.apply { height = if (isCollapsed) 0 else WRAP_CONTENT }
+        contentDescription = title
+        listOf(leadingLine, trailingLine).forEach { it.isInvisible = isLineHidden }
         setTitleHidden(false)
     }
 
     /** The day gives way to the capsule pinned under the header while that shows it */
     fun setTitleHidden(isHidden: Boolean) {
-        if (!isCollapsed) titleLabel.alpha = if (isHidden) 0f else 1f
+        titleLabel.alpha = if (isHidden) 0f else 1f
     }
 
     /** Where the title's top shows on screen, for the pinned capsule to take its place */
     fun getTitleScreenTop(): Int {
-        if (isCollapsed) {
-            getLocationOnScreen(titleLocation)
-            return titleLocation[1]
-        }
         titleLabel.getLocationOnScreen(titleLocation)
         return titleLocation[1] - (CAPSULE_OVERHANG.dp).roundToInt()
     }
@@ -548,13 +539,29 @@ internal class AgentNewsStreamDayCell(context: Context) :
         trailingLine.setBackgroundColor(WColor.Separator.color)
     }
 
-    private companion object {
-        const val TITLE_TEXT_SIZE = 13f
-        const val VERTICAL_INSET = 8
-        const val TITLE_SPACING = 10
-        const val SIDE_INSET = AgentNewsStreamMetrics.TRAILING_INSET
+    companion object {
+        private const val TITLE_TEXT_SIZE = 13f
+        private const val VERTICAL_INSET = 8
+        private const val TITLE_SPACING = 10
+        private const val SIDE_INSET = AgentNewsStreamMetrics.TRAILING_INSET
 
         // The pinned capsule's text stands this far inside its capsule's top
-        const val CAPSULE_OVERHANG = 4f
+        private const val CAPSULE_OVERHANG = 4f
+
+        /**
+         * The row's height around its title's one line, as the list lays it out in [context]'s
+         * window, whose font scale the title follows
+         */
+        fun getHeight(context: Context): Int {
+            val metrics = TextPaint().apply {
+                typeface = WFont.Medium.typeface
+                textSize = TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP,
+                    TITLE_TEXT_SIZE,
+                    context.resources.displayMetrics
+                )
+            }.fontMetricsInt
+            return 2 * VERTICAL_INSET.dp + metrics.bottom - metrics.top
+        }
     }
 }

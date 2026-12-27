@@ -255,6 +255,6 @@ async function settle<T>(promise: Promise<T>) {
   }
 }
 
-function getErrorCode(err: unknown) {
+export function getErrorCode(err: unknown) {
   return (err as NodeJS.ErrnoException | undefined)?.code ?? UNKNOWN_ERROR_CODE;
 }

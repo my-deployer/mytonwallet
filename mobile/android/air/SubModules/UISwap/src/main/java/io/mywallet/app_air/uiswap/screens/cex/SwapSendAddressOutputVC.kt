@@ -20,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.core.view.setPadding
+import io.mywallet.app_air.uicomponents.R as UIComponentsR
 import io.mywallet.app_air.uicomponents.base.WNavigationBar
 import io.mywallet.app_air.uicomponents.base.WViewControllerWithModelStore
 import io.mywallet.app_air.uicomponents.drawable.SeparatorBackgroundDrawable
@@ -56,6 +57,7 @@ class SwapSendAddressOutputVC(
     fromAmount: BigInteger?,
     toAmount: BigInteger?,
     payinAddress: String,
+    payinMemo: String?,
     transactionId: String,
     cexLabel: String? = null,
     providerName: String? = null,
@@ -127,6 +129,7 @@ class SwapSendAddressOutputVC(
         64.dp,
         null
     ).apply {
+        id = UIComponentsR.id.swap_deposit_qr
         layoutParams = LinearLayout.LayoutParams(262.dp, 262.dp).apply {
             setPadding(100, 100, 100, 100)
             gravity = Gravity.CENTER
@@ -153,6 +156,38 @@ class SwapSendAddressOutputVC(
         clipToast = LocaleController.getString("%chain% Address Copied")
             .replace("%chain%", fromToken.mBlockchain?.displayName ?: "")
         text = payinAddress
+    }
+
+    private val memoLabel = AppCompatTextView(context).apply {
+        setLineHeight(TypedValue.COMPLEX_UNIT_SP, 22f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, adaptiveFontSize())
+        typeface = WFont.Regular.typeface
+        layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+            gravity = Gravity.CENTER
+        }
+        includeFontPadding = false
+        text = LocaleController.getString("Memo")
+    }
+
+    private val memoView = payinMemo?.trim()?.takeIf { it.isNotEmpty() }?.let { memo ->
+        CopyTextView(context).apply {
+            id = UIComponentsR.id.swap_deposit_memo
+            setLineHeight(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, adaptiveFontSize())
+            gravity = Gravity.CENTER
+            typeface = WFont.Regular.typeface
+            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                gravity = Gravity.CENTER
+                topMargin = (16 - 1).dp
+                leftMargin = 20.dp
+                rightMargin = 20.dp
+            }
+            maxWidth = 288.dp
+            includeFontPadding = false
+            clipLabel = "Memo"
+            clipToast = LocaleController.getString("Memo Copied")
+            text = memo
+        }
     }
 
     private val transactionIdText = CopyTextView(context).apply {
@@ -278,7 +313,13 @@ class SwapSendAddressOutputVC(
         linearLayout.addView(bottomDetails)
         bottomDetails.addView(titleView)
         bottomDetails.addView(addressView)
-        bottomDetails.addView(qrCodeView)
+        if (memoView == null) {
+            bottomDetails.addView(qrCodeView)
+        } else {
+            // The QR code holds the address alone, and a payment without the memo does not reach the order
+            bottomDetails.addView(memoLabel)
+            bottomDetails.addView(memoView)
+        }
         bottomDetails.addView(textView)
         bottomDetails.addView(transactionIdText)
         bottomDetails.addView(continueButton)
@@ -327,6 +368,8 @@ class SwapSendAddressOutputVC(
         textView.highlightColor = WColor.tintRippleColor
         titleView.setTextColor(WColor.SecondaryText.color)
         addressView.setTextColor(WColor.PrimaryText.color)
+        memoLabel.setTextColor(WColor.SecondaryText.color)
+        memoView?.setTextColor(WColor.PrimaryText.color)
         transactionIdText.setTextColor(WColor.PrimaryText.color)
         separatorDrawable.invalidateSelf()
     }

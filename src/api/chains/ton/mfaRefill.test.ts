@@ -10,14 +10,15 @@ import { ApiTransactionError } from '../../types';
 import { createMfaForwardMessage } from './util/signer';
 import { getTonClient } from './util/tonCore';
 import { getMfaFees, resolveMfaExtensionAddress } from './contracts/util';
+import { mockWebLocks } from '../../../../tests/helpers/webLocks';
 import { fetchStoredChainAccount, fetchStoredWallet } from '../../common/accounts';
-import { createMfaRequest } from '../../common/mfa';
+import { createMfaRequest, publishSignedMfaRequest } from '../../common/mfa';
 import { fetchEmulateTrace } from './toncenter/emulation';
 import { fetchPrivateKey } from './auth';
 import { registerMfaRefillQuote, signDappTransfers } from './dapp';
 import { emulateTransaction } from './emulation';
 import { prepareMfaRefillBundle } from './mfaRefill';
-import { checkTransactionDraft, signTransfers } from './transfer';
+import { checkTransactionDraft, signTransfers, submitGasfullTransfer } from './transfer';
 import { getWalletInfo } from './wallet';
 
 // RPC boundaries: the real preparation/encoding consumes the supplied chain state and traces.
@@ -26,7 +27,19 @@ jest.mock('./contracts/util', () => ({
   getMfaExtensionSeqno: () => Promise.resolve(4),
 }));
 jest.mock('../../common/accounts', () => ({ fetchStoredChainAccount: jest.fn(), fetchStoredWallet: jest.fn() }));
-jest.mock('../../common/mfa', () => ({ createMfaRequest: jest.fn() }));
+jest.mock('../../common/mfa', () => ({ createMfaRequest: jest.fn(), publishSignedMfaRequest: jest.fn() }));
+const mockStored = new Map<string, unknown>();
+jest.mock('../../storages', () => ({ storage: {
+  getItem: (key: string) => Promise.resolve(mockStored.get(key)),
+  setItem: (key: string, value: unknown) => {
+    mockStored.set(key, value);
+    return Promise.resolve();
+  },
+  removeItem: (key: string) => {
+    mockStored.delete(key);
+    return Promise.resolve();
+  },
+} }));
 jest.mock('./auth', () => ({ fetchPrivateKey: jest.fn() }));
 jest.mock('./wallet', () => ({
   ...jest.requireActual('./wallet'), getWalletInfo: jest.fn(), getWalletSeqno: () => Promise.resolve(7),
@@ -100,9 +113,10 @@ it.each([
   const result = await prepareMfaRefillBundle('mainnet', wallet, { address: extension.toString() },
     [transaction], [100n], 4);
 
-  expect(result?.refills).toEqual([amount]);
-  expect(result?.finalNetworkFees).toEqual([400n]);
-  const finalMessages = result!.transactions[0].messages;
+  if (!result || result === 'refillTooSmall') throw new Error('Expected a prepared refill');
+  expect(result.refills).toEqual([amount]);
+  expect(result.finalNetworkFees).toEqual([400n]);
+  const finalMessages = result.transactions[0].messages;
   expect(finalMessages).toHaveLength(3);
   expect(finalMessages.slice(0, 2)).toEqual(messages);
   const info = finalMessages[2].info;
@@ -128,6 +142,15 @@ it('rejects the final bundle when the fixed refill does not cover its extension 
 });
 
 describe('native MFA Max draft fees', () => {
+  let restoreLocks: NoneToVoidFunction;
+  beforeAll(() => {
+    restoreLocks = mockWebLocks();
+  });
+
+  afterAll(() => {
+    restoreLocks();
+  });
+
   beforeEach(() => {
     jest.mocked(fetchStoredChainAccount).mockResolvedValue(MAX_DRAFT_ACCOUNT);
     jest.mocked(getWalletInfo).mockResolvedValue({
@@ -186,6 +209,59 @@ describe('native MFA Max draft fees', () => {
     expect(prepared.sendMode & SendMode.CARRY_ALL_REMAINING_BALANCE).toBe(0);
     expect(fetchPrivateKey).not.toHaveBeenCalled();
     expect(createMfaRequest).not.toHaveBeenCalled();
+  });
+
+  it('signs the reviewed Futures refill through fee changes and asks again only for a larger refill', async () => {
+    const payment = {
+      accountId: '0-mainnet', toAddress: recipient.toString(), amount: 10n, enclaveToken: 'synthetic-enclave-token',
+    };
+    const extensionBalance = 200_000_000n;
+    jest.mocked(getTonClient).mockReturnValue({
+      getAddressInfo: () => Promise.resolve({ balance: extensionBalance.toString() }),
+    } as unknown as ReturnType<typeof getTonClient>);
+    jest.mocked(fetchEmulateTrace).mockResolvedValue(trace(extensionBalance, 2_000_001n));
+    const draft = await checkTransactionDraft(payment);
+    expect(draft.mfaRefill).toEqual({ toAddress: extension.toString(), amount: 3_000_002n });
+    const reviewed = {
+      ...payment, maxFee: draft.explainedFee!.fullFee!.nativeSum,
+      providerPayment: { address: 'futures-wallet', expiresAt: Date.now() + 60_000, mfaRefill: draft.mfaRefill },
+    };
+    jest.mocked(fetchPrivateKey).mockResolvedValue(keys.secretKey);
+    const paymentKey = 'providerPayment:mainnet:futures-wallet';
+    let recordWhilePublished: unknown;
+    jest.mocked(publishSignedMfaRequest).mockImplementation(() => {
+      recordWhilePublished = mockStored.get(paymentKey);
+      return Promise.resolve({ mfaRequestHash: 'telegram-request' });
+    });
+
+    // One nanoton above the signed refill requires a new review before the key or Telegram is used
+    jest.mocked(fetchEmulateTrace).mockResolvedValue(trace(extensionBalance, 3_000_003n));
+    await expect(submitGasfullTransfer(reviewed)).resolves.toEqual({ error: 'PerpsReviewChanged' });
+    expect(fetchPrivateKey).not.toHaveBeenCalled();
+    expect(publishSignedMfaRequest).not.toHaveBeenCalled();
+    expect((await checkTransactionDraft(payment)).mfaRefill!.amount).toBeGreaterThan(draft.mfaRefill!.amount);
+
+    // The full refill still covers the extension, even though the estimated wallet fee has doubled
+    const changed = trace(extensionBalance, 3_000_002n);
+    changed.transactions.wallet.total_fees = '700';
+    jest.mocked(fetchEmulateTrace).mockResolvedValue(changed);
+    await expect(submitGasfullTransfer(reviewed)).resolves.toEqual({ mfaRequestHash: 'telegram-request' });
+    const [, , signed] = jest.mocked(publishSignedMfaRequest).mock.calls[0];
+    // The request was recorded as the account's pending provider payment until Telegram accepted it
+    expect(recordWhilePublished).toEqual({
+      origin: 'ton',
+      proof: {
+        txId: signed.payload.hash().toString('base64'), from: wallet.address.toString(), seqno: 4,
+        extension: extension.toString(),
+      },
+      retryKey: `mfa:${wallet.address.toString()}:${extension.toString()}:4`,
+    });
+    expect(mockStored.has(paymentKey)).toBe(false);
+    const encoded = jest.mocked(createMfaForwardMessage).mock;
+    const refill = encoded.lastCall![0].messages.at(-1)!.info;
+    expect(refill.type === 'internal' && refill.dest.equals(extension) && refill.value.coins).toBe(3_000_002n);
+    expect(signed.payload.equals(encoded.results.at(-1)!.value.payload)).toBe(true);
+    expect(signVerify(signed.payload.hash(), signed.signature, keys.publicKey)).toBe(true);
   });
 
   it('preserves failed refill validation even when probing Max', async () => {
@@ -263,7 +339,7 @@ describe('TonConnect MFA signing of the approved refill', () => {
   function approvedTransfers() {
     return [...messagesToSign, { toAddress: extension.toString(), amount: 103_000_002n }]
       .map((message) => ({
-        ...message, chain: 'ton' as const, isDangerous: false, normalizedAddress: message.toAddress,
+        ...message, chain: 'ton' as const, isUnknown: false, isDangerous: false, normalizedAddress: message.toAddress,
         displayedToAddress: message.toAddress, networkFee: 0n,
       }));
   }
@@ -301,7 +377,7 @@ describe('TonConnect MFA signing of the approved refill', () => {
   it('rejects an unquoted transfer to the extension before requesting the private key', async () => {
     const transfers = [...messagesToSign, { toAddress: extension.toString(), amount: 103_000_002n }]
       .map((message) => ({
-        ...message, chain: 'ton' as const, isDangerous: false, normalizedAddress: message.toAddress,
+        ...message, chain: 'ton' as const, isUnknown: false, isDangerous: false, normalizedAddress: message.toAddress,
         displayedToAddress: message.toAddress, networkFee: 0n,
       }));
     const result = await signDappTransfers('0-mainnet', transfers, { enclaveToken: 'synthetic-enclave-token' });

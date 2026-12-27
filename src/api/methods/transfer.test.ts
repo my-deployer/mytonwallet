@@ -14,13 +14,18 @@ import type {
 import { ApiTransactionError } from '../types';
 
 import { ETH_USDC_MAINNET, ETH_USDT_MAINNET } from '../../config';
-import { getIsActivityWithHash, getIsTxIdLocal } from '../../util/activities';
+import { buildLocalTxId, getIsActivityWithHash, getIsTxIdLocal } from '../../util/activities';
 import { getNativeToken } from '../../util/tokens';
+import { mockWebLocks } from '../../../tests/helpers/webLocks';
 import chains from '../chains';
-import { fetchStoredAddress } from '../common/accounts';
+import { fetchStoredAccount, fetchStoredAddress } from '../common/accounts';
 import { reconcileActivityUpdate } from '../common/activities/swapReconciler';
+import * as mfa from '../common/mfa';
 import { applyPendingBalances, clearPendingBalances } from '../common/pendingBalances';
-import { checkTransactionDraft, initTransfer, submitTransfer } from './transfer';
+import { sendProviderPayment } from '../common/providerPayment';
+import { reportSent } from '../common/walletEvents';
+import { storage } from '../storages';
+import { checkTransactionDraft, followDepositReceipts, initTransfer, submitTransfer } from './transfer';
 
 const mockPublishSignedMfaRequest = jest.fn();
 const mockRegisterMfaConfirmationHandler = jest.fn();
@@ -45,6 +50,7 @@ jest.mock('../chains', () => ({
   },
 }));
 jest.mock('../common/accounts', () => ({
+  fetchStoredAccount: jest.fn(),
   fetchStoredAddress: jest.fn(),
 }));
 jest.mock('./optional', () => ({
@@ -454,6 +460,84 @@ describe('submitTransfer pending balances', () => {
     }));
   });
 
+  it('reports the sent transfer with its wallet, token and transaction', async () => {
+    await submitTransfer('ethereum', evmOptions);
+
+    expect(jest.mocked(reportSent).mock.calls).toEqual([
+      ['transfer_sent', accountId, 'ethereum', '0x-from', 'ethereum:native', '0x-tx'],
+    ]);
+  });
+
+  it('reports a transfer under MFA once the confirmation brings its transaction', async () => {
+    const cell = beginCell().endCell();
+    mockedSubmitEvmTransfer.mockResolvedValue({
+      mfaRequest: { transaction: cell, payload: cell, signature: Buffer.alloc(64) },
+    });
+    mockPublishSignedMfaRequest.mockResolvedValue({ mfaRequestHash: 'mfa-request' });
+
+    await submitTransfer('ethereum', evmOptions);
+    expect(reportSent).not.toHaveBeenCalled();
+
+    (mockRegisterMfaConfirmationHandler.mock.calls[0][1] as (txHash: string) => void)('0x-confirmed');
+    expect(jest.mocked(reportSent).mock.calls).toEqual([
+      ['transfer_sent', accountId, 'ethereum', '0x-from', 'ethereum:native', '0x-confirmed'],
+    ]);
+  });
+
+  it('reports a transfer that learns its hash with its outcome by that hash, and never by its local id', async () => {
+    mockedSubmitEvmTransfer.mockResolvedValue({
+      txId: 'local-id', outcome: Promise.resolve({ txHash: '0x-mined' }),
+    } as Awaited<ReturnType<typeof chains.ethereum.submitGasfullTransfer>>);
+
+    await submitTransfer('ethereum', evmOptions);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(jest.mocked(reportSent).mock.calls).toEqual([
+      ['transfer_sent', accountId, 'ethereum', '0x-from', 'ethereum:native', '0x-mined'],
+    ]);
+  });
+
+  it('reports nothing while the transfer still waits for its fee to be paid by a link', async () => {
+    mockedSubmitEvmTransfer.mockResolvedValue({
+      txId: '0x-tx', paymentLink: 'https://pay.example',
+    } as Awaited<ReturnType<typeof chains.ethereum.submitGasfullTransfer>>);
+
+    await submitTransfer('ethereum', evmOptions);
+
+    expect(reportSent).not.toHaveBeenCalled();
+  });
+
+  it('reports nothing for an operation that was mined and reverted', async () => {
+    mockedSubmitEvmTransfer.mockResolvedValue({
+      txId: 'local-id', outcome: Promise.resolve({ txHash: '0x-reverted', isFailed: true }),
+    } as Awaited<ReturnType<typeof chains.ethereum.submitGasfullTransfer>>);
+
+    await submitTransfer('ethereum', evmOptions);
+    await jest.advanceTimersByTimeAsync(0);
+
+    // The reporter drops a call that carries no hash
+    expect(jest.mocked(reportSent).mock.calls.map(([, , , , , txHash]) => txHash)).toEqual([undefined]);
+  });
+
+  it('reports nothing for a transfer whose fee is paid apart from it, even when no link came back', async () => {
+    const submitGasless = jest.mocked(chains.ethereum.submitGaslessTransfer);
+    submitGasless.mockResolvedValueOnce({ txId: '0x-tx' });
+
+    const tokenAddress = '0xdAC17F958D2ee523a2206206994597C13D831ec7';
+    await submitTransfer('ethereum', { ...evmOptions, tokenAddress, isGasless: true, isGaslessWithStars: true });
+
+    expect(submitGasless).toHaveBeenCalled();
+    expect(reportSent).not.toHaveBeenCalled();
+  });
+
+  it('reports nothing for a failed send', async () => {
+    mockedSubmitEvmTransfer.mockResolvedValue({ error: 'Failed' });
+
+    await submitTransfer('ethereum', evmOptions);
+
+    expect(reportSent).not.toHaveBeenCalled();
+  });
+
   it('does not register deductions without a transaction ID', async () => {
     mockedSubmitEvmTransfer.mockResolvedValue({});
     observe('ethereum', { 'ethereum:native': 1_000n });
@@ -662,5 +746,108 @@ describe('submitTransfer of a gasless transfer that turns out not to happen', ()
     await Promise.resolve();
 
     expect(balanceUpdates().map((balances) => balances[tokenId])).toEqual(expectedTokenBalances);
+  });
+});
+
+describe('followDepositReceipts', () => {
+  const accountId = '0-mainnet';
+  const futuresWallet = '0xfutures';
+  const fromAddress = 'UQ-from';
+  const hash = 'confirmed-tx-hash';
+  const deposit = {
+    source: 'nearIntents' as const, swapId: 'interrupted', depositAddress: 'vault', depositMemo: 'memo',
+    status: 'pending' as const,
+  };
+  const request = { payload: '', signature: '', isConfirmed: false, txHash: '' };
+  const onUpdate = jest.fn();
+  const values = new Map<string, unknown>();
+  let restoreLocks: NoneToVoidFunction;
+  const spies: jest.SpyInstance[] = [];
+  let getMfaRequest: jest.SpyInstance;
+
+  const sign = (answer: { mfaRequestHash: string } | { txId: string }) => sendProviderPayment('mainnet', {
+    address: futuresWallet, expiresAt: Date.now() + 60_000,
+    receipt: { deposit, fromAddress, tokenId: 'ton:native', amount: '123', fee: '8' },
+  }, {
+    origin: 'ton', proof: { txId: 'txId' in answer ? answer.txId : 'signed-request', from: fromAddress, seqno: 1 },
+  }, undefined, () => Promise.resolve(answer));
+  const listedRow = {
+    type: 'newLocalActivities',
+    accountId,
+    activities: [expect.objectContaining({
+      id: buildLocalTxId(hash, 0), amount: -123n, fee: 8n, fromAddress, toAddress: 'vault', comment: 'memo',
+      extra: { perpsDeposit: deposit },
+    })],
+  };
+
+  beforeAll(() => {
+    restoreLocks = mockWebLocks();
+  });
+  afterAll(() => {
+    restoreLocks();
+  });
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    values.clear();
+    initTransfer(onUpdate);
+    jest.mocked(fetchStoredAccount).mockResolvedValue({
+      byChain: { ton: { address: fromAddress }, arbitrum: { address: futuresWallet } },
+    } as never);
+    spies.push(
+      jest.spyOn(storage, 'getItem').mockImplementation((key) => Promise.resolve(values.get(key))),
+      jest.spyOn(storage, 'setItem').mockImplementation((key, value) => {
+        values.set(key, JSON.parse(JSON.stringify(value)));
+        return Promise.resolve();
+      }),
+      jest.spyOn(storage, 'removeItem').mockImplementation((key) => {
+        values.delete(key);
+        return Promise.resolve();
+      }),
+    );
+    getMfaRequest = jest.spyOn(mfa, 'getMfaRequest').mockResolvedValue(request);
+    spies.push(getMfaRequest);
+  });
+  afterEach(() => {
+    spies.splice(0).forEach((spy) => spy.mockRestore());
+    jest.useRealTimers();
+  });
+
+  it('reads the stored receipts once and polls nothing for an account without a deposit', async () => {
+    followDepositReceipts(accountId);
+    await jest.advanceTimersByTimeAsync(60_000);
+
+    expect(storage.getItem).toHaveBeenCalledTimes(1);
+    expect(getMfaRequest).not.toHaveBeenCalled();
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it('lists a sent deposit whose history row the app closed before giving', async () => {
+    await sign({ txId: hash });
+
+    followDepositReceipts(accountId);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(onUpdate).toHaveBeenCalledWith(listedRow);
+  });
+
+  it('polls a two-factor deposit until Telegram approves it, then lists it once and stops', async () => {
+    await sign({ mfaRequestHash: 'telegram-request' });
+
+    followDepositReceipts(accountId);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(getMfaRequest).toHaveBeenCalledWith({ hash: 'telegram-request' });
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    getMfaRequest.mockResolvedValue({ ...request, isConfirmed: true, txHash: hash });
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(onUpdate).toHaveBeenCalledWith(listedRow);
+
+    const requests = getMfaRequest.mock.calls.length;
+    await jest.advanceTimersByTimeAsync(60_000);
+    followDepositReceipts(accountId);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(getMfaRequest).toHaveBeenCalledTimes(requests);
+    expect(onUpdate).toHaveBeenCalledTimes(1);
   });
 });

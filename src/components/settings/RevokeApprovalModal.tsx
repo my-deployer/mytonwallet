@@ -132,6 +132,7 @@ function RevokeApprovalModal({
               error={error}
               submitLabel={lang('Revoke')}
               cancelLabel={lang('Back')}
+              hasSticker
               noAutoConfirm
               onAuthorize={handleAuthorize}
               onCancel={handleBackToConfirm}
@@ -184,6 +185,7 @@ function RevokeApprovalModal({
             error={error}
             submitLabel={lang('Revoke')}
             cancelLabel={lang('Back')}
+            hasSticker
             noAutoConfirm
             onAuthorize={handleAuthorize}
             onCancel={handleBackToConfirm}

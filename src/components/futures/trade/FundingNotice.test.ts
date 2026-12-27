@@ -24,12 +24,13 @@ const FUNDING: ApiPerpsFundingRequirements = {
 };
 
 describe('getPerpsFundingBlock', () => {
-  it('offers to receive USDC including the gasless fee for an empty wallet opening a position', () => {
+  it('offers to buy USDC including the gasless fee for an empty wallet opening a position', () => {
     expect(getPerpsFundingBlock(lang, { ...FUNDING, requiredGasUsdc: '0.5' }, USD, false)).toMatchObject({
-      title: 'PerpsFundingMissingTitle',
+      title: '$not_enough_symbol_lowercase',
       description: '$perps_funding_usdc 10.7',
-      buttonText: 'Not Enough Funds',
-      action: 'receive',
+      buttonText: 'Not Enough USDC',
+      action: 'buy',
+      buyUsdc: '10.7',
       tokenSymbol: 'USDC',
     });
   });
@@ -37,13 +38,13 @@ describe('getPerpsFundingBlock', () => {
   it.each([
     { usdcBalance: '1', ethBalance: '0' },
     { usdcBalance: '0', ethBalance: '0.001' },
-  ])('offers to swap the deposit and gasless fee for a nonempty insufficient wallet: %j', (balances) => {
+  ])('offers to buy the deposit and gasless fee for a nonempty insufficient wallet: %j', (balances) => {
     const funding = { ...FUNDING, ...balances };
     expect(getPerpsFundingBlock(lang, funding, USD, false)?.description).toBe('$perps_funding_usdc 10.2');
     expect(getPerpsFundingBlock(lang, { ...funding, requiredGasUsdc: '0.5' }, USD, false)).toMatchObject({
       description: '$perps_funding_usdc 10.7',
       buttonText: 'Not Enough USDC',
-      action: 'swap',
+      action: 'buy',
       tokenSymbol: 'USDC',
     });
   });
@@ -53,7 +54,8 @@ describe('getPerpsFundingBlock', () => {
       title: 'PerpsFundingMissingTitle',
       description: '$perps_funding_missing 10.2 0.001',
       buttonText: 'Not Enough Funds',
-      action: 'receive',
+      action: 'buy',
+      buyUsdc: '10.2',
     });
   });
 
@@ -61,8 +63,15 @@ describe('getPerpsFundingBlock', () => {
     expect(getPerpsFundingBlock(lang, { ...FUNDING, requiredGasUsdc: '0.5' }, USD, true)).toMatchObject({
       description: '$perps_funding_usdc_increase 10.7',
       buttonText: 'Not Enough USDC',
-      action: 'swap',
+      action: 'buy',
       tokenSymbol: 'USDC',
+    });
+  });
+
+  it('uses the entered budget instead of adding the minimum deposit fees twice', () => {
+    const funding = { ...FUNDING, requiredGasUsdc: '0.5' };
+    expect(getPerpsFundingBlock(lang, funding, USD, false, '333', '1.2')).toMatchObject({
+      action: 'buy', buyUsdc: '331.8', description: '$perps_funding_usdc 333',
     });
   });
 

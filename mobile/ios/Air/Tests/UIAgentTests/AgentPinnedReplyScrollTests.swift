@@ -1072,17 +1072,22 @@ final class AgentPinnedReplyScrollTests: XCTestCase {
 
     func testStreamingTimelineReloadPreservesPositionAfterUserScrollsUp() async throws {
         let chat = try await makeChat()
-        _ = try await chat.sendAndStartReply()
+        let reply = try await chat.sendAndStartReply()
         chat.collectionView.contentOffset.y -= 100
         try await chat.waitForStableLayout()
         let questionY = try XCTUnwrap(chat.screenMaxY(ofMessageFromEnd: 1))
+        let replyHeight = try XCTUnwrap(chat.messageFrames.last).height
+        let reserveHeight = chat.reserveSpaceHeight
         let context = try XCTUnwrap(chat.backend.context)
         let messages = context.itemIDs.compactMap { context.message(for: $0) }
 
         context.replaceTimeline(with: messages.map(AgentTimelineItem.message), animated: false,
                                 reconfigureItemIDs: messages.map(\.id))
+        chat.stream(reply, repeating: 8)
+        try await chat.waitUntil { ($0.messageFrames.last?.height ?? 0) > replyHeight + 120 }
         try await chat.waitForStableLayout()
 
+        XCTAssertLessThan(chat.reserveSpaceHeight, reserveHeight)
         XCTAssertEqual(try XCTUnwrap(chat.screenMaxY(ofMessageFromEnd: 1)), questionY, accuracy: 1)
     }
 

@@ -37,7 +37,7 @@ public typealias TokenAmount = DecimalAmount<ApiToken>
 extension MBaseCurrency: DecimalBackingType {
     public var decimals: Int { decimalsCount }
     public var displaySymbol: String? { sign }
-    public var forceCurrencyToRight: Bool { sign == "₽" }
+    public var forceCurrencyToRight: Bool { isSignAfterAmount }
 }
 
 extension DecimalAmount where Backing == MBaseCurrency {

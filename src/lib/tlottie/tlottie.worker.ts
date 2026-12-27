@@ -3,6 +3,7 @@ import type { CancellableCallback } from '../../util/PostMessageConnector';
 import { ungzip } from '../../util/compression';
 import { createPostMessageInterface } from '../../util/createPostMessageInterface';
 import { fetchWithTimeout } from '../../util/fetch';
+import { instantiateWasm } from '../../util/instantiateWasm';
 import { logDebugError } from '../../util/logs';
 import scalarWasmUrl from './tlottie-scalar.wasm?url';
 import simdWasmUrl from './tlottie-simd.wasm?url';
@@ -37,34 +38,8 @@ let tlottiePromise: Promise<TLottieExports> | undefined;
 async function loadTLottie() {
   // Safari before 16.4 and Chrome before 91 cannot compile the SIMD build
   const wasmUrl = WebAssembly.validate(SIMD_PROBE_MODULE) ? simdWasmUrl : scalarWasmUrl;
-  let result: WebAssembly.WebAssemblyInstantiatedSource;
-  try {
-    result = await WebAssembly.instantiateStreaming(fetch(wasmUrl), {});
-  } catch (err) {
-    // Servers that do not send `application/wasm` make streaming compilation fail, and `fetch` rejects
-    // the `file:` URLs of the Electron app that runs its bundled copy
-    result = await WebAssembly.instantiate(await readBinary(wasmUrl), {});
-  }
-
-  return result.instance.exports as unknown as TLottieExports;
-}
-
-function readBinary(url: string) {
-  return new Promise<ArrayBuffer>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('GET', url);
-    xhr.responseType = 'arraybuffer';
-    xhr.onload = () => {
-      // A `file:` response has status 0
-      if (xhr.status === 0 || (xhr.status >= 200 && xhr.status < 300)) {
-        resolve(xhr.response as ArrayBuffer);
-      } else {
-        reject(new Error(`[TLottie] Failed to load ${url}: ${xhr.status}`));
-      }
-    };
-    xhr.onerror = () => reject(new Error(`[TLottie] Failed to load ${url}`));
-    xhr.send();
-  });
+  const { instance } = await instantiateWasm(wasmUrl, {});
+  return instance.exports as unknown as TLottieExports;
 }
 
 function ensureTLottie() {

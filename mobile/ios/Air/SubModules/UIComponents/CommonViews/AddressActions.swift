@@ -86,7 +86,7 @@ import WalletContext
             items.append(
                 .action(
                     ContextMenuAction(
-                        title: lang("Open in Explorer"),
+                        title: lang("View on Explorer"),
                         icon: .airBundle("SendGlobe"),
                         handler: {
                             let url = ExplorerHelper.addressUrl(chain: chain, address: address)

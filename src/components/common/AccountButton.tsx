@@ -3,7 +3,7 @@ import React, { memo } from '../../lib/teact/teact';
 import type { ApiChain, ApiNft } from '../../api/types';
 import type { Account, AccountType } from '../../global/types';
 
-import { IS_GRAM_WALLET } from '../../config';
+import { IS_GRAMWALLET } from '../../config';
 import buildClassName from '../../util/buildClassName';
 import buildStyle from '../../util/buildStyle';
 import { getOrderedAccountChains } from '../../util/chain';
@@ -48,7 +48,7 @@ function AccountButton({
   const {
     backgroundImageUrl,
     withTextGradient,
-    classNames: mwCardClassNames,
+    classNames: mywalletCardClassNames,
   } = useCardCustomization(cardBackgroundNft);
   const { imageUrl } = useCachedImage(backgroundImageUrl);
 
@@ -57,9 +57,9 @@ function AccountButton({
   const fullClassName = buildClassName(
     className,
     styles.account,
-    IS_GRAM_WALLET && 'gram',
+    IS_GRAMWALLET && 'gramwallet',
     imageUrl && styles.customCard,
-    imageUrl && mwCardClassNames,
+    imageUrl && mywalletCardClassNames,
     isActive && !withCheckbox && styles.account_current,
     isLoading && styles.account_disabled,
     !onClick && styles.account_inactive,

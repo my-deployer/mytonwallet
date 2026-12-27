@@ -9,8 +9,19 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import io.mywallet.app_air.walletbasecontext.localization.LocaleController
+import io.mywallet.app_air.walletcore.DictationException
+import io.mywallet.app_air.walletcore.DictationModels
+import io.mywallet.app_air.walletcore.DictationSession
+import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 internal class AndroidAgentDictationRecorder(
@@ -22,6 +33,55 @@ internal class AndroidAgentDictationRecorder(
     private var recorder: MediaRecorder? = null
     private var recordingFile: File? = null
     private var audioFocus: AudioFocus? = null
+
+    private var streamId: String? = null
+    private var local: DictationSession? = null
+
+    override val isLocal: Boolean get() = local != null
+
+    override suspend fun startStream(
+        scope: CoroutineScope,
+        preview: (text: String, stableLength: Int) -> Unit
+    ): (suspend () -> String)? {
+        val id = UUID.randomUUID().toString()
+        streamId = id
+        val language = LocaleController.activeLanguage.langCode
+        DictationModels.register(id) { scope.cancel() }
+        val status = WalletCore.call(ApiMethod.AgentV2.StartDictation(id, language))
+        if (status == "pending") throw DictationException("dictation_offline")
+        currentCoroutineContext().ensureActive()
+        if (status == "file") {
+            start()
+            return { submit(id, finish()) }
+        }
+        check(status == "stream") { "audio_unreadable" }
+        acquireAudioFocus()
+        val session = DictationSession(scope, context, language, preview)
+        local = session
+        return {
+            val text = session.finish(::releaseAudioFocus)
+            currentCoroutineContext().ensureActive()
+            WalletCore.call(ApiMethod.AgentV2.FinishDictation(id))
+            DictationModels.unregister(id)
+            streamId = null
+            text
+        }
+    }
+
+    private suspend fun submit(id: String, audio: String): String {
+        currentCoroutineContext().ensureActive()
+        val result = callAgentV2Mutation(ApiMethod.AgentV2.SubmitDictationFile(id, audio))
+        DictationModels.unregister(id)
+        streamId = null
+        return if (result.outcome == "transcribed") result.text.orEmpty() else ""
+    }
+
+    private fun readAudio(file: File): String {
+        if (file.length() > MAX_AUDIO_BYTES) throw IllegalStateException("recording_too_large")
+        val bytes = file.readBytes()
+        check(bytes.isNotEmpty()) { "audio_unreadable" }
+        return Base64.encodeToString(bytes, Base64.NO_WRAP)
+    }
 
     override fun start() {
         check(recorder == null && recordingFile == null && audioFocus == null)
@@ -48,7 +108,7 @@ internal class AndroidAgentDictationRecorder(
         }
     }
 
-    override fun amplitude(): Int = recorder?.maxAmplitude ?: 0
+    override fun amplitude(): Int = recorder?.maxAmplitude ?: local?.amplitude() ?: 0
 
     override suspend fun finish(): String {
         val mediaRecorder = recorder ?: throw IllegalStateException("audio_unreadable")
@@ -64,24 +124,20 @@ internal class AndroidAgentDictationRecorder(
                 releaseRecorder(mediaRecorder)
                 releaseAudioFocus()
             }
-            return withContext(Dispatchers.IO) {
-                if (file.length() > MAX_AUDIO_BYTES) {
-                    throw IllegalStateException("recording_too_large")
-                }
-                val bytes = try {
-                    file.readBytes()
-                } catch (error: Exception) {
-                    throw IllegalStateException("audio_unreadable", error)
-                }
-                if (bytes.isEmpty()) throw IllegalStateException("audio_unreadable")
-                Base64.encodeToString(bytes, Base64.NO_WRAP)
-            }
+            return withContext(Dispatchers.IO) { readAudio(file) }
         } finally {
             file.delete()
         }
     }
 
     override fun cancel() {
+        local?.cancel()
+        local = null
+        streamId?.let { id ->
+            DictationModels.unregister(id)
+            streamId = null
+            WalletCore.call(ApiMethod.AgentV2.CancelDictation(id)) { _, _ -> }
+        }
         val mediaRecorder = recorder
         val file = recordingFile
         recorder = null

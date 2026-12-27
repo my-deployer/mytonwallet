@@ -10,7 +10,6 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.ViewTreeObserver
-import android.widget.Toast
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
 import androidx.constraintlayout.widget.ConstraintLayout.generateViewId
@@ -21,6 +20,7 @@ import androidx.lifecycle.ViewModelProvider
 import io.mywallet.app_air.uicomponents.AnimationConstants
 import io.mywallet.app_air.uicomponents.R as UIComponentsR
 import io.mywallet.app_air.uicomponents.base.WNavigationBar
+import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.base.WViewControllerWithModelStore
 import io.mywallet.app_air.uicomponents.commonViews.AccountSelectorView
 import io.mywallet.app_air.uicomponents.extensions.dp
@@ -30,6 +30,7 @@ import io.mywallet.app_air.uicomponents.helpers.ClipboardHelpers
 import io.mywallet.app_air.uicomponents.helpers.HapticType
 import io.mywallet.app_air.uicomponents.helpers.Haptics
 import io.mywallet.app_air.uicomponents.helpers.PopupHelpers
+import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.adaptiveFontSize
 import io.mywallet.app_air.uicomponents.widgets.IPopup
@@ -58,6 +59,7 @@ import io.mywallet.app_air.walletbasecontext.utils.toProcessedSpannableStringBui
 import io.mywallet.app_air.walletbasecontext.utils.trimAddress
 import io.mywallet.app_air.walletbasecontext.utils.vec2i
 import io.mywallet.app_air.walletbasecontext.utils.y
+import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.MAccount
@@ -134,6 +136,13 @@ class ReceiveVC private constructor(
         } ?: emptyList()
 
     private val isViewOnlyAccount = AccountStore.activeAccount?.isViewOnly == true
+
+    /** The chain menu, which the tabs open, offers these chains, so the tabs show for a single chain too */
+    private val hasAddableLedgerChains =
+        AccountStore.activeAccount?.let { addableLedgerChains(it).isNotEmpty() } == true
+
+    /** The chain added from Ledger, which the screen shows once the account has its wallet */
+    private var pendingAddedChain: MBlockchain? = null
 
     private val defaultChainIndex = indexOfAvailableChain(defaultChain)
 
@@ -217,6 +226,7 @@ class ReceiveVC private constructor(
             pilledTabs = true,
             applyPagerSideInsets = false,
             shouldSkipIntermediatePages = true,
+            showSingleItemTabs = hasAddableLedgerChains,
             tabsViewId = UIComponentsR.id.receive_chain_tabs,
             onDirectPageTransitionProgress = ::updateDirectNetworkTransition
         )
@@ -288,13 +298,11 @@ class ReceiveVC private constructor(
                 return@setOnClickListener
             }
             Haptics.play(v, HapticType.LIGHT_TAP)
-            Toast.makeText(
+            ToastHelper.showCopied(
                 context,
                 LocaleController.getString("%chain% Address Copied")
-                    .replace("%chain%", currentQRCode.chain.displayName),
-                Toast.LENGTH_SHORT
+                    .replace("%chain%", currentQRCode.chain.displayName)
             )
-                .show()
         }
         v
     }
@@ -449,7 +457,7 @@ class ReceiveVC private constructor(
             qrSegmentView,
             LayoutParams(MATCH_PARENT, qrHeight)
         )
-        if (qrSegmentView.items.size == 1) {
+        if (qrSegmentView.items.size == 1 && !hasAddableLedgerChains) {
             v.addView(
                 titleLabel,
                 LayoutParams(WRAP_CONTENT, WNavigationBar.DEFAULT_HEIGHT.dp)
@@ -713,7 +721,8 @@ class ReceiveVC private constructor(
         val chains = availableChains.filter { chain ->
             chain in MBlockchain.supportedChains && account.byChain.containsKey(chain.name)
         }
-        if (chains.size < 2) return false
+        val addableChains = addableLedgerChains(account)
+        if (chains.size + addableChains.size < 2) return false
         val selectedChain = currentQRCode.chain
 
         val items = chains.map { chain ->
@@ -736,6 +745,22 @@ class ReceiveVC private constructor(
                 ),
                 onTap = {
                     selectNetwork(chain, account.accountId, address)
+                }
+            )
+        } + addableChains.map { chain ->
+            WMenuPopup.Item(
+                config = WMenuPopup.Item.Config.Item(
+                    icon = WMenuPopup.Item.Config.Icon(
+                        chain.icon,
+                        iconSize = 36.dp
+                    ),
+                    title = chain.displayName,
+                    subtitle = LocaleController.getString("Connect Ledger"),
+                    textMargin = 58.dp,
+                    rowStyle = WMenuPopup.RowStyle.WALLET
+                ),
+                onTap = {
+                    addLedgerChain(chain, account.accountId)
                 }
             )
         }
@@ -775,6 +800,49 @@ class ReceiveVC private constructor(
         }
     }
 
+    /** A Ledger account gets the other chains of Ledger from the device, one chain at a time */
+    private fun addableLedgerChains(account: MAccount): List<MBlockchain> =
+        if (account.isHardware && !singleChain) {
+            MBlockchain.ledgerChains.filter { !account.byChain.containsKey(it.name) }
+        } else {
+            emptyList()
+        }
+
+    private fun addLedgerChain(chain: MBlockchain, accountId: String) {
+        if (isDisappeared || isDestroyed || displayedAccount.accountId != accountId) return
+        val ledgerVC = WalletContextManager.delegate?.get()?.getAddLedgerChainVC(
+            accountId,
+            chain.name
+        ) {
+            pendingAddedChain = chain
+            navigationController?.pop(onCompletion = ::showAddedChain)
+        } as? WViewController ?: return
+        push(ledgerVC)
+    }
+
+    /** Opens the screen again with the chain the account has got from Ledger, once the app has the chain's wallet */
+    private fun showAddedChain() {
+        val chain = pendingAddedChain ?: return
+        val account = AccountStore.activeAccount
+            ?.takeIf { it.accountId == displayedAccount.accountId } ?: return
+        if (!account.byChain.containsKey(chain.name)) return
+        val nav = navigationController ?: return
+        if (nav.viewControllers.lastOrNull() != this) return
+        pendingAddedChain = null
+        val receiveVC = createIfAvailable(
+            context,
+            defaultChain = chain,
+            tokenSymbol = tokenSymbol,
+            isAccountSwitchable = isAccountSwitchable
+        ) ?: return
+        updateWithCrossFade(
+            duration = AnimationConstants.SUPER_QUICK_ANIMATION,
+            fadeInView = { receiveVC.scrollView }
+        ) {
+            nav.replaceRoot(receiveVC)
+        }
+    }
+
     private fun selectNetwork(chain: MBlockchain, accountId: String, address: String) {
         if (isDisappeared || isDestroyed || displayedAccount.accountId != accountId) return
         val account = AccountStore.activeAccount?.takeIf { it.accountId == accountId } ?: return
@@ -806,6 +874,8 @@ class ReceiveVC private constructor(
                 if (walletEvent.accountId == displayedAccount.accountId) {
                     qrSegmentView.finishPageTransition()
                     networkMenu?.dismiss()
+                    // The wallet added from Ledger may come after the Ledger screen has closed
+                    view.post { showAddedChain() }
                 }
             }
 

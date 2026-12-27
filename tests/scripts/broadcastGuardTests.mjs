@@ -1,6 +1,6 @@
 import { getBase58Decoder } from '@solana/kit';
 import {
-  Address, beginCell, external, internal, SendMode, storeMessage, storeMessageRelaxed, toNano,
+  Address, beginCell, Cell, external, internal, SendMode, storeMessage, storeMessageRelaxed, toNano,
 } from '@ton/core';
 import { keyPairFromSeed } from '@ton/crypto';
 import { WalletContractV3R2, WalletContractV4, WalletContractV5R1 } from '@ton/ton';
@@ -18,6 +18,7 @@ import { getAddonBuildConfigs } from './addonBuildConfigs.mjs';
 import { getDefaultUpstreams, getPassTonPolicy, startBroadcastGuard } from './broadcastGuard.mjs';
 
 const CHAINS = ['ton', 'tron', 'solana', 'evm', 'utxo', 'backend'];
+const CLIENT_FEATURES = ['ledgerChains', 'mobileStoreLinks'];
 const TON_WALLET = Address.parse('0:' + '11'.repeat(32));
 const TON_RECIPIENT = Address.parse('0:' + '22'.repeat(32));
 const TON_JETTON_WALLET = Address.parse('0:' + '33'.repeat(32));
@@ -51,7 +52,8 @@ const UNGUARDED_ADDRESSES = {
   SSE_BRIDGE_URL: 'TON Connect\'s bridge, an event stream the guard does not proxy',
   TON_CONNECT_ANALYTICS_URL: 'events the app reports',
   WALLET_CONNECT_BRIDGE_PATTERNS: 'patterns of the CSP',
-  MW_STATIC_BASE_URL: 'the app\'s static files',
+  MYWALLET_STATIC_BASE_URL: 'the app\'s static files',
+  MYWALLET_CARD_IMAGES_HOST_URL: 'the pictures of the cards',
   APP_PROMO_URL: 'a link',
   SUPPORT_URL: 'a link',
   NFT_MARKETPLACE_URL: 'a link',
@@ -61,7 +63,9 @@ const UNGUARDED_ADDRESSES = {
   SUBPROJECT_URL_MASK: 'a pattern of the CSP',
   CHANGELLY_TRACKING_URL: 'a link',
   NEAR_INTENTS_EXPLORER_URL: 'a link',
-  MW_CARDS_WEBSITE: 'a link',
+  RELAY_EXPLORER_URL: 'a link',
+  NEAR_INTENTS_STATUS_URL: 'the 1Click quote of a Futures deposit address, a read that no case reaches',
+  MYWALLET_CARDS_WEBSITE: 'a link',
   ETHENA_ELIGIBILITY_CHECK_URL: 'a link',
   DNS_IMAGE_GEN_URL: 'the pictures of TON DNS names, which a fixture of the names sets',
   JVAULT_URL: 'a link',
@@ -76,8 +80,11 @@ const ESTIMATE_FIXTURES = [
   { ...ESTIMATE, requestBody: AMOUNT_IN, status: 400, body: { error: 'Pair is not supported' } },
   { ...ESTIMATE, requestBody: [AMOUNT_IN, '"to":"ton:native"'], body: { toAmount: '9.95' } },
 ];
+const BALANCE_CALL_FIXTURE = { chain: 'evm', path: '^/base/v2$', rpcMethod: 'eth_getBalance', result: '0x10' };
 const OTHER_PAIR = { from: 'ton:native', to: 'tron:usdt', fromAmount: '10' };
 const INTO_TON = { to: 'ton:native', fromAmount: '10', from: 'tron:usdt' };
+// Toncenter's answer to a request over its rate limit, with no `error` for a JSON-RPC client to read
+const TONCENTER_RATE_LIMIT_ANSWER = { ok: false, result: 'Ratelimit exceed', code: 429 };
 const BODY_MARKER = 'BODY-MARKER-7f3a';
 // Matches the marker without spelling it, so a fixture that lists it does not leak it
 const BODY_MARKER_PATTERN = 'BODY-MARKER-[0-9a-f]{4}';
@@ -120,6 +127,18 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
     const navigation = await page(new URLSearchParams({ href: 'mtw://swap', open: 'navigation' }));
     assert.match(navigation, /<button id="link" type="button" onclick="location.href = this.dataset.href" data-href="mtw:\/\/swap">/);
     assert.doesNotMatch(navigation, /<script>/);
+  });
+
+  it('serves a dApp that asks for a transfer to the given address', async () => {
+    const query = new URLSearchParams({ to: 'EQaddress</script>', amount: '1000000000' });
+    const page = await fetch(`http://127.0.0.1:${guard.controlPort}/dapp-page?${query}`).then((r) => r.text());
+
+    const script = page.slice(page.indexOf('<script>') + '<script>'.length, page.lastIndexOf('</script>'));
+    assert.doesNotMatch(script, /<\/script>/);
+    const request = script.match(/const request = (.*);/)[1];
+    assert.deepEqual(JSON.parse(request), {
+      messages: [{ address: 'EQaddress</script>', amount: '1000000000' }],
+    });
   });
 
   it('keeps the last backend read of a path for the cases', async () => {
@@ -208,6 +227,47 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
     assert.equal(broadcast.details.isGasless, true);
   });
 
+  it('answers the preflight of a gasless TON send from a page with the origin `null` and intercepts the send', async () => {
+    const url = `http://127.0.0.1:${ports.backend}/diesel/w5/sendBoc`;
+    const preflight = await fetch(url, {
+      method: 'OPTIONS',
+      headers: {
+        origin: 'null', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type',
+      },
+    });
+
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), 'null');
+    assert.equal(preflight.headers.get('access-control-allow-headers'), 'content-type');
+    assert.deepEqual(await getBroadcasts(''), []);
+
+    const send = await fetch(url, {
+      method: 'POST',
+      headers: { origin: 'null', 'content-type': 'application/json' },
+      body: JSON.stringify({ boc: buildTonExternalBoc() }),
+    });
+
+    assert.deepEqual(await send.json(), { result: 'ok' });
+    assert.equal(send.headers.get('access-control-allow-origin'), '*');
+    assert.equal(upstreamRequests.length, 0);
+    assert.deepEqual((await getBroadcasts('')).map(({ chain, details }) => [chain, details.isGasless]), [['ton', true]]);
+  });
+
+  it('refuses the preflight of a relayed send from another origin or to another chain', async () => {
+    const statuses = await Promise.all([
+      ['/diesel/w5/sendBoc', 'https://example.com'],
+      ['/diesel/evm/send', 'null'],
+    ].map(async ([sendPath, origin]) => {
+      const response = await fetch(`http://127.0.0.1:${ports.backend}${sendPath}`, {
+        method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'POST' },
+      });
+      return response.status;
+    }));
+
+    assert.deepEqual(statuses, [503, 503]);
+    assert.equal(upstreamRequests.length, 0);
+  });
+
   it('refuses gasless Solana and EVM sends relayed by the backend', async () => {
     const solana = await fetch(`http://127.0.0.1:${ports.backend}/diesel/solana/signAndSend`, {
       method: 'POST', body: JSON.stringify({ transaction: 'AA==' }),
@@ -282,14 +342,54 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
   it('intercepts a TRON broadcast', async () => {
     const transaction = {
       txID: 'ab'.repeat(32),
-      raw_data: { contract: [{ type: 'TransferContract', parameter: { value: { to_address: '41aa', amount: 5 } } }] },
+      raw_data: {
+        contract: [{
+          type: 'TransferContract', parameter: { value: { owner_address: '41bb', to_address: '41aa', amount: 5 } },
+        }],
+      },
     };
 
     const response = await postJson(ports.tron, '/wallet/broadcasttransaction', transaction);
 
     assert.deepEqual(response, { result: true, txid: transaction.txID });
-    assert.equal((await getBroadcasts('?chain=tron&to=41aa')).length, 1);
+    const [broadcast, ...others] = await getBroadcasts('?chain=tron&to=41aa');
+    assert.equal(others.length, 0);
+    assert.deepEqual(broadcast.details, {
+      contracts: [{ type: 'TransferContract', from: '41bb', to: '41aa', amount: '5' }],
+    });
     assert.equal(upstreamRequests.length, 0);
+  });
+
+  it('answers the preflight of a TRON send only to a page with the origin `null`', async () => {
+    const [preflight, foreignPreflight] = await Promise.all(['null', 'https://example.com'].map((origin) => (
+      fetch(`http://127.0.0.1:${ports.tron}/wallet/broadcasttransaction`, {
+        method: 'OPTIONS',
+        headers: { origin, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' },
+      })
+    )));
+
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), 'null');
+    assert.equal(preflight.headers.get('access-control-allow-headers'), 'content-type');
+    assert.equal(foreignPreflight.status, 503);
+    assert.equal(upstreamRequests.length, 0);
+  });
+
+  it('describes a TRC-20 transfer by its owner and token contract', async () => {
+    await postJson(ports.tron, '/wallet/broadcasttransaction', {
+      txID: 'cd'.repeat(32),
+      raw_data: {
+        contract: [{
+          type: 'TriggerSmartContract',
+          parameter: { value: { owner_address: '41bb', contract_address: '41cc', data: 'a9059cbb' } },
+        }],
+      },
+    });
+
+    const [{ details }] = await getBroadcasts('?chain=tron');
+    assert.deepEqual(details, {
+      contracts: [{ type: 'TriggerSmartContract', from: '41bb', to: '41cc', data: 'a9059cbb' }],
+    });
   });
 
   it('refuses a TRON hex broadcast instead of forwarding it', async () => {
@@ -312,10 +412,13 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
 
   it('refuses backend POSTs that are not known reads, such as signed swap and perps actions', async () => {
     const statuses = [];
-    for (const target of ['/swap/execute', '/perps/position/execute', '/perps/position/close/execute', '/new/relay']) {
+    for (const target of [
+      '/swap/execute', '/swap/route/start', '/perps/position/execute', '/perps/position/close/execute', '/new/relay',
+    ]) {
       statuses.push((await fetch(`http://127.0.0.1:${ports.backend}${target}`, { method: 'POST', body: '{}' })).status);
     }
     const read = await postJson(ports.backend, '/swap/estimate', { from: 'TON' });
+    await postJson(ports.backend, '/swap/route/estimate', { from: 'TON' });
     await postJson(ports.backend, '/assets?langCode=en', { assets: ['TON'] });
     await postJson(ports.backend, '/perps/enrichActivities', { chain: 'hyperliquid', ids: [] });
     await postJson(ports.backend, '/hyperliquid/info', { type: 'meta', dex: 'xyz' });
@@ -323,16 +426,16 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
     await postJson(ports.backend, '/diesel/evm/status', { chain: 'ethereum', userOpHash: '0x1' });
     statuses.push((await fetch(`http://127.0.0.1:${ports.backend}/diesel/sendBoc?boc=x`)).status);
 
-    assert.deepEqual(statuses, [503, 503, 503, 503, 503]);
+    assert.deepEqual(statuses, [503, 503, 503, 503, 503, 503]);
     assert.deepEqual(read, { echo: { from: 'TON' } });
     assert.deepEqual(
       upstreamRequests.map((request) => request.path),
       [
-        '/swap/estimate', '/assets?langCode=en', '/perps/enrichActivities', '/hyperliquid/info',
+        '/swap/estimate', '/swap/route/estimate', '/assets?langCode=en', '/perps/enrichActivities', '/hyperliquid/info',
         '/v2/perps/position/estimate', '/diesel/evm/status',
       ],
     );
-    assert.equal((await getBroadcasts('?chain=backend')).length, 5);
+    assert.equal((await getBroadcasts('?chain=backend')).length, 6);
   });
 
   it('refuses a swap build that would open an exchange order, but forwards the build of a DEX quote', async () => {
@@ -342,8 +445,12 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
     // A repeated key, which `JSON.parse` reads as its last value and an upstream may read as its first
     const repeated = '{"from":"ton:native","to":"tron:usdt","cexLabel":"changelly","cexLabel":null,'
       + '"toMinAmount":"9.9"}';
+    // A DEX build that claims a swap route's hop at the backend
+    const routeHop = { ...quote, operation: { id: 'route-1', step: 'hop1', attemptId: 'attempt-1' } };
     const statuses = [];
-    for (const build of [order, { ...order, cexLabel: 'changelly' }, { ...quote, cexLabel: 'changelly' }, repeated]) {
+    for (const build of [
+      order, { ...order, cexLabel: 'changelly' }, { ...quote, cexLabel: 'changelly' }, repeated, routeHop,
+    ]) {
       statuses.push((await fetch(`http://127.0.0.1:${ports.backend}/swap/buildTransaction`, {
         method: 'POST', body: typeof build === 'string' ? build : JSON.stringify(build),
       })).status);
@@ -353,11 +460,11 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
       await postJson(ports.backend, '/swap/buildTransaction', { ...order, dexLabel: 'dedust' }),
     ];
 
-    assert.deepEqual(statuses, [503, 503, 503, 503]);
+    assert.deepEqual(statuses, [503, 503, 503, 503, 503]);
     assert.deepEqual(built, [{ echo: quote }, { echo: { ...order, dexLabel: 'dedust' } }]);
     assert.equal(upstreamRequests.length, 2);
     assert.deepEqual((await getBroadcasts('?chain=backend')).map(({ details }) => details.path),
-      Array(4).fill('/swap/buildTransaction'));
+      Array(5).fill('/swap/buildTransaction'));
   });
 
   it('intercepts TON REST sends with a trailing slash and refuses other send forms', async () => {
@@ -394,7 +501,7 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
     assert.equal(preflight.headers.get('access-control-allow-origin'), origin);
     assert.equal(preflight.headers.get('access-control-allow-headers'), 'x-app-env');
     assert.equal(read.headers.get('access-control-allow-origin'), origin);
-    assert.equal(read.headers.get('access-control-expose-headers'), UPSTREAM_EXPOSED_HEADERS);
+    assert.equal(read.headers.get('access-control-expose-headers'), `${UPSTREAM_EXPOSED_HEADERS}, retry-after`);
     assert.equal(upstreamRequests.length, 1);
   });
 
@@ -409,6 +516,7 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
     assert.equal(preflight.headers.get('access-control-allow-origin'), UPSTREAM_CORS_ORIGIN);
     assert.equal(read.headers.get('access-control-allow-origin'), UPSTREAM_CORS_ORIGIN);
     assert.equal(read.headers.get('access-control-allow-credentials'), null);
+    assert.equal(read.headers.get('access-control-expose-headers'), UPSTREAM_EXPOSED_HEADERS);
     assert.equal(upstreamRequests.length, 2);
   });
 
@@ -470,16 +578,17 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
     assert.deepEqual(upstreamRequests.map((request) => request.path.split('?')[0]), ['/redirect']);
   });
 
-  it('logs the reads an upstream refuses, alone or in a batch with a send, without their query', async () => {
+  it('logs and passes on the reads an upstream refuses, alone or in a batch with a send, without their query', async () => {
     const raw = await Wallet.createRandom().signTransaction({
       to: Wallet.createRandom().address, value: 1n, chainId: 1, nonce: 0, gasLimit: 21000, maxFeePerGas: 1n, maxPriorityFeePerGas: 1n,
     });
     const errors = [];
     const consoleError = console.error;
     console.error = (line) => errors.push(String(line));
+    let batch;
     try {
       await fetch(`http://127.0.0.1:${ports.ton}/refuse/read?key=secret`, { method: 'POST', body: '{}' });
-      await fetch(`http://127.0.0.1:${ports.evm}/refuse/batch?key=secret`, {
+      batch = await fetch(`http://127.0.0.1:${ports.evm}/refuse/batch?key=secret`, {
         method: 'POST',
         body: JSON.stringify([
           { id: 1, jsonrpc: '2.0', method: 'eth_chainId' },
@@ -494,6 +603,8 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
       'ton POST /refuse/read: HTTP 503',
       'evm POST /refuse/batch: HTTP 503',
     ]);
+    // A host that refuses a batch fails all of it, the intercepted send too
+    assert.equal(batch.status, 503);
   });
 
   it('matches sends on the path servers see, whatever its spelling', async () => {
@@ -728,6 +839,15 @@ describe('broadcastGuard fixtures', () => {
     assert.equal(upstreamRequests.length, 0);
   });
 
+  it('allows a config fixture to opt into local dictation', async () => {
+    await setFixtures('PUT', [{ chain: 'backend', path: '^/utils/get-config$', body: { isTinyAsrEnabled: true } }]);
+
+    const response = await fetch(`http://127.0.0.1:${ports.backend}/utils/get-config`);
+
+    assert.equal((await response.json()).isTinyAsrEnabled, true);
+    assert.equal(upstreamRequests.length, 0);
+  });
+
   it('forwards reads no fixture matches and records the answers to the recorded paths', async () => {
     await setFixtures('PUT', [{ chain: 'ton', path: '^/api/v3/traces', body: {} }]);
 
@@ -739,6 +859,18 @@ describe('broadcastGuard fixtures', () => {
     assert.deepEqual(recorded.map(({ chain, method, path: target }) => [chain, method, target]), [
       ['ton', 'GET', '/api/v3/actions?account=x'],
     ]);
+  });
+
+  it('records the answer to the calls of a batch that no call fixture answers', async () => {
+    await setFixtures('PUT', { ...BALANCE_CALL_FIXTURE, path: '^/api/v3/actions-rpc$' });
+    const chainIdCall = { id: 1, jsonrpc: '2.0', method: 'eth_chainId' };
+
+    await postJson(ports.evm, '/api/v3/actions-rpc', [
+      chainIdCall, { id: 2, jsonrpc: '2.0', method: 'eth_getBalance', params: ['0xabc', 'latest'] },
+    ]);
+
+    const name = fs.readdirSync(recordDir).find((file) => file.includes('actions-rpc'));
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(recordDir, name))).body, [{ echo: chainIdCall }]);
   });
 
   it('loads fixtures by name from the fixtures folder', async () => {
@@ -808,6 +940,32 @@ describe('broadcastGuard fixtures', () => {
     assert.deepEqual((await getBroadcasts()).map(({ details }) => details.isAnsweredByFixture), [true]);
   });
 
+  it('fills a zero connectionId of a Futures build from its action and nonce', async () => {
+    const zeroDigest = `0x${'0'.repeat(64)}`;
+    const otherDigest = `0x${'1'.repeat(64)}`;
+    // Also in `hyperliquidPayloadValidation.test.ts`, so the guard and the app agree
+    const builds = [[zeroDigest, {
+      type: 'order',
+      orders: [{ a: 0, b: true, p: '95000', s: '0.1', r: false, t: { limit: { tif: 'Ioc' } } }],
+      grouping: 'na',
+      builder: { b: '0x09e8ed1a77387a6e4be4f0ee7ad2f6e1917a768b', f: 88 },
+    }, '0x3797b194d1059b7863abf3649d0c1a61b4d40018767626cd52c9f60fa07e858a'], [
+      zeroDigest, { type: 'updateLeverage', asset: 110000, isCross: false, leverage: 10 },
+      '0x12647633c457799499faf86e6cec8550b0daed85c3626f83d178521deb025095',
+    ], [otherDigest, { type: 'updateLeverage', asset: 0, isCross: false, leverage: 10 }, otherDigest]];
+
+    for (const [sentId, action, connectionId] of builds) {
+      const typedData = { primaryType: 'Agent', message: { source: 'a', connectionId: sentId } };
+      await setFixtures('PUT', [{
+        chain: 'backend', method: 'POST', path: '^/perps/position/modify/build$',
+        body: { action, nonce: 1700000000123, typedData },
+      }]);
+      const build = await postJson(ports.backend, '/perps/position/modify/build', {});
+
+      assert.equal(build.typedData.message.connectionId, connectionId);
+    }
+  });
+
   it('refuses a backend submit no fixture matches', async () => {
     await setFixtures('POST', [{ chain: 'backend', path: '^/perps/position/execute$', body: { orderId: 'order-1' } }]);
 
@@ -816,6 +974,27 @@ describe('broadcastGuard fixtures', () => {
     assert.equal(response.status, 503);
     assert.equal(upstreamRequests.length, 0);
     assert.deepEqual((await getBroadcasts()).map(({ details }) => details.isAnsweredByFixture), [undefined]);
+  });
+
+  it('records a year recap request only when a fixture answers it', async () => {
+    const recapUrl = `http://127.0.0.1:${ports.backend}/year-recap/2026`;
+
+    const refused = await fetch(recapUrl, { method: 'POST', body: '{}' });
+    const broadcastsWhenRefused = await getBroadcasts();
+    const refusedSubpath = await fetch(`${recapUrl}/claim`, { method: 'POST', body: '{}' });
+    await setFixtures('POST', [
+      { chain: 'backend', method: 'POST', path: '^/year-recap/2026$', body: { status: 'disabled' } },
+    ]);
+    const answered = await postJson(ports.backend, '/year-recap/2026', {});
+
+    assert.equal(refused.status, 503);
+    assert.deepEqual(broadcastsWhenRefused, []);
+    assert.equal(refusedSubpath.status, 503);
+    assert.deepEqual(answered, { status: 'disabled' });
+    assert.equal(upstreamRequests.length, 0);
+    assert.deepEqual((await getBroadcasts()).map(({ details }) => details.path), [
+      '/year-recap/2026/claim', '/year-recap/2026',
+    ]);
   });
 
   it('does not let a fixture answer a send to a chain host', async () => {
@@ -942,6 +1121,108 @@ describe('broadcastGuard fixtures', () => {
 
     assert.deepEqual([failed.status, forwarded.status], [500, 200]);
     assert.equal(upstreamRequests.length, 1);
+  });
+
+  it('answers one call of a JSON-RPC batch under its id and forwards the rest', async () => {
+    await setFixtures('POST', { ...BALANCE_CALL_FIXTURE, rpcParams: '^\\["0xabc"' });
+
+    const response = await postJson(ports.evm, '/base/v2', [
+      { id: 7, jsonrpc: '2.0', method: 'eth_chainId' },
+      { id: 8, jsonrpc: '2.0', method: 'eth_getBalance', params: ['0xabc', 'latest'] },
+      { id: 9, jsonrpc: '2.0', method: 'eth_getBalance', params: ['0xdef', 'latest'] },
+    ]);
+
+    assert.deepEqual(response[1], { jsonrpc: '2.0', id: 8, result: '0x10' });
+    assert.deepEqual([response[0].echo.id, response[2].echo.id], [7, 9]);
+    assert.deepEqual(upstreamRequests.map(({ body }) => body.map(({ id }) => id)), [[7, 9]]);
+    assert.deepEqual((await getFixtures()).map(({ matched }) => matched), [1]);
+  });
+
+  it('counts no answer of a call fixture when the upstream fails the rest of the batch', async () => {
+    await setFixtures('POST', { ...BALANCE_CALL_FIXTURE, path: '^/refuse$' });
+
+    const response = await fetch(`http://127.0.0.1:${ports.evm}/refuse`, {
+      method: 'POST',
+      body: JSON.stringify([
+        { id: 1, jsonrpc: '2.0', method: 'eth_chainId' },
+        { id: 2, jsonrpc: '2.0', method: 'eth_getBalance', params: ['0xabc', 'latest'] },
+      ]),
+    });
+
+    assert.equal(response.status, 503);
+    assert.equal(upstreamRequests.length, 1);
+    assert.deepEqual((await getFixtures()).map(({ matched }) => matched), [0]);
+  });
+
+  it('answers a JSON-RPC call sent alone, only on its path and method', async () => {
+    await setFixtures('POST', BALANCE_CALL_FIXTURE);
+    const call = { id: 'a', jsonrpc: '2.0', method: 'eth_getBalance', params: ['0xabc', 'latest'] };
+
+    const answered = await postJson(ports.evm, '/base/v2', call);
+    const otherPath = await postJson(ports.evm, '/ethereum/v2', call);
+    const otherMethod = await postJson(ports.evm, '/base/v2', { ...call, method: 'eth_getCode' });
+
+    assert.deepEqual(answered, { jsonrpc: '2.0', id: 'a', result: '0x10' });
+    assert.deepEqual(otherPath.echo, call);
+    assert.equal(otherMethod.echo.method, 'eth_getCode');
+    assert.equal(upstreamRequests.length, 2);
+  });
+
+  it('lets the later of a call fixture and a whole-request one answer', async () => {
+    const wholeRequest = { chain: 'evm', method: 'POST', path: '^/base/v2$', body: { result: 'whole' } };
+    const call = { id: 1, jsonrpc: '2.0', method: 'eth_getBalance', params: ['0xabc', 'latest'] };
+
+    await setFixtures('PUT', [wholeRequest, BALANCE_CALL_FIXTURE, { ...BALANCE_CALL_FIXTURE, result: '0x20' }]);
+    const byCall = await postJson(ports.evm, '/base/v2', call);
+    await setFixtures('POST', wholeRequest);
+    const byRequest = await postJson(ports.evm, '/base/v2', call);
+
+    assert.deepEqual([byCall.result, byRequest.result], ['0x20', 'whole']);
+    assert.deepEqual((await getFixtures()).map(({ matched }) => matched), [0, 0, 1, 1]);
+  });
+
+  it('answers the read beside a send and still intercepts the send', async () => {
+    await setFixtures('POST', { ...BALANCE_CALL_FIXTURE, result: null });
+    const raw = await Wallet.createRandom().signTransaction({
+      to: Wallet.createRandom().address, value: 10n, chainId: 8453, nonce: 0, gasLimit: 21000,
+      maxFeePerGas: 1n, maxPriorityFeePerGas: 1n,
+    });
+
+    const response = await postJson(ports.evm, '/base/v2', [
+      { id: 1, jsonrpc: '2.0', method: 'eth_sendRawTransaction', params: [raw] },
+      { id: 2, jsonrpc: '2.0', method: 'eth_getBalance', params: ['0xabc', 'latest'] },
+    ]);
+
+    assert.deepEqual(response[1], { jsonrpc: '2.0', id: 2, result: null });
+    const [{ hash }] = await getBroadcasts();
+    assert.equal(response[0].result, hash);
+    assert.equal(upstreamRequests.length, 0);
+  });
+
+  it('rejects a call fixture that names a send, another chain or the fields of a whole-request one', async () => {
+    const { result: _result, ...withoutResult } = BALANCE_CALL_FIXTURE;
+    const statuses = await Promise.all([
+      withoutResult,
+      { ...BALANCE_CALL_FIXTURE, rpcMethod: '' },
+      { ...BALANCE_CALL_FIXTURE, rpcMethod: 5 },
+      { ...BALANCE_CALL_FIXTURE, rpcMethod: 'eth_sendRawTransaction' },
+      { ...BALANCE_CALL_FIXTURE, rpcMethod: 'wallet_sendPreparedCalls' },
+      { ...BALANCE_CALL_FIXTURE, chain: 'ton', rpcMethod: 'sendBoc' },
+      { ...BALANCE_CALL_FIXTURE, rpcParams: '(' },
+      { ...BALANCE_CALL_FIXTURE, path: '(' },
+      { ...BALANCE_CALL_FIXTURE, method: 'GET' },
+      { ...BALANCE_CALL_FIXTURE, chain: 'tron' },
+      { ...BALANCE_CALL_FIXTURE, chain: 'backend' },
+      { ...BALANCE_CALL_FIXTURE, mode: 'transport' },
+      { ...BALANCE_CALL_FIXTURE, body: {} },
+      { ...BALANCE_CALL_FIXTURE, status: 500 },
+      { ...BALANCE_CALL_FIXTURE, delayMs: 10 },
+      { ...BALANCE_CALL_FIXTURE, shouldDrop: true },
+      { ...BALANCE_CALL_FIXTURE, requestBody: 'eth_getBalance' },
+    ].map(async (fixture) => (await setFixtures('POST', fixture)).status));
+
+    assert.deepEqual(statuses, new Array(17).fill(400));
+    assert.equal((await setFixtures('POST', { ...BALANCE_CALL_FIXTURE, method: 'POST', mode: 'legacy' })).status, 200);
   });
 
   it('counts the requests each fixture answers, drops included, from the time it is set', async () => {
@@ -1090,7 +1371,8 @@ describe('broadcastGuard fixtures', () => {
 
 function buildTonExternalBoc(message = internal({ to: TON_RECIPIENT, value: toNano('1.5'), bounce: false })) {
   const transfer = beginCell().store(storeMessageRelaxed(message)).endCell();
-  const body = beginCell().storeBuffer(randomBytes(64)).storeUint(0, 32).storeRef(transfer).endCell();
+  // A random signature can read as an internal message itself
+  const body = beginCell().storeBuffer(Buffer.alloc(64)).storeUint(0, 32).storeRef(transfer).endCell();
 
   return beginCell()
     .store(storeMessage(external({ to: TON_WALLET, body })))
@@ -1129,8 +1411,8 @@ function startFakeUpstream(onRequest, shouldRefuse = () => false) {
         const limitedTimes = Number(new URL(req.url, 'http://x').searchParams.get('times'));
         if ((req.url.startsWith('/rate-limited') || req.url.includes('limited=1')) && rateLimitedCount <= limitedTimes) {
           const retryAfter = req.url.startsWith('/rate-limited-until') ? new Date(Date.now() + 3000).toUTCString() : '0';
-          res.writeHead(429, { 'retry-after': retryAfter });
-          res.end();
+          res.writeHead(429, { 'content-type': 'application/json', 'retry-after': retryAfter });
+          res.end(JSON.stringify(TONCENTER_RATE_LIMIT_ANSWER));
           return;
         }
         const echo = Array.isArray(body) ? body.map((call) => ({ echo: call })) : { echo: body };
@@ -1241,6 +1523,7 @@ describe('broadcastGuard swaps allowed', () => {
           ? {
             isLimited: true,
             isSwapAndOnRampLimited: true,
+            ...(req.url.includes('dictation') && { isTinyAsrEnabled: true }),
             ...(req.url.includes('listed') && { restrictedFeatures: ['dexSwap', 'cexSwap'] }),
             swapVersion: 3,
           }
@@ -1262,17 +1545,26 @@ describe('broadcastGuard swaps allowed', () => {
   it('opens swaps in the backend config and keeps its other fields', async () => {
     const response = await fetch(`http://127.0.0.1:${guard.ports[0]}/utils/get-config?platform=android`);
 
-    assert.deepEqual(await response.json(), { isLimited: false, isSwapAndOnRampLimited: false, swapVersion: 3 });
+    assert.deepEqual(await response.json(), {
+      enabledFeatures: CLIENT_FEATURES, isLimited: false, isSwapAndOnRampLimited: false, swapVersion: 3,
+    });
     assert.equal(response.headers.get('x-request-id'), 'r1');
     assert.equal(response.headers.get('etag'), null);
     assert.equal(response.headers.get('cache-control'), 'no-store');
+  });
+
+  it('keeps fresh test contexts from downloading dictation models', async () => {
+    const response = await fetch(`http://127.0.0.1:${guard.ports[0]}/utils/get-config?dictation=1`);
+
+    assert.equal((await response.json()).isTinyAsrEnabled, false);
   });
 
   it('empties the list of restricted features, which iOS reads instead of the two flags', async () => {
     const response = await fetch(`http://127.0.0.1:${guard.ports[0]}/utils/get-config?listed=1`);
 
     assert.deepEqual(await response.json(), {
-      isLimited: false, isSwapAndOnRampLimited: false, restrictedFeatures: [], swapVersion: 3,
+      enabledFeatures: CLIENT_FEATURES, isLimited: false, isSwapAndOnRampLimited: false, restrictedFeatures: [],
+      swapVersion: 3,
     });
   });
 
@@ -1295,10 +1587,12 @@ describe('broadcastGuard swaps allowed', () => {
       shouldKeepSwapLimits: true,
     });
 
-    const response = await fetch(`http://127.0.0.1:${limitedGuard.ports[0]}/utils/get-config`);
+    const response = await fetch(`http://127.0.0.1:${limitedGuard.ports[0]}/utils/get-config?dictation=1`);
     await limitedGuard.close();
 
-    assert.deepEqual(await response.json(), { isLimited: true, isSwapAndOnRampLimited: true, swapVersion: 3 });
+    assert.deepEqual(await response.json(), {
+      isLimited: true, isSwapAndOnRampLimited: true, swapVersion: 3, isTinyAsrEnabled: false,
+    });
   });
 
   it('leaves other backend answers as the upstream sent them', async () => {
@@ -1336,7 +1630,9 @@ describe('broadcastGuard swaps allowed', () => {
     it('answers the config from that backend, with the request as the app sent it and swaps open', async () => {
       const response = await fetch(`http://127.0.0.1:${configGuard.ports[0]}/utils/get-config?platform=android`);
 
-      assert.deepEqual(await response.json(), { enabledFeatures: [], isLimited: false, isSwapAndOnRampLimited: false });
+      assert.deepEqual(await response.json(), {
+        enabledFeatures: CLIENT_FEATURES, isLimited: false, isSwapAndOnRampLimited: false,
+      });
       assert.deepEqual(configRequests, ['/utils/get-config?platform=android']);
     });
 
@@ -1660,6 +1956,35 @@ describe('broadcastGuard read cache', () => {
     assert.equal(guard.broadcasts.filter((broadcast) => broadcast.chain === 'evm').length, 2);
   });
 
+  it('shares the calls of a batch that no call fixture answers, but none beside a send', async () => {
+    const setFixtures = (method, fixtures) => fetch(`http://127.0.0.1:${guard.controlPort}/fixtures`, {
+      method, body: fixtures && JSON.stringify(fixtures),
+    });
+    const raw = await Wallet.createRandom().signTransaction({
+      to: Wallet.createRandom().address, value: 77n, chainId: 8453, nonce: 0, gasLimit: 21000,
+      maxFeePerGas: 1n, maxPriorityFeePerGas: 1n,
+    });
+    const reads = [
+      { id: 1, jsonrpc: '2.0', method: 'eth_chainId' },
+      { id: 2, jsonrpc: '2.0', method: 'eth_getBalance', params: ['0xabc', 'latest'] },
+    ];
+    const withSend = [...reads, { id: 3, jsonrpc: '2.0', method: 'eth_sendRawTransaction', params: [raw] }];
+    await setFixtures('PUT', [BALANCE_CALL_FIXTURE]);
+
+    const answers = await Promise.all([postJson(ports.evm, '/base/v2', reads), postJson(ports.evm, '/base/v2', reads)]);
+    const readCount = upstreamRequests.length;
+    await postJson(ports.evm, '/base/v2', withSend);
+    await postJson(ports.evm, '/base/v2', withSend);
+    const [{ matched }] = await (await setFixtures('GET')).json();
+    await setFixtures('DELETE');
+
+    const answer = [{ echo: reads[0] }, { jsonrpc: '2.0', id: 2, result: '0x10' }];
+    assert.deepEqual(answers, [answer, answer]);
+    assert.deepEqual([readCount, upstreamRequests.length], [1, 3]);
+    assert.equal(guard.broadcasts.filter(({ details }) => details.amount === '77').length, 2);
+    assert.equal(matched, 4);
+  });
+
   it('retries a rate-limited read once for all requests waiting for it', async () => {
     const get = () => fetch(`http://127.0.0.1:${ports.ton}/rate-limited?times=2&shared=1`);
 
@@ -1679,7 +2004,7 @@ describe('broadcastGuard read cache', () => {
     assert.equal(upstreamRequests.length, 1);
     assert.equal(fetched.headers.get('access-control-allow-origin'), origin);
     assert.equal(cached.headers.get('access-control-allow-origin'), origin);
-    assert.equal(cached.headers.get('access-control-expose-headers'), UPSTREAM_EXPOSED_HEADERS);
+    assert.equal(cached.headers.get('access-control-expose-headers'), `${UPSTREAM_EXPOSED_HEADERS}, retry-after`);
   });
 });
 
@@ -1774,6 +2099,33 @@ describe('broadcastGuard mainnet pass', () => {
     })));
     const broadcasts = await (await fetch(`http://127.0.0.1:${w5Guard.controlPort}/broadcasts`)).json();
     assert.equal(broadcasts.filter(({ details }) => details.isPassed).length, 2);
+  });
+
+  it('passes on the rate limit of a passed send and passes its resend in the same slot', async () => {
+    const port = w5Guard.ports[0];
+    const boc = buildWalletBoc(w5, [internal({ to: TON_RECIPIENT, value: toNano('0.1'), bounce: false })]);
+    const origin = 'http://localhost:4180';
+    const send = () => fetch(`http://127.0.0.1:${port}/api/v2/jsonRPC?limited=1&times=1`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ id: 1, jsonrpc: '2.0', method: 'sendBocReturnHashNoError', params: { boc } }),
+    });
+
+    await fetch(`http://127.0.0.1:${w5Guard.controlPort}/broadcasts`, { method: 'DELETE' });
+    const limited = await send();
+    const resent = await send();
+
+    assert.equal(limited.status, 429);
+    assert.equal(limited.headers.get('retry-after'), '0');
+    assert.equal(limited.headers.get('access-control-allow-origin'), origin);
+    assert.equal(limited.headers.get('access-control-expose-headers'), 'retry-after');
+    assert.deepEqual(await limited.json(), TONCENTER_RATE_LIMIT_ANSWER);
+    assert.equal(resent.status, 200);
+    assert.equal(upstreamRequests.length, 2);
+    const broadcasts = await (await fetch(`http://127.0.0.1:${w5Guard.controlPort}/broadcasts`)).json();
+    const passedHashes = broadcasts.filter(({ details }) => details.isPassed).map(({ hash }) => hash);
+    assert.equal(passedHashes.length, 2);
+    assert.equal(new Set(passedHashes).size, 1);
   });
 
   it('counts a transfer to the STON.fi v1 pTON wallet as TON, within the TON the message carries', async () => {
@@ -2143,6 +2495,293 @@ describe('broadcastGuard failures', () => {
     while ((await getBroadcasts()).length < count) {
       await new Promise((resolve) => { setTimeout(resolve, 10); });
     }
+  }
+});
+
+describe('broadcastGuard reserve key records', () => {
+  const keyPair = keyPairFromSeed(randomBytes(32));
+  const w5 = WalletContractV5R1.create({ workchain: 0, publicKey: keyPair.publicKey });
+  const v4 = WalletContractV4.create({ workchain: 0, publicKey: keyPair.publicKey });
+  const passer = WalletContractV5R1.create({ workchain: 0, publicKey: keyPairFromSeed(randomBytes(32)).publicKey });
+  const recordFixture = {
+    chain: 'ton', method: 'GET', path: '^/api/v3/messages\\?.*opcode=0x5253564b', reserveKeyRecords: true,
+  };
+  const failingComment = 'e2e-failing-record';
+  const slowComment = 'e2e-slow-record';
+  let upstream;
+  let guard;
+  let ports;
+
+  before(async () => {
+    upstream = await startFakeUpstream(() => {});
+    const target = `http://127.0.0.1:${upstream.address().port}`;
+    const chains = ['ton', 'backend'];
+    guard = await startBroadcastGuard({
+      upstreams: chains.map((chain) => ({ env: [chain], port: 0, target, chain })),
+      controlPort: 0,
+      fixturesDir: path.join(import.meta.dirname, '../maestro/fixtures'),
+      readCacheMs: 2000,
+      passTon: getPassTonPolicy({
+        BROADCAST_GUARD_PASS_TON_FROM: passer.address.toString(),
+        BROADCAST_GUARD_PASS_TON_MAX_NANOTON: toNano('0.01').toString(),
+        BROADCAST_GUARD_PASS_TON_MAX_COUNT: '10',
+      }),
+    });
+    ports = Object.fromEntries(chains.map((chain, i) => [chain, guard.ports[i]]));
+  });
+
+  after(async () => {
+    await guard.close();
+    await new Promise((resolve) => upstream.close(resolve));
+  });
+
+  beforeEach(async () => {
+    await fetch(`http://127.0.0.1:${guard.controlPort}/fixtures`, { method: 'DELETE' });
+    await fetch(`http://127.0.0.1:${guard.controlPort}/failure`, { method: 'DELETE' });
+  });
+
+  it('answers the lookup with no messages until the wallet publishes a record, then with the record', async () => {
+    const record = buildRecordCell(w5.address, 0xaa);
+    await setFixtures('POST', recordFixture);
+
+    const before = await lookUp(w5.address.toRawString(), record);
+    const sent = await postJson(ports.ton, '/api/v3/message', { boc: buildRecordBoc(w5, [record]) });
+    const { messages } = await lookUp(w5.address.toRawString(), record);
+
+    assert.deepEqual(before, { messages: [] });
+    assert.equal(messages.length, 1);
+    const [{ message_content: content, ...message }] = messages;
+    assert.deepEqual(message, {
+      source: w5.address.toRawString().toUpperCase(),
+      destination: w5.address.toRawString().toUpperCase(),
+      opcode: '0x5253564b',
+      bounced: false,
+      out_msg_tx_hash: sent.message_hash,
+    });
+    assert.equal(content.hash, record.hash().toString('base64'));
+    assert.ok(Cell.fromBase64(content.body).equals(record));
+  });
+
+  it('answers for a v4 wallet sending over JSON-RPC, in any form of its address, and only for it', async () => {
+    const record = buildRecordCell(v4.address, 0xbb);
+    await setFixtures('POST', recordFixture);
+
+    const sent = await sendRpc(buildRecordBoc(v4, [record]));
+    const counts = await Promise.all([
+      v4.address.toRawString(), v4.address.toString(), w5.address.toRawString(), 'not an address', undefined,
+    ].map(async (source) => (await lookUp(source)).messages.length));
+    const { messages: [message] } = await lookUp(v4.address.toString());
+
+    assert.deepEqual(counts, [1, 1, 0, 0, 0]);
+    assert.equal(message.out_msg_tx_hash, sent.result.hash);
+  });
+
+  it('lists the records newest first and only the one of the queried body hash', async () => {
+    const first = buildRecordCell(w5.address, 0x01);
+    const second = buildRecordCell(w5.address, 0x02);
+    await setFixtures('POST', recordFixture);
+
+    await postJson(ports.ton, '/api/v3/message', { boc: buildRecordBoc(w5, [first]) });
+    await postJson(ports.ton, '/api/v3/message', { boc: buildRecordBoc(w5, [second]) });
+
+    assert.deepEqual(await lookUpHashes(w5.address.toRawString()), [second, first].map(getCellHash));
+    assert.deepEqual(await lookUpHashes(w5.address.toRawString(), first), [getCellHash(first)]);
+    assert.deepEqual(await lookUpHashes(w5.address.toRawString(), buildRecordCell(w5.address, 0x03)), []);
+  });
+
+  it('keeps a resent record once', async () => {
+    const boc = buildRecordBoc(w5, [buildRecordCell(w5.address, 0x04)]);
+    await setFixtures('POST', recordFixture);
+
+    await postJson(ports.ton, '/api/v3/message', { boc });
+    await sendRpc(boc);
+
+    assert.equal((await lookUp(w5.address.toRawString())).messages.length, 1);
+  });
+
+  it('keeps only the record self-transfers it answered as sent or passed', async () => {
+    const beside = buildRecordCell(w5.address, 0x11);
+    const passed = buildRecordCell(passer.address, 0x12);
+    const slow = buildRecordCell(w5.address, 0x17);
+    await setFixtures('POST', recordFixture);
+    await setFailure({ comment: slowComment, mode: 'slow', delayMs: 1 });
+    await setFailure({ comment: failingComment, mode: 'error' });
+
+    await postJson(ports.ton, '/api/v3/message', {
+      boc: buildWalletBoc(w5, [internal({ to: w5.address, value: toNano('0.001'), body: 'not a record' })]),
+    });
+    await postJson(ports.ton, '/api/v3/message', {
+      boc: buildWalletBoc(w5, [
+        internal({ to: TON_RECIPIENT, value: toNano('0.001'), body: buildRecordCell(w5.address, 0x13) }),
+      ]),
+    });
+    await postJson(ports.ton, '/api/v3/message', {
+      boc: buildWalletBoc(w5, [
+        internal({ to: TON_RECIPIENT, value: toNano('0.5'), bounce: false }),
+        internal({ to: w5.address, value: toNano('0.001'), body: beside }),
+      ]),
+    });
+    const failed = await fetch(`http://127.0.0.1:${ports.ton}/api/v3/message`, {
+      method: 'POST',
+      body: JSON.stringify({
+        boc: buildWalletBoc(w5, [
+          internal({ to: TON_RECIPIENT, value: toNano('0.001'), bounce: false, body: failingComment }),
+          internal({ to: w5.address, value: toNano('0.001'), body: buildRecordCell(w5.address, 0x14) }),
+        ]),
+      }),
+    });
+    await postJson(ports.ton, '/api/v3/message', {
+      boc: buildWalletBoc(w5, [
+        internal({ to: TON_RECIPIENT, value: toNano('0.001'), bounce: false, body: slowComment }),
+        internal({ to: w5.address, value: toNano('0.001'), body: slow }),
+      ]),
+    });
+    const failingSend = internal({ to: TON_RECIPIENT, value: toNano('0.001'), bounce: false, body: failingComment });
+    const batch = await fetch(`http://127.0.0.1:${ports.ton}/api/v2/jsonRPC`, {
+      method: 'POST',
+      body: JSON.stringify([buildRecordBoc(w5, [buildRecordCell(w5.address, 0x18)]), buildWalletBoc(w5, [failingSend])]
+        .map((boc, id) => ({ id, jsonrpc: '2.0', method: 'sendBoc', params: { boc } }))),
+    });
+    await postJson(ports.backend, '/diesel/w5/sendBoc', {
+      boc: buildRecordBoc(w5, [buildRecordCell(w5.address, 0x15)]),
+    });
+    await postJson(ports.ton, '/api/v3/message', { boc: buildRecordBoc(passer, [passed]) });
+    const refused = await fetch(`http://127.0.0.1:${ports.ton}/api/v3/message`, {
+      method: 'POST',
+      body: JSON.stringify({
+        boc: buildWalletBoc(passer, [
+          internal({ to: passer.address, value: toNano('0.02'), body: buildRecordCell(passer.address, 0x16) }),
+        ]),
+      }),
+    });
+
+    assert.deepEqual([failed.status, batch.status, refused.status], [503, 503, 503]);
+    assert.deepEqual(await lookUpHashes(w5.address.toRawString()), [slow, beside].map(getCellHash));
+    assert.deepEqual(await lookUpHashes(passer.address.toRawString()), [getCellHash(passed)]);
+  });
+
+  it('keeps no record sent before the fixture and forgets the records on unscoped PUT and DELETE only', async () => {
+    const send = (fill) => postJson(ports.ton, '/api/v3/message', {
+      boc: buildRecordBoc(w5, [buildRecordCell(w5.address, fill)]),
+    });
+
+    await send(0x21);
+    await setFixtures('POST', recordFixture);
+    const beforeFixture = await lookUpHashes(w5.address.toRawString());
+    await send(0x22);
+    await setFixtures('POST', { chain: 'ton', path: '^/api/v3/actions', body: { actions: [] } });
+    await fetch(`http://127.0.0.1:${guard.controlPort}/fixtures?scope=case-1`, { method: 'DELETE' });
+    const afterPost = await lookUpHashes(w5.address.toRawString());
+    await setFixtures('PUT', recordFixture);
+    const afterPut = await lookUpHashes(w5.address.toRawString());
+    await send(0x23);
+    await fetch(`http://127.0.0.1:${guard.controlPort}/fixtures`, { method: 'DELETE' });
+    await setFixtures('POST', recordFixture);
+    const afterDelete = await lookUpHashes(w5.address.toRawString());
+
+    assert.deepEqual(beforeFixture, []);
+    assert.deepEqual(afterPost, [getCellHash(buildRecordCell(w5.address, 0x22))]);
+    assert.deepEqual(afterPut, []);
+    assert.deepEqual(afterDelete, []);
+  });
+
+  it('fails both pre-send record lookups while leaving the invitation lookup alone', async () => {
+    const loaded = await fetch(`http://127.0.0.1:${guard.controlPort}/fixtures?load=quantum/record_lookup_error`, {
+      method: 'POST',
+    });
+    assert.equal(loaded.ok, true);
+    const source = '0:75a1a73398c7dbe10855a5a0b2b6b54818b972ace83a8d821cbd0e835bfba450';
+    const query = new URLSearchParams({ source, destination: source, direction: 'out', opcode: '0x5253564b' });
+    const url = `http://127.0.0.1:${ports.ton}/api/v3/messages?${query}`;
+    assert.notEqual((await fetch(url)).status, 400);
+    for (const filter of ['body_hash=abc', 'offset=0', 'offset=32']) {
+      assert.equal((await fetch(`${url}&${filter}&limit=32`)).status, 400);
+    }
+  });
+
+  it('loads the library fixture, counts its answers and refuses one that sets more than its records', async () => {
+    const loaded = await fetch(`http://127.0.0.1:${guard.controlPort}/fixtures?load=quantum/intercepted_records`, {
+      method: 'POST',
+    });
+    await lookUp(w5.address.toRawString());
+    const statuses = await Promise.all([
+      { ...recordFixture, body: { messages: [] } },
+      { ...recordFixture, method: 'POST' },
+      { ...recordFixture, reserveKeyRecords: 'yes' },
+      { ...recordFixture, chain: 'backend' },
+      { ...recordFixture, status: 500 },
+      { ...recordFixture, delayMs: 100 },
+      { ...recordFixture, shouldDrop: true },
+      { chain: 'transport', subscribe: true, body: {}, reserveKeyRecords: true },
+    ].map(async (fixture) => (await setFixtures('POST', fixture)).status));
+    const scoped = await fetch(`http://127.0.0.1:${guard.controlPort}/fixtures?scope=case-1`, {
+      method: 'POST', body: JSON.stringify(recordFixture),
+    });
+
+    assert.equal(loaded.status, 200);
+    assert.deepEqual(statuses, new Array(8).fill(400));
+    assert.equal(scoped.status, 400);
+    assert.deepEqual(await getFixtures(), [{ ...recordFixture, matched: 1 }]);
+  });
+
+  function buildRecordCell(address, fill) {
+    return beginCell()
+      .storeUint(0x5253564b, 32).storeUint(2, 8).storeInt(-239, 32).storeAddress(address)
+      .storeUint(1, 8).storeBuffer(Buffer.alloc(64, fill))
+      .storeRef(beginCell().storeUint(2, 8).storeBuffer(Buffer.alloc(64, fill)))
+      .endCell();
+  }
+
+  function buildRecordBoc(wallet, records) {
+    const messages = records.map((body) => internal({ to: wallet.address, value: toNano('0.001'), body }));
+    return buildWalletBoc(wallet, messages);
+  }
+
+  function buildWalletBoc(wallet, messages) {
+    const body = wallet.createTransfer({
+      seqno: 1, secretKey: keyPair.secretKey, messages, sendMode: SendMode.PAY_GAS_SEPARATELY,
+    });
+    return beginCell().store(storeMessage(external({ to: wallet.address, body }))).endCell().toBoc().toString('base64');
+  }
+
+  function getCellHash(cell) {
+    return cell.hash().toString('base64');
+  }
+
+  function sendRpc(boc) {
+    return postJson(ports.ton, '/api/v2/jsonRPC', {
+      id: 1, jsonrpc: '2.0', method: 'sendBocReturnHash', params: { boc },
+    });
+  }
+
+  // The query the app sends, see `fetchPublications` in `src/api/methods/reserveKeys.ts`
+  async function lookUp(source, record) {
+    const query = new URLSearchParams({
+      ...(source !== undefined && { source, destination: source }),
+      direction: 'out',
+      opcode: '0x5253564b',
+      ...(record && { body_hash: getCellHash(record) }),
+      limit: '32',
+      sort: 'desc',
+      _: String(Date.now()),
+    });
+    return (await fetch(`http://127.0.0.1:${ports.ton}/api/v3/messages?${query}`)).json();
+  }
+
+  async function lookUpHashes(source, record) {
+    return (await lookUp(source, record)).messages.map(({ message_content: content }) => content.hash);
+  }
+
+  function setFixtures(method, fixtures) {
+    return fetch(`http://127.0.0.1:${guard.controlPort}/fixtures`, { method, body: JSON.stringify(fixtures) });
+  }
+
+  async function getFixtures() {
+    return (await fetch(`http://127.0.0.1:${guard.controlPort}/fixtures`)).json();
+  }
+
+  function setFailure(failure) {
+    return fetch(`http://127.0.0.1:${guard.controlPort}/failure`, { method: 'PUT', body: JSON.stringify(failure) });
   }
 });
 

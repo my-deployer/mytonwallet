@@ -13,6 +13,8 @@ After cloning the Air repository, follow the build instructions and run:
 npm run mobile:build:dev
 ```
 
+Install `rustup` and make Bash available to Gradle. WalletNative runs `mobile/dictation/build.sh` for each ABI and caches the pinned TinyASR source and Cargo output under `mobile/dictation/.build`. The first build needs network access for Git and the Rust targets.
+
 Then open `mobile/android` in Android Studio and run the app.
 
 If you've modified SDK files (src/api/*), please run the SDK file generator command:

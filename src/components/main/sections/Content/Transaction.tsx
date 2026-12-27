@@ -41,7 +41,7 @@ import { getAssetAmountFractionDigits } from '../../../../util/assetPrecision';
 import { bigintAbs } from '../../../../util/bigint';
 import buildClassName from '../../../../util/buildClassName';
 import { getChainTitle } from '../../../../util/chain';
-import { formatTime } from '../../../../util/dateFormat';
+import { formatTime, formatTimeOrShortDay } from '../../../../util/dateFormat';
 import { toDecimal } from '../../../../util/decimals';
 import { getDnsDomainZone } from '../../../../util/dns';
 import { formatBaseCurrencyAmount, formatCurrencyExtended } from '../../../../util/formatNumber';
@@ -50,6 +50,7 @@ import getTestId from '../../../../util/getTestId';
 import { vibrate } from '../../../../util/haptics';
 import { toNativeDigits } from '../../../../util/nativeDigits';
 import { shortenAddress } from '../../../../util/shortenAddress';
+import { getPerpsActionIcon } from '../../../futures/helpers/perpsActivity';
 
 import useAddonTransferLabel from '../../../../hooks/useAddonTransferLabel';
 import useContextMenuHandlers from '../../../../hooks/useContextMenuHandlers';
@@ -87,6 +88,7 @@ type OwnProps = {
   doesNftExist?: boolean;
   isSensitiveDataHidden?: boolean;
   isFuture?: boolean;
+  isPreview?: boolean;
   accounts: Record<string, Account> | undefined;
   currentAccountId: string;
   baseCurrency: ApiBaseCurrency;
@@ -128,6 +130,7 @@ function Transaction({
   doesNftExist,
   isSensitiveDataHidden,
   isFuture,
+  isPreview,
   accounts,
   currentAccountId,
   baseCurrency,
@@ -309,9 +312,9 @@ function Transaction({
     } else if (type === 'mint') {
       iconName = 'icon-magic-wand';
     } else if (visibleType === 'perps_deposit' || transferLabel?.direction === 'deposit') {
-      iconName = 'icon-can-in';
+      iconName = getPerpsActionIcon('deposit').glyph;
     } else if (visibleType === 'perps_withdraw' || transferLabel?.direction === 'withdrawal') {
-      iconName = 'icon-can-out';
+      iconName = getPerpsActionIcon('withdrawal').glyph;
     } else if (type === 'burn') {
       iconName = 'icon-fire';
     } else if (type === 'auctionBid' || type === 'nftAuctionStart' || type === 'nftAuctionCancel') {
@@ -461,7 +464,7 @@ function Transaction({
     }
 
     if (!isFuture) {
-      children.push(delimiter, formatTime(timestamp));
+      children.push(delimiter, isPreview ? formatTimeOrShortDay(lang.code!, timestamp) : formatTime(timestamp));
     }
 
     // Warning! Keep this function result in sync with `getIsNoSubheaderLeft`

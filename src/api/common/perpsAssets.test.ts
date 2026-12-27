@@ -90,6 +90,38 @@ test('serves the catalogue from cache until a refresh replaces it', async () => 
   expect(updates).toHaveLength(2);
 });
 
+test('order reads share market metadata without publishing over the localized market catalogue', async () => {
+  const { getPerpsAssets, getPerpsTradingAssets, refreshPerpsAssets, setPerpsAssetsUpdater } = await loadCacheModule();
+  const update = jest.fn();
+  setPerpsAssetsUpdater(update);
+  const fresh = { ...CATALOGUE, assetsByChain: { hyperliquid: [] } };
+  mockCallBackendGet.mockResolvedValueOnce(CATALOGUE).mockResolvedValueOnce(fresh);
+
+  await getPerpsAssets('ru');
+  await expect(getPerpsTradingAssets()).resolves.toBe(CATALOGUE);
+  const order = getPerpsTradingAssets(0);
+  const concurrent = getPerpsTradingAssets();
+  mockCallBackendGet.mockRejectedValueOnce(new Error('offline'));
+  const failedOrder = getPerpsTradingAssets(0);
+  const concurrentOrder = getPerpsTradingAssets(60_000);
+  const positions = getPerpsTradingAssets();
+  await expect(order).resolves.toBe(fresh);
+  await expect(concurrent).resolves.toBe(fresh);
+  await expect(failedOrder).rejects.toThrow('offline');
+  await expect(concurrentOrder).rejects.toThrow('offline');
+  await expect(positions).resolves.toBe(fresh);
+  await expect(getPerpsTradingAssets()).resolves.toBe(fresh);
+  expect(mockCallBackendGet).toHaveBeenCalledTimes(3);
+  expect(mockCallBackendGet).toHaveBeenLastCalledWith('/perps/assets', {});
+  await expect(getPerpsAssets('ru')).resolves.toBe(CATALOGUE);
+  expect(mockStore.get('perpsAssets')).toMatchObject({ langCode: 'ru', result: CATALOGUE });
+  expect(update).toHaveBeenCalledTimes(1);
+
+  mockCallBackendGet.mockResolvedValueOnce(CATALOGUE);
+  await refreshPerpsAssets('ru');
+  await expect(getPerpsTradingAssets()).resolves.toBe(CATALOGUE);
+});
+
 test('a catalogue stored for another language is fetched again', async () => {
   const { getPerpsAssets } = await loadCacheModule();
   mockCallBackendGet.mockResolvedValue(CATALOGUE);

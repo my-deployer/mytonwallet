@@ -20,7 +20,7 @@ import type {
 } from '../../api/dappProtocols/types';
 import type { Connector } from '../../util/PostMessageConnector';
 
-import { IS_GRAM_WALLET, TONCONNECT_PROTOCOL_VERSION, TONCONNECT_WALLET_JSBRIDGE_KEY } from '../../config';
+import { IS_GRAMWALLET, TONCONNECT_PROTOCOL_VERSION, TONCONNECT_WALLET_JSBRIDGE_KEY } from '../../config';
 import { trackJsBridgeMethod } from '../../util/embeddedDappBridge/jsBridgeAnalytics';
 import { isPortDisconnectedError } from '../../util/isPortDisconnectedError';
 import { tonConnectGetDeviceInfo } from '../../util/tonConnectEnvironment';
@@ -269,7 +269,7 @@ export function initTonConnect(apiConnector: Connector) {
   const bridge = { tonconnect: tonConnect };
 
   window[TONCONNECT_WALLET_JSBRIDGE_KEY] = bridge;
-  if (IS_GRAM_WALLET) window.tonwallet = bridge;
+  if (IS_GRAMWALLET) window.tonwallet = bridge;
 
   return tonConnect;
 }

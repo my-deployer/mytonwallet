@@ -11,7 +11,10 @@ jest.mock('../common/tokens', () => ({ sendUpdateTokens: jest.fn() }));
 jest.mock('../hooks', () => ({ callHook: jest.fn() }));
 jest.mock('./polling', () => ({ setActivePollingAccount: jest.fn() }));
 jest.mock('./preload', () => ({ waitDataPreload: jest.fn() }));
-jest.mock('../storages', () => ({ storage: { setItem: jest.fn(), removeItem: jest.fn() } }));
+jest.mock('../storages', () => {
+  const storage = { setItem: jest.fn(), removeItem: jest.fn() };
+  return { storage, getCurrentStorage: () => storage };
+});
 jest.mock('../../util/logs', () => ({ logDebugError: jest.fn() }));
 
 const UI_ID = '0-ton-mainnet';

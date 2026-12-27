@@ -17,7 +17,7 @@ const mockDestroy = jest.fn(() => {
   mockCurrentUpdater = undefined;
   mockIsPolling = false;
 });
-jest.mock('../../../config', () => ({ ...jest.requireActual('../../../config'), IS_GRAM_WALLET: true }));
+jest.mock('../../../config', () => ({ ...jest.requireActual('../../../config'), IS_GRAMWALLET: true }));
 jest.mock('../../common/helpers', () => ({
   isUpdaterAlive: (onUpdate: OnApiUpdate) => mockCurrentUpdater === onUpdate,
 }));

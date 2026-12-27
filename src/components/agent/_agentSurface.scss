@@ -35,11 +35,18 @@
     // A card of the wide layout rounds its corners by clipping everything in it at once: its background, what
     // scrolls in it and the header over that. Rounded edges of its own on any of them would each smooth the corner
     // apart, letting what lies under the top one show along the arc. What draws along the edges, as the thinking
-    // glow does, follows the corners by the same radius.
-    --agent-card-radius: var(--border-radius-default);
+    // glow does, follows the corners by the same radius. `clip-path` cuts only round corners, so where squircle
+    // corners are supported the card's own rounded edges clip it.
+    --agent-card-radius: var(--border-radius-block);
 
     border-radius: var(--agent-card-radius);
     clip-path: inset(0 round var(--agent-card-radius));
+
+    corner-shape: squircle;
+
+    @supports (corner-shape: squircle) {
+      clip-path: none;
+    }
   }
 }
 

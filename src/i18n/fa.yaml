@@ -236,7 +236,6 @@ Total: مجموع
 Zoom Out: تمام دوره
 Yesterday: دیروز
 Now: اکنون
-$receive_description: این کد QR را اسکن کنید یا آدرس را برای شارژ موجودی کیف پول به اشتراک بگذارید.
 Wrong password, please try again.: رمز عبور اشتباه است، لطفاً دوباره تلاش کنید.
 Appearance: ظاهر
 Light: روشن
@@ -380,6 +379,10 @@ Add: افزودن
 Try Again: تلاش دوباره
 Driver: درایور
 Unlock it and open the %chain% App: آن را باز کنید و اپلیکیشن %chain% را اجرا کنید
+"Add more networks?": "شبکه‌های دیگری اضافه شود؟"
+"%chain% is added. You can also add other networks of this Ledger. Each one asks you to open its app on the device.": "%chain% اضافه شد. می‌توانید شبکه‌های دیگر این Ledger را هم اضافه کنید. برای هر کدام باید اپلیکیشن آن را روی دستگاه اجرا کنید."
+"Ledger can't sign messages on %chain%.": "Ledger نمی‌تواند پیام‌ها را در %chain% امضا کند."
+Added: "اضافه شد"
 Maybe you need to check the password or change the driver.: شاید لازم باشد رمز عبور را بررسی یا درایور را تغییر دهید.
 Confirm via Ledger: تأیید از طریق لجر
 $ledger_confirm_progress: "تأیید %current% از %total%"
@@ -746,13 +749,13 @@ Unnamed Collection: مجموعه بدون نام
 Transaction ID Copied: شناسه تراکنش کپی شد
 External Exchange ID Copied: شناسه صرافی خارجی کپی شد
 $swap_cex_support: "در صورت بروز مشکل، با %support% تماس بگیرید و این **شناسه صرافی خارجی** را ارائه دهید:"
-$swap_cex_hold_support: "لطفاً با %support% تماس بگیرید و این **شناسه صرافی خارجی** را برای گذراندن بررسی ارائه‌دهنده ارائه دهید:"
+$swap_cex_hold_support: "ارائه‌دهنده این مبادله را برای بررسی نگه داشته است. با %support% تماس بگیرید و این **شناسه صرافی خارجی** را ارائه دهید:"
 $swap_cex_provider_support: "پشتیبانی %provider%"
 Email: ایمیل
 $swap_cex_support_footer_email: "در صورت بروز مشکل، با %support% از طریق %email% تماس بگیرید و شناسه مبادله را ارائه دهید."
-$swap_cex_hold_support_footer_email: "برای گذراندن بررسی ارائه‌دهنده، با %support% از طریق %email% تماس بگیرید و شناسه مبادله را ارائه دهید."
+$swap_cex_hold_support_footer_email: "ارائه‌دهنده این مبادله را برای بررسی نگه داشته است. با %support% از طریق %email% تماس بگیرید و شناسه مبادله را ارائه دهید."
 $swap_cex_support_footer: "در صورت بروز مشکل، با %support% تماس بگیرید و شناسه مبادله را ارائه دهید."
-$swap_cex_hold_support_footer: "برای گذراندن بررسی ارائه‌دهنده، با %support% تماس بگیرید و شناسه مبادله را ارائه دهید."
+$swap_cex_hold_support_footer: "ارائه‌دهنده این مبادله را برای بررسی نگه داشته است. با %support% تماس بگیرید و شناسه مبادله را ارائه دهید."
 Your %blockchain% Address: آدرس %blockchain% شما
 My %blockchain% Address: آدرس %blockchain% من
 "%blockchain% Address": "آدرس %blockchain%"
@@ -870,6 +873,14 @@ Reset Palette: بازنشانی پالت
 Notifications & Sounds: اعلان‌ها و صداها
 Sounds: صداها
 Push Notifications: اعلان‌های فوری
+Wallet Notifications: "اعلان‌های کیف پول"
+Transactions: "تراکنش‌ها"
+Staking Rewards: "پاداش‌های استیکینگ"
+Domain Expiry: "انقضای دامنه"
+Support Replies: "پاسخ‌های پشتیبانی"
+Product News & Offers: "اخبار محصول و پیشنهادها"
+Changes haven’t synced yet: "تغییرات هنوز همگام نشده‌اند"
+Enable Notifications: "فعال کردن اعلان‌ها"
 Select up to %count% wallets for notifications: تا %count% کیف پول را برای اعلان‌ها انتخاب کنید
 Accumulated Rewards: پاداش‌های انباشته
 $swap_reverse_prohibited: تعیین مبلغ خرید برای این جفت توکن ممکن نیست
@@ -965,6 +976,10 @@ $buy_nft_action: خرید NFT
 Sold NFT: "\u200FNFT فروخته‌شده"
 Selling NFT: در حال فروش NFT
 $sell_nft_action: فروش NFT
+Proceeds Recipient: گیرنده درآمد
+$auction_beneficiary_warning: درآمد این مزایده به آدرس دیگری می‌رود، نه به این کیف پول.
+$auction_third_party_proceeds: "پس از این عملیات، درآمد به شخص ثالث می‌رسد."
+$dangerous_transaction_warning: "این تراکنش به احتمال زیاد کلاهبرداری است."
 Receiving: زمان دریافت
 $receive_action: دریافت
 Change Palette: تغییر پالت
@@ -1212,6 +1227,7 @@ No Ledger wallets yet: هنوز کیف پول لجری وجود ندارد
 No view wallets yet: هنوز کیف پول مشاهده‌ای وجود ندارد
 View wallets can receive assets, but you cannot use them to send or sign transactions.: کیف پول‌های مشاهده می‌توانند دارایی دریافت کنند، اما نمی‌توانید از آن‌ها برای ارسال یا امضای تراکنش‌ها استفاده کنید.
 Add the first one to track balances and activity for any address.: اولین مورد را برای پیگیری موجودی و فعالیت هر آدرس اضافه کنید.
+Show in public profile: نمایش در نمایه عمومی
 Customize Wallet: سفارشی‌سازی کیف پول
 "Select the card stored in this wallet:": "کارت ذخیره‌شده در این کیف پول را انتخاب کنید:"
 This card will be installed for this wallet and will be displayed on the home screen and in the wallets list.: این کارت برای این کیف پول نصب خواهد شد و در صفحه اصلی و در فهرست کیف پول‌ها نمایش داده می‌شود.
@@ -1250,6 +1266,8 @@ $wallet_connect_pay_no_options: گزینه‌ای برای پرداخت با ا�
 $wallet_connect_pay_try_another_wallet: کیف پول دیگری را انتخاب کنید.
 Connect Wallet: اتصال کیف پول
 Connect Anyway: به‌هرحال متصل شو
+Send Anyway: به هر حال ارسال شود
+Confirm Anyway: به هر حال تأیید شود
 Insufficient Fee: کارمزد ناکافی
 Waiting for a View deeplink to display a wallet address.: در انتظار یک دیپ‌لینک مشاهده برای نمایش آدرس کیف پول.
 Adding wallets is not available in explorer mode: افزودن کیف پول‌ها در حالت اکسپلورر در دسترس نیست
@@ -1436,6 +1454,10 @@ $agent_error_transcription_unavailable: "ورودی صوتی در حال حاض�
 $agent_dictation_start: "دیکته"
 $agent_dictation_finish: "پایان دیکته"
 $agent_dictation_recognizing: "در حال تشخیص…"
+$agent_dictation_downloading: "در حال دانلود مدل تشخیص گفتار…"
+$agent_dictation_progress: "در حال دانلود مدل تشخیص گفتار — %percent% (%size% مگابایت)"
+$agent_dictation_waiting: "در انتظار اتصال…"
+$agent_dictation_interrupted: "دیکته متوقف شد. پیش از ارسال، متن را بررسی کنید."
 $agent_dictation_no_speech: "صدایی شنیده نشد. نزدیک‌تر به میکروفون صحبت کنید و دوباره تلاش کنید."
 $agent_dictation_time_left: "%seconds% ثانیه باقی مانده"
 $agent_dictation_time_left_short: "%seconds% ثانیه"
@@ -1823,7 +1845,6 @@ State init supplied without message body: داده مقداردهی اولیه �
 Swap Failed: مبادله ناموفق بود
 The wallet is ready: کیف پول آماده است
 Unexpected error. Please let the support know.: خطای غیرمنتظره. لطفاً پشتیبانی را مطلع کنید.
-Unlock it and open the TON App: آن را باز کنید و اپلیکیشن TON را اجرا کنید
 Use 4-digit Passcode: استفاده از رمز عبور ۴ رقمی
 Use 6-digit Passcode: استفاده از رمز عبور ۶ رقمی
 $authorize_token_fee_capitalized: تأیید کارمزد %token%
@@ -1915,7 +1936,7 @@ My Wallet Cards NFT: My Wallet Cards NFT
 Selling to card is not supported in Testnet.: فروش به کارت در تست‌نت پشتیبانی نمی‌شود.
 Selling to card is not supported for this account.: فروش به کارت برای این حساب پشتیبانی نمی‌شود.
 Copy Wallet Link: کپی لینک کیف پول
-$connect_dapp_no_compatible_wallets_found: این اتصال به کیف پول چندزنجیره‌ای نیاز دارد. کیف پول فعلی شما فقط از TON پشتیبانی می‌کند و کیف پول چندزنجیره‌ای دیگری ندارید. برای ساخت کیف پول چندزنجیره‌ای جدید از دکمه زیر استفاده کنید.
+$connect_dapp_no_compatible_wallets_found: این اتصال به کیف پول چندزنجیره‌ای نیاز دارد. کیف پول فعلی شما شبکه‌هایی را که این برنامه نیاز دارد ندارد و هیچ کیف پول چندزنجیره‌ای ندارید که بتواند به آن وصل شود. برای ساخت کیف پول چندزنجیره‌ای جدید از دکمه زیر استفاده کنید.
 Create Multichain Wallet: ساخت کیف پول چندزنجیره‌ای
 push_domain_expired_days_ago_number:
   zeroValue: دامنه شما %domain% %days% روز پیش منقضی شد. لطفاً برای از دست ندادن دسترسی، هرچه زودتر آن را تمدید کنید
@@ -1992,15 +2013,15 @@ $enclave_migration_damaged_title: داده‌های کیف پول آسیب دی�
 $enclave_migration_damaged_message: |
   مشکل از رمز عبور نیست. داده‌های ذخیره‌شده یکی از کیف پول‌های شما خوانده نمی‌شود، بنابراین به‌روزرسانی متوقف شد و بقیه کیف پول‌های شما در قالب پیشین باقی ماندند.
 
-  برنامه را دوباره نصب نکنید و داده‌های آن را پاک نکنید، چون کیف پول‌هایی که هنوز سالم‌اند از بین می‌روند. لطفاً با %support_link% تماس بگیرید تا در بازیابی آن‌ها کمک کنیم.
-$enclave_recovery_required_tooltip: داده‌های ذخیره‌شده این کیف پول خوانده نمی‌شود. این کیف پول را حذف نکنید و داده‌های برنامه را پاک نکنید، و برای بازیابی آن با پشتیبانی تماس بگیرید.
+  برنامه را دوباره نصب نکنید و داده‌های آن را پاک نکنید، چون هم کیف پول‌هایی که هنوز سالم‌اند از بین می‌روند و هم داده‌های آسیب‌دیده‌ای که هنوز می‌توانیم برای خواندنشان تلاش کنیم. با %support_link% تماس بگیرید: بررسی می‌کنیم چه اتفاقی افتاده است و به شما می‌گوییم چه کاری می‌توان کرد.
+$enclave_recovery_required_tooltip: داده‌های ذخیره‌شده این کیف پول خوانده نمی‌شود. این کیف پول را حذف نکنید، داده‌های برنامه را پاک نکنید و با پشتیبانی تماس بگیرید.
 $logout_recovery_required_warning: داده‌های ذخیره‌شده این کیف پول خوانده نمی‌شود، بنابراین کلمات محرمانه آن قابل نمایش نیست. حذف کیف پول تنها نسخه باقی‌مانده روی این دستگاه را از بین می‌برد و بدون کلمات محرمانه بازیابی آن ممکن نیست.
 $logout_recovery_required_accounts_warning: داده‌های ذخیره‌شده %links% خوانده نمی‌شود، بنابراین کلمات محرمانه قابل نمایش نیست. حذف، تنها نسخه باقی‌مانده این کیف پول‌ها روی این دستگاه را از بین می‌برد و بدون کلمات محرمانه بازیابی آن‌ها ممکن نیست.
 $enclave_migration_interrupted_title: به‌روزرسانی نیمه‌کاره ماند
 $enclave_migration_interrupted_message: |
   تلاش پیشین برای به‌روزرسانی داده‌های کیف پول شما در میانه متوقف شد و از این صفحه نمی‌توان آن را ادامه داد. تلاش دوباره در اینجا کمکی نمی‌کند.
 
-  برنامه را دوباره نصب نکنید و داده‌های آن را پاک نکنید، کیف پول‌های شما همچنان روی این دستگاه ذخیره شده‌اند. لطفاً با %support_link% تماس بگیرید تا به‌روزرسانی را کامل کنیم.
+  برنامه را دوباره نصب نکنید و داده‌های آن را پاک نکنید، کیف پول‌های شما همچنان روی این دستگاه ذخیره شده‌اند. با دکمه زیر گزارش‌ها را خروجی بگیرید و برای %support_link% بفرستید: از روی آن‌ها می‌بینیم چه اتفاقی افتاده است و به شما می‌گوییم چه کاری می‌توان کرد.
 $enclave_migration_unexpected_title: تکمیل به‌روزرسانی ممکن نشد
 $enclave_migration_unexpected_message: |
   به‌روزرسانی داده‌های کیف پول شما به‌دلیل خطایی غیرمنتظره متوقف شد و برنامه نمی‌تواند علت آن را تشخیص دهد. چیزی حذف نشده است: همه کیف پول‌های شما همچنان روی این دستگاه ذخیره‌اند.
@@ -2211,6 +2232,7 @@ $perps_open_interest_hint: "ارزش کل قراردادهایی که در حا�
 "Position Opened": "موقعیت باز شد"
 "Fees": "کارمزدها"
 "Transfer ID": "شناسه انتقال"
+"Operation ID": "شناسه عملیات"
 
 "Equity": "ارزش موقعیت"
 "Profit and Loss": "سود و زیان"
@@ -2220,7 +2242,7 @@ $perps_open_interest_hint: "ارزش کل قراردادهایی که در حا�
 "Close Position": "بستن موقعیت"
 "PerpsEditPositionAction": "ویرایش موقعیت"
 "PerpsClosePositionAction": "بستن موقعیت"
-"$perps_invested_hint": "مقدار پول خودتان که برای این موقعیت استفاده شده است. برای مثال، اگر $100 با اهرم 5x سرمایه‌گذاری کنید، مبلغ سرمایه‌گذاری‌شده شما $100 و اندازه موقعیت شما $500 خواهد بود."
+"$perps_invested_hint": "پولی که در این موقعیت گذاشته‌اید، پس از کسر کارمزدهای انتقال و باز کردن. برای مثال، اگر %amount% با اهرم 5x سرمایه‌گذاری کنید، اندازه موقعیت %size% خواهد بود."
 "$perps_entry_price_hint": "میانگین قیمتی که این موقعیت در آن باز شده است."
 "$perps_funding_payments_hint": "پرداخت‌های دوره‌ای بین معامله‌گران دارای موقعیت‌های لانگ و شورت. بسته به نرخ تأمین مالی، تا زمانی که موقعیت شما باز است ممکن است مبلغ تأمین مالی را پرداخت یا دریافت کنید."
 
@@ -2244,10 +2266,15 @@ $perps_open_interest_hint: "ارزش کل قراردادهایی که در حا�
 "You Received": "دریافت کردید"
 "Position Increased": "موقعیت افزایش یافت"
 "Position Reduced": "موقعیت کاهش یافت"
+"Position Partially Closed": "موقعیت تا حدی بسته شد"
+"Close the Rest": "بستن باقی‌مانده"
+"$perps_partial_close_rest_open": "باقی‌ماندهٔ موقعیت هنوز باز است"
 "Position Closed": "موقعیت بسته شد"
 "Position Liquidated": "موقعیت لیکویید شد"
 "Profit": "سود"
 "Loss": "زیان"
+"Est. Profit": "سود تخمینی"
+"Est. Loss": "زیان تخمینی"
 "$perps_current_value_hint": "ارزش فعلی مبلغ سرمایه‌گذاری‌شده شما، با احتساب سود یا زیان موقعیت."
 "$perps_price_when_opened": "قیمت %asset% هنگام باز کردن"
 "$perps_price_now": "قیمت فعلی %asset%"
@@ -2286,6 +2313,7 @@ $perps_open_interest_hint: "ارزش کل قراردادهایی که در حا�
 "PerpsSwitchesToUnifiedAccount": "این سفارش حساب Hyperliquid شما را نیز به Unified تغییر می‌دهد تا یک موجودی USDC همهٔ بازارها را پوشش دهد."
 "PerpsAmountTooSmall": "این مبلغ کمتر از حداقل مجاز بازار است."
 "$perps_minimum_amount": "حداقل مبلغ: %amount% %symbol%."
+"$perps_minimum_value": "حداقل مبلغ: %amount%."
 "$perps_minimum_reduction": "برای پوشش کارمزد پل، مبلغ را بیش از %amount% USDC کاهش دهید."
 "$perps_required_balance": "مبلغ لازم با احتساب کارمزد: %required% USDC. موجودی قابل استفاده در فیوچرز: %available% USDC."
 "$perps_available_balance": "موجودی قابل استفاده در فیوچرز: %available% USDC. مبلغ را کم کنید تا کارمزد معاملات پوشش داده شود."
@@ -2348,6 +2376,7 @@ Could not save the image. Please try again.: ذخیرهٔ تصویر ممکن ن
 "Unsupported Token": "توکن پشتیبانی نمی‌شود"
 "PerpsReviewUpdated": "قیمت‌ها به‌روز شده‌اند. پیش از تأیید، سفارش را دوباره بررسی کنید."
 "PerpsOrderTooSmall": "حداقل ارزش سفارش ۱۰ دلار است."
+"$perps_order_too_small": "حداقل ارزش سفارش %amount% است."
 "PerpsOrderNotFilled": "سفارش با قیمت بررسی‌شده اجرا نشد. تازه‌سازی کنید و دوباره تلاش کنید."
 "PerpsInsufficientMargin": "وجه تضمین کافی برای این سفارش وجود ندارد. موقعیت را تازه‌سازی و مبلغ را تنظیم کنید."
 "PerpsOrderRejected": "صرافی این سفارش را رد کرد. موقعیت را تازه‌سازی و سفارش را دوباره بررسی کنید."
@@ -2369,21 +2398,21 @@ Could not save the image. Please try again.: ذخیرهٔ تصویر ممکن ن
 "PerpsReviewPositionSizeHint": "ارزش کل موقعیت شما با احتساب اهرم.\n\nبرای مثال، اگر %collateral% با اهرم %leverage%x سرمایه‌گذاری کنید، اندازه موقعیت شما %position_size% خواهد بود.\n\nاندازهٔ نهایی ممکن است کمی متفاوت باشد: بازار آن را گرد می‌کند و سفارش را با قیمت فعلی اجرا می‌کند."
 "PerpsPositionSizeEstimateHint": "اندازه‌ی پوزیشن تخمینی است. بازار اندازه‌ی سفارش را گرد می‌کند، بنابراین اندازه‌ی نهایی پوزیشن ممکن است متفاوت باشد."
 "PerpsUnallocatedCollateralHint": "گرد کردن به اندازه مجاز معامله ممکن است مقداری USDC را خارج از موقعیت باقی بگذارد. این وجه در حساب فیوچرز شما می‌ماند و کارمزد نیست."
-"PerpsOnboardingTitle": "معاملات آتی\nدر %app_name%!"
-"PerpsOnboardingDescription": "با چند لمس، موقعیت خرید یا فروش باز کنید."
+"PerpsOnboardingTitle": "فیوچرز"
+"PerpsOnboardingDescription": "پیش از اولین معامله، اصول را یاد بگیرید."
 "PerpsOnboardingOpen": "ببینید چطور کار می‌کند"
 "PerpsStoryIntroTitle": "با قراردادهای آتی بدون سررسید آشنا شوید"
-"PerpsStoryIntroBody": "برای افزایش و کاهش قیمت دارایی‌ها موقعیت باز کنید."
+"PerpsStoryIntroBody": "با بالا رفتن قیمت — یا پایین آمدن آن سود کنید."
 "PerpsStoryLongTitle": "انتظار افزایش قیمت دارید؟ لانگ بگیرید"
-"PerpsStoryLongBody": "با افزایش قیمت سود می‌کنید و با کاهش آن زیان می‌کنید."
+"PerpsStoryLongBody": "قیمت بالا می‌رود — سود می‌کنید.\nپایین می‌آید — زیان می‌کنید."
 "PerpsStoryShortTitle": "انتظار کاهش قیمت دارید؟ شورت بگیرید"
-"PerpsStoryShortBody": "با کاهش قیمت سود می‌کنید و با افزایش آن زیان می‌کنید."
+"PerpsStoryShortBody": "قیمت پایین می‌آید — سود می‌کنید.\nبالا می‌رود — زیان می‌کنید."
 "PerpsStoryLeverageTitle": "اهرم نتیجه را چند برابر می‌کند"
-"PerpsStoryLeverageBody": "مارجین، پول خودتان در موقعیت است. با اهرم 5×، مبلغ $10 موقعیتی به ارزش $50 را کنترل می‌کند — سود و زیان نیز ۵ برابر می‌شوند."
-"PerpsStoryLiquidationTitle": "موقعیت شما ممکن است خودکار بسته شود"
-"PerpsStoryLiquidationBody": "این همان لیکویید شدن است: اگر به‌دلیل زیان، مارجین کافی باقی نماند، ممکن است موقعیت شما بسته شود. قیمت لیکویید شدن را زیر نظر داشته باشید."
-"PerpsStoryFundingTitle": "فاندینگ، پرداختی بین معامله‌گران است"
-"PerpsStoryFundingBody": "وقتی نرخ فاندینگ مثبت است، دارندگان موقعیت لانگ به دارندگان موقعیت شورت پرداخت می‌کنند. وقتی منفی است، دارندگان موقعیت شورت به دارندگان موقعیت لانگ پرداخت می‌کنند."
+"PerpsStoryLeverageBody": "با اهرم %leverage%×، $10 موقعیتی به ارزش %position% را کنترل می‌کند.\nسود و زیان هم %leverage% برابر می‌شود."
+"PerpsStoryLiquidationTitle": "خطر لیکویید شدن"
+"PerpsStoryLiquidationBody": "اگر زیان پول شما را تمام کند، موقعیت لیکویید می‌شود. قیمت لیکویید شدن را زیر نظر داشته باشید."
+"PerpsStoryFundingTitle": "نرخ تأمین مالی"
+"PerpsStoryFundingBody": "وقتی مثبت است، لانگ‌ها به شورت‌ها می‌پردازند.\nوقتی منفی است، شورت‌ها به لانگ‌ها."
 "PerpsStoryStart": "شروع"
 
 "Withdrawal": "برداشت"
@@ -2408,7 +2437,7 @@ $enclave_data_missing_message: |
 
   اگر کلمات محرمانه کیف پول‌های خود را دارید، می‌توانید از همه کیف پول‌ها خارج شوید و آن‌ها را دوباره وارد کنید.
 
-Install the TON App on your Ledger and try again.: اپلیکیشن TON را روی لجر خود نصب کنید و دوباره تلاش کنید.
+Install the %chain% App on your Ledger and try again.: اپلیکیشن %chain% را روی لجر خود نصب کنید و دوباره تلاش کنید.
 Liked: پسندیده شد
 Disliked: پسندیده نشد
 $agent_feedback_liked_toast: "عامل بیشتر این‌گونه پاسخ خواهد داد."
@@ -2421,12 +2450,13 @@ $agent_chats_unavailable: "امکان بارگذاری گفتگوها وجود �
 "PerpsAvailable": "موجود"
 "PerpsWithdraw": "برداشت"
 "PerpsBalanceWithdrawalTitle": "برداشت به کیف پول"
-"PerpsWithdrawalFromHyperliquid": "از Hyperliquid"
+"PerpsWithdrawalFromHyperliquid": "از موجودی فیوچرز"
 "PerpsWithdrawalToWallet": "به کیف پول Arbitrum"
 "PerpsWithdrawalDestinationWallet": "به کیف پول"
 "PerpsWithdrawalComplete": "برداشت انجام شد"
 "PerpsWithdrawalInWallet": "%amount% در کیف پول شما روی Arbitrum است."
-"PerpsBalanceWithdrawalNote": "USDC تا چند دقیقه دیگر به کیف پول Arbitrum شما می‌رسد. ۰٫۰۳ USDC برای پوشش گس برداشت در Hyperliquid می‌ماند."
+"PerpsBalanceWithdrawalNote": "USDC تا چند دقیقه دیگر به کیف پول Arbitrum شما می‌رسد. ۰٫۰۳ USDC برای پوشش گس برداشت در موجودی فیوچرز می‌ماند."
+"PerpsBalanceDepositUpdated": "مبلغ پرداخت تغییر کرده است. پیش از تأیید، مبلغ را بررسی کنید."
 "PerpsBalanceWithdrawalUpdated": "موجودی فیوچرز تغییر کرده است. پیش از تأیید، مبلغ را بررسی کنید."
 "PerpsWithdrawalStatus": "وضعیت برداشت"
 "PerpsWithdrawalCompleted": "برداشت ارسال شد"
@@ -2448,8 +2478,11 @@ $agent_support_waiting: "در انتظار کارشناس"
 $agent_support_label: "پشتیبانی"
 $agent_support_placeholder: "پیام"
 "PerpsStoryFinaleTitle": "آماده‌اید معاملات آتی را امتحان کنید؟"
-"PerpsStoryFinaleBody": "بازار را انتخاب کنید، موقعیت باز کنید و آن‌ها را مستقیماً در %app_name% دنبال کنید!"
+"PerpsStoryFinaleBody": "بازاری را انتخاب کنید و موقعیت باز کنید،\nمستقیماً در %app_name%."
 "PerpsStoryViewMarkets": "مشاهده بازارها"
+"Positive Rate": "نرخ مثبت"
+"Negative Rate": "نرخ منفی"
+"Liquidation": "لیکویید شدن"
 Unlink Wallet: قطع اتصال کیف پول
 Confirm Unlinking: تأیید قطع اتصال
 Domain Unlinked: اتصال دامنه قطع شد
@@ -2468,15 +2501,6 @@ $send_only_chain_and_token: تنها %symbol%، %tokenSymbol% یا سایر دا
 $agent_digest_unavailable: "این خلاصه دیگر در دسترس نیست"
 $agent_digest_title: "مهم‌ترین خبرهای روز"
 $agent_digest_discussion_title: "اخبار %date%"
-$agent_digest_meta:
-  oneValue: "%count% خبر"
-  otherValue: "%count% خبر"
-$agent_digest_more:
-  oneValue: "و %count% خبر دیگر — بالاتر در فید است"
-  otherValue: "و %count% خبر دیگر — بالاتر در فید هستند"
-$agent_digest_more_count:
-  oneValue: "و %count% خبر دیگر"
-  otherValue: "و %count% خبر دیگر"
 $agent_digest_time: "زمان خلاصه"
 $agent_digest_time_hint: "خلاصه در این ساعت در فید شما نمایش داده می‌شود، حتی وقتی اعلان‌ها خاموش است."
 $agent_digest_notifications_off: "خاموش"
@@ -2486,7 +2510,7 @@ $agent_digest_notifications_every: "هر خبر"
 $agent_dictation_microphone_denied_device: "برای دیکته، در تنظیمات دستگاه اجازه دسترسی به میکروفون را بدهید."
 "$perps_funding_usdc_fees": "برای باز کردن موقعیت، حداقل به %minUSDC% USDC در Arbitrum نیاز دارید: %amount% USDC به‌علاوه %fees% USDC کارمزد."
 "$perps_funding_usdc_increase_fees": "برای افزایش این موقعیت، حداقل به %minUSDC% USDC در Arbitrum نیاز دارید: %amount% USDC به‌علاوه %fees% USDC کارمزد."
-"PerpsOrderNotPlaced": "سفارش ثبت نشد. USDC منتقل‌شده برای آن در موجودی Hyperliquid شما باقی می‌ماند."
+"PerpsOrderNotPlaced": "سفارش ثبت نشد. USDC منتقل‌شده برای آن در موجودی فیوچرز شما باقی می‌ماند."
 $agent_feedback_support_liked_toast: "سپاس! امتیاز شما به تیم پشتیبانی ارسال خواهد شد."
 $agent_feedback_support_disliked_toast: "تیم پشتیبانی این پاسخ را بررسی خواهد کرد."
 $agent_support_contact: "تماس با پشتیبانی"
@@ -2596,9 +2620,6 @@ $search_request_blocked_by_security_policy: "این درخواست به دلیل
 "Futures Balance": "موجودی فیوچرز"
 "$perps_funding_not_enough": "ناکافی"
 "PerpsBalanceHint": "موجودی آزاد USDC در حساب فیوچرز شما. این موجودی در هیچ موقعیتی استفاده نشده است و می‌توانید با آن معاملات جدید باز کنید یا آن را برداشت کنید."
-$agent_digest_more_below:
-  oneValue: "و %count% خبر دیگر — پایین‌تر در فید است"
-  otherValue: "و %count% خبر دیگر — پایین‌تر در فید هستند"
 $agent_news_all_caught_up: "🎉 همه موارد جدید را خوانده‌اید"
 $news_explore: "اخبار رمزارز و خلاصه‌ها"
 "PerpsAddingAmount": "در حال افزودن %amount%"
@@ -2611,6 +2632,8 @@ $news_explore: "اخبار رمزارز و خلاصه‌ها"
 "$perps_status_restricted": "فیوچرز در منطقه شما در دسترس نیست"
 "PerpsRegionCloseOnly": "باز کردن موقعیت و افزودن به آن در منطقه شما در دسترس نیست. همچنان می‌توانید موقعیت‌ها را ببندید و برداشت کنید."
 "PerpsRegionRestricted": "معامله فیوچرز در منطقه شما در دسترس نیست. همچنان می‌توانید موجودی فیوچرز را برداشت کنید."
+"PerpsDeposit": "واریز"
+"PerpsDepositRequiresUnified": "برای واریز به یک حساب یکپارچه در Hyperliquid نیاز دارید."
 "PerpsBalance": "موجودی فیوچرز"
 "PerpsBalanceHelp": "USDC قابل استفاده در حساب فیوچرز. این موجودی در هیچ موقعیتی درگیر نیست و می‌توانید با آن موقعیت باز کنید یا آن را برداشت کنید."
 "PerpsTooLittleToWithdraw": "موجودی برای برداشت کافی نیست"
@@ -2767,6 +2790,33 @@ $try_again_in_minutes:
   zeroValue: "%count% دقیقه دیگر دوباره تلاش کنید"
   oneValue: "%count% دقیقه دیگر دوباره تلاش کنید"
   otherValue: "%count% دقیقه دیگر دوباره تلاش کنید"
+
+"Potential Scam Wallet": "کیف پول احتمالاً کلاهبرداری است"
+"Unknown Extension Connected": "افزونه ناشناس متصل است"
+"$wallet_extension_warning_text": "این افزونه می‌تواند بدون تأیید شما وجه ارسال کند. اگر خودتان آن را متصل کرده‌اید، در همان سرویس غیرفعالش کنید. در غیر این صورت، اینجا وجه نگه ندارید. %extension_warning_link%"
+"$wallet_extension_signature_disabled_warning_text": "یک افزونه ناشناس این کیف پول را کنترل می‌کند — برداشت وجه از طریق %app_name% **ممکن نیست**. به آن وجه واریز نکنید. اگر کیف پول متعلق به شماست، افزونه را در سرویسی که آن را متصل کرده‌اید غیرفعال کنید. %extension_warning_link%"
+"PerpsToFuturesBalance": "به موجودی معاملات آتی"
+"PerpsKeepFundsOnExchange": "نگه داشتن وجوه در موجودی صرافی"
+"Position Margin": "وجه تضمین موقعیت"
+"PerpsOpenSwapFeesHint": "شامل کارمزد معامله و شبکه است. هزینه‌های تبدیل در نرخ مبادله لحاظ شده‌اند."
+"PerpsFreeRemainder": "ماندهٔ آزاد"
+"PerpsFreeRemainderHint": "بخشی از مبلغ واردشده که پس از باز شدن موقعیت در موجودی معاملات آتی شما در دسترس می‌ماند."
+"$perps_fee_changed_size": "کارمزد شبکه افزایش یافت. اندازه موقعیت از %previous% به %current% تغییر کرد."
+$storage_low_space: فضای دیسک کم است. مقداری فضا آزاد کنید و دوباره تلاش کنید.
+$wallet_storage_full: فضای کافی برای داده‌های کیف پول وجود ندارد.
+push_perps_position_liquidated: "موقعیت %symbol% شما لیکویید شد"
+push_perps_position_partially_liquidated: "بخشی از موقعیت %symbol% شما لیکویید شد"
+"Add Margin": "افزودن مارجین"
+"Margin Added": "مارجین اضافه شد"
+"Position": "موقعیت"
+"Margin": "مارجین"
+"Remove Margin": "کاهش مارجین"
+"Margin Removed": "مارجین کاهش یافت"
+"Max Removable": "حداکثر قابل برداشت"
+"PerpsMarginRemovalWarning": "با کاهش مارجین، قیمت لیکویید شدن به قیمت فعلی نزدیک‌تر می‌شود."
+"$perps_margin_minimum": "حداقل %amount% را به‌عنوان مارجین نگه دارید."
+"$perps_margin_removable": "می‌توانید تا %amount% برداشت کنید."
+"PerpsMarginRemovalUnavailable": "کاهش مارجین این موقعیت امکان‌پذیر نیست."
 $qday_foreign_keys_error: "این تراکنش کلیدهای پشتیبانی را ثبت می‌کند که کیف پول شما نساخته است. امضا نشد."
 $qday_signing_data: "انتشار کلیدهای پشتیبان"
 $qday_bound_wallet: "کیف پول متصل به این کلیدها"
@@ -2808,13 +2858,21 @@ $qp_added: "تاریخ افزودن"
 $qp_reason: "دلیل"
 $qp_needed_balance: "موجودی لازم"
 Add Funds: "واریز"
-$wallet_storage_full: فضای کافی برای داده‌های کیف پول وجود ندارد.
 $qp_pending: "در انتظار TON"
 $qp_ml_hash_info: "اثر انگشت کلید پشتیبان اول. با آن می‌توان اصالت کلید را بررسی کرد."
 $qp_slh_hash_info: "اثر انگشت کلید پشتیبان دوم. برای اطمینان بیشتر، این کلید با الگوریتم دیگری ساخته شده است."
 $qp_history_added: "رکورد اضافه شد"
 $qp_history_not_added: "رکورد اضافه نشد"
 $qp_history_added_short: "اضافه شد"
+push_operation_title: "برای تکمیل تأیید کنید"
+push_operation_needs_confirmation: "در انتظار تأیید شما: %title%"
+push_operation_completed: "انجام شد: %title%"
+push_operation_stopped: "نیاز به رسیدگی شما در برنامه: %title%"
+push_operation_cancelled: "لغو شد: %title%"
+"PerpsNetworkFeeChanged": "کارمزد شبکه افزایش یافت"
+$auto_updates_switch_failed: "تغییر تنظیم به‌روزرسانی خودکار ممکن نشد. لطفاً بعداً دوباره تلاش کنید."
+$wallet_save_unavailable: این تغییر ذخیره نشد، چون برنامه در حال حاضر نمی‌تواند نسخه ذخیره‌شده کیف پول شما را بخواند. برنامه را دوباره راه‌اندازی کنید و دوباره تلاش کنید.
+$wallet_file_unavailable: "برنامه در حال حاضر نمی‌تواند نسخه ذخیره‌شده کیف پول شما را بخواند. برنامه را دوباره راه‌اندازی کنید و دوباره تلاش کنید."
 $qp_mismatch: "کلیدهای پشتیبان در شبکه با عبارت بازیابی این کیف پول مطابقت ندارند."
 $qp_unsupported_version: "این کیف پول از قالب کلیدهای پشتیبان منتشرشده در شبکه پشتیبانی نمی‌کند."
 "$mint_countdown_years": " سال"
@@ -2830,3 +2888,97 @@ Black Card: کارت مشکی
 "$mint_card_awaiting_previous_fee": "انتقال قبلی شما که کارمزدش با توکن پرداخت شده هنوز در راه است. پس از تکمیل آن دوباره تلاش کنید."
 "$mint_card_insufficient_for_gasless_fee": "موجودی شما برای کارت کافی است، اما برای کارمزد شبکه %fee% اضافه کافی نیست."
 $mint_card_top_up_token: برای مینت کارت، موجودی %token% خود را افزایش دهید.
+"Withdraw to": "برداشت به"
+"$perps_direction_leverage": "%direction% با اهرم %leverage%×"
+"PerpsBalanceDepositInvalid": "جزئیات پرداخت دیگر معتبر نیست. واریز را دوباره بررسی کنید."
+"PerpsBalanceDepositRefreshed": "نرخ به‌روز شد. پیش از تأیید، جزئیات پرداخت را بررسی کنید."
+$swap_route_description: "هیچ ارائه‌دهنده‌ای این جفت را مستقیم مبادله نمی‌کند، بنابراین مبادله در چند مرحله از مسیر %route% انجام می‌شود و هر مرحله با همین تأیید امضا می‌شود."
+$swap_route_gas_reserve: "ذخیره برای گس"
+$swap_route_finish_description: "پس از تأیید شما، مبادله با مرحلهٔ بعد ادامه می‌یابد."
+$swap_route_title_in_progress: "در حال مبادلهٔ %from% به %to%"
+$swap_route_title_completed: "%from% به %to% مبادله شد"
+$swap_route_title_failed: "مبادلهٔ %from% به %to% متوقف شد"
+$swap_route_needs_confirmation: "برای ادامهٔ مبادله تأیید کنید"
+$swap_route_hop_in_progress: "مرحلهٔ %from% → %to%"
+$swap_route_funds: "%amount% در کیف پول شماست."
+$swap_route_stopped: "مبادله متوقف شد."
+$swap_route_not_sent: "چیزی مبادله نشد."
+$swap_route_price_moved: "قیمت از حد لغزش فراتر رفت."
+$swap_route_no_quote: "هیچ ارائه‌دهنده‌ای برای مرحلهٔ بعد قیمت نداد."
+$swap_route_hop_not_sent: "مرحلهٔ بعد ارسال نشد."
+$swap_route_hop_not_arrived: "ارز مرحلهٔ بعد نرسید یا خرج شده است."
+$swap_route_hop_failed: "یک مرحله از مبادله ناموفق بود."
+$swap_route_hop_short: "یک مرحله کمتر از انتظار تحویل داد."
+$swap_route_hop_uncertain: "نتیجهٔ یک مرحله هنوز مشخص نیست. فعالیت خود را بررسی کنید."
+$swap_route_hop_expired: "هیچ‌کس مرحلهٔ بعد را ظرف یک روز تأیید نکرد."
+$futures_route_finish_description: "پس از تأیید شما، موقعیت باز می‌شود."
+$futures_route_price_moved: "قیمت از زمان تأیید شما بیش از حد تغییر کرد."
+$futures_route_open_not_sent: "سفارش ارسال نشد."
+$futures_route_open_expired: "هیچ‌کس سفارش را ظرف یک روز تأیید نکرد."
+$futures_route_swap: "مبادله"
+$futures_route_gas_reserve: "نگه‌داشته برای کارمزد شبکه"
+$futures_route_gas_reserve_hint: "این مقدار %coin% در کیف پول شما می‌ماند تا کارمزد شبکهٔ واریز پرداخت شود. هر مقداری که کارمزد مصرف نکند در کیف پول شما باقی می‌ماند."
+$futures_route_notice: "ابتدا %from% به %to% مبادله می‌شود و سپس موقعیت باز می‌شود. اگر تا آن زمان قیمت %asset% بیش از %percent% تغییر کند، یا موقعیت کمتر از مقدار نمایش‌داده‌شده در اینجا دریافت کند، سفارش ارسال نمی‌شود و %to% در کیف پول شما می‌ماند."
+$futures_route_size_hint: "اندازه به این بستگی دارد که مبادله چه مقدار %to% تحویل دهد."
+$futures_route_increase_notice: "ابتدا %from% به %to% مبادله می‌شود و سپس موقعیت افزایش می‌یابد. اگر تا آن زمان قیمت %asset% بیش از %percent% تغییر کند، یا موقعیت کمتر از مقدار نمایش‌داده‌شده در اینجا دریافت کند، سفارش ارسال نمی‌شود و %to% در کیف پول شما می‌ماند."
+$futures_route_increase_finish_description: "پس از تأیید شما، موقعیت افزایش می‌یابد."
+"PerpsRouteUnavailable": "اکنون نمی‌توان با این توکن پرداخت کرد. توکن دیگری را انتخاب کنید."
+Open Saved Wallets: باز کردن کیف پول‌های ذخیره‌شده
+$agent_snow_start: "بگذار برف ببارد"
+$agent_snow_stop: "برف را متوقف کن"
+$swap_safety_check_failed: "این مبادله به دلایل امنیتی مسدود شد. هیچ مبلغی ارسال نشد."
+$year_recap_banner_title: "مرور سال %year% شما"
+$year_recap_banner_text: "مبادله‌ها، انتقال‌ها، استیکینگ و موارد دیگر."
+$year_recap_banner_button: "تماشا"
+$year_recap_heading: "سالی که گذشت"
+$year_recap_cover_title: "۱۲ ماه\nدر یک دقیقه"
+$year_recap_cover_picture_title: "سال شما\nچطور گذشت؟"
+$year_recap_swaps_title_top_volume: "جزو %percent% برتر کاربران\nاز نظر حجم مبادله!"
+$year_recap_swaps_title_top_count: "جزو %percent% برتر کاربران\nاز نظر تعداد مبادله!"
+$year_recap_swaps_title_one: "صد بار گز کردید،\nیک بار مبادله"
+$year_recap_swaps_title_few: "شما معامله‌گر\nمحتاطی هستید"
+$year_recap_swaps_title_many: "تنها چیز ثابت،\nخودِ تغییر است"
+$year_recap_swaps_title_most: "چرخهٔ کوین‌ها\nدر طبیعت!"
+$year_recap_transfers_title_received: "استراتژی درست\nهمین است!"
+$year_recap_transfers_title_sent: "کوین‌ها هم باید\nهوایی عوض کنند"
+$year_recap_transfers_title_equal: "سال با یک تساوی\nدوستانه تمام شد!"
+$year_recap_transfers_title_only_received: "به مهمانی آمدند\nو ماندگار شدند"
+$year_recap_transfers_title_only_sent: "حاتم طایی هم\nهمین آمار را دارد!"
+$year_recap_favorite_chain: "شبکهٔ مورد علاقه"
+$year_recap_favorite_chain_title: "بیشتر از همه\nسراغ آن رفتید"
+$year_recap_staking_income: "سود استیکینگ"
+$year_recap_staking_title_top: "جزو %percent% برتر کاربران\nاز نظر سود استیکینگ!"
+$year_recap_staking_title_few: "به قول معروف،\nکاچی به از هیچی!"
+$year_recap_staking_title_many: "پول آجیل و انار\nشب یلدا جور شد!"
+$year_recap_staking_title_most: "هیچ کاری نکردن\nهم هنر می‌خواهد!"
+$year_recap_stars_bought: "ستاره‌های خریداری‌شده"
+$year_recap_stars_title_top: "جزو %percent% برتر کاربران\nاز نظر خرید ستاره!"
+$year_recap_stars_title_few: "صورت فلکی کوچکی\nکه مال خودتان است!"
+$year_recap_stars_title_many: "امسال ستاره‌ها\nبه کام شما بودند!"
+$year_recap_stars_title_most: "این‌همه ستاره را\nآسمان هم ندارد!"
+$year_recap_gifts_received: "هدایای دریافتی"
+$year_recap_gifts_title_top: "جزو %percent% برتر کاربران\nاز نظر تعداد هدایا!"
+$year_recap_gifts_title_one: "هدیهٔ سال،\nبدون رقیب!"
+$year_recap_gifts_title_few: "تک‌تکشان را\nبه اسم می‌شناسید"
+$year_recap_gifts_title_many: "آدم از هدیه\nسیر نمی‌شود!"
+$year_recap_peak_portfolio: "اوج سبد دارایی‌ها"
+$year_recap_peak_title: "%date% از همیشه\nپولدارتر بودید"
+$year_recap_finale_heading: "به امید دیدار\nدر سال %year%!"
+$year_recap_next: "بعدی"
+$year_recap_choose_picture: "انتخاب تصویر"
+$year_recap_share_picture: "اشتراک‌گذاری این تصویر"
+$year_recap_save_all: "ذخیره همه"
+$year_recap_saved: "ذخیره شد"
+$year_recap_photos_denied: "برای ذخیرهٔ تصاویر، در تنظیمات اجازهٔ دسترسی به عکس‌ها را بدهید."
+$year_recap_summary_heading: "سال من"
+$year_recap_summary_title: "سال من با %app_name%"
+$year_recap_swaps: "مبادله‌ها"
+$year_recap_transfers: "انتقال‌ها"
+$year_recap_stars: "ستاره‌ها"
+$year_recap_gifts: "هدایا"
+$import_discovery_incomplete: "این شبکه‌ها هنگام وارد کردن پاسخ ندادند: %chains%. اگر آنجا دارایی داشتید و اکنون آن را نمی‌بینید، کیف پول را دوباره وارد کنید."
+"$perps_payment_token_unavailable": "اکنون نمی‌توان با %token% پرداخت کرد. توکن دیگری را انتخاب کنید."
+"PerpsOrderSizeRounding": "این مبلغ با اندازهٔ لات بازار سازگار نیست. مبلغ دیگری را امتحان کنید."
+push_year_recap_title: "مرور سال %year% شما"
+push_year_recap_body: "مبادله‌ها، انتقال‌ها، استیکینگ و موارد دیگر."
+"PerpsOrderNotSigned": "سفارش امضا نشد، چون داده‌های آن از بررسی عبور نکرد. چیزی ارسال نشد."

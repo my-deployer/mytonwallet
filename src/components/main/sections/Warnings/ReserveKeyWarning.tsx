@@ -3,6 +3,7 @@ import { getActions, withGlobal } from '../../../../global';
 
 import { RESERVE_KEY_BANNER_ID } from '../../../../global/helpers/reserveKey';
 import { selectCurrentAccountId, selectReserveKeyWarningAddress } from '../../../../global/selectors';
+import getTestId from '../../../../util/getTestId';
 
 import useLastCallback from '../../../../hooks/useLastCallback';
 import useShowTransition from '../../../../hooks/useShowTransition';
@@ -36,7 +37,14 @@ function ReserveKeyWarning({ accountId, isShown }: StateProps) {
 
   return (
     <div ref={ref} className={styles.reserveKeyInvitation}>
-      <InfoBanner banner={INVITATION} onActionClick={handleOpen} onClose={handleClose} />
+      <InfoBanner
+        banner={INVITATION}
+        testId={getTestId('home_quantum_banner')}
+        actionButtonTestId={getTestId('home_quantum_banner_action')}
+        closeButtonTestId={getTestId('home_quantum_banner_close')}
+        onActionClick={handleOpen}
+        onClose={handleClose}
+      />
     </div>
   );
 }

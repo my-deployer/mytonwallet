@@ -18,8 +18,6 @@ import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import androidx.recyclerview.widget.RecyclerView
 import io.mywallet.app_air.icons.R as IconsR
-import io.mywallet.app_air.uiassets.viewControllers.token.helpers.formatCompactNumber
-import io.mywallet.app_air.uicomponents.commonViews.KeyValueRowView
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
@@ -32,6 +30,7 @@ import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.setCardPadding
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.fundingText
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toCompactPriceString
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
@@ -50,7 +49,7 @@ class FuturesPositionInfoCell(
 ) : WCell(context, RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)),
     WThemedView {
 
-    private var isExpanded = WGlobalStorage.getIsTokenInfoExpanded(default = false)
+    private var isExpanded = WGlobalStorage.getIsTokenInfoExpanded()
     private var hasDescription = false
     private var isConfigured = false
     private var description: String? = null
@@ -166,7 +165,7 @@ class FuturesPositionInfoCell(
             isExpanded = true
             showsFullDescription = WGlobalStorage.getIsTokenInfoExpanded()
         } else if (modeChanged) {
-            isExpanded = WGlobalStorage.getIsTokenInfoExpanded(default = false)
+            isExpanded = WGlobalStorage.getIsTokenInfoExpanded()
         }
         hasDescription = text != null
         collapsedDescriptionLabel.text = text
@@ -199,13 +198,15 @@ class FuturesPositionInfoCell(
         heightAnimator?.cancel()
     }
 
+    // The values change as token rows change theirs
+    private val metricRows by lazy { FuturesMetricRows(rowsView, onShowInfo) }
+    private var assetId: String? = null
+
+    // Another market's rows are set at once, the same market's change in place
     private fun updateRows(asset: MApiPerpsListedAsset?) {
-        rowsView.removeAllViews()
-        val rows = rows(asset)
-        rows.forEachIndexed { index, row ->
-            row.setLast(index == rows.lastIndex)
-            rowsView.addView(row)
-        }
+        val animates = isAttachedToWindow && asset != null && assetId == asset.id
+        assetId = asset?.id
+        metricRows.update(metrics(asset), animates)
     }
 
     /** Progress toward the full description: the card's expansion, or Show More without a position. */
@@ -314,25 +315,25 @@ class FuturesPositionInfoCell(
         }
     }
 
-    private fun rows(asset: MApiPerpsListedAsset?) = listOfNotNull(
+    private fun metrics(asset: MApiPerpsListedAsset?) = listOfNotNull(
         asset?.context?.fundingText()?.let {
-            row(
+            FuturesMetric(
                 "Funding Rate",
                 it,
                 hintKey = "\$perps_funding_rate_hint"
             )
         },
         asset?.let {
-            row(
+            FuturesMetric(
                 "Max Leverage",
                 "${it.maxLeverage}x",
                 hintKey = "\$perps_max_leverage_hint"
             )
         },
         asset?.context?.dayNtlVlm?.toDoubleOrNull()?.let {
-            row(
+            FuturesMetric(
                 "24h Volume",
-                "\$${formatCompactNumber(it)}",
+                it.toCompactPriceString(),
                 hintKey = "\$perps_volume_24h_hint"
             )
         },
@@ -340,18 +341,13 @@ class FuturesPositionInfoCell(
             val openInterest = context.openInterest?.toDoubleOrNull()
             val markPrice = context.markPx?.toDoubleOrNull()
             if (openInterest == null || markPrice == null) return@let null
-            row(
+            FuturesMetric(
                 "Open Interest",
-                "\$${formatCompactNumber(openInterest * markPrice)}",
+                (openInterest * markPrice).toCompactPriceString(),
                 hintKey = "\$perps_open_interest_hint"
             )
         }
     )
-
-    private fun row(key: String, value: CharSequence, hintKey: String) =
-        KeyValueRowView(context, LocaleController.getString(key), value).apply {
-            setHint { onShowInfo(this.key, LocaleController.getString(hintKey)) }
-        }
 
     private fun toggle() {
         if (!hasDescription) return
@@ -448,6 +444,7 @@ class FuturesPositionInfoCell(
         expandedDescriptionLabel.setTextColor(WColor.PrimaryText.color)
         showMoreLabel.setTextColor(WColor.Tint.color)
         arrowIcon.setColorFilter(WColor.SecondaryText.color, PorterDuff.Mode.SRC_IN)
+        metricRows.updateTheme()
     }
 
     private companion object {

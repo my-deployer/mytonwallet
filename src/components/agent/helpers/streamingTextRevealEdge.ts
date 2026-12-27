@@ -5,6 +5,7 @@ import { MAXIMUM_INITIAL_REVEAL_GRAPHEMES } from '../../../util/agent/TextReveal
 import { animate } from '../../../util/animation';
 import segmentGraphemes from '../../../util/segmentGraphemes';
 import { getIsDarkTheme } from './agentGlowPalette';
+import { AGENT_CONVERSATION_SELECTOR } from './agentMotion';
 import {
   getStreamedCharacterCopyKeyframes,
   getStreamedCharacterGlowKeyframes,
@@ -27,6 +28,8 @@ import styles from '../StreamingText.module.scss';
 const MAXIMUM_REVEAL_EDGE_GROUPS = 84;
 const MAXIMUM_REVEAL_EDGE_ELEMENTS = 168;
 const SAME_LINE_TOLERANCE_PX = 0.5;
+// The chat's root has it while the snow falls behind the messages (see `AgentConversationShell`)
+const SEE_THROUGH_ATTRIBUTE = 'data-agent-see-through';
 // The sample of a character's settling in its own colour
 const LAST_SAMPLE_INDEX = Math.round(STREAMED_CHARACTER_DURATION_MS / STREAMED_CHARACTER_SAMPLE_INTERVAL_MS);
 
@@ -79,6 +82,8 @@ interface RevealEdgeMeasurement {
   textNodes: RevealEdgeTextNode[];
   colorsByElement: Map<HTMLElement, string>;
   isColoredInPlace: boolean;
+  /** The messages show what moves behind them, as the snow, which a cover over the settling text would hide */
+  isSeeThrough: boolean;
 }
 
 interface RevealEdgeTextNode {
@@ -136,6 +141,8 @@ interface PreparedRevealEdgeFragment {
 // The groups whose text is coloured, which one loop takes through the samples of their settling
 const coloredGroups = new Set<RevealEdgeGroupState>();
 let isColoring = false;
+// The chat's root of each text, kept for each frame of its reveal and found again only once it has left the document
+const conversationRootsByContainer = new WeakMap<HTMLElement, HTMLElement>();
 
 export function animateRevealEdges(
   container: HTMLElement | undefined,
@@ -169,6 +176,7 @@ export function animateRevealEdges(
       textNodes: collectRevealEdgeTextNodes(content, fromOffset),
       colorsByElement: new Map(),
       isColoredInPlace: getIsTextHighlightSupported(),
+      isSeeThrough: getIsSeeThrough(container),
     };
 
     return {
@@ -394,6 +402,17 @@ function startRevealEdgeFragment(
   };
 }
 
+// The snow can start or stop while an answer streams, so the root's attribute is read in each pass
+function getIsSeeThrough(container: HTMLElement) {
+  let root = conversationRootsByContainer.get(container);
+  if (!root?.isConnected) {
+    root = container.closest<HTMLElement>(AGENT_CONVERSATION_SELECTOR) ?? undefined;
+    if (root) conversationRootsByContainer.set(container, root);
+  }
+
+  return Boolean(root?.hasAttribute(SEE_THROUGH_ATTRIBUTE));
+}
+
 // The text that has just come in, its last `MAXIMUM_INITIAL_REVEAL_GRAPHEMES` graphemes at most
 function getRevealEdge(previousTextContent: string, currentTextContent: string) {
   const commonPrefixLength = getCommonStringPrefixLength(previousTextContent, currentTextContent);
@@ -490,14 +509,15 @@ function getIsSameLayout(
 }
 
 function prepareVisualFragments(measurement: RevealEdgeMeasurement, fragments: RevealEdgeVisualFragment[]) {
-  const { containerRect, colorsByElement, isColoredInPlace } = measurement;
+  const { containerRect, colorsByElement, isColoredInPlace, isSeeThrough } = measurement;
 
   return fragments.map((fragment): PreparedRevealEdgeFragment => {
     const computedStyle = getComputedStyle(fragment.sourceElement);
     colorsByElement.set(fragment.sourceElement, computedStyle.color);
 
     return {
-      backgroundColor: isColoredInPlace ? undefined : getOpaqueBackgroundColor(fragment.sourceElement),
+      // With no cover, the text settles under the glow of the copy alone
+      backgroundColor: isColoredInPlace || isSeeThrough ? undefined : getOpaqueBackgroundColor(fragment.sourceElement),
       color: computedStyle.color,
       direction: computedStyle.direction,
       height: fragment.rectangle.height,

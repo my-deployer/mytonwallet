@@ -15,9 +15,9 @@ import io.mywallet.app_air.uicomponents.widgets.WFrameLayout
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
-import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.moshi.ApiNft
+import io.mywallet.app_air.walletcore.stores.NftStore
 
 class CardThumbnailView(context: Context) : WFrameLayout(context) {
 
@@ -68,21 +68,20 @@ class CardThumbnailView(context: Context) : WFrameLayout(context) {
     fun configure(account: MAccount?, showDefaultCard: Boolean = false) {
         cardNft =
             account?.accountId?.let { activeAccountId ->
-                WGlobalStorage.getCardBackgroundNft(activeAccountId)
-                    ?.let { ApiNft.fromJson(it) }
+                NftStore.cardBackground(activeAccountId)
             }
         cardNft?.metadata?.cardImageUrl(true)?.let { url ->
             imageView.set(
                 Content.ofUrl(url).copy(scaleType = ScalingUtils.ScaleType.FIT_XY)
             )
-            val colors = cardNft?.metadata?.mwCardColors ?: return@let
+            val colors = cardNft?.metadata?.mywalletCardColors ?: return@let
             updateMiniPlaceholderColors(colors.first, colors.second)
             isGone = false
         } ?: run {
             imageView.clear()
             if (showDefaultCard) {
-                val image = if (ApplicationContextHolder.isGramApp) {
-                    io.mywallet.app_air.uicomponents.R.drawable.img_card_gram_preview
+                val image = if (ApplicationContextHolder.isGramWallet) {
+                    io.mywallet.app_air.uicomponents.R.drawable.img_card_gramwallet_preview
                 } else {
                     io.mywallet.app_air.uicomponents.R.drawable.img_card
                 }

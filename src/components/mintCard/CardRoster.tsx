@@ -7,13 +7,13 @@ import type {
   ApiBalanceByTokenId,
   ApiCardInfo,
   ApiCardsInfo,
-  ApiMwCardType,
+  ApiMyWalletCardType,
   ApiNetwork,
   ApiTokenWithPrice,
 } from '../../api/types';
 import type { LangFn } from '../../hooks/useLang';
 
-import { MW_CARDS_MINT_BASE_URL } from '../../config';
+import { MYWALLET_CARDS_MINT_BASE_URL } from '../../config';
 import { selectCurrentAccountState, selectCurrentNetwork, selectCurrentToncoinBalance } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
 import { captureEvents, SwipeDirection } from '../../util/captureEvents';
@@ -51,7 +51,7 @@ interface StateProps {
   toncoinBalance: bigint;
   isMinting?: boolean;
   isMintGaslessEnabled?: boolean;
-  initialType?: ApiMwCardType;
+  initialType?: ApiMyWalletCardType;
   awaitedSwapUntil?: number;
 }
 
@@ -232,7 +232,7 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
   };
 })(CardRoster));
 
-const SLIDE_BY_CARD_TYPE: Record<ApiMwCardType, CardSlides> = {
+const SLIDE_BY_CARD_TYPE: Record<ApiMyWalletCardType, CardSlides> = {
   standard: CardSlides.Standard,
   silver: CardSlides.Silver,
   gold: CardSlides.Gold,
@@ -240,7 +240,7 @@ const SLIDE_BY_CARD_TYPE: Record<ApiMwCardType, CardSlides> = {
   black: CardSlides.Black,
 };
 
-function getInitialSlide(type?: ApiMwCardType) {
+function getInitialSlide(type?: ApiMyWalletCardType) {
   return type ? SLIDE_BY_CARD_TYPE[type] : CardSlides.Standard;
 }
 
@@ -260,8 +260,8 @@ function renderMediaCard({
   awaitedSwapUntil,
 }: {
   lang: LangFn;
-  title: typeof MAP_CARD_TYPE_TO_NAME[ApiMwCardType];
-  type: ApiMwCardType;
+  title: typeof MAP_CARD_TYPE_TO_NAME[ApiMyWalletCardType];
+  type: ApiMyWalletCardType;
   cardInfo?: ApiCardInfo;
   network: ApiNetwork;
   tokensById: Record<string, ApiTokenWithPrice>;
@@ -286,11 +286,11 @@ function renderMediaCard({
             muted
             loop
             playsInline
-            poster={`${MW_CARDS_MINT_BASE_URL}mtw_card_${type}.avif`}
+            poster={`${MYWALLET_CARDS_MINT_BASE_URL}mtw_card_${type}.avif`}
             className={styles.video}
           >
             <source
-              src={`${MW_CARDS_MINT_BASE_URL}mtw_card_${type}.h264.mp4`}
+              src={`${MYWALLET_CARDS_MINT_BASE_URL}mtw_card_${type}.h264.mp4`}
               type="video/mp4; codecs=avc1.4D401E,mp4a.40.2"
             />
           </video>

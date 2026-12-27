@@ -10,7 +10,7 @@ import { settlePullRequest } from './ciSettle.mjs';
 
 const JOBS = ['ios', 'android', 'simpleTests', 'agentV2E2e'];
 const CONTEXT = {
-  repo: { owner: 'mytonwallet-org', repo: 'mytonwallet-dev' },
+  repo: { owner: 'mywallet-org', repo: 'mywallet-dev' },
   actor: 'pusher',
   payload: { pull_request: { number: 7, head: { sha: 'head' }, user: { login: 'author' } } },
 };

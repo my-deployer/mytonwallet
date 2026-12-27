@@ -50,14 +50,14 @@ export function setupAutoUpdates() {
   });
 }
 
-export function getIsAutoUpdateEnabled() {
-  return !IS_PREVIEW && store.get(AUTO_UPDATE_SETTING_KEY);
+function getIsAutoUpdateEnabled() {
+  return !IS_PREVIEW && store.get(AUTO_UPDATE_SETTING_KEY) === true;
 }
 
 async function checkForUpdates(): Promise<void> {
   while (true) {
     if (await shouldPerformAutoUpdate()) {
-      if (getIsAutoUpdateEnabled() !== false) {
+      if (getIsAutoUpdateEnabled()) {
         void autoUpdater.checkForUpdates();
       } else {
         mainWindow.webContents.send(ElectronEvent.UPDATE_DOWNLOADED);

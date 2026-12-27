@@ -466,7 +466,10 @@ final class AgentThreadListModel {
                 hasReadCachedThreads = true
             }
         }
-        onChange?()
+        // Only initial loading, pagination and retries change the visible list before a response arrives
+        if cursor != nil || !hasLoadedFirstPage || hasLoadFailed || hasPageLoadFailed {
+            onChange?()
+        }
         do {
             var merged = cursor == nil ? [] : items
             var pageCursor = cursor

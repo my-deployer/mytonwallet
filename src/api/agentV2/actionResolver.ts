@@ -410,7 +410,7 @@ function resolveSendDestination(
   };
 }
 
-function requireApiChain(value?: string): ApiChain {
+function requireApiChain(value: string): ApiChain {
   if (!getIsSupportedChain(value)) {
     throw new Error('The active network is not supported.');
   }

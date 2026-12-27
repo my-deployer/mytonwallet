@@ -41,20 +41,42 @@ struct GRDBUniversalSearchIndexStoreTests {
     }
 
     @Test
+    func `a snapshot is read back as it was saved`() async throws {
+        let directory = TemporaryDirectory()
+        let base = Self.snapshot(source: Self.tokens, documentCount: 1)
+        let document = SearchDocument(
+            id: SearchEntityID("token:ton:native"), kind: .token, fields: base.documents[0].fields,
+            asset: SearchAsset(names: ["Toncoin"], symbol: "TON"),
+            signals: SearchSignals(
+                traits: .held, baseCurrencyValue: 5, stablecoinPosition: 2, nativePosition: 3, sourcePosition: 1
+            )
+        )
+        let snapshot = UniversalSearchSourceSnapshot(
+            sourceID: Self.tokens, generatedAt: Date(timeIntervalSince1970: 0), documents: [document],
+            lists: [.init(.trending, in: .tokens, [document.id])]
+        )
+        try await GRDBUniversalSearchIndexStore(databaseURL: directory.databaseURL).replace(snapshot, scopeKey: "account-a")
+
+        let reopened = GRDBUniversalSearchIndexStore(databaseURL: directory.databaseURL)
+        #expect(try await reopened.snapshots(forScopeKeys: ["account-a"]) == [snapshot])
+    }
+
+    @Test
     func `snapshots of 300 accounts keep the file as small as of a few`() async throws {
         let directory = TemporaryDirectory()
         let store = GRDBUniversalSearchIndexStore(databaseURL: directory.databaseURL)
         let snapshot = Self.snapshot(source: Self.tokens, documentCount: 300)
-        var sizeAfterTenAccounts = 0
+        // By then the write-ahead log has reached its usual size
+        var sizeAfterFiftyAccounts = 0
 
         for account in 1...300 {
             try await store.replace(snapshot, scopeKey: "account-\(account)")
-            if account == 10 {
-                sizeAfterTenAccounts = directory.databaseSize
+            if account == 50 {
+                sizeAfterFiftyAccounts = directory.databaseSize
             }
         }
 
-        #expect(directory.databaseSize < sizeAfterTenAccounts * 2)
+        #expect(directory.databaseSize < sizeAfterFiftyAccounts * 2)
     }
 
     @Test
@@ -70,11 +92,6 @@ struct GRDBUniversalSearchIndexStoreTests {
         try await store.replace(snapshot, scopeKey: "account-e")
 
         #expect(try await store.snapshots(forScopeKeys: ["account-b"]).isEmpty)
-        #expect(try await store.candidateEntityIDs(
-            for: UniversalSearchQuery("Token"),
-            scopeKeys: ["account-b"],
-            limit: 10
-        ).isEmpty)
         #expect(try await store.snapshots(
             forScopeKeys: ["account-a", "account-c", "account-d", "account-e"]
         ).count == 4)

@@ -11,9 +11,12 @@ import io.mywallet.app_air.uifutures.viewControllers.futuresOpen.FuturesOpenPosi
 import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.closeDraft
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsDraftRequest
+import io.mywallet.app_air.walletcore.moshi.PERPS_FUNDING_BALANCE
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_CLOSE
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_OPEN
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_REDUCE
+import io.mywallet.app_air.walletcore.moshi.PERPS_UNIT_CURRENCY
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
@@ -71,7 +74,14 @@ suspend fun WViewController.openAgentFuturesTrade(url: String) {
                 refuse()
                 return false
             }
-            if (PerpsStore.pendingOperation(ticket.accountId, asset.id, kind) != null) {
+            // A close starts with its proceeds kept in the Futures Balance
+            if (PerpsStore.pendingOperation(
+                    ticket.accountId,
+                    asset.id,
+                    kind,
+                    withdrawsToWallet = false
+                ) != null
+            ) {
                 refuse("PerpsOperationPending")
                 return false
             }
@@ -84,14 +94,41 @@ suspend fun WViewController.openAgentFuturesTrade(url: String) {
             if (position != null) return refuse("PerpsPositionExists")
             val side = ticket.side ?: return refuse()
             if (ticket.leverage?.let { it !in 1..asset.maxLeverage } == true) return refuse()
+            val leverage = ticket.leverage ?: minOf(2, asset.maxLeverage)
+            val collateral = ticket.collateralUsdc
+            val available = snapshot.spendableUsdcByDex?.get(asset.dex)?.toBigDecimalOrNull()
+            val preferBalance = collateral != null && available != null &&
+                available >= collateral.toBigDecimal()
+            val budget = collateral?.let {
+                val draft = MApiPerpsDraftRequest(
+                    assetId = asset.id,
+                    side = side,
+                    amount = it,
+                    unit = PERPS_UNIT_CURRENCY,
+                    leverage = leverage,
+                    funding = PERPS_FUNDING_BALANCE.takeIf { preferBalance },
+                    slippage = PerpsStore.slippage
+                )
+                WalletCore.call(ApiMethod.Perps.GetOpenBudget(ticket.accountId, draft))
+            }
+            if (!canPresent()) return
+            val current =
+                PerpsStore.snapshotFor(ticket.accountId) ?: return refuse("PerpsUnavailable")
+            if (current.openPositions.any {
+                    it.assetId == asset.id
+                }
+            ) {
+                return refuse("PerpsPositionChanged")
+            }
             presentInNavigation(
                 FuturesOpenPositionVC(
                     context,
                     asset,
                     side,
                     name,
-                    ticket.collateralUsdc,
-                    ticket.leverage
+                    budget?.amount,
+                    leverage,
+                    budget?.isFromBalance == true
                 )
             )
             return
@@ -102,7 +139,10 @@ suspend fun WViewController.openAgentFuturesTrade(url: String) {
             return refuse("PerpsPositionChanged")
         }
         when (ticket.kind) {
-            "edit" -> presentInNavigation(FuturesEditPositionVC(context, position, name))
+            "edit" -> {
+                if (position.raw.leverage.type == "cross") return refuse()
+                presentInNavigation(FuturesEditPositionVC(context, position, name))
+            }
 
             PERPS_QUOTE_CLOSE -> {
                 val draft = position.closeDraft()

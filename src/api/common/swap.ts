@@ -15,11 +15,11 @@ import { logDebugError } from '../../util/logs';
 import { getRelayableCexDepositHash } from '../../util/swap/cexDepositFee';
 import { buildTokenId, parseTokenId } from '../../util/tokenId';
 import { getChainByTokenId } from '../../util/tokens';
-import { getPerpsWallet } from '../methods/perps';
 import { labelPerpsDepositActivities, projectSwapActivities } from './activities/swapReconciler';
 import { fetchStoredAccount } from './accounts';
 import { callBackendGet, callBackendPost } from './backend';
 import { getBackendConfigCache } from './cache';
+import { isPerpsSwapFunding, PERPS_CCTP_DEPOSIT_CHAIN } from './perps';
 import { getTokenByAddress, getTokenById } from './tokens';
 
 type SwapHistoryAddressByChain = Partial<Record<ApiChain, string>>;
@@ -108,8 +108,9 @@ export function swapItemToActivity(swap: ApiSwapHistoryItem, chain?: ApiChain): 
     from,
     to: getSwapItemTokenId(swap.to, chain),
     shouldLoadDetails: !swap.cex || Boolean(getRelayableCexDepositHash({ ...swap, from })),
-    // The swap kept for a Futures deposit never shows, also where a platform stores it without the SDK's projection
-    ...(swap.perpsDeposit && { shouldHide: true }),
+    // The swap kept for a Futures deposit, or one another swap of a route took over, never shows, also where a platform
+    // stores it without the SDK's projection
+    ...((swap.perpsDeposit || swap.isReplaced) && { shouldHide: true }),
   };
 }
 
@@ -127,36 +128,36 @@ export function getSwapItemTokenId(asset: string, legacyChain?: ApiChain) {
 }
 
 /**
- * A Near Intents fill can land after the origin transfer, and the journal row is written before the
- * chain time, so the lookup reaches past both ends of the chain slice.
+ * A swap deposit's fill can land after the origin transfer, and the journal row is written before the
+ * chain time, so the lookup reaches past both ends of the chain slice
  */
-const NEAR_DEPOSIT_ACTIVITY_WINDOW_MS = 10 * 60 * 1000;
+const SWAP_DEPOSIT_ACTIVITY_WINDOW_MS = 10 * 60 * 1000;
 
 /**
- * The Near Intents deposits of Futures the perps journal knows around a chain slice, each with the exchange it names.
+ * The swap deposits of Futures the perps journal knows around a chain slice, each with the exchange it names.
  * `hasBackendSwap` tells that the backend keeps a swap for one of them, which the swap history then returns.
  */
 // FIXME: move this as other reconcilers to backend as part of transportSDK implementation
-async function fetchNearPerpsDeposits(accountId: string, fromTime: number, toTime: number, isLive: boolean) {
+async function fetchSwapPerpsDeposits(address: string, fromTime: number, toTime: number, isLive: boolean) {
   let hasBackendSwap = false;
   const deposits: PerpsDepositSource[] = [];
 
   if (process.env.NO_EXTRA_FEATURES !== '1') {
     try {
-      const { address } = await getPerpsWallet(accountId);
       const journal = await callBackendPost<ApiPerpsEnrichActivitiesResult>('/perps/enrichActivities', {
         chain: 'hyperliquid',
         address,
-        startTime: Math.max(0, fromTime - NEAR_DEPOSIT_ACTIVITY_WINDOW_MS),
-        endTime: toTime + NEAR_DEPOSIT_ACTIVITY_WINDOW_MS,
+        startTime: Math.max(0, fromTime - SWAP_DEPOSIT_ACTIVITY_WINDOW_MS),
+        endTime: toTime + SWAP_DEPOSIT_ACTIVITY_WINDOW_MS,
       });
 
       for (const { context } of journal?.contexts ?? []) {
         const {
           fundingSource, depositTxHash, correlationId, depositAddress, depositMemo, swapId,
         } = context;
-        const isNearDeposit = fundingSource === 'nearIntents' || Boolean(depositAddress);
-        if (!isNearDeposit || !depositTxHash) continue;
+        // A journal row with a deposit address and no source is a Near Intents one
+        const source = isPerpsSwapFunding(fundingSource) ? fundingSource : depositAddress ? 'nearIntents' : undefined;
+        if (!source || !depositTxHash) continue;
 
         hasBackendSwap ||= Boolean(swapId);
         // The journal reports a missing memo as `null`
@@ -166,12 +167,13 @@ async function fetchNearPerpsDeposits(accountId: string, fromTime: number, toTim
             swapId: correlationId || depositAddress,
             depositAddress,
             depositMemo: depositMemo || undefined,
+            source,
             ...(isLive && swapId && { backendSwapId: swapId }),
           }) : undefined,
         });
       }
     } catch (err) {
-      logDebugError('fetchNearPerpsDeposits', err);
+      logDebugError('fetchSwapPerpsDeposits', err);
     }
   }
 
@@ -248,7 +250,10 @@ export async function swapReplaceActivities(
     ].filter((hash): hash is string => Boolean(hash))));
 
     const isLive = mode === 'live';
-    const journal = await fetchNearPerpsDeposits(accountId, fromTime, toTime, isLive);
+    const perpsAddress = addressByChain[PERPS_CCTP_DEPOSIT_CHAIN];
+    const journal = perpsAddress
+      ? await fetchSwapPerpsDeposits(perpsAddress, fromTime, toTime, isLive)
+      : { deposits: [], hasBackendSwap: false };
     const { hasBackendSwap } = journal;
     deposits = journal.deposits;
     const sourceActivities = isLive ? labelPerpsDepositActivities(activities, deposits) : activities;

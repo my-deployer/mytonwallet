@@ -160,6 +160,66 @@ struct TokenChartLoadingTests {
         #expect(fixture.axis.alpha == (isExpanded ? 0 : 1))
     }
 
+    @Test
+    func `dates show after the chart folds while they fly to another period`() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.close() }
+        let now = Date.now.timeIntervalSince1970
+        try fixture.selectPeriod(5)
+        fixture.configure([[now - 86400, 50], [now - 43200, 60], [now, 70]])
+        await waitUntil { isChartExpanded(fixture.view) == true }
+
+        // From a day to all time the line morphs for about a second, longer than the fold
+        try fixture.selectPeriod(0)
+        fixture.configure([[now - 5 * 365 * 86400, 10], [now - 365 * 86400, 40], [now, 70]])
+        fixture.view.perform(NSSelectorFromString("handleToggleTap"))
+        await waitUntil { !AppStorageHelper.isTokenChartExpanded }
+        fixture.view.perform(NSSelectorFromString("handleToggleTap"))
+        await waitUntil { AppStorageHelper.isTokenChartExpanded }
+        await waitUntil { fixture.axis.alpha == 1 }
+
+        #expect(fixture.axis.alpha == 1)
+        #expect(fixture.axis.arrangedSubviews.allSatisfy { isDrawn($0, in: fixture.view) })
+    }
+
+    @Test
+    func `an expanded chart takes the height for a window folded to a narrow one`() async throws {
+        var heightChanges = 0
+        let fixture = try await Fixture(onHeightChange: { heightChanges += 1 })
+        defer { fixture.close() }
+        fixture.configure([[1, 1], [2, 2]])
+        await waitUntil { isChartExpanded(fixture.view) == true }
+        let plot = try #require(fixture.view.subviews.first { $0.accessibilityIdentifier == "Token.Chart.PlotShine" })
+        heightChanges = 0
+        fixture.resize(to: CGSize(width: 951, height: 669))
+        #expect(plot.frame.height == 200)
+
+        await waitUntil { heightChanges > 0 }
+        heightChanges = 0
+        fixture.resize(to: CGSize(width: 466, height: 678))
+        #expect(abs(plot.frame.height - 154) < 0.5)
+        #expect(abs(fixture.view.frame.height - 290) < 0.5)
+        #expect(fixture.axis.frame.minY >= plot.frame.maxY - 0.5)
+        await waitUntil { heightChanges > 0 }
+        #expect(heightChanges > 0)
+    }
+
+    @Test(arguments: [true, false])
+    func `a chart toggled as the window folds ends at the height for the narrow one`(isExpanded: Bool) async throws {
+        let fixture = try await Fixture(isExpanded: isExpanded)
+        defer { fixture.close() }
+        fixture.configure([[1, 1], [2, 2]])
+        await waitUntil { isChartExpanded(fixture.view) == isExpanded }
+        fixture.resize(to: CGSize(width: 951, height: 669))
+
+        fixture.view.perform(NSSelectorFromString("handleToggleTap"))
+        try await Task.sleep(for: .milliseconds(100))
+        fixture.resize(to: CGSize(width: 466, height: 678))
+        let height: CGFloat = isExpanded ? 64 : 290
+        await waitUntil { AppStorageHelper.isTokenChartExpanded == !isExpanded && abs(fixture.view.height - height) < 0.5 }
+        #expect(abs(fixture.view.height - height) < 0.5)
+    }
+
     @Test(arguments: [true, false])
     func `owned token chart expansion survives reopening`(isExpanded: Bool) async throws {
         let fixture = try await Fixture(isExpanded: isExpanded)
@@ -181,6 +241,20 @@ struct TokenChartLoadingTests {
         await waitUntil { isChartExpanded(reopened) == !isExpanded }
         #expect(isChartExpanded(reopened) == !isExpanded)
         #expect((reopened.height > TokenExpandableChartView.collapsedHeight) == !isExpanded)
+    }
+
+    @Test
+    func `the price title and quote are vertically centered beside the token icon`() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.close() }
+        fixture.configure([[1, 1], [2, 2]], showsTokenIcon: true)
+        fixture.window.layoutIfNeeded()
+
+        let title = try #require(fixture.label(withText: lang("Price")))
+        let quote = try #require(fixture.quoteView)
+        let icon = try #require(title.superview?.subviews.compactMap { $0 as? IconView }.first)
+        let textFrame = title.frame.union(quote.frame)
+        #expect(abs(textFrame.midY - icon.frame.midY) <= 0.5)
     }
 
     @Test(arguments: [true, false])
@@ -235,16 +309,16 @@ struct TokenChartLoadingTests {
         let backfill = ApiPriceHistoryBackfill(symbol: "QQQ", points: [[1, 100], [2, 110]])
         fixture.configure([[3, 120], [4, 130]], backfill: backfill)
         let stock = L10n.underlyingStock(symbol: "QQQ")
-        let value = try #require(fixture.label(withIdentifier: "token_price_value"))
-        let caption = try #require(fixture.label(withIdentifier: "token_price_change"))
+        let quote = try #require(fixture.quoteView)
 
         try fixture.select(CompactLineChartSelection(point: CompactLineChartPoint(timestamp: 1, value: 100), index: 0))
         fixture.window.layoutIfNeeded()
         let stockLabel = try #require(fixture.label(containing: stock))
         #expect(stockLabel.text?.hasPrefix(lang("Price")) == true)
-        #expect(stockLabel.frame.maxY <= value.frame.minY)
-        #expect(caption.text?.contains(stock) == false)
-        #expect(caption.text?.isEmpty == false)
+        #expect(stockLabel.frame.maxY <= quote.frame.minY)
+        let caption = fixture.view.displayedQuote.change
+        #expect(caption?.contains(stock) == false)
+        #expect(caption?.isEmpty == false)
 
         try fixture.select(CompactLineChartSelection(point: CompactLineChartPoint(timestamp: 3, value: 120), index: 2))
         #expect(fixture.label(containing: stock) == nil)
@@ -254,6 +328,24 @@ struct TokenChartLoadingTests {
         try fixture.select(nil)
         #expect(fixture.label(containing: stock) == nil)
         #expect(fixture.label(withText: lang("Price")) != nil)
+    }
+
+    @Test
+    func `a history refresh under a resting finger waits for the finger to lift`() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.close() }
+        fixture.configure([[1, 50], [2, 60], [3, 70]])
+        try fixture.select(CompactLineChartSelection(point: CompactLineChartPoint(timestamp: 2, value: 60), index: 1))
+        let heldQuote = fixture.view.displayedQuote
+
+        fixture.configure([[1, 50], [2, 60], [3, 70], [4, 80]])
+        #expect(fixture.view.displayedQuote.price == heldQuote.price)
+        #expect(fixture.view.displayedQuote.change == heldQuote.change)
+
+        try fixture.select(nil)
+        let latestPrice = BaseCurrencyAmount.fromDouble(80, TokenStore.baseCurrency).formatted(.baseCurrencyEquivalent, roundHalfUp: true)
+        #expect(fixture.view.displayedQuote.price == latestPrice)
+        #expect(try fixture.graph().isMorphing)
     }
 
     @Test
@@ -269,16 +361,16 @@ struct TokenChartLoadingTests {
         )
         let expectedPrice = BaseCurrencyAmount.fromDouble(64_845, .EUR)
             .formatted(.baseCurrencyEquivalent, roundHalfUp: true)
-        let priceLabel = try #require(fixture.label(withText: expectedPrice))
-        let changeLabel = try #require(fixture.label(withText: formatPercent(0.0323)))
+        #expect(fixture.view.displayedQuote.price == expectedPrice)
+        #expect(fixture.view.displayedQuote.change == formatPercent(0.0323))
 
         fixture.view.configure(
             token: token, price: nil, percentChange24h: nil,
             baseCurrency: .EUR, period: .day, historyData: [],
             onPeriodChange: { _ in }
         )
-        #expect(priceLabel.text?.isEmpty != false)
-        #expect(changeLabel.text?.isEmpty != false)
+        #expect(fixture.view.displayedQuote.price.isEmpty)
+        #expect(fixture.view.displayedQuote.change?.isEmpty != false)
     }
 
     @Test
@@ -290,22 +382,22 @@ struct TokenChartLoadingTests {
         fixture.configure(history)
         let historyPrice = BaseCurrencyAmount.fromDouble(95, TokenStore.baseCurrency).formatted(.baseCurrencyEquivalent, roundHalfUp: true)
         let livePrice = BaseCurrencyAmount.fromDouble(1.5, TokenStore.baseCurrency).formatted(.baseCurrencyEquivalent, roundHalfUp: true)
-        let priceLabel = try #require(fixture.label(withText: historyPrice))
-        let changeLabel = try #require(fixture.label(withText: formatPercent(0.9)))
+        #expect(fixture.view.displayedQuote.price == historyPrice)
+        #expect(fixture.view.displayedQuote.change == formatPercent(0.9))
 
         fixture.configure(history, isHistoryRestored: true)
-        #expect(priceLabel.text == livePrice)
-        #expect(changeLabel.text?.isEmpty != false)
+        #expect(fixture.view.displayedQuote.price == livePrice)
+        #expect(fixture.view.displayedQuote.change?.isEmpty != false)
         #expect(fixture.spinner.isHidden)
         #expect(fixture.emptyLabel.isHidden)
 
         fixture.view.rangeChanged(0.25...0.75)
-        #expect(priceLabel.text == livePrice)
-        #expect(changeLabel.text?.isEmpty != false)
+        #expect(fixture.view.displayedQuote.price == livePrice)
+        #expect(fixture.view.displayedQuote.change?.isEmpty != false)
 
         fixture.configure(history)
-        #expect(priceLabel.text == historyPrice)
-        #expect(changeLabel.text == formatPercent(0.9))
+        #expect(fixture.view.displayedQuote.price == historyPrice)
+        #expect(fixture.view.displayedQuote.change == formatPercent(0.9))
     }
 
     @Test
@@ -474,6 +566,12 @@ struct TokenChartLoadingTests {
             view.configure(token: token, showsTokenIcon: showsTokenIcon, historyData: history, backfill: backfill, isHistoryRestored: isHistoryRestored, onPeriodChange: { _ in }, onAnalyze: nil)
         }
 
+        func resize(to size: CGSize) {
+            window.frame.size = size
+            window.layoutIfNeeded()
+            window.layoutIfNeeded()
+        }
+
         func label(withText text: String) -> UILabel? {
             label { $0.text == text }
         }
@@ -482,8 +580,13 @@ struct TokenChartLoadingTests {
             label { $0.text?.contains(text) == true }
         }
 
-        func label(withIdentifier identifier: String) -> UILabel? {
-            label { $0.accessibilityIdentifier == identifier }
+        /// The row of the price and its change
+        var quoteView: UIView? {
+            func find(in view: UIView) -> UIView? {
+                if view is HostingView { return view }
+                return view.subviews.lazy.compactMap { find(in: $0) }.first
+            }
+            return find(in: view)
         }
 
         private func label(where matches: (UILabel) -> Bool) -> UILabel? {
@@ -497,10 +600,13 @@ struct TokenChartLoadingTests {
             return find(in: view)
         }
 
+        func graph() throws -> CompactLineChart {
+            try #require(Mirror(reflecting: view).descendant("graph") as? CompactLineChart)
+        }
+
         /// Selects a point as a finger holding the chart does
         func select(_ selection: CompactLineChartSelection?) throws {
-            let graph = try #require(Mirror(reflecting: view).descendant("graph") as? CompactLineChart)
-            graph.selectionDidChange?(selection)
+            try graph().selectionDidChange?(selection)
         }
 
         func selectPeriod(_ index: Int) throws {

@@ -124,12 +124,28 @@ private struct LongOperationDemosView: View {
                 play("Open that fails") { OperationSamples.startPerpsOrder(isClose: false, isFailing: true) }
                 play("Close and withdrawal") { OperationSamples.startPerpsOrder(isClose: true, isFailing: false) }
                 play("Close that waits for confirmation") { OperationSamples.startPerpsOrder(isClose: true, isFailing: true) }
+                play("Close filled in part") { OperationSamples.startPerpsPartialClose() }
                 play("Open paid by your latest transfer") { OperationSamples.runPerpsOrderOnLatestTransfer(isFailing: false) }
             } header: {
                 Text("Futures")
             } footer: {
-                Text("Each plays its steps from the passcode on, followed by the toast. The last one, without the toast, "
+                Text("Each plays its steps from the passcode on, followed by the toast. A close shows the profit its review "
+                    + "expected in Futures Activity; the one filled in part closes your first position, a sample position's "
+                    + "once Sample positions is on, so Close the Rest has one to close. The last one, without the toast, "
                     + "shows a clock on your latest transfer in Activity while it runs.")
+            }
+            Section {
+                play("Order failed") { OperationSamples.playPerpsClose(.orderFailed) }
+                play("Order not confirmed") { OperationSamples.playPerpsClose(.orderUncertain) }
+                play("Withdrawal failed") { OperationSamples.playPerpsClose(.withdrawalFailed) }
+                play("Withdrawal not confirmed") { OperationSamples.playPerpsClose(.withdrawalUncertain) }
+                play("Needs confirmation") { OperationSamples.playPerpsClose(.needsConfirmation) }
+            } header: {
+                Text("Futures close in the background")
+            } footer: {
+                Text("A close of 2x Long BTC in its banner, without the toast following it, that fails at its order or at "
+                    + "its withdrawal, ends with its result unknown, or asks to confirm its withdrawal. Confirming completes "
+                    + "it. Its row in Futures Activity shows the profit its review expected.")
             }
             Section {
                 play("Waiting for its deposit") { OperationSamples.leavePerpsOrder(.waiting) }

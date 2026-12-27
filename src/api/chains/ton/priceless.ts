@@ -9,7 +9,7 @@ import { getAccountStates } from './toncenter';
 export async function updateTokenHashes(
   network: ApiNetwork,
   tokenIds: string[],
-  sendUpdateTokens?: NoneToVoidFunction,
+  sendUpdateTokens: NoneToVoidFunction,
   signal?: AbortSignal,
 ) {
   await raceWithAbortSignal(tokensPreload.promise, signal);

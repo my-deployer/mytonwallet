@@ -82,13 +82,13 @@ class IntroVC(context: Context, private val network: MBlockchainNetwork) :
 
     override val shouldDisplayTopBar = false
 
-    private val isGramApp = ApplicationContextHolder.isGramApp
+    private val isGramWallet = ApplicationContextHolder.isGramWallet
 
     val tonParticlesView = WelcomeParticleView(context).apply {
         id = View.generateViewId()
     }
 
-    val diamondAnimationView: WBlueDiamondView? = if (isGramApp) {
+    val diamondAnimationView: WBlueDiamondView? = if (isGramWallet) {
         WBlueDiamondView(
             view.context,
             maxGrow = 1.15f,
@@ -119,7 +119,7 @@ class IntroVC(context: Context, private val network: MBlockchainNetwork) :
 
     val logoImageView = AppCompatImageView(view.context).apply {
         id = View.generateViewId()
-        if (isGramApp) {
+        if (isGramWallet) {
             isGone = true
         } else {
             setImageDrawable(

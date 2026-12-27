@@ -6,7 +6,7 @@ import type { SearchResult } from '../types';
 import { processSelfDeeplink } from '../../../util/deeplink';
 import { SELF_PROTOCOL } from '../../../util/deeplink/constants';
 import { openSite, openWebSearch } from '../../../util/sites';
-import { openSearchResult } from './openSearchResult';
+import { openSearchResult as openResult } from './openSearchResult';
 
 import { getIsHomeToolbarHidden } from '../../../hooks/useHideHomeToolbar';
 
@@ -20,6 +20,7 @@ jest.mock('../../../util/deeplink', () => ({ processSelfDeeplink: jest.fn() }));
 jest.mock('../../../hooks/useHideHomeToolbar', () => ({ getIsHomeToolbarHidden: jest.fn() }));
 
 const ACCOUNT_ID = 'account';
+const QUERY = 'query';
 const SECRET_PHRASE = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
 const SECRET_PHRASE_URL = `https://${SECRET_PHRASE.replaceAll(' ', '.')}.com/`;
 
@@ -37,10 +38,15 @@ const actions = {
   openFuturesMarket: jest.fn(),
   openSearch: jest.fn(),
   addSwapTokenInfo: jest.fn(),
+  addSearchSelection: jest.fn(),
 };
 
 function mockGlobal(global: Partial<GlobalState> = {}) {
   jest.mocked(getGlobal).mockReturnValue({ currentAccountId: ACCOUNT_ID, ...global } as GlobalState);
+}
+
+function openSearchResult(result: SearchResult, query = QUERY) {
+  return openResult(result, query);
 }
 
 function buildWalletResult(accountId: string) {
@@ -63,6 +69,38 @@ describe('openSearchResult', () => {
   it('switches to another wallet without a screen to return from', () => {
     expect(openSearchResult(buildWalletResult('other'))).toBeUndefined();
     expect(actions.switchAccount).toHaveBeenCalledWith({ accountId: 'other' });
+  });
+
+  it('remembers an opened result before the wallet changes, by its kind and identity', () => {
+    openSearchResult(buildWalletResult('other'));
+    expect(actions.addSearchSelection).toHaveBeenCalledWith({ resultKey: 'wallet:other' });
+    expect(actions.addSearchSelection.mock.invocationCallOrder[0])
+      .toBeLessThan(actions.switchAccount.mock.invocationCallOrder[0]);
+
+    openSearchResult({ kind: 'app', url: 'https://www.Example.org/', name: 'Example', pageUrls: [] });
+    expect(actions.addSearchSelection).toHaveBeenLastCalledWith({ resultKey: 'app:example.org' });
+
+    openSearchResult({ kind: 'recentSearch', query: 'What Is TON', searchedAt: 0 });
+    expect(actions.addSearchSelection).toHaveBeenLastCalledWith({ resultKey: 'recentSearch:what is ton' });
+  });
+
+  it.each<SearchResult>([
+    { kind: 'askAgent', query: QUERY },
+    { kind: 'searchWeb', query: QUERY },
+    { kind: 'openWebsite', url: 'https://example.com/', title: 'example.com' },
+    { kind: 'openInApp', url: `${SELF_PROTOCOL}receive` },
+    { kind: 'retryLookup', target: 'wallet' },
+  ])('does not remember a row that only acts on the query: $kind', (result) => {
+    openSearchResult(result);
+
+    expect(actions.addSearchSelection).not.toHaveBeenCalled();
+  });
+
+  it('does not remember a result opened for a query with a secret', () => {
+    openSearchResult(buildWalletResult('other'), SECRET_PHRASE);
+
+    expect(actions.switchAccount).toHaveBeenCalled();
+    expect(actions.addSearchSelection).not.toHaveBeenCalled();
   });
 
   it('brings the wallet on screen from another section, for the current wallet and before switching to another', () => {
@@ -135,6 +173,22 @@ describe('openSearchResult', () => {
       .toBeLessThan(actions.openFuturesMarket.mock.invocationCallOrder[0]);
   });
 
+  it('leaves the open list of Futures under a market, and starts Futures anew over another screen of it', () => {
+    const market = { kind: 'futuresMarket', asset: { id: 'hyperliquid:hl:BTC' } } as SearchResult;
+    const mockFutures = (navigation: GlobalState['perps']['navigation']) => {
+      mockGlobal({ isFuturesOpen: true, perps: { navigation } as GlobalState['perps'] });
+    };
+
+    mockFutures({ screen: 'section', sectionId: 'crypto' });
+    expect(openSearchResult(market)).toBe('futuresMarket');
+    expect(actions.openFuturesMarket).toHaveBeenCalledWith({ assetId: 'hyperliquid:hl:BTC' });
+    expect(actions.switchToFutures).not.toHaveBeenCalled();
+
+    mockFutures({ screen: 'market', assetId: 'hyperliquid:hl:ETH', sectionId: 'crypto' });
+    openSearchResult(market);
+    expect(actions.switchToFutures).toHaveBeenCalledTimes(1);
+  });
+
   it('returns from a chat only when no other screen hides the toolbar', () => {
     const chat = { kind: 'askAgent', query: 'What is TON?' } as SearchResult;
 
@@ -155,7 +209,7 @@ describe('openSearchResult', () => {
   });
 
   it('brings the wallet on screen before a view wallet opens over it from another section', () => {
-    const wallet = { kind: 'externalWallet', chain: 'ton', address: 'UQ' } as SearchResult;
+    const wallet = { kind: 'externalWallet', chains: ['ton'], address: 'UQ' } as SearchResult;
 
     mockGlobal({ isExploreOpen: true });
     expect(openSearchResult(wallet)).toBe('viewWallet');
@@ -164,8 +218,18 @@ describe('openSearchResult', () => {
       .toBeLessThan(actions.openTemporaryViewAccount.mock.invocationCallOrder[0]);
   });
 
+  it('opens a wallet of an EVM address in every chain that shares it', () => {
+    const address = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
+
+    openSearchResult({ kind: 'externalWallet', chains: ['ethereum', 'base'], address });
+    expect(actions.openTemporaryViewAccount).toHaveBeenCalledWith({
+      addressByChain: { ethereum: address, base: address },
+    });
+    expect(actions.addSearchSelection).toHaveBeenCalledWith({ resultKey: `externalWallet:evm:${address}` });
+  });
+
   it('does not return to a view wallet that replaced another one', () => {
-    const wallet = { kind: 'externalWallet', chain: 'ton', address: 'UQ' } as SearchResult;
+    const wallet = { kind: 'externalWallet', chains: ['ton'], address: 'UQ' } as SearchResult;
 
     expect(openSearchResult(wallet)).toBe('viewWallet');
 
@@ -192,7 +256,7 @@ describe('openSearchResult', () => {
     { kind: 'openWebsite', url: SECRET_PHRASE_URL, title: SECRET_PHRASE_URL },
     { kind: 'site', url: SECRET_PHRASE_URL, title: 'Stored site' },
     { kind: 'site', url: `https://example.com/?q=${SECRET_PHRASE.replaceAll(' ', '%2C')}`, title: 'Stored site' },
-    { kind: 'app', url: SECRET_PHRASE_URL, name: 'Stored app' },
+    { kind: 'app', url: SECRET_PHRASE_URL, name: 'Stored app', pageUrls: [SECRET_PHRASE_URL] },
     { kind: 'openInApp', url: `${SELF_PROTOCOL}transfer/UQ?text=${SECRET_PHRASE.replaceAll(' ', '+')}` },
   ])('opens and stores no $kind link with a secret phrase', (result) => {
     jest.mocked(openSite).mockReset().mockReturnValue(true);
@@ -201,6 +265,7 @@ describe('openSearchResult', () => {
     expect(openSearchResult(result)).toBeUndefined();
     expect(openSite).not.toHaveBeenCalled();
     expect(processSelfDeeplink).not.toHaveBeenCalled();
+    expect(actions.addSearchSelection).not.toHaveBeenCalled();
   });
 
   it('searches the web for no part of a secret phrase, while a link stops only at a whole one', () => {

@@ -1,11 +1,10 @@
 package io.mywallet.app_air.uiassets.viewControllers.token.cells
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.graphics.Color
 import android.graphics.PorterDuff
+import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
@@ -15,10 +14,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.animation.LinearInterpolator
 import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.constraintlayout.helper.widget.Flow
+import androidx.core.animation.doOnEnd
 import androidx.core.view.doOnLayout
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
@@ -28,13 +29,15 @@ import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import io.mywallet.app_air.icons.R as IconsR
 import io.mywallet.app_air.uiassets.viewControllers.token.TokenVM
+import io.mywallet.app_air.uiassets.viewControllers.token.helpers.MaterialMotion
 import io.mywallet.app_air.uiassets.viewControllers.token.helpers.formatCompactNumber
+import io.mywallet.app_air.uiassets.viewControllers.token.views.LineSwap
+import io.mywallet.app_air.uiassets.viewControllers.token.views.TokenDescriptionLabel
 import io.mywallet.app_air.uicomponents.AnimationConstants
 import io.mywallet.app_air.uicomponents.commonViews.SkeletonView
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
-import io.mywallet.app_air.uicomponents.helpers.CubicBezierInterpolator
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.spans.WClickableSpan
 import io.mywallet.app_air.uicomponents.widgets.WBaseView
@@ -66,7 +69,9 @@ import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 @SuppressLint("ViewConstructor")
 class TokenInfoCell(
@@ -85,6 +90,9 @@ class TokenInfoCell(
 
         private const val CREATED_AT_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
         private const val MARKET_DESCRIPTION_MAX_LINES = 3
+
+        /** Types the description out and erases it back */
+        private val TYPING_SPRING = MaterialMotion.EasedSpring(SpringForce.STIFFNESS_LOW)
     }
 
     private val titleLabel = WLabel(context).apply {
@@ -93,14 +101,14 @@ class TokenInfoCell(
         text = LocaleController.getString("Info")
     }
 
-    private val expandedDescriptionLabel = WLabel(context).apply {
+    private val expandedDescriptionLabel = TokenDescriptionLabel(context).apply {
         id = generateViewId()
         setStyle(16f)
         setLineHeight(24f)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    private val previewDescriptionLabel = WLabel(context).apply {
+    private val previewDescriptionLabel = TokenDescriptionLabel(context).apply {
         id = generateViewId()
         setStyle(16f)
         setLineHeight(24f)
@@ -203,6 +211,9 @@ class TokenInfoCell(
     private var expandedHeight = COLLAPSED_HEIGHT_DP.dp
     private var heightAnimator: SpringAnimation? = null
     private var descriptionToggleAnimator: ValueAnimator? = null
+
+    /** Set while [descriptionToggleAnimator] types the market description out or erases it back */
+    private var descriptionReveal: DescriptionReveal? = null
     private var translationAttributionLabel: WLabel? = null
     private var volumeBarView: VolumeBarView? = null
     private var isShowingOriginalDescription = false
@@ -405,12 +416,238 @@ class TokenInfoCell(
         if (hasBalance ||
             state !is TokenVM.TokenInfoState.Details ||
             heightAnimator != null ||
-            descriptionToggleAnimator != null
+            // A description turning over into its translation ends first, while a reveal turns back where it is
+            (descriptionToggleAnimator != null && descriptionReveal == null)
         ) {
             return
         }
-        WGlobalStorage.setIsTokenInfoExpanded(!WGlobalStorage.getIsTokenInfoExpanded())
-        transitionLayout(expanded = true, animated = true)
+        val showsFullDescription = !WGlobalStorage.getIsTokenInfoExpanded()
+        WGlobalStorage.setIsTokenInfoExpanded(showsFullDescription)
+        revealFullDescription(showsFullDescription)
+    }
+
+    /**
+     * A change of the market description between its preview and its full text. The characters fade in or out on
+     * Android's no-bounce spring of low stiffness, eased in, and the height, and with it everything below, follows them
+     * on an ease-out: it stays a line or two ahead of the characters that show clearly and lands with the last of them,
+     * on the spring's tail, so it neither jumps nor stops short. Show More and Show Less crossfade on the effects
+     * springs.
+     */
+    private class DescriptionReveal(
+        /** 1 for the full description, 0 for the preview */
+        val target: Float,
+        from: DescriptionReveal?,
+        val previewLength: Int,
+        /**
+         * The full text's lines, kept from its measure: the label drops its own while the transition changes its
+         * padding, until it is measured again
+         */
+        textLayout: Layout,
+        val previewHeight: Float,
+        val fullHeight: Float,
+        val startDescriptionHeight: Int,
+        val startContentHeight: Int,
+        val startCardHeight: Int
+    ) {
+        private val hiddenLength =
+            textLayout.text.length - previewLength + TokenDescriptionLabel.REVEAL_FADE_LENGTH
+        private val startTyping: Float = from?.typing ?: (1 - target)
+        private val startShowsLess: Boolean = from?.showsLess ?: (target <= 0f)
+        private val startTitleAlpha: Float = from?.titleAlpha ?: 1f
+
+        /** 0 shows the preview's characters, 1 all of them */
+        var typing: Float = startTyping
+            private set
+
+        /** The characters up to it show, the last [TokenDescriptionLabel.REVEAL_FADE_LENGTH] fading in */
+        val revealedLength: Float
+            get() = previewLength + typing * hiddenLength
+
+        /**
+         * 0 is the preview's height, 1 the full text's. A quadratic ease-out of the typing keeps it ahead of the text
+         * and close to the full height by the time the last line shows, and as the typing's spring settles, the
+         * height lands softly with it. Closing starts as softly.
+         */
+        val height: Float
+            get() = 1 - (1 - typing) * (1 - typing)
+
+        /** Whether the title reads Show Less rather than Show More */
+        var showsLess: Boolean = startShowsLess
+            private set
+
+        /** The title fades out and the other one fades in, so the two never overlap */
+        var titleAlpha: Float = startTitleAlpha
+            private set
+
+        val duration = maxOf(TYPING_SPRING.settleTime, MaterialMotion.Crossfade.DURATION)
+
+        fun update(time: Float) {
+            if (time >= duration) {
+                typing = target
+                showsLess = target > 0f
+                titleAlpha = 1f
+                return
+            }
+            typing = startTyping + (target - startTyping) * TYPING_SPRING.step(time)
+            updateTitle(time)
+        }
+
+        private fun updateTitle(time: Float) {
+            val targetShowsLess = target > 0f
+            when {
+                // A reveal turned back before its title changed brings that title back
+                startShowsLess == targetShowsLess -> {
+                    showsLess = targetShowsLess
+                    titleAlpha = MaterialMotion.Crossfade.incomingAlpha(time, startTitleAlpha)
+                }
+
+                time < MaterialMotion.Crossfade.SWITCH_TIME -> {
+                    showsLess = startShowsLess
+                    titleAlpha = MaterialMotion.Crossfade.outgoingAlpha(time, startTitleAlpha)
+                }
+
+                else -> {
+                    showsLess = targetShowsLess
+                    titleAlpha = MaterialMotion.Crossfade.incomingAlpha(
+                        time - MaterialMotion.Crossfade.SWITCH_TIME
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Types the hidden part of the market description in, or erases it back, while the height follows both ways and
+     * stays ahead of the characters that show clearly
+     */
+    private fun revealFullDescription(showsFullDescription: Boolean) {
+        val previousReveal = descriptionReveal
+        val previousAnimator = descriptionToggleAnimator
+        // The reveal this one turns back leaves its frame as the start
+        descriptionToggleAnimator = null
+        previousAnimator?.cancel()
+        descriptionReveal = null
+        val previewHeight = measurePreviewDescription()
+        val previewLength = previewDescriptionLength()
+        measureFullDescription()
+        val fullHeight = expandedDescriptionLabel.measuredHeight.toFloat()
+        val textLayout = expandedDescriptionLabel.layout
+        if (!WGlobalStorage.getAreAnimationsActive() ||
+            previewLength == null ||
+            textLayout == null ||
+            fullHeight <= previewHeight
+        ) {
+            finishDescriptionReveal()
+            return
+        }
+        val reveal = DescriptionReveal(
+            target = if (showsFullDescription) 1f else 0f,
+            from = previousReveal,
+            previewLength = previewLength,
+            textLayout = textLayout,
+            previewHeight = previewHeight,
+            fullHeight = fullHeight,
+            startDescriptionHeight = descriptionContainer.layoutParams.height.takeIf { it >= 0 }
+                ?: descriptionContainer.height,
+            startContentHeight =
+                contentView.layoutParams.height.takeIf { it >= 0 } ?: contentView.height,
+            startCardHeight =
+                containerView.layoutParams.height.takeIf { it >= 0 } ?: containerView.height
+        )
+        descriptionReveal = reveal
+        expandedDescriptionLabel.revealStart = previewLength
+        expandedDescriptionLabel.setTransitionRoom(fullHeight.roundToInt())
+        expandedDescriptionLabel.isVisible = true
+        expandedDescriptionLabel.alpha = 1f
+        previewDescriptionLabel.isVisible = true
+        descriptionContainer.bottomFadeStrength = 0f
+        setDescriptionOverflow(true)
+        applyRevealFrame(reveal)
+        val animator = ValueAnimator.ofFloat(0f, reveal.duration).apply {
+            duration = (reveal.duration * 1000).roundToLong()
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                reveal.update(it.animatedValue as Float)
+                applyRevealFrame(reveal)
+            }
+            doOnEnd {
+                if (descriptionToggleAnimator !== it) return@doOnEnd
+                descriptionToggleAnimator = null
+                finishDescriptionReveal()
+            }
+        }
+        descriptionToggleAnimator = animator
+        animator.start()
+    }
+
+    private fun applyRevealFrame(reveal: DescriptionReveal) {
+        expandedDescriptionLabel.revealedLength = reveal.revealedLength
+        val height =
+            reveal.previewHeight + (reveal.fullHeight - reveal.previewHeight) * reveal.height
+        val descriptionHeight = height.roundToInt()
+        descriptionContainer.updateLayoutParams { this.height = descriptionHeight }
+        // The faint characters at the edge fade into it rather than being cut. The fade closes toward the preview's
+        // height, so it never dims the preview, and toward the full height, where nothing is left to cut.
+        expandedDescriptionLabel.setClip(
+            height,
+            minOf(
+                expandedDescriptionLabel.lineHeight * 0.5f,
+                height - reveal.previewHeight,
+                reveal.fullHeight - height
+            )
+        )
+        // The preview's last line can end mid-word, where the full text wraps the word to the next line
+        previewDescriptionLabel.alpha = max(0f, 1 - reveal.typing * 8)
+        val title = LocaleController.getString(if (reveal.showsLess) "Show Less" else "Show More")
+        if (showMoreLabel.text != title) showMoreLabel.text = title
+        showMoreLabel.alpha = reveal.titleAlpha
+        val heightChange = descriptionHeight - reveal.startDescriptionHeight
+        contentView.updateLayoutParams { this.height = reveal.startContentHeight + heightChange }
+        setContainerHeight(
+            reveal.startCardHeight + heightChange,
+            notify = true,
+            isExpanding = reveal.target > 0f
+        )
+    }
+
+    private fun finishDescriptionReveal() {
+        descriptionReveal = null
+        expandedDescriptionLabel.revealedLength = Float.NaN
+        expandedDescriptionLabel.setClip(Float.NaN)
+        expandedDescriptionLabel.setTransitionRoom(null)
+        setDescriptionOverflow(false)
+        descriptionContainer.updateLayoutParams { height = WRAP_CONTENT }
+        applyDescriptionMode()
+        showMoreLabel.alpha = 1f
+        setExpansionProgress(if (isExpanded) 1f else 0f)
+        updateExpandedHeight()
+    }
+
+    /** Lets a description in transition draw past its bounds, where it cuts itself as the transition needs */
+    private fun setDescriptionOverflow(isAllowed: Boolean) {
+        descriptionContainer.clipChildren = !isAllowed
+        descriptionColumn.clipChildren = !isAllowed
+    }
+
+    private fun measurePreviewDescription(): Float {
+        previewDescriptionLabel.measure(
+            View.MeasureSpec.makeMeasureSpec(containerView.width - 40.dp, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        return previewDescriptionLabel.measuredHeight.toFloat()
+    }
+
+    /** The characters the preview shows: its full lines and the last one up to its ellipsis */
+    private fun previewDescriptionLength(): Int? {
+        val layout = previewDescriptionLabel.layout ?: return null
+        val lastLine = layout.lineCount - 1
+        if (lastLine < 0) return null
+        val lastLineStart = layout.getLineStart(lastLine)
+        return if (layout.getEllipsisCount(lastLine) > 0) {
+            lastLineStart + layout.getEllipsisStart(lastLine)
+        } else {
+            layout.getLineEnd(lastLine)
+        }
     }
 
     private fun transitionLayout(expanded: Boolean, animated: Boolean) {
@@ -852,6 +1089,11 @@ class TokenInfoCell(
         }
     }
 
+    /**
+     * Turns the description into its original or back into its translation, line by line from the top, while the
+     * height follows on Material 3 Expressive's default spatial spring and the attribution under it crossfades into the
+     * other one on its effects springs
+     */
     private fun toggleDescription(info: MApiTokenDetails.TokenInfo) {
         if (descriptionToggleAnimator != null || heightAnimator != null) return
         val showOriginalDescription = !isShowingOriginalDescription
@@ -862,104 +1104,119 @@ class TokenInfoCell(
         } ?: return
         isShowingOriginalDescription = showOriginalDescription
         val attributionText = createTranslationAttributionText(info)
-
-        if (!WGlobalStorage.getAreAnimationsActive()) {
+        val labels = listOf(expandedDescriptionLabel, previewDescriptionLabel).filter {
+            it.isVisible && it.alpha > 0f && it.layout != null
+        }
+        if (!WGlobalStorage.getAreAnimationsActive() || labels.isEmpty()) {
             applyDescription(info, description, attributionText)
             updateExpandedHeight()
             return
         }
 
-        val previousExpandedDescription = expandedDescriptionLabel.text
-        val previousExpandedContentDescription = expandedDescriptionLabel.contentDescription
-        val previousCollapsedDescription = collapsedDescriptionLabel.text
-        val previousAttribution = translationAttributionLabel?.text
-        val previousAttributionContentDescription =
-            translationAttributionLabel?.contentDescription
-        val previousTextDirection = expandedDescriptionLabel.textDirection
-        val previousGravity = expandedDescriptionLabel.gravity
-        val startHeaderHeight = headerView.height
+        val startDescriptionHeight = descriptionContainer.height
+        val startContentHeight =
+            contentView.layoutParams.height.takeIf { it >= 0 } ?: contentView.height
+        val startCardHeight = containerView.height
+        val attributionLabel = translationAttributionLabel
+        val previousAttribution = attributionLabel?.text
+        labels.forEach { it.beginSwap() }
         applyDescription(info, description, attributionText)
-        val targetHeight = measureExpandedHeight()
-        val targetHeaderHeight = headerView.measuredHeight
-        expandedDescriptionLabel.text = previousExpandedDescription
-        expandedDescriptionLabel.contentDescription = previousExpandedContentDescription
-        collapsedDescriptionLabel.text = previousCollapsedDescription
-        previewDescriptionLabel.text = previousCollapsedDescription
-        translationAttributionLabel?.text = previousAttribution
-        translationAttributionLabel?.contentDescription =
-            previousAttributionContentDescription
-        expandedDescriptionLabel.textDirection = previousTextDirection
-        collapsedDescriptionLabel.textDirection = previousTextDirection
-        previewDescriptionLabel.textDirection = previousTextDirection
-        expandedDescriptionLabel.gravity = previousGravity
-        collapsedDescriptionLabel.gravity = previousGravity
-        previewDescriptionLabel.gravity = previousGravity
-        if (targetHeight == null) {
-            applyDescription(info, description, attributionText)
+        if (measureExpandedHeight() == null) {
+            labels.forEach { it.endSwap() }
             updateExpandedHeight()
             return
         }
+        attributionLabel?.text = previousAttribution
+        val targetDescriptionHeight = descriptionContainer.measuredHeight
+        val newLineCount = labels.first().lineCount
+        val lineCount = max(newLineCount, labels.first().swappedLineCount)
+        val isShrinking = targetDescriptionHeight < startDescriptionHeight
+        // A shorter text closes the height once the old lines it drops have begun to leave, so they lift away rather
+        // than slide under the edge
+        val shrinkDelay =
+            if (isShrinking) LineSwap.STAGGER * newLineCount + LineSwap.EXIT_TIME / 2 else 0f
+        val duration = maxOf(
+            LineSwap.duration(lineCount),
+            shrinkDelay + MaterialMotion.Expressive.DEFAULT_SPATIAL_SETTLE_TIME,
+            MaterialMotion.Crossfade.DURATION
+        )
+        val lineHeight = labels.first().lineHeight.toFloat()
+        val shorterHeight = min(startDescriptionHeight, targetDescriptionHeight).toFloat()
+        val tallerHeight = max(startDescriptionHeight, targetDescriptionHeight).toFloat()
+        labels.forEach { it.setTransitionRoom(tallerHeight.roundToInt()) }
+        setDescriptionOverflow(true)
+        descriptionContainer.bottomFadeStrength = 0f
+        var hasSwappedAttribution = false
 
-        val startHeight = containerView.height.coerceAtLeast(COLLAPSED_HEIGHT_DP.dp)
-        val isGrowing = targetHeight > startHeight
-        expandedHeight = targetHeight
-        contentView.updateLayoutParams { height = targetHeight }
-        var hasSwappedText = false
-        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = AnimationConstants.QUICK_ANIMATION
-            interpolator = CubicBezierInterpolator.EASE_BOTH
-            addUpdateListener { animation ->
-                val progress = animation.animatedValue as Float
-                if (!hasSwappedText && progress >= 0.5f) {
-                    hasSwappedText = true
-                    applyDescription(info, description, attributionText)
-                }
-                val textAlpha = when {
-                    progress < 0.4f -> 1f - progress / 0.4f
-                    progress > 0.6f -> (progress - 0.6f) / 0.4f
-                    else -> 0f
-                }
-                expandedDescriptionLabel.alpha = textAlpha
-                previewDescriptionLabel.alpha = textAlpha
-                translationAttributionLabel?.alpha = textAlpha
-                val headerHeightChange = (targetHeaderHeight - startHeaderHeight).toFloat()
-                detailsContainer.translationY = if (hasSwappedText) {
-                    -headerHeightChange * (1f - progress)
-                } else {
-                    headerHeightChange * progress
-                }
-                val height = (startHeight + (targetHeight - startHeight) * progress)
-                    .roundToInt()
-                setContainerHeight(height, notify = true, isExpanding = isGrowing)
+        fun applyFrame(time: Float) {
+            val heightProgress = if (time >= duration) {
+                1f
+            } else {
+                MaterialMotion.Expressive.DEFAULT_SPATIAL.step(max(0f, time - shrinkDelay))
             }
-            addListener(object : AnimatorListenerAdapter() {
-                private var isCanceled = false
+            val height =
+                startDescriptionHeight +
+                    (targetDescriptionHeight - startDescriptionHeight) * heightProgress
+            // A spring settling under the new text's height must not cut its last line
+            val clipHeight = if (isShrinking) {
+                max(
+                    height,
+                    targetDescriptionHeight.toFloat()
+                )
+            } else {
+                height
+            }
+            // Past the shorter text's end only the longer one has lines: they fade toward the edge rather than being
+            // cut, and the fade closes as the edge reaches either end
+            val fade = minOf(
+                lineHeight,
+                clipHeight - shorterHeight,
+                tallerHeight - clipHeight
+            ).coerceAtLeast(0f)
+            labels.forEach {
+                it.swapTime = time
+                it.setClip(clipHeight, fade)
+            }
+            val descriptionHeight = height.roundToInt()
+            descriptionContainer.updateLayoutParams { this.height = descriptionHeight }
+            // The attribution fades out before the other one fades in, so the two never overlap
+            if (time >= MaterialMotion.Crossfade.SWITCH_TIME && !hasSwappedAttribution) {
+                hasSwappedAttribution = true
+                attributionLabel?.text = attributionText
+            }
+            attributionLabel?.alpha = if (hasSwappedAttribution) {
+                MaterialMotion.Crossfade.incomingAlpha(time - MaterialMotion.Crossfade.SWITCH_TIME)
+            } else {
+                MaterialMotion.Crossfade.outgoingAlpha(time)
+            }
+            val heightChange = descriptionHeight - startDescriptionHeight
+            contentView.updateLayoutParams { this.height = startContentHeight + heightChange }
+            setContainerHeight(
+                startCardHeight + heightChange,
+                notify = true,
+                isExpanding = !isShrinking
+            )
+        }
 
-                override fun onAnimationCancel(animation: Animator) {
-                    isCanceled = true
+        applyFrame(0f)
+        val animator = ValueAnimator.ofFloat(0f, duration).apply {
+            this.duration = (duration * 1000).roundToLong()
+            interpolator = LinearInterpolator()
+            addUpdateListener { applyFrame(it.animatedValue as Float) }
+            doOnEnd {
+                if (descriptionToggleAnimator !== it) return@doOnEnd
+                descriptionToggleAnimator = null
+                labels.forEach { label ->
+                    label.endSwap()
+                    label.setClip(Float.NaN)
+                    label.setTransitionRoom(null)
                 }
-
-                override fun onAnimationEnd(animation: Animator) {
-                    if (descriptionToggleAnimator !== animation) return
-                    descriptionToggleAnimator = null
-                    if (isCanceled) {
-                        if (!hasSwappedText) {
-                            applyDescription(info, description, attributionText)
-                        }
-                        setExpansionProgress(if (isExpanded) 1f else 0f)
-                        translationAttributionLabel?.alpha = 1f
-                        detailsContainer.translationY = 0f
-                        return
-                    }
-                    if (!hasSwappedText) {
-                        applyDescription(info, description, attributionText)
-                    }
-                    setExpansionProgress(1f)
-                    translationAttributionLabel?.alpha = 1f
-                    detailsContainer.translationY = 0f
-                    setContainerHeight(targetHeight, notify = true, isExpanding = isGrowing)
-                }
-            })
+                setDescriptionOverflow(false)
+                descriptionContainer.updateLayoutParams { height = WRAP_CONTENT }
+                attributionLabel?.text = attributionText
+                attributionLabel?.alpha = 1f
+                updateExpandedHeight()
+            }
         }
         descriptionToggleAnimator = animator
         animator.start()

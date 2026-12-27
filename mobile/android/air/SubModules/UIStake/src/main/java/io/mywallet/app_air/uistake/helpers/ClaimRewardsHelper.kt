@@ -9,6 +9,9 @@ import io.mywallet.app_air.ledger.screens.ledgerConnect.LedgerConnectVC
 import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.base.WWindow
+import io.mywallet.app_air.uicomponents.commonViews.successToast.ActivityWaiter
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToast
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastOverlay
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uipasscode.ProtectedActionAuth
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeConfirmVC
@@ -21,7 +24,9 @@ import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.helpers.ActivityHelpers
 import io.mywallet.app_air.walletcore.models.MBridgeError
+import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import io.mywallet.app_air.walletcore.moshi.StakingState
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.AccountStore
@@ -74,20 +79,23 @@ object ClaimRewardsHelper {
             return
         }
 
+        val isUnlock = stakingState is StakingState.Ethena
         val confirmHeaderView = ConfirmStakingHeaderView(viewController.context).apply {
             config(
                 token = token,
                 amountInCrypto = amount,
                 showPositiveSignForAmount = true,
                 messageString = LocaleController.getString(
-                    if (stakingState is StakingState.Ethena) {
-                        "Confirm Unstaking"
-                    } else {
-                        "Confirm Rewards Claim"
-                    }
+                    if (isUnlock) "Request for unstaking" else "Accumulated Rewards"
                 )
             )
         }
+        val successToast = ConfirmStakingHeaderView.successToast(
+            token,
+            amount,
+            SuccessToast.Tint.GREEN,
+            LocaleController.getString(if (isUnlock) "Unstaked" else "Received")
+        )
 
         Logger.d(Logger.LogTag.STAKING, "claimRewards: tokenId=$tokenId")
         if (AccountStore.activeAccount?.isHardware == true) {
@@ -95,7 +103,8 @@ object ClaimRewardsHelper {
                 viewController = viewController,
                 window = window,
                 stakingState = stakingState,
-                confirmHeaderView = confirmHeaderView
+                confirmHeaderView = confirmHeaderView,
+                successToast = successToast
             )
         } else {
             presentPasscodeClaimRewards(
@@ -104,6 +113,7 @@ object ClaimRewardsHelper {
                 tokenId = tokenId,
                 stakingState = stakingState,
                 confirmHeaderView = confirmHeaderView,
+                successToast = successToast,
                 onClaimed = onClaimed,
                 onError = onError
             )
@@ -114,7 +124,8 @@ object ClaimRewardsHelper {
         viewController: WViewController,
         window: WWindow,
         stakingState: StakingState,
-        confirmHeaderView: ConfirmStakingHeaderView
+        confirmHeaderView: ConfirmStakingHeaderView,
+        successToast: SuccessToast
     ) {
         val account = AccountStore.activeAccount ?: return
         val address = account.tonAddress ?: return
@@ -131,8 +142,9 @@ object ClaimRewardsHelper {
                     accountId = account.accountId,
                     stakingState = stakingState,
                     realFee = fee
-                )
-            ) {},
+                ),
+                successToast = successToast
+            ) { window.dismissNav(nav) },
             headerView = confirmHeaderView
         )
         nav.setRoot(ledgerConnectVC)
@@ -145,6 +157,7 @@ object ClaimRewardsHelper {
         tokenId: String,
         stakingState: StakingState,
         confirmHeaderView: ConfirmStakingHeaderView,
+        successToast: SuccessToast,
         onClaimed: (() -> Unit)?,
         onError: ((MBridgeError?) -> Unit)?
     ) {
@@ -166,8 +179,10 @@ object ClaimRewardsHelper {
                     tokenId,
                     stakingState,
                     token,
+                    successToast,
                     onClaimed,
-                    onError
+                    onError,
+                    skippedHeader = confirmHeaderView
                 )
             },
             onPasscodeRequired = {
@@ -177,6 +192,7 @@ object ClaimRewardsHelper {
                     tokenId,
                     stakingState,
                     confirmHeaderView,
+                    successToast,
                     onClaimed,
                     onError
                 )
@@ -190,6 +206,7 @@ object ClaimRewardsHelper {
         tokenId: String,
         stakingState: StakingState,
         confirmHeaderView: ConfirmStakingHeaderView,
+        successToast: SuccessToast,
         onClaimed: (() -> Unit)?,
         onError: ((MBridgeError?) -> Unit)?
     ) {
@@ -211,6 +228,7 @@ object ClaimRewardsHelper {
                     tokenId = tokenId,
                     stakingState = stakingState,
                     enclaveToken = enclaveToken,
+                    successToast = successToast,
                     onClaimed = onClaimed,
                     onError = onError
                 )
@@ -227,8 +245,11 @@ object ClaimRewardsHelper {
         tokenId: String,
         stakingState: StakingState,
         enclaveToken: String,
+        successToast: SuccessToast,
         onClaimed: (() -> Unit)?,
-        onError: ((MBridgeError?) -> Unit)?
+        onError: ((MBridgeError?) -> Unit)?,
+        // The passcode screen's header, which a remembered passcode skipped, to come up in the toast's flight instead
+        skippedHeader: View? = null
     ) {
         val activeAccountId = AccountStore.activeAccountId ?: run {
             dismissClaimNav(window, claimNav) { onError?.invoke(null) }
@@ -261,7 +282,11 @@ object ClaimRewardsHelper {
             if (err == null && mfaHash != null) {
                 val presentMfa = {
                     val mfaVC = io.mywallet.app_air.uicomponents.viewControllers
-                        .MfaActionConfirmVC(window.applicationContext, requestHash = mfaHash)
+                        .MfaActionConfirmVC(
+                            window.applicationContext,
+                            requestHash = mfaHash,
+                            successToast = successToast
+                        )
                     val mfaNav = WNavigationController(
                         window,
                         WNavigationController.PresentationConfig.PreferredFullScreen
@@ -278,22 +303,29 @@ object ClaimRewardsHelper {
                 }
                 return@call
             }
-            if (stakingState is StakingState.Ethena) {
-                if (err == null) {
-                    dismissClaimNav(window, claimNav) { window.dismissNav(parentNav) }
-                    onClaimed?.invoke()
-                } else {
-                    dismissClaimNav(window, claimNav) { onError?.invoke(err.parsed) }
-                }
-            } else {
-                val finish = {
-                    err?.let {
-                        onError?.invoke(err.parsed)
-                    } ?: onClaimed?.invoke()
-                    Unit
-                }
-                dismissClaimNav(window, claimNav, finish)
+            if (err != null) {
+                dismissClaimNav(window, claimNav) { onError?.invoke(err.parsed) }
+                return@call
             }
+            // The claim closes under the toast, which opens it in Activity once it comes
+            val txHash = result?.activityId?.let(ActivityHelpers::getTxIdFromId)
+            val activity = ActivityWaiter(activeAccountId) {
+                it is MApiTransaction.Transaction && it.getTxHash() == txHash
+            }
+            SuccessToastOverlay.play(
+                claimNav,
+                successToast,
+                onCovered = {
+                    if (stakingState is StakingState.Ethena) {
+                        dismissClaimNav(window, claimNav) { window.dismissNav(parentNav) }
+                    } else {
+                        dismissClaimNav(window, claimNav) {}
+                    }
+                    onClaimed?.invoke()
+                },
+                onTap = activity::open,
+                makeHeader = skippedHeader?.let { { it } }
+            )
         }
     }
 

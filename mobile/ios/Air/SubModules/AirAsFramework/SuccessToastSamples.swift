@@ -37,6 +37,7 @@ struct SuccessToastSamplesView: View {
 @MainActor struct SuccessToastSample {
     enum Action: String, CaseIterable {
         case sendToken = "Send a token"
+        case sendStock = "Send a stock"
         case sendNft = "Send an NFT"
         case sendNfts = "Send several NFTs"
         case burnNft = "Burn an NFT"
@@ -132,8 +133,11 @@ struct SuccessToastSamplesView: View {
         }
         switch action {
         case .sendToken: return transfer(10_500_000_000, ton, to: RECIPIENT)
-        case .sendNft, .sendNfts: return transfer(0, ton, to: RECIPIENT, nft: ApiNft.sampleMwCard)
-        case .burnNft: return transfer(0, ton, to: RECIPIENT, type: .burn, nft: ApiNft.sampleMwCard)
+        case .sendStock:
+            let stock = makeStock()
+            return transfer(getStockAmount(stock), stock, to: RECIPIENT)
+        case .sendNft, .sendNfts: return transfer(0, ton, to: RECIPIENT, nft: ApiNft.sampleMyWalletCard)
+        case .burnNft: return transfer(0, ton, to: RECIPIENT, type: .burn, nft: ApiNft.sampleMyWalletCard)
         case .stake: return transfer(25_000_000_000, ton, to: RECIPIENT, type: .stake)
         case .unstake: return transfer(15_000_000_000, ton, to: RECIPIENT, type: .unstakeRequest)
         case .claim: return transfer(3_250_000, usdt, to: RECIPIENT, isIncoming: true)
@@ -153,8 +157,16 @@ struct SuccessToastSamplesView: View {
                          header: SampleConfirmationHeader(assets: [.token(ton)], title: .amount(TokenAmount(-10_500_000_000, ton)),
                                                           caption: lang("Send to") + " " + RECIPIENT, subject: subject, destination: RECIPIENT),
                          colors: UIColor.air.blueGradient, toastTitle: lang("Sent"))
+        case .sendStock:
+            let stock = makeStock()
+            let amount = getStockAmount(stock)
+            let subject = TokenAmount(amount, stock).formatted(.defaultAdaptive, roundHalfUp: false)
+            return .init(title: lang("Confirm Sending"),
+                         header: SampleConfirmationHeader(assets: [.token(stock)], title: .amount(TokenAmount(-amount, stock)),
+                                                          caption: lang("Send to") + " " + RECIPIENT, subject: subject, destination: RECIPIENT),
+                         colors: UIColor.air.blueGradient, toastTitle: lang("Sent"))
         case .sendNft:
-            let card = ApiNft.sampleMwCard
+            let card = ApiNft.sampleMyWalletCard
             let name = card.name ?? ""
             return .init(title: lang("Confirm Sending"),
                          header: SampleConfirmationHeader(assets: [.nft(card)], title: .nftName(name),
@@ -168,7 +180,7 @@ struct SuccessToastSamplesView: View {
                                                           caption: lang("Send to") + " " + RECIPIENT, subject: count, destination: RECIPIENT),
                          colors: UIColor.air.blueGradient, toastTitle: lang("Sent"))
         case .burnNft:
-            let card = ApiNft.sampleMwCard
+            let card = ApiNft.sampleMyWalletCard
             let name = card.name ?? ""
             return .init(title: lang("Confirm Burning"),
                          header: SampleConfirmationHeader(assets: [.nft(card)], title: .nftName(name), subject: name),
@@ -197,8 +209,8 @@ struct SuccessToastSamplesView: View {
         case .perpsOpenShort:
             return makeTrade(.short, mode: .open, colors: UIColor.air.redGradient)
         case .perpsClose:
-            let closing = PerpsPositionClosing(invested: PerpsFormatting.money("100"), currentValue: PerpsFormatting.money("130"),
-                                               entryPrice: PerpsFormatting.money("64845"))
+            let closing = PerpsPositionClosing(invested: PerpsFormatting.baseCurrencyText("100"), currentValue: PerpsFormatting.baseCurrencyText("130"),
+                                               entryPrice: PerpsFormatting.baseCurrencyText("64845"))
             return makeTrade(.long, mode: .close(closing), colors: UIColor.air.greenGradient)
         case .perpsWithdrawal:
             return .init(title: lang("Confirm"),
@@ -222,19 +234,29 @@ struct SuccessToastSamplesView: View {
                                   colors: [UIColor]) -> SuccessToastSample {
         let token = PerpsStore.shared.asset(named: "BTC").map { PerpsFormatting.token($0) }
             ?? ApiToken(tokenId: "perps/sample-btc", name: "Bitcoin", symbol: "BTC", decimals: 8, chain: .hyperliquid)
-        let margin = mode.operation == .close ? 130.0 : 100.0
-        var data = PerpsOrderReviewDisplayData(token: token, direction: direction, leverage: 10, margin: .fromDouble(margin, .USD),
-                                               positionSize: PerpsFormatting.money("1000"), price: PerpsFormatting.money("64845"),
-                                               liquidationPrice: PerpsFormatting.money("58360"), paymentAmount: "100 USDC",
+        let margin = mode.operation == .close ? "130" : "100"
+        var data = PerpsOrderReviewDisplayData(token: token, direction: direction, leverage: 10, margin: PerpsFormatting.baseCurrency(margin),
+                                               positionSize: PerpsFormatting.baseCurrencyText("1000"), price: PerpsFormatting.baseCurrencyText("64845"),
+                                               liquidationPrice: PerpsFormatting.baseCurrencyText("58360"), paymentAmount: "100 USDC",
                                                paymentToken: PerpsFormatting.usdc)
         data.mode = mode
-        // The order goes on after the passcode, so its toast says what it has set out to do
-        var header = PerpsTradeConfirmationHeader(data: data)
-        header.namesPositionInToast = false
-        return .init(title: lang("Confirm"), header: header, colors: colors, toastTitle: data.startedTitle)
+        return .init(title: lang("Confirm"), header: PerpsTradeConfirmationHeader(data: data), colors: colors,
+                     toastTitle: data.startedTitle)
     }
 
     /// Three My Wallet Cards, whose pictures the cards' CDN serves
+    /// A stock of the token list with its own picture, which shows as a rounded tile, the first by symbol so the sample
+    /// stays the same. Without one, a stock with no picture, which shows its letters on a tile.
+    private static func makeStock() -> ApiToken {
+        TokenStore.tokens.values.filter { $0.isRwaStock && $0.image?.isEmpty == false }.min { $0.symbol < $1.symbol }
+            ?? ApiToken(tokenId: "sample-stock", name: "Sample Stock", symbol: "STOCKx", decimals: 9, chain: .ton, keywords: ["rwa"])
+    }
+
+    /// Two and a half shares
+    private static func getStockAmount(_ stock: ApiToken) -> BigInt {
+        BigInt(5) * BigInt(10).power(stock.decimals) / 2
+    }
+
     private static func makeCards() -> [ApiNft] {
         [1634, 629, 170].compactMap { id in
             let object: [String: Any] = [

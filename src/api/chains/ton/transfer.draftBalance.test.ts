@@ -42,9 +42,6 @@ describe('multi-transaction draft affordability', () => {
     jest.spyOn(tonCore, 'getTonClient').mockReturnValue({
       runMethodWithError: mockRunMethod,
     } as unknown as ReturnType<typeof tonCore.getTonClient>);
-    jest.mocked(getContractInfo).mockResolvedValue({
-      isInitialized: true,
-    } as Awaited<ReturnType<typeof getContractInfo>>);
     jest.mocked(fetchStoredChainAccount).mockResolvedValue({
       type: 'ton',
       byChain: { ton: { address, version: 'v4R2', publicKey: '00'.repeat(32), index: 0 } },
@@ -88,6 +85,20 @@ describe('multi-transaction draft affordability', () => {
     const previousCost = 400_000_000n - single.emulation!.networkFee;
     const combined = await checkMultiTransactionDraft('0-mainnet', messages, undefined, undefined, previousCost);
     expect(combined).not.toHaveProperty('error');
+  });
+  it('preserves the original seqno error when resolving a replacement MFA extension also fails', async () => {
+    const seqnoError = new Error('Original extension seqno unavailable');
+    mockRunMethod.mockImplementation((_address, method: string) => Promise.reject(
+      method === 'get_seqno' ? seqnoError : new Error('Extension resolver unavailable'),
+    ));
+    jest.mocked(fetchStoredChainAccount).mockResolvedValue({
+      type: 'ton',
+      byChain: { ton: {
+        address, version: 'W5', publicKey: '00'.repeat(32), index: 0,
+        mfa: { address: new Address(0, Buffer.alloc(32, 2)).toString() },
+      } },
+    });
+    await expect(checkMultiTransactionDraft('0-mainnet', messages)).rejects.toBe(seqnoError);
   });
 
   describe('reserve key record', () => {

@@ -17,13 +17,14 @@
     <item name="settings_item_wallet_versions" type="id" />
     <item name="settings_item_ask_a_question" type="id" />
     <item name="settings_item_help_center" type="id" />
-    <item name="settings_item_mw_features" type="id" />
+    <item name="settings_item_app_features" type="id" />
     <item name="settings_item_use_responsibility" type="id" />
-    <item name="settings_item_mw_cards_nft" type="id" />
+    <item name="settings_item_mywallet_cards_nft" type="id" />
     <item name="settings_item_install_on_desktop" type="id" />
-    <item name="settings_item_about_mw" type="id" />
+    <item name="settings_item_about_app" type="id" />
 
-    <!-- Settings header buttons, wallet menu and version label (SettingsVC, SettingsVersionCell) -->
+    <!-- Settings search field, header buttons, wallet menu and version label (SettingsVC, SettingsVersionCell) -->
+    <item name="settings_search_input" type="id" />
     <item name="settings_qr_button" type="id" />
     <item name="settings_more_button" type="id" />
     <item name="settings_menu_rename" type="id" />
@@ -64,6 +65,14 @@
     <item name="security_allow_suspicious_actions" type="id" />
 
     <!-- Notifications & Sounds screen -->
+    <item name="notifications_wallets" type="id" />
+    <item name="notifications_manage_wallets" type="id" />
+    <item name="notifications_wallet" type="id" />
+    <item name="notifications_transactions" type="id" />
+    <item name="notifications_staking_rewards" type="id" />
+    <item name="notifications_futures" type="id" />
+    <item name="notifications_domain_expiry" type="id" />
+    <item name="notifications_wallet_option" type="id" />
     <item name="notifications_play_sounds" type="id" />
 
     <!-- Debug Menu screen -->

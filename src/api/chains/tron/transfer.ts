@@ -2,12 +2,15 @@
 // eslint-disable-next-line simple-import-sort/imports
 import type { TronWeb } from 'tronweb';
 import { DIESEL_NOT_AVAILABLE } from '../../common/other';
+import { broadcastProviderPayment } from '../../common/providerPayment';
 
 import { ApiCommonError, ApiTransactionDraftError, ApiTransactionError } from '../../types';
 import type {
   ApiCheckTransactionDraftOptions,
   ApiCheckTransactionDraftResult,
   ApiFetchEstimateDieselResult,
+  ApiNetwork,
+  ApiProviderPaymentProof,
   ApiSubmitGasfullTransferOptions,
   ApiSubmitGasfullTransferResult,
 } from '../../types';
@@ -19,6 +22,7 @@ import { logDebugError } from '../../../util/logs';
 import { getNativeToken } from '../../../util/tokens';
 import { getTokenByAddress } from '../../common/tokens';
 import { fetchPrivateKeyString } from './auth';
+import { signTransactionWithLedger } from './hardware';
 import { fetchChainParameters, getChainParameters, getTronClient } from './util/tronweb';
 import { fetchStoredChainAccount, fetchStoredWallet } from '../../common/accounts';
 import { handleServerError } from '../../errors';
@@ -28,6 +32,10 @@ import { hexToString } from '../../../util/stringFormat';
 import { ONE_TRX, TRON_GAS } from './constants';
 
 const SIGNATURE_SIZE = 65;
+/** Broadcast codes after which the node surely did not accept the transaction */
+const DEFINITIVE_BROADCAST_ERROR_CODES = new Set([
+  'CONTRACT_VALIDATE_ERROR', 'SIGERROR', 'TRANSACTION_EXPIRATION_ERROR',
+]);
 
 export async function checkTransactionDraft(
   options: ApiCheckTransactionDraftOptions,
@@ -139,7 +147,6 @@ export async function submitGasfullTransfer(
     const tronWeb = getTronClient(network);
 
     const account = await fetchStoredChainAccount(accountId, 'tron');
-    if (account.type === 'ledger') throw new Error('Not supported by Ledger accounts');
     if (account.type === 'view') throw new Error('Not supported by View accounts');
 
     const { address } = account.byChain.tron;
@@ -156,15 +163,16 @@ export async function submitGasfullTransfer(
       // todo: Check that the amount ≤ the token balance (in case of a token transfer)
     }
 
-    const privateKey = await fetchPrivateKeyString(accountId, enclaveToken, account);
-    if (!privateKey) return { error: ApiCommonError.InvalidPassword };
+    if (account.type === 'ledger') {
+      const transaction = tokenAddress
+        ? (await buildTrc20Transfer(tronWeb, {
+          toAddress, tokenAddress, amount, feeLimit: fee, fromAddress: address,
+        })).transaction
+        : await tronWeb.transactionBuilder.sendTrx(toAddress, Number(amount), address);
 
-    if (tokenAddress) {
-      const { transaction } = await buildTrc20Transfer(tronWeb, {
-        toAddress, tokenAddress, amount, feeLimit: fee, fromAddress: address,
-      });
+      const signedTx = await signTransactionWithLedger(account.byChain.tron, transaction);
+      if ('error' in signedTx) return signedTx;
 
-      const signedTx = await tronWeb.trx.sign(transaction, privateKey);
       const result = await tronWeb.trx.sendRawTransaction(signedTx);
 
       // The node answers a rejected broadcast with a code instead of throwing
@@ -173,6 +181,32 @@ export async function submitGasfullTransfer(
       }
 
       return { txId: result.transaction.txID, msgHashForCexSwap: result.transaction.txID };
+    }
+
+    const privateKey = await fetchPrivateKeyString(accountId, enclaveToken, account);
+    if (!privateKey) return { error: ApiCommonError.InvalidPassword };
+
+    if (tokenAddress || options.providerPayment) {
+      const transaction = tokenAddress
+        ? (await buildTrc20Transfer(tronWeb, {
+          toAddress, tokenAddress, amount, feeLimit: fee, fromAddress: address,
+        })).transaction
+        : await tronWeb.transactionBuilder.sendTrx(toAddress, Number(amount), address);
+      const signedTx = await tronWeb.trx.sign(transaction, privateKey);
+      const broadcast = async () => {
+        const result = await tronWeb.trx.sendRawTransaction(signedTx);
+        if (!result.result) {
+          const error = getBroadcastError(result);
+          if (options.providerPayment && !DEFINITIVE_BROADCAST_ERROR_CODES.has(String(result.code))) {
+            throw new Error(error);
+          }
+          return { error };
+        }
+        return { txId: result.transaction.txID, msgHashForCexSwap: result.transaction.txID };
+      };
+      return await broadcastProviderPayment(network, options.providerPayment, () => ({
+        origin: 'tron', proof: { txId: signedTx.txID, expiration: signedTx.raw_data.expiration },
+      }), broadcast);
     } else {
       const result = await tronWeb.trx.sendTransaction(toAddress, Number(amount), {
         privateKey,
@@ -188,6 +222,15 @@ export async function submitGasfullTransfer(
     logDebugError('submitTransfer', err);
     return { error: ApiTransactionError.UnsuccesfulTransfer };
   }
+}
+
+export async function isProviderPaymentPending(network: ApiNetwork, proof: ApiProviderPaymentProof) {
+  if (!('expiration' in proof)) throw new Error('Invalid TRON payment');
+  const { trx } = getTronClient(network);
+  const block = await trx.getConfirmedCurrentBlock();
+  if (block.block_header.raw_data.timestamp >= proof.expiration) return false;
+  const info = await trx.getTransactionInfo(proof.txId);
+  return info.id !== proof.txId;
 }
 
 export function fetchEstimateDiesel(accountId: string, tokenAddress: string): ApiFetchEstimateDieselResult {

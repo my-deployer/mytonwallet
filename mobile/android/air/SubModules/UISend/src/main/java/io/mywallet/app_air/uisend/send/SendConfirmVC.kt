@@ -522,17 +522,19 @@ class SendConfirmVC(
             "confirmHardware: Confirming send with hardware wallet tokenId=$tokenId"
         )
         val account = AccountStore.activeAccount ?: return
-        val tonAddress = account.tonAddress ?: return
+        val chain = config.request.token.mBlockchain ?: return
+        val address = account.byChain[chain.name]?.address ?: return
         confirmButton.lockView()
         val ledgerConnectVC = LedgerConnectVC(
             context,
             LedgerConnectVC.Mode.ConnectToSubmitTransfer(
-                tonAddress,
+                address,
                 signData = LedgerConnectVC.SignData.SignTransfer(
                     accountId = account.accountId,
                     transferOptions = transferOptions,
                     tokenId = tokenId
                 ),
+                successToast = tokenSendSuccessToast(config, name),
                 onDone = {
                     task?.invoke(null)
                 }
@@ -591,23 +593,29 @@ class SendConfirmVC(
         confirmButton.isLoading = false
     }
 
+    /** The transfer above its passcode, which also comes up in the toast's flight when a remembered passcode skips it */
+    fun makePasscodeHeader(): View? {
+        val account = AccountStore.activeAccount ?: return null
+        return PasscodeHeaderSendView(
+            WeakReference(this),
+            (view.height * PasscodeScreenView.TOP_HEADER_MAX_HEIGHT_RATIO).roundToInt()
+        ).apply {
+            configSendingToken(
+                config.request.token,
+                config.request.amountEquivalent.getFmt(false),
+                account.network,
+                config.resolvedAddress
+            )
+        }
+    }
+
     private fun showPasscodeConfirm() {
-        val account = AccountStore.activeAccount ?: return
+        val header = makePasscodeHeader() ?: return
         push(
             PasscodeConfirmVC(
                 context,
                 PasscodeViewState.CustomHeader(
-                    PasscodeHeaderSendView(
-                        WeakReference(this),
-                        (view.height * PasscodeScreenView.TOP_HEADER_MAX_HEIGHT_RATIO).roundToInt()
-                    ).apply {
-                        configSendingToken(
-                            config.request.token,
-                            config.request.amountEquivalent.getFmt(false),
-                            account.network,
-                            config.resolvedAddress
-                        )
-                    },
+                    header,
                     LocaleController.getString("Confirm")
                 ),
                 task = { passcode -> task?.invoke(passcode) },

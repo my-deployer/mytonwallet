@@ -2,11 +2,13 @@ package io.mywallet.app_air.uicomponents.helpers
 
 import android.content.Context
 import android.os.Build
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
+import kotlin.math.roundToInt
 
 /**
  * Standardized haptic feedback types used throughout the app.
@@ -32,21 +34,117 @@ enum class HapticType {
     ERROR
 }
 
+/** What the hand feels as something in a picture moves, each as strong as the caller says. */
+enum class HapticBlow {
+    /** One of a row of light ticks, such as those of a number counting up */
+    TICK,
+
+    /** A dull blow, such as a firework going off */
+    THUMP,
+
+    /** Something heavy coming down, with a rumble that dies down after it */
+    LANDING
+}
+
 /**
  * Centralized haptic feedback manager for consistent tactile feedback.
  * Mirrors the iOS Haptics enum for cross-platform consistency.
  */
 object Haptics {
 
-    fun playCardHold(view: View) {
-        if (!view.isHapticFeedbackEnabled || android.provider.Settings.System.getInt(
-                view.context.contentResolver,
-                android.provider.Settings.System.HAPTIC_FEEDBACK_ENABLED,
-                1
-            ) == 0
-        ) {
-            return
+    private const val FULL_AMPLITUDE = 255
+
+    // How long a blow lasts and how strong it starts, where the device cannot play it as a composition
+    private const val TICK_DURATION = 8L
+    private const val TICK_AMPLITUDE = 0.45f
+    private const val THUMP_DURATION = 24L
+    private val LANDING_DURATIONS = longArrayOf(30, 60, 90, 120)
+    private val LANDING_AMPLITUDES = floatArrayOf(1f, 0.5f, 0.3f, 0.12f)
+
+    /** [strength] is from 0 to 1. */
+    fun play(view: View, blow: HapticBlow, strength: Float) {
+        if (strength <= 0 || !isTouchFeedbackOn(view)) return
+        val vibrator = getVibrator(view.context)?.takeIf { it.hasVibrator() } ?: return
+        val effect =
+            makeComposition(vibrator, blow, strength) ?: makeWaveform(vibrator, blow, strength)
+        if (effect == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            val isTick = blow == HapticBlow.TICK
+            view.performHapticFeedback(
+                if (isTick) {
+                    HapticFeedbackConstants.CLOCK_TICK
+                } else {
+                    HapticFeedbackConstants.LONG_PRESS
+                }
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            vibrator.vibrate(
+                effect,
+                VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH)
+            )
+        } else {
+            vibrator.vibrate(effect)
         }
+    }
+
+    private fun makeComposition(
+        vibrator: Vibrator,
+        blow: HapticBlow,
+        strength: Float
+    ): VibrationEffect? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        val primitives = when (blow) {
+            HapticBlow.TICK -> intArrayOf(VibrationEffect.Composition.PRIMITIVE_TICK)
+
+            HapticBlow.THUMP -> intArrayOf(VibrationEffect.Composition.PRIMITIVE_CLICK)
+
+            HapticBlow.LANDING -> intArrayOf(
+                VibrationEffect.Composition.PRIMITIVE_CLICK,
+                VibrationEffect.Composition.PRIMITIVE_THUD
+            )
+        }
+        if (!vibrator.areAllPrimitivesSupported(*primitives)) return null
+        val composition = VibrationEffect.startComposition()
+        primitives.forEach { composition.addPrimitive(it, strength.coerceAtMost(1f)) }
+        return composition.compose()
+    }
+
+    private fun makeWaveform(
+        vibrator: Vibrator,
+        blow: HapticBlow,
+        strength: Float
+    ): VibrationEffect? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            !vibrator.hasAmplitudeControl()
+        ) {
+            return null
+        }
+        fun amplitude(share: Float) =
+            (FULL_AMPLITUDE * share * strength).roundToInt().coerceIn(1, FULL_AMPLITUDE)
+        return when (blow) {
+            HapticBlow.TICK -> VibrationEffect.createOneShot(
+                TICK_DURATION,
+                amplitude(TICK_AMPLITUDE)
+            )
+
+            HapticBlow.THUMP -> VibrationEffect.createOneShot(THUMP_DURATION, amplitude(1f))
+
+            HapticBlow.LANDING -> VibrationEffect.createWaveform(
+                LANDING_DURATIONS,
+                LANDING_AMPLITUDES.map(::amplitude).toIntArray(),
+                -1
+            )
+        }
+    }
+
+    private fun isTouchFeedbackOn(view: View) =
+        view.isHapticFeedbackEnabled && android.provider.Settings.System.getInt(
+            view.context.contentResolver,
+            android.provider.Settings.System.HAPTIC_FEEDBACK_ENABLED,
+            1
+        ) != 0
+
+    fun playCardHold(view: View) {
+        if (!isTouchFeedbackOn(view)) return
         if (Build.VERSION.SDK_INT < 33) {
             play(view, HapticType.LIGHT_TAP)
             return
@@ -69,9 +167,7 @@ object Haptics {
         }
         vibrator.vibrate(
             effect,
-            android.os.VibrationAttributes.createForUsage(
-                android.os.VibrationAttributes.USAGE_TOUCH
-            )
+            VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH)
         )
     }
 

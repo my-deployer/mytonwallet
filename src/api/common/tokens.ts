@@ -1,4 +1,5 @@
 import { Address } from '@ton/core';
+import { sha256 } from 'ethers';
 
 import {
   type ApiChain,
@@ -17,7 +18,7 @@ import { areDeepEqual } from '../../util/areDeepEqual';
 import { pricePrecisionFromUsdPrice } from '../../util/assetPrecision';
 import { getChainConfig, getSupportedChains, getTokenInfo, getTradeStablecoinTokenIds } from '../../util/chain';
 import { isUsableRate } from '../../util/currencyRates';
-import { HOUR } from '../../util/dateFormat';
+import { HOUR, MINUTE } from '../../util/dateFormat';
 import Deferred from '../../util/Deferred';
 import isEmptyObject from '../../util/isEmptyObject';
 import { buildCollectionByKey, isLiteralObject, omit, omitUndefined } from '../../util/iteratees';
@@ -34,6 +35,7 @@ import { getBackendTransportSdk } from '../transport/BackendTransportSdk';
 /** A backstop for the token details payload, which is normally bounded by the number of the tokens on the device */
 const MAX_POST_TOKENS = 1500;
 const LEGACY_ASSETS_RETRY_DELAY = HOUR;
+const COMPACT_PRICES_RETRY_DELAY = 5 * MINUTE;
 const MAX_STABLECOIN_PRICE_DEVIATION = 0.01;
 
 type BackendTokenCatalog = {
@@ -50,10 +52,15 @@ type BackendTokenPrices = {
   rates?: ApiCurrencyRates;
   swapPolicyVersion?: string;
 };
+type CompactTokenPrices = Omit<BackendTokenPrices, 'prices'> & {
+  pricesByIndex: (BackendTokenPrices['prices'][string] | null)[];
+  pricesHash: string;
+};
 
 let backendTokenCatalog: (BackendTokenCatalog & { langCode?: string }) | undefined;
 const backendCatalogRequests = new Map<string, Promise<BackendTokenCatalog>>();
 let legacyAssetsUntil = 0;
+let fullPricesUntil = 0;
 /** Set once `/assets/prices` returns `swapPolicyVersion` — swap list is driven by catalog. */
 let backendSwapPolicyVersion: string | undefined;
 /** Last priced catalog rows (all chains) for building `swapTokenInfo`. */
@@ -118,7 +125,11 @@ export async function loadTokensCache() {
 
 export function fetchBackendTokenDetails(assets: string[], langCode?: string): Promise<ApiTokenPriceDetails[]> {
   if (isBackendTransportEnabled()) {
-    return getBackendTransportSdk('mainnet').getNonBackendAssets({ assets, langCode });
+    return getBackendTransportSdk('mainnet').getNonBackendAssets({ assets, langCode }).catch((err) => {
+      // The socket rejects connection failures and unsuccessful RPC acknowledgements with a plain `Error`
+      if (err instanceof Error && err.constructor === Error) throw new ApiServerError(err.message);
+      throw err;
+    });
   }
 
   return callBackendPost<ApiTokenPriceDetails[]>(buildTokenDetailsPath(langCode), { assets });
@@ -216,6 +227,28 @@ function isWalletCatalogChain(chain: string): chain is ApiChain {
   return getSupportedChains().includes(chain as ApiChain);
 }
 
+function decodeCompactPrices(
+  { pricesByIndex, pricesHash, ...metadata }: CompactTokenPrices,
+  catalog: BackendTokenCatalog,
+): BackendTokenPrices | undefined {
+  if (!catalog.version || metadata.catalogVersion !== catalog.version
+    || !Array.isArray(pricesByIndex) || pricesByIndex.length !== catalog.assets.length) return undefined;
+
+  const ids = catalog.assets.map((token) => token.tokenId);
+  const prices: BackendTokenPrices['prices'] = Object.create(null); // eslint-disable-line no-null/no-null
+  for (const [index, id] of ids.entries()) {
+    if (typeof id !== 'string' || !id || (index > 0 && id <= ids[index - 1])) return undefined;
+    const pair = pricesByIndex[index];
+    if (pair === null) continue; // eslint-disable-line no-null/no-null
+    if (!Array.isArray(pair) || pair.length !== 2 || !Number.isFinite(pair[0]) || pair[0] <= 0
+      || (pair[1] !== null && !Number.isFinite(pair[1]))) return undefined; // eslint-disable-line no-null/no-null
+    prices[id] = pair;
+  }
+  // Bind prices to the unfiltered catalog, including chains unsupported by this client.
+  const hash = sha256(Buffer.from(JSON.stringify([ids, pricesByIndex]))).slice(2);
+  return hash === pricesHash ? { ...metadata, prices } : undefined;
+}
+
 export async function fetchBackendTokens(
   langCode?: string,
   onCurrencyRates?: (rates: ApiCurrencyRates | undefined) => void,
@@ -227,17 +260,47 @@ export async function fetchBackendTokens(
 
   try {
     let catalog = backendTokenCatalog?.langCode === langCode ? backendTokenCatalog : undefined;
-    const pricesRequest = isBackendTransportEnabled()
+    const useTransport = isBackendTransportEnabled();
+    const requestCompact = !useTransport && Date.now() >= fullPricesUntil;
+    const pricesRequest = useTransport
       ? getBackendTransportSdk('mainnet').getAssetsPrices()
-      : callBackendGet<BackendTokenPrices>('/assets/prices');
+      : callBackendGet<BackendTokenPrices | CompactTokenPrices>(
+        '/assets/prices', requestCompact ? { format: 'compact-v1' } : undefined,
+      );
 
     const catalogRequest = !catalog ? fetchBackendTokenCatalog(langCode).then(
       (value) => ({ value }),
       (error: unknown) => ({ error }),
     ) : undefined;
 
-    const { catalogVersion, prices, rates, swapPolicyVersion } = await pricesRequest;
-    onCurrencyRates?.(isCurrencyRates(rates) ? rates : undefined);
+    let response = await pricesRequest;
+    let sentRates: ApiCurrencyRates | undefined;
+    let isColdRetry = false;
+    if (requestCompact && (!('prices' in response) || 'pricesByIndex' in response)) {
+      // Fiat rates do not depend on catalog order. A slow cold catalog must not trigger a second rates poll.
+      if (catalogRequest && isCurrencyRates(response.rates)) {
+        onCurrencyRates?.(response.rates);
+        sentRates = response.rates;
+      }
+      const result = catalogRequest ? await catalogRequest : { value: catalog! };
+      if ('error' in result) throw result.error;
+      const decoded = 'prices' in response ? undefined : decodeCompactPrices(response, result.value);
+      if (decoded) {
+        response = decoded;
+      } else {
+        fullPricesUntil = Date.now() + COMPACT_PRICES_RETRY_DELAY;
+        isColdRetry = Boolean(catalogRequest);
+        // A later poll must not reuse the rejected snapshot if the retry fails.
+        if (isColdRetry && backendTokenCatalog === result.value) backendTokenCatalog = undefined;
+        response = await callBackendGet<BackendTokenPrices>('/assets/prices');
+      }
+    }
+    if ('pricesByIndex' in response || !isLiteralObject(response.prices) || !response.catalogVersion) {
+      throw new TypeError('Invalid full prices response');
+    }
+    const { catalogVersion, prices, rates, swapPolicyVersion } = response;
+    const validRates = isCurrencyRates(rates) ? rates : undefined;
+    if (!sentRates || (validRates && !areDeepEqual(sentRates, validRates))) onCurrencyRates?.(validRates);
 
     if (Date.now() < legacyAssetsUntil) {
       onCurrencyRates?.(undefined);
@@ -254,11 +317,13 @@ export async function fetchBackendTokens(
       && swapPolicyVersion !== backendSwapPolicyVersion;
 
     let isCatalogRefreshFailed = false;
-    if (!catalogRequest && (catalog.version !== catalogVersion || policyChanged)) {
+    // The initial catalog predates the full retry. Its version does not cover per-client swap restrictions.
+    const needsRefresh = isColdRetry || (!catalogRequest && (catalog.version !== catalogVersion || policyChanged));
+    if (needsRefresh) {
       try {
         catalog = { ...await fetchBackendTokenCatalog(langCode, catalogVersion), langCode };
       } catch (err) {
-        if (err instanceof ApiServerError && err.statusCode === 404) throw err;
+        if (isColdRetry || (err instanceof ApiServerError && err.statusCode === 404)) throw err;
         logDebugError('fetchBackendTokenCatalog', err);
         isCatalogRefreshFailed = true;
       }
@@ -337,7 +402,7 @@ async function fetchBackendTokenCatalog(langCode: string | undefined, version?: 
 
   const request = callBackendGet<BackendTokenCatalog>('/assets/catalog', { langCode }).then((catalog) => {
     backendTokenCatalog = { ...catalog, langCode };
-    return catalog;
+    return backendTokenCatalog;
   });
   backendCatalogRequests.set(key, request);
   try {

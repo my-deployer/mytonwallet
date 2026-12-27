@@ -1,192 +1,125 @@
 package io.mywallet.app_air.uifutures.viewControllers.futuresOperation
 
-import android.animation.ObjectAnimator
-import android.animation.ValueAnimator
 import android.content.Context
-import android.graphics.Rect
+import android.graphics.Color
 import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.ViewTreeObserver
-import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import androidx.core.view.updateLayoutParams
-import androidx.transition.ChangeBounds
-import androidx.transition.Fade
-import androidx.transition.TransitionManager
-import androidx.transition.TransitionSet
 import io.mywallet.app_air.uicomponents.AnimationConstants
 import io.mywallet.app_air.uicomponents.extensions.dp
+import io.mywallet.app_air.uicomponents.extensions.exactly
 import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
+import io.mywallet.app_air.uicomponents.glass.GlassFlavor
+import io.mywallet.app_air.uicomponents.glass.GlassProviders
+import io.mywallet.app_air.uicomponents.glass.WGlassView
 import io.mywallet.app_air.uicomponents.widgets.WLabel
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uifutures.R
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 
+/**
+ * The toast of how an order ended on the dark glass of iOS's overlay toast: its icon in the middle of the first 50 dp
+ * and the text in white after them. A tap opens what the toast tells of.
+ */
 internal class FuturesOrderToastView(context: Context) : FrameLayout(context) {
-    private var content = ToastContent(context)
-    private var spins = false
-    private var spinner: ObjectAnimator? = null
-    private val visibleRect = Rect()
-    private val drawListener = ViewTreeObserver.OnDrawListener {
-        if (spins && (spinner != null) != isOnScreen()) post(::updateSpinner)
+    private val glass = WGlassView(context).apply {
+        flavor = GlassFlavor.FROSTED
+        liquidGlass = false
+        setRadius(CORNER_RADIUS.dp.toFloat())
+        setProvider(GlassProviders.overlayToast())
+    }
+    private val content = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        orientation = LinearLayout.HORIZONTAL
+    }
+    private val icon = ImageView(context)
+    private val label = WLabel(context).apply {
+        setStyle(14f)
+        setTextColor(WColor.White)
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
 
     init {
         id = generateViewId()
-        minimumHeight = 48.dp
+        minimumHeight = MINIMUM_HEIGHT.dp
         elevation = 10.dp.toFloat()
-        setBackgroundColor(WColor.Background.color, 28f.dp, clipToBounds = false)
-        addView(content, LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        isClickable = true
+        setBackgroundColor(Color.TRANSPARENT, CORNER_RADIUS.dp.toFloat(), clipToBounds = true)
+        val iconInset = (ICON_BOX - ICON_SIZE) / 2
+        content.setPaddingLocalized(iconInset.dp, 10.dp, END_PADDING.dp, 10.dp)
+        content.addView(icon, LinearLayout.LayoutParams(ICON_SIZE.dp, ICON_SIZE.dp))
+        content.addView(
+            label,
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                marginStart = (ICON_BOX - iconInset - ICON_SIZE).dp
+            }
+        )
+        addView(glass, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        addView(content, LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL))
     }
 
-    fun bind(text: String, stage: FuturesOrderFeedback.Stage) {
-        val sceneRoot = parent as? ViewGroup
-        if (spins && stage == FuturesOrderFeedback.Stage.SUCCESS && sceneRoot != null &&
-            isLaidOut && animatesOrderFeedback()
-        ) {
-            val outgoing = content
-            val incoming = ToastContent(context)
-            val contentTransition = TransitionSet()
-                .setOrdering(TransitionSet.ORDERING_SEQUENTIAL)
-                .addTransition(Fade(Fade.OUT).addTarget(outgoing))
-                .addTransition(Fade(Fade.IN).addTarget(incoming))
-                .setDuration(AnimationConstants.VERY_VERY_QUICK_ANIMATION)
-            val transition = TransitionSet()
-                .addTransition(
-                    ChangeBounds().addTarget(this).setDuration(AnimationConstants.QUICK_ANIMATION)
-                )
-                .addTransition(contentTransition)
-            TransitionManager.beginDelayedTransition(sceneRoot, transition)
-            removeView(outgoing)
-            addView(incoming, LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
-            content = incoming
-        } else {
-            animate().cancel()
-            alpha = 1f
-            scaleX = 1f
-            scaleY = 1f
-            translationY = 0f
-        }
+    fun bind(text: String, isFailure: Boolean) {
+        animate().cancel()
+        alpha = 1f
+        scaleX = 1f
+        scaleY = 1f
+        translationY = 0f
         updateText(text)
-        val (resource, color) = when (stage) {
-            FuturesOrderFeedback.Stage.PROGRESS ->
-                R.drawable.ic_futures_order_progress to
-                    WColor.Tint
-
-            FuturesOrderFeedback.Stage.SUCCESS ->
-                R.drawable.ic_futures_order_success to
-                    WColor.Green
-
-            FuturesOrderFeedback.Stage.FAILURE ->
-                R.drawable.ic_futures_order_failure to
-                    WColor.Orange
+        if (isFailure) {
+            // Its own white cross on red
+            icon.setImageResource(R.drawable.ic_futures_order_failure)
+            icon.clearColorFilter()
+        } else {
+            icon.setImageResource(R.drawable.ic_futures_order_success)
+            icon.setColorFilter(WColor.Green.color)
         }
-        content.icon.setImageResource(resource)
-        content.icon.setColorFilter(color.color)
-        spins = stage == FuturesOrderFeedback.Stage.PROGRESS
-        content.setPaddingLocalized(
-            (if (spins) 14 else 16).dp,
-            10.dp,
-            (if (spins) 24 else 16).dp,
-            10.dp
-        )
-        val iconSize = (if (spins) 23 else 20).dp
-        content.icon.updateLayoutParams<LinearLayout.LayoutParams> {
-            width = iconSize
-            height = iconSize
-        }
-        content.label.updateLayoutParams<LinearLayout.LayoutParams> {
-            marginStart = (if (spins) 6 else 10).dp
-        }
-        updateSpinner()
     }
 
     fun updateText(text: String) {
-        val label = content.label
         if (label.text.toString() != text) label.text = text
     }
 
+    // It rises from the bottom, as the app's other toasts do
     fun playEntrance() {
         if (!animatesOrderFeedback()) return
         alpha = 0f
         scaleX = 0.9f
         scaleY = 0.9f
-        translationY = -10f.dp
+        translationY = 10f.dp
         animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
             .setDuration(AnimationConstants.VERY_QUICK_ANIMATION).start()
     }
 
     fun playExit(onFinished: () -> Unit) {
-        spins = false
-        updateSpinner()
         if (!animatesOrderFeedback()) {
             onFinished()
             return
         }
-        animate().alpha(
-            0f
-        ).translationY(-8f.dp).setDuration(AnimationConstants.VERY_QUICK_ANIMATION)
+        animate().alpha(0f).translationY(8f.dp)
+            .setDuration(AnimationConstants.VERY_QUICK_ANIMATION)
             .withEndAction(onFinished).start()
     }
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        viewTreeObserver.addOnDrawListener(drawListener)
-        updateSpinner()
-    }
-
-    override fun onWindowVisibilityChanged(visibility: Int) {
-        super.onWindowVisibilityChanged(visibility)
-        updateSpinner()
+    // The glass would fill all the height offered, so the content sets it
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        measureChild(content, widthMeasureSpec, heightMeasureSpec)
+        super.onMeasure(widthMeasureSpec, maxOf(content.measuredHeight, minimumHeight).exactly)
     }
 
     override fun onDetachedFromWindow() {
-        viewTreeObserver.removeOnDrawListener(drawListener)
-        spinner?.cancel()
-        spinner = null
         animate().cancel()
         super.onDetachedFromWindow()
     }
 
-    private fun updateSpinner() {
-        val icon = content.icon
-        if (!spins || !animatesOrderFeedback() || !isOnScreen()) {
-            spinner?.cancel()
-            spinner = null
-            icon.rotation = 0f
-            return
-        }
-        if (spinner != null) return
-        spinner = ObjectAnimator.ofFloat(icon, View.ROTATION, 0f, 360f).apply {
-            duration = 900
-            interpolator = LinearInterpolator()
-            repeatCount = ValueAnimator.INFINITE
-            start()
-        }
-    }
-
-    // A window that stays visible can still clip the toast off screen
-    private fun isOnScreen(): Boolean = isAttachedToWindow && windowVisibility == View.VISIBLE &&
-        getGlobalVisibleRect(visibleRect)
-
-    private class ToastContent(context: Context) : LinearLayout(context) {
-        val icon = ImageView(context)
-        val label = WLabel(context).apply {
-            setStyle(16f)
-            setTextColor(WColor.PrimaryText)
-            accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-
-        init {
-            gravity = Gravity.CENTER_VERTICAL
-            orientation = HORIZONTAL
-            addView(icon, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-            addView(label, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-        }
+    private companion object {
+        const val CORNER_RADIUS = 25
+        const val MINIMUM_HEIGHT = 50
+        const val ICON_BOX = 50
+        const val ICON_SIZE = 20
+        const val END_PADDING = 24
     }
 }

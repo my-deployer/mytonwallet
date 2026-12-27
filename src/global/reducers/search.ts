@@ -1,19 +1,47 @@
 import type { GlobalState } from '../types';
 
 import { BROWSER_HISTORY_LIMIT } from '../../config';
-import { pickTruthy, unique } from '../../util/iteratees';
+import compareCodePoints from '../../util/compareCodePoints';
+import { DAY } from '../../util/dateFormat';
+import { filterValues, pickTruthy, unique } from '../../util/iteratees';
+import { parseResultKey } from '../../util/search/resultKey';
 import { selectCurrentAccountState } from '../selectors';
 import { updateCurrentAccountState } from './misc';
 
-const RECENT_TOKEN_IDS_LIMIT = 9;
+const RECENT_IDS_LIMIT = 9;
+const SEARCH_SELECTIONS_LIMIT = 100;
+export const SEARCH_SELECTION_LIFETIME_MS = 30 * DAY;
 const SEARCH_HISTORY_LIMIT = 10;
 
 export function addRecentTokenId(global: GlobalState, tokenId: string) {
-  const { recentTokenIds = [] } = selectCurrentAccountState(global) ?? {};
-  if (recentTokenIds[0] === tokenId) return global;
+  return addRecentId(global, 'recentTokenIds', tokenId);
+}
+
+export function addRecentPerpsAssetId(global: GlobalState, assetId: string) {
+  return addRecentId(global, 'recentPerpsAssetIds', assetId);
+}
+
+function addRecentId(global: GlobalState, key: 'recentTokenIds' | 'recentPerpsAssetIds', id: string) {
+  const ids = selectCurrentAccountState(global)?.[key] ?? [];
+  if (ids[0] === id) return global;
+
+  return updateCurrentAccountState(global, { [key]: unique([id, ...ids]).slice(0, RECENT_IDS_LIMIT) });
+}
+
+export function addSearchSelection(global: GlobalState, resultKey: string, date: number) {
+  const { searchSelections = {} } = selectCurrentAccountState(global) ?? {};
+  const entries = Object.entries({ ...searchSelections, [resultKey]: [...(searchSelections[resultKey] ?? []), date] })
+    .map(([key, dates]) => {
+      const keptDates = dates.filter((keptDate) => date - keptDate < SEARCH_SELECTION_LIFETIME_MS);
+
+      return { key, dates: keptDates, lastDate: Math.max(...keptDates) };
+    })
+    .filter(({ dates }) => dates.length)
+    .sort((a, b) => b.lastDate - a.lastDate || compareCodePoints(parseResultKey(a.key).id, parseResultKey(b.key).id))
+    .slice(0, SEARCH_SELECTIONS_LIMIT);
 
   return updateCurrentAccountState(global, {
-    recentTokenIds: unique([tokenId, ...recentTokenIds]).slice(0, RECENT_TOKEN_IDS_LIMIT),
+    searchSelections: Object.fromEntries(entries.map(({ key, dates }) => [key, dates])),
   });
 }
 
@@ -31,7 +59,15 @@ export function addSearchHistoryQuery(global: GlobalState, query: string, date: 
 }
 
 export function clearSearchHistory(global: GlobalState) {
-  return updateCurrentAccountState(global, { searchHistory: undefined });
+  const { searchSelections } = selectCurrentAccountState(global) ?? {};
+
+  return updateCurrentAccountState(global, {
+    searchHistory: undefined,
+    // The keys of these selections hold the text of the queries
+    searchSelections: searchSelections && filterValues(
+      searchSelections, (_, key) => parseResultKey(key).kind !== 'recentSearch',
+    ),
+  });
 }
 
 export function addSiteToBrowserHistory(global: GlobalState, url: string, date: number) {

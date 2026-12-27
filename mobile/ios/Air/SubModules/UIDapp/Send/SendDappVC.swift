@@ -205,6 +205,7 @@ public class SendDappVC: WViewController, UISheetPresentationControllerDelegate 
         }
         errorLabel.text = insufficientTokens.map { L10n.notEnoughSymbol(symbol: $0) }
         errorLabel.isHidden = insufficientTokens == nil
+        updateSendButtonDanger()
 
         let isEnabled = if let request {
             executionTask == nil && canSend(request: request, insufficientTokens: insufficientTokens)
@@ -218,6 +219,19 @@ public class SendDappVC: WViewController, UISheetPresentationControllerDelegate 
             }
         } else {
             sendButton.isEnabled = isEnabled
+        }
+    }
+
+    /// A dangerous request is most likely a scam, so sending it is the red choice
+    private func updateSendButtonDanger() {
+        let isDangerous = request?.combinedInfo.isDangerous == true
+        let title = lang(isDangerous ? "Send Anyway" : "Send")
+        if sendButton.title(for: .normal) != title {
+            sendButton.setTitle(title, for: .normal)
+        }
+        let tint: UIColor? = isDangerous ? .air.error : nil
+        if sendButton.customTintColor != tint {
+            sendButton.customTintColor = tint
         }
     }
 
@@ -349,7 +363,7 @@ private enum SendDappPreview {
         amount: 123456789,
         rawPayload: "adfsljhfdajlhfdasjkfhkjlhfdjkashfjadhkjdashfkjhafjfadshljkfahdsfadsjk",
         isScam: false,
-        isDangerous: true,
+        isUnknown: true,
         normalizedAddress: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
         displayedToAddress: "EQCxE6...sDs",
         networkFee: 132456
@@ -360,7 +374,7 @@ private enum SendDappPreview {
         amount: 456789000,
         rawPayload: "bbbsljhfdajlhfdasjkfhkjlhfdjkashfjadhkjdashfkjhafjfadshljkfahdsfadsjk",
         isScam: true,
-        isDangerous: true,
+        isUnknown: true,
         normalizedAddress: "EQDtFpEwcFAEcRe5mLVh2N6C0x-_hJEM7W61_JLnSF74p4q2",
         displayedToAddress: "EQDtFp...q2",
         networkFee: 98765

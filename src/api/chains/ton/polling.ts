@@ -225,12 +225,13 @@ function setupTransportEvents(
         shouldUseNominators,
       });
     }),
-    ton.onEvent(accountId, 'account', ({ domain, isInitialized }) => {
+    ton.onEvent(accountId, 'account', ({ domain, isInitialized, extensionState }) => {
       onUpdate({
         type: 'updateAccount',
         accountId,
         chain: 'ton',
         domain,
+        ...(account.type !== 'view' && extensionState !== undefined && { extensionState }),
       });
 
       if (isInitialized) void storeWalletInitialization();
@@ -1060,7 +1061,7 @@ function getOtherWalletVersions(accountType: ApiAccountWithChain<'ton'>['type'],
 function setupTonDnsPolling(
   accountId: string,
   address: string,
-  waitForNftLoad: Promise<void> | undefined,
+  waitForNftLoad: Promise<void>,
   onUpdate: OnApiUpdate,
 ) {
   const { network } = parseAccountId(accountId);

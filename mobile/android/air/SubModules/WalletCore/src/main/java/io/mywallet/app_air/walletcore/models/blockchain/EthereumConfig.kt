@@ -6,6 +6,14 @@ import io.mywallet.app_air.walletcore.ETH_USDT_MAINNET_TOKEN_ID
 import java.math.BigDecimal
 
 object EthereumConfig : MBlockchainConfig {
+    override val pushNotificationNetworks = setOf(MBlockchainNetwork.MAINNET)
+
+    override val isLedgerSupported = true
+
+    override val ledgerAppNames = mapOf(
+        MBlockchainNetwork.MAINNET to "Ethereum",
+        MBlockchainNetwork.TESTNET to "Ethereum"
+    )
 
     override val usdtTokenId = mapOf(
         MBlockchainNetwork.MAINNET to ETH_USDT_MAINNET_TOKEN_ID,
@@ -14,6 +22,13 @@ object EthereumConfig : MBlockchainConfig {
 
     override val usdcTokenId = mapOf(
         MBlockchainNetwork.MAINNET to ETH_USDC_MAINNET_TOKEN_ID
+    )
+
+    override val additionalStablecoinIds = setOf(
+        "ethereum:0xdC035D45d973E3EC169d2276DDab16f1e407384F", // USDS
+        "ethereum:0x6B175474E89094C44Da98b954EedeAC495271d0F", // DAI
+        "ethereum:0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d", // USD1
+        "ethereum:0xFa2B947eEc368f42195f24F36d2aF29f7c24CeC2" // USDf
     )
 
     override val gas = MBlockchain.Gas(
@@ -55,6 +70,8 @@ object EthereumConfig : MBlockchainConfig {
 
     override fun isValidAddress(address: String): Boolean =
         Regex("""^0x[a-fA-F0-9]{40}$""").matches(address)
+
+    override fun addressKey(address: String): String = address.lowercase()
 
     override fun idToTxHash(id: String?): String? = id?.substringBefore(":")
 

@@ -13,8 +13,8 @@ export function buildBridgeApi(pageUrl: string) {
   const tonConnectApi = buildTonConnectBridgeApi(pageUrl);
   const solanaConnectApi = buildSolanaConnectBridgeApi(pageUrl);
   const evmConnectApi = buildEvmConnectBridgeApi(pageUrl);
-  const prefixedTonConnectApi = tonConnectApi ? prefixApi(tonConnectApi, 'tonConnect:') : undefined;
-  const prefixedSolanaConnectApi = solanaConnectApi ? prefixApi(solanaConnectApi, 'solanaConnect:') : undefined;
+  const prefixedTonConnectApi = prefixApi(tonConnectApi, 'tonConnect:');
+  const prefixedSolanaConnectApi = prefixApi(solanaConnectApi, 'solanaConnect:');
   const prefixedEvmConnectApi = prefixApi(evmConnectApi, 'evmConnect:');
 
   return {

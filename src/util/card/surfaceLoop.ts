@@ -13,7 +13,12 @@ import {
   restingSurfaceFrame,
   visuallyMatches,
 } from './surfaceLight';
-import { createCardMotionClock, createLightActivity, createSurfaceLight, getGramLightRotation } from './surfaceMotion';
+import {
+  createCardMotionClock,
+  createLightActivity,
+  createSurfaceLight,
+  getGramWalletLightRotation,
+} from './surfaceMotion';
 import { surfaceRenderer } from './surfaceRenderer';
 import { getCardTouchGlowExtent } from './touchGlowTexture';
 
@@ -50,8 +55,8 @@ export function startCardSurface({
   const clock = createCardMotionClock();
   const gpu = createSurfaceResume();
   const content = createSurfaceResume();
-  // NFT and Gram artwork moves on its own, so these cards keep drawing at rest
-  const hasIdleMotion = profile.isCustom || profile.isGram;
+  // NFT and Gram Wallet artwork moves on its own, so these cards keep drawing at rest
+  const hasIdleMotion = profile.isCustom || profile.isGramWallet;
   let activity = createLightActivity();
   let renderer: ReturnType<typeof surfaceRenderer> | undefined;
   let published: SurfaceFrame | undefined;
@@ -202,8 +207,8 @@ export function startCardSurface({
       touch: [motion?.light.x ?? 0, motion?.light.y ?? 0, motion?.light.opacity ?? 0],
       touchExtent,
       isTouchActive: Boolean(motion?.pointer || (motion?.light.opacity ?? 0) > 0),
-      gramRotation: getGramLightRotation(motion?.press ?? [0, 0, 0], height / width),
-      activity: profile.isGram ? activity.value : 0,
+      gramwalletRotation: getGramWalletLightRotation(motion?.press ?? [0, 0, 0], height / width),
+      activity: profile.isGramWallet ? activity.value : 0,
       press,
     }, seconds);
     const isLightChanged = !published || !visuallyMatches(frame, published);

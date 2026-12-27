@@ -1,4 +1,7 @@
 import Foundation
+import OSLog
+
+private let log = Logger(subsystem: "io.mywallet.air", category: "UniversalSearchCoordinator")
 
 public enum UniversalSearchRefreshDisposition: String, Hashable, Sendable {
     case applied
@@ -62,7 +65,10 @@ public struct UniversalSearchRefreshProgress: Hashable, Sendable {
 public struct UniversalSearchResultSnapshot: Hashable, Sendable {
     public let query: UniversalSearchQuery
     public let hits: [UniversalSearchHit]
-    public let totalHitCount: Int
+    /// One letter matches thousands of documents, so they are grouped here, off the main thread
+    let documentsBySection: [SearchSectionID: [SearchDocument]]
+    /// What the sources of remote results matched themselves, in their order
+    public let matchedDocuments: [SearchSectionID: [SearchDocument]]
     public let corpusRevision: UInt64
     public let corpusDocumentCount: Int
     public let rankingPolicyVersion: String
@@ -72,7 +78,7 @@ public struct UniversalSearchResultSnapshot: Hashable, Sendable {
     public init(
         query: UniversalSearchQuery,
         hits: [UniversalSearchHit],
-        totalHitCount: Int,
+        matchedDocuments: [SearchSectionID: [SearchDocument]] = [:],
         corpusRevision: UInt64,
         corpusDocumentCount: Int = 0,
         rankingPolicyVersion: String,
@@ -81,12 +87,22 @@ public struct UniversalSearchResultSnapshot: Hashable, Sendable {
     ) {
         self.query = query
         self.hits = hits
-        self.totalHitCount = totalHitCount
+        self.documentsBySection = UniversalSearchComposer.groupDocuments(hits)
+        self.matchedDocuments = matchedDocuments
         self.corpusRevision = corpusRevision
         self.corpusDocumentCount = corpusDocumentCount
         self.rankingPolicyVersion = rankingPolicyVersion
         self.generatedAt = generatedAt
         self.engineElapsedMilliseconds = engineElapsedMilliseconds
+    }
+
+    public func filter(_ isIncluded: (SearchDocument) -> Bool) -> Self {
+        Self(
+            query: query, hits: hits.filter { isIncluded($0.document) }, matchedDocuments: matchedDocuments,
+            corpusRevision: corpusRevision, corpusDocumentCount: corpusDocumentCount,
+            rankingPolicyVersion: rankingPolicyVersion, generatedAt: generatedAt,
+            engineElapsedMilliseconds: engineElapsedMilliseconds
+        )
     }
 }
 
@@ -99,6 +115,12 @@ public struct UniversalSearchResultSnapshot: Hashable, Sendable {
 /// from other accounts is simply never assembled into it, and returning to a recently used
 /// context reuses its cached snapshots and index.
 public actor UniversalSearchCoordinator {
+    private struct Lists {
+        var recent: [SearchSectionID: [SearchDocument]] = [:]
+        var trending: [SearchSectionID: [SearchDocument]] = [:]
+        var matched: [SearchSectionID: [SearchDocument]] = [:]
+    }
+
     private struct SlotKey: Hashable {
         let sourceID: SearchSourceID
         let scopeKey: String
@@ -106,6 +128,7 @@ public actor UniversalSearchCoordinator {
 
     private struct IndexCacheEntry {
         var index: UniversalSearchIndex
+        var lists: Lists
         /// The slot stamps the index was assembled from; unchanged stamps mean the corpus this
         /// context sees is byte-identical, so the cached index is served without any assembly
         var fingerprint: [SlotKey: UInt64]
@@ -116,7 +139,6 @@ public actor UniversalSearchCoordinator {
 
     private let sources: [any UniversalSearchSource]
     private let engine: UniversalSearchEngine
-    private let browseEngine: UniversalSearchBrowseEngine
     private let indexStore: (any UniversalSearchIndexStore)?
     private let persistedSourceIDs: Set<SearchSourceID>
     private let scopingBySourceID: [SearchSourceID: UniversalSearchSourceScoping]
@@ -133,9 +155,6 @@ public actor UniversalSearchCoordinator {
     private var indexCache: [UniversalSearchContext: IndexCacheEntry] = [:]
     private var corpusRevision: UInt64 = 0
     private var refreshGeneration: UInt64 = 0
-    private var persistenceMutationGeneration: UInt64 = 0
-    private var isPersistentIndexSynchronized = false
-    private var cachedCandidateIndex: CachedCandidateIndex?
 
     private static let maxCachedIndexes = 4
     /// Snapshots a source may keep cached for scopes beyond the one currently in use
@@ -144,13 +163,11 @@ public actor UniversalSearchCoordinator {
     public init(
         sources: [any UniversalSearchSource],
         engine: UniversalSearchEngine = .init(),
-        browseEngine: UniversalSearchBrowseEngine = .init(),
         indexStore: (any UniversalSearchIndexStore)? = nil,
         persistedSourceIDs: Set<SearchSourceID>? = nil
     ) {
         self.sources = sources
         self.engine = engine
-        self.browseEngine = browseEngine
         self.indexStore = indexStore
         self.persistedSourceIDs = if indexStore == nil {
             []
@@ -177,8 +194,6 @@ public actor UniversalSearchCoordinator {
         let contextChanged = context != newContext
         context = newContext
         if contextChanged {
-            isPersistentIndexSynchronized = false
-
             let missingScopeKeys = activeScopeKeys(for: newContext).subtracting(hydratedScopeKeys)
             if let indexStore, !missingScopeKeys.isEmpty {
                 hydratedScopeKeys.formUnion(missingScopeKeys)
@@ -204,7 +219,6 @@ public actor UniversalSearchCoordinator {
                             hydratedSnapshots.append(snapshot)
                         }
                     }
-                    isPersistentIndexSynchronized = true
 
                     if !hydratedSnapshots.isEmpty {
                         let corpusDocumentCount = activeDocumentCount(for: newContext)
@@ -220,10 +234,8 @@ public actor UniversalSearchCoordinator {
                         }
                     }
                 } catch {
-                    isPersistentIndexSynchronized = false
+                    log.error("reading the saved index failed error=\(String(describing: error), privacy: .public)")
                 }
-            } else if indexStore != nil {
-                isPersistentIndexSynchronized = true
             }
         }
 
@@ -314,7 +326,7 @@ public actor UniversalSearchCoordinator {
         }
 
         // One index build per refresh pass keeps the first search after it instant
-        _ = index(for: newContext, at: Date())
+        _ = cachedIndex(for: newContext, at: Date())
 
         return UniversalSearchRefreshResult(
             disposition: .applied,
@@ -324,44 +336,33 @@ public actor UniversalSearchCoordinator {
         )
     }
 
+    /// `origin` is the section of the screen the search opened from. `selections` are what the user had opened from search
+    /// by `queriedAt`, when the query was typed.
     public func search(
-        _ text: String,
-        limit: Int? = nil,
+        _ query: UniversalSearchQuery,
+        origin: SearchSectionID? = nil,
+        selections: [SearchEntityID: SearchInteractionSignal] = [:],
+        queriedAt: Date = Date(),
         now: Date = Date()
-    ) async -> UniversalSearchResultSnapshot {
-        let query = UniversalSearchQuery(text)
-        let baseIndex = context.map { index(for: $0, at: now) } ?? UniversalSearchIndex()
-        let searchIndex = await candidateIndex(for: query, baseIndex: baseIndex)
+    ) -> UniversalSearchResultSnapshot {
+        let cached = Task.isCancelled ? nil : context.map { cachedIndex(for: $0, at: now) }
         let engineStartedAt = CFAbsoluteTimeGetCurrent()
-        var allHits = Task.isCancelled ? [] : engine.search(query, in: searchIndex, now: now)
-        if allHits.isEmpty, searchIndex.documents.count != baseIndex.documents.count {
-            allHits = engine.search(query, in: baseIndex, now: now)
-        }
-        let engineElapsedMilliseconds = Self.elapsedMilliseconds(since: engineStartedAt)
-        let hits = if let limit {
-            Array(allHits.prefix(max(0, limit)))
-        } else {
-            allHits
-        }
+        let hits = cached.map { engine.search(query, in: $0.index, origin: origin, selections: selections, now: queriedAt) } ?? []
         return UniversalSearchResultSnapshot(
             query: query,
             hits: hits,
-            totalHitCount: allHits.count,
+            matchedDocuments: cached?.lists.matched ?? [:],
             corpusRevision: corpusRevision,
-            corpusDocumentCount: baseIndex.documents.count,
+            corpusDocumentCount: cached?.index.documents.count ?? 0,
             rankingPolicyVersion: engine.policy.version,
             generatedAt: now,
-            engineElapsedMilliseconds: engineElapsedMilliseconds
+            engineElapsedMilliseconds: Self.elapsedMilliseconds(since: engineStartedAt)
         )
     }
 
     public func browse(now: Date = Date()) -> UniversalSearchBrowseSnapshot {
-        let baseIndex = context.map { index(for: $0, at: now) } ?? UniversalSearchIndex()
-        return browseEngine.snapshot(
-            in: baseIndex.documents,
-            corpusRevision: corpusRevision,
-            now: now
-        )
+        let lists = context.map { cachedIndex(for: $0, at: now).lists } ?? Lists()
+        return UniversalSearchBrowseSnapshot(recentDocuments: lists.recent, trendingDocuments: lists.trending)
     }
 
     public func replace(_ snapshot: UniversalSearchSourceSnapshot) async {
@@ -402,7 +403,6 @@ public actor UniversalSearchCoordinator {
     /// deleted. Returns whether any snapshot contained it.
     @discardableResult
     public func removeDocument(id: SearchEntityID) async -> Bool {
-        guard let context else { return false }
         var replacements: [(scopeKey: String, snapshot: UniversalSearchSourceSnapshot)] = []
         for (key, snapshot) in snapshotsBySlot where snapshot.documents.contains(where: { $0.id == id }) {
             let replacement = UniversalSearchSourceSnapshot(
@@ -413,18 +413,15 @@ public actor UniversalSearchCoordinator {
                 expiresAt: snapshot.expiresAt,
                 staleUntil: snapshot.staleUntil,
                 documents: snapshot.documents.filter { $0.id != id },
-                signalContributions: snapshot.signalContributions
+                signalContributions: snapshot.signalContributions,
+                lists: snapshot.lists
             )
             setSlot(key: key, snapshot: replacement)
             replacements.append((scopeKey: key.scopeKey, snapshot: replacement))
         }
         guard !replacements.isEmpty else { return false }
         for replacement in replacements {
-            await persistReplacementIfNeeded(
-                replacement.snapshot,
-                scopeKey: replacement.scopeKey,
-                context: context
-            )
+            await persistReplacementIfNeeded(replacement.snapshot, scopeKey: replacement.scopeKey)
         }
         return true
     }
@@ -488,6 +485,7 @@ public actor UniversalSearchCoordinator {
         guard let previous else { return false }
         return previous.documents == snapshot.documents
             && previous.signalContributions == snapshot.signalContributions
+            && previous.lists == snapshot.lists
             && previous.authority == snapshot.authority
             && previous.revision == snapshot.revision
             && previous.expiresAt == snapshot.expiresAt
@@ -499,9 +497,8 @@ public actor UniversalSearchCoordinator {
         stampsBySlot[key] = nil
     }
 
-    /// Whether two snapshots project to the same persisted state. The store keeps searchable text,
-    /// exact identifiers, and trait-derived retrieval priority — volatile signal values (balances,
-    /// prices, interaction counters) change constantly and must not force a persistence rewrite
+    /// Whether a persisted snapshot may stay as it is. Volatile signal values, such as balances, change constantly and
+    /// must not force a persistence rewrite
     private static func persistableContentEquals(
         _ previous: UniversalSearchSourceSnapshot?,
         _ snapshot: UniversalSearchSourceSnapshot
@@ -513,11 +510,11 @@ public actor UniversalSearchCoordinator {
             && previous.staleUntil == snapshot.staleUntil
             && previous.documents.count == snapshot.documents.count
             && previous.signalContributions == snapshot.signalContributions
+            && previous.lists == snapshot.lists
             && zip(previous.documents, snapshot.documents).allSatisfy { lhs, rhs in
                 lhs.id == rhs.id
                     && lhs.kind == rhs.kind
                     && lhs.fields == rhs.fields
-                    && lhs.matchRequirement == rhs.matchRequirement
                     && lhs.attributes == rhs.attributes
                     && lhs.signals.traits == rhs.signals.traits
             }
@@ -572,7 +569,7 @@ public actor UniversalSearchCoordinator {
 
     // MARK: - Per-context index cache
 
-    private func index(for context: UniversalSearchContext, at date: Date) -> UniversalSearchIndex {
+    private func cachedIndex(for context: UniversalSearchContext, at date: Date) -> IndexCacheEntry {
         let fingerprint = activeFingerprint(for: context)
         if var entry = indexCache[context],
            entry.fingerprint == fingerprint,
@@ -580,7 +577,7 @@ public actor UniversalSearchCoordinator {
            entry.validThrough.map({ date <= $0 }) ?? true {
             entry.lastUsedAt = date
             indexCache[context] = entry
-            return entry.index
+            return entry
         }
 
         let corpus = activeCorpus(for: context)
@@ -595,15 +592,25 @@ public actor UniversalSearchCoordinator {
                 ?? indexCache.values.max(by: { $0.lastUsedAt < $1.lastUsedAt })?.index
             index = UniversalSearchIndex(documents: documents, reusing: donor)
         }
-        indexCache[context] = IndexCacheEntry(
+        func listedDocuments(_ purpose: SearchEntityList.Purpose) -> [SearchSectionID: [SearchDocument]] {
+            corpus.listedEntityIDs(purpose, at: date).mapValues { $0.compactMap(index.document(id:)) }
+        }
+
+        let entry = IndexCacheEntry(
             index: index,
+            lists: Lists(
+                recent: listedDocuments(.recent),
+                trending: listedDocuments(.trending),
+                matched: listedDocuments(.matched)
+            ),
             fingerprint: fingerprint,
             indexedAt: date,
             validThrough: corpus.nextUsabilityBoundary(after: date),
             lastUsedAt: date
         )
+        indexCache[context] = entry
         evictIndexCacheIfNeeded(keeping: context)
-        return index
+        return entry
     }
 
     private func activeFingerprint(for context: UniversalSearchContext) -> [SlotKey: UInt64] {
@@ -629,94 +636,21 @@ public actor UniversalSearchCoordinator {
         }
     }
 
-    // MARK: - Persistent candidate index
-
-    private func candidateIndex(
-        for query: UniversalSearchQuery,
-        baseIndex: UniversalSearchIndex
-    ) async -> UniversalSearchIndex {
-        guard !query.isEmpty,
-              let indexStore,
-              let context,
-              isPersistentIndexSynchronized else {
-            return baseIndex
-        }
-
-        if let cachedCandidateIndex,
-           cachedCandidateIndex.query == query,
-           cachedCandidateIndex.context == context,
-           cachedCandidateIndex.corpusRevision == corpusRevision {
-            return cachedCandidateIndex.index
-        }
-
-        let expectedContext = context
-        let expectedRevision = corpusRevision
-        do {
-            let storedIDs = try await indexStore.candidateEntityIDs(
-                for: query,
-                scopeKeys: activeScopeKeys(for: expectedContext),
-                limit: 512
-            )
-            guard expectedContext == self.context,
-                  expectedRevision == corpusRevision,
-                  isPersistentIndexSynchronized else {
-                return baseIndex
-            }
-
-            var candidateIDs = Set(storedIDs)
-            candidateIDs.formUnion(
-                baseIndex.candidateEntries(for: query).map { $0.document.id }
-            )
-            let candidateIndex = if candidateIDs.count < baseIndex.documents.count {
-                UniversalSearchIndex(
-                    documents: baseIndex.documents.filter { candidateIDs.contains($0.id) },
-                    reusing: baseIndex
-                )
-            } else {
-                baseIndex
-            }
-            cachedCandidateIndex = CachedCandidateIndex(
-                query: query,
-                context: expectedContext,
-                corpusRevision: corpusRevision,
-                index: candidateIndex
-            )
-            return candidateIndex
-        } catch {
-            isPersistentIndexSynchronized = false
-            return baseIndex
-        }
-    }
+    // MARK: - Persistence
 
     private func persistReplacementIfNeeded(
         _ snapshot: UniversalSearchSourceSnapshot,
         context: UniversalSearchContext
     ) async {
-        await persistReplacementIfNeeded(
-            snapshot,
-            scopeKey: scopeKey(sourceID: snapshot.sourceID, context: context),
-            context: context
-        )
+        await persistReplacementIfNeeded(snapshot, scopeKey: scopeKey(sourceID: snapshot.sourceID, context: context))
     }
 
-    private func persistReplacementIfNeeded(
-        _ snapshot: UniversalSearchSourceSnapshot,
-        scopeKey: String,
-        context: UniversalSearchContext
-    ) async {
+    private func persistReplacementIfNeeded(_ snapshot: UniversalSearchSourceSnapshot, scopeKey: String) async {
         guard persistedSourceIDs.contains(snapshot.sourceID), let indexStore else { return }
-        persistenceMutationGeneration &+= 1
-        let generation = persistenceMutationGeneration
-        isPersistentIndexSynchronized = false
         do {
             try await indexStore.replace(snapshot, scopeKey: scopeKey)
-            if generation == persistenceMutationGeneration, self.context == context {
-                isPersistentIndexSynchronized = true
-            }
         } catch {
-            if generation == persistenceMutationGeneration, self.context == context {
-                isPersistentIndexSynchronized = false
-            }
+            log.error("saving the index failed error=\(String(describing: error), privacy: .public)")
         }
     }
 
@@ -725,34 +659,19 @@ public actor UniversalSearchCoordinator {
         context: UniversalSearchContext
     ) async {
         guard persistedSourceIDs.contains(sourceID), let indexStore else { return }
-        persistenceMutationGeneration &+= 1
-        let generation = persistenceMutationGeneration
-        isPersistentIndexSynchronized = false
         do {
             try await indexStore.removeSnapshot(
                 sourceID: sourceID,
                 scopeKey: scopeKey(sourceID: sourceID, context: context)
             )
-            if generation == persistenceMutationGeneration, self.context == context {
-                isPersistentIndexSynchronized = true
-            }
         } catch {
-            if generation == persistenceMutationGeneration, self.context == context {
-                isPersistentIndexSynchronized = false
-            }
+            log.error("removing from the saved index failed error=\(String(describing: error), privacy: .public)")
         }
     }
 
     private static func elapsedMilliseconds(since startedAt: CFAbsoluteTime) -> Double {
         (CFAbsoluteTimeGetCurrent() - startedAt) * 1_000
     }
-}
-
-private struct CachedCandidateIndex {
-    let query: UniversalSearchQuery
-    let context: UniversalSearchContext
-    let corpusRevision: UInt64
-    let index: UniversalSearchIndex
 }
 
 private enum SourceRefreshOutcome: Sendable, Comparable {

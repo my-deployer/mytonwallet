@@ -1,9 +1,9 @@
-import type { GlobalState } from '../types';
+import type { GlobalState, SearchOrigin } from '../types';
 import {
-  SettingsState, StakingState, SwapState, TransferState,
+  ContentTab, SettingsState, StakingState, SwapState, TransferState,
 } from '../types';
 
-import { selectIsSearchResultScreenOpen, selectOtherSearchResultScreenCount } from './search';
+import { selectIsSearchResultScreenOpen, selectOtherSearchResultScreenCount, selectSearchOrigin } from './search';
 
 const ACCOUNT_ID = 'account';
 
@@ -19,6 +19,29 @@ function buildGlobal(global: Partial<GlobalState>, accountState: AnyLiteral = {}
     ...global,
   } as unknown as GlobalState;
 }
+
+describe('selectSearchOrigin', () => {
+  const COLLECTION = { currentCollection: { chain: 'ton', address: 'EQ' } };
+
+  it.each<[string, Partial<GlobalState>, AnyLiteral, SearchOrigin | undefined]>([
+    ['Market', { isMarketOpen: true }, {}, 'tokens'],
+    ['Explore', { isExploreOpen: true }, { currentTokenId: 'ton:native' }, 'apps'],
+    ['Futures', { isFuturesOpen: true }, {}, 'futures'],
+    ['Settings over the Agent', { areSettingsOpen: true, isAgentOpen: true }, {}, 'settings'],
+    ['the Agent', { isAgentOpen: true }, {}, 'chats'],
+    ['News', { isNewsOpen: true }, {}, undefined],
+    ['Portfolio', { isPortfolioOpen: true }, {}, undefined],
+    ['a token', {}, { currentTokenId: 'ton:native', activeContentTab: ContentTab.Nft }, 'tokens'],
+    ['a collection', {}, { nfts: COLLECTION }, 'collectibles'],
+    ['Collectibles', {}, { activeContentTab: ContentTab.Nft }, 'collectibles'],
+    ['the full list of assets', {}, { activeContentTab: ContentTab.Assets }, 'tokens'],
+    ['the overview of Home', {}, { activeContentTab: ContentTab.Overview }, undefined],
+    ['Activity', {}, { activeContentTab: ContentTab.Activity }, undefined],
+    ['Home', {}, {}, undefined],
+  ])('takes the results of %s', (_, global, accountState, origin) => {
+    expect(selectSearchOrigin(buildGlobal(global, accountState))).toBe(origin);
+  });
+});
 
 describe('selectIsSearchResultScreenOpen', () => {
   it('follows the token screen of the current account', () => {

@@ -94,6 +94,7 @@ import io.mywallet.app_air.uiagent.viewControllers.agent.views.AgentScrollToBott
 import io.mywallet.app_air.uiagent.viewControllers.agent.views.AgentSentMessageFlight
 import io.mywallet.app_air.uiagent.viewControllers.agent.views.AgentSentMessageSource
 import io.mywallet.app_air.uiagent.viewControllers.agent.views.AgentSkeletonReveal
+import io.mywallet.app_air.uiagent.viewControllers.agent.views.AgentSnowfallView
 import io.mywallet.app_air.uiagent.viewControllers.agent.views.AgentSuggestionMorph
 import io.mywallet.app_air.uiagent.viewControllers.agent.views.AgentSuggestionRipple
 import io.mywallet.app_air.uiagent.viewControllers.agent.views.AgentVideoPosters
@@ -121,6 +122,7 @@ import io.mywallet.app_air.uicomponents.glass.GlassProviders
 import io.mywallet.app_air.uicomponents.glass.WGlassView
 import io.mywallet.app_air.uicomponents.helpers.HapticType
 import io.mywallet.app_air.uicomponents.helpers.Haptics
+import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.uicomponents.viewControllers.mediaViewer.MediaViewerItem
 import io.mywallet.app_air.uicomponents.viewControllers.mediaViewer.MediaViewerVC
 import io.mywallet.app_air.uicomponents.viewControllers.mediaViewer.MediaViewerVideo
@@ -221,6 +223,7 @@ class AgentVC(
         private const val PROBLEM_REPORT_COMMENT_LINES = 4
         private const val PROBLEM_REPORT_COMMENT_MAX_LENGTH = 1000
         private const val RETRY_CHAT_CREATION = "retryChatCreation"
+        private const val CHAT_CREATION_ERROR_ID = "chat-creation-error"
         private const val SCROLL_BUTTON_THRESHOLD = 60
         private const val DISABLED_BUTTON_ALPHA = 0.5f
         private const val INPUT_LIMIT_STATUS_ID = "inputLimitStatus"
@@ -327,7 +330,7 @@ class AgentVC(
             val opening = chatOpening ?: return emptyList()
             val error = opening.error ?: return opening.messages
             return opening.messages.filterNot { it.isStreaming } + AgentMessage(
-                id = "chat-creation-error",
+                id = CHAT_CREATION_ERROR_ID,
                 role = AgentMessageRole.ASSISTANT,
                 text = openingErrorText(error),
                 date = opening.messages.firstOrNull()?.date
@@ -607,6 +610,11 @@ class AgentVC(
     }
 
     private val bottomGradientView = AgentBottomFadeView(context)
+    private var snowfallView: AgentSnowfallView? = null
+
+    // The chat's snow at the last update, which tells whether new snow begins at the top
+    private var snowState = AgentSnowState()
+    private var snowPhrasesJob: Job? = null
     private val scrollButton = AgentScrollToBottomButton(context).apply {
         setOnClickListener {
             cancelDictation()
@@ -813,12 +821,15 @@ class AgentVC(
 
             WalletEvent.AppBackground -> {
                 isAppInForeground = false
+                snowfallView?.isChatShown = false
                 setMessageRenderingActive(false)
                 dictation.onAppBackground()
             }
 
             WalletEvent.AppForeground -> {
                 isAppInForeground = true
+                // The system's animations may have been turned off or on meanwhile
+                updateSnowSettings()
                 updateReadStateVisibility()
                 if (!isDisappeared) setMessageRenderingActive(true)
                 settleThinkingGlow()
@@ -831,6 +842,8 @@ class AgentVC(
             is WalletEvent.AgentThreadDeleted -> {
                 if (walletEvent.threadId == preparedVM?.currentThread?.id) closeDeletedChat()
             }
+
+            WalletEvent.SeasonalThemeChanged, WalletEvent.CardEffectsChanged -> updateSnowSettings()
 
             else -> Unit
         }
@@ -1641,6 +1654,8 @@ class AgentVC(
         updateChatTitle()
         isViewActive = true
         settleThinkingGlow()
+        // The messages the chat opens with were laid out before its views were set up, so their snow shows now
+        updateSnowfall()
         setMessageRenderingActive(window?.isPaused != true)
         preparedVM?.setActive(this, true) ?: loadOpeningSupportThreads()
         updateVisibleHintsAvailability()
@@ -1655,6 +1670,7 @@ class AgentVC(
         // A swipe back that gives up keeps the chat, which takes its composer back from the list's bar
         setComposerHandoff(null)
         hasAppeared = true
+        updateSnowVisibility()
         updateReadStateVisibility()
         viewport.restorePendingPosition()
         if (placeSupportSafetyNotice()) {
@@ -1705,11 +1721,14 @@ class AgentVC(
         setMessageRenderingActive(false)
         cancelDictation()
         hasAppeared = false
+        snowfallView?.isChatShown = false
         AgentSupportReport.setSupportChatShown(this, false)
         updateReadStateVisibility()
         cancelPendingChatTitleUpdate()
         viewport.shareScrollPosition()
         super.viewWillDisappear()
+        // The chats load again as the chat shows, and a chat the user has left drops its Contact Support
+        openingSupportThreadsJob?.cancel()
         preparedVM?.setActive(this, false)
     }
 
@@ -1968,6 +1987,7 @@ class AgentVC(
         }
         bottomGradientView.isGone = !AgentBottomFadeView.isShown(window?.isWideLayout == true)
         bottomGradientView.updateTheme()
+        snowfallView?.footerView?.isGone = bottomGradientView.isGone
         composerView.updateTheme()
         chatTitleView.updateTheme()
         scrollButton.updateTheme()
@@ -2359,7 +2379,15 @@ class AgentVC(
                 if (isDeletingChat || preparedVM != null || chatOpening !== opening) {
                     return@AgentSupportRequestConfirmation
                 }
-                if (opening.stageSupportRequest(::openSupportChat)) createChatThread()
+                // Leaving the chat cancels the request with the job, see viewWillDisappear
+                openingSupportThreadsJob?.cancel()
+                openingSupportThreadsJob = creationScope.launch {
+                    val isStaged = opening.requestSupport(
+                        onFailure = { showToast("An error occurred") },
+                        open = ::openSupportChat
+                    )
+                    if (isStaged) createChatThread()
+                }
             }.also { it.present(this) }
             return
         }
@@ -2372,7 +2400,11 @@ class AgentVC(
         ) {
             supportRequestConfirmation = null
             if (preparedVM !== model || isDeletingChat) return@AgentSupportRequestConfirmation
-            model.requestSupportInChat(source, ::openSupportChat)
+            model.requestSupportInChat(
+                source,
+                onFailure = { showToast("An error occurred") },
+                open = ::openSupportChat
+            )
         }.also { it.present(this) }
     }
 
@@ -2427,7 +2459,7 @@ class AgentVC(
         val applicationContext = context.applicationContext
         val onFailure: (Throwable) -> Unit = { error ->
             val code = (error as? AgentV2OperationException)?.error?.code ?: error.message
-            Toast.makeText(applicationContext, agentV2ErrorText(code), Toast.LENGTH_SHORT).show()
+            ToastHelper.show(applicationContext, agentV2ErrorText(code))
         }
         preparedVM?.let { AgentSession.deleteChat(it, onFailure) } ?: chatOpening?.let { opening ->
             discussionKey?.let { AgentSession.pendingDiscussions.drop(it, opening) }
@@ -2526,13 +2558,12 @@ class AgentVC(
             presentProblemReportForm(presentationId, comment)
             return
         }
-        Toast.makeText(
+        ToastHelper.show(
             context,
             LocaleController.getString(
                 if (isSent) "\$agent_report_problem_sent" else "\$agent_report_problem_failed"
-            ),
-            Toast.LENGTH_SHORT
-        ).show()
+            )
+        )
     }
 
     // AgentVM.Delegate
@@ -2816,6 +2847,7 @@ class AgentVC(
         val previous = timelineItems
         if (update != TimelineUpdate.RELOAD) glideWaitingRows(items)
         timelineItems = items
+        updateSnowfall()
         if (update == TimelineUpdate.RELOAD ||
             (update == TimelineUpdate.IN_PLACE && !hasSameTimelineRows(items, previous))
         ) {
@@ -4164,12 +4196,12 @@ class AgentVC(
         if (agentState == AgentVM.State.CONSENT_REQUIRED ||
             agentState == AgentVM.State.ACCEPTING_CONSENT
         ) {
-            Toast.makeText(context, agentUnavailableText(), Toast.LENGTH_SHORT).show()
+            ToastHelper.show(context, agentUnavailableText())
         }
     }
 
     override fun onActionUnavailable(reason: String?) {
-        Toast.makeText(context, agentActionUnavailableText(reason), Toast.LENGTH_SHORT).show()
+        ToastHelper.show(context, agentActionUnavailableText(reason))
     }
 
     override fun onOpenDapp(site: MExploreSite) {
@@ -4258,6 +4290,140 @@ class AgentVC(
 
     private fun rebuildTimeline() {
         applyTimeline(buildTimelineItems(displayMessages), TimelineUpdate.RELOAD)
+    }
+
+    /** Shows or stops the snow to match the messages the chat shows and the New Year theme */
+    private fun updateSnowfall() {
+        if (!isViewConfigured) return
+        val previousState = snowState
+        if (isAgentSnowAvailable) {
+            val model = preparedVM
+            // The phrases of every language are read off the main thread before they tell the chat's snow
+            val matcher = AgentSnowPhrases.matcher
+            if (matcher == null) {
+                loadSnowPhrases()
+                return
+            }
+            // The device's copy of the history holds only the chat's latest messages
+            val canHaveOlderMessages =
+                model?.historyCursor != null || model?.isShowingCachedMessages == true
+            val earlierChangeDates = model?.takeIf { canHaveOlderMessages }
+                ?.let { AgentSnowRequests.shared.getChangeDates(it.currentThread.id) }
+                .orEmpty()
+            // The failure to create the chat is no answer of the Agent's, so a "let it snow" it follows brings no snow
+            val messages = timelineItems.mapNotNull {
+                (it as? AgentTimelineItem.Message)?.message?.takeIf { message ->
+                    message.id != CHAT_CREATION_ERROR_ID
+                }
+            }
+            // While the saved dates leave no snow, a cached page can still show a "Let it snow" that a later
+            // stop took away
+            snowState = if (!AgentSnowState.isFallingAfter(earlierChangeDates) &&
+                model?.isShowingPartialCache == true
+            ) {
+                AgentSnowState()
+            } else {
+                AgentSnowState.of(messages, earlierChangeDates, matcher)
+            }
+            // No messages in sight while older ones remain to load: the chat is swapping its cached messages for
+            // loaded ones
+            if (!snowState.hasMessages && model?.historyCursor != null) {
+                snowState = previousState
+                return
+            }
+        } else {
+            snowState = AgentSnowState()
+        }
+        saveSnowChangeDates()
+        val snowfall = snowfallView
+        if (snowState.isFalling == (snowfall != null)) return
+        if (snowfall != null) {
+            snowfall.stopAndRemove()
+            snowfallView = null
+        } else {
+            val isStarting = previousState.pendingPhrase == AgentSnowPhrase.START
+            addSnowfall(shouldFallIn = snowState.isTakingEffect || isStarting)
+        }
+    }
+
+    // The snow and Let it snow come and go with the New Year theme and the animation and battery settings
+    private fun updateSnowSettings() {
+        if (!isViewConfigured) return
+        updateSnowVisibility()
+        onHintsUpdated(preparedVM?.visibleHints.orEmpty())
+        updateSnowfall()
+    }
+
+    private fun updateSnowVisibility() {
+        // Stopped snow keeps drawing until the last flakes fall. Hiding it can remove views during this update.
+        contentContainer.children.filterIsInstance<AgentSnowfallView>().toList().forEach {
+            it.updateVisibility()
+        }
+        snowfallView?.isChatShown = hasAppeared && window?.isPaused == false
+    }
+
+    private fun loadSnowPhrases() {
+        if (snowPhrasesJob != null) return
+        snowPhrasesJob = creationScope.launch {
+            AgentSnowPhrases.load()
+            updateSnowfall()
+        }
+    }
+
+    /**
+     * Saves the dates the chat's snow began and stopped, for the chat to keep its snow once they are older than the
+     * messages it loads. The device's copy of the history may be out of date, so the dates are saved only from the
+     * loaded history. A phrase the Agent has only started on can still be stopped and not count, so the dates before it
+     * stay until the Agent is done.
+     */
+    private fun saveSnowChangeDates() {
+        val model = preparedVM ?: return
+        val isLoadedHistory = model.hasHydratedMessages && !model.isShowingCachedMessages
+        if (!snowState.hasMessages || !isLoadedHistory || snowState.isTakingEffect) return
+        AgentSnowRequests.shared.setChangeDates(snowState.changeDates, model.currentThread.id)
+    }
+
+    // The snow falls behind the messages, from the very top of the screen, over the header's backdrop, to the very
+    // bottom, over the composer's backdrop and under the composer
+    private fun addSnowfall(shouldFallIn: Boolean) {
+        val snowfall = AgentSnowfallView(context).apply {
+            id = View.generateViewId()
+            this.shouldFallIn = shouldFallIn
+        }
+        contentContainer.addView(
+            snowfall,
+            contentContainer.indexOfChild(chatRecyclerView),
+            ConstraintLayout.LayoutParams(MATCH_CONSTRAINT, MATCH_CONSTRAINT)
+        )
+        val footer = snowfall.footerView
+        footer.isGone = bottomGradientView.isGone
+        contentContainer.addView(
+            footer,
+            contentContainer.indexOfChild(composerView),
+            ConstraintLayout.LayoutParams(MATCH_CONSTRAINT, MATCH_CONSTRAINT)
+        )
+        contentContainer.setConstraints {
+            allEdges(snowfall)
+            edgeToEdge(footer, bottomGradientView)
+        }
+        navigationBar?.let { bar ->
+            val header = snowfall.headerView
+            // Laid out by its own parameters: a constraint set of the whole screen would reset the side margins that
+            // keep the chat clear of the side panel
+            view.addView(
+                header,
+                view.indexOfChild(bar),
+                ConstraintLayout.LayoutParams(MATCH_CONSTRAINT, MATCH_CONSTRAINT).apply {
+                    topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+                    startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+                    endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+                    bottomToBottom = bar.id
+                }
+            )
+        }
+        snowfallView = snowfall
+        snowfall.isChatShown = hasAppeared && window?.isPaused == false
+        if (hasAppeared && !shouldFallIn) snowfall.fadeIn()
     }
 
     private fun buildTimelineItems(messages: List<AgentMessage>): List<AgentTimelineItem> {
@@ -4464,7 +4630,7 @@ class AgentVC(
                                                 )
                                             )
                                 } else {
-                                    sendMessage(hint.prompt, vm.hintEntryPoint(hint))
+                                    sendMessage(hint.prompt, hint.entryPoint)
                                 }
                             }
                         }
@@ -4598,11 +4764,10 @@ class AgentVC(
                                 onSaved = { onSettled(true) }
                             ) {
                                 onSettled(false)
-                                Toast.makeText(
+                                ToastHelper.show(
                                     context,
-                                    LocaleController.getString("\$agent_feedback_failed"),
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                    LocaleController.getString("\$agent_feedback_failed")
+                                )
                             }
                         }
                         cell.onEdit = {

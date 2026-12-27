@@ -11,7 +11,7 @@ import WalletResources
 struct PerpsPositionActivityTests {
     @Test func timeChangeUpdatesVisiblePositionHistoryWithoutReplacingItsCell() async throws {
         _ = WalletResourcesBundle.bundle.load()
-        let section = PerpsPositionActivitySectionView { _ in }
+        let section = PerpsPositionActivitySectionView(onSelect: { _ in }, onLoadMore: {})
         let activity = try activity(id: "one", event: .opened)
         section.configure(activities: [activity])
         let host = UIViewController()
@@ -34,6 +34,7 @@ struct PerpsPositionActivityTests {
         NotificationCenter.default.post(name: UIApplication.significantTimeChangeNotification, object: nil)
         try await Task.sleep(for: .milliseconds(20))
 
+        // The date over the day names it, so the row tells its time
         #expect(cell.dateLabel.text == activity.date)
         #expect(section.collectionView.cellForItem(at: indexPath) === cell)
     }
@@ -41,13 +42,24 @@ struct PerpsPositionActivityTests {
     @Test func historyDeduplicatesTradesAndOpensEachOne() throws {
         _ = WalletResourcesBundle.bundle.load()
         var selected: [String] = []
-        let section = PerpsPositionActivitySectionView { selected.append($0) }
+        let section = PerpsPositionActivitySectionView(onSelect: { selected.append($0) }, onLoadMore: {})
         let one = try activity(id: "one", event: .opened)
         section.configure(activities: [one, one, try activity(id: "two", event: .closed)])
         #expect(section.collectionView.numberOfItems(inSection: 0) == 2)
         section.collectionView(section.collectionView, didSelectItemAt: IndexPath(item: 0, section: 0))
         section.collectionView(section.collectionView, didSelectItemAt: IndexPath(item: 1, section: 0))
         #expect(selected == ["one", "two"])
+    }
+
+    @Test func historyListsEveryTradeAndNothingWithoutTrades() throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let section = PerpsPositionActivitySectionView(onSelect: { _ in }, onLoadMore: {})
+        section.configure(activities: try (0..<7).map { try activity(id: "trade-\($0)", event: .increased) })
+        // The trades of one day, with no preview limit and no Show All
+        #expect(section.collectionView.numberOfSections == 1)
+        #expect(section.collectionView.numberOfItems(inSection: 0) == 7)
+        section.configure(activities: [])
+        #expect(section.collectionView.numberOfSections == 0)
     }
 
     private func activity(id: String, event: ApiPerpsFillEvent) throws -> PerpsTradeActivity {

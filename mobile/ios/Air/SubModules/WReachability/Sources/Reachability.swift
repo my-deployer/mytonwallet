@@ -32,6 +32,9 @@ public final class Reachability {
         currentConnection
     }
 
+    /// Whether the user turned on Low Data Mode for the current network
+    public private(set) var isConstrained = false
+
     private let monitorQueue = DispatchQueue(label: "io.mywallet.reachability")
     private var monitor: NWPathMonitor?
     private var currentConnection: Connection = .unavailable
@@ -69,6 +72,7 @@ public final class Reachability {
     }
 
     private func updateConnection(path: NWPath, forceNotify: Bool = false) {
+        isConstrained = path.isConstrained
         let newConnection = Self.resolveConnection(path: path, allowsCellularConnection: allowsCellularConnection)
         guard forceNotify || newConnection != currentConnection else { return }
         currentConnection = newConnection

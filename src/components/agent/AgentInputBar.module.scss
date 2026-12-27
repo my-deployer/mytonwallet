@@ -30,9 +30,6 @@ $dictationInset: agentField.$buttonStep + 0.5rem;
     right: 0;
     bottom: 0;
     left: 0;
-
-    // The chat fades out under the field and the tab bar into its own background, as in the design
-    background: linear-gradient(180deg, transparent 0%, var(--agent-background-fade) 31%);
   }
 
   @include mixins.respond-above(xs) {
@@ -40,9 +37,11 @@ $dictationInset: agentField.$buttonStep + 0.5rem;
     right: 0;
     bottom: 0;
     left: 0;
-
-    background: linear-gradient(180deg, transparent 0%, var(--agent-background-fade) 100%);
   }
+
+  // The chat fades out under the field and the tab bar into its own background, as in the design
+
+  @include agentField.composer-fade(background, var(--agent-background-fade));
 }
 
 .statusSlot {
@@ -136,14 +135,28 @@ $dictationInset: agentField.$buttonStep + 0.5rem;
   visibility: hidden;
 }
 
-// A character comes out of a blur in the accent, as on iOS: at 15% of its opacity, casting a shadow of the accent 6 px
-// wide, it sharpens within 0.15 s and then turns to the text's colour over 0.5 s
+// A character recognition may still revise shows dimmed, and brightens as recognition commits it, at once where motion
+// is reduced
 .transcriptCharacter {
-  animation: agent-transcript-character 650ms linear backwards;
+  transition: opacity 200ms ease-out;
 }
 
+// Where motion is reduced, each character fades in as it comes, to its own opacity
 .transcriptFade {
   animation: agent-dictation-fade-in 300ms ease-out backwards;
+}
+
+.transcriptCharacter,
+.transcriptFade {
+  &.transcriptTentative {
+    opacity: 0.5;
+  }
+
+  // With the app's animations off characters show at once, and in full as recognition commits them
+  :global(html.animation-level-0) & {
+    transition: none;
+    animation: none;
+  }
 }
 
 // The text keeps clear of the microphone or the send button at the field's end, and of both side by side
@@ -266,7 +279,8 @@ $dictationInset: agentField.$buttonStep + 0.5rem;
 
   &:global(.not-open) {
     pointer-events: none;
-    transform: scale(0);
+    // With `scale(0)` and `backdrop-filter` on this button, Chromium can stop drawing other layers
+    transform: scale(0.25);
     margin-inline-start: -2.75rem;
     opacity: 0;
   }
@@ -326,12 +340,13 @@ $dictationInset: agentField.$buttonStep + 0.5rem;
   background-color: currentColor;
 }
 
-// The strip takes the text's place while recording and recognizing
+// The strip takes the text's place while recording and recognizing. The empty field under it still takes a click and
+// typing, whose text then shows over the strip.
 .inputUnderDictation {
-  visibility: hidden;
+  opacity: 0;
 }
 
-// With a draft, the recording's row goes under it, as on iOS: the draft stays, and the field grows by the row
+// With text in the field, the recording's row goes under it, as on iOS: the text stays, and the field grows by the row
 .inputOverDictation {
   padding-bottom: agentField.$rowHeight !important;
 }
@@ -417,10 +432,11 @@ $dictationInset: agentField.$buttonStep + 0.5rem;
 }
 
 // From the cross's gap to the field's end: what letting go does while the finger holds the microphone, and the
-// hands-free recording's thread of light
+// hands-free recording's thread of light. Clicks go through it to the field, as nothing in it takes them.
 .dictation {
   --agent-dictation-hint-end: 100%;
 
+  pointer-events: none;
   inset-inline: $dictationInset 0;
 }
 
@@ -430,6 +446,17 @@ $dictationInset: agentField.$buttonStep + 0.5rem;
   color: var(--color-gray-2);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.dictationPreview {
+  direction: rtl;
+  max-width: var(--agent-dictation-hint-end, 100%);
+  text-align: left;
+
+  :global(html[dir="rtl"]) & {
+    direction: ltr;
+    text-align: right;
+  }
 }
 
 // A recording that has ended leaves its row to the field while its thread fades out
@@ -492,17 +519,5 @@ $dictationInset: agentField.$buttonStep + 0.5rem;
 @keyframes agent-dictation-hint-in-rtl {
   from {
     transform: translateX(-6.25rem);
-  }
-}
-
-@keyframes agent-transcript-character {
-  0% {
-    color: color-mix(in srgb, var(--color-accent) 15%, transparent);
-    filter: drop-shadow(0 0 0.375rem color-mix(in srgb, var(--color-accent) 90%, transparent));
-  }
-
-  23.077% {
-    color: var(--color-accent);
-    filter: drop-shadow(0 0 0 transparent);
   }
 }

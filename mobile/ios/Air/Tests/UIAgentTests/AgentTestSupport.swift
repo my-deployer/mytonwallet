@@ -1,7 +1,9 @@
+import GRDB
 import UIKit
 import UIComponents
 import XCTest
 @testable import UIAgent
+@testable import WalletCore
 
 /// A key window as large as the test phone's screen that shows `rootViewController`
 @MainActor
@@ -10,6 +12,27 @@ func makeKeyWindow(showing rootViewController: UIViewController) -> UIWindow {
     window.rootViewController = rootViewController
     window.makeKeyAndVisible()
     return window
+}
+
+extension XCTestCase {
+    /// Saves the settings the test changes to a database of its own until the test ends
+    @MainActor
+    func useSettingsDatabase() throws {
+        let db = try DatabaseQueue()
+        try makeMigrator().migrate(db)
+        SettingsStore.liveValue.use(db: db)
+        addTeardownBlock { SettingsStore.liveValue.clean() }
+    }
+
+    /// Puts the backend's config with `theme` in place until the test ends. A test that checks the starter hints passes
+    /// `nil`, as the New Year theme adds the snow suggestion to them.
+    @MainActor
+    func setSeasonalTheme(_ theme: String?) throws {
+        let previousConfig = ConfigStore.shared.config
+        addTeardownBlock { ConfigStore.shared.config = previousConfig }
+        let json = theme.map { #"{"seasonalTheme": "\#($0)"}"# } ?? "{}"
+        ConfigStore.shared.config = try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: Data(json.utf8))
+    }
 }
 
 /// Runs the handler of `alert`'s action titled `title`, as a tap on it does, without the alert's own dismissal
@@ -196,6 +219,13 @@ final class AgentTestChat {
         window = UIWindow(frame: CGRect(origin: .zero, size: size))
         window.rootViewController = UINavigationController(rootViewController: controller)
         window.makeKeyAndVisible()
+    }
+
+    /// A chat of `model`, which has a backend of its own instead of `backend`
+    init(model: AgentModel) {
+        self.model = model
+        controller = AgentVC(model: model)
+        window = makeKeyWindow(showing: UINavigationController(rootViewController: controller))
     }
 
     func close() {

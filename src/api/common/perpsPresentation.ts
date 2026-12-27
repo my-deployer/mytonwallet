@@ -1,14 +1,21 @@
+import type { ApiBalanceByTokenId, ApiTokenWithPrice } from '../types/misc';
 import type {
-  ApiPerpsCctpDeposit, ApiPerpsLimits, ApiPerpsListedAsset, ApiPerpsPosition, ApiPerpsTradingAvailability,
+  ApiPerpsCctpDeposit, ApiPerpsLimits, ApiPerpsListedAsset, ApiPerpsPosition, ApiPerpsSwapDeposit,
+  ApiPerpsTradingAvailability,
 } from '../types/perps';
 import type {
   ApiPerpsAccountPosition, ApiPerpsBalanceWithdrawalPreview, ApiPerpsDraftRequest, ApiPerpsFundingRequirements,
   ApiPerpsOperationKind, ApiPerpsQuote, ApiPerpsTradeIntent,
 } from '../types/perpsTrading';
 
+import { ARBITRUM, ARBITRUM_USDC_MAINNET } from '../../config';
 import { Big } from '../../lib/big.js';
+import { getChainConfig, getIsSupportedChain } from '../../util/chain';
+import { fromDecimal } from '../../util/decimals';
 import {
   HYPERLIQUID_BUILDER_ORDER_FEE,
+  isPerpsMarginChange,
+  isPerpsSwapFunding,
   PERPS_BUILD_PRICE_TOLERANCE,
   PERPS_CCTP_FORWARD_FEE_USDC,
   PERPS_CCTP_WITHDRAW_GAS_RESERVE_USDC,
@@ -18,6 +25,7 @@ import {
 } from './perps';
 import { assertPerpsCctpDepositIntegrity } from './perpsDeposit';
 
+const MIN_VISIBLE_NETWORK_FEE_USD = 0.5;
 /** Highest Hyperliquid perps taker rate: tier 0 on a validator-operated book. */
 const PERPS_MAX_TAKER_FEE_RATE = '0.00045';
 /** A HIP-3 deployer's fee scale raises its book's fees to at most six times the validator-operated rate. */
@@ -26,6 +34,8 @@ const PERPS_HIP3_MAX_FEE_MULTIPLIER = 6;
 const PERPS_BALANCE_WITHDRAWAL_MIN_BALANCE = 0.25;
 /** How long a reviewed trade or balance withdrawal quote stays valid for signing, in milliseconds */
 export const PERPS_QUOTE_LIFETIME = 60_000;
+/** How much less USDC a renewed swap may deliver for the same lots before the order is reviewed again */
+const PERPS_RENEWED_CREDIT_TOLERANCE = 0.005;
 
 type PerpsDraftAmountContext = {
   asset: ApiPerpsListedAsset;
@@ -100,6 +110,7 @@ export function getPerpsBalanceWithdrawalPreview(
     withdrawable?: string; spotUsdcAvailable?: string; firstTransferFeeUsdc?: string;
   },
 ): ApiPerpsBalanceWithdrawalPreview | undefined {
+  if (firstTransferFeeUsdc === undefined) return undefined;
   const balance = getPerpsWithdrawalBalance({ withdrawable, spotUsdcAvailable });
   const firstTransferFee = readPositiveDecimal(firstTransferFeeUsdc);
   const sendable = balance.minus(firstTransferFee ?? 0);
@@ -146,13 +157,162 @@ export function getPerpsBalanceFundingRequirements(
   };
 }
 
+export function getPerpsChargedAmount(quote: ApiPerpsQuote) {
+  const { estimatedBalanceCharge, paymentAmount, funding } = quote;
+  if (quote.spendBudget && quote.estimatedNetworkFeeUsdc) {
+    return Big(paymentAmount).plus(quote.estimatedNetworkFeeUsdc).toFixed();
+  }
+  if (estimatedBalanceCharge !== undefined) return estimatedBalanceCharge;
+
+  return funding === 'balance' ? getPerpsBalanceDebit(quote) ?? paymentAmount : paymentAmount;
+}
+
+function getPerpsNativeNetworkFee(quote: ApiPerpsQuote) {
+  return quote.originNetworkFee ?? (quote.spendBudget && quote.estimatedNetworkFeeEth
+    ? { amount: quote.estimatedNetworkFeeEth, symbol: 'ETH' } : undefined);
+}
+
+/** The network fee of the swap of an open paid through a route, in the native coin of the token's chain */
+function getPerpsRouteSwapFee({ route, swapDeposit }: ApiPerpsQuote) {
+  const chain = swapDeposit?.blockchain;
+  if (!route || !chain || !getIsSupportedChain(chain)) return undefined;
+
+  const amount = route.quote.networkFeeByChain[chain];
+  return amount && Big(amount).gt(0) ? { amount, symbol: getChainConfig(chain).nativeToken.symbol } : undefined;
+}
+
+/** A refresh can retain a higher reserve after the live fee falls back within the reviewed limit. */
+export function isPerpsFeeWithinLimit(quote: ApiPerpsQuote, limit: NonNullable<ApiPerpsQuote['networkFeeLimit']>) {
+  const chain = quote.swapDeposit?.blockchain ?? ARBITRUM.chain;
+  const amount = limit.isUsdc ? quote.estimatedNetworkFeeUsdc : getPerpsNativeNetworkFee(quote)?.amount;
+  if (amount === undefined || !getIsSupportedChain(chain)) return false;
+
+  const token = limit.isUsdc ? ARBITRUM_USDC_MAINNET : getChainConfig(chain).nativeToken;
+  return fromDecimal(amount, token.decimals) <= BigInt(limit.amount);
+}
+
+/**
+ * The payment row shows the full Futures Balance budget or the wallet transfer excluding gas. An open paid through a
+ * route sends its token: its swap deposit is of the native coin the swap delivers.
+ */
+export function getPerpsPaymentAmount(quote: ApiPerpsQuote) {
+  if (quote.funding === 'balance') return quote.spendBudget ?? getPerpsChargedAmount(quote);
+  return quote.route?.amountIn ?? quote.swapDeposit?.amountIn ?? quote.paymentAmount;
+}
+
+/** A small native fee can stay in the fee details only when the wallet covers the full reserve. */
+export function getPerpsPaymentFee(
+  quote: ApiPerpsQuote,
+  balances: ApiBalanceByTokenId | undefined,
+  tokens: Record<string, ApiTokenWithPrice>,
+  missingFeeTokenId?: string,
+) {
+  const fee = getOpenNetworkFee(quote, (tokenId) => tokens[tokenId]);
+  if (!fee) return undefined;
+
+  const balance = balances && (balances[fee.tokenId] ?? 0n);
+  const isInsufficient = missingFeeTokenId === fee.tokenId
+    || (balance !== undefined && balance < BigInt(fee.requiredBalance));
+  if (fee.canHideIfCovered && balance !== undefined && !isInsufficient) return undefined;
+  return { ...fee, isInsufficient };
+}
+
+function getOpenNetworkFee(quote: ApiPerpsQuote, getToken: (tokenId: string) => ApiTokenWithPrice | undefined) {
+  const { swapDeposit: swap, networkFeeLimit, estimatedNetworkFeeUsdc } = quote;
+  const chain = swap?.blockchain ?? ARBITRUM.chain;
+  if (!getIsSupportedChain(chain)) return undefined;
+
+  if (quote.route) {
+    // The wallet's own coin pays only for the swap: the deposit's fee comes out of what the swap delivers
+    const swapFee = getPerpsRouteSwapFee(quote);
+    const { tokenId, decimals } = getChainConfig(chain).nativeToken;
+    return swapFee && {
+      ...swapFee, tokenId, requiredBalance: fromDecimal(swapFee.amount, decimals).toString(), canHideIfCovered: false,
+    };
+  }
+
+  const fee = estimatedNetworkFeeUsdc
+    ? { amount: estimatedNetworkFeeUsdc, symbol: ARBITRUM_USDC_MAINNET.symbol }
+    : getPerpsNativeNetworkFee(quote);
+  if (!fee || !Big(fee.amount).gt(0)) return undefined;
+
+  const { tokenId, decimals } = estimatedNetworkFeeUsdc ? ARBITRUM_USDC_MAINNET : getChainConfig(chain).nativeToken;
+  const reserve = networkFeeLimit ? BigInt(networkFeeLimit.amount) : fromDecimal(fee.amount, decimals);
+  const paysInFeeToken = estimatedNetworkFeeUsdc || (swap && !swap.contract);
+  const payment = paysInFeeToken ? fromDecimal(getPerpsPaymentAmount(quote), decimals) : 0n;
+  const price = getToken(tokenId)?.priceUsd;
+  const usd = quote.estimatedNetworkFeeUsd ?? (price && price > 0 ? Big(fee.amount).times(price) : undefined);
+  return {
+    ...fee, tokenId, requiredBalance: (payment + reserve).toString(),
+    canHideIfCovered: !estimatedNetworkFeeUsdc && usd !== undefined && Big(usd).lt(MIN_VISIBLE_NETWORK_FEE_USD),
+  };
+}
+
+/** A deposit leaves part of its USDC credit free. A balance-funded order leaves the unused part of the budget. */
+export function getPerpsOpenBudgetBreakdown(quote: ApiPerpsQuote) {
+  const { estimatedFees, estimatedNetworkFeeUsdc } = quote;
+  const nativeFee = sumNativeFees(getPerpsRouteSwapFee(quote), getPerpsNativeNetworkFee(quote));
+  const isFromBalance = quote.funding === 'balance';
+  const hasNetworkFee = isFromBalance || Boolean(nativeFee) || estimatedNetworkFeeUsdc !== undefined;
+  const feesUsdc = estimatedFees && hasNetworkFee
+    ? Big(estimatedFees.total).plus(estimatedNetworkFeeUsdc ?? 0).toFixed()
+    : undefined;
+  const remaining = isFromBalance ? getPerpsRemainingBudget(quote) : quote.estimatedRemainingCollateral;
+
+  return { feesUsdc, nativeFee, remaining };
+}
+
+/** The swap of an open paid through a route and the deposit after it pay their network fees in the same native coin */
+function sumNativeFees(swapFee?: { amount: string; symbol: string }, depositFee?: { amount: string; symbol: string }) {
+  if (!swapFee || !depositFee) return swapFee ?? depositFee;
+  return { amount: Big(swapFee.amount).plus(depositFee.amount).toFixed(), symbol: depositFee.symbol };
+}
+
+function getPerpsRemainingBudget({ spendBudget, estimatedBalanceCharge }: ApiPerpsQuote) {
+  return spendBudget !== undefined && estimatedBalanceCharge !== undefined
+    ? Big(spendBudget).minus(estimatedBalanceCharge).toFixed() : undefined;
+}
+
+/** Keep the charge for receipts separate from the budget shown before execution */
+export function getPerpsOpenPayment(
+  quote: ApiPerpsQuote, getToken: (tokenId: string) => ApiTokenWithPrice | undefined,
+) {
+  const breakdown = getPerpsOpenBudgetBreakdown(quote);
+  if (quote.funding === 'balance' && quote.spendBudget) {
+    const amount = getPerpsChargedAmount(quote);
+    return { amount, transferAmount: amount, balanceBudget: quote.spendBudget, breakdown };
+  }
+
+  const swap = quote.swapDeposit;
+  const fee = breakdown.nativeFee;
+  const transferAmount = getPerpsPaymentAmount(quote);
+  const networkFee = getOpenNetworkFee(quote, getToken);
+  // An open paid through a route pays the token, and the network fee of its swap beside it
+  if (quote.route) return { amount: transferAmount, transferAmount, networkFee, breakdown };
+  if (swap && fee && !swap.contract) {
+    return { amount: Big(swap.amountIn).plus(fee.amount).toFixed(), transferAmount, networkFee, breakdown };
+  }
+  return { amount: swap?.amountIn ?? getPerpsChargedAmount(quote), fee, transferAmount, networkFee, breakdown };
+}
+
 /**
  * What a balance-funded quote takes from the book's spendable USDC: the margin and the estimated trading fee on top.
  * A leverage change places no order, so it pays no trading fee. Unknown without the backend's fee estimate.
  */
-export function getPerpsBalanceDebit({ kind, paymentAmount, estimatedFees }: ApiPerpsQuote) {
-  const tradingFee = kind === 'leverage' ? '0' : estimatedFees?.trading;
-  return tradingFee === undefined ? undefined : Big(paymentAmount).plus(tradingFee).toFixed();
+export function getPerpsBalanceDebit({
+  kind, paymentAmount, estimatedFees, spendBudget, estimatedCollateral,
+}: ApiPerpsQuote) {
+  if (kind === 'marginRemoval') return '0';
+  const tradingFee = kind === 'leverage' || kind === 'marginTopUp' ? '0' : estimatedFees?.trading;
+  const margin = spendBudget ? estimatedCollateral ?? paymentAmount : paymentAmount;
+  return tradingFee === undefined ? undefined : Big(margin).plus(tradingFee).toFixed();
+}
+
+/** Without a fee estimate reserve the same fee headroom the balance check uses. */
+export function getPerpsBalanceReserve(quote: ApiPerpsQuote, asset: ApiPerpsListedAsset) {
+  return quote.spendBudget ?? getPerpsBalanceDebit(quote)
+    ?? Big(quote.paymentAmount).mul(getPerpsBalanceFeeRate(asset).mul(quote.leverage).plus(1))
+      .round(6, Big.roundUp).toFixed();
 }
 
 /**
@@ -161,7 +321,7 @@ export function getPerpsBalanceDebit({ kind, paymentAmount, estimatedFees }: Api
  */
 export function assertPerpsBalanceCovers(quote: ApiPerpsQuote, asset: ApiPerpsListedAsset, spendableUsdc: string) {
   if (quote.funding !== 'balance') return;
-  const requiredBalance = getPerpsBalanceDebit(quote);
+  const requiredBalance = quote.spendBudget ?? getPerpsBalanceDebit(quote);
   if (requiredBalance !== undefined
     ? Big(requiredBalance).gt(spendableUsdc)
     : Big(quote.paymentAmount).gt(getPerpsBalanceAvailableCollateral(asset, quote.leverage, spendableUsdc))) {
@@ -189,6 +349,85 @@ function getPerpsBalanceAvailableCollateral(asset: ApiPerpsListedAsset, leverage
 function getPerpsBalanceFeeRate(asset: ApiPerpsListedAsset): Big {
   const taker = Big(PERPS_MAX_TAKER_FEE_RATE).mul(asset.dex ? PERPS_HIP3_MAX_FEE_MULTIPLIER : 1);
   return taker.plus(Big(HYPERLIQUID_BUILDER_ORDER_FEE).div(100_000)).round(4, Big.roundUp);
+}
+
+/** Isolated first-tier estimate. Review gets the liquidation price for the actual fill and maintenance tier. */
+export function estimatePerpsOpenLiquidationPrice(
+  asset: ApiPerpsListedAsset, side: ApiPerpsQuote['side'], leverage: number,
+) {
+  const price = asset.context.midPx ?? asset.context.markPx;
+  if (!(Number(price) > 0) || !(asset.maxLeverage > 0) || leverage < 1) return undefined;
+
+  const direction = side === 'long' ? 1 : -1;
+  const maintenance = Big(direction).div(2 * asset.maxLeverage);
+  const liquidation = Big(price).mul(leverage - direction).div(leverage).div(Big(1).minus(maintenance));
+  return liquidation.gt(0) ? liquidation.toFixed() : undefined;
+}
+
+/** Price the rounded lots before rounding the initial margin to the USDC precision */
+export function getPerpsOpenAmounts(size: Big, price: string, leverage: number) {
+  const notional = size.mul(price);
+  return { notional, collateral: notional.div(leverage).round(6, Big.roundDown) };
+}
+
+/**
+ * A display-only estimate from the live mid and the last wallet fee reserve. Review prices the actual depth,
+ * account fee tier and any token swap. Like other previews this carries no quote ID or order to sign.
+ */
+export function getPerpsOpenPreview(
+  asset: ApiPerpsListedAsset,
+  { accountId, amount, leverage, side, fundingSource, depositTokenId, funding }: {
+    accountId: string;
+    amount: string;
+    leverage: number;
+    side: ApiPerpsQuote['side'];
+    fundingSource?: ApiPerpsDraftRequest['funding'];
+    depositTokenId?: string;
+    funding?: ApiPerpsFundingRequirements;
+  },
+  slippage?: number,
+): ApiPerpsQuote | undefined {
+  const price = asset.context.midPx ?? asset.context.markPx;
+  if (!(Number(price) > 0) || !(Number(amount) > 0) || leverage < 1) return undefined;
+
+  // Every swap source prices a preview alike. Review asks the SDK, which names the actual one.
+  const source = depositTokenId ? 'nearIntents' : fundingSource === 'balance' ? 'balance' : undefined;
+  const bridgeFee = source ? '0' : String(PERPS_CCTP_FORWARD_FEE_USDC);
+  const gas = source ? undefined : funding;
+  const deposit = Big(amount).minus(gas?.requiredGasUsdc ?? 0);
+  const credit = deposit.minus(bridgeFee);
+  if (credit.lte('0.000001')) return undefined;
+
+  const rate = getPerpsBalanceFeeRate(asset);
+  const tolerance = normalizePerpsSlippage(slippage);
+  const divisor = rate.mul(leverage).plus(1).mul(Big(1).plus(tolerance));
+  const margin = credit.minus('0.000001').div(divisor).round(6, Big.roundDown);
+  const size = margin.mul(leverage).div(price).round(asset.szDecimals, Big.roundDown);
+  const { notional, collateral } = getPerpsOpenAmounts(size, price, leverage);
+  const trading = notional.mul(rate).round(6);
+  const charge = collateral.plus(trading);
+
+  return {
+    id: '', accountId, assetId: asset.id, kind: 'open', side, leverage, isCross: false, createdAt: 0, expiresAt: 0,
+    spendBudget: amount, inputAmount: margin.toFixed(), collateral: collateral.toFixed(),
+    estimatedCollateral: collateral.toFixed(), size: size.toFixed(), notional: notional.toFixed(),
+    markPrice: asset.context.markPx, referencePrice: price, slippage: tolerance,
+    estimatedLiquidationPrice: estimatePerpsOpenLiquidationPrice(asset, side, leverage),
+    funding: source, bridgeFee, paymentAmount: source === 'balance' ? collateral.toFixed() : deposit.toFixed(),
+    estimatedFees: { trading: trading.toFixed(), total: trading.plus(bridgeFee).toFixed() },
+    ...(source === 'balance' && { estimatedBalanceCharge: charge.toFixed() }),
+    ...(gas && {
+      estimatedRemainingCollateral: credit.minus(charge).toFixed(),
+      ...(Number(gas.requiredEth) > 0
+        ? { estimatedNetworkFeeEth: gas.requiredEth, estimatedNetworkFeeUsd: gas.requiredEthUsd }
+        : { estimatedNetworkFeeUsdc: gas.requiredGasUsdc }),
+    }),
+  };
+}
+
+export function getPerpsUsdcShortfall(required: string, available: string) {
+  const missing = Big(required).minus(available);
+  return missing.gt(0) ? missing.round(6, Big.roundUp).toFixed() : undefined;
 }
 
 /** Arbitrum funding is required only for orders that deposit more collateral. */
@@ -235,7 +474,7 @@ export function getPerpsFundingRequirements(params: PerpsDraftAmountContext & {
   } else if (deposits) {
     requiredGasUsdc = gasReserve;
   }
-  const totalUsdc = Big(requiredUsdc).plus(requiredGasUsdc);
+  const buyUsdc = getPerpsUsdcShortfall(Big(requiredUsdc).plus(requiredGasUsdc).toFixed(), availableUsdc);
   return {
     requiredUsdc,
     requiredBridgeFeeUsdc: deposits ? String(PERPS_CCTP_FORWARD_FEE_USDC) : '0',
@@ -245,7 +484,8 @@ export function getPerpsFundingRequirements(params: PerpsDraftAmountContext & {
     usdcBalance: availableUsdc,
     availableCollateral: availableCollateral.gt(0) ? availableCollateral.toFixed() : '0',
     ethBalance: availableEth,
-    needsUsdc: totalUsdc.gt(0) && Big(availableUsdc).lt(totalUsdc),
+    needsUsdc: Boolean(buyUsdc),
+    buyUsdc,
     needsEth,
   };
 }
@@ -261,6 +501,12 @@ function readPerpsGasUsdcReserve(requiredGasUsdc?: string): string {
   }
 }
 
+export function getPerpsPositionMark(asset: ApiPerpsListedAsset, position: ApiPerpsPosition) {
+  if (asset.context?.markPx) return asset.context.markPx;
+  const size = Big(position.szi).abs();
+  return size.gt(0) ? readPositiveDecimal(position.positionValue)?.div(size).toFixed() : undefined;
+}
+
 export function normalizePerpsPosition(
   accountId: string,
   asset: ApiPerpsListedAsset,
@@ -270,15 +516,18 @@ export function normalizePerpsPosition(
   const margin = Big(raw.marginUsed);
   const isolated = raw.leverage.type === 'isolated';
   const collateral = isolated ? margin.minus(pnl) : margin;
+  const warningPrice = getLiquidationWarningPrice(raw);
+  const side = Big(raw.szi).lt(0) ? 'short' : 'long';
   return {
     id: `${accountId}/${asset.id}`,
     assetId: asset.id,
     dex: asset.dex,
-    side: Big(raw.szi).lt(0) ? 'short' : 'long',
+    side,
     size: Big(raw.szi).abs().toFixed(),
     collateral: collateral.toFixed(),
     equity: (isolated ? margin : margin.plus(pnl)).toFixed(),
-    isNearLiquidation: isPerpsPositionNearLiquidation(asset.context.markPx, raw),
+    liquidationWarningPrice: warningPrice?.toFixed(),
+    isNearLiquidation: isPerpsPositionNearLiquidation(getPerpsPositionMark(asset, raw), side, warningPrice),
     returnOnEquity: collateral.gt(0) ? pnl.div(collateral).toFixed() : undefined,
     funding: raw.cumFunding && Big(0).minus(raw.cumFunding.sinceOpen).toFixed(),
     raw,
@@ -287,6 +536,7 @@ export function normalizePerpsPosition(
 
 export function getPerpsOpenInterestUsd(asset: ApiPerpsListedAsset): string | undefined {
   try {
+    if (!asset.context.openInterest) return undefined;
     const quantity = Big(asset.context.openInterest);
     const price = Big(asset.context.markPx);
     return quantity.gte(0) && price.gt(0) ? quantity.mul(price).toFixed() : undefined;
@@ -296,17 +546,28 @@ export function getPerpsOpenInterestUsd(asset: ApiPerpsListedAsset): string | un
 }
 
 /** Warn after consuming 80% of the entry-to-liquidation price distance, in either direction. */
-export function isPerpsPositionNearLiquidation(markPrice: string, position: ApiPerpsPosition): boolean {
-  if (!position.entryPx || !position.liquidationPx) return false;
+function getLiquidationWarningPrice(position: ApiPerpsPosition) {
+  if (!position.entryPx || !position.liquidationPx) return undefined;
   try {
     const entry = Big(position.entryPx);
     const liquidation = Big(position.liquidationPx);
+    const size = Big(position.szi);
+    if (entry.lte(0) || liquidation.lte(0) || size.eq(0)) return undefined;
+    const delta = liquidation.minus(entry);
+    if (size.gt(0) ? delta.gte(0) : delta.lte(0)) return undefined;
+    return entry.plus(delta.mul('0.8'));
+  } catch {
+    return undefined;
+  }
+}
+
+function isPerpsPositionNearLiquidation(
+  markPrice: string | undefined, side: ApiPerpsAccountPosition['side'], warningPrice: Big | undefined,
+): boolean {
+  if (!markPrice || !warningPrice) return false;
+  try {
     const mark = Big(markPrice);
-    const isShort = Big(position.szi).lt(0);
-    if (entry.lte(0) || liquidation.lte(0) || mark.lte(0) || Big(position.szi).eq(0)) return false;
-    const distance = isShort ? liquidation.minus(entry) : entry.minus(liquidation);
-    const movement = isShort ? mark.minus(entry) : entry.minus(mark);
-    return distance.gt(0) && movement.gte(distance.mul('0.8'));
+    return mark.gt(0) && (side === 'short' ? mark.gte(warningPrice) : mark.lte(warningPrice));
   } catch {
     return false;
   }
@@ -383,6 +644,7 @@ export function resolvePerpsDraft(params: {
   reservedUsdc?: string;
   /** `limitsByChain` for this asset's chain from `GET /perps/assets`. */
   depositLimits: ApiPerpsLimits;
+  openBudget?: { orderMargin: string; depositAmount: string };
   now: number;
   id: string;
 }): ApiPerpsQuote {
@@ -405,7 +667,8 @@ export function resolvePerpsDraft(params: {
   const oldCollateral = position ? Big(position.collateral) : Big(0);
   const oldSize = position ? Big(position.raw.szi).abs() : Big(0);
   const fee = Big(PERPS_CCTP_FORWARD_FEE_USDC);
-  const target = resolveTargetCollateral(params);
+  const budget = params.openBudget;
+  const target = budget ? Big(budget.orderMargin) : resolveTargetCollateral(params);
   if ((target.lt(0) && !params.requestedKind) || (!position && target.lte(0))) {
     throw new Error('PerpsInvalidAmount');
   }
@@ -426,19 +689,32 @@ export function resolvePerpsDraft(params: {
           : leverage !== position.raw.leverage.value
             ? 'leverage'
             : 'unchanged');
+  if (position && position.raw.leverage.type !== 'isolated' && kind !== 'close' && kind !== 'unchanged') {
+    throw new Error('PerpsMarketUnavailable');
+  }
   if (position && kind !== 'leverage' && kind !== 'close' && leverage !== position.raw.leverage.value) {
     throw new Error('PerpsChangeLeverageSeparately');
   }
   const reducing = kind === 'reduce' || kind === 'close';
-  // A reduction or close always releases its margin to the wallet, whatever the draft's funding.
+  const shouldKeepProceeds = kind === 'close' && draft.withdrawToWallet === false;
   const fromBalance = draft.funding === 'balance' && (kind === 'open' || kind === 'increase' || kind === 'leverage');
   const depositFee = fromBalance ? Big(0) : fee;
-  const orderPrice = price.toFixed();
-  const payment = kind === 'open' || kind === 'increase' ? delta.plus(depositFee).round(6, Big.roundUp) : Big(0);
+  const deposit = budget && !fromBalance ? Big(budget.depositAmount) : delta.plus(depositFee).round(6, Big.roundUp);
+  const payment = kind === 'open' || kind === 'increase' ? deposit : Big(0);
   const released = delta.abs().round(6, Big.roundDown);
-  const tradeSize = kind === 'close' ? oldSize
-    : (reducing ? released : payment.gt(0) ? payment.minus(depositFee) : Big(0))
-      .mul(leverage).div(orderPrice).round(asset.szDecimals, reducing ? Big.roundUp : Big.roundDown);
+  let tradeSize: Big;
+  if (kind === 'close') {
+    tradeSize = oldSize;
+  } else if (kind === 'reduce') {
+    const mid = Number(asset.context.midPx ?? asset.context.markPx);
+    const lotsPerCoin = 10 ** asset.szDecimals;
+    // Match the build's ceilHyperliquidPerpsSize tolerance at whole-lot boundaries.
+    tradeSize = Big(Math.ceil(Number(released) * leverage / mid * lotsPerCoin - 1e-8)).div(lotsPerCoin);
+  } else {
+    tradeSize = payment.gt(0)
+      ? (budget ? target : payment.minus(depositFee)).mul(leverage).div(price).round(asset.szDecimals, Big.roundDown)
+      : Big(0);
+  }
   if (kind === 'reduce' && released.lte(fee)) {
     throw Object.assign(new Error('PerpsAmountTooSmall'), { minimumReduction: fee.toFixed() });
   }
@@ -503,6 +779,7 @@ export function resolvePerpsDraft(params: {
     leverage,
     previousLeverage: position?.raw.leverage.value,
     isCross: position?.raw.leverage.type === 'cross',
+    ...(budget && { spendBudget: draft.amount }),
     inputAmount: target.round(6, Big.roundDown).toFixed(),
     collateral: target.toFixed(),
     previousCollateral: position?.collateral,
@@ -520,8 +797,8 @@ export function resolvePerpsDraft(params: {
     liquidationPrice: position?.raw.liquidationPx ?? undefined,
     paymentAmount: payment.toFixed(),
     receiveStatus: reducing ? 'pending' : undefined,
-    // The released margin of a reduce or close crosses the same CCTP bridge as a deposit.
-    bridgeFee: !fromBalance && (payment.gt(0) || reducing) ? fee.toFixed() : '0',
+    ...(shouldKeepProceeds && { withdrawToWallet: false }),
+    bridgeFee: !fromBalance && !shouldKeepProceeds && (payment.gt(0) || reducing) ? fee.toFixed() : '0',
     createdAt: now,
     expiresAt: now + PERPS_QUOTE_LIFETIME,
   };
@@ -531,23 +808,25 @@ export function resolvePerpsDraft(params: {
   // mid, which the catalogue's mark can lag, and sets its limit within the room to the worst price. A move of the
   // price before the build moves both.
   if (kind === 'reduce') {
-    const reference = Big(quote.referencePrice!);
-    const size = released.mul(leverage).div(reference).round(asset.szDecimals, Big.roundUp);
     const limit = getPerpsReviewedLimitPrice(
-      reference, asset.szDecimals, isPerpsQuoteBuying(quote), getPerpsBuildSlippage(quote, asset),
+      Big(quote.referencePrice!), asset.szDecimals, isPerpsQuoteBuying(quote), getPerpsBuildSlippage(quote, asset),
     );
-    if (size.mul(limit).lt(minPositionMargin)) throw new Error('PerpsOrderTooSmall');
+    if (tradeSize.mul(limit).lt(minPositionMargin)) throw new Error('PerpsOrderTooSmall');
   }
   // Execution narrows this to the room left before `quote.worstPrice`
   const common = { chain: asset.chain, address, asset: asset.id, slippage: Number(PERPS_BUILD_PRICE_TOLERANCE) };
   const funding = fromBalance ? { fundingSource: 'balance' as const } : undefined;
   if (kind === 'open' && fromBalance) {
-    quote.openFromBalance = { ...common, side, amount: payment.toFixed(), leverage, isCross: false };
+    quote.openFromBalance = {
+      ...common, side, amount: budget?.depositAmount ?? payment.toFixed(), leverage, isCross: false,
+      ...(budget && { orderMargin: budget.orderMargin }),
+    };
   } else if (kind === 'open') {
     quote.open = {
       ...common,
       side,
       depositAmount: payment.toFixed(),
+      ...(budget && { orderMargin: budget.orderMargin }),
       leverage,
       isCross: false,
     };
@@ -647,6 +926,61 @@ export function normalizePerpsSlippage(slippage?: number) {
   return Math.min(slippage, Number(PERPS_REVIEW_PRICE_TOLERANCE));
 }
 
+function isSameAmount(before?: string, after?: string) {
+  return before !== undefined && after !== undefined && Big(before).eq(after);
+}
+
+export function isSameReviewedPosition(previous: ApiPerpsQuote, quote: ApiPerpsQuote) {
+  return previous.accountId === quote.accountId && previous.assetId === quote.assetId
+    && previous.kind === quote.kind && previous.side === quote.side
+    && (!isPerpsMarginChange(quote.kind) || previous.entryPrice === quote.entryPrice)
+    && previous.previousLeverage === quote.previousLeverage && previous.isCross === quote.isCross
+    && (previous.previousSize === quote.previousSize || isSameAmount(previous.previousSize, quote.previousSize));
+}
+
+export function didNetworkFeeIncrease(
+  before: ApiPerpsQuote['networkFeeLimit'], after: ApiPerpsQuote['networkFeeLimit'],
+) {
+  return before && after && before.isUsdc === after.isUsdc && BigInt(after.amount) > BigInt(before.amount);
+}
+
+/**
+ * The worst price a confirmation of `previous` authorizes for the open that renews it, or `undefined` when the user has
+ * to review again. Consent carries over only for the same lots, funding route and price protection with no higher fee.
+ */
+export function getPerpsConfirmedWorstPrice(previous: ApiPerpsQuote, quote: ApiPerpsQuote): string | undefined {
+  const confirmed = previous.confirmedWorstPrice ?? previous.worstPrice;
+  if (quote.kind !== 'open' || !quote.spendBudget || !quote.worstPrice || !confirmed) return undefined;
+
+  const isBuying = isPerpsQuoteBuying(quote);
+  const needsCap = isBuying ? Big(quote.worstPrice).gt(confirmed) : Big(quote.worstPrice).lt(confirmed);
+  // The start of a routed order takes no price from the confirmation
+  if (needsCap && (quote.route || !quote.referencePrice
+    || (isBuying ? Big(quote.referencePrice).gte(confirmed) : Big(quote.referencePrice).lte(confirmed)))) {
+    return undefined;
+  }
+
+  const didPaymentIncrease = Big(getPerpsPaymentAmount(quote)).gt(getPerpsPaymentAmount(previous));
+  const before = previous.swapDeposit;
+  const after = quote.swapDeposit;
+  // The first renewal can use up the tolerance, so a later one of the same confirmation has none
+  const tolerance = previous.confirmedWorstPrice ? 0 : PERPS_RENEWED_CREDIT_TOLERANCE;
+  const didSwapWorsen = before && after && (Big(after.amountIn).gt(before.amountIn)
+    || Big(after.amountOut).lt(Big(before.amountOut).mul(1 - tolerance)));
+  const didServiceFeeIncrease = (quote.builderFee ?? HYPERLIQUID_BUILDER_ORDER_FEE)
+    > (previous.builderFee ?? HYPERLIQUID_BUILDER_ORDER_FEE);
+  if (didPaymentIncrease || didSwapWorsen || didServiceFeeIncrease
+    || didNetworkFeeIncrease(previous.networkFeeLimit, quote.networkFeeLimit)
+    || !isSameAmount(previous.orderSize, quote.orderSize) || !isSameReviewedPosition(previous, quote)
+    || quote.funding !== previous.funding || quote.spendBudget !== previous.spendBudget
+    || quote.leverage !== previous.leverage || quote.slippage !== previous.slippage
+    || quote.networkFeeLimit?.isUsdc !== previous.networkFeeLimit?.isUsdc
+    || quote.switchesToUnified !== previous.switchesToUnified || quote.wireAssetIndex !== previous.wireAssetIndex
+    || quote.swapDeposit?.tokenId !== previous.swapDeposit?.tokenId) return undefined;
+
+  return needsCap ? confirmed : quote.worstPrice;
+}
+
 /** Whether the quote's order buys: an open or increase of a long, or a reduce or close of a short. */
 export function isPerpsQuoteBuying(quote: Pick<ApiPerpsQuote, 'kind' | 'side'>) {
   const reducing = quote.kind === 'reduce' || quote.kind === 'close';
@@ -654,9 +988,8 @@ export function isPerpsQuoteBuying(quote: Pick<ApiPerpsQuote, 'kind' | 'side'>) 
 }
 
 /**
- * The slippage to ask of a build so that its limit stays within `quote.worstPrice`. The backend applies it to its own
- * mid, so this is a share of the room the market leaves before that price, and the rest lets the mid move until the
- * build. A market already past the worst price would not fill: the review has to be confirmed again at the new price.
+ * Reject an order once the market reaches the reviewed worst price. A reduction is sized at the current mid,
+ * so its slippage can use only the room left between that mid and the reviewed limit.
  */
 export function getPerpsBuildSlippage(quote: ApiPerpsQuote, asset: ApiPerpsListedAsset): number | undefined {
   if (quote.worstPrice === undefined) return undefined;
@@ -692,7 +1025,7 @@ export function applyPerpsWorstPrice(quote: ApiPerpsQuote, asset: ApiPerpsListed
   quote.referencePrice = reference;
 }
 
-/** Only an open is sized at its reviewed price. A resize or close uses the live mid. */
+/** Check position changes against the current mid as well as the reviewed worst price */
 function getPerpsOrderReference(quote: ApiPerpsQuote, asset: ApiPerpsListedAsset) {
   const mid = asset.context.midPx ?? asset.context.markPx;
   return Big(quote.kind === 'open' ? quote.referencePrice ?? mid : mid);
@@ -707,11 +1040,12 @@ export function validatePerpsOrderSize(quote: ApiPerpsQuote, asset: ApiPerpsList
     return;
   }
   const reducing = quote.kind === 'reduce';
-  // Balance and Near Intents post the whole payment. A CCTP deposit posts its credit after the bridge fee.
-  const postsFullMargin = quote.funding === 'balance' || quote.funding === 'nearIntents';
+  // Balance and swap deposits post the whole payment. A CCTP deposit posts its credit after the bridge fee.
+  const postsFullMargin = quote.funding === 'balance' || isPerpsSwapFunding(quote.funding);
 
   const collateral = reducing ? Big(quote.modify?.depositAmount ?? '0')
-    : Big(quote.paymentAmount).minus(postsFullMargin ? 0 : PERPS_CCTP_FORWARD_FEE_USDC);
+    : quote.spendBudget ? Big(quote.inputAmount)
+      : Big(quote.paymentAmount).minus(postsFullMargin ? 0 : PERPS_CCTP_FORWARD_FEE_USDC);
 
   const reference = getPerpsOrderReference(quote, asset);
   const referenceSize = collateral.mul(quote.leverage).div(reference);
@@ -720,7 +1054,7 @@ export function validatePerpsOrderSize(quote: ApiPerpsQuote, asset: ApiPerpsList
   const minimum = referenceSize.div(Big(1).plus(slippage)).minus(lot);
   const maximum = referenceSize.div(Big(1).minus(slippage)).plus(reducing ? lot : 0);
   if (collateral.lte(0) || size.lt(minimum) || size.gt(maximum)
-    || (reducing && (!quote.previousSize || size.gt(quote.previousSize)))) {
+    || (reducing && (!quote.previousSize || size.gte(quote.previousSize)))) {
     throw new Error('PerpsReviewChanged');
   }
 }
@@ -778,7 +1112,7 @@ export function validatePerpsReviewedBuild(
     marketReferencePrice?: string;
     action?: Record<string, unknown>;
     deposit?: ApiPerpsCctpDeposit;
-    nearIntents?: { correlationId?: string; depositAddress?: string; depositMemo?: string };
+    swapDeposit?: Pick<ApiPerpsSwapDeposit, 'source' | 'depositAddress'>;
     spotToPerp?: { action: Record<string, unknown> };
     setAbstraction?: { action: Record<string, unknown> };
     updateLeverage?: { action: Record<string, unknown> };
@@ -791,19 +1125,43 @@ export function validatePerpsReviewedBuild(
   if (asset.id !== quote.assetId || quote.wireAssetIndex !== wireAssetIndex) {
     throw new Error('PerpsReviewChanged');
   }
-  const fromBalance = quote.funding === 'balance';
-  const fromNearIntents = quote.funding === 'nearIntents';
-  if (fromBalance && (build.deposit || build.spotToPerp)) throw new Error('PerpsReviewChanged');
+  const isFromBalance = quote.funding === 'balance';
+  const isFromSwap = isPerpsSwapFunding(quote.funding);
+  if (isFromBalance && (build.deposit || build.spotToPerp)) throw new Error('PerpsReviewChanged');
 
-  if (fromNearIntents && (
+  if (isFromSwap && (
     build.deposit
     || build.spotToPerp
-    || !build.nearIntents?.depositAddress
+    || !build.swapDeposit?.depositAddress
+    || build.swapDeposit.source !== quote.funding
   )) {
     throw new Error('PerpsReviewChanged');
   }
 
   if (Boolean(build.setAbstraction) !== Boolean(quote.switchesToUnified)) throw new Error('PerpsReviewChanged');
+  if (isPerpsMarginChange(quote.kind)) {
+    if (quote.isCross || wireAssetIndex === undefined || build.action || build.updateLeverage || build.setAbstraction
+      || (quote.kind === 'marginRemoval' && !isFromBalance) || (!isFromSwap && build.swapDeposit)) {
+      throw new Error('PerpsReviewChanged');
+    }
+    const amount = Big(quote.paymentAmount).minus(quote.bridgeFee);
+    if (!isFromBalance && !isFromSwap) {
+      if (!build.deposit || !quote.marginTopUp || !Big(quote.bridgeFee).eq(PERPS_CCTP_FORWARD_FEE_USDC)) {
+        throw new Error('PerpsReviewChanged');
+      }
+      assertPerpsCctpDepositIntegrity(build.deposit, quote.marginTopUp.address, quote.paymentAmount);
+    } else if (!Big(quote.bridgeFee).eq(0)) {
+      throw new Error('PerpsReviewChanged');
+    }
+    if (!amount.gt(0) || !amount.eq(amount.round(6))
+      || (quote.marginTopUp?.amount !== undefined && !amount.eq(quote.marginTopUp.amount))) {
+      throw new Error('PerpsReviewChanged');
+    }
+    assertPerpsIsolatedMarginChange(
+      build.updateIsolatedMargin?.action, wireAssetIndex, amount, quote.kind === 'marginRemoval',
+    );
+    return;
+  }
   const leverageAction = build.updateLeverage?.action;
   if (quote.kind === 'open' && !leverageAction) throw new Error('PerpsReviewChanged');
   if (
@@ -815,15 +1173,15 @@ export function validatePerpsReviewedBuild(
     throw new Error('PerpsReviewChanged');
   }
   if (quote.kind === 'leverage') {
-    if (!leverageAction || build.action) throw new Error('PerpsReviewChanged');
-    if (fromBalance) {
+    if (!leverageAction || build.action || wireAssetIndex === undefined) throw new Error('PerpsReviewChanged');
+    if (isFromBalance) {
       const margin = Big(quote.paymentAmount);
       // A cross position margins the new leverage from the balance itself; only an isolated one is topped up.
       if (quote.isCross || margin.eq(0)) {
         if (build.updateIsolatedMargin) throw new Error('PerpsReviewChanged');
         return;
       }
-      assertPerpsIsolatedMarginTopUp(build.updateIsolatedMargin?.action, leverageAction, margin);
+      assertPerpsIsolatedMarginChange(build.updateIsolatedMargin?.action, wireAssetIndex, margin);
       return;
     }
     const depositAmount = String(quote.modify?.depositAmount ?? '0');
@@ -836,8 +1194,8 @@ export function validatePerpsReviewedBuild(
     const address = quote.modify?.address;
     if (!build.deposit || !address) throw new Error('PerpsReviewChanged');
     assertPerpsCctpDepositIntegrity(build.deposit, address, depositAmount);
-    assertPerpsIsolatedMarginTopUp(
-      build.updateIsolatedMargin?.action, leverageAction, Big(depositAmount).minus(PERPS_CCTP_FORWARD_FEE_USDC),
+    assertPerpsIsolatedMarginChange(
+      build.updateIsolatedMargin?.action, wireAssetIndex, Big(depositAmount).minus(PERPS_CCTP_FORWARD_FEE_USDC),
     );
     return;
   }
@@ -867,9 +1225,11 @@ export function validatePerpsReviewedBuild(
     throw new Error('PerpsReviewChanged');
   }
   validatePerpsOrderSize(quote, asset, size.toFixed());
-  if (quote.kind === 'open' && size.gt(quote.size)) throw new Error('PerpsReviewChanged');
+  if (quote.kind === 'open' && (quote.spendBudget ? !size.eq(quote.size) : size.gt(quote.size))) {
+    throw new Error('PerpsReviewChanged');
+  }
 
-  if (fromBalance || fromNearIntents) return;
+  if (isFromBalance || isFromSwap) return;
 
   if (quote.kind === 'open' || quote.kind === 'increase') {
     const address = quote.open?.address ?? quote.modify?.address;
@@ -882,18 +1242,19 @@ export function validatePerpsReviewedBuild(
   } else if (build.deposit) throw new Error('PerpsReviewChanged');
 }
 
-/** `updateIsolatedMargin` adds exactly `margin` to the position whose leverage the same build changes. */
-function assertPerpsIsolatedMarginTopUp(
+function assertPerpsIsolatedMarginChange(
   marginAction: Record<string, unknown> | undefined,
-  leverageAction: Record<string, unknown>,
+  assetIndex: number,
   margin: Big,
+  isRemoval = false,
 ) {
-  const ntli = margin.mul(1_000_000).round(0, Big.roundHalfUp);
+  const ntli = margin.mul(isRemoval ? -1_000_000 : 1_000_000).round(0, Big.roundHalfUp);
   if (
     marginAction?.type !== 'updateIsolatedMargin'
-    || marginAction.asset !== leverageAction.asset
+    || marginAction.asset !== assetIndex
     || marginAction.isBuy !== true
     || typeof marginAction.ntli !== 'number'
+    || !Number.isSafeInteger(marginAction.ntli) || !margin.gt(0) || !marginAction.ntli
     || !ntli.eq(marginAction.ntli)
   ) {
     throw new Error('PerpsReviewChanged');

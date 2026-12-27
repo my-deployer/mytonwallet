@@ -12,9 +12,10 @@ import type {
   AgentConversationComposerProps,
   AgentConversationSession,
   AgentConversationSessionStore,
+  AgentConversationSnowfall,
 } from './AgentConversationShell';
 
-import { ANIMATION_LEVEL_MAX } from '../../config';
+import { ANIMATION_LEVEL_MAX, ANIMATION_LEVEL_MIN } from '../../config';
 import { requestMutation } from '../../lib/fasterdom/fasterdom';
 import {
   disableStrict, enableStrict, getPhase, setHandler, setPhase,
@@ -121,6 +122,7 @@ interface RenderShellOptions {
   hints?: AgentHint[];
   isInitialLoadComplete?: boolean;
   hasOpeningQuestion?: boolean;
+  hasHistoryPlaceholder?: boolean;
   isInputDisabled?: boolean;
   isQueueing?: boolean;
   canStop?: boolean;
@@ -162,12 +164,30 @@ interface RenderShellOptions {
   onDissolveStart?: NoneToVoidFunction;
   session?: AgentConversationSessionStore;
   noLiveTail?: boolean;
+  snowfall?: AgentConversationSnowfall;
+}
+
+/** A flake drawn on a canvas of the snow, at its center in the canvas's CSS pixels */
+interface DrawnFlake {
+  x: number;
+  y: number;
+}
+
+/** The canvases of the snow: its own behind the messages, and those over the header's and the composer's backdrops */
+type SnowCanvasName = 'snow' | 'header' | 'composer';
+
+interface CanvasBox {
+  top: number;
+  width: number;
+  height: number;
 }
 
 let nextAnimationFrameId = 0;
 let pendingAnimationFrames = new Map<number, FrameRequestCallback>();
 
 describe('AgentConversationShell', () => {
+  // `restoreAllMocks` leaves the setup's `matchMedia` answering as a test made it, as when it asks to reduce motion
+  const defaultMatchMedia = jest.mocked(window.matchMedia).getMockImplementation()!;
   let root: HTMLDivElement;
   let portals: HTMLDivElement;
 
@@ -197,8 +217,11 @@ describe('AgentConversationShell', () => {
     await flushUi();
     root.remove();
     portals.remove();
+    // The dust's layer lies in the document's body, where the ghosts of dust yet to settle would stay for the next test
+    getSnapEffectLayer().remove();
     jest.useRealTimers();
     jest.restoreAllMocks();
+    jest.mocked(window.matchMedia).mockImplementation(defaultMatchMedia);
   });
 
   it('opens an Agent V2 Markdown link through the existing application navigation handler', async () => {
@@ -3488,12 +3511,13 @@ describe('AgentConversationShell', () => {
       ...actualDictation(options), phase,
     }));
     const onSendMessage = jest.fn();
-    renderShell({ onSendMessage, renderComposer: (props) => <AgentV2Composer {...props} isActive /> });
+    renderShell({
+      onSendMessage,
+      renderComposer: (props) => <AgentV2Composer {...props} isActive />,
+      session: { initial: { draft: 'A draft' }, save: jest.fn() },
+    });
     await flushUi();
     const input = root.querySelector('textarea')!;
-    input.value = 'A draft';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    await flushUi();
 
     const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
     input.dispatchEvent(event);
@@ -3503,6 +3527,514 @@ describe('AgentConversationShell', () => {
     expect(event.defaultPrevented).toBe(true);
     expect(onSendMessage).not.toHaveBeenCalled();
     expect(input.value).toBe('A draft');
+  });
+
+  describe('snow', () => {
+    // The chat is 400 px wide and 800 px tall, the header's backdrop covers its top 60 px and the composer's its
+    // bottom 100 px
+    const SHOWN_CANVASES: Record<SnowCanvasName, CanvasBox> = {
+      snow: { top: 0, width: 400, height: 800 },
+      header: { top: 0, width: 400, height: 60 },
+      composer: { top: 700, width: 400, height: 100 },
+    };
+    // A chat under another screen is not laid out
+    const NO_BOX: CanvasBox = { top: 0, width: 0, height: 0 };
+    const HIDDEN_CANVASES: Record<SnowCanvasName, CanvasBox> = { snow: NO_BOX, header: NO_BOX, composer: NO_BOX };
+    // The fastest flake falls 70 px a second, so the snow that falls in keeps to the top quarter of the chat for its
+    // first 2 seconds
+    const TOP_QUARTER = 200;
+    const LOWER_HALF = 400;
+    // A frame of the display at 30 frames a second, as often as the snow is drawn
+    const FRAME_MS = 33;
+    const FALLING_SNOW: AgentConversationSnowfall = { isFalling: true, shouldFallIn: false };
+    const SNOW_FALLING_IN: AgentConversationSnowfall = { isFalling: true, shouldFallIn: true };
+    const STOPPED_SNOW: AgentConversationSnowfall = { isFalling: false, shouldFallIn: false };
+
+    let canvasBoxes: Record<SnowCanvasName, CanvasBox>;
+    // What each canvas has drawn, frame by frame
+    let snowFrames: Map<HTMLCanvasElement, DrawnFlake[][]>;
+    let resizeObservers: Set<MockResizeObserver>;
+
+    class MockResizeObserver {
+      elements = new Set<Element>();
+      // The elements whose first size the observer has yet to report
+      unreportedElements = new Set<Element>();
+
+      constructor(private callback: ResizeObserverCallback) {
+        resizeObservers.add(this);
+      }
+
+      observe(element: Element) {
+        this.elements.add(element);
+        this.unreportedElements.add(element);
+      }
+
+      unobserve(element: Element) {
+        this.elements.delete(element);
+        this.unreportedElements.delete(element);
+      }
+
+      disconnect() {
+        this.elements.clear();
+        this.unreportedElements.clear();
+        resizeObservers.delete(this);
+      }
+
+      // The browser tells the observer the element's new size after it lays the page out
+      report(element: Element) {
+        if (!this.elements.has(element)) return;
+        this.callback([{ target: element } as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+
+      // The browser tells the observer the first size of each element it began to watch, all at once, after it next
+      // lays the page out
+      reportFirstSizes() {
+        if (!this.unreportedElements.size) return;
+        const entries = Array.from(this.unreportedElements, (target) => ({ target }) as ResizeObserverEntry);
+        this.unreportedElements.clear();
+        this.callback(entries, this as unknown as ResizeObserver);
+      }
+    }
+
+    beforeEach(() => {
+      canvasBoxes = SHOWN_CANVASES;
+      snowFrames = new Map();
+      resizeObservers = new Set();
+      jest.spyOn(window, 'ResizeObserver').mockImplementation((callback) => (
+        new MockResizeObserver(callback) as unknown as ResizeObserver
+      ));
+      jest.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(function getContext(
+        this: HTMLCanvasElement,
+      ) {
+        return createSnowContext(this);
+      } as unknown as HTMLCanvasElement['getContext']);
+      jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function getRect(this: Element) {
+        const { top, width, height } = this instanceof HTMLCanvasElement ? canvasBoxes[getCanvasName(this)] : NO_BOX;
+        return {
+          top, bottom: top + height, left: 0, right: width, x: 0, y: top, width, height, toJSON: () => undefined,
+        };
+      });
+      // The flakes are random: a fixed sequence lays out the same snow each run
+      let seed = 7;
+      jest.spyOn(Math, 'random').mockImplementation(() => {
+        seed = (seed * 16807) % 2147483647;
+        return (seed - 1) / 2147483646;
+      });
+    });
+
+    it('shows the snow behind the messages and over both backdrops, and none without motion', async () => {
+      renderSnowyShell();
+      await flushUi();
+      expect(countSnowLayers()).toBe(0);
+
+      renderSnowyShell({ snowfall: SNOW_FALLING_IN });
+      await flushUi();
+      // The snow itself, and its layers over the backdrops of the header and the composer
+      expect(countSnowLayers()).toBe(3);
+      expect(root.querySelector('[data-agent-header] canvas')).not.toBeNull();
+      expect(root.querySelector('[data-composer] canvas')).not.toBeNull();
+      const messagesElement = root.querySelector('.custom-scroll')!;
+      expect(findSnowCanvas()?.compareDocumentPosition(messagesElement)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+      renderSnowyShell({ snowfall: SNOW_FALLING_IN, animationLevel: ANIMATION_LEVEL_MIN });
+      await flushUi();
+      expect(countSnowLayers()).toBe(0);
+      renderSnowyShell({ snowfall: SNOW_FALLING_IN });
+      await flushUi();
+      expect(countSnowLayers()).toBe(3);
+
+      // The system asks to reduce motion
+      jest.mocked(window.matchMedia).mockImplementation((query) => ({
+        ...defaultMatchMedia(query),
+        matches: query === '(prefers-reduced-motion: reduce)',
+      }));
+      TeactDOM.render(undefined, root);
+      renderSnowyShell({ snowfall: SNOW_FALLING_IN });
+      await flushUi();
+      expect(countSnowLayers()).toBe(0);
+    });
+
+    it('brings the snow in at the very top of the chat as it begins', async () => {
+      renderSnowyShell({ snowfall: SNOW_FALLING_IN });
+      await runSnowFrames(2000);
+
+      const flakes = getDrawnFlakes(findSnowCanvas()!);
+      expect(flakes.length).toBeGreaterThan(0);
+      expect(flakes.every(({ y }) => y < TOP_QUARTER)).toBe(true);
+    });
+
+    it('brings no more flakes in once the snow stops, and takes the snow away once the last have faded', async () => {
+      renderSnowyShell({ snowfall: FALLING_SNOW });
+      await runSnowFrames(4000);
+      const snowCanvas = findSnowCanvas()!;
+      expect(getDrawnFlakes(snowCanvas).some(getIsNearTop)).toBe(true);
+
+      renderSnowyShell({ snowfall: STOPPED_SNOW });
+      // Those near the top as it stops fall on below in 4 seconds
+      await runSnowFrames(4000);
+      const fallingOutFrom = countFrames(snowCanvas);
+      await runSnowFrames(8000);
+
+      // 12 seconds on, the last flakes are still fading, over all three canvases
+      expect(countSnowLayers()).toBe(3);
+      const fallingOut = getDrawnFlakes(snowCanvas, fallingOutFrom);
+      expect(fallingOut.length).toBeGreaterThan(0);
+      expect(fallingOut.some(getIsNearTop)).toBe(false);
+
+      // They fade away 9 seconds after the stop over 4 seconds
+      await runSnowFrames(1500);
+      expect(countSnowLayers()).toBe(0);
+    });
+
+    it('shows the snow already falling, rather than falling in again, as motion comes back', async () => {
+      renderSnowyShell({ snowfall: SNOW_FALLING_IN });
+      await runSnowFrames(1000);
+      renderSnowyShell({ snowfall: SNOW_FALLING_IN, animationLevel: ANIMATION_LEVEL_MIN });
+      await runSnowFrames(1000);
+      expect(countSnowLayers()).toBe(0);
+
+      renderSnowyShell({ snowfall: SNOW_FALLING_IN });
+      await runSnowFrames(500);
+
+      expect(getDrawnFlakes(findSnowCanvas()!).some(({ y }) => y > LOWER_HALF)).toBe(true);
+    });
+
+    it('begins the snow that falls in only once the chat shows', async () => {
+      // The user goes to another screen as the Agent starts on the phrase: the chat slides away, still laid out, and is
+      // then hidden under that screen
+      renderSnowyShell({ isActive: false, snowfall: SNOW_FALLING_IN });
+      await runSnowFrames(300);
+      canvasBoxes = HIDDEN_CANVASES;
+      reportResize(findSnowCanvas()!);
+      await runSnowFrames(20000);
+
+      canvasBoxes = SHOWN_CANVASES;
+      renderSnowyShell({ snowfall: SNOW_FALLING_IN });
+      reportResize(findSnowCanvas()!);
+      await runSnowFrames(2000);
+
+      const flakes = getDrawnFlakes(findSnowCanvas()!);
+      expect(flakes.length).toBeGreaterThan(0);
+      expect(flakes.every(({ y }) => y < TOP_QUARTER)).toBe(true);
+    });
+
+    it('keeps the snow of a chat that slides away falling until the chat is hidden', async () => {
+      renderSnowyShell({ snowfall: FALLING_SNOW });
+      await runSnowFrames(1000);
+      const snowCanvas = findSnowCanvas()!;
+
+      // Another screen comes in, and the chat slides away
+      renderSnowyShell({ isActive: false, snowfall: FALLING_SNOW });
+      await runSnowFrames(300);
+      const slideFrom = countFrames(snowCanvas);
+      await runSnowFrames(1000);
+      const slideFrames = getFrames(snowCanvas, slideFrom);
+      // About 30 frames a second, with the flakes moving between them
+      expect(slideFrames.length).toBeGreaterThan(20);
+      expect(slideFrames.at(-1)).not.toEqual(slideFrames[0]);
+
+      // The slide is over, and the chat is hidden
+      canvasBoxes = HIDDEN_CANVASES;
+      reportResize(snowCanvas);
+      await runSnowFrames(300);
+      const hiddenFrom = countFrames(snowCanvas);
+      await runSnowFrames(2000);
+      expect(countFrames(snowCanvas)).toBe(hiddenFrom);
+    });
+
+    it('stops drawing the snow behind the app\'s lock, and goes on once the app unlocks', async () => {
+      renderSnowyShell({ snowfall: FALLING_SNOW });
+      await runSnowFrames(1000);
+      const snowCanvas = findSnowCanvas()!;
+
+      renderSnowyShell({ snowfall: { ...FALLING_SNOW, isPaused: true } });
+      await runSnowFrames(300);
+      const lockedFrom = countFrames(snowCanvas);
+      await runSnowFrames(3000);
+      expect(countFrames(snowCanvas)).toBe(lockedFrom);
+      // Nor does the window resizing or moving to another screen behind the lock draw it
+      reportResize(snowCanvas);
+      changePixelRatio(2);
+      await runSnowFrames(300);
+      expect(countFrames(snowCanvas)).toBe(lockedFrom);
+
+      renderSnowyShell({ snowfall: { ...FALLING_SNOW, isPaused: false } });
+      await runSnowFrames(1000);
+      expect(countFrames(snowCanvas)).toBeGreaterThan(lockedFrom + 20);
+    });
+
+    it('begins the snow that falls in behind the app\'s lock only once the app unlocks', async () => {
+      renderSnowyShell({ snowfall: { ...SNOW_FALLING_IN, isPaused: true } });
+      await runSnowFrames(20000);
+
+      renderSnowyShell({ snowfall: SNOW_FALLING_IN });
+      await runSnowFrames(2000);
+
+      const flakes = getDrawnFlakes(findSnowCanvas()!);
+      expect(flakes.length).toBeGreaterThan(0);
+      expect(flakes.every(({ y }) => y < TOP_QUARTER)).toBe(true);
+    });
+
+    it('stops drawing the snow while the page is hidden, and goes on once it shows', async () => {
+      renderSnowyShell({ snowfall: FALLING_SNOW });
+      await runSnowFrames(1000);
+      const snowCanvas = findSnowCanvas()!;
+
+      // The tab is switched away
+      const isHidden = jest.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+      document.dispatchEvent(new Event('visibilitychange'));
+
+      try {
+        await runSnowFrames(300);
+        const hiddenFrom = countFrames(snowCanvas);
+        await runSnowFrames(3000);
+        expect(countFrames(snowCanvas)).toBe(hiddenFrom);
+
+        isHidden.mockReturnValue(false);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await runSnowFrames(1000);
+        expect(countFrames(snowCanvas)).toBeGreaterThan(hiddenFrom + 20);
+      } finally {
+        // The page shows again for the tests that follow
+        isHidden.mockRestore();
+        document.dispatchEvent(new Event('visibilitychange'));
+      }
+    });
+
+    it('shows the snow once the loading bubbles are gone', async () => {
+      renderSnowyShell({
+        snowfall: FALLING_SNOW, hasHistoryPlaceholder: true, isInitialLoadComplete: false, messages: [],
+      });
+      mockScrollGeometry(root.querySelector('.custom-scroll')!, { scrollHeight: 800, clientHeight: 800 });
+      await runSnowFrames(1000);
+      expect(root.querySelector('[data-agent-skeleton]')).not.toBeNull();
+      expect(countSnowLayers()).toBe(0);
+
+      renderSnowyShell({ snowfall: FALLING_SNOW, hasHistoryPlaceholder: true });
+      await runSnowFrames(1000);
+      expect(root.querySelector('[data-agent-skeleton]')).toBeNull();
+      expect(countSnowLayers()).toBe(3);
+    });
+
+    it('lets the settling text of an answer show the snow behind it only while the snow shows', async () => {
+      renderSnowyShell();
+      await runSnowFrames(300);
+      expect(findShellRoot().hasAttribute('data-agent-see-through')).toBe(false);
+
+      renderSnowyShell({ snowfall: FALLING_SNOW });
+      await runSnowFrames(300);
+      expect(findShellRoot().hasAttribute('data-agent-see-through')).toBe(true);
+
+      renderSnowyShell({ snowfall: FALLING_SNOW, animationLevel: ANIMATION_LEVEL_MIN });
+      await runSnowFrames(300);
+      expect(findShellRoot().hasAttribute('data-agent-see-through')).toBe(false);
+    });
+
+    it('gives every canvas of the snow the size of what it covers as the snow shows', async () => {
+      renderSnowyShell({ snowfall: FALLING_SNOW });
+      await runSnowFrames(300);
+
+      expect(getCanvasSizes()).toEqual({
+        snow: [400, 800],
+        header: [400, 60],
+        composer: [400, 100],
+      });
+      expect(getDrawnFlakes(findHeaderCanvas()).length).toBeGreaterThan(0);
+    });
+
+    it('draws the snow over the composer\'s backdrop again at once as the composer grows', async () => {
+      renderSnowyShell({ snowfall: FALLING_SNOW });
+      await runSnowFrames(1000);
+      const snowCanvas = findSnowCanvas()!;
+      const composerCanvas = root.querySelector<HTMLCanvasElement>('[data-composer] canvas')!;
+      const composerFrom = countFrames(composerCanvas);
+
+      // The composer grows by a line, and its backdrop reaches 50 px higher
+      canvasBoxes = { ...SHOWN_CANVASES, composer: { top: 650, width: 400, height: 150 } };
+      reportResize(composerCanvas);
+
+      expect([composerCanvas.width, composerCanvas.height]).toEqual([400, 150]);
+      expect(countFrames(composerCanvas)).toBeGreaterThan(composerFrom);
+      // The flakes behind the messages, on the backdrop's canvas, which begins 650 px down the chat
+      const flakes = getLastFrame(composerCanvas);
+      const snowFlakes = getLastFrame(snowCanvas);
+      expect(flakes.length).toBeGreaterThan(0);
+      expect(flakes.every((flake) => snowFlakes.some(({ x, y }) => (
+        Math.abs(x - flake.x) < 0.01 && Math.abs(y - 650 - flake.y) < 0.01
+      )))).toBe(true);
+    });
+
+    it('draws the snow over the header\'s backdrop again at once as only the header grows', async () => {
+      renderSnowyShell({ snowfall: FALLING_SNOW });
+      await runSnowFrames(1000);
+      const snowCanvas = findSnowCanvas()!;
+      const headerCanvas = findHeaderCanvas();
+      const headerFrom = countFrames(headerCanvas);
+
+      // The header's backdrop reaches 60 px lower, over the chat that keeps its size
+      canvasBoxes = { ...SHOWN_CANVASES, header: { top: 0, width: 400, height: 120 } };
+      reportResize(headerCanvas);
+
+      expect([headerCanvas.width, headerCanvas.height]).toEqual([400, 120]);
+      expect(countFrames(headerCanvas)).toBeGreaterThan(headerFrom);
+      // The flakes of the snow's top 120 px, which begins where the header's backdrop does, some of them well below
+      // the backdrop's old bottom at 60 px
+      const flakes = getLastFrame(headerCanvas);
+      const snowFlakes = getLastFrame(snowCanvas);
+      expect(flakes.some(({ y }) => y > 90)).toBe(true);
+      expect(flakes.every((flake) => snowFlakes.some(({ x, y }) => (
+        Math.abs(x - flake.x) < 0.01 && Math.abs(y - flake.y) < 0.01
+      )))).toBe(true);
+    });
+
+    it('draws every canvas of the snow at the new pixel ratio as the window moves to another screen', async () => {
+      renderSnowyShell({ snowfall: FALLING_SNOW });
+      await runSnowFrames(300);
+
+      changePixelRatio(2);
+
+      expect(getCanvasSizes()).toEqual({
+        snow: [800, 1600],
+        header: [800, 120],
+        composer: [800, 200],
+      });
+    });
+
+    function renderSnowyShell(options: RenderShellOptions = {}) {
+      renderShell({
+        animationLevel: ANIMATION_LEVEL_MAX,
+        messages: [MESSAGE],
+        renderComposer: (props) => <div data-composer>{props.backdrop}</div>,
+        ...options,
+      });
+    }
+
+    function countSnowLayers() {
+      return root.querySelectorAll('canvas').length;
+    }
+
+    function findShellRoot() {
+      return root.querySelector('[data-agent-conversation]')!;
+    }
+
+    function findSnowCanvas() {
+      return root.querySelector<HTMLCanvasElement>('[data-agent-conversation] > canvas') ?? undefined;
+    }
+
+    function findHeaderCanvas() {
+      return root.querySelector<HTMLCanvasElement>('[data-agent-header] canvas')!;
+    }
+
+    function getCanvasSizes() {
+      const [snow, header, composer] = [
+        findSnowCanvas()!,
+        findHeaderCanvas(),
+        root.querySelector<HTMLCanvasElement>('[data-composer] canvas')!,
+      ].map(({ width, height }) => [width, height]);
+      return { snow, header, composer };
+    }
+
+    function getCanvasName(canvas: HTMLCanvasElement): SnowCanvasName {
+      if (canvas.closest('[data-agent-header]')) return 'header';
+      if (canvas.closest('[data-composer]')) return 'composer';
+      return 'snow';
+    }
+
+    /**
+     * A 2D context that keeps what is drawn on its canvas: clearing the canvas begins a frame, and each image drawn
+     * is a flake at the place the transform moves it to
+     */
+    function createSnowContext(canvas: HTMLCanvasElement) {
+      const frames: DrawnFlake[][] = snowFrames.get(canvas) ?? [];
+      snowFrames.set(canvas, frames);
+      let matrix = [1, 0, 0, 1, 0, 0];
+      const ignore = () => undefined;
+      return {
+        canvas,
+        globalAlpha: 1,
+        setTransform: (...values: number[]) => {
+          matrix = values;
+        },
+        clearRect: () => {
+          frames.push([]);
+        },
+        drawImage: () => {
+          // The transform scales by the pixel ratio and turns the flake, and moves it to its center
+          const [, , c, d, e, f] = matrix;
+          const pixelRatio = Math.hypot(c, d);
+          frames[frames.length - 1]?.push({ x: e / pixelRatio, y: f / pixelRatio });
+        },
+        // What the flakes' images are drawn with
+        createRadialGradient: () => ({ addColorStop: ignore }),
+        beginPath: ignore,
+        closePath: ignore,
+        moveTo: ignore,
+        lineTo: ignore,
+        arc: ignore,
+        fill: ignore,
+        stroke: ignore,
+        translate: ignore,
+        scale: ignore,
+        rotate: ignore,
+        save: ignore,
+        restore: ignore,
+      } as unknown as CanvasRenderingContext2D;
+    }
+
+    function getFrames(canvas: HTMLCanvasElement, fromFrame = 0) {
+      return (snowFrames.get(canvas) ?? []).slice(fromFrame);
+    }
+
+    function countFrames(canvas: HTMLCanvasElement) {
+      return getFrames(canvas).length;
+    }
+
+    function getLastFrame(canvas: HTMLCanvasElement) {
+      return getFrames(canvas).at(-1) ?? [];
+    }
+
+    // The flakes of every frame the canvas has drawn since `fromFrame`
+    function getDrawnFlakes(canvas: HTMLCanvasElement, fromFrame = 0) {
+      return getFrames(canvas, fromFrame).flat();
+    }
+
+    function getIsNearTop({ y }: DrawnFlake) {
+      return y < 30;
+    }
+
+    /**
+     * Runs the frames of `duration` ms, 30 a second, each called with the time it runs at, as the browser does. After
+     * the callbacks of each frame the page is laid out, and the observers report the first sizes of the elements they
+     * began to watch.
+     */
+    async function runSnowFrames(duration: number) {
+      for (let elapsed = 0; elapsed < duration; elapsed += FRAME_MS) {
+        await jest.advanceTimersByTimeAsync(FRAME_MS);
+        const callbacks = Array.from(pendingAnimationFrames.values());
+        pendingAnimationFrames.clear();
+        callbacks.forEach((callback) => callback(performance.now()));
+        Array.from(resizeObservers).forEach((observer) => observer.reportFirstSizes());
+        await Promise.resolve();
+      }
+    }
+
+    function reportResize(element: Element) {
+      resizeObservers.forEach((observer) => observer.report(element));
+    }
+
+    // Moves the window to a screen of another pixel ratio, where the query of the old one stops matching
+    function changePixelRatio(pixelRatio: number) {
+      jest.replaceProperty(window, 'devicePixelRatio', pixelRatio);
+      jest.mocked(window.matchMedia).mock.results.forEach(({ type: resultType, value }) => {
+        if (resultType !== 'return' || !value.media.startsWith('(resolution:')) return;
+
+        const removedListeners = jest.mocked(value.removeEventListener).mock.calls.map(([, listener]) => listener);
+        jest.mocked(value.addEventListener).mock.calls.forEach(([type, listener]) => {
+          if (type !== 'change' || removedListeners.includes(listener)) return;
+          (listener as EventListener)(new Event('change'));
+        });
+      });
+    }
   });
 
   it('restores a saved scroll anchor beyond the initial rendered window', async () => {
@@ -3639,6 +4171,7 @@ describe('AgentConversationShell', () => {
     hints,
     isInitialLoadComplete = true,
     hasOpeningQuestion,
+    hasHistoryPlaceholder,
     isInputDisabled = false,
     isQueueing,
     canStop,
@@ -3680,6 +4213,7 @@ describe('AgentConversationShell', () => {
     onDissolveStart,
     session,
     noLiveTail,
+    snowfall,
   }: RenderShellOptions = {}) {
     // The app renders inside the mutate phase, where layout effects may use `forceMeasure`
     const previousPhase = getPhase();
@@ -3695,6 +4229,7 @@ describe('AgentConversationShell', () => {
             hints,
             isInitialLoadComplete,
             hasOpeningQuestion,
+            hasHistoryPlaceholder,
             isRunActive,
             queuedMessageCount,
             textRevealPresentations,
@@ -3739,6 +4274,7 @@ describe('AgentConversationShell', () => {
           }}
           session={session}
           noLiveTail={noLiveTail}
+          snowfall={snowfall}
         />,
         root,
       );

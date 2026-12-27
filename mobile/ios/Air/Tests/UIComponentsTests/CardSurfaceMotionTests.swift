@@ -57,13 +57,13 @@ struct CardSurfaceMotionTests {
             driver.input = .sweep
             driver.borderShineEnabled = true
             driver.shineStyle = .radial
-            driver.gramReflectionMode = .telegramV2
+            driver.gramwalletReflectionMode = .telegramV2
             let resting = light
             driver.setActive(true, animated: true)
             #expect(light == resting)
             for _ in 0..<(fps / 10) { driver.advanceFrame(by: 1 / Double(fps)) }
             #expect(light.borderTilt != .zero)
-            #expect(light.gramReflection != nil)
+            #expect(light.gramwalletReflection != nil)
             results.append(light)
             driver.setActive(false)
             #expect(light == resting)
@@ -71,19 +71,19 @@ struct CardSurfaceMotionTests {
             #expect(light == resting, "A queued activation must not restart after reuse")
         }
         #expect(abs(results[0].borderTilt!.x - results[2].borderTilt!.x) < 0.03)
-        #expect(abs(results[0].gramReflection!.rotation - results[2].gramReflection!.rotation) < 0.01)
+        #expect(abs(results[0].gramwalletReflection!.rotation - results[2].gramwalletReflection!.rotation) < 0.01)
     }
 
     @Test func subpixelNoiseDoesNotHideAccumulatedSlowMovementOrOptionalTransitions() {
         var previous = CardSurfaceLight(borderTilt: .zero)
-        previous.gramReflection = .init()
+        previous.gramwalletReflection = .init()
         var tiny = previous; tiny.borderTilt = CGPoint(x: 0.00001,y: -0.00001)
-        tiny.gramReflection?.rotation = 0.00001
+        tiny.gramwalletReflection?.rotation = 0.00001
         #expect(tiny.visuallyMatches(previous))
         var publications = 0
         for index in 1...100 {
             var next = CardSurfaceLight(borderTilt: CGPoint(x: Double(index)*0.00001,y: 0))
-            next.gramReflection = .init(rotation: Double(index)*0.00001)
+            next.gramwalletReflection = .init(rotation: Double(index)*0.00001)
             if !next.visuallyMatches(previous) { previous = next; publications += 1 }
         }
         #expect(publications > 0 && publications < 10)
@@ -92,12 +92,12 @@ struct CardSurfaceMotionTests {
         #expect(!touch.visuallyMatches(previous), "A appearing/disappearing input must always be published")
     }
 
-    @Test func gramResumeUsesShortArcAcrossAngleSeam() {
+    @Test func gramwalletResumeUsesShortArcAcrossAngleSeam() {
         var start = CardSurfaceLight(), target = CardSurfaceLight()
-        start.gramReflection = .init(rotation: 179 * .pi / 180)
-        target.gramReflection = .init(rotation: -179 * .pi / 180)
+        start.gramwalletReflection = .init(rotation: 179 * .pi / 180)
+        target.gramwalletReflection = .init(rotation: -179 * .pi / 180)
         let middle = target.interpolated(from: start, progress: 0.5)
-        #expect(abs(middle.gramReflection!.rotation - .pi) < 1e-10)
+        #expect(abs(middle.gramwalletReflection!.rotation - .pi) < 1e-10)
         #expect(target.interpolated(from: start, progress: 0) == start)
         #expect(target.interpolated(from: start, progress: 1) == target)
         #expect(CardSurfaceLight.resumeProgress(elapsed: 0) == 0)

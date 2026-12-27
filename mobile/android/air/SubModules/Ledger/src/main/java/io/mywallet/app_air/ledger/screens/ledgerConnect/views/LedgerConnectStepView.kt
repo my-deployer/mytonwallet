@@ -74,6 +74,10 @@ class LedgerConnectStepView(context: Context, stepText: String) : WView(context)
         }
     }
 
+    fun setStepText(stepText: String) {
+        stepLabel.text = stepText
+    }
+
     fun setError(errorMessage: CharSequence?) {
         setSecondaryLine(errorMessage)
     }

@@ -32,6 +32,11 @@ import { ApiServerError } from '../../errors';
 import { isValidAddress } from './address';
 import { EVM_RPC_URLS, getApiChainByZerionChain, getEvmApiUrl, getZerionChainByApiChain } from './constants';
 
+export async function fetchTokenDecimals(chain: EVMChain, network: ApiNetwork, address: string) {
+  const token = new Contract(address, ['function decimals() view returns (uint8)'], getEvmProvider(network, chain));
+  return Number(await token.decimals());
+}
+
 export async function getWalletBalance(
   chain: EVMChain,
   network: ApiNetwork,
@@ -416,7 +421,7 @@ async function fetchNativeBalance(chain: EVMChain, network: ApiNetwork, address:
 // An untrackable address genuinely has no positions; return the same converged-empty shape a
 // normal empty wallet produces (native tokenId present at 0) so the balance poller emits a zero
 // update instead of leaving the previous balances stale (an empty {} yields no update at all).
-function buildEmptyEvmBalances(chain: EVMChain, isCrossChain?: boolean): ApiBalanceByTokenId {
+function buildEmptyEvmBalances(chain: EVMChain, isCrossChain: boolean): ApiBalanceByTokenId {
   const chainsForNative = (isCrossChain ? getChainsByStandard(chain) : [chain]) as EVMChain[];
   const balances: ApiBalanceByTokenId = {};
   for (const balanceChain of chainsForNative) {

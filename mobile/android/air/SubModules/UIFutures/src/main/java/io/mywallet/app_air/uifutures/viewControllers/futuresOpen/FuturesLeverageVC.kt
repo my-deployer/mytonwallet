@@ -34,7 +34,6 @@ import io.mywallet.app_air.uicomponents.widgets.showKeyboard
 import io.mywallet.app_air.uifutures.FuturesScreen
 import io.mywallet.app_air.uifutures.R
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toPriceString
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toUsdString
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
@@ -57,6 +56,7 @@ class FuturesLeverageVC(
     leverage: Int,
     private val priceTitle: String,
     private val markPrice: Double,
+    private val sizeDecimals: Int,
     estimate: Estimate?,
     private val loadEstimate: (suspend (Int) -> Estimate?)?,
     private val onDone: (Int) -> Unit
@@ -196,7 +196,11 @@ class FuturesLeverageVC(
     }
 
     private val priceRow =
-        KeyValueRowView(context, LocaleController.getString(priceTitle), markPrice.toPriceString())
+        KeyValueRowView(
+            context,
+            LocaleController.getString(priceTitle),
+            markPrice.toPriceString(sizeDecimals)
+        )
     private val liquidationRow = KeyValueRowView(
         context,
         LocaleController.getString("Liquidation Price"),
@@ -350,7 +354,7 @@ class FuturesLeverageVC(
     private fun showEstimate(estimate: Estimate?, fadeIn: Boolean = false) {
         liquidationRow.isLoading = false
         liquidationRow.setValue(
-            estimate?.liquidation?.toPriceString() ?: EMPTY_VALUE,
+            estimate?.liquidation?.toPriceString(sizeDecimals) ?: EMPTY_VALUE,
             fadeIn = fadeIn
         )
     }

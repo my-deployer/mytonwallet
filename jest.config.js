@@ -11,6 +11,7 @@ module.exports = {
     // Vite import suffixes for bundled workers, asset URLs and raw file contents
     '\\?(worker|url|raw)$': '<rootDir>/tests/staticFileMock.js',
     // `import.meta.glob` has no Jest counterpart
+    '/addons/walletStorageKeys$': '<rootDir>/tests/addonModules/walletStorageKeys.ts',
     '/apiAddonModules$': '<rootDir>/tests/addonModules/api.ts',
     '/uiAddonModules$': '<rootDir>/tests/addonModules/ui.ts',
   },

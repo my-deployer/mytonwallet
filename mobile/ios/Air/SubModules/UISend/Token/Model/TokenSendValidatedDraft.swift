@@ -59,7 +59,8 @@ struct TokenSendValidatedDraft: Equatable, Sendable {
             payload: request.payload,
             stateInit: request.stateInit,
             resolvedAddress: resolvedAddress,
-            diesel: diesel
+            diesel: diesel,
+            isAmountExact: request.isAmountExact
         )
     }
 }

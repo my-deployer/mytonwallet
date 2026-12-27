@@ -1,6 +1,5 @@
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { HDKey } from '@scure/bip32';
-import * as bip39 from 'bip39';
 
 import type {
   ApiAccountWithMnemonic,
@@ -18,7 +17,7 @@ import { logDebugError } from '../../../util/logs';
 import { pause } from '../../../util/schedulers';
 import { fetchStoredAccount } from '../../common/accounts';
 import { getKnownAddressInfo } from '../../common/addresses';
-import { getMnemonic } from '../../common/mnemonic';
+import { getMnemonic, mnemonicToBip39Seed } from '../../common/mnemonic';
 import { bytesToHex, hexToBytes } from '../../common/utils';
 import { isValidAddress, normalizeAddress } from './address';
 import {
@@ -52,15 +51,13 @@ function derivePath(pathTemplate: string, index: number) {
 function getWalletVariantForPath(
   chain: UTXOChain,
   network: ApiNetwork,
-  mnemonic: string[],
+  root: HDKey,
   pathTemplate: string,
   index: number,
   label?: string,
 ): UtxoWalletRaw {
   const path = derivePath(pathTemplate, index);
-  const seed = bip39.mnemonicToSeedSync(mnemonic.join(' '));
-  const hd = HDKey.fromMasterSeed(seed);
-  const child = hd.derive(path);
+  const child = root.derive(path);
 
   if (!child.publicKey || !child.privateKey) {
     throw new Error('Failed to derive UTXO wallet');
@@ -97,7 +94,7 @@ function toApiWallet(raw: UtxoWalletRaw): ApiUTXOWallet {
 function getWalletVariantsByPath(
   chain: UTXOChain,
   network: ApiNetwork,
-  mnemonic: string[],
+  root: HDKey,
   count: number = MULTIWALLET_BY_PATH_DEFAULT_COUNT,
   offset: number = 0,
 ): UtxoWalletRaw[] {
@@ -109,7 +106,7 @@ function getWalletVariantsByPath(
     for (let i = 0; i < count; i++) {
       const index = offset + i;
 
-      acc.push(getWalletVariantForPath(chain, network, mnemonic, pathTemplate, index, label));
+      acc.push(getWalletVariantForPath(chain, network, root, pathTemplate, index, label));
     }
 
     return acc;
@@ -134,11 +131,11 @@ function omitDiscoveryFields<T extends { path: string; index: number; label: str
 async function pickBestWallets(
   chain: UTXOChain,
   network: ApiNetwork,
-  mnemonic: string[],
+  root: HDKey,
   shouldSkipDiscovery?: boolean,
 ): Promise<UtxoWalletRaw[]> {
   const defaultPath = getDefaultUtxoDerivationPath(chain);
-  const variants = getWalletVariantsByPath(chain, network, mnemonic);
+  const variants = getWalletVariantsByPath(chain, network, root);
   const defaultWallet = variants.find((v) => v.path === defaultPath && v.index === 0);
 
   if (!defaultWallet) {
@@ -149,52 +146,48 @@ async function pickBestWallets(
     return [defaultWallet];
   }
 
-  try {
-    const withBalances = await Promise.all(
-      variants.map(async (v) => ({
-        ...v,
-        balance: await getWalletBalance(chain, network, v.address),
-      })),
-    );
+  const withBalances = await Promise.all(
+    variants.map(async (v) => ({
+      ...v,
+      balance: await getWalletBalance(chain, network, v.address),
+    })),
+  );
 
-    const withPositive = withBalances.filter((v) => v.balance > 0n);
+  const withPositive = withBalances.filter((v) => v.balance > 0n);
 
-    if (withPositive.length > 0) {
-      return withPositive.map(omitDiscoveryFields);
-    }
+  if (withPositive.length > 0) {
+    return withPositive.map(omitDiscoveryFields);
+  }
 
-    await pause(500);
+  await pause(500);
 
-    const withLastTx = await Promise.all(
-      variants.map(async (v) => ({
-        ...v,
-        balance: 0n,
-        lastTxBlock: (await getWalletLastTransaction(chain, network, v.address))?.blockTime,
-      })),
-    );
+  const withLastTx = await Promise.all(
+    variants.map(async (v) => ({
+      ...v,
+      balance: 0n,
+      lastTxBlock: (await getWalletLastTransaction(chain, network, v.address))?.blockTime,
+    })),
+  );
 
-    const withActivity = withLastTx.filter((v) => v.lastTxBlock !== undefined);
+  const withActivity = withLastTx.filter((v) => v.lastTxBlock !== undefined);
 
-    if (withActivity.length > 0) {
-      return withActivity.map(omitDiscoveryFields);
-    }
-  } catch (err) {
-    logDebugError(`utxo:${chain}:pickBestWallets`, err);
+  if (withActivity.length > 0) {
+    return withActivity.map(omitDiscoveryFields);
   }
 
   return [defaultWallet];
 }
 
-function getRawWalletFromBip39Mnemonic(
+function getRawWalletFromHdRoot(
   chain: UTXOChain,
   network: ApiNetwork,
-  mnemonic: string[],
+  root: HDKey,
   derivation?: ApiDerivation,
 ) {
   const pathTemplate = derivation?.path ?? getDefaultUtxoDerivationPath(chain);
   const index = derivation?.index ?? 0;
 
-  return getWalletVariantForPath(chain, network, mnemonic, pathTemplate, index, derivation?.label);
+  return getWalletVariantForPath(chain, network, root, pathTemplate, index, derivation?.label);
 }
 
 export async function fetchPrivateKeyString(
@@ -217,7 +210,8 @@ export async function fetchPrivateKeyString(
 
     const { network } = parseAccountId(accountId);
     const derivation = account.byChain[chain]?.derivation;
-    const raw = getRawWalletFromBip39Mnemonic(chain, network, mnemonic, derivation);
+    const root = HDKey.fromMasterSeed(mnemonicToBip39Seed(mnemonic));
+    const raw = getRawWalletFromHdRoot(chain, network, root, derivation);
 
     return bytesToHex(raw.privateKeyBytes);
   } catch (err) {
@@ -227,18 +221,20 @@ export async function fetchPrivateKeyString(
   }
 }
 
-export async function getWalletFromBip39Mnemonic(
+export async function getWalletFromBip39Seed(
   chain: UTXOChain,
   network: ApiNetwork,
-  mnemonic: string[],
+  seed: Uint8Array,
   derivation?: ApiDerivation,
   shouldSkipDiscovery?: boolean,
 ): Promise<ApiUTXOWallet[]> {
+  const root = HDKey.fromMasterSeed(seed);
+
   if (derivation) {
-    return [toApiWallet(getRawWalletFromBip39Mnemonic(chain, network, mnemonic, derivation))];
+    return [toApiWallet(getRawWalletFromHdRoot(chain, network, root, derivation))];
   }
 
-  const raws = await pickBestWallets(chain, network, mnemonic, shouldSkipDiscovery);
+  const raws = await pickBestWallets(chain, network, root, shouldSkipDiscovery);
 
   return raws.map(toApiWallet);
 }

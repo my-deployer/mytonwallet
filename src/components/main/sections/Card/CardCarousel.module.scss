@@ -1,43 +1,49 @@
+@use "sass:math";
+
+@use "../../../../styles/mixins";
+
+@use "../../../../styles/scssVariables" as v;
+
+$cardHeightPerWidth: math.div(v.$cardAspectRatioLandscape, 100%);
+$topAllowance: 3rem;
+$bottomAllowance: 1.25rem;
+
 .root {
-  pointer-events: auto;
+  pointer-events: none;
 
   isolation: isolate;
   position: relative;
   z-index: var(--z-card);
 
   width: 100%;
-  // Keep the tilt paint allowance without adding it to the layout gap below the card
-  margin: -1.25rem 0;
+  margin: (-$topAllowance) 0 (-$bottomAllowance);
 }
 
 // Observe the card face, excluding the extra paint area used by tilted cards
 .visibilityTarget {
   pointer-events: none;
   position: absolute;
-  inset: 1.25rem 0;
+  inset: $topAllowance 0 $bottomAllowance;
 }
 
 .viewport {
-  touch-action: pan-x pan-y;
-  scroll-snap-type: x mandatory;
-
-  position: relative;
-
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: none;
+  @include mixins.snap-carousel-viewport();
 
   width: calc(100% + 2 * var(--card-carousel-gutter, 1rem));
   margin-inline: calc(-1 * var(--card-carousel-gutter, 1rem));
 }
 
-.track { display: flex; gap: 0.5rem; width: max-content; padding: 1.25rem var(--card-carousel-gutter, 1rem); }
+.track {
+  display: flex;
+  gap: 0.5rem;
+  width: max-content;
+  padding: $topAllowance var(--card-carousel-gutter, 1rem) $bottomAllowance;
+}
 
 .item {
+  pointer-events: auto;
   cursor: var(--custom-cursor, grab);
   user-select: none;
-  scroll-snap-align: center;
-  scroll-snap-stop: always;
 
   position: relative;
   transform-origin: center;
@@ -45,6 +51,8 @@
   flex: none;
 
   width: var(--carousel-card-width);
+
+  @include mixins.snap-carousel-item();
 }
 
 .pose { position: relative; transform-origin: center; width: 100%; }
@@ -59,6 +67,50 @@
 
 .snapDisabled { scroll-snap-type: none; }
 
+.coverFlowViewport { touch-action: pan-y; }
+
+// In the cover flow, each card takes a slot narrower than itself, and `carouselScroll` moves it beside the slot
+.coverFlowTrack {
+  gap: 0;
+  padding-inline: calc((100% - var(--carousel-slot-width)) / 2);
+}
+
+.coverFlowItem {
+  pointer-events: none;
+  width: var(--carousel-slot-width);
+  height: calc(var(--carousel-card-width) * #{$cardHeightPerWidth});
+}
+
+.coverFlowPose {
+  pointer-events: auto;
+
+  position: absolute;
+  top: 0;
+  left: 50%;
+  // A card mounted before `carouselScroll` poses it, as before a far jump, stays hidden until then
+  transform: scale(0);
+
+  width: var(--carousel-card-width);
+  height: 100%;
+  margin-left: calc(var(--carousel-card-width) / -2);
+}
+
+.coverFlowVeil {
+  pointer-events: none;
+
+  position: absolute;
+  z-index: calc(var(--z-card) + 1);
+  inset: 0;
+
+  border-radius: var(--border-radius-card);
+
+  opacity: 0;
+  background-color: var(--color-app-background);
+}
+
+// A card beyond the mounted window stands behind a neighbour, where its placeholder must not show
+.coverFlowPlaceholder { visibility: hidden; }
+
 .edges {
   pointer-events: none;
 
@@ -66,7 +118,7 @@
   // Above the centre card, which gets `CENTER_Z_INDEX` from `carouselScroll`
   z-index: 4;
   // Fade neighbouring cards only, because the tilt paint allowance overlaps adjacent sections
-  inset: 1.25rem calc(-1 * var(--card-carousel-gutter, 1rem));
+  inset: $topAllowance calc(-1 * var(--card-carousel-gutter, 1rem)) $bottomAllowance;
 
   overflow: hidden;
 }

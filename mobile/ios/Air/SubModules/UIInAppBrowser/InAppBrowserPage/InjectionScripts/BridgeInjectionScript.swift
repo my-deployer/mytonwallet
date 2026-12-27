@@ -9,16 +9,16 @@ struct DappConnectMessageType {
 struct BridgeInjectionScript {
     static let source = """
         (function() {
-            if (window._mtwAir_invokeFunc) return;
-            window._mtwAir_promises = {};
-            window._mtwAir_eventListeners = [];
-            window._mtwAir_invokeFunc = function(name, args, resolve, reject) {
+            if (window._mywalletAir_invokeFunc) return;
+            window._mywalletAir_promises = {};
+            window._mywalletAir_eventListeners = [];
+            window._mywalletAir_invokeFunc = function(name, args, resolve, reject) {
                 const invocationId = btoa(Math.random()).substring(0, 12);
                 const timeoutMs = undefined;
                 const onResolve = typeof resolve === 'function' ? resolve : function() {};
                 const onReject = typeof reject === 'function' ? reject : function() {};
                 const timeoutId = timeoutMs ? setTimeout(() => onReject(new Error(`bridge timeout for function with name: ${name}`)), timeoutMs) : null;
-                window._mtwAir_promises[invocationId] = { resolve: onResolve, reject: onReject, timeoutId: timeoutId };
+                window._mywalletAir_promises[invocationId] = { resolve: onResolve, reject: onReject, timeoutId: timeoutId };
                 window.webkit.messageHandlers.inAppBrowserHandler.postMessage(JSON.stringify({
                     type: '\(DappConnectMessageType.invokeFunc)',
                     invocationId: invocationId,
@@ -27,13 +27,13 @@ struct BridgeInjectionScript {
                 }));
             };
             window.close = function() {
-                window._mtwAir_invokeFunc('window:close');
+                window._mywalletAir_invokeFunc('window:close');
             };
             window.addEventListener('message', function(e) {
                 try {
                     const message = JSON.parse(e.data);
                     if (message.type === '\(DappConnectMessageType.functionResponse)') {
-                        const promise = window._mtwAir_promises[message.invocationId];
+                        const promise = window._mywalletAir_promises[message.invocationId];
                         if (!promise) {
                             return;
                         }
@@ -45,10 +45,10 @@ struct BridgeInjectionScript {
                         } else {
                             promise.reject(new Error(message.data));
                         }
-                        delete window._mtwAir_promises[message.invocationId];
+                        delete window._mywalletAir_promises[message.invocationId];
                     }
                     if (message.type === '\(DappConnectMessageType.event)') {
-                        window._mtwAir_eventListeners.forEach(function(listener) {
+                        window._mywalletAir_eventListeners.forEach(function(listener) {
                             try {
                                 listener(message.event);
                             } catch (e) {}

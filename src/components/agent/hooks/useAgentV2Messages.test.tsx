@@ -38,6 +38,7 @@ import {
   publishAgentV2Update,
 } from '../../../util/agentV2Updates';
 import { parseDeeplinkTransferParams, processDeeplink } from '../../../util/deeplink';
+import * as deeplinkConstants from '../../../util/deeplink/constants';
 import { openUrl, reserveTab } from '../../../util/openUrl';
 import { pause, waitFor } from '../../../util/schedulers';
 import { openSite } from '../../../util/sites';
@@ -472,6 +473,58 @@ describe('useAgentV2Messages', () => {
     publishAgentV2Update({ kind: 'textDelta', ...routing(), messageId: ASSISTANT_MESSAGE_ID, delta: 'answer' });
     expect(await waitFor(() => result?.messages.at(-1)?.text === 'Partial answer', 10, 20)).toBe(true);
     expect(result!.messages.at(-1)?.isStreaming).toBe(true);
+  });
+
+  it.each([
+    { opening: 'for the first time', isOpenedAgain: false },
+    { opening: 'again with the history kept from the last visit', isOpenedAgain: true },
+  ])('reports the history loaded only once its first page arrives, with the run replayed to a chat opened $opening '
+    + 'ended before it', async ({ isOpenedAgain }) => {
+    const target = { kind: 'thread' as const, threadId: THREAD_ID };
+    if (isOpenedAgain) {
+      TeactDOM.render(<TargetHarness target={target} />, root);
+      expect(await waitFor(() => result?.isInitialLoadComplete === true && result.messages.length === 1, 10, 20))
+        .toBe(true);
+      TeactDOM.render(undefined, root);
+    }
+    const defaultImplementation = callApiMock.getMockImplementation()!;
+    const history = createDeferred<void>();
+    callApiMock.mockImplementation((...args) => (args[0] === 'getAgentV2Messages' && !args[2]
+      ? history.promise.then(() => defaultImplementation(...args)) as never
+      : defaultImplementation(...args)));
+    callApiMock.mockClear();
+    publishAgentV2Update({
+      kind: 'runStarted', ...routing(), threadRevision: 6, inputMessageId: INPUT_MESSAGE_ID,
+    });
+    publishAgentV2Update({
+      kind: 'messageStarted', ...routing(), messageId: ASSISTANT_MESSAGE_ID, contentKind: 'markdown',
+    });
+    publishAgentV2Update({ kind: 'textDelta', ...routing(), messageId: ASSISTANT_MESSAGE_ID, delta: 'Partial ' });
+    // The chat's snow reads each render, so none before the first page may report the history loaded
+    const reports: boolean[] = [];
+    function ReportingHarness() {
+      result = useAgentV2Messages({ isActive: true, lang, target });
+      reports.push(result.isHistoryLoaded);
+      return <div />;
+    }
+
+    TeactDOM.render(<ReportingHarness />, root);
+    expect(await waitFor(() => result?.messages.at(-1)?.text === 'Partial ', 10, 20)).toBe(true);
+    expect(callApiMock).toHaveBeenCalledWith('getAgentV2Messages', THREAD_ID);
+    expect(result!.isOpenedWithCachedHistory).toBe(isOpenedAgain);
+    expect(reports).not.toContain(true);
+
+    publishAgentV2Update({
+      kind: 'threadChanged', threadId: THREAD_ID, thread: { ...threadSummary(7), id: THREAD_ID },
+    });
+    publishAgentV2Update({
+      kind: 'messageCompleted', ...routing(), messageId: ASSISTANT_MESSAGE_ID, finishReason: 'complete',
+    });
+    expect(await waitFor(() => result?.thread?.revision === 7, 10, 20)).toBe(true);
+    expect(reports).not.toContain(true);
+
+    history.resolve();
+    expect(await waitFor(() => result?.isHistoryLoaded === true, 10, 20)).toBe(true);
   });
 
   it.each([false, true])('resolves an opening thread even after unmount (%s)', async (shouldUnmount) => {
@@ -1668,9 +1721,9 @@ describe('useAgentV2Messages', () => {
     }
 
     function notifyListedSupport() {
-      agentThreadListListeners.forEach((listener) => listener([
+      agentThreadListListeners.runCallbacks([
         { ...threadSummary(threadRevision), support: threadSupport },
-      ]));
+      ]);
     }
   });
 
@@ -7138,6 +7191,51 @@ describe('useAgentV2Messages', () => {
     expect(processDeeplinkMock).not.toHaveBeenCalled();
   });
 
+  it('fills Send from the agent\'s `mtw://send` link in Gram Wallet, whose own scheme differs', async () => {
+    const selfProtocol = jest.replaceProperty(deeplinkConstants, 'SELF_PROTOCOL', 'gramwallet://');
+    const selfUniversalUrls = jest.replaceProperty(
+      deeplinkConstants, 'SELF_UNIVERSAL_URLS', ['https://go.gramwallet.io'],
+    );
+    try {
+      jest.mocked(parseDeeplinkTransferParams).mockImplementation(
+        jest.requireActual<typeof import('../../../util/deeplink')>('../../../util/deeplink')
+          .parseDeeplinkTransferParams,
+      );
+      mockHasTokenInfo = true;
+      mockAccountState = { balances: { byTokenId: { 'ton:native': 1_000_000_000n } } };
+      resolvedAction = {
+        kind: 'sendForm',
+        url: 'mtw://send/ton:UQAzNQFFJClTGi0KWNd1KMU1ro0vlNh6vGq3_BFuo3F6_h0l'
+          + '?token=ton%3Anative&amount=250000000&text=For%20the%20coffee',
+      };
+      actionPresentationPromise = Promise.resolve(sendFormPresentation());
+      TeactDOM.render(<Harness />, root);
+      await pause(20);
+      const action = sendFormAction();
+      publishAgentV2Update({
+        kind: 'messageStarted', ...routing(), messageId: ASSISTANT_MESSAGE_ID, contentKind: 'semantic',
+      });
+      publishAgentV2Update({ kind: 'actionAvailable', ...routing(), messageId: ASSISTANT_MESSAGE_ID, action });
+      await pause(20);
+      const message = result!.messages.find(({ actions }) => actions?.some(({ id }) => id === action.id))!;
+
+      result!.activateAction(message.id, action);
+      await pause(20);
+
+      expect(mockStartTransfer).toHaveBeenCalledWith({
+        toAddress: 'UQAzNQFFJClTGi0KWNd1KMU1ro0vlNh6vGq3_BFuo3F6_h0l',
+        tokenId: 'ton:native',
+        amount: 250000000n,
+        comment: 'For the coffee',
+        shouldRequireFreshAuth: true,
+      });
+      expect(mockShowError).not.toHaveBeenCalled();
+    } finally {
+      selfProtocol.restore();
+      selfUniversalUrls.restore();
+    }
+  });
+
   it.each([
     [{ 'ton:native': 5_000_000_000n }, { amount: 5_000_000_000n }],
     [{}, {}],
@@ -7516,6 +7614,39 @@ describe('useAgentV2Messages', () => {
       expect(mockSetSwapAmountOut).not.toHaveBeenCalled();
     }
     expect(processDeeplinkMock).not.toHaveBeenCalled();
+  });
+
+  it('opens Swap inside Gram Wallet, which does not own the host of the link', async () => {
+    const selfProtocol = jest.replaceProperty(deeplinkConstants, 'SELF_PROTOCOL', 'gramwallet://');
+    const selfUniversalUrls = jest.replaceProperty(
+      deeplinkConstants, 'SELF_UNIVERSAL_URLS', ['https://go.gramwallet.io'],
+    );
+    try {
+      const action = swapAction('source');
+      resolvedAction = {
+        kind: 'openSwap',
+        url: `https://my.tt/swap?in=ton%3Anative&out=${TON_USDT_PARAM}&amount=10`,
+        tokenInId: 'ton:native',
+        tokenOutId: TON_USDT_TOKEN_ID,
+        amount: '10',
+        amountSide: 'source',
+      };
+      TeactDOM.render(<Harness />, root);
+      await pause(20);
+      publishAction(action);
+      await pause(20);
+
+      result!.activateAction(result!.messages.at(-1)!.id, action);
+      await pause(20);
+
+      expect(mockStartSwap).toHaveBeenCalledWith({
+        tokenInId: 'ton:native', tokenOutId: TON_USDT_TOKEN_ID, amountIn: '10',
+      });
+      expect(openUrlMock).not.toHaveBeenCalled();
+    } finally {
+      selfProtocol.restore();
+      selfUniversalUrls.restore();
+    }
   });
 
   it('rejects a partial Swap when its requested token disappears from the current swap catalog', async () => {

@@ -87,14 +87,6 @@ class ToastHost(context: Context) : WFrameLayout(context) {
     private fun configureActiveToast() {
         val presentation = activeToast ?: return
         val toastView = getOrCreateToastView()
-        val height = if (presentation.isLarge) {
-            ToastView.LARGE_HEIGHT_DP.dp
-        } else {
-            ToastView.HEIGHT_DP.dp
-        }
-        if (toastView.layoutParams.height != height) {
-            toastView.layoutParams = toastView.layoutParams.apply { this.height = height }
-        }
         toastView.configure(presentation) {
             presentation.onAction?.invoke()
             dismissCurrentToast()
@@ -206,8 +198,8 @@ class ToastHost(context: Context) : WFrameLayout(context) {
         }.also { toastView ->
             addView(
                 toastView,
-                LayoutParams(LayoutParams.MATCH_PARENT, ToastView.HEIGHT_DP.dp).apply {
-                    setMarginsDp(22, 12, 22, 12)
+                LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    setMarginsDp(12, 12, 12, 12)
                 }
             )
             this.toastView = toastView

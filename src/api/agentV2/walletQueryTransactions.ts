@@ -14,6 +14,7 @@ import type { WalletQueryMaterializationDependencies } from './walletQueryTypes'
 import type { AgentV2WalletSessionSnapshot } from './walletSession';
 
 import { getActivityChains, getHasFuturesWalletLeg, STAKING_TRANSACTION_TYPES } from '../../util/activities';
+import { getSupportedChains } from '../../util/chain';
 import { toDecimal } from '../../util/decimals';
 import { findNativeToken, getChainByTokenId } from '../../util/tokens';
 import { maskIdentifier, safeHumanDisplay, sanitizeText } from '../../util/untrustedText';
@@ -54,10 +55,11 @@ export async function buildTransactionList(
     throw unavailable('Wallet transactions are unavailable.');
   }
   const selectedAccounts = accounts.slice(0, MAX_ACTIVITY_ACCOUNTS);
+  const chains = getTransactionChains(args.chains, args.filters);
   const tokenId = transactionTokenId(args.filters);
   const periodStart = getTransactionPeriodStart(args.filters);
   const scans = await mapWithConcurrency(selectedAccounts, MAX_ACTIVITY_CONCURRENCY, (account) => (
-    scanTransactionAccount(dependencies, account, { tokenId, periodStart })
+    scanTransactionAccount(dependencies, account, { chains, tokenId, periodStart })
   ));
   const matching = dedupeRows(scans.flatMap(({ account, activities }) => activities.flatMap((activity) => {
     if (activity.shouldHide) return [];
@@ -396,6 +398,15 @@ function matchesTransactionFilters(row: AgentWalletDataTransactionRowV3, filters
     }
     return Boolean(row.asset && clause.values.some((selector) => matchesSelector(row.asset!, selector)));
   });
+}
+
+/** Returns `undefined` when neither the requested chains nor a filter limits the chains */
+function getTransactionChains(chains: AgentApiChain[], filters: AgentWalletFilterSetV1): ApiChain[] | undefined {
+  const limits = filters.clauses.flatMap((clause) => (clause.field === 'transaction.chain' ? [clause.values] : []));
+  if (chains.length) limits.push(chains);
+  if (!limits.length) return undefined;
+
+  return getSupportedChains().filter((chain) => limits.every((values) => values.includes(chain)));
 }
 
 function transactionTokenId(filters: AgentWalletFilterSetV1) {

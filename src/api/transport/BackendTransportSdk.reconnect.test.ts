@@ -74,6 +74,11 @@ class MockSocket {
     return this;
   }
 
+  emit(event: string, payload: unknown) {
+    if (this.connected) this.#send(event, payload, () => {});
+    else this.#buffer.push({ event, payload, ack: () => {} });
+  }
+
   timeout(timeoutMs: number) {
     return {
       emitWithAck: (event: string, payload: unknown) => new Promise((resolve, reject) => {
@@ -136,12 +141,6 @@ jest.mock('../common/backend', () => ({
   addBackendHeadersToSocketUrl: () => undefined,
 }));
 
-// The sidecars are applied by a module that loads the whole token cache
-jest.mock('./sidecar', () => ({
-  applyBalancesPush: (update: ApiUpdate, onUpdate: (update: ApiUpdate) => void) => onUpdate(update),
-  applyActivitiesPush: (update: ApiUpdate, onUpdate: (update: ApiUpdate) => void) => onUpdate(update),
-}));
-
 const ACCOUNT_ID = '0-mainnet';
 const SCOPE: TransportAccountSubscription = {
   accountId: ACCOUNT_ID,
@@ -174,7 +173,7 @@ const pushBalances = () => {
 };
 
 describe('BackendTransportSdk connection', () => {
-  const onUpdate = jest.fn<void, [ApiUpdate]>();
+  const onBalancesPush = jest.fn<void, [ApiUpdate]>();
   const onInit = jest.fn();
 
   beforeEach(() => {
@@ -187,9 +186,41 @@ describe('BackendTransportSdk connection', () => {
     jest.useRealTimers();
   });
 
+  it('keeps only the active card watch on the account connection across a reconnect', async () => {
+    const sdk = new BackendTransportSdk('mainnet');
+    const watches: { id: number; key: string }[] = [];
+    mockNetwork.handle = (event, payload) => {
+      if (event === 'watchCard') watches.push(payload);
+      return defaultServer(event);
+    };
+    const changed = jest.fn();
+    sdk.subscribe(SCOPE, { onBalancesPush, onInit });
+    const stop = sdk.watchCard('first', changed);
+    await jest.advanceTimersByTimeAsync(10);
+    expect(mockNetwork.sockets).toHaveLength(1);
+    const [socket] = mockNetwork.sockets;
+    expect(watches).toEqual([{ id: expect.any(Number), key: 'first' }]);
+    mockNetwork.drop();
+    stop();
+    const stopNext = sdk.watchCard('next', changed);
+    mockNetwork.restore();
+    await jest.advanceTimersByTimeAsync(10);
+    expect(watches.map(({ key }) => key)).toEqual(['first', 'next']);
+    socket.push('cardChanged', { id: watches[0].id });
+    socket.push('cardChanged', { id: watches[1].id });
+    expect(changed).toHaveBeenCalledTimes(1);
+    stopNext();
+    socket.push('cardChanged', { id: watches[1].id });
+    pushBalances();
+    await jest.advanceTimersByTimeAsync(10);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(watches.at(-1)).toEqual({});
+    expect(onBalancesPush).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the subscription of an account through a request made while the connection is down', async () => {
     const sdk = new BackendTransportSdk('mainnet');
-    sdk.subscribe(SCOPE, { onUpdate, onInit });
+    sdk.subscribe(SCOPE, { onBalancesPush, onInit });
     await jest.advanceTimersByTimeAsync(0);
     expect(onInit).toHaveBeenCalledTimes(1);
 
@@ -203,7 +234,7 @@ describe('BackendTransportSdk connection', () => {
     expect(onInit).toHaveBeenCalledTimes(2);
     pushBalances();
     await jest.advanceTimersByTimeAsync(0);
-    expect(onUpdate.mock.calls.map(([update]) => update.type)).toEqual(['updateBalances']);
+    expect(onBalancesPush.mock.calls.map(([update]) => update.type)).toEqual(['updateBalances']);
   });
 
   it('applies the snapshot of a wallet the backend takes 45 seconds to build, subscribing it once', async () => {
@@ -212,7 +243,7 @@ describe('BackendTransportSdk connection', () => {
       return defaultServer(event);
     };
     const sdk = new BackendTransportSdk('mainnet');
-    sdk.subscribe(SCOPE, { onUpdate, onInit });
+    sdk.subscribe(SCOPE, { onBalancesPush, onInit });
     await jest.advanceTimersByTimeAsync(50_000);
 
     expect(onInit).toHaveBeenCalledTimes(1);
@@ -222,7 +253,7 @@ describe('BackendTransportSdk connection', () => {
   it('subscribes an account once the connection comes up when it started without one', async () => {
     mockNetwork.isUp = false;
     const sdk = new BackendTransportSdk('mainnet');
-    sdk.subscribe(SCOPE, { onUpdate, onInit });
+    sdk.subscribe(SCOPE, { onBalancesPush, onInit });
     await jest.advanceTimersByTimeAsync(60_000);
     expect(onInit).not.toHaveBeenCalled();
 
@@ -234,7 +265,7 @@ describe('BackendTransportSdk connection', () => {
 
   it('subscribes an account again when the backend did not acknowledge its resubscribe', async () => {
     const sdk = new BackendTransportSdk('mainnet');
-    sdk.subscribe(SCOPE, { onUpdate, onInit });
+    sdk.subscribe(SCOPE, { onBalancesPush, onInit });
     await jest.advanceTimersByTimeAsync(0);
 
     let isRefusing = true;
@@ -255,7 +286,7 @@ describe('BackendTransportSdk connection', () => {
 
   it('sends a request of an account after the account is subscribed again on a new connection', async () => {
     const sdk = new BackendTransportSdk('mainnet');
-    sdk.subscribe(SCOPE, { onUpdate, onInit });
+    sdk.subscribe(SCOPE, { onBalancesPush, onInit });
     await jest.advanceTimersByTimeAsync(0);
 
     const subscribed = createGate();

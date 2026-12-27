@@ -13,14 +13,15 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.net.toUri
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.mywallet.app_air.uibrowser.search.SearchSectionKind
 import io.mywallet.app_air.uibrowser.viewControllers.explore.cells.ExploreCategoryCell
 import io.mywallet.app_air.uibrowser.viewControllers.explore.cells.ExploreCategoryTitleCell
 import io.mywallet.app_air.uibrowser.viewControllers.explore.cells.ExploreConnectedCell
 import io.mywallet.app_air.uibrowser.viewControllers.explore.cells.ExploreTrendingCell
 import io.mywallet.app_air.uibrowser.viewControllers.exploreCategory.ExploreCategoryVC
 import io.mywallet.app_air.uibrowser.viewControllers.search.SearchBestMatchAction
-import io.mywallet.app_air.uibrowser.viewControllers.search.SearchBestMatchOutcome
 import io.mywallet.app_air.uibrowser.viewControllers.search.SearchVC
+import io.mywallet.app_air.uibrowser.viewControllers.search.SearchVM
 import io.mywallet.app_air.uicomponents.R
 import io.mywallet.app_air.uicomponents.base.WNavigationBar
 import io.mywallet.app_air.uicomponents.base.WNavigationController
@@ -29,6 +30,7 @@ import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.commonViews.WEmptyIconView
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
+import io.mywallet.app_air.uicomponents.search.SearchResumeHost
 import io.mywallet.app_air.uicomponents.widgets.WCell
 import io.mywallet.app_air.uicomponents.widgets.WRecyclerView
 import io.mywallet.app_air.uicomponents.widgets.WSearchEditText
@@ -80,6 +82,11 @@ class ExploreVC(context: Context) :
         ExploreVM(this)
     }
     private val exploreVM by exploreVMLazy
+
+    private val searchVMLazy = lazy {
+        SearchVM(catalogueSites = { exploreVM.allSites.orEmpty() })
+    }
+    private val searchVM by searchVMLazy
 
     private val rvAdapter =
         WRecyclerViewAdapter(
@@ -154,7 +161,11 @@ class ExploreVC(context: Context) :
 
     init {
         WalletCore.doOnBridgeReady {
-            if (!isDestroyed) exploreVM.delegateIsReady()
+            if (!isDestroyed) {
+                exploreVM.delegateIsReady()
+                // Prepares the tokens for the first query
+                searchVM
+            }
         }
     }
 
@@ -437,18 +448,19 @@ class ExploreVC(context: Context) :
 
     override fun sitesUpdated() {
         rvAdapter.reloadData()
+        searchVM.refresh()
         pendingTarget?.let { findSiteAndOpenTargetUri(it) }
     }
 
     override fun accountChanged() {
-        exploreVM.cancelSearch()
-        dismissSearchScreen()
+        if (isShowingSearch) closeSearch()
         navigationController?.popToRoot(false)
     }
 
     override fun onDestroy() {
         super.onDestroy()
         if (exploreVMLazy.isInitialized()) exploreVM.onDestroy()
+        if (searchVMLazy.isInitialized()) searchVM.onDestroy()
     }
 
     private fun onWidthChanged(newWidth: Int) {
@@ -476,105 +488,103 @@ class ExploreVC(context: Context) :
     }
 
     // SUGGESTIONS //////////
-    var searchVC: SearchVC? = null
+    private var searchVC: SearchVC? = null
     var onBestSearchMatchActionChanged: ((query: String, action: SearchBestMatchAction?) -> Unit)? =
         null
+
+    /** Opens the QR scanner of Home */
+    var onScan: (() -> Unit)? = null
     var isShowingSearch = false
     private var searchNavigationController: WNavigationController? = null
-    private var isGlobalSearchSession = false
+
+    /** The section of the screen the search was opened over, which stays the same until the search closes */
+    private var searchOrigin: SearchSectionKind? = null
+
     val shouldKeepSearchActiveOnKeyboardDismiss: Boolean
         get() = isShowingSearch && searchVC?.isDisappeared != true
 
+    /** [origin] tells the section of the visible screen, and is asked once the search opens */
     fun search(
         query: String?,
         isFocused: Boolean,
-        targetNavigationController: WNavigationController? = navigationController,
-        isGlobalSearch: Boolean = false
+        targetNavigationController: WNavigationController,
+        origin: () -> SearchSectionKind?
     ) {
-        val keyword = query ?: ""
-        val hasActiveSearchScreen = isShowingSearch && searchVC?.isDisappeared != true
-        val shouldShowSearchScreen = !query.isNullOrEmpty() || isFocused
-        if (!shouldShowSearchScreen) {
+        val keyword = query.orEmpty()
+        if (keyword.isEmpty() && !isFocused) {
             dismissSearchScreen()
             return
         }
-        if (
-            hasActiveSearchScreen &&
-            searchNavigationController !== targetNavigationController
-        ) {
-            dismissSearchScreen()
+
+        // Another screen's field opens a search of its own over the result of the first one
+        if (isShowingSearch && searchNavigationController !== targetNavigationController) {
+            closeSearch(nextHost = targetNavigationController.searchOverlayHost)
         }
-        if (!isShowingSearch || searchVC?.isDisappeared == true) {
-            val targetNavigationController = targetNavigationController ?: return
-            isShowingSearch = true
-            val searchVC = SearchVC(
-                context,
-                usesGlobalSearchOverlay = isGlobalSearch,
-                // Covers dismissals that bypass dismissSearchScreen (swipe back, nav pop),
-                // which would otherwise leave the search request refreshing on every poll.
-                onDestroyed = { destroyed ->
-                    if (this.searchVC == null || this.searchVC === destroyed) {
-                        exploreVM.cancelSearch()
-                    }
-                }
-            ).apply {
-                onBestMatchActionChanged = { query, action ->
-                    onBestSearchMatchActionChanged?.invoke(query, action)
-                }
-            }
-            searchNavigationController = targetNavigationController
-            isGlobalSearchSession = isGlobalSearch
-            this.searchVC = searchVC
-            if (targetNavigationController.viewControllers.isEmpty()) {
-                // The overlay stack starts empty, and push() is a no-op without a root. setRoot()
-                // skips the appearance callbacks that push() drives, so run them here: results are
-                // dropped while the screen still reports itself as disappeared.
-                targetNavigationController.setRoot(searchVC)
-                searchVC.viewWillAppear()
-                searchVC.viewDidAppear()
-            } else {
-                targetNavigationController.push(searchVC, false)
-            }
-            if (isGlobalSearch) {
-                targetNavigationController.searchOverlayHost?.revealSearchOverlay()
-            }
+        if (!shouldKeepSearchActiveOnKeyboardDismiss) {
+            showSearchScreen(targetNavigationController, origin())
         }
         searchVC?.updateSearchQuery(keyword)
-        exploreVM.search(keyword) { searchResult ->
-            if (isShowingSearch && searchVC?.isDisappeared != true) {
+        searchVM.search(keyword, searchOrigin) { searchResult ->
+            if (shouldKeepSearchActiveOnKeyboardDismiss) {
                 searchVC?.updateSearchResult(searchResult)
-                exploreVM.searchWalletInfo(searchResult) { updated ->
-                    if (exploreVM.currentSearchKeyword == keyword) {
-                        searchVC?.updateSearchResult(updated)
-                    }
-                }
             }
         }
     }
 
-    private fun dismissSearchScreen(globalSearch: Boolean = isGlobalSearchSession) {
-        exploreVM.cancelSearch()
-        val searchVC = searchVC
-        val searchNavigationController = searchNavigationController
-        searchVC?.keepKeyboardOpenOnDismiss = true
-        this.searchVC = null
-        this.searchNavigationController = null
-        this.isGlobalSearchSession = false
-        if (!globalSearch) {
-            navigationController?.popToRoot(false)
-        } else if (searchVC != null && searchNavigationController != null) {
-            searchNavigationController.searchOverlayHost?.hideSearchOverlay()
+    private fun showSearchScreen(
+        targetNavigationController: WNavigationController,
+        origin: SearchSectionKind?
+    ) {
+        isShowingSearch = true
+        searchOrigin = origin
+        val searchVC = SearchVC(
+            context,
+            // Covers dismissals that bypass dismissSearchScreen (swipe back, nav pop),
+            // which would otherwise leave the search request refreshing on every poll
+            onDestroyed = { destroyed ->
+                if (this.searchVC == null || this.searchVC === destroyed) {
+                    searchVM.cancel()
+                }
+            }
+        ).apply {
+            onBestMatchActionChanged = { query, action ->
+                onBestSearchMatchActionChanged?.invoke(query, action)
+            }
+            onRetryChecks = searchVM::retryChecks
+            onRecentSearchesCleared = searchVM::refresh
+            onScan = this@ExploreVC.onScan
         }
-        if (isShowingSearch) {
-            isShowingSearch = false
-        }
+        searchNavigationController = targetNavigationController
+        this.searchVC = searchVC
+        // The overlay stack starts empty, and push() is a no-op without a root. setRoot()
+        // skips the appearance callbacks that push() drives, so run them here: results are
+        // dropped while the screen still reports itself as disappeared.
+        targetNavigationController.setRoot(searchVC)
+        searchVC.viewWillAppear()
+        searchVC.viewDidAppear()
+        targetNavigationController.searchOverlayHost?.revealSearchOverlay()
     }
 
-    fun openBestSearchMatch(onResolved: (SearchBestMatchOutcome) -> Unit): Boolean {
-        val searchVC = searchVC ?: return false
-        searchVC.openBestMatch(onResolved)
-        return true
+    /** Closes the open search with the query in its field, unless [nextHost] searches by that field again */
+    private fun closeSearch(nextHost: Any? = null) {
+        val host = searchNavigationController?.searchOverlayHost
+        if (host !== nextHost) (host as? SearchResumeHost)?.searchResume?.close()
+        if (isShowingSearch) dismissSearchScreen()
     }
+
+    private fun dismissSearchScreen() {
+        searchVM.cancel()
+        val searchNavigationController = searchNavigationController
+        searchVC?.keepKeyboardOpenOnDismiss = true
+        searchVC = null
+        this.searchNavigationController = null
+        isShowingSearch = false
+        searchOrigin = null
+        searchNavigationController?.searchOverlayHost?.hideSearchOverlay()
+    }
+
+    /** Follows Enter in the search field. Returns false while there are no results of the text to act on. */
+    fun submitSearch(): Boolean = searchVC?.submit() == true
 
     private fun onDAppTap(it: ApiDapp?) {
         it?.let {

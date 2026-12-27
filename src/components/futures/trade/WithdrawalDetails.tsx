@@ -15,25 +15,35 @@ import styles from './TradeModal.module.scss';
 
 interface OwnProps {
   withdrawal: ApiPerpsBalanceWithdrawalQuote;
+  isSensitiveDataHidden?: true;
   isReview?: boolean;
 }
 
 /** Where a withdrawal from the Hyperliquid balance takes the USDC, and what it charges on the way */
-function WithdrawalDetails({ withdrawal, isReview }: OwnProps) {
+function WithdrawalDetails({ withdrawal, isReview, isSensitiveDataHidden }: OwnProps) {
   const lang = useLang();
 
   return (
     <div className={styles.cardGroup}>
       <div className={styles.card}>
         {isReview && <DetailRow label={lang('You Receive')} value={formatPerpsUsdc(withdrawal.receiveAmount)} />}
-        <DetailRow label={lang('PerpsFromBalance')} value={formatPerpsUsdc(withdrawal.amount)} />
+        <DetailRow
+          label={lang('PerpsFromBalance')}
+          value={formatPerpsUsdc(withdrawal.amount)}
+          isSensitiveDataHidden={isSensitiveDataHidden}
+        />
         <DetailRow
           label={lang('PerpsBridgeFee')}
+          isSensitiveDataHidden={isSensitiveDataHidden}
           hint={lang('PerpsWithdrawalBridgeHelp')}
           value={formatPerpsUsdc(withdrawal.bridgeFee)}
         />
         {withdrawal.firstTransferFee !== undefined && (
-          <DetailRow label={lang('PerpsFirstWithdrawalFee')} value={formatPerpsUsdc(withdrawal.firstTransferFee)} />
+          <DetailRow
+            label={lang('PerpsFirstWithdrawalFee')}
+            value={formatPerpsUsdc(withdrawal.firstTransferFee)}
+            isSensitiveDataHidden={isSensitiveDataHidden}
+          />
         )}
       </div>
       <div className={styles.card}>

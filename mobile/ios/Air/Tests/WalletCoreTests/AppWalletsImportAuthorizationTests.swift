@@ -123,7 +123,9 @@ private enum RestoreAuthSupport: AuthSupportProtocol {
     }
 
     static var accountsSupportAppLock: Bool { state.isConfigured }
-    static var hasPendingMultichainUpgrade: Bool { false }
+    static var isStorageMigrationPending: Bool { false }
+    static var isSecretMigrationRunning: Bool { false }
+    static func runSecretMigrationsIfPending(enclaveToken: EnclaveToken) {}
     static var cooldownRemaining: TimeInterval? { nil }
 
     static func rememberedToken() async -> EnclaveToken? {

@@ -3,6 +3,9 @@ package io.mywallet.app_air.walletcore.models.blockchain
 import com.squareup.moshi.JsonClass
 import io.mywallet.app_air.icons.R
 import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
+import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
+import io.mywallet.app_air.walletcore.stores.BackendFeature
+import io.mywallet.app_air.walletcore.stores.ConfigStore
 import java.math.BigDecimal
 
 enum class MultiWalletSupport {
@@ -211,14 +214,36 @@ enum class MBlockchain(
     val isEncryptedCommentSupported get() = config?.isEncryptedCommentSupported
     val isOnchainSwapSupported get() = config?.isOnchainSwapSupported ?: false
     val canSwapByBuyAmount get() = config?.canSwapByBuyAmount ?: false
+    val canImportTokens get() = config?.canImportTokens ?: false
     val isCexDepositGaslessSupported get() = config?.isCexDepositGaslessSupported ?: false
     val canTransferFullNativeBalance get() = config?.canTransferFullNativeBalance ?: false
+    val pushNotificationNetworks get() = config?.pushNotificationNetworks.orEmpty()
     val hasHighTransferFees get() = config?.hasHighTransferFees ?: false
     val multiWalletSupport get() = config?.multiWalletSupport
+    val isLedgerSupported get() = isSupported && config?.isLedgerSupported == true
+    val isLedgerMessageSigningSupported get() =
+        isLedgerSupported && config?.isLedgerMessageSigningSupported == true
+
+    /** The name of the Ledger app that signs for the chain: the app of the chain's standard, such as Ethereum */
+    val ledgerAppName: String
+        get() = standardChain.displayName
+
+    /** The name of that app on the device for the network, which may differ from [ledgerAppName], such as Bitcoin Test */
+    fun ledgerDeviceAppName(network: MBlockchainNetwork): String? =
+        standardChain.config?.ledgerAppNames?.get(network)
+
+    /** The chain that names the standard of this one, such as Ethereum, or this one without a standard */
+    private val standardChain: MBlockchain
+        get() = config?.chainStandard?.let { valueOfOrNull(it) } ?: this
 
     fun isValidAddress(address: String) = config?.isValidAddress(address) ?: false
 
     fun normalizeAddress(address: String) = config?.normalizeAddress(address) ?: address
+
+    fun isAddressOfNetwork(address: String, network: MBlockchainNetwork) =
+        config?.isAddressOfNetwork(address, network) ?: true
+
+    fun addressKey(address: String) = standardChain.config?.addressKey(address) ?: address
 
     fun isValidDNS(address: String) = config?.isValidDNS(address) ?: false
 
@@ -234,6 +259,9 @@ enum class MBlockchain(
 
     val isOnrampSupported get() = isSupported && config?.isOnRampSupported == true
     val isOfframpSupported get() = isSupported && config?.isOffRampSupported == true
+
+    /** Whether the on-ramp sells the token for an exact amount, as it does with USDC on Arbitrum */
+    fun isOnRampToken(tokenId: String) = config?.onRampTokenIds?.contains(tokenId) == true
 
     val burnAddress: String
         get() {
@@ -254,16 +282,16 @@ enum class MBlockchain(
 
         const val VIEW_ACCOUNT_EVM_PARAM = "evm"
 
-        private val GRAM_CHAIN_ORDER = listOf(
+        private val GRAMWALLET_CHAIN_ORDER = listOf(
             ton, bitcoin, ethereum, solana, hyperliquid, tron, bnb, base, arc, robinhood,
             monad, arbitrum, optimism, polygon, avalanche, dogecoin, litecoin, bitcoincash, zcash
         )
 
         val supportedChains: List<MBlockchain> by lazy {
             val supported = entries.filter { it.isSupported }
-            if (ApplicationContextHolder.isGramApp) {
+            if (ApplicationContextHolder.isGramWallet) {
                 supported.sortedBy {
-                    val i = GRAM_CHAIN_ORDER.indexOf(it)
+                    val i = GRAMWALLET_CHAIN_ORDER.indexOf(it)
                     if (i < 0) Int.MAX_VALUE else i
                 }
             } else {
@@ -297,6 +325,26 @@ enum class MBlockchain(
         }
 
         val supportedChainValues: List<String> by lazy { supportedChains.map { it.name } }
+
+        /**
+         * The chains whose wallets a Ledger account can get, one for each standard: a wallet of a chain with a
+         * standard, such as Ethereum, is also the wallet of the other chains of that standard. TON alone until the
+         * backend turns the others on; the chains an account already has stay.
+         */
+        val ledgerChains: List<MBlockchain>
+            get() = allLedgerChains.filter {
+                it == ton || ConfigStore.isEnabled(BackendFeature.LEDGER_CHAINS)
+            }
+
+        private val allLedgerChains: List<MBlockchain> by lazy {
+            supportedChains.filter {
+                it.isLedgerSupported &&
+                    it.config?.chainStandard.let { standard ->
+                        standard == null ||
+                            standard == it.name
+                    }
+            }
+        }
         val evmChains: List<MBlockchain> by lazy {
             supportedChains.filter { it.config?.chainStandard == "ethereum" }
         }

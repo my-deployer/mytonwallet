@@ -44,6 +44,7 @@ import { isValidAddress } from './address';
 import { fetchPrivateKeyString, getSignerFromPrivateKey } from './auth';
 import { EVM_MAX_TRANSFER_FEE_MULTIPLIER } from './constants';
 import { estimateEvmFee, estimateEvmGas } from './fee';
+import { signTransactionWithLedger } from './hardware';
 import { getErc20Balance, getWalletBalance } from './wallet';
 
 const ERC20_TRANSFER_ABI = ['function transfer(address to, uint256 amount) returns (bool)'];
@@ -327,7 +328,6 @@ export async function submitGasfullTransfer(
   try {
     const account = await fetchStoredChainAccount(accountId, chain);
 
-    if (account.type === 'ledger') throw new Error('Not supported by Ledger accounts');
     if (account.type === 'view') throw new Error('Not supported by View accounts');
 
     const { address } = account.byChain[chain];
@@ -367,6 +367,14 @@ export async function submitGasfullTransfer(
       transaction.gasLimit = gasLimit;
     }
 
+    if (account.type === 'ledger') {
+      const signed = await signTransactionWithLedger(account.byChain[chain], provider, transaction);
+      if (typeof signed !== 'string') return signed;
+
+      const response = await provider.broadcastTransaction(signed);
+      return { txId: response.hash, msgHashForCexSwap: response.hash };
+    }
+
     const privateKey = await fetchPrivateKeyString(chain, accountId, enclaveToken, account);
 
     if (!privateKey) {
@@ -375,6 +383,10 @@ export async function submitGasfullTransfer(
 
     const signer = getSignerFromPrivateKey(network, privateKey).connect(provider);
 
+    if (options.providerPayment) {
+      const { submitEvmProviderPayment } = await import('./providerPayment');
+      return await submitEvmProviderPayment(chain, network, signer, transaction, options.providerPayment);
+    }
     const response = await signer.sendTransaction(transaction);
 
     return { txId: response.hash, msgHashForCexSwap: response.hash };

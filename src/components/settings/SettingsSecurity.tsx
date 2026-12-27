@@ -11,7 +11,7 @@ import { BiometricsState } from '../../global/types';
 import {
   APP_ENV,
   DEFAULT_AUTOLOCK_OPTION,
-  IS_GRAM_WALLET,
+  IS_GRAMWALLET,
   MFA_RECOVERY_FINISH_MARGIN_SEC,
 } from '../../config';
 import { dropEnclaveSessionHold, holdEnclaveSession } from '../../global/helpers/enclave';
@@ -20,6 +20,7 @@ import {
   selectCurrentAccount,
   selectCurrentAccountId,
   selectCurrentAccountState,
+  selectHasPasscodeNextToBiometrics,
   selectIsAllowSuspiciousActions,
   selectIsBiometricAuthEnabled,
   selectIsMnemonicAccount,
@@ -30,7 +31,7 @@ import buildClassName from '../../util/buildClassName';
 import { vibrateOnSuccess } from '../../util/haptics';
 import { getLiveRecoveryPhase, getRecoveryTimeLeft } from '../../util/mfaRecoveryPhase';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
-import { CAN_AUTHENTICATE_WITH_BIOMETRIC_ONLY } from '../../util/windowEnvironment';
+import { CAN_AUTHENTICATE_WITH_BIOMETRIC_ONLY, DOES_BIOMETRICS_REPLACE_PASSCODE } from '../../util/windowEnvironment';
 
 import useForceUpdate from '../../hooks/useForceUpdate';
 import useHistoryBack from '../../hooks/useHistoryBack';
@@ -82,6 +83,7 @@ interface OwnProps {
 
 interface StateProps {
   isBiometricAuthEnabled: boolean;
+  isBiometricOnly: boolean;
   isPasswordNumeric?: boolean;
   isMultichainAccount: boolean;
   isAppLockEnabled?: boolean;
@@ -99,11 +101,13 @@ interface StateProps {
   isMfaRecoveryScreenRequested?: boolean;
   mfaRecovery?: ApiMfaRecoveryState;
   langCode: LangCode;
+  isAppLockActive?: boolean;
 }
 
 function SettingsSecurity({
   isActive,
   isBiometricAuthEnabled,
+  isBiometricOnly,
   isPasswordNumeric,
   isMultichainAccount,
   isAppLockEnabled,
@@ -125,6 +129,7 @@ function SettingsSecurity({
   isMfaRecoveryScreenRequested,
   mfaRecovery,
   langCode,
+  isAppLockActive,
 }: OwnProps & StateProps) {
   const {
     setIsPinAccepted,
@@ -154,7 +159,9 @@ function SettingsSecurity({
   const [pinPadTitle, setPinPadTitle] = useState<string>();
   // Callback to execute after the user has entered the password or biometrics
   const [pendingProceedCb, setPendingProceedCb] = useState<(() => void | Promise<void>) | undefined>(undefined);
-  const [passwordPurpose, setPasswordPurpose] = useState<'default' | 'biometricsTurnOn' | 'changePasscode'>('default');
+  const [passwordPurpose, setPasswordPurpose] = useState<
+    'default' | 'biometricsTurnOn' | 'biometricsTurnOff' | 'changePasscode'
+  >('default');
 
   const [isTurnOnWarningOpen, setIsTurnOnWarningOpen] = useState(false);
 
@@ -169,6 +176,8 @@ function SettingsSecurity({
    * the user is back on the main slide.
    */
   const heldTokenRef = useRef<string>();
+
+  const getHeldToken = useLastCallback(() => heldTokenRef.current);
 
   const dropHeldToken = useLastCallback(() => {
     const token = heldTokenRef.current;
@@ -232,6 +241,11 @@ function SettingsSecurity({
   useLayoutEffect(() => {
     if (!isActive) cleanup();
   }, [isActive]);
+
+  // A step that holds a session does not outlive a lock, since the unlock may replace that session
+  useEffect(() => {
+    if (isAppLockActive) openSettingsSlide();
+  }, [isAppLockActive]);
 
   useHistoryBack({ isActive, onBack: handleHistoryBack });
 
@@ -414,21 +428,35 @@ function SettingsSecurity({
 
   const handleDisableBiometricsProceed = useLastCallback(() => {
     closeBiometricSettings();
-    if (CAN_AUTHENTICATE_WITH_BIOMETRIC_ONLY) {
+    if (isBiometricOnly) {
       ensureAuthenticatedAction(() => {
         setCurrentSlide(SLIDES.disableBiometricsCreatePassword);
         setNextKey(SLIDES.settings);
       });
     } else {
-      disableBiometrics();
+      setPasswordPurpose('biometricsTurnOff');
+      // The screen leaves once the global state reports the turn-off complete
+      ensureAuthenticatedAction(() => {
+        disableBiometrics({ enclaveToken: heldTokenRef.current, onError: handleDisableBiometricsError });
+      });
     }
+  });
+
+  const handleDisableBiometricsError = useLastCallback(() => {
+    openSettingsSlide();
   });
 
   const handleDisableBiometricsCreatePassword = useLastCallback(
     (password: string, isNumeric: boolean, onError: NoneToVoidFunction) => {
-      disableBiometrics({ newPassword: password, isPasswordNumeric: isNumeric, onError });
+      disableBiometrics({
+        enclaveToken: heldTokenRef.current, newPassword: password, isPasswordNumeric: isNumeric, onError,
+      });
     },
   );
+
+  const handleDisableBiometricsPasswordUpdate = useLastCallback(() => {
+    if (biometricsError) closeBiometricSettings();
+  });
 
   const handleBiometricTurnOnConfirm = useLastCallback(() => {
     setIsTurnOnWarningOpen(false);
@@ -441,7 +469,7 @@ function SettingsSecurity({
   const handleBiometricAuthToggle = useLastCallback(() => {
     if (isBiometricAuthEnabled) {
       openBiometricsTurnOffWarning();
-    } else if (CAN_AUTHENTICATE_WITH_BIOMETRIC_ONLY) {
+    } else if (DOES_BIOMETRICS_REPLACE_PASSCODE) {
       setIsTurnOnWarningOpen(true);
     } else {
       setPasswordPurpose('biometricsTurnOn');
@@ -457,13 +485,14 @@ function SettingsSecurity({
         return (
           <SecuritySettingsMain
             isBiometricAuthEnabled={isBiometricAuthEnabled}
+            isBiometricOnly={isBiometricOnly}
             isAppLockEnabled={isAppLockEnabled}
             autolockValue={autolockValue}
             isAutoConfirmEnabled={isAutoConfirmEnabled}
             isAllowSuspiciousActions={isAllowSuspiciousActions}
             isAutoUpdateEnabled={isAutoUpdateEnabled}
             shouldShowBackup={shouldShowBackup}
-            isMfaVisible={SHOULD_FORCE_SHOW_MFA_IN_DEV || (IS_GRAM_WALLET && isMfaEnabled) || hasCurrentAccountMfa}
+            isMfaVisible={SHOULD_FORCE_SHOW_MFA_IN_DEV || (IS_GRAMWALLET && isMfaEnabled) || hasCurrentAccountMfa}
             onBackClick={handleBackToSettingsClick}
             onChangePasswordClick={handleChangePasswordClick}
             onOpenBackupWallet={handleOpenBackupWallet}
@@ -483,6 +512,11 @@ function SettingsSecurity({
         // Changing the passcode needs a passcode token. `migrateAuth` picks the auth to replace by the token
         // prefix, so a biometric token would destroy the biometric auth instead of the old passcode.
         const isChangePasscode = passwordPurpose === 'changePasscode';
+        // The passcode is the way in that stays, so the Enclave takes only its session to turn biometrics off
+        const isBiometricsTurnOff = passwordPurpose === 'biometricsTurnOff';
+        const operationType = isBiometricsTurnOn
+          ? 'turnOnBiometrics'
+          : (isBiometricsTurnOff ? 'turnOffBiometrics' : undefined);
         const passwordTitle = isBiometricsTurnOn
           ? lang('Turn On Biometrics')
           : (isPasswordNumeric || getDoesUsePinPad()
@@ -502,10 +536,11 @@ function SettingsSecurity({
               error={passwordError}
               pinPadTitle={pinPadTitle}
               containerClassName={styles.passwordFormWithHeaderOffset}
-              noBiometrics={isChangePasscode}
-              operationType={isBiometricsTurnOn ? 'turnOnBiometrics' : undefined}
+              noBiometrics={isChangePasscode || isBiometricsTurnOff}
+              operationType={operationType}
               placeholder={lang('Enter your current password')}
               submitLabel={lang('Continue')}
+              hasSticker
               noAutoConfirm
               onAuthorize={handleAuthorize}
               onError={setPasswordError}
@@ -519,6 +554,7 @@ function SettingsSecurity({
         return (
           <ChangePasscodeFlow
             isActive={isActive}
+            getEnclaveToken={getHeldToken}
             isSlideActive={isSlideActive}
             currentSlide={changePasscodeSlide}
             isLoading={isLoading}
@@ -569,9 +605,11 @@ function SettingsSecurity({
               <CreatePasswordForm
                 isActive={isSlideActive && isActive}
                 isLoading={isLoading}
+                error={biometricsError}
                 formId="settings_disable_biometrics_create_password"
                 onCancel={openSettingsSlide}
                 onSubmit={handleDisableBiometricsCreatePassword}
+                onUpdate={handleDisableBiometricsPasswordUpdate}
               />
             </div>
           </>
@@ -648,7 +686,7 @@ function SettingsSecurity({
       <BiometricsWarningModal
         isOpen={biometricsState === BiometricsState.TurnOffWarning}
         title={lang('Turn Off Biometrics')}
-        description={CAN_AUTHENTICATE_WITH_BIOMETRIC_ONLY
+        description={isBiometricOnly
           ? lang(getDoesUsePinPad()
             ? 'If you turn off biometric protection, you will need to create a passcode.'
             : 'If you turn off biometric protection, you will need to create a password.')
@@ -676,6 +714,10 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
 
   const currentAccountId = selectCurrentAccountId(global)!;
   const isBiometricAuthEnabled = selectIsBiometricAuthEnabled(global);
+  // Formats older than the Enclave record no passcode next to biometrics, which replaced it where they could
+  const isBiometricOnly = isBiometricAuthEnabled && (global.authTypes?.length
+    ? !selectHasPasscodeNextToBiometrics(global)
+    : CAN_AUTHENTICATE_WITH_BIOMETRIC_ONLY);
   const isAllowSuspiciousActions = selectIsAllowSuspiciousActions(global, currentAccountId);
   const isMultichainAccount = selectIsMultichainAccount(global, currentAccountId);
   const isMnemonicAccount = selectIsMnemonicAccount(global);
@@ -685,6 +727,7 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
 
   return {
     isBiometricAuthEnabled,
+    isBiometricOnly,
     isMultichainAccount,
     isPasswordNumeric,
     isAppLockEnabled,
@@ -702,6 +745,7 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     isMfaRecoveryScreenRequested: global.isMfaRecoveryScreenRequested,
     mfaRecovery: selectCurrentAccountState(global)?.mfaRecovery,
     langCode: global.settings.langCode,
+    isAppLockActive: global.isAppLockActive,
   };
 })(SettingsSecurity));
 

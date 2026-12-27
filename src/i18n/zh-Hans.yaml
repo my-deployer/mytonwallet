@@ -238,7 +238,6 @@ Total: 总计
 Zoom Out: 全部时间
 Yesterday: 昨天
 Now: 现在
-$receive_description: 扫描此二维码或分享地址以充值钱包余额。
 Wrong password, please try again.: 密码错误，请再试一次。
 Appearance: 外观
 Light: 白天模式
@@ -383,6 +382,10 @@ Add: 添加
 Try Again: 再试一次
 Driver: 司机
 Unlock it and open the %chain% App: 解锁并打开 %chain% 应用
+"Add more networks?": "添加更多网络？"
+"%chain% is added. You can also add other networks of this Ledger. Each one asks you to open its app on the device.": "已添加 %chain%。你还可以添加此 Ledger 的其他网络，每个网络都需要在设备上打开对应的应用。"
+"Ledger can't sign messages on %chain%.": "Ledger 无法在 %chain% 上签署消息。"
+Added: "已添加"
 Maybe you need to check the password or change the driver.: 也许您需要检查密码或更改驱动程序。
 Confirm via Ledger: 通过账本确认
 $ledger_confirm_progress: "确认第 %current% 个，共 %total% 个"
@@ -859,6 +862,14 @@ Reset Palette: 重置调色板
 Notifications & Sounds: 通知和声音
 Sounds: 声音
 Push Notifications: 推送通知
+Wallet Notifications: "钱包通知"
+Transactions: "交易"
+Staking Rewards: "质押奖励"
+Domain Expiry: "域名到期"
+Support Replies: "客服回复"
+Product News & Offers: "产品资讯与优惠"
+Changes haven’t synced yet: "更改尚未同步"
+Enable Notifications: "启用通知"
 Select up to %count% wallets for notifications: 选择最多 %count% 个钱包接收通知
 Accumulated Rewards: 累积奖励
 $swap_reverse_prohibited: 无法为这对代币设置购买金额
@@ -954,6 +965,10 @@ $buy_nft_action: 购买 NFT
 Sold NFT: 已出售NFT
 Selling NFT: 正在出售 NFT
 $sell_nft_action: 出售 NFT
+Proceeds Recipient: 收益接收方
+$auction_beneficiary_warning: 此拍卖的收益将转入另一个地址，而不是此钱包。
+$auction_third_party_proceeds: "此操作完成后，收益将归第三方所有。"
+$dangerous_transaction_warning: "这笔交易很可能是诈骗。"
 Receiving: 接收中
 $receive_action: 接收
 Change Palette: 更改调色板
@@ -1197,6 +1212,7 @@ No Ledger wallets yet: 尚无 Ledger 钱包
 No view wallets yet: 尚无查看钱包
 View wallets can receive assets, but you cannot use them to send or sign transactions.: 查看钱包可以接收资产，但你无法用它来发送或签名交易。
 Add the first one to track balances and activity for any address.: 添加第一个钱包以跟踪任何地址的余额和活动。
+Show in public profile: 在公开资料中显示
 Customize Wallet: 自定义钱包
 "Select the card stored in this wallet:": 选择此钱包中存储的卡片：
 This card will be installed for this wallet and will be displayed on the home screen and in the wallets list.: 该卡片将安装到此钱包中，并显示在主屏幕和钱包列表中。
@@ -1228,7 +1244,7 @@ Sell on Card: 出售到卡
 Sell %symbol%: 出售 %symbol%
 $connect_dapp_description: 已连接的应用只能看到你的钱包地址，未经你的许可无法转移你的资产。
 $connect_dapp_title: 连接到 %name%？
-$connect_dapp_no_compatible_wallets_found: 此连接需要多链钱包。您当前的钱包仅支持 TON，且没有其他多链钱包。请使用下方按钮创建新的多链钱包。
+$connect_dapp_no_compatible_wallets_found: 此连接需要多链钱包。您当前的钱包没有此应用所需的网络，且没有可连接此应用的多链钱包。请使用下方按钮创建新的多链钱包。
 Choose Wallet: 选择钱包
 Wallet to use on %host%: 用于 %host% 的钱包
 Selected Wallet: 已选钱包
@@ -1239,6 +1255,8 @@ Connect Wallet: 连接钱包
 Create Multichain Wallet: 创建多链钱包
 Select multichain wallet: 选择多链钱包
 Connect Anyway: 仍要连接
+Send Anyway: 仍然发送
+Confirm Anyway: 仍然确认
 Insufficient Fee: 手续费不足
 Waiting for a View deeplink to display a wallet address.: 正在等待查看深层链接以显示钱包地址。
 Adding wallets is not available in explorer mode: 在浏览器模式下无法添加钱包
@@ -1430,6 +1448,10 @@ $agent_error_transcription_unavailable: "语音输入暂时不可用，请稍后
 $agent_dictation_start: "语音输入"
 $agent_dictation_finish: "结束口述"
 $agent_dictation_recognizing: "正在识别…"
+$agent_dictation_downloading: "正在下载语音识别模型…"
+$agent_dictation_progress: "正在下载语音识别模型 — %percent% (%size% MB)"
+$agent_dictation_waiting: "正在等待连接…"
+$agent_dictation_interrupted: "听写已中断。请在发送前检查文本。"
 $agent_dictation_no_speech: "未听到语音，请靠近麦克风再试一次。"
 $agent_dictation_time_left: "还剩 %seconds% 秒"
 $agent_dictation_time_left_short: "%seconds% 秒"
@@ -1824,7 +1846,6 @@ State init supplied without message body: 已发送不含正文的状态初始�
 Swap Failed: 兑换失败
 The wallet is ready: 钱包已准备就绪
 Unexpected error. Please let the support know.: 出现意外错误，请告知客服。
-Unlock it and open the TON App: 请解锁并打开 TON 应用
 Use 4-digit Passcode: 使用 4 位 PIN 码
 Use 6-digit Passcode: 使用 6 位 PIN 码
 $authorize_token_fee_capitalized: 授权 %token% 手续费
@@ -1914,14 +1935,14 @@ $relative_today: 今天
 $relative_tomorrow: 明天
 P&L Change: 盈亏变动
 $swap_cex_support: "如果出现问题，请联系 %support% 并提供此**外部兑换 ID**："
-$swap_cex_hold_support: "请联系 %support% 并提供此**外部兑换 ID**以通过提供商审核："
+$swap_cex_hold_support: "提供商已暂停此笔兑换以进行审核。请联系 %support% 并提供此**外部兑换 ID**："
 $swap_cex_provider_support: "%provider% 支持"
 External Exchange ID Copied: 已复制外部兑换 ID
 Email: 电子邮件
 $swap_cex_support_footer_email: "如果出现问题，请通过 %email% 联系 %support% 并提供兑换 ID。"
-$swap_cex_hold_support_footer_email: "请通过 %email% 联系 %support% 并提供兑换 ID，以通过提供商审核。"
+$swap_cex_hold_support_footer_email: "提供商已暂停此笔兑换以进行审核。请通过 %email% 联系 %support% 并提供兑换 ID。"
 $swap_cex_support_footer: "如果出现问题，请联系 %support% 并提供兑换 ID。"
-$swap_cex_hold_support_footer: "请联系 %support% 并提供兑换 ID，以通过提供商审核。"
+$swap_cex_hold_support_footer: "提供商已暂停此笔兑换以进行审核。请联系 %support% 并提供兑换 ID。"
 Choose Token: 选择代币
 You don't have any eligible tokens for this payment: 您没有适用于此次支付的代币
 Buy, swap, or receive a supported token to continue.: 购买、兑换或接收受支持的代币以继续。
@@ -1987,15 +2008,15 @@ $enclave_migration_damaged_title: 钱包数据已损坏
 $enclave_migration_damaged_message: |
   这与密码无关。您其中一个钱包的存储数据无法读取，因此更新已停止，其余钱包仍保持先前的格式。
 
-  请不要重新安装应用，也不要清除其数据，那会抹掉仍然完好的钱包。请联系 %support_link%，我们会帮您恢复。
-$enclave_recovery_required_tooltip: 该钱包的存储数据无法读取。请不要删除此钱包，也不要清除应用数据，并联系客服以恢复。
+  请不要重新安装应用，也不要清除其数据，那会把仍然完好的钱包和我们还可以尝试读取的损坏数据一并抹掉。请联系 %support_link%，我们会查看发生了什么，并告诉您可以做些什么。
+$enclave_recovery_required_tooltip: 该钱包的存储数据无法读取。请不要删除此钱包，也不要清除应用数据，并联系客服。
 $logout_recovery_required_warning: 该钱包的存储数据无法读取，因此无法显示它的密语。删除会销毁本设备上仅存的副本，没有密语将无法恢复。
 $logout_recovery_required_accounts_warning: "%links% 的存储数据无法读取，因此无法显示密语。删除会销毁这些钱包在本设备上仅存的副本，没有密语将无法恢复。"
 $enclave_migration_interrupted_title: 更新被中断
 $enclave_migration_interrupted_message: |
   先前一次更新钱包数据的尝试中途停止，无法从此页面继续。在这里重试不会有帮助。
 
-  请不要重新安装应用，也不要清除其数据，您的钱包仍存储在本设备上。请联系 %support_link%，我们会帮您完成更新。
+  请不要重新安装应用，也不要清除其数据，您的钱包仍存储在本设备上。请用下方按钮导出日志并发送给 %support_link%，我们可以据此了解发生了什么，并告诉您可以做些什么。
 Unexpected: 预期外的错误
 Bitcoin: 比特币
 EIP-712 typed data: EIP-712 类型化数据
@@ -2214,6 +2235,7 @@ $perps_open_interest_hint: "此期货市场当前未平仓合约的总价值。�
 "Position Opened": "已开仓"
 "Fees": "费用"
 "Transfer ID": "转账ID"
+"Operation ID": "操作ID"
 
 "Equity": "权益"
 "Profit and Loss": "盈亏"
@@ -2223,7 +2245,7 @@ $perps_open_interest_hint: "此期货市场当前未平仓合约的总价值。�
 "Close Position": "平仓"
 "PerpsEditPositionAction": "调整仓位"
 "PerpsClosePositionAction": "平仓"
-"$perps_invested_hint": "您用于此仓位的自有资金金额。例如，如果您以 5x 杠杆投入 $100，您的投入金额为 $100，仓位规模为 $500。"
+"$perps_invested_hint": "您投入此仓位的资金，已扣除转账和开仓手续费。例如，如果您以 5x 杠杆投入 %amount%，仓位规模将为 %size%。"
 "$perps_entry_price_hint": "此仓位的平均开仓价。"
 "$perps_funding_payments_hint": "多头和空头交易者之间的定期付款。根据资金费率，在仓位开放期间，您可能需要支付或收到资金费用。"
 
@@ -2247,10 +2269,15 @@ $perps_open_interest_hint: "此期货市场当前未平仓合约的总价值。�
 "You Received": "您已收到"
 "Position Increased": "已加仓"
 "Position Reduced": "已减仓"
+"Position Partially Closed": "已部分平仓"
+"Close the Rest": "平掉剩余仓位"
+"$perps_partial_close_rest_open": "剩余仓位仍在持有"
 "Position Closed": "已平仓"
 "Position Liquidated": "已强平"
 "Profit": "盈利"
 "Loss": "亏损"
+"Est. Profit": "预计盈利"
+"Est. Loss": "预计亏损"
 "$perps_current_value_hint": "您投入金额的当前价值，包括仓位的盈利或亏损。"
 "$perps_price_when_opened": "开仓时的 %asset% 价格"
 "$perps_price_now": "当前 %asset% 价格"
@@ -2289,6 +2316,7 @@ $perps_open_interest_hint: "此期货市场当前未平仓合约的总价值。�
 "PerpsSwitchesToUnifiedAccount": "此订单还会将您的 Hyperliquid 账户切换为 Unified，一个 USDC 余额即可用于所有市场。"
 "PerpsAmountTooSmall": "此金额低于市场最低要求。"
 "$perps_minimum_amount": "最低金额：%amount% %symbol%。"
+"$perps_minimum_value": "最低金额：%amount%。"
 "$perps_minimum_reduction": "减少的金额须超过 %amount% USDC，以支付跨链桥费用。"
 "$perps_required_balance": "所需金额：%required% USDC（含手续费）。期货余额中可用：%available% USDC。"
 "$perps_available_balance": "期货余额中可用：%available% USDC。请减少金额，预留交易手续费。"
@@ -2351,6 +2379,7 @@ Could not save the image. Please try again.: 无法存储图片。请重试。
 "Unsupported Token": "不支持的代币"
 "PerpsReviewUpdated": "价格已更新。确认前请重新检查订单。"
 "PerpsOrderTooSmall": "最低订单价值为10美元。"
+"$perps_order_too_small": "最低订单价值为%amount%。"
 "PerpsOrderNotFilled": "订单无法按已确认的价格成交。请刷新后重试。"
 "PerpsInsufficientMargin": "此订单的保证金不足。请刷新仓位并调整金额。"
 "PerpsOrderRejected": "交易所拒绝了此订单。请刷新仓位并重新确认订单。"
@@ -2372,21 +2401,21 @@ Could not save the image. Please try again.: 无法存储图片。请重试。
 "PerpsReviewPositionSizeHint": "考虑杠杆后的仓位总价值。\n\n例如，如果您以 %leverage%x 杠杆投入 %collateral%，仓位规模为 %position_size%。\n\n最终规模可能略有不同：市场会对其进行舍入，并按当前价格执行订单。"
 "PerpsPositionSizeEstimateHint": "仓位大小为估算值。市场会对订单数量进行舍入，因此最终仓位大小可能有所不同。"
 "PerpsUnallocatedCollateralHint": "按市场交易数量精度取整后，部分USDC可能留在仓位之外。这些资金仍在您的期货账户中，并非手续费。"
-"PerpsOnboardingTitle": "期货交易\n尽在 %app_name%！"
-"PerpsOnboardingDescription": "轻点几下即可做多或做空。"
+"PerpsOnboardingTitle": "初次接触合约交易？"
+"PerpsOnboardingDescription": "在首笔交易前了解基础知识。"
 "PerpsOnboardingOpen": "了解运作方式"
 "PerpsStoryIntroTitle": "认识永续合约"
-"PerpsStoryIntroBody": "无论预期资产价格上涨还是下跌，都可以开仓。"
+"PerpsStoryIntroBody": "价格涨跌都能盈利。"
 "PerpsStoryLongTitle": "预期上涨？做多"
-"PerpsStoryLongBody": "价格上涨时盈利，下跌时亏损。"
+"PerpsStoryLongBody": "价格上涨，您盈利。\n价格下跌，您亏损。"
 "PerpsStoryShortTitle": "预期下跌？做空"
-"PerpsStoryShortBody": "价格下跌时盈利，上涨时亏损。"
-"PerpsStoryLeverageTitle": "杠杆放大交易结果"
-"PerpsStoryLeverageBody": "保证金是您投入仓位的自有资金。使用 5× 杠杆，$10 可以控制价值 $50 的仓位 — 盈利和亏损也会放大 5 倍。"
-"PerpsStoryLiquidationTitle": "您的仓位可能被自动平仓"
-"PerpsStoryLiquidationBody": "这就是强制平仓：如果亏损导致剩余保证金不足，您的仓位可能被平仓。请留意强平价格。"
-"PerpsStoryFundingTitle": "资金费用是交易者之间的支付"
-"PerpsStoryFundingBody": "资金费率为正时，多头向空头支付；资金费率为负时，空头向多头支付。"
+"PerpsStoryShortBody": "价格下跌，您盈利。\n价格上涨，您亏损。"
+"PerpsStoryLeverageTitle": "杠杆成倍放大结果"
+"PerpsStoryLeverageBody": "使用 %leverage%× 杠杆，$10 可控制 %position% 的仓位。\n盈亏也随之放大 %leverage% 倍。"
+"PerpsStoryLiquidationTitle": "强平风险"
+"PerpsStoryLiquidationBody": "如果亏损耗尽您的资金，仓位将被强制平仓。请留意强平价。"
+"PerpsStoryFundingTitle": "资金费率"
+"PerpsStoryFundingBody": "费率为正时，多头向空头支付；\n费率为负时，空头向多头支付。"
 "PerpsStoryStart": "开始"
 
 "Withdrawal": "提现"
@@ -2411,7 +2440,7 @@ $enclave_data_missing_message: |
 
   如果您有钱包的密语，可以退出所有钱包并重新导入。
 
-Install the TON App on your Ledger and try again.: 请在您的 Ledger 上安装 TON 应用程序后重试。
+Install the %chain% App on your Ledger and try again.: 请在您的 Ledger 上安装 %chain% 应用程序后重试。
 Liked: 已赞
 Disliked: 已踩
 $agent_feedback_liked_toast: "助手会更多地这样回答。"
@@ -2424,12 +2453,13 @@ $agent_chats_unavailable: "无法加载聊天"
 "PerpsAvailable": "可用"
 "PerpsWithdraw": "提现"
 "PerpsBalanceWithdrawalTitle": "提现到钱包"
-"PerpsWithdrawalFromHyperliquid": "来自Hyperliquid"
+"PerpsWithdrawalFromHyperliquid": "从期货余额"
 "PerpsWithdrawalToWallet": "转入Arbitrum钱包"
 "PerpsWithdrawalDestinationWallet": "到钱包"
 "PerpsWithdrawalComplete": "提现完成"
 "PerpsWithdrawalInWallet": "%amount% 已到达您在 Arbitrum 上的钱包。"
-"PerpsBalanceWithdrawalNote": "USDC将在几分钟内到达您的Arbitrum钱包。0.03 USDC将保留在Hyperliquid，用于支付提现的Gas费。"
+"PerpsBalanceWithdrawalNote": "USDC将在几分钟内到达您的Arbitrum钱包。0.03 USDC将保留在期货余额中，用于支付提现的Gas费。"
+"PerpsBalanceDepositUpdated": "付款金额已变化。请在确认前核对金额。"
 "PerpsBalanceWithdrawalUpdated": "期货余额已变化。请在确认前核对金额。"
 "PerpsWithdrawalStatus": "提现状态"
 "PerpsWithdrawalCompleted": "提现已发送"
@@ -2451,8 +2481,11 @@ $agent_support_waiting: "等待客服人员"
 $agent_support_label: "支持"
 $agent_support_placeholder: "消息"
 "PerpsStoryFinaleTitle": "准备好尝试合约交易了吗？"
-"PerpsStoryFinaleBody": "选择市场、开仓并直接在 %app_name% 中跟踪仓位！"
+"PerpsStoryFinaleBody": "选择市场，\n直接在 %app_name% 中开仓。"
 "PerpsStoryViewMarkets": "查看市场"
+"Positive Rate": "正费率"
+"Negative Rate": "负费率"
+"Liquidation": "强平"
 Unlink Wallet: 取消链接钱包
 Confirm Unlinking: 确认取消链接
 Domain Unlinked: 域名已取消链接
@@ -2471,12 +2504,6 @@ $send_only_chain_and_token: 仅向此地址发送 %symbol%、%tokenSymbol% 或�
 $agent_digest_unavailable: "此摘要已不可用"
 $agent_digest_title: "今日要闻"
 $agent_digest_discussion_title: "%date%新闻"
-$agent_digest_meta:
-  otherValue: "%count% 条新闻"
-$agent_digest_more:
-  otherValue: "还有 %count% 条新闻，在信息流上方"
-$agent_digest_more_count:
-  otherValue: "还有 %count% 条新闻"
 $agent_digest_time: "摘要时间"
 $agent_digest_time_hint: "即使关闭通知，摘要也会在此时间出现在信息流中。"
 $agent_digest_notifications_off: "关闭"
@@ -2486,7 +2513,7 @@ $agent_digest_notifications_every: "每条新闻"
 $agent_dictation_microphone_denied_device: "请在设备设置中允许访问麦克风以使用语音输入。"
 "$perps_funding_usdc_fees": "您需要在 Arbitrum 上拥有至少 %minUSDC% USDC 才能开仓：%amount% USDC，另加 %fees% USDC 费用。"
 "$perps_funding_usdc_increase_fees": "您需要在 Arbitrum 上拥有至少 %minUSDC% USDC 才能增加此仓位：%amount% USDC，另加 %fees% USDC 费用。"
-"PerpsOrderNotPlaced": "订单未下达。为此转入的USDC仍保留在Hyperliquid余额中。"
+"PerpsOrderNotPlaced": "订单未下达。为此转入的USDC仍保留在期货余额中。"
 $agent_feedback_support_liked_toast: "谢谢！你的评价将发送给支持团队。"
 $agent_feedback_support_disliked_toast: "支持团队会查看这条回复。"
 $agent_support_contact: "联系客服"
@@ -2596,8 +2623,6 @@ $search_request_blocked_by_security_policy: "由于安全策略，无法处理�
 "Futures Balance": "合约余额"
 "$perps_funding_not_enough": "余额不足"
 "PerpsBalanceHint": "您期货账户中可用的 USDC。这些资金未用于任何仓位，您可以用来开启新交易，也可以提取。"
-$agent_digest_more_below:
-  otherValue: "还有 %count% 条新闻，在信息流下方"
 $agent_news_all_caught_up: "🎉 新内容已全部读完"
 $news_explore: "加密新闻与摘要"
 "PerpsAddingAmount": "正在转入 %amount%"
@@ -2610,6 +2635,8 @@ $news_explore: "加密新闻与摘要"
 "$perps_status_restricted": "期货在您所在的地区不可用"
 "PerpsRegionCloseOnly": "您所在的地区无法开仓或加仓。您仍可平仓和提现。"
 "PerpsRegionRestricted": "您所在的地区无法交易期货。您仍可提取合约余额。"
+"PerpsDeposit": "存入"
+"PerpsDepositRequiresUnified": "充值需要使用 Hyperliquid 统一账户。"
 "PerpsBalance": "期货余额"
 "PerpsBalanceHelp": "期货账户中可用的 USDC。这些资金未被仓位占用，可用于开新仓或提现。"
 "PerpsTooLittleToWithdraw": "余额不足，无法提现"
@@ -2764,6 +2791,33 @@ $try_again_in_seconds:
 $try_again_in_minutes:
   zeroValue: "%count% 分钟后再试"
   otherValue: "%count% 分钟后再试"
+
+"Potential Scam Wallet": "疑似诈骗钱包"
+"Unknown Extension Connected": "已连接未知扩展"
+"$wallet_extension_warning_text": "它可以未经您确认发送资金。如果是您自己连接的，请在连接时使用的服务中将其停用。否则，请勿在此存放资金。%extension_warning_link%"
+"$wallet_extension_signature_disabled_warning_text": "此钱包由未知扩展控制 — 您**无法通过 %app_name% 提款**。请勿充值。如果钱包是您的，请在连接该扩展的服务中将其停用。%extension_warning_link%"
+"PerpsToFuturesBalance": "转入合约余额"
+"PerpsKeepFundsOnExchange": "将资金留在交易所账户中"
+"Position Margin": "仓位保证金"
+"PerpsOpenSwapFeesHint": "包含交易手续费和网络费。兑换成本已计入汇率。"
+"PerpsFreeRemainder": "可用余款"
+"PerpsFreeRemainderHint": "输入金额中，开仓后仍可在合约账户中使用的部分。"
+"$perps_fee_changed_size": "网络手续费已上涨。仓位规模已从 %previous% 变为 %current%。"
+$storage_low_space: 磁盘空间不足。请释放一些空间后重试。
+$wallet_storage_full: 没有足够的空间存储钱包数据。
+push_perps_position_liquidated: "您的 %symbol% 仓位已被强平"
+push_perps_position_partially_liquidated: "您的 %symbol% 仓位已被部分强平"
+"Add Margin": "追加保证金"
+"Margin Added": "已追加保证金"
+"Position": "仓位"
+"Margin": "保证金"
+"Remove Margin": "减少保证金"
+"Margin Removed": "已减少保证金"
+"Max Removable": "最多可移出"
+"PerpsMarginRemovalWarning": "减少保证金会使强平价更接近当前价格。"
+"$perps_margin_minimum": "保证金请至少保留 %amount%。"
+"$perps_margin_removable": "最多可移出 %amount%。"
+"PerpsMarginRemovalUnavailable": "此仓位无法减少保证金。"
 $qday_foreign_keys_error: "此交易登记的备用密钥并非由您的钱包创建，因此未签名。"
 $qday_signing_data: "公布备用密钥"
 $qday_bound_wallet: "与这些密钥绑定的钱包"
@@ -2805,13 +2859,21 @@ $qp_added: "添加时间"
 $qp_reason: "原因"
 $qp_needed_balance: "所需余额"
 Add Funds: "充值"
-$wallet_storage_full: 没有足够的空间存储钱包数据。
 $qp_pending: "等待 TON"
 $qp_ml_hash_info: "第一把备用密钥的指纹，可用于验证密钥的真实性。"
 $qp_slh_hash_info: "第二把备用密钥的指纹。为了更加可靠，这把密钥采用另一种算法生成。"
 $qp_history_added: "已添加记录"
 $qp_history_not_added: "未添加记录"
 $qp_history_added_short: "已添加"
+push_operation_title: "确认以完成"
+push_operation_needs_confirmation: "%title% 正在等待您的确认"
+push_operation_completed: "%title% 已完成"
+push_operation_stopped: "%title% 需要您在应用中处理"
+push_operation_cancelled: "%title% 已取消"
+"PerpsNetworkFeeChanged": "网络手续费已上涨"
+$auto_updates_switch_failed: "无法更改自动更新设置，请稍后重试。"
+$wallet_save_unavailable: 此更改未保存，因为应用当前无法读取您钱包的已保存副本。请重新启动应用后重试。
+$wallet_file_unavailable: "应用当前无法读取您钱包的已保存副本。请重新启动应用后重试。"
 $qp_mismatch: "网络上的备用密钥与此钱包的助记词不匹配。"
 $qp_unsupported_version: "此钱包不支持网络上已发布的备份密钥格式。"
 "$mint_countdown_years": "年"
@@ -2827,3 +2889,97 @@ Black Card: 黑卡
 "$mint_card_awaiting_previous_fee": "您上一笔以代币支付手续费的转账仍在处理中。完成后请重试。"
 "$mint_card_insufficient_for_gasless_fee": "您的余额足以支付卡片，但不足以额外支付 %fee% 的网络手续费。"
 $mint_card_top_up_token: 要铸造卡片，请充值你的 %token% 余额。
+"Withdraw to": "提现至"
+"$perps_direction_leverage": "%direction% %leverage%倍"
+"PerpsBalanceDepositInvalid": "付款信息已失效。请重新核对充值信息。"
+"PerpsBalanceDepositRefreshed": "报价已刷新。请在确认前核对付款信息。"
+$swap_route_description: "没有服务商能直接兑换这对币，因此兑换将经由 %route% 分步完成，每一步都使用此次确认签名。"
+$swap_route_gas_reserve: "预留 Gas"
+$swap_route_finish_description: "确认后，兑换将从下一步继续。"
+$swap_route_title_in_progress: "正在将 %from% 兑换为 %to%"
+$swap_route_title_completed: "已将 %from% 兑换为 %to%"
+$swap_route_title_failed: "%from% 兑换为 %to% 已停止"
+$swap_route_needs_confirmation: "确认以继续兑换"
+$swap_route_hop_in_progress: "步骤 %from% → %to%"
+$swap_route_funds: "%amount% 在您的钱包中。"
+$swap_route_stopped: "兑换已停止。"
+$swap_route_not_sent: "未兑换任何资产。"
+$swap_route_price_moved: "价格变动超出了滑点。"
+$swap_route_no_quote: "没有服务商为下一步报价。"
+$swap_route_hop_not_sent: "下一步未发送。"
+$swap_route_hop_not_arrived: "下一步所需的币未到账或已被花费。"
+$swap_route_hop_failed: "兑换的某一步失败了。"
+$swap_route_hop_short: "某一步到账少于预期。"
+$swap_route_hop_uncertain: "某一步的结果尚不清楚。请查看您的活动。"
+$swap_route_hop_expired: "一天内无人确认下一步。"
+$futures_route_finish_description: "确认后将开仓。"
+$futures_route_price_moved: "自您确认以来价格变动过大。"
+$futures_route_open_not_sent: "订单未发送。"
+$futures_route_open_expired: "一天内无人确认订单。"
+$futures_route_swap: "兑换"
+$futures_route_gas_reserve: "为网络费用保留"
+$futures_route_gas_reserve_hint: "这部分 %coin% 会留在您的钱包中，用于支付存入的网络费用。费用未用完的部分仍留在您的钱包中。"
+$futures_route_notice: "先将 %from% 兑换为 %to%，然后开仓。如果届时 %asset% 的价格变动超过 %percent%，或仓位得到的金额少于此处显示的金额，订单将不会发送，%to% 会留在您的钱包中。"
+$futures_route_size_hint: "仓位大小取决于兑换得到多少 %to%。"
+$futures_route_increase_notice: "先将 %from% 兑换为 %to%，然后加仓。如果届时 %asset% 的价格变动超过 %percent%，或仓位得到的金额少于此处显示的金额，订单将不会发送，%to% 会留在您的钱包中。"
+$futures_route_increase_finish_description: "确认后将加仓。"
+"PerpsRouteUnavailable": "目前无法使用此代币支付。请选择其他代币。"
+Open Saved Wallets: 打开已保存的钱包
+$agent_snow_start: "下雪吧"
+$agent_snow_stop: "停止下雪"
+$swap_safety_check_failed: "出于安全考虑，已阻止此次兑换。未发送任何资金。"
+$year_recap_banner_title: "您的 %year% 年度回顾"
+$year_recap_banner_text: "兑换、转账、质押及更多。"
+$year_recap_banner_button: "观看"
+$year_recap_heading: "年度回顾"
+$year_recap_cover_title: "12 个月，\n一分钟看完"
+$year_recap_cover_picture_title: "那您的这一年\n过得怎么样？"
+$year_recap_swaps_title_top_volume: "兑换总额位居\n所有用户前 %percent%！"
+$year_recap_swaps_title_top_count: "兑换次数位居\n所有用户前 %percent%！"
+$year_recap_swaps_title_one: "三思而后换，\n一次就到位"
+$year_recap_swaps_title_few: "您是稳健派，\n从不轻易出手"
+$year_recap_swaps_title_many: "唯一不变的，\n就是一直在换"
+$year_recap_swaps_title_most: "币来币往，\n生生不息！"
+$year_recap_transfers_title_received: "进多出少，\n这策略没毛病！"
+$year_recap_transfers_title_sent: "代币也需要\n出门透透气"
+$year_recap_transfers_title_equal: "收发打平，\n友谊第一！"
+$year_recap_transfers_title_only_received: "说是来做客，\n来了就不走了"
+$year_recap_transfers_title_only_sent: "财神爷的账本\n也是只出不进！"
+$year_recap_favorite_chain: "最爱的网络"
+$year_recap_favorite_chain_title: "一整年下来，\n您最常选的就是它"
+$year_recap_staking_income: "质押收益"
+$year_recap_staking_title_top: "质押收益位居\n所有用户前 %percent%！"
+$year_recap_staking_title_few: "蚊子腿虽小，\n好歹也是肉！"
+$year_recap_staking_title_many: "过年的砂糖橘，\n这下有着落了！"
+$year_recap_staking_title_most: "能躺着赚钱，\n也是一门功夫！"
+$year_recap_stars_bought: "购买的星星"
+$year_recap_stars_title_top: "星星购买量位居\n所有用户前 %percent%！"
+$year_recap_stars_title_few: "星座虽小，\n却是您专属的！"
+$year_recap_stars_title_many: "您这一年，\n真是吉星高照！"
+$year_recap_stars_title_most: "抬头数星星，\n也数不到这么多！"
+$year_recap_gifts_received: "收到的礼物"
+$year_recap_gifts_title_top: "收礼数量位居\n所有用户前 %percent%！"
+$year_recap_gifts_title_one: "年度最佳礼物，\n没有之一！"
+$year_recap_gifts_title_few: "每件礼物，\n您都叫得出名字"
+$year_recap_gifts_title_many: "礼物这东西，\n永远不嫌多！"
+$year_recap_peak_portfolio: "投资组合峰值"
+$year_recap_peak_title: "您最富有的一天\n是 %date%"
+$year_recap_finale_heading: "我们\n%year% 年见！"
+$year_recap_next: "下一页"
+$year_recap_choose_picture: "选择图片"
+$year_recap_share_picture: "分享这张图片"
+$year_recap_save_all: "全部存储"
+$year_recap_saved: "已存储"
+$year_recap_photos_denied: "请在设置中允许访问照片，以存储图片。"
+$year_recap_summary_heading: "我的这一年"
+$year_recap_summary_title: "我与 %app_name% 的这一年"
+$year_recap_swaps: "兑换次数"
+$year_recap_transfers: "转账次数"
+$year_recap_stars: "星星"
+$year_recap_gifts: "礼物"
+$import_discovery_incomplete: "导入时以下网络没有响应：%chains%。如果您在那里有资金但现在看不到，请重新导入钱包。"
+"$perps_payment_token_unavailable": "目前无法使用 %token% 支付。请选择其他代币。"
+"PerpsOrderSizeRounding": "该金额不符合市场的交易手数要求。请尝试其他金额。"
+push_year_recap_title: "您的 %year% 年度回顾"
+push_year_recap_body: "兑换、转账、质押及更多。"
+"PerpsOrderNotSigned": "订单数据未通过校验，因此未签名。未发送任何内容。"

@@ -1,10 +1,13 @@
 import type { ApiTokenWithPrice } from '../../api/types';
-import type { GlobalState, NavigationTab } from '../types';
+import type { GlobalState, NavigationTab, PortfolioHistoryByAccountId } from '../types';
 import { ContentTab, SettingsState } from '../types';
 
 import { TONCOIN } from '../../config';
+import { omit } from '../../util/iteratees';
 import { INITIAL_STATE } from '../initialState';
-import { openFirstNavigationTab, openSection, updateBalances, updateTokens } from './misc';
+import {
+  createAccount, createAccountsFromGlobal, openFirstNavigationTab, openSection, updateBalances, updateTokens,
+} from './misc';
 
 const ACCOUNT_ID = 'mainnet-0';
 
@@ -178,5 +181,74 @@ describe('updateBalances', () => {
 
     const changed = updateBalances(global, ACCOUNT_ID, 'ton', { [TONCOIN.tokenId]: 6n });
     expect(changed.byAccountId[ACCOUNT_ID].balances!.byTokenId[TONCOIN.tokenId]).toBe(6n);
+  });
+});
+
+describe('createAccount', () => {
+  const REUSED_ID = '1-mainnet';
+  const NEW_WALLET = { type: 'mnemonic', byChain: { ton: { address: 'EQnew' } } } as const;
+
+  function makeStaleGlobal(): GlobalState {
+    return {
+      ...INITIAL_STATE,
+      currentAccountId: REUSED_ID,
+      accounts: {
+        byId: {
+          '0-mainnet': { type: 'mnemonic', title: 'My Wallet', byChain: { ton: { address: 'EQfirst' } } },
+          [REUSED_ID]: { type: 'mnemonic', title: 'Removed', byChain: { ton: { address: 'EQremoved' } } },
+        },
+      },
+      byAccountId: { [REUSED_ID]: { currentTokenId: 'known' } },
+      portfolio: {
+        historyByAccountId: { [REUSED_ID]: {} as PortfolioHistoryByAccountId[string] },
+        pnlChangeByAccountId: { [REUSED_ID]: { range: '1D', baseCurrency: 'USD', amount: 1 } },
+      },
+      settings: { ...INITIAL_STATE.settings, byAccountId: { [REUSED_ID]: { alwaysHiddenItemIds: ['hidden'] } } },
+    };
+  }
+
+  it('replaces the removed wallet that is left under the ID', () => {
+    const global = createAccount({ global: makeStaleGlobal(), accountId: REUSED_ID, ...NEW_WALLET });
+
+    expect(global.accounts.byId[REUSED_ID]).toEqual({ ...NEW_WALLET, title: 'My Wallet 2' });
+    expect(global.byAccountId[REUSED_ID]).toBeUndefined();
+    expect(global.settings.byAccountId[REUSED_ID]).toBeUndefined();
+    expect(global.portfolio).toEqual({ historyByAccountId: {}, pnlChangeByAccountId: {} });
+    expect(global.currentAccountId).toBe(REUSED_ID);
+  });
+
+  it('drops the data of a removed wallet that shares an address with the new one', () => {
+    const stale = makeStaleGlobal();
+    const { byChain } = stale.accounts!.byId[REUSED_ID];
+    const global = createAccount({ global: stale, accountId: REUSED_ID, type: 'view', byChain });
+
+    expect(global.byAccountId[REUSED_ID]).toBeUndefined();
+  });
+
+  it('keeps the data that a wallet received before it was added', () => {
+    const stale = makeStaleGlobal();
+    const global = createAccount({
+      global: { ...stale, accounts: { byId: omit(stale.accounts!.byId, [REUSED_ID]) } },
+      accountId: REUSED_ID,
+      ...NEW_WALLET,
+    });
+
+    expect(global.byAccountId[REUSED_ID]).toEqual({ currentTokenId: 'known' });
+  });
+});
+
+describe('createAccountsFromGlobal', () => {
+  it('keeps the balances that a wallet received before a repeated confirmation', () => {
+    const byChain = { ton: { address: 'EQnew' } };
+    let global: GlobalState = {
+      ...INITIAL_STATE,
+      auth: { ...INITIAL_STATE.auth, accounts: [{ accountId: '0-mainnet', byChain }] },
+    };
+
+    global = createAccountsFromGlobal(global, true);
+    global = updateBalances(global, '0-mainnet', 'ton', { [TONCOIN.tokenId]: 5n });
+    global = createAccountsFromGlobal(global, true);
+
+    expect(global.byAccountId['0-mainnet'].balances!.byTokenId[TONCOIN.tokenId]).toBe(5n);
   });
 });

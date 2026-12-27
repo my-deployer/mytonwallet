@@ -65,6 +65,7 @@ private final class ContentReplaceAnimation: NSObject, UIViewControllerAnimatedT
 
 private final class NavigationTransitionDelegate: NSObject, UINavigationControllerDelegate {
     let animator = ContentReplaceAnimation()
+    weak var replacedDelegate: (any UINavigationControllerDelegate)?
 
     func navigationController(
         _ navigationController: UINavigationController,
@@ -78,6 +79,22 @@ private final class NavigationTransitionDelegate: NSObject, UINavigationControll
         default:
             return nil
         }
+    }
+
+    func navigationController(
+        _ navigationController: UINavigationController,
+        willShow viewController: UIViewController,
+        animated: Bool
+    ) {
+        replacedDelegate?.navigationController?(navigationController, willShow: viewController, animated: animated)
+    }
+
+    func navigationController(
+        _ navigationController: UINavigationController,
+        didShow viewController: UIViewController,
+        animated: Bool
+    ) {
+        replacedDelegate?.navigationController?(navigationController, didShow: viewController, animated: animated)
     }
 }
 
@@ -184,6 +201,7 @@ public final class ContentReplaceAnimationCoordinator {
         }
 
         let previousDelegate = navigationController.delegate
+        navigationDelegate.replacedDelegate = previousDelegate
         navigationController.delegate = navigationDelegate
         navigationController.pushViewController(viewController, animated: true)
 

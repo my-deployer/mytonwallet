@@ -1,3 +1,6 @@
+import '../../global/actions/api/perpsBalanceDeposit';
+import '../../global/actions/api/perpsTrade';
+
 export { default as Futures } from './Futures';
 export { default as ActivityModal } from './activity/ActivityModal';
 export { default as TradeModal } from './trade/TradeModal';

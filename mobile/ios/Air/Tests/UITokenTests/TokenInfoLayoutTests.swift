@@ -16,11 +16,11 @@ struct TokenInfoLayoutTests {
             #expect(abs((cell.height ?? 0) - expectedHeight) < 1)
             if lines > 3 {
                 model.requestToggle()
-                try await Task.sleep(for: .milliseconds(650))
+                try await Task.sleep(for: Self.descriptionToggleDuration)
                 window.layoutIfNeeded()
                 #expect(abs((cell.height ?? 0) - CGFloat(42 + lines * 22 + 22)) < 1)
                 model.requestToggle()
-                try await Task.sleep(for: .milliseconds(650))
+                try await Task.sleep(for: Self.descriptionToggleDuration)
                 #expect(abs((cell.height ?? 0) - expectedHeight) < 1)
             }
         }
@@ -48,12 +48,104 @@ struct TokenInfoLayoutTests {
         }
     }
 
+    @Test
+    func `a translation that arrives resizes the card once`() async throws {
+        let description = String(repeating: "The market resolves to Yes if the event happens before the deadline. ", count: 6)
+        let original = AssetInfoSummary(
+            description: description,
+            translation: AssetInfoTranslation(state: .original, title: "Translate"),
+            fields: []
+        )
+        try await withMarketInfo(.summary(original)) { cell, model, window in
+            let previewHeight = try #require(cell.height)
+            // A translation the viewer has not read yet loads first
+            var loading = original
+            loading.translation = AssetInfoTranslation(state: .loading, title: "Translating")
+            model.configure(state: .summary(loading))
+            cell.modelStateDidChange()
+            var translated = original
+            translated.description = description.uppercased()
+            translated.translation = AssetInfoTranslation(state: .translated, title: "Show Original")
+            model.configure(state: .summary(translated))
+            cell.modelStateDidChange()
+            var heights: [CGFloat] = []
+            for _ in 0..<30 {
+                try await Task.sleep(for: .milliseconds(50))
+                window.layoutIfNeeded()
+                heights.append(cell.height ?? 0)
+            }
+            let settledHeight = try #require(heights.last)
+            #expect(settledHeight > previewHeight + 50)
+            // The card moves to the new height once, as for any new state, rather than following the text as it grows
+            #expect(heights.allSatisfy { $0 <= settledHeight + 1 })
+            // The crossfade and the height animation of a new state take 0.45 s
+            #expect(heights.dropFirst(12).allSatisfy { abs($0 - settledHeight) < 1 })
+        }
+    }
+
+    @Test
+    func `the original description can be switched back to its translation`() async throws {
+        let details = ApiTokenDetails(
+            description: "The first line of the original.\nThe second line of the original.",
+            localizedDescription: "The translation.",
+            links: nil, marketCap: nil, circulatingSupply: nil, totalSupply: nil, createdAt: nil, volume24h: nil
+        )
+        try await withMarketInfo(.details(details)) { cell, model, window in
+            let translatedHeight = try #require(cell.height)
+            model.showOriginalDescription()
+            try await Task.sleep(for: Self.descriptionSwapDuration)
+            window.layoutIfNeeded()
+            // The original is one line longer, and the line that offers the translation back keeps the attribution's place
+            #expect(abs((cell.height ?? 0) - (translatedHeight + 22)) < 1)
+            model.showTranslatedDescription()
+            try await Task.sleep(for: Self.descriptionSwapDuration)
+            window.layoutIfNeeded()
+            #expect(abs((cell.height ?? 0) - translatedHeight) < 1)
+        }
+    }
+
+    @Test
+    func `a market's rules turn over in place between the translation and the original`() async throws {
+        let translated = AssetInfoSummary(
+            description: "The translation.",
+            translation: AssetInfoTranslation(state: .translated, title: "Show Original", note: "Translated"),
+            fields: []
+        )
+        var original = translated
+        original.description = "The first line of the original.\nThe second line of the original."
+        original.translation = AssetInfoTranslation(state: .original, title: "Show Translation")
+        try await withMarketInfo(.summary(translated)) { cell, model, window in
+            let translatedHeight = try #require(cell.height)
+            model.configure(state: .summary(original))
+            cell.modelStateDidChange()
+            // No crossfade of the whole card: the description swaps its lines in place
+            #expect(model.presentationOverlay == nil)
+            try await Task.sleep(for: Self.descriptionSwapDuration)
+            window.layoutIfNeeded()
+            #expect(abs((cell.height ?? 0) - translatedHeight) >= 1)
+            model.configure(state: .summary(translated))
+            cell.modelStateDidChange()
+            #expect(model.presentationOverlay == nil)
+            try await Task.sleep(for: Self.descriptionSwapDuration)
+            window.layoutIfNeeded()
+            #expect(abs((cell.height ?? 0) - translatedHeight) < 1)
+        }
+    }
+
+    /// A description types out over up to 1.2 s while its height springs a little past the full one
+    private static let descriptionToggleDuration = Duration.milliseconds(1300)
+    private static let descriptionSwapDuration = Duration.milliseconds(1000)
+
     private func withMarketDescription(_ text: String, body: (TokenInfoCell, TokenInfoModel, UIWindow) async throws -> Void) async throws {
-        _ = WalletResourcesBundle.bundle.load()
-        let model = TokenInfoModel(state: .details(ApiTokenDetails(
+        try await withMarketInfo(.details(ApiTokenDetails(
             description: text, links: nil, marketCap: nil, circulatingSupply: nil,
             totalSupply: nil, createdAt: nil, volume24h: nil
-        )), hasBalance: false)
+        )), body: body)
+    }
+
+    private func withMarketInfo(_ state: TokenInfoState, body: (TokenInfoCell, TokenInfoModel, UIWindow) async throws -> Void) async throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let model = TokenInfoModel(state: state, hasBalance: false)
         let cell = TokenInfoCell(frame: CGRect(x: 16, y: 100, width: 370, height: 64))
         let controller = UIViewController()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 550, height: 874))
@@ -118,7 +210,7 @@ struct TokenInfoLayoutTests {
         }
         record("token-info-figma-comparison.png")
         model.requestToggle()
-        try await Task.sleep(for: .milliseconds(650))
+        try await Task.sleep(for: Self.descriptionToggleDuration)
         #expect(abs((cell.height ?? 0) - 523) < 2)
         record("token-info-figma-full-comparison.png")
         model.configure(state: .details(details), hasBalance: true)
@@ -171,7 +263,7 @@ struct TokenInfoLayoutTests {
         }
         record("token-market-info.png")
         model.requestToggle()
-        try await Task.sleep(for: .milliseconds(650))
+        try await Task.sleep(for: Self.descriptionToggleDuration)
         window.layoutIfNeeded()
         let fullHeight = try #require(cell.height)
         #expect(fullHeight > compactHeight + 100)
@@ -179,7 +271,7 @@ struct TokenInfoLayoutTests {
         record("token-market-info-full.png")
 
         model.requestToggle()
-        try await Task.sleep(for: .milliseconds(650))
+        try await Task.sleep(for: Self.descriptionToggleDuration)
         #expect(abs((cell.height ?? 0) - compactHeight) < 1)
 
         model.configure(state: .details(details), hasBalance: true)

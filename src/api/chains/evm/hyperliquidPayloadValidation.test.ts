@@ -22,6 +22,15 @@ const l1Vectors: [Record<string, unknown>, string][] = [
   }, '0x2fbfed4a403d395a56f9ddbad3fc00ecc08a526b941ec6c4ecbc59ab4fead353'],
   [{ type: 'updateLeverage', asset: 110000, isCross: false, leverage: 10 },
     '0x12647633c457799499faf86e6cec8550b0daed85c3626f83d178521deb025095'],
+  [{ type: 'updateIsolatedMargin', asset: 0, isBuy: true, ntli: 50_000_001 },
+    '0xfa49f137938b0f233c9ad68e9099ad63fdff40aec8680c0e46af5b987254486b'],
+  // The key order of the backend's build
+  [{
+    type: 'order',
+    orders: [{ a: 0, b: true, p: '95000', s: '0.1', r: false, t: { limit: { tif: 'Ioc' } } }],
+    grouping: 'na',
+    builder: { b: BUILDER, f: BUILDER_ORDER_FEE },
+  }, '0x3797b194d1059b7863abf3649d0c1a61b4d40018767626cd52c9f60fa07e858a'],
 ];
 
 function backendAgentTypedData(connectionId: string) {
@@ -36,7 +45,31 @@ function backendAgentTypedData(connectionId: string) {
 
 test.each(l1Vectors)('accepts the backend Agent payload for %j', (action, connectionId) => {
   const typedData = backendAgentTypedData(connectionId);
-  expect(assertHyperliquidExchangeBuildIntegrity({ action, nonce: 1700000000123, typedData })).toBe(typedData);
+  expect(assertHyperliquidExchangeBuildIntegrity({ action, nonce: 1700000000123, typedData })).toEqual(typedData);
+});
+
+test.each(l1Vectors)('rejects another action, nonce or key order than the Agent commits to for %j', (action, id) => {
+  const typedData = backendAgentTypedData(id);
+  const nonce = 1700000000123;
+  const changed = action.type === 'order'
+    ? { ...action, orders: [{ ...(action.orders as object[])[0], b: false }] }
+    : { ...action, asset: 1 };
+  const reordered = Object.fromEntries(Object.entries(action).reverse());
+
+  for (const params of [{ action: changed, nonce }, { action, nonce: nonce + 1 }, { action: reordered, nonce }]) {
+    expect(() => assertHyperliquidExchangeBuildIntegrity({ ...params, typedData }))
+      .toThrow(/connectionId does not match/u);
+  }
+});
+
+test('signs only the Agent struct when the build lists another', () => {
+  const [action, connectionId] = l1Vectors[1];
+  const typedData = backendAgentTypedData(connectionId);
+  const types = { ...typedData.types, Permit: [{ name: 'agent', type: 'Agent' }] };
+
+  expect(assertHyperliquidExchangeBuildIntegrity({
+    action, nonce: 1700000000123, typedData: { ...typedData, types },
+  })).toEqual(typedData);
 });
 
 test.each([
@@ -62,11 +95,15 @@ function orderWithBuilderFee(fee: unknown) {
   };
 }
 
-test.each([0, 44, BUILDER_ORDER_FEE])('accepts an order builder fee of %d', (fee) => {
-  const typedData = backendAgentTypedData(l1Vectors[0][1]);
+test.each([
+  [0, '0x159bdcea37127aaba9147621d7e574c44a0ed279d9b1f5452fa9bcc8e081931f'],
+  [44, '0xc8824043b769bb33bcf3d885686e38a042d764106b5c04eb5a601be8a8544b55'],
+  [BUILDER_ORDER_FEE, l1Vectors[0][1]],
+])('accepts an order builder fee of %d', (fee, connectionId) => {
+  const typedData = backendAgentTypedData(connectionId);
   expect(assertHyperliquidExchangeBuildIntegrity({
     action: orderWithBuilderFee(fee), nonce: 1700000000123, typedData,
-  })).toBe(typedData);
+  })).toEqual(typedData);
 });
 
 test.each([BUILDER_ORDER_FEE + 1, -1, 1.5, '0'])('rejects an order builder fee of %j', (fee) => {

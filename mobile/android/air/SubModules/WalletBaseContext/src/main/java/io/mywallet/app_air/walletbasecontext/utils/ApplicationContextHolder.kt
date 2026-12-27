@@ -38,7 +38,7 @@ object ApplicationContextHolder {
         density = applicationContext.density()
     }
 
-    val isGramApp: Boolean by lazy {
+    val isGramWallet: Boolean by lazy {
         applicationContext.packageName.startsWith("io.gramwallet.")
     }
 

@@ -4,11 +4,12 @@ import type { ApiChain, ApiNft } from '../../../../api/types';
 import type { Account, AccountType } from '../../../../global/types';
 import type { Layout } from '../../../../hooks/useMenuPosition';
 
-import { IS_GRAM_WALLET } from '../../../../config';
+import { IS_GRAMWALLET } from '../../../../config';
 import buildClassName from '../../../../util/buildClassName';
 import buildStyle from '../../../../util/buildStyle';
 import { getOrderedAccountChains } from '../../../../util/chain';
 import { formatAccountAddresses } from '../../../../util/formatAccountAddress';
+import { getIsCurrencySymbolAtStart } from '../../../../util/formatNumber';
 import { OPEN_CONTEXT_MENU_CLASS_NAME } from './constants';
 
 import { useCachedImage } from '../../../../hooks/useCachedImage';
@@ -89,7 +90,7 @@ function AccountWalletCard({
   const {
     backgroundImageUrl,
     withTextGradient,
-    classNames: mwCardClassNames,
+    classNames: mywalletCardClassNames,
   } = useCardCustomization(cardBackgroundNft);
   const { imageUrl } = useCachedImage(backgroundImageUrl);
   const sensitiveDataMaskSkin = getSensitiveDataMaskSkinFromCardNft(cardBackgroundNft);
@@ -134,6 +135,8 @@ function AccountWalletCard({
     onRemoveClick: handleRemoveClick,
   });
 
+  const isSymbolAtStart = balanceData && getIsCurrencySymbolAtStart(balanceData.currencySymbol);
+
   const handleKeyDown = useLastCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.code === 'Enter' || e.code === 'Space') {
       e.preventDefault();
@@ -149,10 +152,10 @@ function AccountWalletCard({
 
   const buttonClassName = buildClassName(
     styles.button,
-    IS_GRAM_WALLET && 'gram',
+    IS_GRAMWALLET && 'gramwallet',
     isActive && styles.current,
     imageUrl && styles.customCard,
-    imageUrl && mwCardClassNames,
+    imageUrl && mywalletCardClassNames,
     isContextMenuOpen && OPEN_CONTEXT_MENU_CLASS_NAME,
   );
 
@@ -192,14 +195,14 @@ function AccountWalletCard({
                 ref={balanceRef}
                 className={buildClassName(styles.accountBalance, 'rounded-font', withTextGradient && 'gradientText')}
               >
-                {balanceData.currencySymbol.length === 1 && (
+                {isSymbolAtStart && (
                   <span className={styles.currencySymbol}>{balanceData.currencySymbol}</span>
                 )}
                 <span>{balanceData.wholePart}</span>
                 {balanceData.fractionPart && (
                   <span className={styles.fractionPart}>.{balanceData.fractionPart}</span>
                 )}
-                {balanceData.currencySymbol.length > 1 && (
+                {!isSymbolAtStart && (
                   <span className={styles.fractionPart}>&nbsp;{balanceData.currencySymbol}</span>
                 )}
               </div>

@@ -1,4 +1,4 @@
-import { Interface, Signature } from 'ethers';
+import { Contract, dataLength, Interface, Signature } from 'ethers';
 
 import type {
   ApiAnyDisplayError,
@@ -13,6 +13,7 @@ import type {
   ApiPerpsSignedExchangeAction,
   EVMChain,
 } from '../../types';
+import type { EvmBatchUserOpOptions } from './smartAccount/batch';
 import type { EvmMetaTransaction } from './smartAccount/types';
 import { ApiTransactionError } from '../../types';
 
@@ -21,6 +22,7 @@ import { Big } from '../../../lib/big.js';
 import { parseAccountId } from '../../../util/account';
 import { logDebugError } from '../../../util/logs';
 import { getEvmProvider } from './util/client';
+import { fetchStoredAddress } from '../../common/accounts';
 import {
   HYPERLIQUID_BRIDGE_CHAIN_ID,
   PERPS_CCTP_DEPOSIT_CHAIN,
@@ -36,6 +38,7 @@ import {
   type HyperliquidExchangeSignOptions,
 } from './hyperliquidPayloadValidation';
 import { signEip712WithPrivateKey } from './sign';
+import { buildTransaction } from './transfer';
 import { getWalletBalance } from './wallet';
 
 const PERPS_DEPOSIT_CANCEL_DOMAIN = { name: 'My Wallet Futures', version: '1' };
@@ -80,18 +83,27 @@ function formatUsdcBaseUnitsRoundedUp(value: bigint): string {
     .toFixed();
 }
 
+// A permit-free probe can underprice the real CCTP calls. Repricing after refusal uses their measured cost.
+let lastDepositFee: {
+  network: ApiNetwork; address: string; isUsdc: boolean; cost: bigint; expiresAt: number;
+} | undefined;
+
+function reviewedDepositFee(network: ApiNetwork, address: string, isUsdc: boolean, estimate: bigint) {
+  return lastDepositFee && lastDepositFee.expiresAt > Date.now() && lastDepositFee.network === network
+    && lastDepositFee.address === address.toLowerCase() && lastDepositFee.isUsdc === isUsdc
+    && lastDepositFee.cost > estimate
+    ? lastDepositFee.cost : estimate;
+}
+
 /** Quotes Pimlico paymaster cost for a gasless CCTP deposit batch (simulation-safe calls). */
 export async function estimatePerpsCctpDepositGasUsdc(
   accountId: string,
   address: string,
-  deposit: ApiPerpsCctpDeposit,
 ): Promise<{ gasUsdc: string } | { error: ApiAnyDisplayError }> {
   const chain = PERPS_CCTP_DEPOSIT_CHAIN;
   const { network } = parseAccountId(accountId);
 
   try {
-    assertPerpsCctpDepositIntegrity(deposit, address, deposit.amountUsdc);
-
     const needsGasless = await perpsDepositNeedsGasless(network, address);
 
     if (!needsGasless) {
@@ -103,14 +115,20 @@ export async function estimatePerpsCctpDepositGasUsdc(
       network,
       address,
       buildPerpsGasEstimationCalls(address),
-      { needsGasless: true, gasToken: ARBITRUM_USDC_MAINNET.tokenAddress },
+      {
+        needsGasless: true,
+        gasToken: ARBITRUM_USDC_MAINNET.tokenAddress,
+        // 30 Arbitrum CCTP sends through Diesel in the week ending 2026-12-16 all quoted 187,144 call gas.
+        // With the existing 1% reserve, 80k for calldata covers 27 of those 30 gas totals at the same gas price.
+        gasFloor: { callGasLimit: 187_144n, preVerificationGas: 80_000n },
+      },
     );
 
     if ('error' in feeResult) {
       return feeResult;
     }
 
-    const paddedMaxCost = feeResult.maxCost;
+    const paddedMaxCost = reviewedDepositFee(network, address, true, feeResult.maxCost);
 
     return { gasUsdc: formatUsdcBaseUnitsRoundedUp(paddedMaxCost) };
   } catch (err) {
@@ -195,10 +213,11 @@ export async function signHyperliquidWithdrawPermit(
   return parsePermitSignature(signature);
 }
 
-async function buildSignedPerpsCctpBatchCalls(
+export async function buildSignedPerpsCctpBatchCalls(
   signer: PerpsSigner,
   deposit: ApiPerpsCctpDeposit,
 ): Promise<EvmMetaTransaction[]> {
+  assertPerpsCctpDepositIntegrity(deposit, signer.address, deposit.amountUsdc);
   const permitData = deposit.permitData;
 
   const permitSignature = await signEip712WithPrivateKey(signer.network, signer.privateKey, {
@@ -288,13 +307,14 @@ export async function estimatePerpsDepositNetworkFee(
   ]);
   const gas = PERPS_DEPOSIT_USER_OP_GAS + (needsDelegation ? PERPS_DEPOSIT_DELEGATION_GAS : 0n);
 
-  return gas * gasPrice;
+  return reviewedDepositFee(network, address, false, gas * gasPrice);
 }
 
 /** Checks the deposit against the signer's wallet and signs its USDC authorization into the CCTP call. */
 export async function buildPerpsCctpDepositTransfer(
   signer: PerpsSigner,
   deposit: ApiPerpsCctpDeposit,
+  feeLimit?: { amount: string; isUsdc: boolean },
 ): Promise<{ calls: EvmMetaTransaction[] } | { error: ApiAnyDisplayError }> {
   const chain = PERPS_CCTP_DEPOSIT_CHAIN;
 
@@ -303,7 +323,6 @@ export async function buildPerpsCctpDepositTransfer(
       return { error: ApiTransactionError.UnsuccesfulTransfer };
     }
 
-    assertPerpsCctpDepositIntegrity(deposit, signer.address, deposit.amountUsdc);
     const calls = await buildSignedPerpsCctpBatchCalls(signer, deposit);
     const validationError = validateEvmSwapCalls(calls, getPerpsCctpAllowedTargets());
 
@@ -311,16 +330,16 @@ export async function buildPerpsCctpDepositTransfer(
       return { error: validationError };
     }
 
+    // A capped order waits for the submitter's fee check before it goes to the backend.
+    // Uncapped orders are queued first, so they still need a preflight here.
+    if (feeLimit) return { calls };
+
     const needsGasless = await perpsDepositNeedsGasless(signer.network, signer.address);
     const feeResult = await estimateBatchUserOpFee(chain, signer.network, signer.address, calls, needsGasless
       ? { needsGasless: true, gasToken: ARBITRUM_USDC_MAINNET.tokenAddress }
       : undefined);
 
-    if ('error' in feeResult) {
-      return feeResult;
-    }
-
-    return { calls };
+    return 'error' in feeResult ? feeResult : { calls };
   } catch (err) {
     logDebugError(`evm:${chain}:buildPerpsCctpDepositTransfer`, err);
 
@@ -328,11 +347,36 @@ export async function buildPerpsCctpDepositTransfer(
   }
 }
 
+/** L1 data and operator fees charged in addition to the execution gas of a direct funding transfer. */
+export async function estimatePerpsOriginRollupFee(
+  chain: EVMChain, accountId: string, to: string, tokenAddress: string | undefined, amount: bigint,
+) {
+  if (chain !== 'optimism' && chain !== 'base') return 0n;
+  const { network } = parseAccountId(accountId);
+  const provider = getEvmProvider(network, chain);
+  const from = await fetchStoredAddress(accountId, chain);
+  const tx = buildTransaction({ from, to, tokenAddress, amount });
+  const oracle = new Contract('0x420000000000000000000000000000000000000F', [
+    'function getL1FeeUpperBound(uint256 unsignedTxSize) view returns (uint256)',
+    'function getOperatorFee(uint256 gasUsed) view returns (uint256)',
+  ], provider);
+  // An unsigned transfer with an empty access list fits in 256 bytes plus its calldata.
+  const [dataFee, operatorFee] = await Promise.all([
+    oracle.getL1FeeUpperBound(256 + dataLength(tx.data ?? '0x')) as Promise<bigint>,
+    provider.estimateGas(tx).then((gasLimit) => oracle.getOperatorFee(gasLimit) as Promise<bigint>),
+  ]);
+  return dataFee + operatorFee;
+}
+
 /** Submits the calls of `buildPerpsCctpDepositTransfer` as an EIP-7702 batch. */
 export async function submitPerpsCctpDepositTransfer(
   signer: PerpsSigner,
   calls: EvmMetaTransaction[],
-): Promise<{ txHash: string } | { error: string }> {
+  review?: EvmBatchUserOpOptions | { amount: string; isUsdc: boolean },
+  onSigned?: () => Promise<void>,
+): Promise<{ txHash: string } | {
+  error: ApiAnyDisplayError | 'PerpsReviewChanged' | 'PerpsNetworkFeeChanged';
+}> {
   const chain = PERPS_CCTP_DEPOSIT_CHAIN;
 
   try {
@@ -342,14 +386,28 @@ export async function submitPerpsCctpDepositTransfer(
       return { error: validationError };
     }
 
-    const needsGasless = await perpsDepositNeedsGasless(signer.network, signer.address);
+    const reviewedOptions = review && 'needsGasless' in review ? review : undefined;
+    const feeLimit = review && 'isUsdc' in review ? review : undefined;
+    const needsGasless = reviewedOptions?.needsGasless
+      ?? await perpsDepositNeedsGasless(signer.network, signer.address);
+    if (feeLimit && feeLimit.isUsdc !== needsGasless) return { error: 'PerpsReviewChanged' };
+    let exceedsReviewedFee = false;
+    const feeOptions = feeLimit && {
+      maxCostLimit: BigInt(feeLimit.amount),
+      onFeeLimitExceeded: (cost: bigint) => {
+        exceedsReviewedFee = true;
+        lastDepositFee = { network: signer.network, address: signer.address.toLowerCase(), isUsdc: needsGasless,
+          cost, expiresAt: Date.now() + PERPS_FEE_DATA_CACHE_MS };
+      },
+    };
     const result = await submitBatchUserOp(
       chain, signer.network, signer.address, signer.privateKey, calls,
-      needsGasless
-        ? { needsGasless: true, gasToken: ARBITRUM_USDC_MAINNET.tokenAddress }
-        : undefined,
+      reviewedOptions ?? (needsGasless
+        ? { needsGasless: true, gasToken: ARBITRUM_USDC_MAINNET.tokenAddress, ...feeOptions, onSigned }
+        : feeOptions || onSigned ? { needsGasless: false, ...feeOptions, onSigned } : undefined),
     );
 
+    if (exceedsReviewedFee) return { error: 'PerpsNetworkFeeChanged' };
     return 'error' in result ? result : { txHash: result.txHash };
   } catch (err) {
     logDebugError(`evm:${chain}:submitPerpsCctpDepositTransfer`, err);

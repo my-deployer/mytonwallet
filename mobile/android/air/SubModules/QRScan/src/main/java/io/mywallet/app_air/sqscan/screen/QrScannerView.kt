@@ -337,11 +337,11 @@ class QrScannerView @JvmOverloads constructor(
         scannerBackend = createScannerBackend()
         cameraExecutor = Executors.newSingleThreadExecutor()
         previewCamera = null
+        // Binds once CameraX is ready, without blocking the main thread; a ready provider calls back on the next loop
         cameraProviderFuture.addListener(
             ::startScanningImpl,
             ContextCompat.getMainExecutor(context)
         )
-        startScanningImpl()
         if (orientationListener.canDetectOrientation()) {
             orientationListener.enable()
         }
@@ -463,9 +463,14 @@ class QrScannerView @JvmOverloads constructor(
         out.set(left, top, right, bottom)
     }
 
+    fun resetFlashlight() {
+        flashlightView.reset()
+    }
+
     private fun toggleFlashlight() {
+        val camera = previewCamera ?: return
         val isEnabled = flashlightView.toggle()
-        previewCamera?.cameraControl?.enableTorch(isEnabled)
+        camera.cameraControl.enableTorch(isEnabled)
     }
 
     companion object {

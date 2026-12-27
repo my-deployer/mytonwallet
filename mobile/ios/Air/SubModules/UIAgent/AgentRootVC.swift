@@ -342,3 +342,7 @@ extension AgentRootVC: AgentChatNavigationHandoff {
         AgentChatNavigation.setButtonsHidden(isHidden, in: navigationItem)
     }
 }
+
+extension AgentRootVC: SearchOriginProviding {
+    var searchOrigin: SearchOrigin? { .chats }
+}

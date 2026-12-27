@@ -62,8 +62,12 @@ $card-overlay-secondary: rgba(255, 255, 255, 0.15);
 .content {
   overflow: hidden;
   flex: 1 1 auto;
-  border-radius: var(--border-radius-default);
+
+  border-radius: var(--border-radius-block);
+
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 // Landscape Layout, mirrors `LandscapeWalletOverview`
@@ -192,9 +196,11 @@ $card-overlay-secondary: rgba(255, 255, 255, 0.15);
   flex-direction: column;
 
   margin-top: 1rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .listItem {
@@ -223,8 +229,11 @@ $card-overlay-secondary: rgba(255, 255, 255, 0.15);
 .openInWallet {
   margin-top: 0.75rem;
   padding: 1rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
+
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .openInWalletAction {
@@ -280,6 +289,8 @@ $card-overlay-secondary: rgba(255, 255, 255, 0.15);
   border-radius: 1.25rem;
 
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .topActionIcon {
@@ -321,9 +332,11 @@ $card-overlay-secondary: rgba(255, 255, 255, 0.15);
   flex: 1 1 auto;
   flex-direction: column;
 
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   background: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .showAll {
@@ -355,7 +368,9 @@ $card-overlay-secondary: rgba(255, 255, 255, 0.15);
 .nftImage {
   height: 0;
   padding-top: 100%;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
+
+  corner-shape: squircle;
 }
 
 .nftTitle {
@@ -373,9 +388,11 @@ $card-overlay-secondary: rgba(255, 255, 255, 0.15);
 
   max-width: v.$landscapeBlockMaxWidth;
   padding-top: 1rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 
   @include mixins.adapt-margin-to-scrollbar(1rem);
 }
@@ -384,8 +401,11 @@ $card-overlay-secondary: rgba(255, 255, 255, 0.15);
 .tokens {
   width: 100%;
   margin: 0 auto;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
+
   background: var(--color-background-first);
+
+  corner-shape: squircle;
 
   @include mixins.respond-below(xs) {
     max-width: v.$portraitContentMaxWidth;
@@ -470,9 +490,11 @@ $card-overlay-secondary: rgba(255, 255, 255, 0.15);
 
   height: 3.625rem;
   padding: 0.5rem;
-  border-radius: var(--border-radius-content);
+  border-radius: 1.25rem;
 
   background: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .actionIcon {

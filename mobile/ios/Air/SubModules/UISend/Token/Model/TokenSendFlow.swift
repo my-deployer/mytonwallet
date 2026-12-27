@@ -21,6 +21,9 @@ struct TokenSendDraftRequest: Equatable, Hashable, Sendable {
     let amount: BigInt
     let payload: AnyTransferPayload?
     let stateInit: String?
+    /// A provider's amount: equal to the balance, it is still sent as it is,
+    /// and the draft fails when the fee does not fit
+    var isAmountExact = false
 }
 
 struct TokenSendFeeQuoteRequest: Equatable, Hashable, Sendable {
@@ -36,6 +39,7 @@ struct TokenSendSubmission: Sendable {
     let stateInit: String?
     let resolvedAddress: String
     let diesel: TokenSendDieselQuote?
+    var isAmountExact = false
 }
 
 struct TokenSendFlow: Sendable {
@@ -55,7 +59,8 @@ struct TokenSendFlow: Sendable {
             payload: request.payload,
             stateInit: request.stateInit,
             tokenAddress: request.asset.tokenAddress,
-            allowGasless: true
+            allowGasless: true,
+            isAmountExact: request.isAmountExact ? true : nil
         )
         let draft = try await api.checkDraft(
             request.asset.chain,
@@ -124,7 +129,7 @@ struct TokenSendFlow: Sendable {
             enclaveToken: nil,
             explainedFee: explainedFee
         )
-        return .single {
+        return .single(chain: submission.asset.chain) {
             let result = try await api.submit(
                 submission.asset.chain,
                 options
@@ -164,7 +169,8 @@ struct TokenSendFlow: Sendable {
             gaslessTransaction: diesel?.transaction,
             enclaveToken: enclaveToken,
             fee: explainedFee?.fullFee?.nativeSum,
-            noFeeCheck: nil
+            noFeeCheck: nil,
+            isAmountExact: submission.isAmountExact ? true : nil
         )
     }
 }

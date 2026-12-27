@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <!-- Increase of a short position: the chart of ic_act_perps_increase turned upside down, so it falls -->
+  <group
+      android:pivotY="12"
+      android:scaleY="-1">
+    <path
+        android:pathData="M1.397,18.627 L7.177,12.847 L11.163,16.264 L14.494,12.933 L15.908,14.347 L11.267,18.988 L7.281,15.571 L2.811,20.041 Z M20.187,3.959 L20.187,6.376 L22.604,6.376 L22.604,8.376 L20.187,8.376 L20.187,10.792 L18.187,10.792 L18.187,8.376 L15.77,8.376 L15.77,6.376 L18.187,6.376 L18.187,3.959 Z"
+        android:fillColor="#ffffff"/>
+  </group>
+</vector>

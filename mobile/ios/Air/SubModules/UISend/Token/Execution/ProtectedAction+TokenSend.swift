@@ -7,7 +7,8 @@ extension ProtectedAction
 where HeaderView == TokenSendingHeaderView,
       Result == SendSubmissionResult {
     static func tokenSend(
-        confirmed: ConfirmedTokenSend
+        confirmed: ConfirmedTokenSend,
+        requiresPasscode: Bool
     ) -> Self {
         Self(
             account: confirmed.account,
@@ -22,6 +23,8 @@ where HeaderView == TokenSendingHeaderView,
                 header: TokenSendingHeaderView(
                     confirmed: confirmed
                 ),
+                biometricPolicy: requiresPasscode ? .disabled : .onAuthorizationScreen,
+                requiresFreshAuthentication: requiresPasscode,
                 prefersNavigationTitleWithCustomHeader: false,
                 successToast: SuccessToast(colors: UIColor.air.blueGradient, title: ActivityDetailsContext.sendConfirmation.displayTitle)
             ),

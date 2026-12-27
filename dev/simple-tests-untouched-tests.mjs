@@ -39,7 +39,7 @@ const SKIPPED_PATHS = [
   'tests/scripts/e2eQueue.mjs',
   'autopilot/intake/core/render.mjs',
   'deploy/ios_sign/sign_ipa.sh',
-  'deploy/gram-release.md',
+  'deploy/gramwallet-release.md',
   'docs/notes with spaces [draft].md',
 ];
 
@@ -73,9 +73,10 @@ const RUN_PATHS = [
   'dev/mfa/mnemonic.ts',
   'dev/locales/buildDefault.js',
   'tests/scripts/agentV2/e2e-untouched.sh',
-  'dev/gramReleaseDispatchTests.mjs',
+  'dev/gramwalletReleaseDispatchTests.mjs',
   'dev/headlessPackage.mjs',
   'dev/electronWinSign.cjs',
+  'dev/electronIdentity.cjs',
   'dev/electron-win-package/package.json',
   'dev/electron-win-package/package-lock.json',
   'dev/digicertSigningCertificateTests.mjs',

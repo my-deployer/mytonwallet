@@ -1,7 +1,7 @@
 import type { Storage } from '../storages/types';
 
 jest.mock('../../config', () => ({
-  ...jest.requireActual('../../config'), IS_EXTENSION: true, IS_GRAM_WALLET: true, IS_AIR_APP: false,
+  ...jest.requireActual('../../config'), IS_EXTENSION: true, IS_GRAMWALLET: true, IS_AIR_APP: false,
 }));
 jest.mock('../storages/extension', () => ({ __esModule: true, default: {} }));
 jest.mock('../methods/polling', () => ({

@@ -56,8 +56,14 @@ public struct WalletCoreFuturesSearchSource: UniversalSearchSource {
         })
     }
 
+    private static let entityIDPrefix = "futures:"
+
     public static func entityID(assetID: String) -> SearchEntityID {
-        SearchEntityID("futures:\(assetID)")
+        SearchEntityID(entityIDPrefix + assetID)
+    }
+
+    static func isEntityID(_ id: SearchEntityID) -> Bool {
+        id.rawValue.hasPrefix(entityIDPrefix)
     }
 
     public static func entries(market: ApiPerpsMarketSnapshot?) -> [WalletCoreFuturesSearchEntry] {
@@ -81,7 +87,8 @@ public struct WalletCoreFuturesSearchSource: UniversalSearchSource {
                     fields: makeSearchFields(fields),
                     attributes: makeSearchAttributes([
                         (WalletCoreSearchAttributeKey.futuresAssetID, entry.assetID),
-                    ])
+                    ]),
+                    asset: SearchAsset(names: [entry.displayName].compactMap { $0 }, symbol: entry.symbol)
                 )
             }
             .sorted { $0.id < $1.id }

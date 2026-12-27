@@ -12,7 +12,7 @@ struct StepView: View {
         GridRow {
             ProgressBulletPoint(status: step.status)
             VStack(alignment: .leading, spacing: 2) {
-                Text(step.id.displayTitlle)
+                Text(step.title)
                     .textStyle(.body, scaling: .dynamic)
                     .fixedSize(horizontal: false, vertical: true)
                 if let subtitle = step.status.displaySubtitle ?? step.subtitle {

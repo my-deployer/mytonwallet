@@ -1,12 +1,14 @@
 import { Transaction } from 'ethers';
 
 import type { DappProtocolType, UnifiedSignDataPayload } from '../../dappProtocols';
-import type { ApiAnyDisplayError, ApiNetwork, ApiSignedTransfer, EVMChain } from '../../types';
+import type { ApiAnyDisplayError, ApiEVMWallet, ApiNetwork, ApiSignedTransfer, EVMChain } from '../../types';
 import { ApiCommonError } from '../../types';
 
 import { parseAccountId } from '../../../util/account';
+import { fetchMaybeLedgerWallet } from '../../common/accounts';
 import { getPersonalSignBytes, isSmartAccountAuthorization } from './smartAccount/signingDomain';
 import { fetchPrivateKeyString, getSignerFromPrivateKey } from './auth';
+import { signFilledTransactionWithLedger, signMessageWithLedger, signTypedDataWithLedger } from './hardware';
 import { isTransactionOnChain } from './transactionChainId';
 import { isTypedDataDomainOnChain } from './typedDataChainId';
 import { isValidTypedDataDomain } from './typedDataDomain';
@@ -36,7 +38,8 @@ export async function signPayload(
   payloadToSign: UnifiedSignDataPayload,
   enclaveToken?: string,
 ): Promise<{ result: string } | { error: ApiAnyDisplayError }> {
-  if (enclaveToken === undefined) return { error: ApiCommonError.InvalidPassword };
+  const ledgerWallet = await fetchMaybeLedgerWallet(accountId, chain);
+  if (!ledgerWallet && enclaveToken === undefined) return { error: ApiCommonError.InvalidPassword };
 
   const { network } = parseAccountId(accountId);
 
@@ -58,7 +61,11 @@ export async function signPayload(
     return { error: ApiCommonError.Unexpected };
   }
 
-  const privateKey = await fetchPrivateKeyString(chain, accountId, enclaveToken);
+  if (ledgerWallet) {
+    return signPayloadWithLedger(ledgerWallet, payloadToSign);
+  }
+
+  const privateKey = await fetchPrivateKeyString(chain, accountId, enclaveToken!);
   if (!privateKey) return { error: ApiCommonError.InvalidPassword };
 
   const signer = getSignerFromPrivateKey(network, privateKey);
@@ -91,7 +98,8 @@ export async function signTransfer(
   enclaveToken?: string,
   isLegacyOutput?: boolean,
 ): Promise<ApiSignedTransfer<DappProtocolType.WalletConnect>[] | { error: ApiAnyDisplayError }> {
-  if (enclaveToken === undefined) return { error: ApiCommonError.InvalidPassword };
+  const ledgerWallet = await fetchMaybeLedgerWallet(accountId, chain);
+  if (!ledgerWallet && enclaveToken === undefined) return { error: ApiCommonError.InvalidPassword };
 
   const { network } = parseAccountId(accountId);
 
@@ -102,12 +110,19 @@ export async function signTransfer(
     return { error: ApiCommonError.Unexpected };
   }
 
-  const privateKey = await fetchPrivateKeyString(chain, accountId, enclaveToken);
-  if (!privateKey) return { error: ApiCommonError.InvalidPassword };
+  let signedTx: string;
 
-  const signer = getSignerFromPrivateKey(network, privateKey);
+  if (ledgerWallet) {
+    const signed = await signFilledTransactionWithLedger(ledgerWallet, txRequest);
+    if ('error' in signed) return signed;
+    signedTx = signed.serialized;
+  } else {
+    const privateKey = await fetchPrivateKeyString(chain, accountId, enclaveToken!);
+    if (!privateKey) return { error: ApiCommonError.InvalidPassword };
 
-  const signedTx = await signer.signTransaction(txRequest);
+    signedTx = await getSignerFromPrivateKey(network, privateKey).signTransaction(txRequest);
+  }
+
   const signature = Transaction.from(signedTx).signature!.serialized;
 
   return [{
@@ -117,4 +132,26 @@ export async function signTransfer(
       signedTx: signedTx as any,
     },
   }];
+}
+
+async function signPayloadWithLedger(
+  wallet: ApiEVMWallet,
+  payloadToSign: UnifiedSignDataPayload,
+): Promise<{ result: string } | { error: ApiAnyDisplayError }> {
+  // The same key authorizes the account as an EIP-7702 smart account, so a dApp never gets that signature
+  if (isSmartAccountAuthorization(payloadToSign, wallet.address)) {
+    return { error: ApiCommonError.Unexpected };
+  }
+
+  let signature: string | { error: ApiAnyDisplayError };
+
+  if (payloadToSign.type === 'eip712') {
+    signature = await signTypedDataWithLedger(wallet, payloadToSign);
+  } else if (payloadToSign.type === 'binary') {
+    signature = await signMessageWithLedger(wallet, getPersonalSignBytes(payloadToSign.bytes));
+  } else {
+    return { error: ApiCommonError.Unexpected };
+  }
+
+  return typeof signature === 'string' ? { result: signature } : signature;
 }

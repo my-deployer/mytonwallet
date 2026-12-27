@@ -151,10 +151,7 @@ export function forgetAgentThreadReadState(threadId: string) {
 }
 
 export function subscribeToAgentThreadReadState(listener: NoneToVoidFunction) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
+  return listeners.addCallback(listener);
 }
 
 function markSeen(threadId: string) {
@@ -207,5 +204,5 @@ function save(shouldNotify: boolean) {
     // Without storage the dots last until the next launch
   }
 
-  if (shouldNotify) listeners.forEach((listener) => listener());
+  if (shouldNotify) listeners.runCallbacks();
 }

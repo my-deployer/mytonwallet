@@ -3,20 +3,24 @@
   flex-direction: column;
   flex-shrink: 0;
   gap: 0.5rem;
-
-  margin-top: 1.5rem;
 }
 
 .heading {
   margin: 0;
   padding-inline: 0.5rem;
 
+  // As the titles of the market sections
   font-size: 1.25rem;
-  font-weight: 700;
-  line-height: 1.5rem;
+  font-weight: 800;
+  line-height: 1.75rem;
   color: var(--color-black);
 }
 
 .loader {
   height: 0.0625rem;
+}
+
+// The date of the day's trades, as in the wallet feed
+.dateRow {
+  padding-top: 0.5rem;
 }

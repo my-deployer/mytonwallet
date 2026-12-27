@@ -1,38 +1,80 @@
+@use "sass:math";
+
+@use "../../styles/mixins";
+
+$cardWidth: 378;
+$garlandHeight: 60;
+$canvasLeft: -24;
+$canvasTop: -44;
+$canvasWidth: 426;
+$canvasHeight: 154;
+$atlasWidth: 480;
+$atlasHeight: 420;
+$bulbSpriteWidth: 80;
+$bulbSpriteHeight: 128;
+
 .garland {
   pointer-events: auto;
-  cursor: pointer;
-
-  position: absolute;
-  z-index: 4;
-  top: 0;
-  right: 0;
-  left: 0;
-
-  overflow: hidden;
-
-  width: 100%;
-  border-radius: inherit;
-}
-
-.garlandImage {
   user-select: none;
-  display: block;
+
+  position: relative;
+
   width: 100%;
-  height: auto;
+  padding-top: math.percentage(math.div($garlandHeight, $cardWidth));
+
+  -webkit-tap-highlight-color: transparent;
 }
 
-.garlandGlow {
+.canvas {
   pointer-events: none;
+  will-change: transform;
 
   position: absolute;
+  z-index: var(--z-card-garland);
   top: 0;
-  inset-inline-start: 0;
+  left: math.percentage(math.div($canvasLeft, $cardWidth));
 
-  width: 100%;
-  height: 100%;
+  aspect-ratio: #{$canvasWidth} / #{$canvasHeight};
+  width: math.percentage(math.div($canvasWidth, $cardWidth));
+  height: auto;
+  margin-top: math.percentage(math.div($canvasTop, $cardWidth));
+
+  opacity: 0;
+
+  @include mixins.transition(opacity 300ms ease);
 }
 
-.garlandCircle {
+.ready {
+  opacity: 1;
+}
+
+.lens {
+  pointer-events: none;
+  will-change: transform;
+
+  position: absolute;
+  z-index: var(--z-card-garland);
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+
   opacity: 0;
-  transition: opacity 10ms linear;
+
+  mask-image: url("../../assets/cards/new-year-garland.webp");
+  mask-position: 0 0;
+  mask-size:
+    math.percentage(math.div($atlasWidth, $bulbSpriteWidth))
+    math.percentage(math.div($atlasHeight, $bulbSpriteHeight));
+}
+
+.light {
+  mix-blend-mode: plus-lighter;
+
+  @supports not (mix-blend-mode: plus-lighter) {
+    mix-blend-mode: screen;
+  }
+}
+
+.lightOnLightCard {
+  mix-blend-mode: normal;
 }

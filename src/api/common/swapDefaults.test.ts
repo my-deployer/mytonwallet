@@ -1,8 +1,8 @@
 import type { ApiSwapDefaultsRequest, ApiToken } from '../types';
 
 import {
-  ETH, ETH_USDC_MAINNET, ETH_USDT_MAINNET, MONAD, ROBINHOOD, SOLANA, SOLANA_USDC_MAINNET, SOLANA_USDT_MAINNET,
-  TON_USDT_MAINNET, TON_USDT_TESTNET, TONCOIN,
+  ARBITRUM, ARBITRUM_USDC_MAINNET, ETH, ETH_USDC_MAINNET, ETH_USDT_MAINNET, MONAD, ROBINHOOD, SOLANA,
+  SOLANA_USDC_MAINNET, SOLANA_USDT_MAINNET, TON_USDT_MAINNET, TON_USDT_TESTNET, TONCOIN,
 } from '../../config';
 import { resolveSwapDefaults } from './swapDefaults';
 
@@ -16,6 +16,20 @@ function resolve(overrides: Partial<ApiSwapDefaultsRequest> = {}) {
     ...overrides,
   });
 }
+
+it('skips a small gas balance and prefers a card only when no payment token covers the shortfall and fees', () => {
+  const request = {
+    tokenOut: ARBITRUM_USDC_MAINNET,
+    accountChains: ['arbitrum', 'ton'],
+    balancesUsdByTokenId: { [ARBITRUM.tokenId]: 1, [TON_USDT_MAINNET.tokenId]: 245 },
+  } satisfies Partial<ApiSwapDefaultsRequest>;
+  // 233 USDC with 5% for fees needs 244.65 USD, and 234 USDC needs 245.7 USD
+  expect(resolve({ ...request, buyUsdc: '233' })).toMatchObject({ tokenIn: TON_USDT_MAINNET, preferCard: false });
+  expect(resolve({ ...request, buyUsdc: '234' }).preferCard).toBe(true);
+  // 6 USDC with 5% needs exactly 6.3 USD
+  const exact = { ...request, balancesUsdByTokenId: { [TON_USDT_MAINNET.tokenId]: 6.3 } };
+  expect(resolve({ ...exact, buyUsdc: '6' })).toMatchObject({ tokenIn: TON_USDT_MAINNET, preferCard: false });
+});
 
 const priorities: {
   name: string;

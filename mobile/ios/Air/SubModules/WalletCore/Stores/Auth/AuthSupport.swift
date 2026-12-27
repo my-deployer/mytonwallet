@@ -76,7 +76,12 @@ public protocol AuthSupportProtocol {
         extraUsages: Int
     ) async throws -> EnclaveToken?
     static var accountsSupportAppLock: Bool { get }
-    static var hasPendingMultichainUpgrade: Bool { get }
+    /// Whether the SDK waits for the password to finish a storage migration, holding its backend requests until then
+    static var isStorageMigrationPending: Bool { get }
+    static var isSecretMigrationRunning: Bool { get }
+    /// Hands the token of the app unlock to a pending storage migration. The unlock reads no secret, and the SDK reads
+    /// every secret it needs for one use of the token, so the lock screen asks for no extra budget.
+    static func runSecretMigrationsIfPending(enclaveToken: EnclaveToken)
     static var cooldownRemaining: TimeInterval? { get }
 }
 
@@ -202,11 +207,16 @@ final class AuthSupportImpl: AuthSupportProtocol {
         AccountStore.accountsById.values.any { $0.type.isStoredEncrypted }
     }
 
-    static var hasPendingMultichainUpgrade: Bool {
-        MultichainAccountUpgradeDetector.needsSDKPreparation(
-            nativeAccountsById: AccountStore.accountsById,
-            storedAccountsJSON: KeychainHelper.getStorage(key: "accounts")
-        )
+    static var isStorageMigrationPending: Bool {
+        do {
+            return SDKStorageMigration.isPending(
+                storedAccountsJSON: try KeychainStorageProvider.load(key: "accounts"),
+                storedStateVersionJSON: try KeychainStorageProvider.load(key: "stateVersion")
+            )
+        } catch {
+            authSupportLog.error("Failed to read the SDK storage: \(error, .public)")
+            return true
+        }
     }
 
     static var cooldownRemaining: TimeInterval? {
@@ -363,20 +373,18 @@ final class AuthSupportImpl: AuthSupportProtocol {
             if failedLoginAttempts >= 5 {
                 try await Task.sleep(for: .seconds(3))
             }
-            let upgradeAccountIds = await pendingMultichainUpgradeAccountIds()
+            // A pending storage migration rides along with any authorization and reads all its secrets for one usage
+            let isMigrationPending = isStorageMigrationPending
             let enclaveToken = try await authorizeWithEnclave(
                 passcode: passcode,
                 sessionKind: sessionKind,
-                usageCount: 1 + extraUsages + upgradeAccountIds.count
+                usageCount: 1 + extraUsages + (isMigrationPending ? 1 : 0)
             )
             if let enclaveToken {
                 failedLoginAttempts = 0
                 lastFailedAttempt = .distantPast
                 await AuthSupportLegacy.retryCleanupAfterCommittedMigration()
-                startMultichainUpgradeIfNeeded(
-                    enclaveToken: enclaveToken,
-                    accountIds: upgradeAccountIds
-                )
+                if isMigrationPending { runSecretMigrationsIfPending(enclaveToken: enclaveToken) }
             } else {
                 failedLoginAttempts += 1
                 lastFailedAttempt = .now
@@ -417,8 +425,8 @@ final class AuthSupportImpl: AuthSupportProtocol {
         sessionKind: AuthSessionKind,
         extraUsages: Int
     ) async throws -> EnclaveToken? {
-        let upgradeAccountIds = await pendingMultichainUpgradeAccountIds()
-        let usageCount = 1 + extraUsages + upgradeAccountIds.count
+        let isMigrationPending = isStorageMigrationPending
+        let usageCount = 1 + extraUsages + (isMigrationPending ? 1 : 0)
         let enclaveToken: EnclaveToken?
 
         if AuthSupportLegacy.hasLegacyBiometrics {
@@ -437,10 +445,7 @@ final class AuthSupportImpl: AuthSupportProtocol {
 
         if let enclaveToken {
             await AuthSupportLegacy.retryCleanupAfterCommittedMigration()
-            startMultichainUpgradeIfNeeded(
-                enclaveToken: enclaveToken,
-                accountIds: upgradeAccountIds
-            )
+            if isMigrationPending { runSecretMigrationsIfPending(enclaveToken: enclaveToken) }
         }
         return enclaveToken
     }
@@ -531,37 +536,26 @@ final class AuthSupportImpl: AuthSupportProtocol {
         return session?.token
     }
 
-    private static func pendingMultichainUpgradeAccountIds() async -> [String] {
-        guard hasPendingMultichainUpgrade else {
-            return []
-        }
+    private static let secretMigrationRun = UnfairLock<Task<Void, Never>?>(initialState: nil)
 
-        do {
-            try await Api.repairInvalidBip39TonAuthTokens()
-            let accountIds = AccountStore.accountsById.values
-                .filter { $0.type.isStoredEncrypted }
-                .map(\.id)
-            return try await Api.getMultichainUpgradeCandidateIds(accountIds: accountIds)
-        } catch {
-            authSupportLog.error("Failed to prepare multichain account upgrade: \(error, .public)")
-            return []
-        }
+    static var isSecretMigrationRunning: Bool {
+        secretMigrationRun.withLock { $0 != nil }
     }
 
-    private static func startMultichainUpgradeIfNeeded(
-        enclaveToken: EnclaveToken,
-        accountIds: [String]
-    ) {
-        guard !accountIds.isEmpty else {
-            return
-        }
+    /// Runs even without accounts to upgrade: the run is what finishes the migration and releases the SDK's backend requests
+    static func runSecretMigrationsIfPending(enclaveToken: EnclaveToken) {
+        guard isStorageMigrationPending else { return }
 
-        Task {
-            do {
-                try await Api.upgradeMultichainAccounts(enclaveToken: enclaveToken, accountIds: accountIds)
-                authSupportLog.info("Upgraded \(accountIds.count, .public) multichain accounts")
-            } catch {
-                authSupportLog.error("Failed to upgrade multichain accounts: \(error, .public)")
+        secretMigrationRun.withLock { run in
+            guard run == nil else { return }
+            run = Task {
+                do {
+                    try await Api.runSecretMigrations(enclaveToken: enclaveToken)
+                    authSupportLog.info("Ran the secret migrations")
+                } catch {
+                    authSupportLog.error("Failed to run the secret migrations: \(error, .public)")
+                }
+                secretMigrationRun.withLock { $0 = nil }
             }
         }
     }

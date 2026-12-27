@@ -1,5 +1,6 @@
 import './dev/loadEnv';
 
+import fs from 'fs';
 import path from 'path';
 import { defineConfig, mergeConfig } from 'vite';
 
@@ -9,7 +10,8 @@ import { SDK_ENV_DEFAULTS } from './plugins/sdkEnv';
 import { createBaseConfig, ROOT_DIR } from './plugins/viteBase';
 import { APP_ENV } from './src/config';
 
-const sdkName = process.env.IS_GRAM_WALLET === '1' ? 'gramwallet' : 'mytonwallet';
+const license = fs.readFileSync(path.join(ROOT_DIR, 'src/lib/tinyasr/LICENSE'), 'utf8');
+const sdkName = process.env.IS_GRAMWALLET === '1' ? 'gramwallet' : 'mywallet';
 
 /**
  * The SDK the native Air apps load into a web view from `file://` with a plain `<script>` tag. It is a
@@ -23,7 +25,10 @@ export default defineConfig(({ mode }) => mergeConfig(createBaseConfig({
   sourcemap: APP_ENV === 'production' ? false : 'inline',
   outDir: path.resolve(ROOT_DIR, 'dist-air'),
   // The native apps route network requests through `fetch`
-  banner: 'window.XMLHttpRequest = undefined;',
+  banner: `self.XMLHttpRequest = undefined;\n/*! TinyASR, GPL-3.0-or-later
+https://github.com/dkaraush/tinyasr/tree/25cfa0b2a486b4f72b5fd59fdd8c86367a8870b6
+${license}
+*/`,
 }), {
   root: ROOT_DIR,
   publicDir: false,

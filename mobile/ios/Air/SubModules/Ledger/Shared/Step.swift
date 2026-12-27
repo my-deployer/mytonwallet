@@ -1,6 +1,7 @@
 
 import Foundation
 import WalletContext
+import WalletCore
 
 
 public enum StepId: Sendable {
@@ -9,12 +10,13 @@ public enum StepId: Sendable {
     case sign
     case discoveringWallets
     
-    var displayTitlle: String {
+    /// The title of the step with the device's app of `chain`
+    func displayTitle(chain: ApiChain) -> String {
         switch self {
         case .connect:
             lang("Connect your Ledger via Bluetooth")
         case .openApp:
-            lang("Unlock it and open the TON App")
+            L10n.unlockItAndOpenTheChainApp(chain: chain.ledgerAppName)
         case .sign:
             lang("Please confirm transfer on your Ledger")
         case .discoveringWallets:

@@ -200,7 +200,11 @@ class SetPasscodeVC(
             (window?.imeInsets?.bottom ?: 0) == 0
         ) {
             if (!confirmedPasscode) {
-                if (wasShowingKeyboard) pop() else passcodeInputView.requestFocus()
+                // While this screen is being pushed, the keyboard that closes is the previous screen's,
+                // for example after secret words are pasted there
+                val didUserCloseKeyboard =
+                    wasShowingKeyboard && navigationController?.isTransitioning != true
+                if (didUserCloseKeyboard) pop() else passcodeInputView.requestFocus()
             }
         }
         wasShowingKeyboard = isKeyboardOpen

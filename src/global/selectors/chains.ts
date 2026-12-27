@@ -11,16 +11,32 @@ import {
   getOrderedChainsForDisplay,
   getVisibleChains,
 } from '../../util/chainDisplay';
+import { getFundAccountChains, getFundChain } from '../../util/fundChainOrder';
 import { areSortedArraysEqual } from '../../util/iteratees';
 import memoize from '../../util/memoize';
 import { buildTokenVisibilityOptions } from '../../util/tokens';
 import withCache from '../../util/withCache';
-import { selectAccount, selectAccountSettings, selectAccountState, selectCurrentAccountId } from './accounts';
+import {
+  selectAccount, selectAccountSettings, selectAccountState, selectCurrentAccount, selectCurrentAccountId,
+  selectCurrentAccountState,
+} from './accounts';
 import { selectAccountStakingStates } from './staking';
 import { getHasConfirmedActivities, selectAccountTokenInfoMemoizedFor } from './tokens';
 
 const EMPTY_BY_CHAIN: Account['byChain'] = {};
 const EMPTY_BALANCES: ApiBalanceByTokenId = {};
+
+const selectFundChainsMemoized = memoize(getFundAccountChains);
+
+export function selectFundChains(global: GlobalState) {
+  const byChain = selectCurrentAccount(global)?.byChain ?? EMPTY_BY_CHAIN;
+  return selectFundChainsMemoized(byChain, global.settings.fundChainOrder);
+}
+
+export function selectFundChain(global: GlobalState, chains = selectFundChains(global)) {
+  const selectedChain = selectCurrentAccountState(global)?.receiveModalChain;
+  return getFundChain(chains, global.settings.fundChainOrder, selectedChain);
+}
 
 export interface ChainDisplay {
   config: ChainDisplayConfiguration;

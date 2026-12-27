@@ -1,10 +1,10 @@
 import type { ApiNft } from '../../api/types';
 import type { GlobalState } from '../types';
 
-import { MW_CARDS_COLLECTION } from '../../config';
+import { MYWALLET_CARDS_COLLECTION } from '../../config';
 import { areDeepEqual } from '../../util/areDeepEqual';
 import isEmptyObject from '../../util/isEmptyObject';
-import { pinMwCardsFirst } from '../helpers/nfts';
+import { pinMyWalletCardsFirst } from '../helpers/nfts';
 import { selectAccountState } from '../selectors';
 import { updateAccountSettings, updateAccountState } from './misc';
 
@@ -18,7 +18,7 @@ export function addNft(global: GlobalState, accountId: string, nft: ApiNft, shou
     nfts: {
       ...nfts,
       byAddress,
-      orderedAddresses: pinMwCardsFirst(
+      orderedAddresses: pinMyWalletCardsFirst(
         shouldAppendToEnd
           ? orderedAddresses.concat(nftAddress)
           : [nftAddress, ...orderedAddresses],
@@ -103,7 +103,7 @@ export function removeFromSelectedNfts(global: GlobalState, accountId: string, n
   });
 }
 
-export function updateAccountOwnedMwCards(
+export function updateAccountOwnedMyWalletCards(
   global: GlobalState,
   accountId: string,
   ownedMwCardAddresses: string[],
@@ -120,7 +120,7 @@ export function updateAccountOwnedMwCards(
 }
 
 // Mirrors the `nftReceived` socket update from the activities pipeline so a freshly received NFT
-// (and the MW-card ownership snapshot) is applied immediately, without waiting for NFT polling
+// (and the My Wallet Cards ownership snapshot) is applied immediately, without waiting for NFT polling
 export function applyIncomingNftFromActivity(
   global: GlobalState,
   accountId: string,
@@ -140,10 +140,10 @@ export function applyIncomingNftFromActivity(
   }
   global = addNft(global, accountId, nft);
 
-  if (nft.collectionAddress === MW_CARDS_COLLECTION) {
-    const owned = selectAccountState(global, accountId)?.nfts?.ownedMwCardAddresses ?? [];
-    if (!owned.includes(nft.address)) {
-      global = updateAccountOwnedMwCards(global, accountId, [...owned, nft.address]);
+  if (nft.collectionAddress === MYWALLET_CARDS_COLLECTION) {
+    const owned = selectAccountState(global, accountId)?.nfts?.ownedMwCardAddresses;
+    if (owned && !owned.includes(nft.address)) {
+      global = updateAccountOwnedMyWalletCards(global, accountId, [...owned, nft.address]);
     }
   }
 
@@ -171,14 +171,14 @@ export function applyOutgoingNftFromActivity(
 ): GlobalState {
   global = removeNft(global, accountId, nft.address);
 
-  if (nft.collectionAddress === MW_CARDS_COLLECTION) {
+  if (nft.collectionAddress === MYWALLET_CARDS_COLLECTION) {
     // Sync owner snapshot in `settings.cardBackgroundNft`; final clear is done by `checkCardNftOwnership`
     const sentNft = { ...nft, ownerAddress: newOwnerAddress };
     global = updateAccountSettingsBackgroundNft(global, sentNft);
 
     const owned = selectAccountState(global, accountId)?.nfts?.ownedMwCardAddresses;
     if (owned?.includes(nft.address)) {
-      global = updateAccountOwnedMwCards(global, accountId, owned.filter((a) => a !== nft.address));
+      global = updateAccountOwnedMyWalletCards(global, accountId, owned.filter((a) => a !== nft.address));
     }
   }
 
@@ -188,6 +188,7 @@ export function applyOutgoingNftFromActivity(
 // Updates the account settings to ensure the specified NFT is up-to-date.
 export function updateAccountSettingsBackgroundNft(global: GlobalState, nft: ApiNft) {
   Object.entries(global.settings.byAccountId).forEach(([accountId, settings]) => {
+    if (settings.publicCardOwner) return;
     if (settings.cardBackgroundNft?.address === nft.address && !areDeepEqual(settings.cardBackgroundNft, nft)) {
       global = updateAccountSettings(global, accountId, {
         ...settings,
@@ -202,9 +203,9 @@ export function updateAccountSettingsBackgroundNft(global: GlobalState, nft: Api
 export function addUnorderedNfts(
   global: GlobalState,
   accountId: string,
-  updatedNfts?: Record<string, ApiNft>,
+  updatedNfts: Record<string, ApiNft>,
 ): GlobalState {
-  if (!updatedNfts || isEmptyObject(updatedNfts)) {
+  if (isEmptyObject(updatedNfts)) {
     return global;
   }
 

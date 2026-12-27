@@ -13,6 +13,21 @@ import WalletResources
 struct PerpsInfoLayoutTests {
     init() { _ = WalletResourcesBundle.bundle.load() }
 
+    @Test func marketWaitsForDetailsBeforeDeclaringTheDescriptionMissing() {
+        var data = fixture()
+        data.descriptionStatus = .loading
+        #expect(TokenInfoState.summary(data.infoSummary).description == data.description)
+
+        data.description = ""
+        #expect(TokenInfoState.summary(data.infoSummary).description == nil)
+        #expect(data.infoSummary.fields.first?.value == "0.0012% · 8h")
+
+        data.descriptionStatus = .failed
+        #expect(TokenInfoState.summary(data.infoSummary).description == lang("No Data"))
+        data.descriptionStatus = .loaded
+        #expect(TokenInfoState.summary(data.infoSummary).description == lang("$token_info_no_description"))
+    }
+
     @Test func actionNoticeReservesScrollSpaceAndClearsWithoutMovingButtons() async throws {
         let controller = UIViewController()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 700))
@@ -56,20 +71,24 @@ struct PerpsInfoLayoutTests {
         layout.scrollView.contentOffset.y = 180
         var heights: [CGFloat] = []
         var offsets: [CGFloat] = []
+        var toggleAnimationStates: [Bool] = []
         info.configure(model: model, onHeightChange: { [weak layout, weak info] in
             layout?.layoutKeepingScrollPosition()
             if let info { heights.append(info.bounds.height) }
             if let layout { offsets.append(layout.scrollView.contentOffset.y) }
-        })
+        }, onUserToggleAnimationChange: { toggleAnimationStates.append($0) })
 
         model.requestToggle()
-        try await settle(window, milliseconds: 650)
+        try await settle(window, milliseconds: Self.descriptionToggleDuration)
+        // The page keeps its scroll position only while the toggle animates
+        #expect(toggleAnimationStates == [true, false])
         let expandedHeight = info.bounds.height
         #expect(expandedHeight > collapsedHeight + 50)
         #expect(abs(expandedHeight - model.measuredExpandedHeight) < 1)
         #expect(abs(host.bounds.height - expandedHeight) < 1)
         #expect(!heights.isEmpty)
-        #expect(heights.allSatisfy { $0 >= collapsedHeight - 1 && $0 <= expandedHeight + 1 })
+        let overshoot = (expandedHeight - collapsedHeight) * 0.04
+        #expect(heights.allSatisfy { $0 >= collapsedHeight - 1 && $0 <= expandedHeight + overshoot + 1 })
         #expect(offsets.allSatisfy { abs($0 - 180) < 1 })
 
         var refreshed = fixture()
@@ -80,7 +99,8 @@ struct PerpsInfoLayoutTests {
         try await settle(window)
         #expect(abs(info.bounds.height - expandedHeight) < 1)
         model.requestToggle()
-        try await settle(window, milliseconds: 650)
+        try await settle(window, milliseconds: Self.descriptionToggleDuration)
+        #expect(toggleAnimationStates == [true, false, true, false])
         #expect(abs(info.bounds.height - collapsedHeight) < 1)
         // A position keeps its content measured at full size and clips it; a market remeasures the shorter description.
         #expect(abs(host.bounds.height - (collapsesMetrics ? expandedHeight : collapsedHeight)) < 1)
@@ -93,7 +113,7 @@ struct PerpsInfoLayoutTests {
         defer { window.isHidden = true; SettingsStore.liveValue.clean() }
         try await settle(window)
         model.requestToggle()
-        try await settle(window, milliseconds: 650)
+        try await settle(window, milliseconds: Self.descriptionToggleDuration)
         let expandedHeight = info.bounds.height
         var data = fixture()
         data.description = "Short description."
@@ -103,14 +123,14 @@ struct PerpsInfoLayoutTests {
         #expect(info.bounds.height < expandedHeight - 100)
         let shortHeight = info.bounds.height
         model.requestToggle()
-        try await settle(window, milliseconds: 650)
+        try await settle(window, milliseconds: Self.descriptionToggleDuration)
         #expect(abs(info.bounds.height - shortHeight) < 1)
         data.description = fixture().description
         model.configure(state: .summary(data.infoSummary))
         info.modelStateDidChange()
         try await settle(window, milliseconds: 650)
         model.requestToggle()
-        try await settle(window, milliseconds: 650)
+        try await settle(window, milliseconds: Self.descriptionToggleDuration)
         window.frame.size.width = 320
         layout.setNeedsLayout()
         try await settle(window)
@@ -182,6 +202,9 @@ struct PerpsInfoLayoutTests {
         window.layoutIfNeeded()
         return (window, layout, info, model)
     }
+
+    /// A market description types out over up to 1.2 s while its height springs a little past the full one
+    private static let descriptionToggleDuration = 1300
 
     private func settle(_ window: UIWindow, milliseconds: Int = 200) async throws {
         window.layoutIfNeeded()

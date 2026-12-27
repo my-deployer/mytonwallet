@@ -3,12 +3,9 @@ package io.mywallet.app_air.uiassets.viewControllers.token
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
-import android.text.InputType
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.View.GONE
@@ -17,7 +14,6 @@ import android.view.View.VISIBLE
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.core.animation.doOnEnd
@@ -25,7 +21,6 @@ import androidx.core.view.isVisible
 import androidx.core.view.setPadding
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
-import androidx.core.widget.doAfterTextChanged
 import androidx.dynamicanimation.animation.FloatValueHolder
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
@@ -38,8 +33,7 @@ import io.mywallet.app_air.uiassets.viewControllers.token.cells.TokenInfoCell
 import io.mywallet.app_air.uiassets.viewControllers.token.views.TokenHeaderView
 import io.mywallet.app_air.uicomponents.AnimationConstants
 import io.mywallet.app_air.uicomponents.R as UIComponentsR
-import io.mywallet.app_air.uicomponents.base.ISearchOverlayHost
-import io.mywallet.app_air.uicomponents.base.ITabsVC
+import io.mywallet.app_air.uicomponents.base.IBottomBarHost
 import io.mywallet.app_air.uicomponents.base.WNavigationBar
 import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WRecyclerViewAdapter
@@ -58,28 +52,22 @@ import io.mywallet.app_air.uicomponents.commonViews.cells.SkeletonContainer
 import io.mywallet.app_air.uicomponents.commonViews.cells.SkeletonHeaderCell
 import io.mywallet.app_air.uicomponents.commonViews.cells.activity.ActivityCell
 import io.mywallet.app_air.uicomponents.extensions.dp
-import io.mywallet.app_air.uicomponents.extensions.setPaddingDpLocalized
 import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
 import io.mywallet.app_air.uicomponents.glass.GlassProviders
 import io.mywallet.app_air.uicomponents.glass.WGlassView
 import io.mywallet.app_air.uicomponents.helpers.ActivitySectionBackgroundDecoration
 import io.mywallet.app_air.uicomponents.helpers.CubicBezierInterpolator
 import io.mywallet.app_air.uicomponents.helpers.LinearLayoutManagerAccurateOffset
+import io.mywallet.app_air.uicomponents.search.ScreenSearch
 import io.mywallet.app_air.uicomponents.widgets.WButton
 import io.mywallet.app_air.uicomponents.widgets.WCell
-import io.mywallet.app_air.uicomponents.widgets.WFrameLayout
 import io.mywallet.app_air.uicomponents.widgets.WProtectedView
 import io.mywallet.app_air.uicomponents.widgets.WRecyclerView
-import io.mywallet.app_air.uicomponents.widgets.WSearchEditText
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
-import io.mywallet.app_air.uicomponents.widgets.fadeIn
 import io.mywallet.app_air.uicomponents.widgets.fadeOut
-import io.mywallet.app_air.uicomponents.widgets.hideKeyboard
 import io.mywallet.app_air.uicomponents.widgets.lockView
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
-import io.mywallet.app_air.uicomponents.widgets.showKeyboard
-import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeConfirmVC
-import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeViewState
+import io.mywallet.app_air.uicomponents.widgets.unlockView
 import io.mywallet.app_air.uireceive.ReceiveVC
 import io.mywallet.app_air.uisend.send.MultisendLauncher
 import io.mywallet.app_air.uisend.send.SellWithCardLauncher
@@ -95,19 +83,14 @@ import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
-import io.mywallet.app_air.walletbasecontext.utils.ceilToInt
 import io.mywallet.app_air.walletbasecontext.utils.isSameDayAs
 import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
-import io.mywallet.app_air.walletcontext.utils.AnimUtils.Companion.lerp
 import io.mywallet.app_air.walletcontext.utils.IndexPath
-import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
-import io.mywallet.app_air.walletcore.helpers.WalletCreationVM
 import io.mywallet.app_air.walletcore.models.MAccount
-import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.models.MToken
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
@@ -128,9 +111,6 @@ import java.util.Date
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import me.vkryl.android.AnimatorUtils
-import me.vkryl.android.animatorx.BoolAnimator
-import me.vkryl.android.animatorx.FloatAnimator
 
 @SuppressLint("ViewConstructor")
 class TokenVC(context: Context, private val account: MAccount, var token: MToken) :
@@ -139,8 +119,7 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
     TokenVM.Delegate,
     WThemedView,
     WProtectedView,
-    WalletCreationVM.Delegate,
-    ISearchOverlayHost {
+    IBottomBarHost {
     @Suppress("PropertyName")
     override val TAG = "Token"
 
@@ -160,6 +139,14 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
         get() = (232.dp * balanceModeProgress).roundToInt()
 
     companion object {
+        /**
+         * Makes the banners of the long operations that move a token in an account, which its page shows above the
+         * chart; Futures, which owns them, sets it
+         */
+        var makeOperationBanners: (
+            (screen: WViewController, accountId: String, tokenId: String) -> View
+        )? = null
+
         val HEADER_CELL = WCell.Type(1)
         val ACTIONS_CELL = WCell.Type(2)
         val CHART_CELL = WCell.Type(3)
@@ -183,8 +170,6 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
 
         private const val BOTTOM_BAR_HEIGHT = 48
         private const val SEARCH_GAP = 12
-        private const val SEARCH_KEYBOARD_GAP = 12
-        private const val SEARCH_OVERLAY_ANIMATION = AnimationConstants.VERY_VERY_QUICK_ANIMATION
     }
 
     private var tokenChartCell: TokenChartCell? = null
@@ -234,97 +219,41 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
         return true
     }
 
-    private val walletCreationVM by lazy {
-        WalletCreationVM(this)
-    }
-    private var creationPasscodeConfirmVC: PasscodeConfirmVC? = null
-
     private fun createMultichainWallet() {
-        if (!WGlobalStorage.isPasscodeSet()) {
-            presentAddAccount()
-            return
-        }
         val window = window ?: return
-        lateinit var passcodeConfirmVC: PasscodeConfirmVC
-        passcodeConfirmVC = PasscodeConfirmVC(
-            context,
-            PasscodeViewState.Default(
-                LocaleController.getString("Enter Passcode"),
-                "",
-                LocaleController.getString("Create Multichain Wallet"),
-                showNavigationSeparator = false,
-                startWithBiometrics = true
-            ),
-            task = { enclaveToken ->
-                createWallet(passcodeConfirmVC, enclaveToken)
-            }
-        )
-        passcodeConfirmVC.isTaskAsync = true
-        val nav = WNavigationController(
-            window,
-            WNavigationController.PresentationConfig.PreferredFullScreen
-        )
-        nav.setRoot(passcodeConfirmVC)
-        window.present(nav)
-    }
-
-    private fun createWallet(passcodeConfirmVC: PasscodeConfirmVC, enclaveToken: String) {
-        passcodeConfirmVC.view.lockView()
-        creationPasscodeConfirmVC = passcodeConfirmVC
+        val tokenId = token.tokenId
+        view.lockView()
         WalletCore.call(ApiMethod.Auth.GenerateMnemonic(), callback = { words, err ->
-            val window = window
-            if (words == null || window == null) {
+            view.unlockView()
+            if (words == null) {
                 showError(err?.parsed)
                 return@call
             }
-            walletCreationVM.finalizeAccount(
-                window,
+            lateinit var nav: WNavigationController
+            val createWalletVC = WalletContextManager.delegate?.get()?.getCreateWalletVC(
                 MBlockchainNetwork.ofAccountId(account.accountId),
                 words,
-                0,
-                enclaveToken
+                LocaleController.getString("Create Multichain Wallet"),
+                onWalletCreated = {
+                    if (window.topNavigationController === nav) {
+                        window.dismissLastNav(
+                            onCompletion = {
+                                WalletCore.notifyEvent(WalletEvent.OpenToken(tokenId))
+                            }
+                        )
+                    } else {
+                        // The user closed the flow or the app locked while the wallet was being saved
+                        window.dismissNav(nav)
+                    }
+                }
+            ) as? WViewController ?: return@call
+            nav = WNavigationController(
+                window,
+                WNavigationController.PresentationConfig.PreferredFullScreen
             )
+            nav.setRoot(createWalletVC)
+            window.present(nav)
         })
-    }
-
-    override fun showError(error: MBridgeError?) {
-        val passcodeConfirmVC = creationPasscodeConfirmVC
-        if (passcodeConfirmVC != null && !passcodeConfirmVC.isDestroyed) {
-            passcodeConfirmVC.restartAuth()
-            passcodeConfirmVC.showError(error)
-            return
-        }
-        creationPasscodeConfirmVC = null
-        super.showError(error)
-    }
-
-    override fun finalizedCreation(createdAccount: MAccount, importedAccountsCount: Int) {
-        val passcodeConfirmVC = creationPasscodeConfirmVC
-        creationPasscodeConfirmVC = null
-        WalletCore.notifyEvent(WalletEvent.AddNewWalletCompletion)
-        val tokenId = token.tokenId
-        val openToken = { WalletCore.notifyEvent(WalletEvent.OpenToken(tokenId)) }
-        val passcodeWindow = passcodeConfirmVC?.takeUnless { it.isDestroyed }?.window
-        if (passcodeWindow != null) {
-            passcodeWindow.dismissLastNav(onCompletion = openToken)
-        } else {
-            openToken()
-        }
-    }
-
-    private fun presentAddAccount() {
-        val window = window ?: return
-        val addAccountVC = WalletContextManager.delegate?.get()
-            ?.getAddAccountVC(MBlockchainNetwork.ofAccountId(account.accountId))
-            as? WViewController ?: return
-        val nav = WNavigationController(
-            window,
-            WNavigationController.PresentationConfig(
-                style = WNavigationController.PresentationStyle.BottomSheet
-            )
-        )
-        nav.setRoot(addAccountVC)
-        window.present(nav)
     }
 
     @Volatile
@@ -589,227 +518,53 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
         }
     }
 
-    private val exploreSearchTabs: ITabsVC?
-        get() = navigationController?.tabBarController
-            ?: window?.navigationControllers?.firstOrNull()
-                ?.viewControllers?.firstOrNull() as? ITabsVC
-
-    private val isSearchAvailable by lazy { exploreSearchTabs != null }
+    // Folded into a circle before Buy and Sell, which give way to it as it unfolds
+    private val search = ScreenSearch(
+        this,
+        UIComponentsR.id.token_search_input,
+        look = ScreenSearch.Look(
+            heightDp = BOTTOM_BAR_HEIGHT,
+            navigationBarHeightDp = TokenHeaderView.NAV_DEFAULT_HEIGHT_DP,
+            navigationBarContentMarginTop = TokenHeaderView.navContentMarginTop
+        ),
+        onUnfolded = { progress ->
+            tradeButtonsView.alpha = (1f - progress * 2f).coerceAtLeast(0f)
+            tradeButtonsView.isVisible = tradeButtonsView.alpha > 0f
+        },
+        onLifted = { tradeButtonsView.translationY = -it }
+    )
 
     private val isBottomBarVisible: Boolean
-        get() = isReceiveAvailable || isSearchAvailable
-
-    private val searchExpanded = BoolAnimator(
-        AnimationConstants.VERY_QUICK_ANIMATION,
-        CubicBezierInterpolator.EASE_BOTH,
-        false
-    ) { _, _, _, _ ->
-        updateSearchWidth()
-    }
-
-    private val searchEditText by lazy {
-        WSearchEditText(context, multilinePaste = false).apply {
-            id = UIComponentsR.id.token_search_input
-            isSaveEnabled = false
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            doAfterTextChanged {
-                if (hasFocus()) showSearchResults()
-                updateSearchExpanded()
-            }
-            onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus ->
-                if (hasFocus) {
-                    showSearchResults()
-                    post { if (hasFocus()) showKeyboard() }
-                } else {
-                    dismissSearchResults()
-                }
-                updateSearchExpanded()
-            }
-            setOnEditorActionListener { _, actionId, event ->
-                if (event?.keyCode == KeyEvent.KEYCODE_ENTER) {
-                    // The release is consumed too, or `TextView` moves focus on it and the blur
-                    // closes the search before a submit waiting for results can open anything
-                    if (event.action == KeyEvent.ACTION_DOWN) {
-                        exploreSearchTabs?.submitExploreSearch(this)
-                    }
-                    return@setOnEditorActionListener true
-                }
-                val isSubmit = actionId == EditorInfo.IME_ACTION_DONE
-                if (isSubmit) exploreSearchTabs?.submitExploreSearch(this)
-                isSubmit
-            }
-        }
-    }
-
-    private var searchGlass: WGlassView? = null
-    private val searchView by lazy {
-        WFrameLayout(context).apply {
-            setBackgroundColor(Color.TRANSPARENT, BOTTOM_BAR_HEIGHT.dp / 2f, clipToBounds = true)
-            addView(searchEditText, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        }
-    }
-
-    private val keyboardLift = FloatAnimator(220L, AnimatorUtils.DECELERATE_INTERPOLATOR, 0f) {
-        applyKeyboardLift()
-    }
-
-    private fun tradeButtonsBottomMargin(): Int =
-        10.dp + (navigationController?.getSystemBars()?.bottom ?: 0)
+        get() = isReceiveAvailable || search.isAvailable
 
     override val additionalBottomGradientHeight: Int
         get() = if (isBottomBarVisible) 60.dp else 0
 
-    private val bottomBarStartMargin: Int
-        get() = ViewConstants.HORIZONTAL_PADDINGS.dp + 10.dp +
-            additionalTabletPadding + systemBarStartInset
-
-    private val bottomBarEndMargin: Int
-        get() = ViewConstants.HORIZONTAL_PADDINGS.dp + 10.dp + systemBarEndInset
+    // Buy and Sell
+    override val bottomBarTop: Int
+        get() = if (search.isAvailable) {
+            search.bottomBarTop
+        } else {
+            search.bottomMargin + BOTTOM_BAR_HEIGHT.dp
+        }
 
     private fun updateTradeButtonsLayout() {
-        if (!isBottomBarVisible) return
-        val bottomMargin = tradeButtonsBottomMargin()
+        if (!isReceiveAvailable) return
+        val shadowPadding = WGlassView.GLASS_PADDING_DP.dp
         view.setConstraints {
-            if (isSearchAvailable) {
-                toStartPx(searchView, bottomBarStartMargin)
-                toBottomPx(searchView, bottomMargin)
+            if (search.isAvailable) {
+                startToEndPx(tradeButtonsView, search.fieldView, SEARCH_GAP.dp - shadowPadding)
+            } else {
+                toStartPx(tradeButtonsView, search.startMargin - shadowPadding)
             }
-            if (isReceiveAvailable) {
-                val shadowPadding = WGlassView.GLASS_PADDING_DP.dp
-                if (isSearchAvailable) {
-                    startToEndPx(tradeButtonsView, searchView, SEARCH_GAP.dp - shadowPadding)
-                } else {
-                    toStartPx(tradeButtonsView, bottomBarStartMargin - shadowPadding)
-                }
-                toEndPx(tradeButtonsView, bottomBarEndMargin - shadowPadding)
-                toBottomPx(tradeButtonsView, bottomMargin - shadowPadding)
-            }
+            toEndPx(tradeButtonsView, search.endMargin - shadowPadding)
+            toBottomPx(tradeButtonsView, search.bottomMargin - shadowPadding)
         }
-        if (isSearchAvailable) updateSearchWidth()
     }
 
     private fun bringBottomBarToFront() {
-        if (isSearchAvailable) {
-            searchGlass?.bringToFront()
-            searchView.bringToFront()
-        }
+        search.bringToFront()
         if (isReceiveAvailable) tradeButtonsView.bringToFront()
-    }
-
-    private fun updateSearchExpanded() {
-        val expanded = searchEditText.hasFocus() || !searchEditText.text.isNullOrEmpty()
-        searchExpanded.animatedValue = expanded
-    }
-
-    private var isSearchHintShown = false
-
-    private fun updateSearchWidth() {
-        val progress = searchExpanded.floatValue
-        val expandedWidth = (
-            view.width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels
-            ) - bottomBarStartMargin - bottomBarEndMargin
-        val width = lerp(
-            BOTTOM_BAR_HEIGHT.dp.toFloat(),
-            expandedWidth.toFloat(),
-            progress
-        ).roundToInt()
-        if (searchView.layoutParams.width != width) {
-            searchView.updateLayoutParams { this.width = width }
-        }
-        searchEditText.setPaddingDpLocalized(
-            lerp(22f, 16f, progress).ceilToInt(),
-            0,
-            lerp(0f, 48f, progress).ceilToInt(),
-            0
-        )
-        val showsHint = progress >= 0.5f
-        if (isSearchHintShown != showsHint) {
-            isSearchHintShown = showsHint
-            searchEditText.hint = if (showsHint) LocaleController.getString("Search or Ask") else ""
-        }
-        tradeButtonsView.alpha = (1f - progress * 2f).coerceAtLeast(0f)
-        tradeButtonsView.isVisible = tradeButtonsView.alpha > 0f
-    }
-
-    private fun targetKeyboardLift(): Float {
-        val imeBottom = navigationController?.imeInsetBottom ?: 0
-        if (imeBottom <= 0 || !searchEditText.hasFocus()) return 0f
-        return (imeBottom + SEARCH_KEYBOARD_GAP.dp - tradeButtonsBottomMargin())
-            .coerceAtLeast(0).toFloat()
-    }
-
-    private fun applyKeyboardLift() {
-        val translation = -keyboardLift.value
-        searchView.translationY = translation
-        tradeButtonsView.translationY = translation
-        searchOverlayNav?.insetsUpdated()
-    }
-
-    private var searchOverlayNav: WNavigationController? = null
-
-    private fun obtainSearchOverlayNav(): WNavigationController? {
-        searchOverlayNav?.let { return it }
-        val window = window ?: return null
-        val nav = WNavigationController(window)
-        nav.tabBarController = exploreSearchTabs
-        nav.searchOverlayHost = this
-        nav.alpha = 0f
-        searchOverlayNav = nav
-        view.addView(
-            nav,
-            view.indexOfChild(searchGlass ?: searchView),
-            ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
-        )
-        nav.insetsUpdated()
-        return nav
-    }
-
-    private fun showSearchResults() {
-        if (isDestroyed) return
-        val nav = obtainSearchOverlayNav() ?: return
-        exploreSearchTabs?.searchExplore(searchEditText.typedText(), true, nav)
-    }
-
-    private fun dismissSearchResults() {
-        val nav = searchOverlayNav?.takeIf { it.viewControllers.isNotEmpty() } ?: return
-        exploreSearchTabs?.searchExplore(null, false, nav)
-    }
-
-    override fun getBottomNavigationHeight(): Int =
-        tradeButtonsBottomMargin() + BOTTOM_BAR_HEIGHT.dp + 10.dp +
-            keyboardLift.value.roundToInt()
-
-    override fun clearSearchFocus() {
-        searchEditText.hideKeyboard()
-    }
-
-    override val searchNavigationBarHeight = TokenHeaderView.NAV_DEFAULT_HEIGHT_DP
-    override val searchNavigationBarContentMarginTop = TokenHeaderView.navContentMarginTop
-
-    override val searchResultNavigationController: WNavigationController?
-        get() = navigationController
-
-    override fun revealSearchOverlay() {
-        val nav = searchOverlayNav?.takeIf { it.viewControllers.isNotEmpty() } ?: return
-        nav.fadeIn(SEARCH_OVERLAY_ANIMATION)
-    }
-
-    override fun hideSearchOverlay() {
-        val nav = searchOverlayNav ?: return
-        searchOverlayNav = null
-        if (nav.viewControllers.isEmpty()) {
-            view.removeView(nav)
-            return
-        }
-        nav.blockTouches()
-        nav.fadeOut(SEARCH_OVERLAY_ANIMATION) {
-            nav.viewControllers.forEach { it.viewWillDisappear() }
-            // Detached so the outgoing search cannot clear focus of a replacement session.
-            nav.searchOverlayHost = null
-            nav.tabBarController = null
-            nav.onDestroy()
-            view.removeView(nav)
-        }
     }
 
     private fun shouldShowBalanceHeader(): Boolean =
@@ -927,18 +682,7 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
         }
         view.addView(navigationBar, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         view.addView(skeletonView)
-        if (isSearchAvailable) {
-            view.addView(
-                searchView,
-                ViewGroup.LayoutParams(BOTTOM_BAR_HEIGHT.dp, BOTTOM_BAR_HEIGHT.dp)
-            )
-            searchGlass = WGlassView.attachTo(
-                searchView,
-                BOTTOM_BAR_HEIGHT.dp / 2f,
-                GlassProviders.pill(WColor.SearchFieldBackground),
-                view
-            )
-        }
+        search.setupViews()
         if (isReceiveAvailable) {
             view.addView(
                 tradeButtonsView,
@@ -973,6 +717,21 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
     override fun didSetupViews() {
         super.didSetupViews()
         bringBottomBarToFront()
+    }
+
+    override fun viewWillAppear() {
+        super.viewWillAppear()
+        search.searchResume.onShown()
+    }
+
+    override fun viewWillDisappear() {
+        search.searchResume.onHidden()
+        super.viewWillDisappear()
+    }
+
+    override fun viewDidEnterForeground() {
+        super.viewDidEnterForeground()
+        search.searchResume.onShown()
     }
 
     override fun viewDidAppear() {
@@ -1099,23 +858,11 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
     }
 
     private fun presentSwap(isBuying: Boolean) {
-        val window = window ?: return
-        val selectedAsset = MApiSwapAsset.from(token)
-        val navVC = object : WNavigationController(
-            window,
-            PresentationConfig.PreferredFullScreen
-        ) {
-            override val centeredWindowMinHeight: Int
-                get() = TokenTradeVC.centeredWindowMinHeight
-        }
-        navVC.setRoot(
-            TokenTradeVC(
-                context,
-                selectedAsset,
-                if (isBuying) TokenTradeDirection.BUY else TokenTradeDirection.SELL
-            )
+        TokenTradeVC.present(
+            this,
+            MApiSwapAsset.from(token),
+            if (isBuying) TokenTradeDirection.BUY else TokenTradeDirection.SELL
         )
-        window.present(navVC)
     }
 
     private var lastDy = -1
@@ -1334,10 +1081,14 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
                     onHeightChange = { isExpanding, _ ->
                         onHeightChange(isExpanding)
                     },
-                    viewId = UIComponentsR.id.token_price_card
+                    viewId = UIComponentsR.id.token_price_card,
+                    onPeriodsShown = { tokenVM.prefetchPriceHistory() },
+                    periodHistory = { tokenVM.cachedPriceHistory(it) }
                 ).also {
                     tokenChartCell = it
                     it.iconProgress = 1f - balanceModeProgress
+                    makeOperationBanners?.invoke(this, account.accountId, token.tokenId)
+                        ?.let(it::setTopView)
                 }
             }
 
@@ -1452,9 +1203,10 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
                             token,
                             tokenVM.historyData,
                             tokenVM.selectedPeriod,
-                            tokenVM.backfill
+                            tokenVM.chartAnnotations,
+                            tokenVM.backfill,
+                            tokenVM.isHistoryRestored
                         )
-                        cell.annotations = tokenVM.chartAnnotations
                     }
                 }
                 return
@@ -1548,11 +1300,7 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
         actionsView?.updateTheme()
         tokenInfoCell?.updateTheme()
         tradeButtonGlasses.forEach { it.updateTheme() }
-        if (isSearchAvailable) {
-            searchGlass?.updateTheme()
-            searchEditText.updateTheme()
-            searchEditText.highlightColor = WColor.Tint.color.colorWithAlpha(51)
-        }
+        search.updateTheme()
         rvAdapter.reloadData()
     }
 
@@ -1678,7 +1426,7 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
         baseBottomPadding = if (isBottomBarVisible) {
             maxOf(
                 navBottomPadding + 60.dp,
-                tradeButtonsBottomMargin() + (BOTTOM_BAR_HEIGHT + ViewConstants.GAP).dp
+                search.bottomMargin + (BOTTOM_BAR_HEIGHT + ViewConstants.GAP).dp
             )
         } else {
             navBottomPadding
@@ -1723,30 +1471,17 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
         rvAdapter.notifyItemChanged(0)
         rvSkeletonAdapter.notifyItemChanged(0)
         actionsView?.insetsUpdated()
+        search.insetsUpdated()
         updateTradeButtonsLayout()
         bringBottomBarToFront()
-        if (isSearchAvailable) {
-            keyboardLift.animatedValue = targetKeyboardLift()
-            searchOverlayNav?.insetsUpdated()
-        }
     }
 
-    override fun onBackPressed(): Boolean {
-        searchOverlayNav?.takeIf { it.viewControllers.size > 1 }?.let {
-            return it.onBackPressed()
-        }
-        if (isSearchAvailable) {
-            if (searchEditText.hasFocus()) {
-                clearSearchFocus()
-                return false
-            }
-            if (!searchEditText.text.isNullOrEmpty()) {
-                searchEditText.setText("")
-                return false
-            }
-        }
-        return super.onBackPressed()
+    override fun onSizeChanged(w: Int, h: Int, oldW: Int, oldH: Int) {
+        super.onSizeChanged(w, h, oldW, oldH)
+        search.onSizeChanged(w, oldW)
     }
+
+    override fun onBackPressed(): Boolean = search.onBackPressed() && super.onBackPressed()
 
     private fun onTransactionTap(transaction: MApiTransaction) {
         if (transaction is MApiTransaction.Perps) {
@@ -1894,13 +1629,7 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
         removalFallbackHandler.removeCallbacksAndMessages(null)
         emptyCellCollapseAnimation?.cancel()
         balanceModeAnimator?.cancel()
-        dismissSearchResults()
-        searchOverlayNav?.let { nav ->
-            searchOverlayNav = null
-            nav.viewControllers.forEach { it.viewWillDisappear() }
-            view.removeView(nav)
-            nav.onDestroy()
-        }
+        search.onDestroy()
         super.onDestroy()
         dataSource = null
         recyclerView.removeOnScrollListener(scrollListener)

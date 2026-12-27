@@ -44,21 +44,19 @@ public struct WalletCoreCollectibleSearchSource: UniversalSearchSource {
 
         for nft in nfts.sorted(by: { $0.id < $1.id }) {
             documents.append(SearchDocument(
-                id: SearchEntityID("collectible:\(nft.id)"),
+                id: SearchEntityID("collectible:\(nft.chain == .ton ? "ton:\(nft.address)" : nft.id)"),
                 kind: .collectible,
                 fields: makeSearchFields([
                     (nft.name, .title, .text),
                     (nft.collectionName, .alias, .text),
-                    (nft.address, .address, .exact),
                     (nft.description, .description, .text),
-                ]),
+                ]) + makeAddressField(nft.address, chain: nft.chain),
                 attributes: makeSearchAttributes([
                     (WalletCoreSearchAttributeKey.accountID, accountID),
                     (WalletCoreSearchAttributeKey.chain, nft.chain.rawValue),
                     (WalletCoreSearchAttributeKey.address, nft.address),
                     (WalletCoreSearchAttributeKey.iconURL, nft.thumbnail ?? nft.image),
-                ]),
-                signals: SearchSignals(traits: [.owned])
+                ])
             ))
             if let collection = nft.collection {
                 collectionsByID[collection.id] = collection
@@ -71,14 +69,12 @@ public struct WalletCoreCollectibleSearchSource: UniversalSearchSource {
                 kind: .collection,
                 fields: makeSearchFields([
                     (collection.name, .title, .text),
-                    (collection.address, .address, .exact),
-                ]),
+                ]) + makeAddressField(collection.address, chain: collection.chain),
                 attributes: makeSearchAttributes([
                     (WalletCoreSearchAttributeKey.accountID, accountID),
                     (WalletCoreSearchAttributeKey.chain, collection.chain.rawValue),
                     (WalletCoreSearchAttributeKey.address, collection.address),
-                ]),
-                signals: SearchSignals(traits: [.owned])
+                ])
             )
         })
         return documents.sorted { $0.id < $1.id }

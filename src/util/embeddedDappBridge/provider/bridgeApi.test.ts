@@ -13,11 +13,11 @@ jest.mock('../../deeplink', () => ({
 }));
 
 jest.mock('./tonConnectBridgeApi', () => ({
-  buildTonConnectBridgeApi: jest.fn(),
+  buildTonConnectBridgeApi: jest.fn(() => ({})),
 }));
 
 jest.mock('./solanaConnectBridgeApi', () => ({
-  buildSolanaConnectBridgeApi: jest.fn(),
+  buildSolanaConnectBridgeApi: jest.fn(() => ({})),
 }));
 
 jest.mock('./evmConnectBridgeApi', () => ({

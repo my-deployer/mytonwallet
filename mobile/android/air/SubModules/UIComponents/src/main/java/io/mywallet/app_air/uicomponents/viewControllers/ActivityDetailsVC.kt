@@ -8,6 +8,7 @@ import android.widget.FrameLayout
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.doOnNextLayout
 import androidx.core.view.isGone
+import androidx.core.view.isVisible
 import androidx.core.widget.NestedScrollView
 import io.mywallet.app_air.icons.R
 import io.mywallet.app_air.uicomponents.base.WNavigationBar
@@ -42,6 +43,18 @@ abstract class ActivityDetailsVC(context: Context) : WViewController(context) {
 
     protected open fun onAction(identifier: HeaderActionsView.Identifier) {}
 
+    /**
+     * Whether Details opens a screen of its own, through [showDetailsScreen], rather than expanding the sheet; it then
+     * shows in a window that opens expanded too
+     */
+    protected open val hasDetailsScreen: Boolean
+        get() = false
+
+    protected open fun showDetailsScreen() {}
+
+    /** Under the actions, shown however far the sheet is open, such as a button for what the activity waits on */
+    protected open val footerView: View? = null
+
     private val isDetailsExpandedByDefault: Boolean
         get() = navigationController?.isCenteredWindow == true ||
             navigationController?.isShortWideWindow == true
@@ -62,7 +75,7 @@ abstract class ActivityDetailsVC(context: Context) : WViewController(context) {
     }
 
     private fun generateActions(): List<HeaderActionsView.Item> = listOfNotNull(
-        if (!isDetailsExpandedByDefault) {
+        if (!isDetailsExpandedByDefault || hasDetailsScreen) {
             HeaderActionsView.Item(
                 HeaderActionsView.Identifier.DETAILS,
                 context.requireDrawableCompat(R.drawable.ic_act_details_outline),
@@ -76,7 +89,7 @@ abstract class ActivityDetailsVC(context: Context) : WViewController(context) {
     private val actionsView: HeaderActionsView by lazy {
         HeaderActionsView(context, generateActions()) { identifier ->
             if (identifier == HeaderActionsView.Identifier.DETAILS) {
-                toggleModalState()
+                if (hasDetailsScreen) showDetailsScreen() else toggleModalState()
             } else {
                 onAction(identifier)
             }
@@ -85,18 +98,24 @@ abstract class ActivityDetailsVC(context: Context) : WViewController(context) {
 
     private val innerContentView: WView by lazy {
         if (detailsView.id == View.NO_ID) detailsView.id = View.generateViewId()
+        val footer = footerView?.apply { if (id == View.NO_ID) id = View.generateViewId() }
         WView(context).apply {
             addView(headerViewContainer, ConstraintLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(
                 actionsView,
                 ConstraintLayout.LayoutParams(MATCH_PARENT, HeaderActionsView.HEIGHT.dp)
             )
+            footer?.let { addView(it, ConstraintLayout.LayoutParams(0, WRAP_CONTENT)) }
             addView(detailsView, ConstraintLayout.LayoutParams(0, WRAP_CONTENT))
             setConstraints {
                 toTop(headerViewContainer)
                 toCenterX(headerViewContainer)
                 topToBottom(actionsView, headerViewContainer, ViewConstants.GAP.toFloat())
-                topToBottom(detailsView, actionsView, ViewConstants.GAP.toFloat())
+                footer?.let {
+                    topToBottom(it, actionsView)
+                    toCenterX(it, ViewConstants.HORIZONTAL_PADDINGS.toFloat())
+                }
+                topToBottom(detailsView, footer ?: actionsView, ViewConstants.GAP.toFloat())
                 toCenterX(detailsView, ViewConstants.HORIZONTAL_PADDINGS.toFloat())
                 toBottomPx(detailsView, navigationController?.getSystemBars()?.bottom ?: 0)
                 setVerticalBias(detailsView.id, 0f)
@@ -148,8 +167,10 @@ abstract class ActivityDetailsVC(context: Context) : WViewController(context) {
         super.insetsUpdated()
         innerContentView.setConstraints {
             toBottomPx(detailsView, navigationController?.getSystemBars()?.bottom ?: 0)
-            toStartPx(detailsView, ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarStartInset)
-            toEndPx(detailsView, ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarEndInset)
+            for (view in listOfNotNull(detailsView, footerView)) {
+                toStartPx(view, ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarStartInset)
+                toEndPx(view, ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarEndInset)
+            }
         }
         layoutScrollingContent(scrollingContentView)
         if (appliedDetailsExpandedByDefault != isDetailsExpandedByDefault) {
@@ -165,7 +186,17 @@ abstract class ActivityDetailsVC(context: Context) : WViewController(context) {
         updateBackground()
     }
 
-    /** Half open, the sheet shows the card and the actions; call this once the card's height changes */
+    /** Shows Details again as [hasDetailsScreen] now has it, with the actions after it; once the views are set up */
+    protected fun reloadActions() {
+        actionsView.resetTabs(generateActions())
+        actionsView.isGone = actionsView.tabs.isEmpty()
+        headerHeightChanged()
+    }
+
+    /**
+     * Half open, the sheet shows the card, the actions and what is under them; call this once the card's height
+     * changes or the footer shows or hides
+     */
     protected fun headerHeightChanged() {
         if (!isViewConfigured) return
         view.doOnNextLayout { navigationController?.updateHalfExpandedRatio() }
@@ -187,8 +218,10 @@ abstract class ActivityDetailsVC(context: Context) : WViewController(context) {
         }
     }
 
-    override fun getModalHalfExpandedHeight(): Int =
-        (navigationBar?.collapsedHeaderHeight ?: innerContentView.top) + actionsView.bottom + 36.dp
+    override fun getModalHalfExpandedHeight(): Int {
+        val bottom = footerView?.takeIf { it.isVisible }?.bottom ?: actionsView.bottom
+        return (navigationBar?.collapsedHeaderHeight ?: innerContentView.top) + bottom + 36.dp
+    }
 
     override fun onModalSlide(expandOffset: Int, expandProgress: Float) {
         val previousHeaderHeight = navigationBar?.calculatedMinHeight

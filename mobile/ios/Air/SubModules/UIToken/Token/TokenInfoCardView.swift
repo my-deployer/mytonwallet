@@ -41,6 +41,7 @@ final class TokenInfoCardView: UIView {
         heightAnimator = nil
         setUserToggleAnimationActive(false)
         model?.onToggleRequested = nil
+        model?.onDescriptionAnimationEnd = nil
         synchronizeHeight(notify: false)
     }
 
@@ -60,6 +61,9 @@ final class TokenInfoCardView: UIView {
         self.onUserToggleAnimationChange = onUserToggleAnimationChange
         model.onToggleRequested = { [weak self] in
             self?.toggleExpanded()
+        }
+        model.onDescriptionAnimationEnd = { [weak self] in
+            self?.setUserToggleAnimationActive(false)
         }
         hostingHeightConstraint?.constant = presentationHostingHeight(for: model)
         if model.pendingPresentationRevision == nil {

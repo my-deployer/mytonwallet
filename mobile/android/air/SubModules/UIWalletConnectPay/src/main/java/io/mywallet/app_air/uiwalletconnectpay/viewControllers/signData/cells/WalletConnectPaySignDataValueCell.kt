@@ -4,8 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.text.method.LinkMovementMethod
 import android.view.Gravity
-import android.widget.Toast
 import io.mywallet.app_air.uicomponents.helpers.ClipboardHelpers
+import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.widgets.WCell
 import io.mywallet.app_air.uicomponents.widgets.WLabel
@@ -49,11 +49,7 @@ class WalletConnectPaySignDataValueCell(context: Context) :
         }
         setOnLongClickListener {
             if (ClipboardHelpers.copyToClipboard(context, copyLabel, textLabel.text)) {
-                Toast.makeText(
-                    context,
-                    LocaleController.getString("Data Copied"),
-                    Toast.LENGTH_SHORT
-                ).show()
+                ToastHelper.showCopied(context, LocaleController.getString("Data Copied"))
             }
             true
         }

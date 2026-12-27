@@ -16,14 +16,12 @@ private let preferredCompactKeyHeightPriority = UILayoutPriority(748)
 protocol PasscodeScreenViewDelegate: PasscodeInputViewDelegate {
     @MainActor func animateSuccess()
     func onAuthenticated(taskDone: Bool, enclaveToken: EnclaveToken)
-    @MainActor func onBiometricToken(_ token: EnclaveToken)
-    @MainActor func onBiometricFailure()
+    @MainActor func biometricRequested()
     func signOutRequested()
 }
 
 extension PasscodeScreenViewDelegate {
-    @MainActor func onBiometricToken(_ token: EnclaveToken) {}
-    @MainActor func onBiometricFailure() {}
+    @MainActor func biometricRequested() {}
     func signOutRequested() {}
 }
 
@@ -31,8 +29,6 @@ public class PasscodeScreenView: UIView {
     
     /// An external config used for `effectiveBiometryType` in the work context.
     private let biometricPassAllowed: Bool
-    private let authSessionKind: AuthSessionKind
-    private let extraAuthUsages: Int
     private let canShowSignOutWhenEmpty: Bool
     private var showsSignOutWhenEmpty: Bool
     private weak var delegate: PasscodeScreenViewDelegate? = nil
@@ -74,16 +70,12 @@ public class PasscodeScreenView: UIView {
         subtitle: String? = nil,
         compactLayout: Bool = false,
         biometricPassAllowed: Bool,
-        authSessionKind: AuthSessionKind = .oneShot,
-        extraAuthUsages: Int = 0,
         allowsSignOutWhenEmpty: Bool = false,
         showsSignOutWhenEmpty: Bool = false,
         delegate: PasscodeScreenViewDelegate,
         matchHeaderColors: Bool = true
     ) {
             self.biometricPassAllowed = biometricPassAllowed
-            self.authSessionKind = authSessionKind
-            self.extraAuthUsages = extraAuthUsages
             self.canShowSignOutWhenEmpty = allowsSignOutWhenEmpty
             self.showsSignOutWhenEmpty = showsSignOutWhenEmpty
             self.delegate = delegate
@@ -137,7 +129,6 @@ public class PasscodeScreenView: UIView {
     private(set) var passcodeInputView: PasscodeInputView!
     internal var lockImageView: UIImageView?
     internal var enterPasscodeLabel: WReplacableLabel!
-    private var biometricInProgress = false
     private weak var signOutPromptView: PasscodeSignOutPromptView?
     
     private func setupViews(title: String,
@@ -505,6 +496,7 @@ public class PasscodeScreenView: UIView {
     }
     
     @objc func buttonPressed(button: UIButton) {
+        guard isUserInteractionEnabled else { return }
         switch button.tag {
         case biometricButtonTag:
             tryBiometric()
@@ -529,6 +521,7 @@ public class PasscodeScreenView: UIView {
     }
 
     private func handleHardwareKeyboardKey(_ key: UIKey) -> Bool {
+        guard isUserInteractionEnabled else { return true }
         if !key.modifierFlags.intersection([.command, .control, .alternate]).isEmpty {
             return false
         }
@@ -542,6 +535,7 @@ public class PasscodeScreenView: UIView {
         }
         var handled = false
         for char in text {
+            guard isUserInteractionEnabled else { break }
             if let value = char.wholeNumberValue {
                 passcodeInputView.insertText(String(value))
                 handled = true
@@ -556,7 +550,7 @@ public class PasscodeScreenView: UIView {
     /// same check. Returns false while the keypad does not accept input or when the
     /// passcode does not fit this screen.
     public func enterPasscodeForUITests(_ passcode: String) -> Bool {
-        guard isUserInteractionEnabled, !biometricInProgress,
+        guard isUserInteractionEnabled,
               passcodeInputView.currentPasscode.isEmpty,
               passcode.count == passcodeInputView.passcodeLength,
               passcode.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
@@ -568,34 +562,8 @@ public class PasscodeScreenView: UIView {
     #endif
 
     func tryBiometric() {
-        guard effectiveBiometryType != nil, !biometricInProgress else {
-            return
-        }
-        biometricInProgress = true
-        
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { biometricInProgress = false }
-
-            do {
-                guard let enclaveToken = try await AuthSupport.authorizeWithBiometrics(
-                    sessionKind: authSessionKind,
-                    extraUsages: extraAuthUsages
-                ) else {
-                    // nil is not a cancellation (that throws); the stored credential failed to authorize
-                    delegate?.onBiometricFailure()
-                    return
-                }
-                delegate?.onBiometricToken(enclaveToken)
-            } catch AuthSupportBiometricsError.canceled {
-                return
-            } catch {
-                if BiometricHelper.biometryType == nil, let button = viewWithTag(biometricButtonTag) {
-                    hideButton(button)
-                }
-                delegate?.onBiometricFailure()
-            }
-        }
+        guard isUserInteractionEnabled, effectiveBiometryType != nil else { return }
+        delegate?.biometricRequested()
     }
 
     func showPasscodeFallback() {
@@ -603,6 +571,10 @@ public class PasscodeScreenView: UIView {
         enterPasscodeLabel.label.numberOfLines = 0
         enterPasscodeLabel.setText(title, animatedWithDuration: nil, animateResize: false)
         passcodeInputView.setAccessibilityTitle(title)
+        hideBiometricButton()
+    }
+
+    func hideBiometricButton() {
         if let button = viewWithTag(biometricButtonTag) {
             hideButton(button)
         }

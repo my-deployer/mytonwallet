@@ -21,17 +21,20 @@ export type ApiSwapDefaultsRequest = {
   accountChains: ApiChain[];
   network: ApiNetwork;
   balancesUsdByTokenId: Record<string, number>;
+  /** Amount of Arbitrum USDC to buy for a Futures deposit. */
+  buyUsdc?: string;
 };
 
 export type ApiSwapDefaults = {
   tokenIn?: ApiToken;
   tokenOut?: ApiToken;
+  preferCard?: boolean;
 };
 
 export type ApiSwapNativeFeeOptions = {
   /** The network fee the backend quoted, which is the expected cost of the swap call alone */
   quotedFee: bigint;
-  /** Absent when the native coin is sold */
+  /** Absent when the native coin is sold, or when a token sale is sent as a plain call */
   tokenAddress?: string;
   needsApprove?: boolean;
   needsBatch?: boolean;
@@ -78,6 +81,11 @@ export type ApiSubmitOnchainSwapTransferOptions = {
   swapId: string;
   /** Sends the signed transaction to the backend's `/swap/execute` */
   executeSwap?: (signedTransaction: string) => Promise<ApiSwapExecuteTransactionResult>;
+  /**
+   * Whether a failure leaves the swap open, as the hop of a swap route does when it is sent later with a fresh
+   * authorization or may have gone: such a failure neither fails the swap at the backend nor shows it failed
+   */
+  isFailureKept?: (failure: unknown) => boolean;
 };
 
 export type ApiSubmitOnchainSwapTransferResult =

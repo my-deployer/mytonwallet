@@ -74,21 +74,22 @@
   @include row.value;
 }
 
+// `plaintext` aligns a stretched name by its own direction, which in RTL takes it away from the icon
 .name {
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-// A name of up to two lines, as a market's question takes
-.nameWrapping {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
   align-self: flex-start;
 
   max-width: 100%;
 
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// A name of up to three lines, as a market's question takes
+.nameWrapping {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   white-space: normal;
 }
 

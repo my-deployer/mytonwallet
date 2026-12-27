@@ -37,4 +37,8 @@
   <string name="push_domain_expires_today">ستنتهي صلاحية نطاقك \u2068%1$s\u2069 اليوم. يرجى تجديده لتجنب فقدان الوصول</string>
   <string name="push_domain_expires_tomorrow">ستنتهي صلاحية نطاقك \u2068%1$s\u2069 غدًا. يرجى تجديده لتجنب فقدان الوصول</string>
   <string name="push_domain_expires_in_days">ستنتهي صلاحية نطاقك \u2068%1$s\u2069 خلال \u2066%2$s\u2069 أيام. يرجى تجديده لتجنب فقدان الوصول</string>
+  <string name="push_perps_position_liquidated">تمت تصفية مركز %1$s الخاص بك</string>
+  <string name="push_perps_position_partially_liquidated">تمت تصفية جزء من مركز %1$s الخاص بك</string>
+  <string name="push_year_recap_title">حصادك لعام %1$s</string>
+  <string name="push_year_recap_body">مبادلاتك وتحويلاتك وأرباح التخزين والمزيد.</string>
 </resources>

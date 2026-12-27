@@ -18,12 +18,14 @@ interface OwnProps {
   /** Font icon class of the button, such as `icon-info` */
   icon: string;
   testId?: string;
+  /** Opens the menu from the start edge of the button, for a button at the start of the header */
+  isAtStart?: boolean;
   children: (closeMenu: NoneToVoidFunction) => TeactNode;
 }
 
 /** A round header button of a trade form together with the dropdown menu it opens under itself */
 function TradeHeaderMenu({
-  ariaLabel, icon, testId, children,
+  ariaLabel, icon, testId, isAtStart, children,
 }: OwnProps) {
   const lang = useLang();
 
@@ -35,7 +37,11 @@ function TradeHeaderMenu({
   const getTriggerElement = useLastCallback(() => buttonRef.current);
   const getRootElement = useLastCallback(() => document.body);
   const getMenuElement = useLastCallback(() => menuRef.current);
-  const getLayout = useLastCallback(() => ({ withPortal: true }));
+  // The menu opens into the form: from the right edge of a button on the right, and from the left edge on the left
+  const isOnLeft = Boolean(lang.isRtl) !== Boolean(isAtStart);
+  const getLayout = useLastCallback(() => ({
+    withPortal: true, preferredPositionX: isOnLeft ? 'left' as const : 'right' as const,
+  }));
   const closeMenu = useLastCallback(() => setAnchor(undefined));
 
   const handleButtonClick = useLastCallback(() => {
@@ -45,8 +51,7 @@ function TradeHeaderMenu({
     }
 
     const { left, right, y, height } = buttonRef.current!.getBoundingClientRect();
-    // In RTL the menu aligns to the left edge of the button
-    setAnchor({ x: lang.isRtl ? left : right, y: y + height });
+    setAnchor({ x: isOnLeft ? left : right, y: y + height });
   });
 
   return (

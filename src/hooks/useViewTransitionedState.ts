@@ -20,8 +20,8 @@ interface Result<T> {
  * - On subsequent updates, wraps the state update with `useViewTransition`.
  * - Optionally returns a ready-to-use inline style string for Teact: `view-transition-name: <name>`.
  */
-export function useViewTransitionedState<T>(value: T, options?: Options): Result<T> {
-  const { transitionName, noSkipFirst = false } = options || {};
+export function useViewTransitionedState<T>(value: T, options: Options): Result<T> {
+  const { transitionName, noSkipFirst = false } = options;
 
   const [renderedValue, setRenderedValue] = useState<T>(value);
   const isFirstRenderRef = useRef<boolean>(true);

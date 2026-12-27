@@ -1,7 +1,7 @@
 @use "../../styles/mixins";
 
 .dialog {
-  --modal-border-radius: var(--border-radius-default);
+  --modal-border-radius: var(--border-radius-modal);
 
   overflow: hidden;
 
@@ -58,6 +58,8 @@
 
   background-color: #181818;
 
+  corner-shape: squircle;
+
   &.standard {
     background-color: #1D2033;
   }
@@ -86,6 +88,8 @@
 
   object-fit: cover;
   object-position: 50% 73%;
+
+  corner-shape: squircle;
 }
 
 .cardType {

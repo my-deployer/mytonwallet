@@ -1137,6 +1137,93 @@ describe('wallet query materializer', () => {
     });
   });
 
+  describe('when a network of the wallet fails to load', () => {
+    const activities = buildHistory(3, MINUTE);
+
+    // Mirrors `fetchPastActivities`, which reports an outage of a required chain alone
+    const readWithFailedTron = async (options: {
+      chains?: AgentApiChain[];
+      clauses?: Parameters<typeof buildTransactionFilters>[0];
+      getIsFailed?: (limit: number) => boolean;
+    } = {}) => {
+      const { chains = [], clauses = [], getIsFailed = () => true } = options;
+      const session = new AgentV2WalletSession();
+      session.update(buildMultiChainHost(['ton', 'tron']));
+
+      const result = await runQuery(session, {
+        ...transactionsArgs('list'),
+        accountSelector: { kind: 'current' },
+        chains,
+        filters: buildTransactionFilters(clauses),
+      }, {
+        fetchPastActivities: (_accountId, limit, _tokenId, _toTimestamp, { requiredChains } = {}) => (
+          Promise.resolve({
+            activities,
+            hasMore: false,
+            ...((!requiredChains || requiredChains.includes('tron')) && getIsFailed(limit) && { hasFailedChain: true }),
+          })
+        ),
+      });
+
+      if (result.operation !== 'transactions.list') throw new Error('Unexpected operation');
+      return result;
+    };
+    const tonClause = { field: 'transaction.chain' as const, operator: 'in' as const, values: ['ton'] };
+
+    it('answers with the rows of the others as a partial history', async () => {
+      const { transactions, coverage } = await readWithFailedTron();
+
+      expect(transactions).toHaveLength(3);
+      expect(coverage).toMatchObject({
+        status: 'partial', limitations: expect.arrayContaining(['source_partial']),
+      });
+    });
+
+    it.each([
+      { name: 'the requested chains', chains: ['ton'], clauses: [] },
+      { name: 'a chain filter', chains: [], clauses: [tonClause] },
+      { name: 'both together', chains: ['ton', 'tron'], clauses: [tonClause] },
+    ])('stays complete for a question about another network by $name', async ({ chains, clauses }) => {
+      const { transactions, coverage } = await readWithFailedTron({ chains, clauses });
+
+      expect(transactions).toHaveLength(3);
+      expect(coverage).toMatchObject({ status: 'complete', limitations: [] });
+    });
+
+    it('stays complete once a later read loads the network', async () => {
+      const { coverage } = await readWithFailedTron({ getIsFailed: (limit) => limit === 50 });
+
+      expect(coverage).toMatchObject({ status: 'complete', limitations: [] });
+    });
+
+    it('is partial when only a larger read loses the network', async () => {
+      const { coverage } = await readWithFailedTron({ getIsFailed: (limit) => limit > 50 });
+
+      expect(coverage).toMatchObject({
+        status: 'partial', limitations: expect.arrayContaining(['source_partial']),
+      });
+    });
+
+    it('stays complete for a transaction found on another network', async () => {
+      const session = new AgentV2WalletSession();
+      session.update(buildMultiChainHost(['ton', 'tron']));
+      const history = buildHistory(80, MINUTE);
+
+      const result = await runQuery(session, {
+        operation: 'transactions.detail', accountSelector: { kind: 'current' }, hash: buildTransactionHash(70),
+      }, {
+        fetchPastActivities: (_accountId, limit) => Promise.resolve({
+          activities: history.slice(0, limit), hasMore: true, hasFailedChain: true,
+        }),
+        fetchActivityDetails: (_accountId, activity) => Promise.resolve(activity),
+      });
+
+      expect(result).toMatchObject({
+        transaction: expect.any(Object), coverage: { status: 'complete', limitations: [] },
+      });
+    });
+  });
+
   it('fails closed when enriched detail no longer matches the requested full hash', async () => {
     const session = sessionWithHost();
     const hash = 'd'.repeat(64);

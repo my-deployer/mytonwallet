@@ -11,6 +11,7 @@ import type {
 
 import { getBackendTransportUrl, TRANSPORT_VERSION } from './config';
 import { logDebugError } from '../../util/logs';
+import { getBackendHold } from '../common/backendHold';
 import { decodeFromTransport, encodeForTransport } from './bigintJson';
 
 const RPC_EVENT = 'rpc';
@@ -53,6 +54,7 @@ export type TransportSocketPushListener<E extends BackendTransportPushEvent> = (
 export class BackendTransportSocket {
   #network: ApiNetwork;
   #socket?: Socket;
+  #cardWatchId = 0;
   /** Ends the wait of each `ensureConnected` that is still waiting, with an error */
   #connectWaiters = new Set<(err: Error) => void>();
 
@@ -68,9 +70,11 @@ export class BackendTransportSocket {
    * Resolves once the socket is connected, and starts it if nothing is connecting it: it was never started, was closed
    * by `disconnect`, or the backend refused it. Rejects after `CONNECT_TIMEOUT_MS`, at once when the backend refuses
    * the connection, which socket.io does not retry, and at once on `disconnect`; the socket goes on reconnecting by
-   * itself otherwise.
+   * itself otherwise. Waits out the backend hold before it starts the socket.
    */
-  ensureConnected() {
+  async ensureConnected() {
+    await getBackendHold();
+
     const socket = this.#getSocket();
     if (socket.connected) return Promise.resolve();
 
@@ -176,6 +180,26 @@ export class BackendTransportSocket {
 
     return () => {
       emitter.off(event, wrapped);
+    };
+  }
+
+  /** The active account already connects this socket. Reinstall the watch after every connection gap. */
+  watchCard(key: string, onChange: NoneToVoidFunction) {
+    const socket = this.#getSocket();
+    const id = ++this.#cardWatchId;
+    const subscribe = () => socket.emit('watchCard', { id, key });
+    const handleChange = (message: { id: number }) => {
+      if (message?.id === id && this.#cardWatchId === id) onChange();
+    };
+    socket.on('cardChanged', handleChange);
+    socket.on('connect', subscribe);
+    if (socket.connected) subscribe();
+    return () => {
+      socket.off('cardChanged', handleChange);
+      socket.off('connect', subscribe);
+      if (this.#cardWatchId !== id) return;
+      this.#cardWatchId++;
+      if (socket.connected) socket.emit('watchCard', {});
     };
   }
 

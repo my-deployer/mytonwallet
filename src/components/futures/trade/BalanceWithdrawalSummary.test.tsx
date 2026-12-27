@@ -35,6 +35,6 @@ describe('Futures Balance withdrawal summary', () => {
     TeactDOM.render(<BalanceWithdrawalSummary withdrawal={WITHDRAWAL} currency={EUR} />, root);
 
     const amount = root.querySelector('.rounded-font')!.textContent!.replace(/\s/g, ' ');
-    expect(amount).toBe('€617');
+    expect(amount).toBe('€616.67');
   });
 });

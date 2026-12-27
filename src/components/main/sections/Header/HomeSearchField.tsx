@@ -17,6 +17,7 @@ import useSearchDictationRequest from '../../../search/hooks/useSearchDictationR
 
 import SearchDictationAsync from '../../../search/SearchDictationAsync';
 import Button from '../../../ui/Button';
+import DictationProgress from '../../../ui/DictationProgress';
 import Spinner from '../../../ui/Spinner';
 
 import styles from './HomeSearchField.module.scss';
@@ -83,7 +84,7 @@ function HomeSearchField({
     clearStartRequest: clearDictationRequest,
   } = useSearchDictationRequest(isSearchOpen, fieldRef);
   const microphoneButtonRef = useRef<HTMLButtonElement>();
-  const isMicrophoneOpen = !hasValue && isDictationAvailable && !isCollapsed;
+  const isMicrophoneOpen = isSearchOpen && !hasValue && isDictationAvailable;
 
   // The clear button and the microphone stand in one spot and cross-fade, as in the system's search fields
   const { ref: clearAreaElementRef, shouldRender: shouldRenderClearArea } = useShowTransition<HTMLDivElement>({
@@ -225,6 +226,7 @@ function HomeSearchField({
           onContextMenu={stopEvent}
           onClick={handleMicrophoneClick}
         >
+          {isMicrophoneOpen && <DictationProgress />}
           <i
             ref={microphoneRef}
             className={buildClassName('icon-microphone', styles.icon, styles.enlargedIcon)}

@@ -27,6 +27,7 @@ struct JSBridgeInstallationTests {
             storage: JSBridgeStorage(provider: UnusedStorageProvider()),
             updateQueue: DispatchQueue(label: "updateDelivery"),
             webView: source,
+            pageURL: testSdkPageURL,
             installations: installations
         )
         let controller = WKUserContentController()
@@ -69,6 +70,7 @@ struct JSBridgeInstallationTests {
 
     override var name: String { "nativeCall" }
     override var webView: WKWebView? { source }
+    override var frameInfo: WKFrameInfo { TestFrameInfo() }
     override var body: Any {
         var data: [String: Any] = ["requestNumber": 1, "methodName": methodName]
         if let arg0 { data["arg0"] = arg0 }

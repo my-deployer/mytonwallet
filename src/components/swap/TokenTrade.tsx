@@ -21,6 +21,7 @@ import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import { bigintMultiplePercent } from '../../util/bigint';
 import buildClassName from '../../util/buildClassName';
 import { calculateTokenPrice } from '../../util/calculatePrice';
+import { findChainConfig } from '../../util/chain';
 import { fromDecimal, toDecimal } from '../../util/decimals';
 import { stopEvent } from '../../util/domEvents';
 import {
@@ -28,7 +29,7 @@ import {
 } from '../../util/formatNumber';
 import { vibrate } from '../../util/haptics';
 import getSwapRate from '../../util/swap/getSwapRate';
-import { getTradePriceUsd } from '../../util/tokens';
+import { getIsOnRampToken, getTradePriceUsd } from '../../util/tokens';
 import { getOnRampProvider, RAMP_PROVIDER_NAMES } from '../main/modals/helpers/onRamp';
 
 import useFlag from '../../hooks/useFlag';
@@ -146,11 +147,13 @@ function TokenTrade({
     hasInsufficientFeeError,
     isPriceImpactError,
     isCrosschain,
+    isPriceImpactHidden,
   } = useSwapFormState(currentSwap, tokens, swapType, isGaslessPreferred);
 
   const screenToken = isBuy ? tokenOut : tokenIn;
   const counterToken = isBuy ? tokenIn : tokenOut;
   const screenChain = screenToken?.chain as ApiChain | undefined;
+  const networkName = findChainConfig(screenChain)?.title;
 
   const fieldCurrency = tradeCardCurrency ?? baseCurrency;
   const currencyDecimals = CURRENCIES[fieldCurrency].decimals;
@@ -294,7 +297,7 @@ function TokenTrade({
     && (swapQuoteHint?.type === 'betterRate' || swapQuoteHint?.type === 'betterRateMinimum')
     ? swapQuoteHint : undefined;
   const hint = !isCardMode ? (errorType !== undefined ? swapHint : undefined) ?? quoteHint : undefined;
-  const isPriceImpactWarningShown = !isCardMode && !isCrosschain && isPriceImpactError;
+  const isPriceImpactWarningShown = !isCardMode && !isPriceImpactHidden && isPriceImpactError;
   const isPriceImpactModalShown = isPriceImpactModalOpen && isPriceImpactWarningShown;
 
   // A new quote may drop the price impact below the threshold or report it as unknown while the warning is open
@@ -333,7 +336,11 @@ function TokenTrade({
       vibrate();
 
       if (isBuy) {
-        openOnRampWidgetModal({ chain: screenChain, currency: tradeCardCurrency });
+        openOnRampWidgetModal({
+          chain: screenChain, currency: tradeCardCurrency,
+          buyUsdc: getIsOnRampToken(screenToken.tokenId)
+            ? toDecimal(tokenAmountBigint, screenToken.decimals) : undefined,
+        });
       } else {
         openOffRampWidgetModal({ chain: screenChain, currency: tradeCardCurrency, amount: tokenAmount });
       }
@@ -348,7 +355,7 @@ function TokenTrade({
 
     vibrate();
 
-    if (isPriceImpactError && !isCrosschain) {
+    if (isPriceImpactError && !isPriceImpactHidden) {
       openPriceImpactModal();
       return;
     }
@@ -432,6 +439,8 @@ function TokenTrade({
         className={styles.unitChip}
         disabled={!hasPrice}
         aria-label={lang('Switch Amount Currency')}
+        // Keeps the focus in the amount, so typing goes on in the other unit
+        onMouseDown={stopEvent}
         onClick={handleUnitToggle}
       >
         <span className={buildClassName(styles.unitChipText, isQuoteLoading && styles.loading)}>{text}</span>
@@ -452,6 +461,7 @@ function TokenTrade({
         prefix={prefix}
         suffix={suffix}
         decimals={isTokenUnit ? screenToken?.decimals : currencyDecimals}
+        shouldFocus={isActive}
         onChange={handleInputChange}
         onPressEnter={handleSubmit}
         onClear={handleClearClick}
@@ -525,7 +535,10 @@ function TokenTrade({
           {renderHeader()}
           <div className={styles.amountArea}>
             <div className={styles.amountBlock}>
-              {renderUnitChip()}
+              <div className={styles.unitRow}>
+                {renderUnitChip()}
+                {networkName && <span className={styles.networkName}>{networkName}</span>}
+              </div>
               {renderAmountField()}
             </div>
             {(!hint || hint.type === 'betterRate' || hint.type === 'betterRateMinimum') && renderFee()}

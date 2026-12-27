@@ -30,6 +30,21 @@ struct StoryPlaybackTests {
         #expect(state.progress == 0)
     }
 
+    @Test func seekingStaysWithinTheCurrentPageAndRunsOutFromThere() {
+        var state = StoryPlaybackState(pages: pages([7, 7]))
+        state.seek(to: 60)
+        #expect(state.elapsed == 7)
+        state.seek(to: -1)
+        #expect(state.elapsed == 0)
+        state.seek(to: 6)
+        #expect(state.index == 0)
+        state.setPaused(false, for: .hidden)
+        #expect(state.advance(by: 0.5) == .none)
+        #expect(state.advance(by: 0.5) == .page)
+        #expect(state.index == 1)
+        #expect(state.elapsed == 0)
+    }
+
     @Test func overlappingPauseReasonsDoNotResumeEachOther() {
         var state = StoryPlaybackState(pages: pages())
         state.setPaused(false, for: .hidden)
@@ -151,13 +166,11 @@ struct StoriesLayoutTests {
         try await Task.sleep(for: .milliseconds(30))
         controller.perform(NSSelectorFromString("accessibilityNext"))
         #expect(!button.isHidden)
-        #expect(glass.isMaterialized)
         #expect(button.alpha == 1)
-        try await Task.sleep(for: .milliseconds(80))
-        if TradeMotion.enabled {
-            let opacity = try #require(glass.contentView.layer.presentation()?.opacity)
-            #expect(opacity > 0 && opacity < 1)
-        }
+        // The action comes with the new copy, in place within 150 ms
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(button.transform == .identity)
+        #expect(glass.isMaterialized)
         controller.perform(NSSelectorFromString("accessibilityPrevious"))
         #expect(!button.isUserInteractionEnabled)
         #expect(button.accessibilityElementsHidden)
@@ -172,6 +185,49 @@ struct StoriesLayoutTests {
         controller.finishActionTransition()
         #expect(button.isHidden)
         #expect(!glass.isMaterialized)
+    }
+
+    @Test func pageChangeFadesTheOldCopyOutWhereItStandsBeforeTheNewCopyRisesIntoPlace() async throws {
+        let controller = StoriesViewController(pages: [
+            .init(id: "funding", title: "Funding rate", body: "When it's positive, longs pay shorts.", duration: 7),
+            .init(id: "finale", title: "Futures Market", body: "Trade the markets you know, with up to 40x leverage.",
+                  buttonTitle: "View Markets", duration: 7),
+        ])
+        controller.isMotionEnabled = { true }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        controller.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(30))
+        controller.perform(NSSelectorFromString("accessibilityNext"))
+        try await Task.sleep(for: .milliseconds(600))
+        let title = try #require(find("Stories.Title", in: controller.view) as? UILabel)
+        let copy = try #require(title.superview?.superview as? UIScrollView)
+        let button = try #require(find("Stories.Next", in: controller.view))
+        let shownCopy = copy.convert(copy.bounds, to: controller.view)
+        let buttonFrame = button.frame
+        controller.perform(NSSelectorFromString("accessibilityPrevious"))
+        // The finale's copy stays where it was, and the funding copy, already in its own place, waits hidden
+        let outgoing = try #require(find("Stories.OutgoingCopy", in: controller.view))
+        #expect(isClose(outgoing.frame, shownCopy))
+        #expect(outgoing.alpha == 1)
+        #expect(title.text == "Funding rate")
+        #expect(copy.alpha == 0)
+        let resting = (center: copy.center, bounds: copy.bounds)
+        for _ in 0..<40 {
+            try await Task.sleep(for: .milliseconds(10))
+            #expect(isClose(outgoing.frame, shownCopy))
+            #expect(copy.center == resting.center && copy.bounds == resting.bounds)
+            #expect(button.frame == buttonFrame)
+            // By the time the new copy shows, the old one has nearly gone, and the new one rises only as it fades in
+            if copy.alpha > 0 { #expect(outgoing.alpha < 0.25) }
+            #expect(abs(copy.transform.ty - 8 * (1 - copy.alpha)) < 0.001)
+        }
+        #expect(outgoing.superview == nil)
+        #expect(copy.alpha == 1)
+        #expect(copy.transform == .identity)
+        #expect(button.isHidden)
     }
 
     @Test func reducedMotionUsesTheCompletedArtworkWithoutLoadingVideo() throws {
@@ -463,18 +519,312 @@ struct StoriesLayoutTests {
         #expect(button.accessibilityLabel == "Next")
         #expect(button.glassTitleLabel.alpha == 1)
         #expect(button.glassTitleLabel.transform == .identity)
-        let container = UIView(frame: window.bounds)
-        window.addSubview(container)
-        let restore = controller.liftTransitionAction(into: container)
-        #expect(button.glassContentView.subviews.compactMap { $0 as? UILabel }.count == 1)
-        #expect(button.glassTitleLabel.layer.animationKeys()?.isEmpty != false)
-        restore()
+    }
+
+    @Test func sceneShowsTheStoryProgressAndItsLastFrameWhileMotionIsReduced() {
+        let scene = StorySceneProbe()
+        let media = StoryMediaView(page: .init(id: "scene", title: "Title", body: "Body", duration: 7, makeScene: { scene }))
+        #expect(scene.superview === media)
+        #expect(!media.isWaitingForFirstFrame)
+        media.setPlaying(true, reduceMotion: false)
+        media.showScene(at: 2.5)
+        #expect(scene.times.last == 2.5)
+        media.setPlaying(true, reduceMotion: true)
+        #expect(scene.times.last == 7)
+        media.showScene(at: 3)
+        #expect(scene.times.last == 7)
+        media.setPlaying(false, reduceMotion: false)
+        #expect(scene.times.last == 3)
+    }
+
+    @Test func sceneShowsItsLastFrameWhileVoiceOverRuns() {
+        let scene = StorySceneProbe()
+        let media = StoryMediaView(page: .init(id: "scene", title: "Title", body: "Body", duration: 7, makeScene: { scene }))
+        media.setPlaying(false, reduceMotion: false, isVoiceOverRunning: true)
+        media.showScene(at: 2)
+        #expect(scene.times.last == 7)
+        media.setPlaying(true, reduceMotion: false, isVoiceOverRunning: false)
+        #expect(scene.times.last == 2)
+    }
+
+    @Test func voiceOverReachesOnlyTheShownPagesScene() throws {
+        let first = StorySceneProbe()
+        let second = StorySceneProbe()
+        let controller = StoriesViewController(pages: [
+            .init(id: "leverage", title: "Leverage", body: "Body", duration: 7, makeScene: { first }),
+            .init(id: "liquidation", title: "Liquidation", body: "Body", duration: 7, makeScene: { second }),
+            .init(id: "artwork", title: "Artwork", body: "Body", duration: 7, image: UIImage()),
+        ])
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        controller.view.layoutIfNeeded()
+        let firstMedia = try #require(first.superview)
+        #expect(!firstMedia.accessibilityElementsHidden)
+        controller.perform(NSSelectorFromString("accessibilityNext"))
+        let secondMedia = try #require(second.superview)
+        #expect(!secondMedia.accessibilityElementsHidden)
+        #expect(firstMedia.superview == nil || firstMedia.accessibilityElementsHidden)
+        // Media without a scene stays hidden from VoiceOver, as its artwork is
+        controller.perform(NSSelectorFromString("accessibilityNext"))
+        #expect(secondMedia.superview == nil || secondMedia.accessibilityElementsHidden)
+        let shown = mediaViews(in: controller.view).filter { !$0.accessibilityElementsHidden }
+        #expect(shown.isEmpty)
+    }
+
+    @Test func sceneContinuesFromThePreviousPageUnlessItShowsLastFrames() {
+        let previousScene = StorySceneProbe()
+        let previous = StoryMediaView(page: .init(id: "long", title: "Title", body: "Body", duration: 7, makeScene: { previousScene }))
+        let scene = StorySceneProbe()
+        scene.continuesPreviousScene = true
+        let media = StoryMediaView(page: .init(id: "short", title: "Title", body: "Body", duration: 7, makeScene: { scene }))
+        media.setPlaying(true, reduceMotion: true)
+        #expect(!media.continueScene(from: previous))
+        #expect(scene.previousScenes.isEmpty)
+        media.setPlaying(true, reduceMotion: false)
+        #expect(media.continueScene(from: previous))
+        #expect(scene.previousScenes.count == 1)
+        #expect(scene.previousScenes.first === previousScene)
+    }
+
+    @Test func pageThatRunsOutHandsItsSceneOverInOneFrameAndManualNavigationDoesNot() throws {
+        let first = StorySceneProbe()
+        let second = StorySceneProbe()
+        second.continuesPreviousScene = true
+        let controller = StoriesViewController(pages: [
+            .init(id: "long", title: "Long", body: "Body", duration: 7, makeScene: { first }),
+            .init(id: "short", title: "Short", body: "Body", duration: 7, makeScene: { second }),
+        ])
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        controller.view.layoutIfNeeded()
+        controller.viewDidAppear(false)
+        try #require(!controller.playback.isPaused)
+        controller.advance(by: 7)
+        #expect(controller.playback.index == 1)
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        #expect(second.previousScenes.count == 1)
+        #expect(second.previousScenes.first === first)
+        let views = controller.view.subviews.flatMap(\.subviews).compactMap { $0 as? StoryMediaView }
+        #expect(views.count == 1)
+        #expect(views.first?.mask == nil)
+        #expect(second.times.last == 0)
+        controller.perform(NSSelectorFromString("accessibilityPrevious"))
+        controller.perform(NSSelectorFromString("accessibilityNext"))
+        #expect(controller.playback.index == 1)
+        #expect(second.previousScenes.count == 1)
+    }
+
+    @Test func sceneIsCenteredBetweenTheCloseButtonAndCopyRestingOnTheBottom() throws {
+        let scene = StorySceneProbe()
+        let controller = StoriesViewController(pages: [
+            .init(id: "scene", title: "Meet perpetual futures", body: "Profit when prices rise — or fall.", makeScene: { scene }),
+            .init(id: "finale", title: "Ready to try futures?", body: "Pick a market.", buttonTitle: "View Markets"),
+        ])
+        controller.loadViewIfNeeded()
+        controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        controller.additionalSafeAreaInsets = .init(top: 62, left: 0, bottom: 34, right: 0)
+        controller.view.layoutIfNeeded()
+        controller.viewDidLayoutSubviews()
+        controller.view.layoutIfNeeded()
+        let close = try #require(find("Stories.Close", in: controller.view))
+        let title = try #require(find("Stories.Title", in: controller.view))
+        let body = try #require(find("Stories.Body", in: controller.view))
+        let titleFrame = title.convert(title.bounds, to: controller.view)
+        let bodyFrame = body.convert(body.bounds, to: controller.view)
+        let safeFrame = controller.view.safeAreaLayoutGuide.layoutFrame
+        #expect(abs(bodyFrame.maxY - (safeFrame.maxY - 38)) < 1)
+        #expect(abs(scene.contentArea.minY - close.frame.maxY) < 0.5)
+        #expect(abs(scene.contentArea.maxY - titleFrame.minY) < 1)
+        #expect(scene.contentArea.width == controller.view.bounds.width)
+    }
+
+    @Test func scenesWithoutAnActionKeepTheRegionAboveTheTallestCopy() throws {
+        let first = StorySceneProbe()
+        let second = StorySceneProbe()
+        let finale = StorySceneProbe()
+        let controller = StoriesViewController(pages: [
+            .init(id: "intro", title: "Futures", body: "Profit when prices rise.", makeScene: { first }),
+            .init(id: "long", title: "Go Long", body: "Long earns when the price rises and loses when it falls. Leverage makes both the gain "
+                  + "and the loss bigger, so it is wise to start small.", makeScene: { second }),
+            .init(id: "finale", title: "Ready?", body: "Pick a market.", buttonTitle: "View Markets", makeScene: { finale }),
+        ])
+        // The copy stands in place at once, rather than rising into it
+        controller.isMotionEnabled = { false }
+        controller.loadViewIfNeeded()
+        controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        controller.additionalSafeAreaInsets = .init(top: 62, left: 0, bottom: 34, right: 0)
+        let layOut = {
+            controller.view.layoutIfNeeded()
+            controller.viewDidLayoutSubviews()
+            controller.view.layoutIfNeeded()
+        }
+        layOut()
+        let title = try #require(find("Stories.Title", in: controller.view))
+        let firstTitleTop = title.convert(title.bounds, to: controller.view).minY
+        let region = first.contentArea
+        controller.perform(NSSelectorFromString("accessibilityNext"))
+        layOut()
+        let secondTitleTop = title.convert(title.bounds, to: controller.view).minY
+        #expect(secondTitleTop < firstTitleTop - 10)
+        #expect(second.contentArea.minY == region.minY)
+        #expect(abs(second.contentArea.maxY - region.maxY) < 1)
+        #expect(abs(region.maxY - secondTitleTop) < 1)
+        controller.perform(NSSelectorFromString("accessibilityNext"))
+        layOut()
+        let finaleTitleTop = title.convert(title.bounds, to: controller.view).minY
+        #expect(abs(finale.contentArea.maxY - finaleTitleTop) < 1)
+    }
+
+    @Test func holdingASceneControlKeepsTheStoriesOnItsPageOnlyWhileItIsHeld() throws {
+        let first = StorySceneProbe()
+        let second = StorySceneProbe()
+        let controller = StoriesViewController(pages: [
+            .init(id: "leverage", title: "Leverage", body: "Body", duration: 7, makeScene: { first }),
+            .init(id: "liquidation", title: "Liquidation", body: "Body", duration: 7, makeScene: { second }),
+        ])
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        controller.view.layoutIfNeeded()
+        controller.viewDidAppear(false)
+        try #require(!controller.playback.isPaused)
+        controller.advance(by: 2)
+        let hold = try #require(first.onHold)
+        hold(true)
+        #expect(controller.playback.pauseReasons.contains(.interaction))
+        controller.advance(by: 10)
+        #expect(controller.playback.index == 0)
+        #expect(controller.playback.elapsed == 2)
+        // Let go, the page plays on from where it waited, and moves on at its end
+        hold(false)
+        #expect(!controller.playback.pauseReasons.contains(.interaction))
+        controller.advance(by: 3)
+        #expect(controller.playback.index == 0 && abs(controller.playback.elapsed - 5) < 0.001)
+        hold(true)
+        controller.perform(NSSelectorFromString("accessibilityNext"))
+        #expect(controller.playback.index == 1)
+        #expect(!controller.playback.pauseReasons.contains(.interaction))
+        // The page left behind can no longer stop the stories
+        hold(true)
+        #expect(!controller.playback.pauseReasons.contains(.interaction))
+    }
+
+    @Test func sceneReplacesItsPagesBodyUntilThePageIsLeft() throws {
+        let first = StorySceneProbe()
+        let controller = StoriesViewController(pages: [
+            .init(id: "leverage", title: "Leverage", body: "With 5x, $10 controls a $50 position.", duration: 7, makeScene: { first }),
+            .init(id: "liquidation", title: "Liquidation", body: "Watch the liquidation price.", duration: 7, makeScene: { StorySceneProbe() }),
+        ])
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        controller.view.layoutIfNeeded()
+        let body = try #require(find("Stories.Body", in: controller.view) as? UILabel)
+        #expect(body.text == "With 5x, $10 controls a $50 position.")
+        let change = try #require(first.onBodyChange)
+        change("With 12x, $10 controls a $120 position.")
+        #expect(body.text == "With 12x, $10 controls a $120 position.")
+        controller.perform(NSSelectorFromString("accessibilityNext"))
+        #expect(body.text == "Watch the liquidation price.")
+        // The page left behind can no longer change the copy, and its own body is back when it is shown again
+        change("With 40x, $10 controls a $400 position.")
+        #expect(body.text == "Watch the liquidation price.")
+        controller.perform(NSSelectorFromString("accessibilityPrevious"))
+        #expect(body.text == "With 5x, $10 controls a $50 position.")
+    }
+
+    @Test func touchesOnASceneControlNeverReachTheStoriesGestures() throws {
+        let scene = StorySceneProbe()
+        let control = UIControl(frame: CGRect(x: 100, y: 300, width: 120, height: 60))
+        scene.addSubview(control)
+        let controller = StoriesViewController(pages: [
+            .init(id: "leverage", title: "Leverage", body: "Body", duration: 7, makeScene: { scene }),
+        ])
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        controller.view.layoutIfNeeded()
+        let onControl = control.convert(CGPoint(x: 60, y: 30), to: controller.view)
+        #expect(controller.view.hitTest(onControl, with: nil) === control)
+        let elsewhere = controller.view.hitTest(CGPoint(x: 40, y: 200), with: nil)
+        #expect(elsewhere?.isDescendant(of: scene) != true)
+        for recognizer in controller.view.gestureRecognizers ?? [] {
+            #expect(!controller.gestureRecognizer(recognizer, shouldReceive: StoryTestTouch(view: control)))
+        }
+        let tap = try #require(controller.view.gestureRecognizers?.first { $0 is UITapGestureRecognizer })
+        #expect(controller.gestureRecognizer(tap, shouldReceive: StoryTestTouch(view: controller.view)))
+    }
+
+    private func isClose(_ frame: CGRect, _ expected: CGRect) -> Bool {
+        abs(frame.minX - expected.minX) < 0.01 && abs(frame.minY - expected.minY) < 0.01
+            && abs(frame.width - expected.width) < 0.01 && abs(frame.height - expected.height) < 0.01
+    }
+
+    @Test func theScreenOfAPagesButtonKeepsTheStoriesOnThePageUntilItCloses() async throws {
+        let controller = StoriesViewController(pages: [
+            .init(id: "summary", title: "Summary", body: "Body", buttonTitle: "Share", duration: 7,
+                  makeActionScreen: { WNavigationController(rootViewController: UIViewController()) }),
+        ])
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        controller.view.layoutIfNeeded()
+        controller.viewDidAppear(false)
+        try #require(!controller.playback.isPaused)
+        controller.advance(by: 2)
+        controller.perform(NSSelectorFromString("nextPressed"))
+        let screen = try #require(controller.presentedViewController as? WNavigationController)
+        controller.advance(by: 10)
+        #expect(controller.playback.elapsed == 2 && !controller.playback.isCompleted)
+        screen.onPresentationDismissed?()
+        controller.advance(by: 3)
+        #expect(abs(controller.playback.elapsed - 5) < 0.001)
+    }
+
+    private func mediaViews(in view: UIView) -> [StoryMediaView] {
+        view.subviews.flatMap { [$0].compactMap { $0 as? StoryMediaView } + mediaViews(in: $0) }
     }
 
     private func find(_ identifier: String, in view: UIView) -> UIView? {
         if view.accessibilityIdentifier == identifier { return view }
         return view.subviews.lazy.compactMap { find(identifier, in: $0) }.first
     }
+}
+
+@MainActor private final class StorySceneProbe: UIView, StoryScene {
+    var times: [TimeInterval] = []
+    var contentArea: CGRect = .zero
+    var continuesPreviousScene = false
+    var previousScenes: [any StoryScene] = []
+    var onHold: ((Bool) -> Void)?
+    var onBodyChange: ((String) -> Void)?
+
+    func show(at time: TimeInterval) { times.append(time) }
+
+    func handOff(from previous: any StoryScene) -> Bool {
+        guard continuesPreviousScene else { return false }
+        previousScenes.append(previous)
+        return true
+    }
+}
+
+@MainActor private final class StoryTestTouch: UITouch {
+    private let touchedView: UIView
+
+    init(view: UIView) {
+        touchedView = view
+        super.init()
+    }
+
+    override var view: UIView? { touchedView }
 }
 
 @MainActor private final class StoryTestPan: UIPanGestureRecognizer {

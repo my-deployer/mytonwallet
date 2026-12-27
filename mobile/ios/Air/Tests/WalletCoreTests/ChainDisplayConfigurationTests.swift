@@ -47,7 +47,7 @@ struct ChainDisplayConfigurationTests {
     }
 
     @Test
-    func `empty gram wallet automatically shows only ton`() {
+    func `empty Gram Wallet automatically shows only ton`() {
         #expect(MChainDisplayConfiguration.automaticallyVisibleChains(
             defaultOrder: [.ethereum, .ton, .tron],
             chainsWithBalance: [],

@@ -1,28 +1,44 @@
 package io.mywallet.app_air.uifutures.viewControllers.futuresEdit
 
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toUsdString
+import io.mywallet.app_air.uicomponents.helpers.FuturesCurrency
+import io.mywallet.app_air.uicomponents.helpers.toFuturesMinimumString
+import io.mywallet.app_air.uicomponents.helpers.toFuturesMoneyString
+import io.mywallet.app_air.uifutures.viewControllers.demo.PerpsSampleAccount
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toCoinAmountString
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.FuturesAmountModel
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.FuturesFundsHint
+import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.FuturesOrderPrefill
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.getFuturesHyperliquidBalance
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.getFuturesWalletBalance
+import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.toFuturesDollars
+import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.toFuturesInput
 import io.mywallet.app_air.uiswap.screens.tokenTrade.TokenTradeAmountInput
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
-import io.mywallet.app_air.walletbasecontext.utils.toString
 import io.mywallet.app_air.walletcore.models.MToken
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsDepositAsset
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsDraftRequest
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsNativePosition
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsQuote
 import io.mywallet.app_air.walletcore.moshi.PERPS_FUNDING_BALANCE
+import io.mywallet.app_air.walletcore.moshi.PERPS_FUNDING_BRIDGE
 import io.mywallet.app_air.walletcore.moshi.PERPS_PAYMENT_TOKEN_ID
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_INCREASE
+import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_MARGIN
+import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_MARGIN_REMOVAL
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_REDUCE
 import io.mywallet.app_air.walletcore.moshi.PERPS_UNIT_CURRENCY
+import io.mywallet.app_air.walletcore.stores.PerpsStore
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.RoundingMode
+import kotlin.math.ceil
+import kotlin.math.log10
+import kotlin.math.min
 
-/** Edits the margin of a position; a margin difference is paid in or received */
+/**
+ * The size and isolated margin tabs share the amount, its unit and what pays; the quote is of the
+ * open tab.
+ */
 class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val accountId: String?) :
     FuturesAmountModel {
     /** Replaced by each snapshot, so the mark price and estimates stay current. */
@@ -31,24 +47,96 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
             field = value
             if (isCoinAmount && markPrice <= 0) {
                 isCoinAmount = false
-                resetToCurrent()
+                input = targetInput()
             }
         }
+
+    fun refreshPosition(current: MApiPerpsNativePosition) {
+        val changed = position.side != current.side || position.size != current.size ||
+            position.leverage != current.leverage ||
+            position.raw.entryPx != current.raw.entryPx
+        val baselineChanged = position.collateral.toBigDecimal()
+            .compareTo(current.collateral.toBigDecimal()) != 0
+        val shouldReset = changed || !isChanged || (isMargin && baselineChanged)
+        if (changed || baselineChanged) {
+            // The same target can reverse the transfer after a margin change on another device
+            if (isChanged && (isMargin || !changed)) hasStaleMargin = true
+            estimate = null
+            estimateDraft = null
+        }
+        position = current
+        if (shouldReset) {
+            resetToCurrent()
+        } else {
+            revalueCoins()
+        }
+    }
+
+    /** The coins of the current amount follow each price, as the amount itself doesn't change. */
+    fun followStreamedPrice() {
+        if (isCoinAmount && !isChanged && markPrice > 0) resetToCurrent()
+    }
+
+    /** Whether the price has moved since the money of the changed coins was counted. */
+    val hasOutdatedCoins: Boolean
+        get() = isCoinAmount && isChanged && markPrice > 0 && markPrice != coinsPrice
+
+    /**
+     * Changed coins stay as typed, and the money they are worth takes the price of the next quote.
+     * At the same price the money stays too, as the coins shown for it can be cut off. Returns
+     * whether they were valued again.
+     */
+    fun revalueCoins(): Boolean {
+        if (!hasOutdatedCoins) return false
+        coinsPrice = markPrice
+        editedTarget = input.toTarget()
+        return true
+    }
+
+    override var isMargin = false
+        private set
+    private var hasStaleMargin = false
+
+    /** Both tabs set the money in the position, so the amount stays as it is. */
+    fun selectMargin(enabled: Boolean) {
+        if (isMargin == enabled) return
+        isMargin = enabled
+        if (enabled && hasStaleMargin) resetToCurrent()
+        estimate = null
+        estimateDraft = null
+    }
+
     override var isCoinAmount = false
         private set
-    override var input = currentMarginInput()
+    override var input = currentInput()
         private set
+
+    // The dollars to come to, exact in either unit; `null` for an untouched field, which follows
+    // the position even if a rate update changes the amount it shows
+    private var editedTarget: BigDecimal? = null
+
+    // The price at which the coins in the field are worth `editedTarget`
+    private var coinsPrice = 0.0
+
+    // What the field held before it switched to coins, with the dollars it stood for
+    private var currencyInput: Pair<BigDecimal?, TokenTradeAmountInput>? = null
     override var isFundedFromBalance = false
         private set
     override var depositAssets: List<MApiPerpsDepositAsset> = emptyList()
         private set
     override var selectedDeposit: MApiPerpsDepositAsset? = null
         private set
+
+    // The user has picked what pays, which a preselection then leaves alone
+    private var hasChosenFunding = false
     override val leverage: Int
         get() = position.leverage
     var estimate: FuturesQuoteResult? = null
         private set
     private var estimateDraft: MApiPerpsDraftRequest? = null
+
+    override val sizeDecimals: Int?
+        get() = position.asset?.szDecimals
 
     override val markPrice: Double
         get() = position.markPrice ?: 0.0
@@ -57,14 +145,13 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
         get() = position.symbol
 
     override val currentMarginText: String?
-        get() = position.invested.toUsdString().takeIf { isChanged }
+        get() = if (isChanged) position.invested.toFuturesMoneyString() else null
 
     override val isEditing = true
 
     override val canSelectLeverage = false
 
     override val quickChanges = listOf(-25, -5, 5, 25)
-    override val areQuickChangesRelative = true
     override val areQuickChangesEnabled: Boolean
         get() = input.amount(inputDecimals).signum() > 0
 
@@ -73,34 +160,58 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
             .multiply(BigDecimal.valueOf(100L + percent))
             .movePointLeft(2)
             .setScale(0, RoundingMode.HALF_UP)
-        input = TokenTradeAmountInput.of(units.toBigIntegerExact(), inputDecimals)
+        userEditedInput(TokenTradeAmountInput.of(units.toBigIntegerExact(), inputDecimals))
     }
 
     override val inputDecimals: Int
-        get() = if (isCoinAmount) position.asset?.szDecimals ?: COIN_DECIMALS else USD_DECIMALS
-
-    val targetMargin: Double
-        get() {
-            val value = BigDecimal(input.amount(inputDecimals), inputDecimals).toDouble()
-            return if (isCoinAmount) sizeMargin(value) else value
+        get() = if (isCoinAmount) {
+            // Coins stay as typed when a lower price needs fewer digits
+            maxOf(coinDecimals, input.text.substringAfter('.', "").length)
+        } else {
+            FuturesCurrency.inputDecimals
         }
 
-    /** The SDK resizes by the margin difference at the mark price, so a size is relative to the position's own. */
-    private fun sizeMargin(size: Double) =
-        position.invested + (size - position.sizeAmount) * coinMarginPrice
+    /** The coins are what the amount is worth, with no leverage, so the tabs read the same. */
+    override val coinMarginPrice: Double
+        get() = markPrice
 
-    private fun marginSize(margin: Double) =
-        (position.sizeAmount + (margin - position.invested) / coinMarginPrice).coerceAtLeast(0.0)
+    // Such coins are no order, so they take enough digits to tell one cent from another
+    private val coinDecimals: Int
+        get() = if (markPrice > 0) {
+            (ceil(log10(markPrice)).toInt() + USD_DECIMALS).coerceIn(0, COIN_DECIMALS)
+        } else {
+            COIN_DECIMALS
+        }
 
-    /** Unchanged while the field holds the current margin as it is first shown. */
-    private val isAmountChanged: Boolean
-        get() = input.amount(inputDecimals) != currentMarginInput().amount(inputDecimals)
+    private val currentTarget: BigDecimal
+        get() = position.collateral.toBigDecimal()
+
+    private val target: BigDecimal
+        get() = editedTarget?.let {
+            // A size takes whole cents, and the margin of a retried change can have more
+            if (isMargin) it else it.setScale(min(it.scale(), USD_DECIMALS), RoundingMode.DOWN)
+        } ?: currentTarget
+
+    /** The dollars the field holds, or `null` for the current ones, which the field may round. */
+    private fun TokenTradeAmountInput.toTarget(): BigDecimal? {
+        val units = amount(inputDecimals)
+        if (units == currentInput().amount(inputDecimals)) return null
+        if (!isCoinAmount) return toFuturesDollars()
+        return BigDecimal(units, inputDecimals).multiply(BigDecimal.valueOf(markPrice))
+            .setScale(USD_DECIMALS, RoundingMode.DOWN)
+    }
+
+    val targetMargin: Double
+        get() = target.toDouble()
 
     override val isChanged: Boolean
-        get() = isAmountChanged
+        get() = target.compareTo(currentTarget) != 0
+
+    override val isConversionLoading: Boolean
+        get() = markPrice <= 0 && target.signum() > 0
 
     val marginDelta: Double
-        get() = if (isAmountChanged) {
+        get() = if (isChanged) {
             BigDecimal.valueOf(targetMargin - position.invested)
                 .setScale(USD_DECIMALS, RoundingMode.HALF_UP)
                 .toDouble()
@@ -109,64 +220,90 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
         }
 
     val isIncrease: Boolean
-        get() = marginDelta > 0
+        get() = if (isMargin) target > currentTarget else marginDelta > 0
 
     /** Target total collateral sent to the SDK; the change is relative to the position's own. */
     val requestAmount: String
-        get() = targetMargin.toPerpsAmount()
+        get() = if (isMargin) {
+            target.stripTrailingZeros().toPlainString()
+        } else {
+            targetMargin.toPerpsAmount()
+        }
 
     val draft: MApiPerpsDraftRequest
-        get() = MApiPerpsDraftRequest(
-            assetId = position.asset?.id.orEmpty(),
-            side = position.side,
-            amount = requestAmount,
-            unit = PERPS_UNIT_CURRENCY,
-            leverage = leverage,
-            editing = true,
-            funding = PERPS_FUNDING_BALANCE.takeIf { isFundedFromBalance && payingDeposit == null },
-            depositFrom = payingDeposit?.toNearDeposit()
-        )
+        get() = if (isMargin) {
+            MApiPerpsDraftRequest(
+                assetId = position.assetId,
+                side = position.side,
+                amount = requestAmount,
+                unit = PERPS_UNIT_CURRENCY,
+                leverage = leverage,
+                marginTopUp = true,
+                marginTarget = true,
+                funding = when {
+                    !isIncrease || isFundedFromBalance -> PERPS_FUNDING_BALANCE
+                    payingDeposit != null -> null
+                    else -> PERPS_FUNDING_BRIDGE
+                },
+                depositFrom = payingDeposit?.toSwapDepositDraft()
+            )
+        } else {
+            MApiPerpsDraftRequest(
+                assetId = position.asset?.id.orEmpty(),
+                side = position.side,
+                amount = requestAmount,
+                unit = PERPS_UNIT_CURRENCY,
+                leverage = leverage,
+                editing = true,
+                funding = PERPS_FUNDING_BALANCE.takeIf {
+                    isFundedFromBalance &&
+                        payingDeposit == null
+                },
+                depositFrom = payingDeposit?.toSwapDepositDraft(),
+                slippage = PerpsStore.slippage
+            )
+        }
 
-    private val currentResult: FuturesQuoteResult?
+    override val currentResult: FuturesQuoteResult?
         get() = estimate?.takeIf { estimateDraft == draft }
 
     /** The quote of the change now entered, if it arrived. */
     val currentEstimate: MApiPerpsQuote?
         get() = currentResult?.quote?.takeIf {
-            it.kind == PERPS_QUOTE_INCREASE || it.kind == PERPS_QUOTE_REDUCE
+            if (isMargin) {
+                it.matchesMarginTarget(accountId, position, target, draft)
+            } else {
+                it.kind == PERPS_QUOTE_INCREASE || it.kind == PERPS_QUOTE_REDUCE
+            }
         }
+
+    /** More than the margin can give back. The quote still tells the sum, which nobody receives. */
+    private val isRemovalOverLimit: Boolean
+        get() = isMargin && !isIncrease &&
+            currentEstimate?.marginTopUp?.error == PERPS_INSUFFICIENT_MARGIN_ERROR
 
     /** Waiting for the quote of a change that can be quoted; an empty or zero field has none. */
     override val isEstimating: Boolean
         get() = isChanged && targetMargin > 0 && estimateDraft != draft
 
     override val conversionText: String
-        get() = if (isCoinAmount) {
-            targetMargin.toUsdString()
-        } else {
-            // The field rounds the margin to cents, so an unchanged one shows the stored size
-            val coins = when {
-                !isAmountChanged -> position.sizeAmount
-                markPrice > 0 -> marginSize(targetMargin)
-                else -> 0.0
-            }
-            "${coins.toString(
-                COIN_DECIMALS,
-                "",
-                COIN_DECIMALS,
-                smartDecimals = true
-            )} ${position.symbol}"
+        get() {
+            if (isCoinAmount) return targetMargin.toFuturesMoneyString()
+            val coins = if (markPrice > 0) targetMargin / markPrice else 0.0
+            // An empty field shows zero coins; the view shows one awaiting the price as loading
+            return coins.toCoinAmountString(position.symbol, coinDecimals, markPrice)
         }
 
     override val liquidationPrice: Double?
         get() = if (isChanged) {
-            currentEstimate?.estimatedLiquidationPrice?.toDoubleOrNull()
+            currentEstimate?.takeIf { !isRemovalOverLimit }
+                ?.estimatedLiquidationPrice?.toDoubleOrNull()
         } else {
             position.liquidationPrice
         }
 
     override val positionValue: Double?
-        get() = if (isChanged) {
+        get() = if (isChanged && !isMargin) {
             currentEstimate?.notional?.toDoubleOrNull()
         } else {
             position.positionValue
@@ -174,34 +311,35 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
 
     override val paymentTitle: String
         get() = LocaleController.getString(
-            when (currentEstimate?.kind) {
-                PERPS_QUOTE_INCREASE -> "You Pay"
-                PERPS_QUOTE_REDUCE -> "You Receive"
+            when (currentEstimate?.kind.takeIf { !isRemovalOverLimit }) {
+                PERPS_QUOTE_INCREASE, PERPS_QUOTE_MARGIN -> "You Pay"
+                PERPS_QUOTE_REDUCE, PERPS_QUOTE_MARGIN_REMOVAL -> "You Receive"
                 else -> "You Pay or Receive"
             }
         )
 
     override val isPaymentTitleKnown: Boolean
-        get() = currentEstimate != null
+        get() = currentEstimate != null && !isRemovalOverLimit
 
     /** The origin token of an increase. A reduce releases margin and ignores it. */
     private val payingDeposit: MApiPerpsDepositAsset?
-        get() = selectedDeposit?.takeIf { isIncrease }
+        get() = selectedDeposit?.takeIf { isIncrease || !isChanged }
 
     /** Paid for an increase; a reduction's estimated proceeds */
     override val paymentAmount: Double?
         get() {
-            val quote = currentEstimate ?: return null
+            val quote = currentEstimate?.takeIf { !isRemovalOverLimit } ?: return null
+            if (isMargin && !isIncrease) return quote.paymentAmount.toDoubleOrNull()
             return if (isIncrease) {
-                payingDeposit?.let { quote.nearIntents?.amountIn?.toDoubleOrNull() }
+                payingDeposit?.let { quote.swapDeposit?.amountIn?.toDoubleOrNull() }
                     ?: quote.chargedAmount.toDoubleOrNull()
             } else {
                 quote.estimatedReceiveAmount?.toDoubleOrNull()
             }
         }
 
-    override val isPaymentEstimated: Boolean
-        get() = !isIncrease
+    override val shouldRoundPaymentToCents: Boolean
+        get() = !isMargin && !isIncrease
 
     override val paymentTokenId: String?
         get() = payingDeposit?.tokenId
@@ -226,16 +364,27 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
         get() = currentResult?.error in FUTURES_FUNDING_ERRORS ||
             currentResult?.funding?.needsUsdc == true
 
+    /** Only a larger amount is paid for, so a smaller one has no source, whether its quote is in or not. */
     override val shouldShowFundingSource: Boolean
-        get() = marginDelta >= 0
+        get() = !isChanged || isIncrease
+
+    // Told by the last quote, so the row stays as it is while the next one loads
+    override val isMarginReturned: Boolean
+        get() {
+            val quote = estimate?.quote ?: return false
+            return isMargin && !shouldShowFundingSource &&
+                quote.kind == PERPS_QUOTE_MARGIN_REMOVAL &&
+                quote.marginTopUp?.error != PERPS_INSUFFICIENT_MARGIN_ERROR
+        }
 
     override val canSelectFunding: Boolean
         get() = shouldShowFundingSource && (
-            isFundedFromBalance || hyperliquidBalance != null || depositAssets.isNotEmpty() ||
-                selectedDeposit != null
+            isFundedFromBalance || depositAssets.isNotEmpty() || selectedDeposit != null ||
+                hyperliquidBalance != null
             )
 
     override fun selectFunding(isFromBalance: Boolean) {
+        hasChosenFunding = true
         if (selectedDeposit == null && isFromBalance == isFundedFromBalance) return
         if (isFromBalance && !canSelectFunding) return
         isFundedFromBalance = isFromBalance
@@ -244,9 +393,87 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
 
     override fun setDepositAssets(assets: List<MApiPerpsDepositAsset>) {
         depositAssets = assets
+        hasReadCatalogue = true
+        preselectFunding()
+    }
+
+    private var hasReadCatalogue = false
+
+    // Picked with the catalogue and the balances in. Balances of chains load one by one, so the source
+    // follows them until the amount changes, and then moves only as `sourceForIncrease` has it.
+    private var isFundingPreselected = false
+
+    // What there was of USDC when the source was picked
+    private var pickedUsdc = FuturesUsdc(BigDecimal.ZERO, BigDecimal.ZERO)
+
+    /**
+     * Pays with the source worth the most, unless one is picked: the Futures balance, first among
+     * equals since it crosses no bridge, the wallet's USDC on Arbitrum or another token. Before the
+     * catalogue is in, only the first two are known, and before the balances are, none.
+     */
+    fun preselectFunding() {
+        if (hasChosenFunding) return
+        // A retried order pays as it did
+        val prefilledTokenId = prefilledDepositTokenId
+        if (prefilledTokenId != null) {
+            depositAssets.firstOrNull { it.tokenId == prefilledTokenId && !it.isArbitrumUsdc() }
+                ?.let(::selectDeposit)
+            return
+        }
+        // The sample account pays from the sample wallet's USDC
+        if (PerpsSampleAccount.isShown) return
+        val usdc = FuturesUsdc(hyperliquidBalance ?: BigDecimal.ZERO, walletBalance ?: return)
+        if (isFundingPreselected && isChanged) {
+            // A review being prepared, like a smaller amount, keeps the source
+            if (!isIncrease || isPreparingReview) return
+            val current = FuturesFundingSource(
+                value = selectedDeposit?.valueUsd(accountId)
+                    ?: if (isFundedFromBalance) usdc.balance else usdc.wallet,
+                deposit = selectedDeposit
+            )
+            current.sourceForIncrease(requiredMargin, usdc, pickedUsdc, findLargestSource(usdc))
+                ?.let(::payFrom)
+            return
+        }
+        payFrom(findLargestSource(usdc))
+        pickedUsdc = usdc
+        isFundingPreselected = hasReadCatalogue
+    }
+
+    private fun findLargestSource(usdc: FuturesUsdc): FuturesFundingSource {
+        val isBalance = usdc.balance.signum() > 0 && usdc.balance >= usdc.wallet
+        val largest = FuturesFundingSource(usdc.balance.max(usdc.wallet), isFromBalance = isBalance)
+        val deposit = depositAssets.findLargerThanUsdc(accountId, largest.value) ?: return largest
+        return FuturesFundingSource(deposit.valueUsd(accountId), deposit)
+    }
+
+    private fun payFrom(source: FuturesFundingSource) {
+        selectedDeposit = source.deposit
+        isFundedFromBalance = source.isFromBalance
+    }
+
+    // The token a retried order paid with, chosen once the catalogue is in
+    private var prefilledDepositTokenId: String? = null
+
+    /** Fills the form in as a retried order asked: the margin to come to and the token it paid with */
+    fun prefill(prefill: FuturesOrderPrefill) {
+        setTarget(
+            BigDecimal.valueOf(prefill.margin).setScale(USD_DECIMALS, RoundingMode.DOWN)
+        )
+        prefilledDepositTokenId = prefill.depositTokenId
+    }
+
+    /** Fills in the margin of a stopped change, whose funds are already on the Futures balance */
+    fun prefillMargin(target: BigDecimal) {
+        hasChosenFunding = true
+        isFundedFromBalance = true
+        selectedDeposit = null
+        selectMargin(true)
+        setTarget(target)
     }
 
     override fun selectDeposit(asset: MApiPerpsDepositAsset) {
+        hasChosenFunding = true
         if (!canSelectFunding || selectedDeposit?.tokenId == asset.tokenId) return
         selectedDeposit = asset
         isFundedFromBalance = false
@@ -270,6 +497,7 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
         get() {
             if (input.text.isEmpty()) return LocaleController.getString("Enter Amount")
             if (targetMargin <= 0) return LocaleController.getString("Invalid amount")
+            if (isMargin && (!isIncrease || isFundedFromBalance)) return null
             val result = currentResult ?: return null
             if (hasFundingShortfall) return notEnoughText(paymentSymbol)
             if (result.error != null) return null
@@ -286,14 +514,35 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
     override var isPreparingReview = false
 
     override val canReview: Boolean
-        get() = isChanged && currentEstimate != null && reviewBlocker == null
+        get() = isChanged && currentEstimate != null && reviewBlocker == null &&
+            (!isMargin || marginError == null)
 
     override val fundsHint: FuturesFundsHint?
         get() = currentResult?.funding?.toFundsHint(isEditing = true)
 
+    private val marginError: String?
+        get() = position.marginRestriction(accountId) ?: currentResult?.error
+            ?: currentEstimate?.marginTopUp?.error
+
     override val quoteError: String?
-        get() = currentResult?.error?.takeIf { fundsHint == null }?.let {
-            futuresErrorText(it, currentResult?.errorDetails)
+        get() = if (isMargin) {
+            val estimate = currentEstimate?.marginTopUp
+            when {
+                hasStaleMargin -> futuresErrorText("PerpsPositionChanged")
+
+                !isChanged -> null
+
+                estimate != null && !isIncrease && position.marginRestriction(accountId) == null ->
+                    estimate.removalNotice(
+                        FuturesCurrency.toInput(currentTarget, RoundingMode.HALF_UP)
+                    )
+
+                else -> marginError?.let { futuresErrorText(it, currentResult?.errorDetails) }
+            }
+        } else {
+            currentResult?.error?.takeIf { fundsHint == null }?.let {
+                futuresErrorText(it, currentResult?.errorDetails, ::minimumText)
+            }
         }
 
     override val quoteErrorBuyToken: MToken?
@@ -303,44 +552,79 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
         get() = currentResult?.isDepositShortfall == true
 
     override fun userEditedInput(input: TokenTradeAmountInput) {
+        hasStaleMargin = false
         this.input = input
+        coinsPrice = markPrice
+        editedTarget = input.toTarget()
+        // Another amount may need another source than the one picked for the form
+        if (isFundingPreselected) preselectFunding()
     }
 
     override fun resetToCurrent() {
-        input = currentMarginInput()
+        currencyInput = null
+        editedTarget = null
+        input = currentInput()
     }
 
+    override fun updateBaseCurrency() {
+        currencyInput = null
+        if (!isCoinAmount) input = editedTarget?.toFuturesInput(input) ?: currentInput()
+    }
+
+    /** The other unit shows the same amount, which keeps the digits the coins cut off. */
     override fun toggleUnit() {
         if (markPrice <= 0) return
-        val isMarginChanged = isAmountChanged
-        val margin = targetMargin
+        val restored = currencyInput?.takeIf { isCoinAmount && it.first == editedTarget }?.second
+        currencyInput = if (isCoinAmount) null else editedTarget to input
         isCoinAmount = !isCoinAmount
-        if (isMarginChanged) setTargetMargin(margin) else input = currentMarginInput()
+        input = restored ?: targetInput()
     }
 
     fun setEstimate(draft: MApiPerpsDraftRequest, estimate: FuturesQuoteResult) {
         if (draft != this.draft) return
         estimateDraft = draft
-        this.estimate = estimate
+        this.estimate = if (isMargin && estimate.quote != null &&
+            !estimate.quote.matchesMarginTarget(accountId, position, target, draft)
+        ) {
+            FuturesQuoteResult(null, "PerpsPositionChanged")
+        } else {
+            estimate
+        }
     }
 
-    private fun setTargetMargin(margin: Double) {
-        input = marginInput(margin, RoundingMode.DOWN)
+    private fun setTarget(dollars: BigDecimal) {
+        editedTarget = dollars.takeIf { it.compareTo(currentTarget) != 0 }
+        input = targetInput()
     }
 
-    private fun currentMarginInput() = marginInput(position.invested, RoundingMode.HALF_UP)
-
-    private fun marginInput(margin: Double, rounding: RoundingMode): TokenTradeAmountInput {
-        val value = if (isCoinAmount) marginSize(margin) else margin
-        return TokenTradeAmountInput.of(value.toUnits(inputDecimals, rounding), inputDecimals)
+    private fun targetInput(): TokenTradeAmountInput {
+        coinsPrice = markPrice
+        val dollars = editedTarget ?: return currentInput()
+        return if (isCoinAmount) dollars.toCoinInput() else dollars.toFuturesInput()
     }
 
-    private fun Double.toUnits(
-        decimals: Int,
-        rounding: RoundingMode = RoundingMode.DOWN
-    ): BigInteger = BigDecimal.valueOf(
-        this
-    ).setScale(decimals, rounding).movePointRight(decimals).toBigInteger()
+    private fun currentInput(): TokenTradeAmountInput {
+        if (isCoinAmount) return currentTarget.toCoinInput()
+        val value = FuturesCurrency.toInput(currentTarget, RoundingMode.HALF_UP)
+        return TokenTradeAmountInput.of(value.unscaledValue(), value.scale())
+    }
+
+    private fun BigDecimal.toCoinInput(rounding: RoundingMode = RoundingMode.DOWN) =
+        TokenTradeAmountInput.of(
+            // A refresh can lose the price before the field returns to the currency
+            if (markPrice > 0) {
+                divide(BigDecimal.valueOf(markPrice), coinDecimals, rounding).unscaledValue()
+            } else {
+                BigInteger.ZERO
+            },
+            coinDecimals
+        )
+
+    // The minimum to come to in the field's unit
+    private fun minimumText(usd: BigDecimal): String {
+        if (!isCoinAmount || markPrice <= 0) return usd.toDouble().toFuturesMinimumString()
+        return "${usd.toCoinInput(RoundingMode.UP).text} $symbol"
+    }
 
     private companion object {
         const val USD_DECIMALS = 2

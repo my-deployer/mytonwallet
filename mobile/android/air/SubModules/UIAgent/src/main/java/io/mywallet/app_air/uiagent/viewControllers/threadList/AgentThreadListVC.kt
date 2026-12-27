@@ -19,7 +19,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.Toast
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.animation.doOnEnd
 import androidx.core.graphics.drawable.toDrawable
@@ -92,6 +91,7 @@ import io.mywallet.app_air.uicomponents.glass.GlassProviders
 import io.mywallet.app_air.uicomponents.glass.WGlassView
 import io.mywallet.app_air.uicomponents.helpers.HapticType
 import io.mywallet.app_air.uicomponents.helpers.Haptics
+import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.widgets.WCell
 import io.mywallet.app_air.uicomponents.widgets.WEditText
@@ -737,8 +737,9 @@ class AgentThreadListVC(context: Context) :
             return
         }
         isComposeShown = shouldShowCompose
-        // A new chat's field keeps Send in place, as a chat's does
-        composer.isSendAlwaysShown = shouldShowCompose
+        // A new chat's field keeps Send in place, as a chat's does, and so does the field under the suggestions of a
+        // list with no chats
+        composer.isSendAlwaysShown = shouldShowCompose || shouldShowEmptySuggestions
         if (shouldShowCompose) {
             closeSwipes(except = null)
         }
@@ -827,6 +828,9 @@ class AgentThreadListVC(context: Context) :
             model.items.isNotEmpty() && !shouldShowEmptySuggestions &&
             (isSlidAway || (!isComposeShown && !isBarCovered))
         composer.isSupportEnabled = canRequestSupportFromList
+        // With no chats the suggestions offer support, so no headset stands beside the field, which keeps Send in
+        // place instead, dimmed while it is empty
+        composer.isSendAlwaysShown = isComposeShown || shouldShowEmptySuggestions
         if (shouldShow) {
             val wasVisible = composeSuggestions.isVisible
             // Suggestions that load after Contact Support showed alone take their places before it
@@ -1913,6 +1917,12 @@ class AgentThreadListVC(context: Context) :
                 isAppActive = true
                 if (hasConsentResult && !isDisappeared) refresh()
                 updateSupportEventsFollowing()
+                // The system's animations, which Let it snow needs, may have been turned off or on meanwhile
+                if (isViewConfigured) {
+                    updateComposeSuggestions(
+                        WGlobalStorage.getAreAnimationsActive()
+                    )
+                }
             }
 
             WalletEvent.AppBackground -> {
@@ -1933,6 +1943,10 @@ class AgentThreadListVC(context: Context) :
             }
 
             is WalletEvent.AgentThreadDeleted -> model.removeDeletedThread(walletEvent.threadId)
+
+            // Let it snow comes and goes with the New Year theme and the animation and battery settings
+            WalletEvent.SeasonalThemeChanged, WalletEvent.CardEffectsChanged ->
+                updateComposeSuggestions(WGlobalStorage.getAreAnimationsActive())
 
             else -> Unit
         }
@@ -2125,7 +2139,7 @@ class AgentThreadListVC(context: Context) :
     private fun showOperationError(error: Throwable) = showToast(errorText(error))
 
     private fun showToast(text: String) {
-        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        ToastHelper.show(context, text)
     }
 
     // WRecyclerViewDataSource

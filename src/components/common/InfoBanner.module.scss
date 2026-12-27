@@ -10,9 +10,11 @@
   min-height: 5.625rem;
   padding-block: 1rem 0.875rem;
   padding-inline: 1rem 0.875rem;
-  border-radius: 1.5rem;
+  border-radius: var(--border-radius-block);
 
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 
   @include mixins.transition(background-color 150ms);
 }

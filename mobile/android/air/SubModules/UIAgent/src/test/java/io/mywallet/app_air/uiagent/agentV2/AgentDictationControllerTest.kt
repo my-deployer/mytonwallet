@@ -1,5 +1,6 @@
 package io.mywallet.app_air.uiagent.agentV2
 
+import io.mywallet.app_air.walletcore.DictationException
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2TranscriptionResponse
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
@@ -7,6 +8,7 @@ import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -129,6 +131,35 @@ class AgentDictationControllerTest {
     }
 
     @Test
+    fun interruptedSendKeepsOnlyTheLatestFullPreviewForEditing() = runBlocking {
+        val fixture = Fixture(this)
+        fixture.recorder.prepareStream = {
+            val stop = CompletableDeferred<Unit>()
+            // The native recognizer runs in a child of the recording scope and fails while finishing.
+            val consumer = async {
+                stop.await()
+                throw DictationException()
+            }
+            fixture.recorder.finishStream = {
+                stop.complete(Unit)
+                consumer.await()
+            }
+        }
+        fixture.controller.startHandsFree()
+        fixture.started.await()
+        fixture.recorder.preview("show", 0)
+        fixture.recorder.preview("show my balance and the last three", 15)
+        fixture.now = 1000
+        fixture.controller.finish(isSending = true)
+        fixture.recorder.cancelled.await()
+
+        assertEquals(listOf("show my balance and the last three"), fixture.transcripts)
+        assertTrue(fixture.sentTranscripts.isEmpty())
+        assertEquals(0, fixture.apiCalls)
+        fixture.controller.cancel()
+    }
+
+    @Test
     fun inRtlTheCrossIsOnTheRightAndSendOnTheLeft() = runBlocking {
         val fixture = Fixture(this)
         fixture.controller.press()
@@ -178,8 +209,25 @@ class AgentDictationControllerTest {
     }
 
     @Test
+    fun quietLocalSpeechIsFinalizedEvenBeforeTheFirstPreview() = runBlocking {
+        val fixture = Fixture(this, amplitude = 320)
+        fixture.recorder.isLocal = true
+        fixture.recorder.finishStream = { "Show my balance" }
+        fixture.controller.startHandsFree()
+        fixture.started.await()
+        fixture.now = 1000
+
+        fixture.controller.finish()
+        fixture.recorder.cancelled.await()
+
+        assertEquals(listOf("Show my balance"), fixture.transcripts)
+        assertEquals(0, fixture.apiCalls)
+    }
+
+    @Test
     fun recordingWithoutSpeechIsDiscardedBeforeEncodingOrCallingTheAgent() = runBlocking {
         val fixture = Fixture(this, amplitude = 999)
+        fixture.recorder.finishStream = { error("Silent audio must not be uploaded") }
         fixture.controller.startHandsFree()
         fixture.started.await()
         fixture.now = 1000
@@ -288,6 +336,25 @@ class AgentDictationControllerTest {
             assertEquals(0, fixture.apiCalls)
             assertTrue(fixture.failures.isEmpty())
         }
+    }
+
+    @Test
+    fun backgroundCancelsHandsFreeWhileTheSdkIsStarting() = runBlocking {
+        val fixture = Fixture(this)
+        val pending = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        fixture.recorder.prepareStream = {
+            started.complete(Unit)
+            pending.await()
+        }
+        fixture.controller.startHandsFree()
+        started.await()
+        fixture.controller.onAppBackground()
+        pending.complete(Unit)
+        yield()
+        assertEquals(AgentDictationPhase.IDLE, fixture.controller.state.phase)
+        assertEquals(0, fixture.recorder.startCalls)
+        assertTrue(fixture.recorder.cancelled.isCompleted)
     }
 
     @Test
@@ -415,6 +482,20 @@ class AgentDictationControllerTest {
         val cancelled = CompletableDeferred<Unit>()
         var startCalls = 0
         var finishCalls = 0
+
+        override var isLocal = false
+        var prepareStream: suspend CoroutineScope.() -> Unit = {}
+        var finishStream: (suspend () -> String)? = null
+        lateinit var preview: (text: String, stableLength: Int) -> Unit
+
+        override suspend fun startStream(
+            scope: CoroutineScope,
+            preview: (text: String, stableLength: Int) -> Unit
+        ): (suspend () -> String)? {
+            prepareStream(scope)
+            this.preview = preview
+            return finishStream
+        }
 
         override fun start() {
             startCalls++

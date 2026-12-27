@@ -45,8 +45,10 @@ export type EvmBatchUserOpOptions = {
   gasToken?: string;
   /** The highest maximum cost, in the currency that pays the fee, of an operation that may be signed */
   maxCostLimit?: bigint;
-  /** Alchemy path: runs after signing and before the send, which may execute the operation even when it errors */
-  onSigned?: (maxCost: bigint) => Promise<void>;
+  /** Called before signing when the measured cost exceeds the caller's cap. */
+  onFeeLimitExceeded?: (maxCost: bigint) => void;
+  /** Runs after signing and before the send, which may execute the operation even when it errors. */
+  onSigned?: (maxCost: bigint) => MaybePromise<void>;
   /** Alchemy path: the id that `getBatchUserOpOutcome` resolves once the operation was accepted */
   onSent?: (callId: string) => Promise<void>;
 };
@@ -224,7 +226,7 @@ async function submitAlchemyBatchUserOp(
   address: string,
   privateKey: string,
   calls: EvmMetaTransaction[],
-  { maxCostLimit, onSigned, onSent }: Pick<EvmBatchUserOpOptions, 'maxCostLimit' | 'onSigned' | 'onSent'> = {},
+  { maxCostLimit, onFeeLimitExceeded, onSigned, onSent }: Partial<EvmBatchUserOpOptions> = {},
 ): Promise<EvmBatchSubmitResult | { error: ApiAnyDisplayError }> {
   const preconditions = await resolveAlchemyBatchPreconditions(chain, network, address);
 
@@ -239,6 +241,7 @@ async function submitAlchemyBatchUserOp(
     const maxCost = estimateMaxCostFromPrepareResult(prepareResult);
 
     if (maxCostLimit !== undefined && maxCost > maxCostLimit) {
+      onFeeLimitExceeded?.(maxCost);
       return { error: EvmSmartAccountError.UserOperationMismatch };
     }
 
@@ -258,7 +261,11 @@ async function submitAlchemyBatchUserOp(
     const confirmation = await waitForAlchemyCallsConfirmation(apiUrl, sendResult.id);
 
     if (!confirmation.success || !confirmation.txHash) {
-      return { error: EvmSmartAccountError.UserOperationFailed };
+      // Without an inclusion receipt the signed operation can still reach a block
+      return {
+        error: onSigned && !confirmation.txHash
+          ? EvmSmartAccountError.UserOperationPending : EvmSmartAccountError.UserOperationFailed,
+      };
     }
 
     return {
@@ -273,12 +280,16 @@ async function submitAlchemyBatchUserOp(
   }
 }
 
+/** Gas missing from a read-only simulation of a call that needs a signature. Only affects the estimate. */
+type GasFloor = { callGasLimit: bigint; preVerificationGas: bigint };
+
 async function estimatePimlicoBatchUserOpFee(
   chain: EVMChain,
   network: ApiNetwork,
   address: string,
   calls: EvmMetaTransaction[],
   gasToken: string,
+  floor?: GasFloor,
 ): Promise<{ maxCost: bigint } | { error: ApiAnyDisplayError }> {
   const preconditions = await resolvePimlicoBatchPreconditions(chain, network, address, gasToken);
 
@@ -301,7 +312,18 @@ async function estimatePimlicoBatchUserOpFee(
     const estimate = await estimateEvmGaslessBatch(
       chain, network, address, calls, gasTokenAddress, eip7702Auth,
     );
-    const maxCost = BigInt(estimate.maxCost);
+    let maxCost = BigInt(estimate.maxCost);
+    if (floor) {
+      const userOperation = estimate.userOperation;
+      const callGasLimit = BigInt(userOperation.callGasLimit);
+      const preVerificationGas = BigInt(userOperation.preVerificationGas);
+      const totalGas = callGasLimit + preVerificationGas + BigInt(userOperation.verificationGasLimit)
+        + BigInt(userOperation.paymasterVerificationGasLimit || 0) + BigInt(userOperation.paymasterPostOpGasLimit || 0);
+      const extraGas = (callGasLimit < floor.callGasLimit ? floor.callGasLimit - callGasLimit : 0n)
+        + (preVerificationGas < floor.preVerificationGas ? floor.preVerificationGas - preVerificationGas : 0n);
+      // Price the extra gas at the quote's buffered token rate, rounded up to a whole base unit.
+      maxCost += (maxCost * extraGas + totalGas - 1n) / totalGas;
+    }
 
     if (!isPaymasterDebitWithinTolerance(chainId, maxCost)) {
       return { error: EvmSmartAccountError.GaslessFeeAboveLimit };
@@ -334,7 +356,7 @@ async function sendPimlicoBatchUserOp(
   privateKey: string,
   calls: EvmMetaTransaction[],
   gasToken: string,
-  maxCostLimit?: bigint,
+  { maxCostLimit, onFeeLimitExceeded, onSigned }: Partial<EvmBatchUserOpOptions>,
 ): Promise<SentPimlicoUserOp | { error: ApiAnyDisplayError }> {
   const preconditions = await resolvePimlicoBatchPreconditions(chain, network, address, gasToken);
 
@@ -360,7 +382,11 @@ async function sendPimlicoBatchUserOp(
 
     const maxCost = BigInt(estimate.maxCost);
 
-    if ((maxCostLimit !== undefined && maxCost > maxCostLimit) || !isPaymasterDebitWithinTolerance(chainId, maxCost)) {
+    if (!isPaymasterDebitWithinTolerance(chainId, maxCost)) {
+      return { error: EvmSmartAccountError.GaslessFeeAboveLimit };
+    }
+    if (maxCostLimit !== undefined && maxCost > maxCostLimit) {
+      onFeeLimitExceeded?.(maxCost);
       return { error: EvmSmartAccountError.GaslessFeeAboveLimit };
     }
 
@@ -398,6 +424,7 @@ async function sendPimlicoBatchUserOp(
     );
 
     const signature = await signPimlicoUserOperation(estimate.userOperation, privateKey, chainId);
+    await onSigned?.(maxCost);
 
     // Nothing past the send may read as a failed transfer: the bundler may hold the operation by then
     const sent = await sendPimlicoUserOp(chain, network, {
@@ -406,7 +433,9 @@ async function sendPimlicoBatchUserOp(
       eip7702Auth: eip7702Auth ?? undefined,
     }, hashUserOperationV07(estimate.userOperation, chainId));
 
-    return sent ?? { error: ApiTransactionError.UnsuccesfulTransfer };
+    if (sent) return sent;
+    // The bundler definitively refused the operation. A recorded payment can release its permit.
+    return { error: onSigned ? EvmSmartAccountError.UserOperationFailed : ApiTransactionError.UnsuccesfulTransfer };
   } catch (err) {
     logDebugError(`evm:${chain}:sendPimlicoBatchUserOp`, err);
 
@@ -421,9 +450,9 @@ async function submitPimlicoBatchUserOp(
   privateKey: string,
   calls: EvmMetaTransaction[],
   gasToken: string,
-  maxCostLimit?: bigint,
+  options: EvmBatchUserOpOptions,
 ): Promise<EvmBatchSubmitResult | { error: ApiAnyDisplayError }> {
-  const sent = await sendPimlicoBatchUserOp(chain, network, address, privateKey, calls, gasToken, maxCostLimit);
+  const sent = await sendPimlicoBatchUserOp(chain, network, address, privateKey, calls, gasToken, options);
 
   if ('error' in sent) {
     return sent;
@@ -447,14 +476,14 @@ export async function estimateBatchUserOpFee(
   network: ApiNetwork,
   address: string,
   transactions: EvmMetaTransaction[],
-  options?: EvmBatchUserOpOptions,
+  options?: EvmBatchUserOpOptions & { gasFloor?: GasFloor },
 ): Promise<{ maxCost: bigint } | { error: ApiAnyDisplayError }> {
   if (options?.needsGasless) {
     if (!options.gasToken) {
       return { error: EvmSmartAccountError.BundlerNotConfigured };
     }
 
-    return estimatePimlicoBatchUserOpFee(chain, network, address, transactions, options.gasToken);
+    return estimatePimlicoBatchUserOpFee(chain, network, address, transactions, options.gasToken, options.gasFloor);
   }
 
   return estimateAlchemyBatchUserOpFee(chain, network, address, transactions);
@@ -474,7 +503,7 @@ export async function submitBatchUserOp(
     }
 
     return submitPimlicoBatchUserOp(
-      chain, network, address, privateKey, transactions, options.gasToken, options.maxCostLimit,
+      chain, network, address, privateKey, transactions, options.gasToken, options,
     );
   }
 
@@ -494,7 +523,7 @@ export function sendGaslessBatchUserOp(
   gasToken: string,
   maxCostLimit?: bigint,
 ): Promise<SentPimlicoUserOp | { error: ApiAnyDisplayError }> {
-  return sendPimlicoBatchUserOp(chain, network, address, privateKey, transactions, gasToken, maxCostLimit);
+  return sendPimlicoBatchUserOp(chain, network, address, privateKey, transactions, gasToken, { maxCostLimit });
 }
 
 /** Reads what became of an Alchemy operation `onSent` reported. Only an included revert consumed the signed

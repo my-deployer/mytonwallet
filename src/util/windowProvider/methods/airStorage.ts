@@ -78,6 +78,8 @@ export function airInstallationSyncWalletAttribution(_legacySourceJson: string):
   source: AirWalletAttributionSource | null;
   technicalKind: 'direct' | 'referral' | null;
   sourceOutcome?: string | null;
+  invalidSourceReason?: string;
+  installerKind?: string;
   playInstalledAt?: number | null;
   installationId?: string;
 }> {

@@ -1,7 +1,7 @@
 import type { ApiCurrencyRates, ApiTokenWithMaybePrice, ApiTokenWithPrice } from '../types';
 
 import { DEFAULT_RETRIES, ETH_USDC_MAINNET } from '../../config';
-import { HOUR } from '../../util/dateFormat';
+import { HOUR, MINUTE } from '../../util/dateFormat';
 import Deferred from '../../util/Deferred';
 import { buildTokenId } from '../../util/tokenId';
 import { callBackendGet } from './backend';
@@ -338,7 +338,8 @@ describe('backend token catalog and prices', () => {
       '/assets': { body: [token] },
     };
     mockFetch.mockImplementation(async (url: string | URL) => {
-      const reply = replies[new URL(url).pathname];
+      const { pathname, search } = new URL(url);
+      const reply = replies[pathname + search] ?? replies[pathname];
       if (!reply) throw new Error(`Unexpected backend URL: ${url}`);
       if (reply.error) throw reply.error;
       await reply.pending;
@@ -356,6 +357,168 @@ describe('backend token catalog and prices', () => {
     jest.useRealTimers();
   });
 
+  const compactPath = '/assets/prices?format=compact-v1';
+  const compact = {
+    catalogVersion: 'v1',
+    pricesHash: '9034908425cfd6c9719fb16c4ae9ca2f93b2e8f5625d5e422c439fac07c014a8',
+    pricesByIndex: JSON.parse('[[2,3],null,[7,null]]') as unknown[],
+    rates: CURRENCY_RATES,
+    swapPolicyVersion: 'p1',
+  };
+  const assets = [
+    catalogToken,
+    { ...catalogToken, tokenId: 'gap', chain: 'unsupported' },
+    { ...catalogToken, tokenId: 'last' },
+  ];
+
+  it('joins compact prices before filtering and keeps holes, rates and swap policy', async () => {
+    replies[compactPath] = { body: compact };
+    replies['/assets/catalog'].body = { version: 'v1', assets };
+    const onRates = jest.fn();
+    const rows = await sdk.fetchBackendTokens('en', onRates);
+    expect(rows.map((row) => [row.tokenId, row.priceUsd, row.percentChange24h])).toEqual([
+      ['catalog-token', 2, 3], ['last', 7, undefined],
+    ]);
+    expect(sdk.getCatalogSwapAssets()?.gap.priceUsd).toBe(0);
+    expect(sdk.getCatalogSwapAssets()?.last.priceUsd).toBe(7);
+    expect(onRates.mock.calls).toEqual([[CURRENCY_RATES]]);
+    expect(requestCount('/assets/prices')).toBe(1);
+  });
+
+  it.each([
+    ['version', { ...compact, catalogVersion: 'other' }, assets],
+    ['length', {
+      ...compact, pricesByIndex: [[2, 3]],
+      pricesHash: '26b4db2654337f466540c2462870a4a7708954e669eb2352a8eb1c5b991f55d8',
+    }, assets],
+    ['catalog order', {
+      ...compact, pricesHash: '3eb08dcbabcf3ce4ef9403967ca52a215baf172f84f901b0fc2b0ba27505dcca',
+    }, [...assets].reverse()],
+    ['duplicate', {
+      ...compact, pricesHash: '0aa4da6a154d6af05391f3ba6e8bc9b106461a855110456e5fc9b525316cc659',
+    }, [catalogToken, catalogToken, assets[2]]],
+    ['price order', { ...compact, pricesByIndex: [...compact.pricesByIndex].reverse() }, assets],
+    ['hash', { ...compact, pricesHash: undefined }, assets],
+    ['tuple', {
+      ...compact, pricesByIndex: [compact.pricesByIndex[0], [], compact.pricesByIndex[2]],
+      pricesHash: '53e2d64f75e804e4501d1ca5df9b09ccc108b23a10bbeeb4859102785f53c5ce',
+    }, assets],
+  ] as const)('uses one full response on a compact %s mismatch', async (_, body, catalog) => {
+    replies[compactPath] = { body: { ...body, rates: undefined } };
+    replies['/assets/catalog'].body = { version: 'v1', assets: catalog };
+    const onRates = jest.fn();
+    const rows = await sdk.fetchBackendTokens('en', onRates);
+    expect(rows.find((row) => row.tokenId === token.tokenId)?.priceUsd).toBe(2);
+    expect(rows.find((row) => row.tokenId === 'last')?.priceUsd).toBeUndefined();
+    expect(onRates.mock.calls).toEqual([[undefined]]);
+    expect(mockFetch.mock.calls.map(([url]) => new URL(url)).filter((url) => url.pathname === '/assets/prices')
+      .map((url) => url.search)).toEqual(['?format=compact-v1', '']);
+  });
+
+  it('reloads swap restrictions when the full retry brings a new policy on cold start', async () => {
+    const pending = new Deferred();
+    const onRates = jest.fn();
+    const rates = { ...CURRENCY_RATES, EUR: '0.8' };
+    replies[compactPath] = { body: { ...compact, catalogVersion: 'v2' } };
+    replies['/assets/prices'] = {
+      body: { catalogVersion: 'v1', prices: { [token.tokenId]: [4, 3] }, swapPolicyVersion: 'p2', rates },
+      pending: pending.promise,
+    };
+    const request = sdk.fetchBackendTokens('en', onRates);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(requestCount('/assets/prices')).toBe(2);
+    replies['/assets/catalog'].body = { version: 'v1', assets: [{ ...catalogToken, isSwapRestricted: true }] };
+    pending.resolve();
+    expect((await request)[0].priceUsd).toBe(4);
+    expect(sdk.getCatalogSwapAssets()).toEqual({});
+    expect(onRates.mock.calls).toEqual([[CURRENCY_RATES], [rates]]);
+    await sdk.fetchBackendTokens('en');
+    expect(sdk.getCatalogSwapAssets()).toEqual({});
+    expect(requestCount('/assets/catalog')).toBe(2);
+  });
+
+  it.each([false, true])('discards an unverified catalog across failures (language change: %s)', async (change) => {
+    if (change) {
+      replies['/assets/prices'].body = { catalogVersion: 'v1', prices: {}, swapPolicyVersion: 'p2' };
+      replies['/assets/catalog'].body = { version: 'v1', assets: [{ ...catalogToken, isSwapRestricted: true }] };
+      await sdk.fetchBackendTokens('ru');
+      replies['/assets/catalog'].body = { version: 'v1', assets: [catalogToken] };
+    }
+    const pending = new Deferred();
+    replies[compactPath] = { body: { ...compact, catalogVersion: 'v2' } };
+    replies['/assets/prices'] = {
+      body: { catalogVersion: 'v1', prices: {}, swapPolicyVersion: 'p2' },
+      pending: pending.promise,
+    };
+    const request = sdk.fetchBackendTokens('en');
+    await jest.advanceTimersByTimeAsync(0);
+    replies['/assets/catalog'].error = new Error('Offline');
+    pending.resolve();
+    await expect(request).rejects.toThrow('Offline');
+    await expect(sdk.fetchBackendTokens('en')).rejects.toThrow('Offline');
+    expect(sdk.getCatalogSwapAssets()).toEqual(change ? {} : undefined);
+    replies['/assets/catalog'] = { body: { version: 'v1', assets: [{ ...catalogToken, isSwapRestricted: true }] } };
+    await sdk.fetchBackendTokens('en');
+    expect(sdk.getCatalogSwapAssets()).toEqual({});
+  });
+
+  it('keeps a newer parallel catalog if the earlier compact request has to retry', async () => {
+    const pending = new Deferred();
+    replies[compactPath] = { body: { ...compact, catalogVersion: 'v2' }, pending: pending.promise };
+    const first = sdk.fetchBackendTokens('en');
+    await jest.advanceTimersByTimeAsync(0);
+    replies[compactPath] = { body: compact };
+    replies['/assets/catalog'] = { body: { version: 'v1', assets } };
+    await sdk.fetchBackendTokens('ru');
+    replies['/assets/prices'].error = new Error('Offline');
+    pending.resolve();
+    await expect(first).rejects.toThrow('Offline');
+    replies['/assets/prices'] = { body: { catalogVersion: 'v1', prices: {}, swapPolicyVersion: 'p1' } };
+    await sdk.fetchBackendTokens('ru');
+    expect(requestCount('/assets/catalog')).toBe(2);
+  });
+
+  it('keeps prices fresh with one full request per poll after a mismatch, then retries compact', async () => {
+    replies['/assets/catalog'].body = { version: 'v1', assets };
+    replies[compactPath] = { body: { ...compact, catalogVersion: 'other' } };
+    await sdk.fetchBackendTokens('en');
+
+    for (const price of [4, 5]) {
+      replies['/assets/prices'].body = { catalogVersion: 'v1', prices: { [token.tokenId]: [price, 3] } };
+      const rows = await sdk.fetchBackendTokens('en');
+      expect(rows[0].priceUsd).toBe(price);
+    }
+    await jest.advanceTimersByTimeAsync(5 * MINUTE);
+    replies[compactPath] = { body: compact };
+    const refreshed = await sdk.fetchBackendTokens('en');
+    expect(refreshed[0].priceUsd).toBe(2);
+    expect(mockFetch.mock.calls.map(([url]) => new URL(url)).filter((url) => url.pathname === '/assets/prices')
+      .map((url) => url.search)).toEqual(['?format=compact-v1', '', '', '', '?format=compact-v1']);
+  });
+
+  it('publishes fiat rates while the cold compact catalog is pending', async () => {
+    const pending = new Deferred();
+    replies[compactPath] = { body: compact };
+    replies['/assets/catalog'] = { body: { version: 'v1', assets }, pending: pending.promise };
+    const onRates = jest.fn();
+    const request = sdk.fetchBackendTokens('en', onRates);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(onRates.mock.calls).toEqual([[CURRENCY_RATES]]);
+    pending.resolve();
+    await request;
+    expect(onRates).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a second compact response before using its rates or swap policy', async () => {
+    replies[compactPath] = { body: { ...compact, rates: undefined } };
+    replies['/assets/prices'] = { body: compact };
+    const onRates = jest.fn();
+    await expect(sdk.fetchBackendTokens('en', onRates)).rejects.toThrow('Invalid full prices');
+    expect(requestCount('/assets/prices')).toBe(2);
+    expect(onRates).not.toHaveBeenCalled();
+    expect(sdk.getCatalogSwapAssets()).toBeUndefined();
+  });
+
   it('requests prices on every update and the unchanged catalog only once', async () => {
     replies['/assets/prices'].body = { ...replies['/assets/prices'].body as object, rates: CURRENCY_RATES };
     const onCurrencyRates = jest.fn();
@@ -368,7 +531,8 @@ describe('backend token catalog and prices', () => {
     expect(requestCount('/assets/catalog')).toBe(1);
     expect(requestCount('/assets')).toBe(0);
     const urls = mockFetch.mock.calls.map(([url]) => new URL(url));
-    expect(urls.filter((url) => url.pathname === '/assets/prices').every((url) => !url.search)).toBe(true);
+    expect(urls.filter((url) => url.pathname === '/assets/prices').map((url) => url.search))
+      .toEqual(Array(4).fill('?format=compact-v1'));
     expect(urls.find((url) => url.pathname === '/assets/catalog')?.searchParams.get('langCode')).toBe('en');
   });
 

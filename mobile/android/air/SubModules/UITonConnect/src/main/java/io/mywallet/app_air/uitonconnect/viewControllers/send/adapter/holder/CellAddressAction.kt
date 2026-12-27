@@ -45,7 +45,8 @@ class CellAddressAction {
                 WAddressActionView.Data(
                     address = item.address,
                     chain = item.chain,
-                    addressName = item.addressName
+                    addressName = item.addressName,
+                    isScam = item.isScam
                 )
             )
         }

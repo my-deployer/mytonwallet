@@ -7,7 +7,6 @@ import type {
   TransactionWithLifetime,
 } from '@solana/kit';
 import { getAddressDecoder } from '@solana/kit';
-import * as bip39 from 'bip39';
 import nacl from 'tweetnacl';
 
 import type {
@@ -27,9 +26,8 @@ import { logDebugError } from '../../../util/logs';
 import { pause } from '../../../util/schedulers';
 import { fetchStoredAccount } from '../../common/accounts';
 import { getKnownAddressInfo } from '../../common/addresses';
-import { getMnemonic } from '../../common/mnemonic';
+import { getMnemonic, mnemonicToBip39Seed } from '../../common/mnemonic';
 import { bytesToHex } from '../../common/utils';
-import { isWalletDiscoveryRecoverableTransportError } from '../../errors';
 import { isValidAddress } from './address';
 import { SOLANA_DERIVATION_PATHS } from './constants';
 import { buildWalletFromPublicKey } from './derivation';
@@ -81,7 +79,8 @@ export async function fetchPrivateKeyString(accountId: string, enclaveToken: str
       const derivation = account.byChain.solana?.derivation;
 
       // If derivation is provided, its always returns array with one element
-      const privateKey = (await getRawWalletFromBip39Mnemonic(network, mnemonic, derivation))[0].privateKeyBytes;
+      const seed = mnemonicToBip39Seed(mnemonic);
+      const privateKey = (await getRawWalletFromBip39Seed(network, seed, derivation))[0].privateKeyBytes;
 
       return bytesToHex(privateKey);
     }
@@ -92,13 +91,13 @@ export async function fetchPrivateKeyString(accountId: string, enclaveToken: str
   }
 }
 
-export async function getWalletFromBip39Mnemonic(
+export async function getWalletFromBip39Seed(
   network: ApiNetwork,
-  mnemonic: string[],
+  seed: Uint8Array,
   derivation?: ApiDerivation,
   shouldSkipDiscovery?: boolean,
 ): Promise<ApiSolanaWallet[]> {
-  const rawWallets = await getRawWalletFromBip39Mnemonic(network, mnemonic, derivation, shouldSkipDiscovery);
+  const rawWallets = await getRawWalletFromBip39Seed(network, seed, derivation, shouldSkipDiscovery);
 
   return rawWallets.map((raw) => buildWalletFromPublicKey(raw.wallet.publicKeyBytes, {
     path: raw.path,
@@ -141,19 +140,19 @@ export function getWalletFromAddress(
   };
 }
 
-async function getRawWalletFromBip39Mnemonic(
+async function getRawWalletFromBip39Seed(
   network: ApiNetwork,
-  mnemonic: string[],
+  seed: Uint8Array,
   derivation?: ApiDerivation,
   shouldSkipDiscovery?: boolean,
 ) {
-  const seed = bip39.mnemonicToSeedSync(mnemonic.join(' '));
+  const seedHex = bytesToHex(seed);
 
   if (derivation) {
-    const wallet = getWalletVariantByIndex(seed.toString('hex'), derivation.path, derivation.index);
+    const wallet = getWalletVariantByIndex(seedHex, derivation.path, derivation.index);
     return [{ ...wallet, label: derivation.label }];
   } else {
-    const bestWallets = await pickBestWallets(network, seed.toString('hex'), shouldSkipDiscovery);
+    const bestWallets = await pickBestWallets(network, seedHex, shouldSkipDiscovery);
     return bestWallets;
   }
 }
@@ -225,45 +224,38 @@ export async function pickBestWallets(
     return [defaultAddress];
   }
 
-  try {
-    const addressBalances = await Promise.all(addresses.map(async (e) => ({
-      wallet: e.wallet,
-      balance: await getWalletBalance(network, e.wallet.address),
-      privateKeyBytes: e.privateKeyBytes,
-      path: e.path,
-      index: e.index,
-      label: e.label,
-    })));
+  const addressBalances = await Promise.all(addresses.map(async (e) => ({
+    wallet: e.wallet,
+    balance: await getWalletBalance(network, e.wallet.address),
+    privateKeyBytes: e.privateKeyBytes,
+    path: e.path,
+    index: e.index,
+    label: e.label,
+  })));
 
-    const withBalances = addressBalances.filter((e) => e.balance > 0n);
+  const withBalances = addressBalances.filter((e) => e.balance > 0n);
 
-    if (withBalances.length > 0) {
-      return withBalances;
-    }
-
-    // TODO: rm after API plan upgrade from 10rps, but now wait to avoid 429 error
-    await pause(600);
-
-    const addressLastTxs = await Promise.all(addresses.map(async (e) => ({
-      wallet: e.wallet,
-      lastTxTimestamp: (await getWalletLastTransaction(network, e.wallet.address))?.blockTime,
-      privateKeyBytes: e.privateKeyBytes,
-      path: e.path,
-      index: e.index,
-      label: e.label,
-    })));
-
-    const withLastTx = addressLastTxs.filter((e) => e.lastTxTimestamp !== undefined);
-
-    if (withLastTx.length > 0) {
-      return withLastTx;
-    }
-
-    return [defaultAddress];
-  } catch (err) {
-    if (!isWalletDiscoveryRecoverableTransportError(err)) throw err;
-
-    logDebugError('solana:pickBestWallets', err);
-    return [defaultAddress];
+  if (withBalances.length > 0) {
+    return withBalances;
   }
+
+  // TODO: rm after API plan upgrade from 10rps, but now wait to avoid 429 error
+  await pause(600);
+
+  const addressLastTxs = await Promise.all(addresses.map(async (e) => ({
+    wallet: e.wallet,
+    lastTxTimestamp: (await getWalletLastTransaction(network, e.wallet.address))?.blockTime,
+    privateKeyBytes: e.privateKeyBytes,
+    path: e.path,
+    index: e.index,
+    label: e.label,
+  })));
+
+  const withLastTx = addressLastTxs.filter((e) => e.lastTxTimestamp !== undefined);
+
+  if (withLastTx.length > 0) {
+    return withLastTx;
+  }
+
+  return [defaultAddress];
 }

@@ -3,15 +3,18 @@ import WalletContext
 
 @MainActor struct OnchainSwapFlow: SwapFlow {
     private let estimateEngine: OnchainSwapEstimateEngine
+    private let routeEstimateEngine: SwapRouteEstimateEngine
     private let presenter: OnchainSwapPresenter
     private let executor: OnchainSwapExecutor
 
     init(
         validator: OnchainSwapValidator,
         estimateEngine: OnchainSwapEstimateEngine = OnchainSwapEstimateEngine(),
+        routeEstimateEngine: SwapRouteEstimateEngine = SwapRouteEstimateEngine(),
         executor: OnchainSwapExecutor = OnchainSwapExecutor()
     ) {
         self.estimateEngine = estimateEngine
+        self.routeEstimateEngine = routeEstimateEngine
         self.presenter = OnchainSwapPresenter(validator: validator)
         self.executor = executor
     }
@@ -45,12 +48,7 @@ import WalletContext
         swapType: SwapType,
         account: SwapAccountSnapshot
     ) async throws -> SwapEstimateUpdate {
-        let result = try await estimateEngine.estimate(
-            input,
-            changedFrom: changedFrom,
-            swapType: swapType,
-            account: account
-        )
+        let result = try await loadEstimate(input, changedFrom: changedFrom, swapType: swapType, account: account)
         let amounts: SwapInputModel.Estimate?
         if let dex = result.dexEstimate {
             amounts = .init(changedFrom: result.changedFrom, fromAmount: dex.fromAmount, toAmount: dex.toAmount)
@@ -66,6 +64,33 @@ import WalletContext
             backendMaxAmount: backendMaxAmount,
             stateUpdate: result
         )
+    }
+
+    /// The pair's own estimate, or a route of hops when no provider quotes the pair. A pair already quoted as a route has
+    /// no quote of its own, so a refetch asks for the route alone, and for the pair again once the backend answers that no
+    /// route serves it. A refetch that fails otherwise throws, which keeps the route on the form until the next one.
+    private func loadEstimate(
+        _ input: SwapEstimateInput,
+        changedFrom: SwapSide,
+        swapType: SwapType,
+        account: SwapAccountSnapshot
+    ) async throws -> SwapEstimateResult {
+        // Why no route serves the pair, for a tester, shown with the pair's own refusal
+        var routeDebugSummary: String?
+        if input.isQuotedAsRoute {
+            switch try await routeEstimateEngine.estimate(input, changedFrom: changedFrom, account: account) {
+            case .result(let route): return route
+            case .none(let debugSummary): routeDebugSummary = debugSummary
+            }
+        }
+        let result = try await estimateEngine.estimate(input, changedFrom: changedFrom, swapType: swapType, account: account)
+        guard result.estimateIssue == .invalidPair, !input.isQuotedAsRoute else {
+            return result.addingRouteDebugSummary(routeDebugSummary)
+        }
+        switch try await routeEstimateEngine.estimate(input, changedFrom: changedFrom, account: account) {
+        case .result(let route): return route
+        case .none(let debugSummary): return result.addingRouteDebugSummary(debugSummary)
+        }
     }
 
     func maxAmountContext(

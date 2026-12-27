@@ -22,7 +22,9 @@ public extension UIApplication {
     }
 
     @MainActor var sceneKeyWindow: WWindow? {
-        anySceneKeyWindow as? WWindow
+        // The lock takes keyboard input, but app presentations still belong to the wallet.
+        let keyWindow = anySceneKeyWindow
+        return ((keyWindow as? AppLockWindow)?.walletWindow ?? keyWindow) as? WWindow
     }
     
     @MainActor var sceneWindows: [WWindow] {

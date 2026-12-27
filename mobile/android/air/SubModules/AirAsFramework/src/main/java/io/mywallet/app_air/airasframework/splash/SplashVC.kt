@@ -20,6 +20,7 @@ import androidx.core.net.toUri
 import androidx.core.view.isVisible
 import io.mywallet.app_air.airasframework.AirAsFrameworkApplication
 import io.mywallet.app_air.airasframework.MainWindow
+import io.mywallet.app_air.ledger.connectionManagers.LedgerE2eManager
 import io.mywallet.app_air.ledger.screens.ledgerConnect.LedgerConnectVC
 import io.mywallet.app_air.sqscan.screen.QrScannerDialog
 import io.mywallet.app_air.uiagent.viewControllers.agent.AgentNavigation
@@ -43,11 +44,16 @@ import io.mywallet.app_air.uicomponents.helpers.PopupHelpers
 import io.mywallet.app_air.uicomponents.helpers.RevealUpdates
 import io.mywallet.app_air.uicomponents.widgets.fadeOut
 import io.mywallet.app_air.uicomponents.widgets.hideKeyboard
+import io.mywallet.app_air.uicreatewallet.helpers.createWalletVC
 import io.mywallet.app_air.uicreatewallet.viewControllers.addAccountOptions.AddAccountOptionsVC
 import io.mywallet.app_air.uicreatewallet.viewControllers.importViewWallet.ImportViewWalletVC
 import io.mywallet.app_air.uicreatewallet.viewControllers.intro.IntroVC
 import io.mywallet.app_air.uicreatewallet.viewControllers.walletAdded.WalletAddedVC
 import io.mywallet.app_air.uicreatewallet.viewControllers.wordCheck.WordCheckVC
+import io.mywallet.app_air.uifutures.FuturesLinkMarket
+import io.mywallet.app_air.uifutures.loadFuturesLinkMarket
+import io.mywallet.app_air.uifutures.viewControllers.futuresOpen.FuturesOpenPositionVC
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsRouter
 import io.mywallet.app_air.uiinappbrowser.InAppBrowserVC
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeConfirmVC
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeViewState
@@ -73,6 +79,8 @@ import io.mywallet.app_air.uistake.staking.StakingVC
 import io.mywallet.app_air.uistake.staking.StakingViewModel
 import io.mywallet.app_air.uiswap.screens.swap.SwapVC
 import io.mywallet.app_air.uiswap.screens.swap.helpers.SwapHelpers
+import io.mywallet.app_air.uiswap.screens.tokenTrade.TokenTradeDirection
+import io.mywallet.app_air.uiswap.screens.tokenTrade.TokenTradeVC
 import io.mywallet.app_air.uitonconnect.DappRequestNavigationController
 import io.mywallet.app_air.uitonconnect.TonConnectController
 import io.mywallet.app_air.uitonconnect.viewControllers.connect.TonConnectRequestConnectVC
@@ -90,6 +98,7 @@ import io.mywallet.app_air.walletcontext.DeeplinkOpenSource
 import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcontext.WalletContextManagerDelegate
 import io.mywallet.app_air.walletcontext.cacheStorage.WCacheStorage
+import io.mywallet.app_air.walletcontext.globalStorage.LegacyTokenReference
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.helpers.BiometricHelpers
 import io.mywallet.app_air.walletcontext.helpers.WordCheckMode
@@ -98,6 +107,7 @@ import io.mywallet.app_air.walletcontext.models.MWalletSettingsViewMode
 import io.mywallet.app_air.walletcontext.secureStorage.WSecureStorage
 import io.mywallet.app_air.walletcontext.utils.CoinUtils
 import io.mywallet.app_air.walletcontext.utils.ensureMainThread
+import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.TONCOIN_TOKEN_ID
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
@@ -108,39 +118,62 @@ import io.mywallet.app_air.walletcore.api.resetAccounts
 import io.mywallet.app_air.walletcore.deeplink.Deeplink
 import io.mywallet.app_air.walletcore.deeplink.DeeplinkNavigator
 import io.mywallet.app_air.walletcore.deeplink.DeeplinkParser
+import io.mywallet.app_air.walletcore.deeplink.LinkWallet
+import io.mywallet.app_air.walletcore.deeplink.TokenLinkAction
+import io.mywallet.app_air.walletcore.deeplink.findLinkToken
+import io.mywallet.app_air.walletcore.deeplink.isGramTicker
 import io.mywallet.app_air.walletcore.helpers.DappDeeplinkReturnTracker
 import io.mywallet.app_air.walletcore.helpers.TonConnectHelper
 import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.models.MScreenMode
+import io.mywallet.app_air.walletcore.models.MToken
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiConnectionType
 import io.mywallet.app_air.walletcore.moshi.ApiNft
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
 import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
 import io.mywallet.app_air.walletcore.moshi.ReturnStrategy
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadSummary
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod.DApp.TonConnectHandleDeepLink
 import io.mywallet.app_air.walletcore.moshi.api.ApiUpdate
+import io.mywallet.app_air.walletcore.pushNotifications.WalletNotificationChannels
 import io.mywallet.app_air.walletcore.splitAttributionDeeplink
 import io.mywallet.app_air.walletcore.stores.AccountStore
+import io.mywallet.app_air.walletcore.stores.AuthStore
+import io.mywallet.app_air.walletcore.stores.BalanceStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.DappsStore
 import io.mywallet.app_air.walletcore.stores.NftStore
+import io.mywallet.app_air.walletcore.stores.OperationsStore
+import io.mywallet.app_air.walletcore.stores.PerpsStore
 import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import io.mywallet.app_air.walletcore.stores.StakingStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import io.mywallet.app_air.walletcore.utils.jsonObject
 import io.mywallet.uihome.home.HomeVC
-import io.mywallet.uihome.home.views.header.WalletCardView
 import io.mywallet.uihome.tabletTabs.TabletTabsVC
 import io.mywallet.uihome.tabs.BaseTabsVC
 import io.mywallet.uihome.tabs.PhoneTabsVC
 import io.mywallet.uihome.walletsTabs.WalletsTabsVC
+import io.mywallet.uihome.yearRecap.YearRecapPushRoute
+import io.mywallet.uihome.yearRecap.getYearRecapPushRoute
+import io.mywallet.uihome.yearRecap.hurryYearRecap
+import io.mywallet.uihome.yearRecap.openYearRecapFromPush
 import java.io.UnsupportedEncodingException
 import java.lang.ref.WeakReference
+import java.math.BigDecimal
 import java.net.URLEncoder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class SplashVC(context: Context) :
     WViewController(context),
@@ -156,8 +189,12 @@ class SplashVC(context: Context) :
 
     private data class PendingDeeplink(val deeplink: Deeplink, val source: DeeplinkOpenSource)
 
+    private class FoundSwapAsset(val asset: MApiSwapAsset?)
+
     companion object {
         private const val UNLOCK_HOME_RENDER_TIMEOUT_MS = 1500L
+        private const val LINK_LOAD_TIMEOUT_MS = 10_000L
+        private const val LINK_LOAD_POLL_MS = 100L
 
         // Pending deeplink url when launching the app using a deeplink, before creating Splash instance
         private var pendingDeeplink: PendingDeeplink? = null
@@ -176,6 +213,14 @@ class SplashVC(context: Context) :
     // Pending deeplink to run after the wallet is ready
     private var nextDeeplink: PendingDeeplink? = null
 
+    // The wallet a push about its recap made active, until the push is handled
+    private var recapSwitchedAccountId: String? = null
+
+    private val linkScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    // The link that waits for the data it opens with; a newer link replaces it
+    private var linkLoadJob: Job? = null
+
     // Retries an activation skipped while another one ran
     private var pendingActivationRetry: (() -> Unit)? = null
 
@@ -184,6 +229,9 @@ class SplashVC(context: Context) :
     // `view.post` does not run while this screen's view is detached under the tabs
     private val mainHandler = Handler(Looper.getMainLooper())
     private var openingSingleWalletWithAddress: String? = null
+
+    // The operation a push named that no wallet had, whose wallets are read again once before the push is let go
+    private var refreshedOperationId: String? = null
     private var tonConnectController: TonConnectController? = null
 
     init {
@@ -203,11 +251,14 @@ class SplashVC(context: Context) :
         // Subscribed with the window, so requests that arrive before unlock are kept until it, not dropped
         tonConnectController = TonConnectController(window!!).also { it.onCreate() }
         WalletCore.registerObserver(this)
+        // The widget setup reads the config without this screen, so Futures may already be on
+        WalletNotificationChannels.ensure(context)
     }
 
     fun onWindowDestroy() {
         isWindowDestroyed = true
         mainHandler.removeCallbacksAndMessages(null)
+        linkScope.cancel()
         pendingActivationRetry = null
         WalletCore.unsubscribeFromApiUpdates(ApiUpdate.ApiUpdateDappLoading::class.java, this)
         tonConnectController?.onDestroy()
@@ -260,14 +311,18 @@ class SplashVC(context: Context) :
             resetToIntro()
             return
         }
+        if (!WGlobalStorage.isPasscodeSet()) AuthStore.skipSecretMigrationsIfPending()
         var activeAccountId = WGlobalStorage.getActiveAccountId()
-        if (nextDeeplink?.deeplink?.accountAddress != null) {
+        val deeplink = nextDeeplink?.deeplink
+        if (deeplink?.accountAddress != null) {
             // Switch to the deeplink account
-            val resolvedAccountId =
-                AccountStore.accountIdByAddress(nextDeeplink?.deeplink?.accountAddress)
+            val resolvedAccountId = resolveDeeplinkAccountId(deeplink)
             if (resolvedAccountId != null && accountIds.contains(resolvedAccountId)) {
+                if (deeplink is Deeplink.YearRecap && resolvedAccountId != activeAccountId) {
+                    recapSwitchedAccountId = resolvedAccountId
+                }
                 activeAccountId = resolvedAccountId
-            } else if (nextDeeplink?.deeplink !is Deeplink.NotificationUrl) {
+            } else if (deeplink !is Deeplink.NotificationUrl) {
                 nextDeeplink = null
             }
         }
@@ -362,12 +417,13 @@ class SplashVC(context: Context) :
         val window = window ?: return
         val navigationController = WNavigationController(window)
         navigationController.setRoot(IntroVC(context, network))
-        window.replace(navigationController, false)
+        window.replaceAfterSignOut(navigationController)
         Logger.i(Logger.LogTag.AIR_APPLICATION, "presentIntro: Done")
     }
 
     private fun presentTabsAndLockScreen(onPresented: ((BaseTabsVC) -> Unit)? = null) {
         val window = window ?: return
+        if (window.deferUntilUnlocked { presentTabsAndLockScreen(onPresented) }) return
         val tabsNav = WNavigationController(window)
         val tabsVC: BaseTabsVC =
             if (window.isWideLayout) TabletTabsVC(context) else PhoneTabsVC(context)
@@ -428,6 +484,18 @@ class SplashVC(context: Context) :
     }
 
     override fun restartApp() {
+        // A sign-out keeps the lock in place until the empty wallet is ready to show the intro.
+        if (window?.isAppLocked == true) {
+            if (WGlobalStorage.accountIds().isEmpty()) {
+                nextDeeplink = null
+                window?.forceStatusBarLight = null
+                window?.forceBottomBarLight = null
+                recreateBridge()
+            } else {
+                window?.deferUntilUnlocked { restartApp() }
+            }
+            return
+        }
         // Make sure we are on splash screen
         val navCount = window?.navigationControllers?.size ?: 1
         if (navCount > 1) {
@@ -453,6 +521,13 @@ class SplashVC(context: Context) :
     override fun getWalletAddedVC(isNew: Boolean, importedAccountsCount: Int): Any =
         WalletAddedVC(context, isNew, importedAccountsCount)
 
+    override fun getCreateWalletVC(
+        network: MBlockchainNetwork,
+        words: Array<String>,
+        title: String,
+        onWalletCreated: (accountId: String) -> Unit
+    ): Any = createWalletVC(context, network, words, title, onWalletCreated)
+
     override fun getWordCheckVC(
         network: MBlockchainNetwork,
         words: Array<String>,
@@ -462,6 +537,12 @@ class SplashVC(context: Context) :
 
     override fun getImportLedgerVC(network: MBlockchainNetwork): Any =
         LedgerConnectVC(context, LedgerConnectVC.Mode.AddAccount(network))
+
+    override fun getAddLedgerChainVC(accountId: String, chain: String, onDone: () -> Unit): Any =
+        LedgerConnectVC(
+            context,
+            LedgerConnectVC.Mode.AddChain(accountId, MBlockchain.valueOf(chain), onDone)
+        )
 
     override fun getAddViewAccountVC(network: MBlockchainNetwork): Any =
         ImportViewWalletVC(context, network, false)
@@ -510,7 +591,6 @@ class SplashVC(context: Context) :
 
     private fun presentLockScreen(startWithBiometrics: Boolean = true) {
         val window = window ?: return
-        WalletCardView.prefetchCardPlaceholder(window)
         // To prevent ui glitches, make sure window has background
         if (tabsVC?.view?.isVisible != true) {
             window.window?.decorView?.setBackgroundColor(WColor.Background.color)
@@ -522,6 +602,11 @@ class SplashVC(context: Context) :
         view.hideKeyboard()
         appIsUnlocked = false
         CoreAddon.all.forEach { it.onAppLocked() }
+        WalletCore.notifyEvent(WalletEvent.AppLocked)
+        val navigationController = WNavigationController(
+            window,
+            PresentationConfig(style = WNavigationController.PresentationStyle.ForceFullScreen)
+        )
         val passcodeConfirmVC = PasscodeConfirmVC(
             context,
             PasscodeViewState.Default(
@@ -544,7 +629,9 @@ class SplashVC(context: Context) :
                 startWithBiometrics = startWithBiometrics,
                 isUnlockScreen = true
             ),
-            task = {
+            task = { enclaveToken ->
+                // The unlock reads no secret, so its token goes to a storage migration that waits for the passcode
+                AuthStore.runSecretMigrationsIfPending(enclaveToken)
                 // After unlock:
                 window.forceStatusBarLight = null
                 window.forceBottomBarLight = null
@@ -561,14 +648,16 @@ class SplashVC(context: Context) :
                         window.windowView.removeCallbacks(renderTimeout)
                         val revealedView = unlockTabsVC?.navigationController ?: unlockTabsVC?.view
                         revealedView?.let { RevealUpdates.hold(it) }
-                        val isDismissing = window.dismissLastNav(
-                            WWindow.DismissAnimation.SCALE_OUT,
-                            onCompletion = {
+                        val isDismissing = window.dismissLockScreen(
+                            navigationController,
+                            onUnlocked = {
                                 unlockTabsVC?.view?.let { AnimationSuspension.resume(it) }
                                 // The container shown now, which a rotation may have swapped for `unlockTabsVC`
                                 tabsVC?.setHomeAnimationsSuspended(false)
                                 revealedView?.let { RevealUpdates.release(it) }
                                 appIsUnlocked = true
+                            },
+                            onCompletion = {
                                 handleDeeplinkIfRequired()
                                 window.doPendingTasks()
                             }
@@ -587,10 +676,6 @@ class SplashVC(context: Context) :
                 }
             },
             allowedToCancel = false
-        )
-        val navigationController = WNavigationController(
-            window,
-            PresentationConfig(style = WNavigationController.PresentationStyle.ForceFullScreen)
         )
         navigationController.setRoot(passcodeConfirmVC)
         window.present(
@@ -800,11 +885,20 @@ class SplashVC(context: Context) :
     }
 
     private fun handle(deeplink: Deeplink, source: DeeplinkOpenSource) {
+        linkLoadJob?.cancel()
         if (deeplink is Deeplink.E2EResetProviderTerms) {
             nextDeeplink = null
             // Only from outside the app: not from a QR scan or the in-app browser
             if (source == DeeplinkOpenSource.OS_EXTERNAL) {
                 WGlobalStorage.resetProviderTerms()
+            }
+            return
+        }
+        if (deeplink is Deeplink.E2EFakeLedger) {
+            nextDeeplink = null
+            // Only from outside the app: not from a QR scan or the in-app browser
+            if (source == DeeplinkOpenSource.OS_EXTERNAL) {
+                LedgerE2eManager.enable()
             }
             return
         }
@@ -944,67 +1038,35 @@ class SplashVC(context: Context) :
         return false
     }
 
+    private fun resolveDeeplinkAccountId(deeplink: Deeplink): String? {
+        val address = deeplink.accountAddress ?: return null
+        return when (deeplink) {
+            is Deeplink.FuturesPosition -> WGlobalStorage.accountIds().firstOrNull { id ->
+                address.equals(
+                    PerpsStore.perpsAddress(AccountStore.accountById(id)),
+                    ignoreCase = true
+                )
+            }
+
+            is Deeplink.Transaction -> AccountStore.accountIdByAddress(address, deeplink.chain)
+
+            else -> AccountStore.accountIdByAddress(address)
+        }
+    }
+
     private fun handleWalletReadyDeeplinks(deeplink: Deeplink, source: DeeplinkOpenSource) {
         val window = window ?: return
         if (deeplink.accountAddress != null) {
-            val accountId = AccountStore.accountIdByAddress(deeplink.accountAddress)
+            val accountId = resolveDeeplinkAccountId(deeplink)
             if (accountId == null) {
                 if (deeplink !is Deeplink.NotificationUrl) {
                     nextDeeplink = null
                     return
                 }
-            } else {
-                val prevAccountId = AccountStore.activeAccountId
-                if (accountId != prevAccountId) {
-                    val accountExistsInStorage = WGlobalStorage.accountIds().contains(accountId)
-                    if (!accountExistsInStorage) {
-                        // Account is already removed, ignore the deeplink!
-                        nextDeeplink = null
-                        return
-                    }
-                    // Switch to the deeplink account first
-                    _isWalletReady = false
-                    WalletCore.activateAccount(
-                        accountId,
-                        notifySDK = true
-                    ) { res, err ->
-                        if (res == null || err != null) {
-                            // Switch account failed, Switch back!
-                            prevAccountId?.let {
-                                nextDeeplink = null
-                                WalletCore.activateAccount(
-                                    prevAccountId,
-                                    notifySDK = true
-                                ) { res, err ->
-                                    if (res == null || err != null) {
-                                        // Should not happen!
-                                        Logger.e(
-                                            Logger.LogTag.ACCOUNT,
-                                            LogMessage.Builder()
-                                                .append(
-                                                    "activateAccount: Failed to switch to deeplink account",
-                                                    LogMessage.MessagePartPrivacy.PUBLIC
-                                                ).build()
-                                        )
-                                        throw Exception("Switch-Back Account Failure")
-                                    }
-                                    WalletCore.notifyEvent(
-                                        WalletEvent.AccountChangedInApp(
-                                            persistedAccountsModified = false
-                                        )
-                                    )
-                                }
-                            }
-                        } else {
-                            WalletCore.notifyEvent(
-                                WalletEvent.AccountChangedInApp(
-                                    persistedAccountsModified = false
-                                )
-                            )
-                        }
-                    }
-                    return
-                }
+            } else if (accountId != AccountStore.activeAccountId) {
+                if (deeplink is Deeplink.YearRecap) recapSwitchedAccountId = accountId
+                switchToDeeplinkAccount(accountId)
+                return
             }
         }
         val account = AccountStore.activeAccount
@@ -1113,41 +1175,25 @@ class SplashVC(context: Context) :
                     return
                 }
 
-                val blockchain = deeplink.chain?.let { MBlockchain.valueOfOrNull(it) }
-                val nativeTokenId = blockchain?.nativeTokenId
-
-                val tokenId = deeplink.tokenId
-                    ?.let { TokenStore.getToken(it, false)?.tokenId }
-                    ?: nativeTokenId
-
-                val token = TokenStore.getToken(tokenId)
-                // The agent asks for the maximum the Send screen computes; no other link can
-                val isMaxAmount = deeplink.amount == "all" && source == DeeplinkOpenSource.AGENT
-                val amountString = deeplink.amount
-                    ?.takeUnless { isMaxAmount }
-                    ?.let { CoinUtils.toDecimalString(it, token?.decimals) }
-
-                val navVC = WNavigationController(window, PresentationConfig.PreferredFullScreen)
-                navVC.setRoot(
-                    SendVC(
-                        context,
-                        tokenId,
-                        InitialValues(
-                            address = deeplink.address,
-                            amount = amountString,
-                            binary = deeplink.binary,
-                            comment = deeplink.comment,
-                            init = deeplink.init,
-                            isMaxAmount = isMaxAmount
-                        ),
-                        shouldRequireFreshAuth = source.requiresFreshAuth
-                    )
-                )
-                window.present(navVC)
+                val possibleTokenId = deeplink.possibleTokenId
+                if (possibleTokenId == null) {
+                    presentSend(deeplink, source)
+                } else {
+                    openLoadedLink(deeplink, source, { loadLinkToken(possibleTokenId) }) { token ->
+                        if (token == null) {
+                            presentSend(deeplink, source)
+                        } else {
+                            presentTokenSend(token, account, source)
+                        }
+                    }
+                }
             }
+
+            is Deeplink.TokenAction -> openTokenAction(deeplink, source, account)
 
             is Deeplink.E2EUnlock,
             is Deeplink.E2EResetProviderTerms,
+            is Deeplink.E2EFakeLedger,
             is Deeplink.E2EScanResult -> {}
 
             is Deeplink.TonConnect2 -> {
@@ -1164,16 +1210,7 @@ class SplashVC(context: Context) :
 
             is Deeplink.Swap -> {
                 if (!account.supportsSwap) {
-                    showAlertOverTopVC(
-                        null,
-                        if (!account.isMainnet) {
-                            LocaleController.getString("Swap is not supported in Testnet.")
-                        } else if (AccountStore.activeAccount?.isHardware == true) {
-                            LocaleController.getString("Swap is not yet supported by Ledger.")
-                        } else {
-                            LocaleController.getString("Swap is not supported on this account.")
-                        }
-                    )
+                    showSwapRefusal(account)
                     nextDeeplink = null
                     return
                 }
@@ -1196,7 +1233,7 @@ class SplashVC(context: Context) :
                     context,
                     if (fromToken != null) MApiSwapAsset.from(fromToken) else null,
                     if (toToken != null) MApiSwapAsset.from(toToken) else null,
-                    amountIn = deeplink.amountIn,
+                    amountIn = deeplink.amountIn?.let { BigDecimal.valueOf(it) },
                     amountOut = deeplink.amountOut
                 )
                 val navVC = WNavigationController(window, PresentationConfig.PreferredFullScreen)
@@ -1346,7 +1383,8 @@ class SplashVC(context: Context) :
                                 InitialValues(
                                     address = depositAddress,
                                     amount = deeplink.baseCurrencyAmount,
-                                    comment = deeplink.depositWalletAddressTag
+                                    comment = deeplink.depositWalletAddressTag,
+                                    isAmountExact = true
                                 ),
                                 shouldRequireFreshAuth = source.requiresFreshAuth
                             )
@@ -1424,6 +1462,24 @@ class SplashVC(context: Context) :
                 tabsVC?.switchToMarket()
             }
 
+            is Deeplink.Futures -> openLoadedLink(
+                deeplink,
+                source,
+                load = {
+                    // Home can be ready before the first config arrives on a cold start
+                    awaitLinkData { ConfigStore.isFuturesEnabled || ConfigStore.isFuturesDisabled }
+                }
+            ) { tabsVC?.switchToFutures() }
+
+            is Deeplink.FuturesPosition -> {
+                // Home can be ready before the first config arrives on a cold start.
+                if (!ConfigStore.isFuturesEnabled && !ConfigStore.isFuturesDisabled) {
+                    nextDeeplink = PendingDeeplink(deeplink, source)
+                    return
+                }
+                if (ConfigStore.isFuturesEnabled) tabsVC?.switchToFutures(deeplink.coin)
+            }
+
             is Deeplink.Multisend -> {
                 // Gram Wallet has no Multisend
                 if (context.getString(BaseR.string.app_multisend_url).isEmpty()) {
@@ -1485,18 +1541,19 @@ class SplashVC(context: Context) :
                 return
             }
 
-            is Deeplink.TokenByTokenId -> {
-                presentToken(deeplink.tokenId)
+            is Deeplink.Token -> {
+                // A legacy ID, such as `arb`, goes before a ticker
+                val identifier = LegacyTokenReference.resolve(deeplink.identifier)
+                openLoadedLink(deeplink, source, { loadLinkToken(identifier) }, ::presentToken)
             }
 
             is Deeplink.TokenByAddress -> {
-                WalletCore.call(
-                    ApiMethod.Tokens.BuildTokenId(deeplink.chain, deeplink.address)
-                ) { tokenId, _ ->
-                    tokenId?.let {
-                        presentToken(tokenId)
-                    }
-                }
+                openLoadedLink(
+                    deeplink,
+                    source,
+                    { buildTokenId(deeplink.chain, deeplink.address)?.let { loadLinkToken(it) } },
+                    ::presentToken
+                )
             }
 
             is Deeplink.StakeTx -> {
@@ -1507,6 +1564,20 @@ class SplashVC(context: Context) :
                 val nav = WNavigationController(window, PresentationConfig.PreferredFullScreen)
                 nav.setRoot(EarnRootVC(context))
                 window.present(nav)
+            }
+
+            is Deeplink.YearRecap -> AccountStore.activeAccountId?.let { accountId ->
+                val route = getYearRecapPushRoute(accountId, recapSwitchedAccountId)
+                recapSwitchedAccountId = null
+                when (route) {
+                    YearRecapPushRoute.OVER_SCREEN -> openYearRecapFromPush(window, accountId)
+
+                    // A form of the wallet before must not stay open to send from this one
+                    YearRecapPushRoute.HOME -> window.dismissToRoot {
+                        tabsVC?.showWalletHome()
+                        hurryYearRecap(accountId)
+                    }
+                }
             }
 
             is Deeplink.Transaction -> {
@@ -1585,7 +1656,39 @@ class SplashVC(context: Context) :
             }
 
             is Deeplink.Nft -> {
-                handleNftDeeplink(deeplink)
+                openLoadedLink(deeplink, source, { loadLinkNft(deeplink) }, ::presentNft)
+            }
+
+            is Deeplink.Operation -> {
+                val operation = OperationsStore.operation(deeplink.operationId)
+                if (operation != null) refreshedOperationId = null
+                if (operation == null) {
+                    // Its account may be one whose operations nothing has read yet; it opens once they are read
+                    val accountIds = WGlobalStorage.accountIds()
+                    if (!accountIds.all(OperationsStore::isLoaded)) {
+                        nextDeeplink = PendingDeeplink(deeplink, source)
+                        accountIds.forEach(OperationsStore::load)
+                        return
+                    }
+                    // Or it was made after they were read: they are read again once, and it opens if they have it then
+                    if (refreshedOperationId != deeplink.operationId) {
+                        refreshedOperationId = deeplink.operationId
+                        nextDeeplink = PendingDeeplink(deeplink, source)
+                        accountIds.forEach(OperationsStore::refresh)
+                        return
+                    }
+                    if (accountIds.any(OperationsStore::isRefreshing)) {
+                        nextDeeplink = PendingDeeplink(deeplink, source)
+                        return
+                    }
+                    refreshedOperationId = null
+                } else if (operation.accountId != account.accountId) {
+                    nextDeeplink = PendingDeeplink(deeplink, source)
+                    switchToDeeplinkAccount(operation.accountId)
+                    return
+                } else {
+                    window.topViewController?.let { OperationsRouter.open(it, operation.id) }
+                }
             }
 
             is Deeplink.MfaRecovery -> {
@@ -1665,42 +1768,55 @@ class SplashVC(context: Context) :
         nextDeeplink = null
     }
 
-    private fun handleNftDeeplink(deeplink: Deeplink.Nft) {
-        WalletCore.call(
-            ApiMethod.Nft.FetchNftByAddress(
-                network = deeplink.network,
-                nftAddress = deeplink.nftAddress
-            )
-        ) { nft, err ->
-            val resolvedNft = nft ?: run {
-                showAlertOverTopVC(
-                    LocaleController.getString("Error"),
-                    err?.parsed?.toLocalized ?: LocaleController.getString("\$nft_not_found")
-                )
-                return@call
-            }
-            val ownerAddress = resolvedNft.ownerAddress
-            if (ownerAddress.isNullOrBlank()) {
-                showAlertOverTopVC(
-                    LocaleController.getString("Error"),
-                    LocaleController.getString("\$could_not_determine_address")
-                )
-                return@call
-            }
-            val nftVC = NftVC(
-                context,
-                showingAccountId = AccountStore.activeAccountId ?: return@call,
-                nft = nft,
-                collectionNFTs = listOf(nft),
-                shouldShowOwner = true
-            )
-            val window = window ?: return@call
-            val nav = window.navigationControllers.lastOrNull()
-            val tabNav = nav?.tabBarController?.mainNavigationController
-            if (tabNav != null) {
-                tabNav.push(nftVC)
+    // Activates the account a deeplink belongs to; the deeplink stays pending, and is handled again once the wallet is
+    // ready with that account
+    private fun switchToDeeplinkAccount(accountId: String) {
+        val prevAccountId = AccountStore.activeAccountId
+        val accountExistsInStorage = WGlobalStorage.accountIds().contains(accountId)
+        if (!accountExistsInStorage) {
+            // Account is already removed, ignore the deeplink!
+            nextDeeplink = null
+            return
+        }
+        // Switch to the deeplink account first
+        _isWalletReady = false
+        WalletCore.activateAccount(
+            accountId,
+            notifySDK = true
+        ) { res, err ->
+            if (res == null || err != null) {
+                // Switch account failed, Switch back!
+                prevAccountId?.let {
+                    nextDeeplink = null
+                    WalletCore.activateAccount(
+                        prevAccountId,
+                        notifySDK = true
+                    ) { res, err ->
+                        if (res == null || err != null) {
+                            // Should not happen!
+                            Logger.e(
+                                Logger.LogTag.ACCOUNT,
+                                LogMessage.Builder()
+                                    .append(
+                                        "activateAccount: Failed to switch to deeplink account",
+                                        LogMessage.MessagePartPrivacy.PUBLIC
+                                    ).build()
+                            )
+                            throw Exception("Switch-Back Account Failure")
+                        }
+                        WalletCore.notifyEvent(
+                            WalletEvent.AccountChangedInApp(
+                                persistedAccountsModified = false
+                            )
+                        )
+                    }
+                }
             } else {
-                nav?.push(nftVC)
+                WalletCore.notifyEvent(
+                    WalletEvent.AccountChangedInApp(
+                        persistedAccountsModified = false
+                    )
+                )
             }
         }
     }
@@ -1941,20 +2057,335 @@ class SplashVC(context: Context) :
 
     private fun mapOfframpTokenId(baseCurrencyCode: String?): String? {
         val normalizedCode = baseCurrencyCode?.lowercase() ?: return null
-        if (normalizedCode == "gram" || normalizedCode == "ton" || normalizedCode == "toncoin") {
-            return TONCOIN_TOKEN_ID
-        }
+        if (isGramTicker(normalizedCode)) return TONCOIN_TOKEN_ID
         return TokenStore.getToken(normalizedCode)?.tokenId
     }
 
-    private fun presentToken(tokenId: String) {
-        val token = TokenStore.getToken(tokenId) ?: run {
-            showAlertOverTopVC(
-                null,
-                LocaleController.getString("\$unknown_token_address")
-            )
-            return
+    /**
+     * Opens a link with what [load] finds, or with null when it finds nothing in time. A link whose wallet changes
+     * meanwhile opens nothing, and one overtaken by the app's lock or background waits as any other link does.
+     */
+    private fun <T : Any> openLoadedLink(
+        deeplink: Deeplink,
+        source: DeeplinkOpenSource,
+        load: suspend () -> T?,
+        open: (T?) -> Unit
+    ) {
+        val accountId = AccountStore.activeAccountId
+        val isSwitching = { (WalletCore.nextAccountId ?: accountId) != accountId }
+        linkLoadJob = linkScope.launch {
+            // A link that comes during a switch is for the wallet the switch ends at
+            if (isSwitching()) {
+                awaitLinkData { !isSwitching() }
+                handle(deeplink, source)
+                return@launch
+            }
+
+            val result = withTimeoutOrNull(LINK_LOAD_TIMEOUT_MS) { load() }
+            if (AccountStore.activeAccountId != accountId || isSwitching()) return@launch
+
+            if (!appIsUnlocked || window?.isPaused == true) {
+                nextDeeplink = PendingDeeplink(deeplink, source)
+                return@launch
+            }
+
+            open(result)
         }
+    }
+
+    private suspend fun awaitLinkData(isLoaded: () -> Boolean) {
+        while (!isLoaded()) delay(LINK_LOAD_POLL_MS)
+    }
+
+    private fun openTokenAction(
+        deeplink: Deeplink.TokenAction,
+        source: DeeplinkOpenSource,
+        account: MAccount
+    ) {
+        val identifier = deeplink.identifier
+        when (deeplink.action) {
+            TokenLinkAction.SEND -> {
+                if (account.isViewOnly) {
+                    return showLinkRefusal("Action is not possible on a view-only wallet.")
+                }
+                openLoadedLink(deeplink, source, { loadLinkToken(identifier) }) {
+                    presentTokenSend(it, account, source)
+                }
+            }
+
+            TokenLinkAction.RECEIVE -> {
+                openLoadedLink(deeplink, source, { loadLinkToken(identifier) }) {
+                    presentTokenReceive(it)
+                }
+            }
+
+            TokenLinkAction.BUY, TokenLinkAction.SELL, TokenLinkAction.SWAP -> {
+                if (!account.supportsSwap) return showSwapRefusal(account)
+                openLoadedLink(deeplink, source, { loadSwapAsset(identifier) }) {
+                    presentTokenTrade(it, deeplink.action, account)
+                }
+            }
+
+            TokenLinkAction.STAKE -> {
+                if (!account.isMainnet) {
+                    return showLinkRefusal("Staking is not supported in Testnet.")
+                }
+                if (!account.supportsEarn) {
+                    return showLinkRefusal(
+                        if (account.isViewOnly) {
+                            "Action is not possible on a view-only wallet."
+                        } else {
+                            "This action is no longer available."
+                        }
+                    )
+                }
+                openLoadedLink(deeplink, source, { loadStakingToken(identifier) }) { token ->
+                    if (token == null) {
+                        showLinkRefusal("\$unsupported_deeplink_parameter")
+                    } else {
+                        presentInNavigation(
+                            StakingVC(context, token.tokenId, StakingViewModel.Mode.STAKE)
+                        )
+                    }
+                }
+            }
+
+            TokenLinkAction.LONG -> openTokenFutures(deeplink, source, MApiPerpsSide.LONG)
+
+            TokenLinkAction.SHORT -> openTokenFutures(deeplink, source, MApiPerpsSide.SHORT)
+        }
+    }
+
+    private suspend fun loadLinkToken(identifier: String): MToken? =
+        findKnownToken(identifier, isCatalogueLoaded = false)
+            ?: findKnownToken(canonicalTokenId(identifier), awaitTokenCatalogue())
+
+    private fun findKnownToken(identifier: String, isCatalogueLoaded: Boolean): MToken? {
+        // The store takes a legacy ID as well, which only a link to the screen of a token can have
+        if (':' in identifier) TokenStore.getToken(identifier)?.let { return it }
+
+        return findLinkToken(
+            identifier,
+            TokenStore.tokens.values,
+            activeLinkWallet() ?: return null,
+            isCatalogueLoaded,
+            isListed = { it.isFromBackend }
+        )
+    }
+
+    /** Returns null when the swap catalogue does not load, as the one in the store can be left from an earlier launch */
+    private suspend fun loadSwapAsset(identifier: String): FoundSwapAsset? {
+        findSwapAsset(identifier, isCatalogueLoaded = false)?.let { return FoundSwapAsset(it) }
+
+        val tokenId = canonicalTokenId(identifier)
+        if (!awaitTokenCatalogue() || !TokenStore.swapAssetsLoaded) return null
+
+        return FoundSwapAsset(findSwapAsset(tokenId, isCatalogueLoaded = true))
+    }
+
+    private fun findSwapAsset(identifier: String, isCatalogueLoaded: Boolean): MApiSwapAsset? =
+        findLinkToken(
+            identifier,
+            TokenStore.swapAssets.orEmpty(),
+            activeLinkWallet() ?: return null,
+            isCatalogueLoaded,
+            // Without a cached swap catalogue, the store fills it with the tokens of the wallet
+            isListed = { TokenStore.tokens[it.tokenId]?.isFromBackend != false }
+        )?.takeIf { TokenStore.tokens[it.tokenId]?.isLpToken != true }
+
+    private suspend fun loadStakingToken(identifier: String): MToken? {
+        val tokenId = canonicalTokenId(identifier)
+        // A wallet without a TON address gets no staking data
+        awaitLinkData {
+            AccountStore.stakingData != null || AccountStore.activeAccount?.tonAddress == null
+        }
+
+        return findLinkToken(
+            tokenId,
+            TokenStore.tokens.values.filter {
+                it.isEarnAvailable && AccountStore.stakingData?.stakingState(it.tokenId) != null
+            },
+            activeLinkWallet() ?: return null,
+            isCatalogueLoaded = true,
+            isListed = { true }
+        )
+    }
+
+    private fun activeLinkWallet(): LinkWallet? = AccountStore.activeAccount?.let {
+        LinkWallet(
+            it.network,
+            it.byChain.keys,
+            BalanceStore.getBalances(it.accountId).orEmpty()
+        )
+    }
+
+    /** The SDK spells the address of a token ID as the catalogue does, such as a lower-case EVM address */
+    private suspend fun canonicalTokenId(identifier: String): String {
+        val chain = identifier.substringBefore(':').lowercase()
+        val address = identifier.substringAfter(':', missingDelimiterValue = "")
+        if (MBlockchain.valueOfOrNull(chain)?.isValidAddress(address) != true) return identifier
+
+        return buildTokenId(chain, address) ?: identifier
+    }
+
+    private suspend fun buildTokenId(chain: String, address: String): String? = try {
+        WalletCore.call(ApiMethod.Tokens.BuildTokenId(chain, address))
+    } catch (_: JSWebViewBridge.ApiError) {
+        null
+    }
+
+    private suspend fun awaitTokenCatalogue(): Boolean = try {
+        WalletCore.call(ApiMethod.Tokens.WaitDataPreload())
+        true
+    } catch (_: JSWebViewBridge.ApiError) {
+        false
+    }
+
+    private fun presentSend(deeplink: Deeplink.Send, source: DeeplinkOpenSource) {
+        val blockchain = deeplink.chain?.let { MBlockchain.valueOfOrNull(it) }
+        val nativeTokenId = blockchain?.nativeTokenId
+
+        val tokenId = deeplink.tokenId
+            ?.let { TokenStore.getToken(it, false)?.tokenId }
+            ?: nativeTokenId
+
+        val token = TokenStore.getToken(tokenId)
+        // The agent asks for the maximum the Send screen computes; no other link can
+        val isMaxAmount = deeplink.amount == "all" && source == DeeplinkOpenSource.AGENT
+        val amountString = deeplink.amount
+            ?.takeUnless { isMaxAmount }
+            ?.let { CoinUtils.toDecimalString(it, token?.decimals) }
+
+        presentInNavigation(
+            SendVC(
+                context,
+                tokenId,
+                InitialValues(
+                    address = deeplink.address,
+                    amount = amountString,
+                    binary = deeplink.binary,
+                    comment = deeplink.comment,
+                    init = deeplink.init,
+                    isMaxAmount = isMaxAmount
+                ),
+                shouldRequireFreshAuth = source.requiresFreshAuth
+            )
+        )
+    }
+
+    private fun presentTokenSend(token: MToken?, account: MAccount, source: DeeplinkOpenSource) {
+        if (token == null) return showLinkRefusal("\$unknown_token_address")
+
+        // An account has the native coins of its chains. Until the balances of a chain load, the other tokens it holds
+        // there are unknown.
+        val balances = BalanceStore.getBalances(account.accountId).orEmpty()
+        val isHeld = account.isChainSupported(token.chain) && (
+            token.tokenId == token.mBlockchain?.nativeTokenId ||
+                balances.containsKey(token.tokenId) ||
+                balances.keys.none { it.substringBefore(':') == token.chain }
+            )
+        if (!isHeld) return showLinkRefusal("\$dont_have_required_token")
+
+        presentInNavigation(
+            SendVC(
+                context,
+                token.tokenId,
+                shouldRequireFreshAuth = source.requiresFreshAuth
+            )
+        )
+    }
+
+    private fun presentTokenReceive(token: MToken?) {
+        if (token == null) return showLinkRefusal("\$unknown_token_address")
+        val receiveVC = ReceiveVC.createIfAvailable(
+            context,
+            token.mBlockchain,
+            singleChain = true,
+            tokenSymbol = token.symbol
+        ) ?: return showLinkRefusal("\$unsupported_chain")
+
+        presentInNavigation(receiveVC)
+    }
+
+    private fun presentTokenTrade(
+        found: FoundSwapAsset?,
+        action: TokenLinkAction,
+        account: MAccount
+    ) {
+        if (found == null) return showLinkRefusal("\$swap_service_unavailable")
+        val asset = found.asset ?: return showLinkRefusal("\$unknown_token_address")
+        val chain = asset.chain.orEmpty()
+        if (!account.isChainSupported(chain)) {
+            return showAlertOverTopVC(
+                LocaleController.getString("Unsupported Chain"),
+                LocaleController.getStringWithKeyValues(
+                    "\$token_chain_not_supported_by_wallet",
+                    listOf("%chain%" to (MBlockchain.valueOfOrNull(chain)?.displayName ?: chain))
+                )
+            )
+        }
+
+        when (action) {
+            TokenLinkAction.BUY -> TokenTradeVC.present(this, asset, TokenTradeDirection.BUY)
+            TokenLinkAction.SELL -> TokenTradeVC.present(this, asset, TokenTradeDirection.SELL)
+            else -> presentInNavigation(SwapVC(context, defaultSendingToken = asset))
+        }
+    }
+
+    private fun openTokenFutures(
+        deeplink: Deeplink.TokenAction,
+        source: DeeplinkOpenSource,
+        side: MApiPerpsSide
+    ) {
+        val identifier = deeplink.identifier
+        openLoadedLink(
+            deeplink,
+            source,
+            load = {
+                // Home can be ready before the first config arrives on a cold start
+                awaitLinkData { ConfigStore.isFuturesEnabled || ConfigStore.isFuturesDisabled }
+                loadFuturesLinkMarket(
+                    if (':' in identifier) loadLinkToken(identifier)?.symbol else identifier
+                )
+            }
+        ) { market ->
+            if (ConfigStore.isFuturesDisabled) return@openLoadedLink
+            when (market) {
+                is FuturesLinkMarket.Open -> presentInNavigation(
+                    FuturesOpenPositionVC(
+                        context,
+                        market.asset,
+                        side,
+                        market.asset.displayName ?: market.asset.symbol
+                    )
+                )
+
+                is FuturesLinkMarket.Refused -> showAlertOverTopVC(market.title, market.message)
+
+                null -> showLinkRefusal("PerpsUnavailable")
+            }
+        }
+    }
+
+    private fun showSwapRefusal(account: MAccount) {
+        showAlertOverTopVC(
+            null,
+            LocaleController.getString(
+                when {
+                    !account.isMainnet -> "Swap is not supported in Testnet."
+                    account.isHardware -> "Swap is not yet supported by Ledger."
+                    else -> "Swap is not supported on this account."
+                }
+            )
+        )
+    }
+
+    private fun showLinkRefusal(key: String) {
+        showAlertOverTopVC(LocaleController.getString("Error"), LocaleController.getString(key))
+    }
+
+    private fun presentToken(token: MToken?) {
+        if (token == null) return showLinkRefusal("\$unknown_token_address")
         val account = AccountStore.activeAccount ?: return
         val tokenVC = TokenVC(
             context,
@@ -1971,6 +2402,59 @@ class SplashVC(context: Context) :
         val nav = WNavigationController(window, PresentationConfig.PreferredFullScreen)
         nav.setRoot(tokenVC)
         window.present(nav)
+    }
+
+    /** A failed lookup is kept apart from an empty one: the collectible may well exist */
+    private suspend fun loadLinkNft(deeplink: Deeplink.Nft): Result<ApiNft?> = try {
+        Result.success(
+            WalletCore.call(
+                ApiMethod.Nft.FetchNftByAddress(
+                    chain = MBlockchain.ton,
+                    network = deeplink.network,
+                    nftAddress = deeplink.nftAddress
+                )
+            )
+        )
+    } catch (e: JSWebViewBridge.ApiError) {
+        // A malformed address fails the lookup as well, and no collectible has one
+        if (MBlockchain.ton.isValidAddress(deeplink.nftAddress)) {
+            Result.failure(e)
+        } else {
+            Result.success(null)
+        }
+    }
+
+    private fun presentNft(lookup: Result<ApiNft?>?) {
+        // No lookup means that it took too long
+        val error = if (lookup == null) {
+            MBridgeError.Type.SERVER_ERROR
+        } else {
+            (lookup.exceptionOrNull() as? JSWebViewBridge.ApiError)?.parsed
+        }
+        if (error != null) {
+            return showAlertOverTopVC(LocaleController.getString("Error"), error.toLocalized)
+        }
+        val nft = lookup?.getOrNull() ?: return showLinkRefusal("\$nft_not_found")
+        if (nft.ownerAddress.isNullOrBlank()) {
+            return showLinkRefusal("\$could_not_determine_address")
+        }
+        val nftVC = NftVC(
+            context,
+            showingAccountId = AccountStore.activeAccountId ?: return,
+            nft = nft,
+            collectionNFTs = listOf(nft),
+            shouldShowOwner = true
+        )
+        val window = window ?: return
+        val tabsVC = window.topViewController as? ITabsVC
+        when {
+            tabsVC != null -> tabsVC.mainNavigationController?.push(nftVC)
+
+            window.navigationControllers.size == 1 -> window.topNavigationController?.push(nftVC)
+
+            // The sheet on top may be too low for it
+            else -> presentInNavigation(nftVC)
+        }
     }
 
     private fun presentDomainRenewal(nft: ApiNft) {
@@ -1999,6 +2483,16 @@ class SplashVC(context: Context) :
             }
 
             WalletEvent.AppForeground -> handleDeeplinkIfRequired()
+
+            WalletEvent.ConfigReceived -> if (nextDeeplink?.deeplink is Deeplink.FuturesPosition) {
+                handleDeeplinkIfRequired()
+            }
+
+            WalletEvent.FuturesAvailabilityChanged -> WalletNotificationChannels.ensure(context)
+
+            WalletEvent.OperationsUpdated -> if (nextDeeplink?.deeplink is Deeplink.Operation) {
+                handleDeeplinkIfRequired()
+            }
 
             is WalletEvent.AccountChanged, WalletEvent.AccountChangeAborted -> {
                 if (isWindowDestroyed) return

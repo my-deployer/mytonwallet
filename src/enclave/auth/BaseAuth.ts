@@ -1,5 +1,5 @@
 import type { AuthType, EnclaveSession } from '../../global/types';
-import type { SimpleStorage } from '../types';
+import type { AuthRecords, AuthSetup, SimpleStorage, StorageKey } from '../types';
 
 import { hexFromByteArray } from '../../util/casting';
 import { randomBytes } from '../../util/random';
@@ -18,6 +18,7 @@ type KeyMaterial = ArrayBuffer | [passcode: string, salt: string, iterations: nu
 
 export default abstract class BaseAuth {
   readonly abstract type: AuthType;
+  readonly abstract storageKeys: readonly StorageKey[];
 
   #session?: SessionWithKey;
   #sessionTimeout?: ReturnType<typeof setTimeout>;
@@ -25,11 +26,20 @@ export default abstract class BaseAuth {
   constructor(protected storage: SimpleStorage) {
   }
 
-  abstract setup(passcode?: string, isLong?: boolean, usageCount?: number): Promise<EnclaveSession>;
+  /** `isBackedByPasscode`: a passcode auth unlocks the same master key and stays after this setup */
+  abstract setup(
+    passcode?: string, isLong?: boolean, usageCount?: number, isBackedByPasscode?: boolean,
+  ): Promise<AuthSetup>;
 
-  abstract authorize(isLong?: boolean, passcode?: string, usageCount?: number): Promise<EnclaveSession>;
+  abstract authorize(
+    isLong?: boolean, passcode?: string, usageCount?: number, isBackedByPasscode?: boolean,
+  ): Promise<EnclaveSession>;
 
-  abstract destroy(): Promise<void>;
+  /** `records`: what this auth held under its `storageKeys`, read before the removal that precedes this call */
+  destroy(_records?: AuthRecords) {
+    this.clearSession();
+    return Promise.resolve();
+  }
 
   getKey(token: string, isEncryptOnly = false): CryptoKey {
     const session = this.#session;

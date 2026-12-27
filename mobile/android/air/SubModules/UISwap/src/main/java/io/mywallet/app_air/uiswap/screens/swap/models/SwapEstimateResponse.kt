@@ -1,7 +1,9 @@
 package io.mywallet.app_air.uiswap.screens.swap.models
 
 import io.mywallet.app_air.uicomponents.helpers.Rate
+import io.mywallet.app_air.uiswap.screens.swap.NativeFeeGate
 import io.mywallet.app_air.uiswap.screens.swap.helpers.SwapHelpers
+import io.mywallet.app_air.uiswap.screens.swap.resolveNativeFeeGate
 import io.mywallet.app_air.walletbasecontext.utils.max
 import io.mywallet.app_air.walletbasecontext.utils.smartDecimalsCount
 import io.mywallet.app_air.walletbasecontext.utils.toString
@@ -15,6 +17,7 @@ import io.mywallet.app_air.walletcore.moshi.MApiGaslessCexDepositEstimate
 import io.mywallet.app_air.walletcore.moshi.MApiSwapCexEstimateResponse
 import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateResponse
 import io.mywallet.app_air.walletcore.moshi.MApiSwapHint
+import io.mywallet.app_air.walletcore.moshi.MApiSwapRouteQuote
 import io.mywallet.app_air.walletcore.moshi.MDieselStatus
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -30,10 +33,15 @@ data class SwapEstimateResponse(
     val hint: MApiSwapHint? = null,
     /** Tester-only estimate fan-out summary from the backend `debug.summary` field. */
     val debugSummary: String? = null,
-    val cexDepositDiesel: MApiGaslessCexDepositEstimate? = null
+    val cexDepositDiesel: MApiGaslessCexDepositEstimate? = null,
+    /**
+     * Set when no provider quotes the pair and the backend quoted it as a route of hops through native coins. The fee
+     * is then that of its first hop, and the amounts, the minimum and the impact are the whole route's.
+     */
+    val swapRoute: MApiSwapRouteQuote? = null
 ) {
-    private val fromAmountDec = cex?.fromAmount ?: dex?.fromAmount
-    private val toAmountDec = cex?.toAmount ?: dex?.toAmount
+    private val fromAmountDec = cex?.fromAmount ?: dex?.fromAmount ?: swapRoute?.value?.fromAmount
+    private val toAmountDec = cex?.toAmount ?: dex?.toAmount ?: swapRoute?.value?.toAmount
 
     val dieselStatus: MDieselStatus?
         get() = dex?.dieselStatus ?: cexDepositDiesel?.status
@@ -67,8 +75,10 @@ data class SwapEstimateResponse(
         }
 
     private val toAmountMin =
-        CoinUtils.fromDecimal(dex?.toMinAmount ?: toAmountDec, request.tokenToReceive.decimals)
-            ?: BigInteger.ZERO
+        CoinUtils.fromDecimal(
+            dex?.toMinAmount ?: swapRoute?.value?.toMinAmount ?: toAmountDec,
+            request.tokenToReceive.decimals
+        ) ?: BigInteger.ZERO
 
     internal val fromAmountMin =
         cex?.fromMin?.let { fromMin ->
@@ -101,8 +111,15 @@ data class SwapEstimateResponse(
         )
     )*/
 
+    val impact: Double?
+        get() = dex?.impact ?: swapRoute?.value?.impact
+
+    /** The exchange whose terms the user accepts: that of a CEX quote, or of any hop of a route */
+    val exchange: MApiSwapCexEstimateResponse?
+        get() = cex ?: swapRoute?.exchange
+
     // The swap service reports an impact the venue does not measure as a negative number
-    val priceImpactFmt = (dex?.impact ?: 0.0).takeIf { it >= 0 }?.let {
+    val priceImpactFmt = (impact ?: 0.0).takeIf { it >= 0 }?.let {
         it.toString(
             decimals = 2,
             currency = "",
@@ -135,9 +152,23 @@ data class SwapEstimateResponse(
             )
         }
 
-    val isEnoughBalance: Boolean
+    /** Null while the amount or the fee is unknown: the swap can't go ahead then, but nothing is short */
+    val isEnoughBalance: Boolean?
         get() {
             if (swapType == SwapType.CROSS_CHAIN_TO_WALLET) return true
+            if (fromAmount == null) return null
+
+            // Only a missing fee is unknown: a known one without a native part, like an EVM
+            // paymaster's, takes none of the native balance
+            val nativeFee = explainedFee.fullFee?.let { it.networkTerms?.native ?: BigInteger.ZERO }
+            val feeGate = resolveNativeFeeGate(
+                fee = nativeFee,
+                // The wallet holds none of a native token missing from its balances
+                nativeBalance = request.wallet.balances[request.nativeTokenToSend.tokenId]
+                    ?: BigInteger.ZERO,
+                isSourceChainSupported = request.tokenToSendIsSupported
+            )
+            if (feeGate == NativeFeeGate.Unknown) return null
 
             val maxAmount = SwapHelpers.calcSwapMaxBalance(
                 request.tokenToSend,
@@ -146,12 +177,7 @@ data class SwapEstimateResponse(
                 request.wallet.balances,
                 this
             )
-            if (fromAmount == null) return false
-            val nativeBalance = request.wallet.balances[request.tokenToSend.nativeToken?.tokenId]
-            if (nativeBalance == null) return false
-
-            return fromAmount <= maxAmount &&
-                (explainedFee.fullFee?.networkTerms?.native ?: BigInteger.ZERO) <= nativeBalance
+            return fromAmount <= maxAmount && feeGate == NativeFeeGate.Ok
         }
 
     val isAmountGreaterThanBalance: Boolean
@@ -163,7 +189,7 @@ data class SwapEstimateResponse(
 
     val hasInsufficientFeeError: Boolean
         get() {
-            return !isEnoughBalance &&
+            return isEnoughBalance == false &&
                 !isAmountGreaterThanBalance &&
                 dieselStatus != MDieselStatus.NOT_AUTHORIZED &&
                 dieselStatus != MDieselStatus.PENDING_PREVIOUS
@@ -183,12 +209,7 @@ data class SwapEstimateResponse(
         }
 
     val shouldShowPriceImpactWarning: Boolean
-        get() {
-            dex?.impact?.let { impact ->
-                return impact > MAX_PRICE_IMPACT_VALUE
-            }
-            return false
-        }
+        get() = (impact ?: return false) > MAX_PRICE_IMPACT_VALUE
 
     private fun amountFmt(amount: BigInteger?, token: IApiToken): String = amount?.toString(
         decimals = token.decimals,

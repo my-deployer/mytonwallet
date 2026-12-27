@@ -9,7 +9,11 @@ import { ContentTab } from '../../../../global/types';
 
 import { TELEGRAM_GIFTS_SUPER_COLLECTION } from '../../../../config';
 import { getCollectionKey } from '../../../../global/helpers/nfts';
-import { selectActivityHistoryIds, selectCurrentAccountId } from '../../../../global/selectors';
+import {
+  selectActivityHistoryIds,
+  selectCurrentAccountId,
+  selectHomeActivityPreviewLimit,
+} from '../../../../global/selectors';
 import getTestId from '../../../../util/getTestId';
 import { getUiAddon } from '../../../../addons';
 
@@ -30,7 +34,6 @@ import styles from './PortraitWalletOverview.module.scss';
 
 const TOKENS_LIMIT = 4;
 const NFTS_LIMIT = 6;
-const ACTIVITIES_LIMIT = 5;
 
 const ALL_COLLECTIBLES_TAB_INDEX = 0;
 
@@ -45,6 +48,7 @@ interface OwnProps {
 
 interface StateProps {
   hasActivity: boolean;
+  activitiesLimit: number;
 }
 
 function PortraitWalletOverview({
@@ -53,10 +57,11 @@ function PortraitWalletOverview({
   visibleCollectionTabs,
   collectiblesMenuItems,
   hasActivity,
+  activitiesLimit,
   onCollectiblesMenuItemClick,
   onStakedTokenClick,
 }: OwnProps & StateProps) {
-  const { setActiveContentTab } = getActions();
+  const { setActiveContentTab, setHomeActivityPreviewLimit } = getActions();
 
   const lang = useLang();
   const { Header: AddonHeader, Section: AddonSection } = getUiAddon()?.wallet ?? {};
@@ -107,6 +112,10 @@ function PortraitWalletOverview({
 
   const handleShowAllActivity = useLastCallback(() => {
     setActiveContentTab({ tab: ContentTab.Activity });
+  });
+
+  const handleActivitiesLimitChange = useLastCallback((limit: number) => {
+    setHomeActivityPreviewLimit({ limit });
   });
 
   return (
@@ -169,12 +178,14 @@ function PortraitWalletOverview({
 
       <OverviewCell
         caption={lang('Activity')}
-        showAllIcon="showAll"
+        showAllIcon="actions"
         showAllLabel={lang('Show All Actions')}
         showAllTestId={getTestId('home_activity_show_all')}
+        showAllLimit={activitiesLimit}
         onShowAllClick={hasActivity ? handleShowAllActivity : undefined}
+        onShowAllLimitChange={handleActivitiesLimitChange}
       >
-        <Activities isActive isWidget limit={ACTIVITIES_LIMIT} />
+        <Activities isActive isWidget limit={activitiesLimit} />
       </OverviewCell>
 
       <OverviewCell caption={lang('Explore')}>
@@ -191,6 +202,7 @@ export default memo(
 
       return {
         hasActivity: Boolean(accountId && selectActivityHistoryIds(global, accountId)?.length),
+        activitiesLimit: selectHomeActivityPreviewLimit(global),
       };
     },
     (global, _, stickToFirst) => stickToFirst(selectCurrentAccountId(global)),

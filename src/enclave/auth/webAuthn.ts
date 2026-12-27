@@ -44,12 +44,7 @@ const CREDENTIAL_TIMEOUT = 120000;
 const SECRET_SIZE = 32;
 const PRF_SALT = new TextEncoder().encode(APP_NAME);
 
-/**
- * `persistParams` runs before any second prompt, so a credential the authenticator has already
- * minted is recorded even when the secret never arrives. Handing it in rather than returning it
- * keeps the order out of the caller's hands.
- */
-export async function setup(persistParams: (params: CredentialParams) => Promise<void>): Promise<ArrayBuffer> {
+export async function setup(): Promise<{ params: CredentialParams; secret: ArrayBuffer }> {
   const userHandleSecret = randomBytes(SECRET_SIZE);
   const options = buildCreateCredentialOptions(userHandleSecret);
   const credential = requireCredential(await navigator.credentials.create(options), 'Credential');
@@ -60,15 +55,15 @@ export async function setup(persistParams: (params: CredentialParams) => Promise
   const secretMethod = pickSecretMethod(extensionResults);
   const params = { credentialId, transports, secretMethod };
 
-  await persistParams(params);
-
   // A registration does not always carry the secret it enables. `prf.enabled` answers whether the
   // PRF may be used with this credential, not whether it was evaluated now: an authenticator that
   // cannot evaluate one during registration reports it enabled and returns no output, which the
   // spec answers with "you could still try evaluating the PRF in an assertion". `hmacGetSecret` and
   // `getCredBlob` are assertion outputs and are never present at registration at all. Whichever
   // method is in play, the fallback costs a second prompt, and only for the credentials that need it.
-  return extractSecret(secretMethod, extensionResults, userHandleSecret) ?? authorize(params);
+  const secret = extractSecret(secretMethod, extensionResults, userHandleSecret) ?? await authorize(params);
+
+  return { params, secret };
 }
 
 function buildCreateCredentialOptions(userHandleSecret: Uint8Array): CredentialCreationOptions {

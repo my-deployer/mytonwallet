@@ -2,7 +2,8 @@ import './settings';
 
 import type { GlobalState } from '../../types';
 
-import { addActionHandler } from '../../index';
+import { enclave } from '../../../enclave';
+import { addActionHandler, getGlobal, setGlobal } from '../../index';
 
 jest.mock('../../index', () => ({
   addActionHandler: jest.fn(),
@@ -20,7 +21,7 @@ jest.mock('../../../api', () => ({
 }));
 
 jest.mock('../../../enclave', () => ({
-  enclave: {},
+  enclave: { migrateAuth: jest.fn() },
 }));
 
 jest.mock('../../../util/langProvider', () => ({
@@ -29,7 +30,7 @@ jest.mock('../../../util/langProvider', () => ({
 
 jest.mock('../../../util/switchTheme', () => jest.fn());
 
-type ActionHandler = (global: GlobalState, actions: AnyLiteral, payload?: AnyLiteral) => GlobalState;
+type ActionHandler = (global: GlobalState, actions: AnyLiteral, payload?: AnyLiteral) => MaybePromise<GlobalState>;
 
 function getHandler(name: string): ActionHandler {
   const call = (addActionHandler as jest.Mock).mock.calls.find(([actionName]) => actionName === name);
@@ -37,7 +38,7 @@ function getHandler(name: string): ActionHandler {
 }
 
 function setIsAutoConfirmEnabled(global: Partial<GlobalState>, isEnabled: boolean) {
-  return getHandler('setIsAutoConfirmEnabled')(global as GlobalState, {}, { isEnabled });
+  return getHandler('setIsAutoConfirmEnabled')(global as GlobalState, {}, { isEnabled }) as GlobalState;
 }
 
 describe('setIsAutoConfirmEnabled', () => {
@@ -63,5 +64,22 @@ describe('setIsAutoConfirmEnabled', () => {
 
     expect(result.settings.isAutoConfirmEnabled).toBe(true);
     expect(result.enclaveSession).toBe(enclaveSession);
+  });
+});
+
+describe('changePasscode', () => {
+  it('names the full disk when the new passcode cannot be saved', async () => {
+    const global = { auth: {}, enclaveSession: { token: 'passcode:aa' } } as unknown as GlobalState;
+    jest.mocked(getGlobal).mockReturnValue(global);
+    jest.mocked(setGlobal).mockImplementation((next) => jest.mocked(getGlobal).mockReturnValue(next));
+    jest.mocked(enclave.migrateAuth).mockRejectedValueOnce(new Error('database or disk is full'));
+    const showError = jest.fn();
+    const onSuccess = jest.fn();
+
+    const payload = { passcode: '1234', enclaveToken: 'passcode:aa', onSuccess };
+    await getHandler('changePasscode')(global, { showError }, payload);
+
+    expect(showError).toHaveBeenCalledWith({ error: '$wallet_storage_full' });
+    expect(onSuccess).not.toHaveBeenCalled();
   });
 });

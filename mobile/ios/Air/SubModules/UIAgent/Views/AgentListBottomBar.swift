@@ -259,9 +259,18 @@ public final class AgentListBottomBar: UIView {
         // which comes in as Stop rather than out of the arrow
         let isChatComposer = expansion > 0.5
         if isChatComposer { applyHandoffStop() }
-        composerView.isSendAlwaysShown = isChatComposer
+        composerView.isSendAlwaysShown = isChatComposer || keepsSendWithSuggestions
         if !isChatComposer { applyHandoffStop() }
         setNeedsLayout()
+    }
+
+    /// While the suggestions show over the list's field, they offer support, so no headset stands beside the field,
+    /// which keeps Send in place instead, dimmed while it is empty
+    public var keepsSendWithSuggestions = false {
+        didSet {
+            guard keepsSendWithSuggestions != oldValue else { return }
+            composerView.isSendAlwaysShown = expansion > 0.5 || keepsSendWithSuggestions
+        }
     }
 
     /// Routes Stop to the chat whose composer the field stands in for

@@ -1,6 +1,7 @@
 import Foundation
 import NativeEnclave
 import WalletContext
+import WalletKeychain
 
 private let legacyLog = Log("AuthSupportLegacy")
 
@@ -121,6 +122,10 @@ enum AuthSupportLegacy {
     }
 
     static func retryCleanupAfterCommittedMigration() async {
+        // A successful unlock and a present secret do not prove that the same key can decrypt it.
+        guard KeychainHelper.walletAccessGroupMigrationReport?.shouldDeferLegacyCleanup != true else {
+            return
+        }
         guard !EnclaveManager.configuredAuthTypes().isEmpty else {
             legacyLog.error("skipping committed migration reconciliation: enclave has no configured auth")
             return

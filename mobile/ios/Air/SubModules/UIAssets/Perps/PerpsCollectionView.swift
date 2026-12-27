@@ -9,6 +9,12 @@ final class PerpsCollectionView: UICollectionView, UICollectionViewDelegate {
     private struct Row: Hashable { let section: String; let item: String }
     var onNearBottom: (() -> Void)?
     private var sections: [any Provider] = []
+    /// The latest update while the list is pulled past an edge or bounces back from it, which waits for the list to be
+    /// back: applied there, it would snap the list back at once. One that drops a row the list shows doesn't wait.
+    private var pendingUpdate: (sections: [any Provider], animatingDifferences: Bool)?
+    /// Whether a finger moves the list or the list still moves after one, as the scroll view tells; a test, which has no
+    /// finger, tells it instead
+    var isMovedByHand: (UIScrollView) -> Bool = { $0.isTracking || $0.isDecelerating }
     private var source: UICollectionViewDiffableDataSource<String, Row>!
     private lazy var dateRefreshController = ActivityDateRefreshController(collectionView: self)
 
@@ -53,7 +59,15 @@ final class PerpsCollectionView: UICollectionView, UICollectionViewDelegate {
         else { dateRefreshController.stop() }
     }
 
+    /// The items of the rows the list shows, in order
+    var shownItemIdentifiers: [String] { source.snapshot().itemIdentifiers.map(\.item) }
+
     func update(sections: [any Provider], animatingDifferences: Bool = false) {
+        if isPastEdge, servesEveryShownRow {
+            pendingUpdate = (sections, animatingDifferences || pendingUpdate?.animatingDifferences == true)
+            return
+        }
+        pendingUpdate = nil
         self.sections = sections
         var snapshot = NSDiffableDataSourceSnapshot<String, Row>()
         for section in sections {
@@ -69,9 +83,42 @@ final class PerpsCollectionView: UICollectionView, UICollectionViewDelegate {
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        applyPendingUpdate()
         if scrollView.contentOffset.y + scrollView.bounds.height > scrollView.contentSize.height - 300 {
             onNearBottom?()
         }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { applyPendingUpdate() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        applyPendingUpdate()
+    }
+
+    /// Whether the sections the list draws its rows from, which an update may have changed in place, still have every row
+    /// the list shows. Without one, the list would be left with a row it can't draw.
+    private var servesEveryShownRow: Bool {
+        let shown = source.snapshot()
+        return shown.sectionIdentifiers.allSatisfy { id in
+            guard let section = sections.first(where: { $0.id == id }) else { return false }
+            let items = Set(section.itemIdentifiers)
+            return shown.itemIdentifiers(inSection: id).allSatisfy { items.contains($0.item) }
+        }
+    }
+
+    /// Whether the finger pulls the list past its top or bottom, or the list bounces back from there
+    private var isPastEdge: Bool {
+        guard isMovedByHand(self) else { return false }
+        let top = -adjustedContentInset.top
+        let bottom = max(top, contentSize.height + adjustedContentInset.bottom - bounds.height)
+        return contentOffset.y < top - 0.5 || contentOffset.y > bottom + 0.5
+    }
+
+    private func applyPendingUpdate() {
+        guard let pending = pendingUpdate, !isPastEdge else { return }
+        update(sections: pending.sections, animatingDifferences: pending.animatingDifferences)
     }
 
     private func provider(at index: IndexPath) -> (any Provider, String)? {

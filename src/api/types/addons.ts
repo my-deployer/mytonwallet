@@ -11,6 +11,9 @@ export interface ApiAddonStorageKeys {}
 
 export interface ApiAddonMethods {}
 
+/** Fields an addon reads from the backend config */
+export interface ApiAddonBackendConfigFields {}
+
 /** Fields an addon adds to `updateConfig`, which the native apps read */
 export interface ApiAddonConfigFields {}
 

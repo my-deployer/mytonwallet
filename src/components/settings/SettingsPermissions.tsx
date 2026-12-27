@@ -34,7 +34,7 @@ import Transition from '../ui/Transition';
 import RevokeApprovalModal from './RevokeApprovalModal';
 import SettingsHeader from './SettingsHeader';
 
-import receiveStyles from '../receive/ReceiveModal.module.scss';
+import tabStyles from '../common/ChainTabs.module.scss';
 import styles from './Settings.module.scss';
 import permStyles from './SettingsPermissions.module.scss';
 
@@ -68,7 +68,7 @@ function SettingsPermissions({
   const tabs = useMemo<TabWithProperties[]>(() => permissionChains.map((chain, index) => ({
     id: index,
     title: getChainTitle(chain),
-    className: buildClassName(receiveStyles.tab, receiveStyles[chain]),
+    className: buildClassName(tabStyles.tab, tabStyles[chain]),
   })), [permissionChains]);
 
   const [activeTabIndex, setActiveTabIndex] = useState(0);
@@ -297,8 +297,8 @@ function SettingsPermissions({
           <TabList
             tabs={tabs}
             activeTab={activeTabIndex}
-            className={receiveStyles.tabs}
-            overlayClassName={buildClassName(receiveStyles.tabsOverlay, receiveStyles[activeChain])}
+            className={tabStyles.tabs}
+            overlayClassName={buildClassName(tabStyles.tabsOverlay, tabStyles[activeChain])}
             onSwitchTab={handleSwitchTab}
             isActive={isActive}
           />

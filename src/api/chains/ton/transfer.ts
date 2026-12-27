@@ -1,4 +1,6 @@
-import { Address, beginCell, Cell, internal, SendMode, storeMessageRelaxed } from '@ton/core';
+import {
+  Address, beginCell, Cell, comment as buildComment, external, internal, SendMode, storeMessageRelaxed,
+} from '@ton/core';
 import { WalletContractV5R1 } from '@ton/ton/dist/wallets/WalletContractV5R1';
 
 import type { DieselStatus } from '../../../global/types';
@@ -13,6 +15,7 @@ import type {
   ApiMfa,
   ApiNetwork,
   ApiParsedPayload,
+  ApiProviderPaymentProof,
   ApiSignedTransfer,
   ApiSubmitGasfullTransferOptions,
   ApiSubmitGasfullTransferResult,
@@ -44,22 +47,23 @@ import { CircuitOpenError } from '../../../util/circuitBreaker';
 import { fromDecimal, toDecimal } from '../../../util/decimals';
 import { getToncoinAmountForTransfer } from '../../../util/fee/getTonOperationFees';
 import { explainApiTransferFee, getDieselTokenAmount, isDieselAvailable } from '../../../util/fee/transferFee';
+import { classifyFetchFailure } from '../../../util/fetch';
 import { omit, pick, split } from '../../../util/iteratees';
 import { logDebug, logDebugError } from '../../../util/logs';
 import { getNativeToken } from '../../../util/tokens';
 import { getMaxMessagesInTransaction, isTokenTransferPayload } from '../../../util/ton/transfer';
+import { packBytesAsSnakeCell } from './util';
 import { getTonRefusalReason, TonBroadcastRefusedError, TonBroadcastUnknownError } from './util/broadcastOutcome';
 import { logDeploymentStateDrift } from './util/deploymentStateDrift';
 import { parsePayloadSlice } from './util/metadata';
 import { waitUntilWalletSeqnoChanges } from './util/sendBocRetry';
-import { sendExternal } from './util/sendExternal';
+import { getExternalMsgHashNormalized, sendExternal } from './util/sendExternal';
 import { createMfaWalletActions, getSigner } from './util/signer';
 import {
-  commentToBytes,
+  areAddressesEqual,
   getOurFeePayload,
   getTonClient,
   getWalletPublicKey,
-  packBytesAsSnakeCell,
   packBytesAsSnakeForEncryptedData,
   parseAddress,
   parseBase64,
@@ -67,14 +71,17 @@ import {
 } from './util/tonCore';
 import { getMfaExtensionSeqno, getMfaFees, resolveMfaExtensionAddress } from './contracts/util';
 import { fetchStoredChainAccount, fetchStoredWallet, updateStoredAccount } from '../../common/accounts';
+import { getIsKnownAddressListLoaded, getKnownAddressInfo } from '../../common/addresses';
 import { callBackendGet } from '../../common/backend';
+import { publishSignedMfaRequest } from '../../common/mfa';
 import { DIESEL_NOT_AVAILABLE } from '../../common/other';
 import { withoutTransferConcurrency } from '../../common/preventTransferConcurrency';
+import { broadcastProviderPayment } from '../../common/providerPayment';
 import { getTokenByAddress } from '../../common/tokens';
 import { MINUTE, SEC } from '../../constants';
 import { ApiServerError, getPreSendError, handleServerError } from '../../errors';
 import { checkHasTransaction, fetchHasTransaction } from './activities';
-import { resolveAddress } from './address';
+import { normalizeAddress, resolveAddress } from './address';
 import {
   ATTEMPTS,
   FEE_FACTOR,
@@ -115,7 +122,8 @@ async function getMfaExtensionSeqnoWithFallback(
     return await getMfaExtensionSeqno(network, storedExtensionAddress, signal, demand);
   } catch (err) {
     throwIfAborted(signal);
-    const resolved = await resolveMfaExtensionAddress(network, walletAddress, signal);
+    const resolved = await resolveMfaExtensionAddress(network, walletAddress, signal).catch(() => undefined);
+    throwIfAborted(signal);
     if (!resolved) throw err;
 
     try {
@@ -201,11 +209,7 @@ function rememberWalletInfo(network: ApiNetwork, address: string, info: ApiWalle
   });
 }
 
-function consumeCachedWalletInfo(network: ApiNetwork, address: string, allowInFlight = false) {
-  if (!allowInFlight && isTransferInFlight(network, address)) {
-    return undefined;
-  }
-
+function consumeCachedWalletInfo(network: ApiNetwork, address: string) {
   const cacheKey = getWalletInfoCacheKey(network, address);
   const info = readCachedWalletInfo(network, address);
   if (info) {
@@ -429,7 +433,10 @@ export async function checkTransactionDraft(
     });
     if (mfaExtensionSeqno !== undefined) {
       result.explainedFee.canTransferFullBalance = false;
+      result.mfaRefill = { toAddress: account.byChain.ton.mfa!.address, amount: signingResult.mfaRefill! };
     }
+
+    addLateKnownAddressInfo(network, result);
 
     return isEnoughBalance ? result : {
       ...result,
@@ -448,7 +455,7 @@ function estimateDiesel(
   address: string,
   tokenAddress: string,
   toncoinAmount: string,
-  isW5?: boolean,
+  isW5: boolean,
   isStars?: boolean,
   signal?: AbortSignal,
 ) {
@@ -463,7 +470,10 @@ function estimateDiesel(
 }
 
 export async function checkToAddress(network: ApiNetwork, toAddress: string, signal?: AbortSignal) {
-  const resolved = await resolveAddress(network, toAddress, undefined, signal);
+  const resolved = await resolveAddress(network, toAddress, undefined, signal).catch((err) => {
+    throwIfAborted(signal);
+    return err instanceof CircuitOpenError ? { error: ApiCommonError.ServerError } : handleServerError(err);
+  });
   if ('error' in resolved) return resolved;
   toAddress = resolved.address;
 
@@ -489,6 +499,17 @@ export async function checkToAddress(network: ApiNetwork, toAddress: string, sig
   }
 
   return result;
+}
+
+/** Fills in the flags `checkToAddress` left unknown, once the known-address list has loaded during the rest of a draft */
+export function addLateKnownAddressInfo(network: ApiNetwork, result: ApiCheckTransactionDraftResult) {
+  if (!result.isKnownAddressListMissing || !getIsKnownAddressListLoaded()) return;
+
+  const known = getKnownAddressInfo(normalizeAddress(result.resolvedAddress!, network));
+  result.isKnownAddressListMissing = undefined;
+  result.addressName ??= known?.name;
+  result.isMemoRequired = known?.isMemoRequired;
+  result.isScam = known?.isScam;
 }
 
 export async function submitGasfullTransfer(
@@ -553,7 +574,7 @@ export async function submitGasfullTransfer(
       let clearInBackground = false;
 
       try {
-        const cachedWalletInfo = consumeCachedWalletInfo(network, fromAddress, true);
+        const cachedWalletInfo = consumeCachedWalletInfo(network, fromAddress);
         const walletInfo = cachedWalletInfo ?? await getWalletInfo(network, wallet);
 
         const { seqno, balance: toncoinBalance, isInitialized } = walletInfo;
@@ -576,12 +597,24 @@ export async function submitGasfullTransfer(
             tokenAddress,
           },
         }];
+        const deposit = options.providerPayment;
+        const mfa = account.byChain.ton.mfa;
+        if (deposit && (deposit.mfaRefill
+          ? !mfa || !areAddressesEqual(deposit.mfaRefill.toAddress, mfa.address) : mfa)) {
+          return { error: 'PerpsReviewChanged' };
+        }
+        // V1 wallets and the first transfer of older wallet versions sign only the sequence number
+        const { version } = account.byChain.ton;
+        const hasSignedDeadline = seqno > 0 && version && !version.startsWith('simple');
+        const validUntil = deposit && hasSignedDeadline ? Math.floor(deposit.expiresAt / SEC) : undefined;
         const signingResult = await signTransaction({
           account,
           accountId,
           messages,
           seqno,
           signer,
+          expireAt: validUntil,
+          expectedMfaRefill: deposit?.mfaRefill?.amount,
           doPayFeeFromAmount: isFullTonTransfer,
           mfaExtensionSeqno,
         });
@@ -590,10 +623,28 @@ export async function submitGasfullTransfer(
 
         if (mfaRequest) {
           const refillAmount = signingResult.mfaRefill ?? 0n;
-          const networkFee = getMfaFinalNetworkFee(signingResult);
+          const networkFee = getMfaFinalNetworkFee(signingResult.mfaNetworkFee);
           const effectiveBalance = toncoinBalance + (signingResult.mfaFee ?? 0n);
           if (effectiveBalance < toncoinAmount + refillAmount + networkFee) {
             return { error: ApiTransactionError.InsufficientBalance };
+          }
+          if (deposit && mfaExtensionSeqno !== undefined && account.byChain.ton.mfa) {
+            const proof = {
+              txId: mfaRequest.payload.hash().toString('base64'), from: fromAddress, seqno: mfaExtensionSeqno,
+              extension: account.byChain.ton.mfa.address,
+            };
+            return await broadcastProviderPayment(network, deposit, () => ({
+              origin: 'ton', proof, retryKey: `mfa:${proof.from}:${proof.extension}:${proof.seqno}`,
+            }), async () => {
+              try {
+                return await publishSignedMfaRequest(accountId, 'ton', mfaRequest);
+              } catch (err) {
+                if (err instanceof ApiServerError && classifyFetchFailure(err.statusCode) === 'terminal') {
+                  return { error: getPreSendError(err) };
+                }
+                throw err;
+              }
+            });
           }
           return { mfaRequest, ...(reserveKeyRegistration && { localActivityParams: { reserveKeyRegistration } }) };
         }
@@ -623,13 +674,29 @@ export async function submitGasfullTransfer(
         }
 
         const client = getTonClient(network);
-        const { msgHash, msgHashNormalized } = await sendExternal(
-          client,
-          wallet,
-          transaction,
-          undefined,
-          isInitialized,
-        );
+        const broadcast = async () => {
+          const { msgHash, msgHashNormalized } = await sendExternal(
+            client, wallet, transaction, undefined, isInitialized,
+          );
+          return {
+            txId: msgHashNormalized,
+            msgHashForCexSwap: msgHash,
+            localActivityParams: {
+              externalMsgHashNorm: msgHashNormalized,
+              encryptedComment,
+              ...(reserveKeyRegistration && { reserveKeyRegistration }),
+            },
+          };
+        };
+        const result = await broadcastProviderPayment(network, deposit, () => ({
+          origin: 'ton',
+          retryKey: hasSignedDeadline ? undefined : `wallet:${fromAddress}:${seqno}`,
+          proof: {
+            txId: getExternalMsgHashNormalized(external({ to: wallet.address, body: transaction })),
+            from: fromAddress, seqno, validUntil,
+          },
+        }), broadcast);
+        if ('error' in result) return result;
 
         finalizeInBackground(async () => {
           try {
@@ -640,15 +707,7 @@ export async function submitGasfullTransfer(
         });
         clearInBackground = true;
 
-        return {
-          txId: msgHashNormalized,
-          msgHashForCexSwap: msgHash,
-          localActivityParams: {
-            externalMsgHashNorm: msgHashNormalized,
-            encryptedComment,
-            ...(reserveKeyRegistration && { reserveKeyRegistration }),
-          },
-        };
+        return result;
       } finally {
         if (!clearInBackground) {
           clearTransferInFlight(network, fromAddress);
@@ -660,6 +719,18 @@ export async function submitGasfullTransfer(
 
     return { error: resolveTransactionError(err) };
   }
+}
+
+export async function isProviderPaymentPending(network: ApiNetwork, proof: ApiProviderPaymentProof) {
+  if (!('seqno' in proof)) throw new Error('Invalid TON payment');
+  const { from, extension, seqno, validUntil } = proof;
+  if (extension) {
+    return await getMfaExtensionSeqnoWithFallback(network, Address.parse(from), extension) <= seqno;
+  }
+  if (await getWalletSeqno(network, from) > seqno) return false;
+  if (validUntil === undefined) return true;
+  const state = await getTonClient(network).getAddressInfo(from);
+  return !(state.sync_utime >= validUntil);
 }
 
 export async function submitGaslessTransfer(
@@ -761,8 +832,7 @@ async function convertPayloadToCell(
       return makeEncryptedCommentPayload(payload.text, network, toAddress, signer);
     }
 
-    // This is what @ton/core does under the hood when a string payload is passed to `internal()`
-    return { cell: packBytesAsSnakeCell(commentToBytes(payload.text)) };
+    return { cell: buildComment(payload.text) };
   }
 
   if (payload.type === 'base64') {
@@ -1071,7 +1141,7 @@ async function submitMultiTransferInternal(
       let clearInBackground = false;
 
       try {
-        const cachedWalletInfo = consumeCachedWalletInfo(network, fromAddress, true);
+        const cachedWalletInfo = consumeCachedWalletInfo(network, fromAddress);
         const walletInfo = cachedWalletInfo ?? await getWalletInfo(network, wallet);
         const { seqno, balance, isInitialized: walletIsInitialized } = walletInfo;
         logDeploymentStateDrift(fromAddress, account.byChain.ton.isInitialized, walletIsInitialized);
@@ -1108,7 +1178,7 @@ async function submitMultiTransferInternal(
 
         if (mfaRequest) {
           const refillAmount = signingResult.mfaRefill ?? 0n;
-          const networkFee = getMfaFinalNetworkFee(signingResult);
+          const networkFee = getMfaFinalNetworkFee(signingResult.mfaNetworkFee);
           const effectiveBalance = balance + (signingResult.mfaFee ?? 0n);
           if (effectiveBalance < totalAmount + refillAmount + networkFee) {
             return { error: ApiTransactionError.InsufficientBalance };
@@ -1335,8 +1405,8 @@ type SignedTransactions = {
   mfaNetworkFee?: bigint;
 };
 
-function getMfaFinalNetworkFee(transaction: SignedTransactions) {
-  return applyFeeFactorToEmulationResult(getMfaTraceEmulation(transaction.mfaNetworkFee ?? 0n)).networkFee;
+function getMfaFinalNetworkFee(networkFee = 0n) {
+  return applyFeeFactorToEmulationResult(getMfaTraceEmulation(networkFee)).networkFee;
 }
 
 function getMfaTraceEmulation(networkFee: bigint): ApiEmulationWithFallbackResult {
@@ -1418,8 +1488,11 @@ async function signTransactions(
       fees,
       mfaExtensionSeqno,
       onRawTrace,
-      isTonConnect ? expectedMfaRefill : undefined,
+      expectedMfaRefill,
     );
+    if (bundle === 'refillTooSmall') {
+      return { error: isTonConnect ? ApiTransactionError.InsufficientBalance : 'PerpsReviewChanged' };
+    }
     if (!bundle) return { error: ApiTransactionError.InsufficientBalance };
     transactionsToSign = bundle.transactions;
     const { refills, finalNetworkFees: networkFees } = bundle;
@@ -1504,7 +1577,7 @@ async function emulateTransactionWithFallback(
   network: ApiNetwork,
   wallet: TonWallet,
   transaction: Cell,
-  isInitialized?: boolean,
+  isInitialized: boolean,
   signal?: AbortSignal,
   onRawTrace?: (trace: EmulationResponse) => void,
   demand?: FetchDemand,

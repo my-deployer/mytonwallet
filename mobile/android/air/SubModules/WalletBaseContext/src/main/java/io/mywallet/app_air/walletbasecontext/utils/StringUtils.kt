@@ -123,7 +123,10 @@ fun String.trimDomainToResult(keepCount: Int, keepTopLevelDomain: Boolean = true
     )
 }
 
-fun String.insertGroupingSeparator(separator: Char = thinSpace, everyNthPosition: Int = 3): String {
+fun String.insertGroupingSeparator(
+    separator: Char = groupingSeparator,
+    everyNthPosition: Int = 3
+): String {
     val dotIndex = indexOf('.')
     val integerPart = if (dotIndex >= 0) substring(0, dotIndex) else this
     val decimalPart = if (dotIndex >= 0) substring(dotIndex) else ""

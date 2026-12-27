@@ -8,7 +8,7 @@ import type { ApiBaseCurrency } from '../../api/types';
 import type { GlobalState, UserSwapToken } from '../../global/types';
 import { SwapInputSource, SwapState, SwapType } from '../../global/types';
 
-import { BASE_USDC_MAINNET, ETH, ETH_USDT_MAINNET, TRC20_USDT_MAINNET } from '../../config';
+import { ARBITRUM_USDC_MAINNET, BASE_USDC_MAINNET, ETH, ETH_USDT_MAINNET, TRC20_USDT_MAINNET } from '../../config';
 import { INITIAL_STATE } from '../../global/initialState';
 import { updateTradeAmount } from '../../global/reducers/swap';
 import { fromDecimal, toDecimal } from '../../util/decimals';
@@ -56,7 +56,11 @@ jest.mock('../ui/Modal', () => ({
   __esModule: true,
   default: ({ isOpen, children }: { isOpen: boolean; children: unknown }) => (isOpen ? children : undefined),
 }));
-jest.mock('../ui/RichNumberInput', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
+jest.mock('../ui/RichNumberInput', () => ({
+  __esModule: true,
+  default: jest.fn(() => undefined),
+  focusAtTheEnd: jest.fn(),
+}));
 jest.mock('./TokenTradeMenu', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
 jest.mock('./TokenTradeSlippageModal', () => ({ __esModule: true, default: () => undefined }));
 
@@ -79,7 +83,7 @@ const STABLECOIN_TOKENS: UserSwapToken[] = [
   },
 ];
 
-describe('TokenTrade selling for a card', () => {
+describe('TokenTrade card payments', () => {
   let root: HTMLDivElement;
 
   beforeAll(async () => {
@@ -98,6 +102,31 @@ describe('TokenTrade selling for a card', () => {
     TeactDOM.render(undefined, root);
     await jest.runAllTimersAsync();
     root.remove();
+  });
+
+  it('passes the USDC output to the card checkout without converting it to the selected fiat currency', async () => {
+    await renderTrade({
+      tradeDirection: 'buy', tokenOutId: ARBITRUM_USDC_MAINNET.tokenId,
+      tradeAmount: '233.000001', isTradeAmountInToken: true,
+    }, [TOKENS[0], { ...ARBITRUM_USDC_MAINNET, amount: 0n, price: 1, totalValue: '0', isPopular: true }]);
+
+    root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(mockActions.openOnRampWidgetModal).toHaveBeenCalledWith({
+      chain: 'arbitrum', currency: 'EUR', buyUsdc: '233.000001',
+    });
+  });
+
+  it.each([false, true])('names the network of the token when the amount is in the token: %s', async (isInToken) => {
+    const tronUsdt = { ...TRC20_USDT_MAINNET, amount: 0n, priceUsd: 1 } as unknown as UserSwapToken;
+    const tokens = [...TOKENS, tronUsdt];
+    const swap = { tradeDirection: 'buy', tradeCardCurrency: undefined, isTradeAmountInToken: isInToken } as const;
+
+    await renderTrade({ ...swap, tokenOutId: ETH_USDT_MAINNET.tokenId }, tokens);
+    expect(getTexts()).toContain('Ethereum');
+
+    await renderTrade({ ...swap, tokenOutId: TRC20_USDT_MAINNET.tokenId }, tokens);
+    expect(getTexts()).toContain('TRON');
+    expect(getTexts()).not.toContain('Ethereum');
   });
 
   it('cuts 100% chosen for a token down to the card maximum instead of reporting a short balance', async () => {
@@ -298,6 +327,10 @@ describe('TokenTrade selling for a card', () => {
 
   function getExchangeRate() {
     return jest.mocked(TokenTradeMenu).mock.calls.at(-1)![0].exchangeRate;
+  }
+
+  function getTexts() {
+    return Array.from(root.querySelectorAll('span')).map((element) => element.textContent);
   }
 
   function getPercentButton(text: string) {

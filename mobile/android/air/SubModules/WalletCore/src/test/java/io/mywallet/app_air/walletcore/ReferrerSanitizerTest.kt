@@ -8,6 +8,41 @@ import org.junit.Test
 
 class ReferrerSanitizerTest {
     @Test
+    fun onlyTheFirstOccurrenceOfEachMarketingKeyCounts() {
+        assertEquals(
+            SourceSnapshot("tc", "utm", "utm", utmCampaign = "launch"),
+            sanitizeInstallAttribution(
+                "utm_source=tc&utm%5fsource=wc&utm_campaign=launch&utm_campaign=next"
+            )
+        )
+        for (first in listOf(
+            "utm_source",
+            "utm_source=",
+            "utm_source=%zz",
+            "utm_source=bad-slug"
+        )) {
+            assertEquals(
+                "invalid_source",
+                sanitizeInstallAttribution("$first&utm_source=wc").sourceOutcome
+            )
+        }
+        assertEquals(
+            "invalid_source",
+            sanitizeInstallAttribution(
+                "attribution_referrer=mywallet.io&attribution_referrer=other.org"
+            ).sourceOutcome
+        )
+    }
+
+    @Test
+    fun laterInvalidSlugDoesNotEraseAValidSource() {
+        assertEquals(
+            SourceSnapshot("tc", "utm", "utm"),
+            sanitizeInstallAttribution("utm_source=tc&utm_source=invalid-source")
+        )
+    }
+
+    @Test
     fun preservesTheWholeExplicitBundleAndBusinessQuery() {
         val split =
             splitAttributionDeeplink(
@@ -82,7 +117,7 @@ class ReferrerSanitizerTest {
     }
 
     @Test
-    fun ownedGramDomainsAreNotReferrers() {
+    fun ownedGramWalletDomainsAreNotReferrers() {
         for (domain in listOf("gramwallet.io", "get.gramwallet.io", "gramwallet.app")) {
             assertEquals(
                 SourceSnapshot("", "direct", "invalid_source"),
@@ -93,6 +128,27 @@ class ReferrerSanitizerTest {
             SourceSnapshot("", "referrer", "external_referrer", "gramwallet.io.example"),
             sanitizeInstallAttribution("attribution_referrer=gramwallet.io.example")
         )
+    }
+
+    @Test
+    fun rejectedSourcesLeaveOnlyAFixedReason() {
+        val cases = mapOf(
+            "utm_source=%xx" to "malformed_encoding",
+            "utm_source=" to "empty_source",
+            "utm_source=" + "a".repeat(31) to "source_too_long",
+            "utm_source=not.a.slug" to "invalid_slug",
+            "utm_source=google-play&utm_medium=paid" to "google_play_non_organic",
+            "attribution_referrer=example.org%2Fprivate" to "invalid_referrer",
+            "attribution_referrer=get.mywallet.io" to "owned_referrer"
+        )
+        cases.forEach { (raw, reason) ->
+            val result = parsePlayReferrer(raw)
+            assertEquals(SourceSnapshot("", "direct", "invalid_source"), result.source)
+            assertEquals(reason, result.invalidSourceReason)
+        }
+        val fallback = parsePlayReferrer("utm_source=a-b&attribution_referrer=example.org")
+        assertEquals("example.org", fallback.source.referrerDomain)
+        assertEquals(null, fallback.invalidSourceReason)
     }
 
     @Test

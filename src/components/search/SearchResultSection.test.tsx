@@ -78,6 +78,23 @@ describe('SearchResultSection', () => {
     await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
   }
 
+  async function renderSection(section: SearchSection) {
+    TeactDOM.render(
+      <SearchResultSection
+        section={section}
+        firstIndex={0}
+        activeIndex={-1}
+        resultIdPrefix="result-"
+        baseCurrency="USD"
+        perpsCurrency={{ code: 'USD', rate: '1' }}
+        onOpen={jest.fn()}
+        onSupportClick={jest.fn()}
+      />,
+      root,
+    );
+    await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
+  }
+
   function getSection() {
     return root.firstElementChild!.firstElementChild as HTMLElement;
   }
@@ -147,6 +164,27 @@ describe('SearchResultSection', () => {
 
     expect(animateHeightReveal).not.toHaveBeenCalled();
     expect(animateShift).not.toHaveBeenCalled();
+  });
+
+  it('holds the place of a pending result with a row that is no option of the list', async () => {
+    const buildRow = (query: string) => ({ kind: 'recentSearch' as const, query, searchedAt: 1 });
+    const getRowIds = () => [...root.firstElementChild!.lastElementChild!.children].map(({ id }) => id);
+
+    await renderSection({ key: 'chats', results: [], loadingIndex: 0 });
+    expect(getRowIds()).toEqual(['']);
+
+    await renderSection({ key: 'addon', results: [buildRow('a'), buildRow('b')], loadingIndex: 1 });
+    expect(getRowIds()).toEqual(['result-0', '', 'result-1']);
+
+    await renderSection({ key: 'chats', results: [buildRow('a')] });
+    expect(getRowIds()).toEqual(['result-0']);
+  });
+
+  it('titles the place of the best match with `View Wallet` while an address is looked up', async () => {
+    await renderSection({ key: 'bestMatch', results: [], loadingIndex: 0 });
+
+    expect(root.textContent).toBe('View Wallet');
+    expect(root.querySelector('[role="option"]')).toBeNull();
   });
 
   it('asks a tapped suggestion with the entry point the Agent gives its hint', async () => {

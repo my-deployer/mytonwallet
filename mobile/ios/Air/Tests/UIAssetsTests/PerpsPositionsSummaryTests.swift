@@ -15,8 +15,8 @@ struct PerpsPositionsSummaryTests {
         SettingsStore.liveValue.use(db: database)
     }
 
-    private func data(_ amount: Double) -> PerpsPositionsDisplayData {
-        .init(accountID: "header-test", totalValue: .fromDouble(amount, .USD),
+    private func data(_ amount: Double, accountID: String = "header-test") -> PerpsPositionsDisplayData {
+        .init(accountID: accountID, totalValue: .fromDouble(amount, .USD),
               profitLoss: .init("−$110 · 36.7%", tone: .negative), positions: [
                   .init(id: "position", token: .TONCOIN, detail: "Long 2x",
                         value: "$20", profitLoss: .init("+$1")),
@@ -65,6 +65,59 @@ struct PerpsPositionsSummaryTests {
                     if amount != 0 { #expect(cell.change.accessibilityLabel == lang("Tap to reveal")) }
                 }
             }
+        }
+    }
+
+    @Test func tappingTheHiddenFuturesTotalOnlyRevealsThatAmountForFiveSeconds() async throws {
+        try await withDependencies { $0.context = .live } operation: {
+            @Dependency(\.sensitiveData) var sensitiveData
+            let wasHidden = sensitiveData.isHidden
+            defer { sensitiveData.isHidden = wasHidden }
+            sensitiveData.isHidden = true
+            let controller = PerpsHomeVC(data: .init(positions: data(190.26)), onAction: { _ in })
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true; window.rootViewController = nil }
+            window.layoutIfNeeded()
+            controller.view.layoutIfNeeded()
+            let collection = try #require(controller.view.subviews.compactMap { $0 as? UICollectionView }.first)
+            let cell = try #require(collection.visibleCells.compactMap { $0 as? PerpsPositionsSummaryCell }.first)
+            #expect(cell.balance.accessibilityLabel == lang("Tap to reveal"))
+            #expect(cell.balance.accessibilityActivate())
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(cell.balance.accessibilityLabel?.contains("190.26") == true)
+            #expect(cell.change.accessibilityLabel == lang("Tap to reveal"))
+            #expect(sensitiveData.isHidden)
+
+            try await Task.sleep(for: .seconds(5))
+            #expect(cell.balance.accessibilityLabel == lang("Tap to reveal"))
+            #expect(sensitiveData.isHidden)
+        }
+    }
+
+    @Test func aRevealSurvivesPriceUpdatesButNotAccountChangesOrReuse() {
+        withDependencies { $0.context = .live } operation: {
+            @Dependency(\.sensitiveData) var sensitiveData
+            let wasHidden = sensitiveData.isHidden
+            defer { sensitiveData.isHidden = wasHidden }
+            sensitiveData.isHidden = true
+            let cell = PerpsPositionsSummaryCell(frame: CGRect(x: 0, y: 0, width: 402, height: 172))
+            cell.configure(data(190.26), revealsTotalLocally: true)
+            cell.balance.activate(at: .zero)
+            cell.configure(data(191.75), revealsTotalLocally: true)
+            #expect(cell.balance.accessibilityLabel?.contains("191.75") == true)
+            #expect(cell.change.accessibilityLabel == lang("Tap to reveal"))
+
+            let other = data(222.16, accountID: "other")
+            cell.configure(other, revealsTotalLocally: true)
+            #expect(cell.balance.accessibilityLabel == lang("Tap to reveal"))
+            cell.balance.activate(at: .zero)
+            #expect(cell.balance.accessibilityLabel?.contains("222.16") == true)
+            cell.prepareForReuse()
+            cell.configure(other, revealsTotalLocally: true)
+            #expect(cell.balance.accessibilityLabel == lang("Tap to reveal"))
+            #expect(sensitiveData.isHidden)
         }
     }
 
@@ -141,9 +194,14 @@ struct PerpsPositionsSummaryTests {
             controller.update(data: closed)
             try await Task.sleep(for: .milliseconds(400))
             controller.view.layoutIfNeeded()
-            let divider = try #require(collection.cellForItem(at: IndexPath(item: 0, section: 0)) as? PerpsMarketDividerCell)
-            #expect(divider.frame.minY == 0)
-            #expect(collection.numberOfSections == 3)
+            let activityHeader = try #require(collection.layoutAttributesForSupplementaryElement(
+                ofKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: 0)))
+            #expect(activityHeader.frame.minY == 0)
+            let trade = try #require(collection.cellForItem(at: IndexPath(item: 0, section: 0)) as? PerpsTradeActivityCell)
+            let divider = try #require(collection.cellForItem(at: IndexPath(item: 0, section: 1)) as? PerpsMarketDividerCell)
+            #expect(divider.frame.minY >= trade.frame.maxY)
+            // The activity, the market's title, the market and the onboarding pill
+            #expect(collection.numberOfSections == 4)
             #expect(!collection.visibleCells.contains { $0 is PerpsPositionsSummaryCell || $0 is PerpsOnboardingBannerCell })
 
             controller.update(data: active)

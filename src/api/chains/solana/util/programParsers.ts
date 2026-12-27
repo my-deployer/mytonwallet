@@ -85,9 +85,12 @@ export function parseTxComment(tx: SolanaTransaction | SolanaParsedTransaction) 
     return undefined;
   }
 
-  if ('type' in tx) {
-    memoInstruction = tx.instructions
-      .find((e) => SOLANA_PROGRAM_IDS.memo.includes(e.programId));
+  if ('instructions' in tx) {
+    const instruction = tx.instructions.find(({ innerInstructionIndex, programId }) => {
+      // eslint-disable-next-line no-null/no-null
+      return innerInstructionIndex === null && SOLANA_PROGRAM_IDS.memo.includes(programId);
+    });
+    memoInstruction = instruction && { data: instruction.rawData };
   } else {
     const { transaction } = tx;
     const memoProgramIdIndex = transaction.message.accountKeys.findIndex((e) => SOLANA_PROGRAM_IDS.memo.includes(e));

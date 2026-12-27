@@ -4,6 +4,7 @@ import { getGlobal } from '../../global';
 
 import { ANIMATION_LEVEL_MAX } from '../../config';
 import buildClassName from '../../util/buildClassName';
+import { MISSING_VALUE } from '../../util/formatNumber';
 import { throttleWithTickEnd } from '../../util/schedulers';
 
 import useForceUpdate from '../../hooks/useForceUpdate';
@@ -36,8 +37,10 @@ const AnimatedCounter: FC<OwnProps> = ({
   const prevText = usePrevious(text);
   const forceUpdate = useForceUpdate();
 
+  // A dash stands for a value that has not loaded yet, so the value replacing it appears without the roll
   const shouldAnimate = scheduleAnimation(
-    !isDisabled && animationLevel === ANIMATION_LEVEL_MAX && prevText !== undefined && prevText !== text,
+    !isDisabled && animationLevel === ANIMATION_LEVEL_MAX && prevText !== undefined && prevText !== MISSING_VALUE
+    && prevText !== text,
   );
 
   const characters = useMemo(() => {

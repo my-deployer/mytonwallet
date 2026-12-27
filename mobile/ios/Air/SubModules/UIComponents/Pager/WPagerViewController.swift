@@ -50,6 +50,7 @@ public final class WPagerViewController: UIViewController, UIScrollViewDelegate 
     private var didReceiveMemoryPressure = false
     private var cachedControllers: [Int: UIViewController] = [:]
     private var hosts: [Int: PagerPageHost] = [:]
+    private var pendingDetachments: [ObjectIdentifier: PagerPageHost] = [:]
     private var slots: [Int] = []
     // Appearance ownership can advance through intermediate pages during a long
     // drag; selection is committed only when scrolling finishes (or a tab is tapped).
@@ -303,7 +304,8 @@ public final class WPagerViewController: UIViewController, UIScrollViewDelegate 
     private func controller(at index: Int) -> UIViewController {
         if let controller = cachedControllers[index] { return controller }
         let controller = pages[index].makeViewController()
-        precondition(controller.parent == nil, "A pager page must not already belong to another container")
+        let isReattaching = controller.parent === self && pendingDetachments[ObjectIdentifier(controller)] != nil
+        precondition(controller.parent == nil || isReattaching, "A pager page must not already belong to another container")
         cachedControllers[index] = controller
         return controller
     }
@@ -311,6 +313,11 @@ public final class WPagerViewController: UIViewController, UIScrollViewDelegate 
     private func mount(_ index: Int) {
         guard hosts[index] == nil else { return }
         let controller = controller(at: index)
+        let id = ObjectIdentifier(controller)
+        if let host = pendingDetachments.removeValue(forKey: id) {
+            hosts[index] = host
+            return
+        }
         let host = PagerPageHost(frame: viewport.bounds)
         host.isHidden = index != appearanceIndex && index != destination
         hosts[index] = host
@@ -320,12 +327,27 @@ public final class WPagerViewController: UIViewController, UIScrollViewDelegate 
         controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         host.addSubview(controller.view)
         controller.didMove(toParent: self)
+        host.isMounting = false
+        if pendingDetachments.removeValue(forKey: id) != nil {
+            detach(controller, from: host)
+            return
+        }
         layoutHosts()
         controller.view.layoutIfNeeded()
     }
 
     private func unmount(_ index: Int) {
         guard let host = hosts.removeValue(forKey: index), let controller = cachedControllers[index] else { return }
+        // A window callback during `addSubview` can remove a page or change its index.
+        // Finish containment before detaching, unless the same controller is needed again.
+        if host.isMounting {
+            pendingDetachments[ObjectIdentifier(controller)] = host
+            return
+        }
+        detach(controller, from: host)
+    }
+
+    private func detach(_ controller: UIViewController, from host: PagerPageHost) {
         controller.willMove(toParent: nil)
         controller.view.removeFromSuperview()
         controller.removeFromParent()
@@ -686,6 +708,7 @@ private final class PagerScrollView: UIScrollView {
 }
 
 private final class PagerPageHost: UIView {
+    var isMounting = true
     private let pageMask = CAShapeLayer()
     private var renderingOffset: CGFloat?
     private var maskBounds: CGRect?

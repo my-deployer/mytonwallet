@@ -27,9 +27,10 @@ permissions:
 jobs:
   dispatch:
     name: Dispatch and await Gram Wallet release
+    # `GRAM_RELEASE_ENABLED` is the legacy name of the variable
     if: >-
       github.repository_id == '529723544' &&
-      (github.event_name == 'workflow_dispatch' || vars.GRAM_RELEASE_ENABLED == 'true')
+      (github.event_name == 'workflow_dispatch' || (vars.GRAMWALLET_RELEASE_ENABLED || vars.GRAM_RELEASE_ENABLED) == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 95
     steps:
@@ -45,8 +46,8 @@ jobs:
         id: receiver
         env:
           TON_WALLET_ACTIONS_TOKEN: ${{ secrets.TON_WALLET_DEPLOY_TOKEN }}
-          GRAM_RELEASE_ENABLED: ${{ vars.GRAM_RELEASE_ENABLED }}
+          GRAMWALLET_RELEASE_ENABLED: ${{ vars.GRAMWALLET_RELEASE_ENABLED || vars.GRAM_RELEASE_ENABLED }} # legacy fallback
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           RELEASE_MODE: ${{ inputs.mode }}
           ROLLOUT_PERCENTAGE: ${{ inputs.rollout_percentage || '5' }}
-        run: node deploy/dispatch_gram_release.mjs
+        run: node deploy/dispatch_gramwallet_release.mjs

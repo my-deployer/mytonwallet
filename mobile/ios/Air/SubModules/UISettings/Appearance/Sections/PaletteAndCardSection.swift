@@ -84,13 +84,13 @@ struct _CardMiniature: View {
 
     var body: some View {
         WithPerceptionTracking {
-            MwCardBackground(nft: accountContext.nft, hideBorder: true)
+            WalletCardBackground(nft: accountContext.nft, hideBorder: true)
                 .clipShape(.rect(cornerRadius: 3))
                 .frame(width: 22, height: 14)
                 .overlay {
-                    MwCardMiniPlaceholders()
+                    WalletCardMiniPlaceholders()
                         .sourceAtop {
-                            MwCardInverseCenteredGradient(nft: accountContext.nft)
+                            WalletCardInverseCenteredGradient(nft: accountContext.nft)
                         }
                 }
         }

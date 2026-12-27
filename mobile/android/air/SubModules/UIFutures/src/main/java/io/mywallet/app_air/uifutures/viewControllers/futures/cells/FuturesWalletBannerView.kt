@@ -18,7 +18,6 @@ import io.mywallet.app_air.uicomponents.widgets.WCell
 import io.mywallet.app_air.uicomponents.widgets.WLabel
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uifutures.R
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.FuturesWalletRestriction
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
@@ -30,7 +29,7 @@ internal class FuturesWalletBannerView(context: Context, onSwitch: () -> Unit) :
     LinearLayout(context),
     WThemedView {
 
-    private var displayedRestriction: FuturesWalletRestriction? = null
+    private var displayedText: Pair<String, String>? = null
 
     private val icon = ImageView(context).apply {
         setImageResource(R.drawable.ic_futures_wallet_switch)
@@ -91,11 +90,12 @@ internal class FuturesWalletBannerView(context: Context, onSwitch: () -> Unit) :
         updateTheme()
     }
 
-    fun configure(restriction: FuturesWalletRestriction) {
-        if (displayedRestriction == restriction) return
-        displayedRestriction = restriction
-        titleLabel.text = LocaleController.getString(restriction.titleKey)
-        messageLabel.text = LocaleController.getString(restriction.messageKey)
+    fun configure(title: String, message: String) {
+        val text = title to message
+        if (displayedText == text) return
+        displayedText = text
+        titleLabel.text = title
+        messageLabel.text = message
     }
 
     override fun updateTheme() {
@@ -110,7 +110,7 @@ internal class FuturesWalletBannerView(context: Context, onSwitch: () -> Unit) :
 }
 
 @SuppressLint("ViewConstructor")
-internal class FuturesWalletBannerCell(context: Context, onSwitch: () -> Unit) :
+class FuturesWalletBannerCell(context: Context, onSwitch: () -> Unit) :
     WCell(context, RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)),
     WThemedView {
 
@@ -121,9 +121,9 @@ internal class FuturesWalletBannerCell(context: Context, onSwitch: () -> Unit) :
         setConstraints { allEdges(banner) }
     }
 
-    fun configure(restriction: FuturesWalletRestriction) {
+    fun configure(title: String, message: String) {
         setCardPadding(ViewConstants.GAP.dp)
-        banner.configure(restriction)
+        banner.configure(title, message)
     }
 
     override fun updateTheme() = banner.updateTheme()

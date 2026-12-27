@@ -8,47 +8,142 @@ import WalletContext
 @Suite("Enclave Secret Replication")
 struct EnclaveSecretReplicationTests {
     @Test
-    func `a grant that lapsed before the import adds no account`() async throws {
-        let now = UnfairLock<Int64>(initialState: 1_000)
-        let sessions = SessionManager(now: { now.withLock { $0 } }, wallClockMs: { now.withLock { $0 } })
+    func `a usage-counted grant that lapses while the SDK adds accounts still leaves each one its secret`() async throws {
+        let clock = TestClock()
+        let sessions = clock.sessions()
         let grant = try await sessions.createSession(
             authType: .passcode,
             isLong: false,
             shortSessionLifetimeMs: AuthSessionKind.oneShot.shortSessionLifetimeMs,
-            masterKey: SymmetricKey(data: Data(repeating: 7, count: 32))
+            masterKey: Self.masterKey
         )
-        now.withLock { $0 += AuthSessionKind.oneShot.shortSessionLifetimeMs }
+
+        let recorder = try await addAccounts(
+            sessions: sessions,
+            token: grant.token,
+            whileAdding: { clock.advance(by: AuthSessionKind.oneShot.shortSessionLifetimeMs + 1) }
+        )
+
+        #expect(recorder.storedIds == ["primary", "derived"])
+        #expect(recorder.rolledBackIds.isEmpty)
+    }
+
+    @Test
+    func `a remembered grant that lapses while the SDK adds accounts still leaves each one its secret`() async throws {
+        let clock = TestClock()
+        let sessions = clock.sessions()
+        let remembered = try await sessions.createSession(authType: .passcode, isLong: true, masterKey: Self.masterKey)
+        clock.advance(by: SessionManager.longSessionDurationMs - 2_000)
+
+        let recorder = try await addAccounts(
+            sessions: sessions,
+            token: remembered.token,
+            whileAdding: { clock.advance(by: 5_000) }
+        )
+
+        #expect(recorder.storedIds == ["primary", "derived"])
+        #expect(recorder.rolledBackIds.isEmpty)
+    }
+
+    @Test
+    func `a grant that lapsed before the import adds no account`() async throws {
+        let clock = TestClock()
+        let sessions = clock.sessions()
+        let grant = try await sessions.createSession(
+            authType: .passcode,
+            isLong: false,
+            shortSessionLifetimeMs: AuthSessionKind.oneShot.shortSessionLifetimeMs,
+            masterKey: Self.masterKey
+        )
+        clock.advance(by: AuthSessionKind.oneShot.shortSessionLifetimeMs)
         let recorder = Recorder()
 
         let error = await #expect(throws: EnclaveError.self) {
-            try await EnclaveSecretReplication.addAccounts(
-                ensureGrant: {
-                    _ = try await sessions.validateSessionAndGetMasterKey(token: grant.token, invalidateShortSession: false)
-                },
-                add: { recorder.importedIds.append("added") }
-            )
+            try await addAccounts(sessions: sessions, token: grant.token, recorder: recorder)
         }
         guard case .sessionExpired = error else {
             Issue.record("expected sessionExpired, got \(String(describing: error))")
             return
         }
-        #expect(recorder.importedIds.isEmpty)
+        #expect(recorder.addedIds.isEmpty)
     }
 
     @Test
-    func `checking a live grant before adding accounts leaves it for the secret import`() async throws {
+    func `a secret that fails to store takes the added accounts back out`() async throws {
         let sessions = SessionManager()
-        let key = SymmetricKey(data: Data(repeating: 7, count: 32))
-        let grant = try await sessions.createSession(authType: .passcode, isLong: false, masterKey: key)
+        let grant = try await sessions.createSession(authType: .passcode, isLong: false, masterKey: Self.masterKey)
+        let recorder = Recorder()
 
+        await #expect(throws: EnclaveError.self) {
+            try await addAccounts(sessions: sessions, token: grant.token, recorder: recorder, storeFails: true)
+        }
+
+        #expect(recorder.rolledBackIds == ["primary", "derived"])
+        #expect(recorder.storedIds.isEmpty)
+        #expect(try await sessions.validateSessionAndGetMasterKey(token: grant.token, invalidateShortSession: true) == Self.masterKey)
+    }
+
+    @Test
+    func `a rollback the SDK did not confirm spends the grant so a retry cannot add a second set`() async throws {
+        let sessions = SessionManager()
+        let grant = try await sessions.createSession(authType: .passcode, isLong: false, masterKey: Self.masterKey)
+
+        await #expect(throws: EnclaveError.self) {
+            try await addAccounts(sessions: sessions, token: grant.token, storeFails: true, sdkKeepsAccounts: true)
+        }
+
+        await #expect(throws: EnclaveError.self) {
+            try await sessions.validateSessionAndGetMasterKey(token: grant.token, invalidateShortSession: false)
+        }
+    }
+
+    @Test
+    func `a failed SDK call leaves the grant for a retry`() async throws {
+        let sessions = SessionManager()
+        let grant = try await sessions.createSession(authType: .passcode, isLong: false, masterKey: Self.masterKey)
+
+        await #expect(throws: CancellationError.self) {
+            try await addAccounts(sessions: sessions, token: grant.token, whileAdding: { throw CancellationError() })
+        }
+        let recorder = try await addAccounts(sessions: sessions, token: grant.token)
+
+        #expect(recorder.storedIds == ["primary", "derived"])
+        await #expect(throws: EnclaveError.self) {
+            try await sessions.validateSessionAndGetMasterKey(token: grant.token, invalidateShortSession: false)
+        }
+    }
+
+    private static let masterKey = SymmetricKey(data: Data(repeating: 7, count: 32))
+
+    // Wired as the production store is: sealing reads the grant, storing the sealed secret does not.
+    @discardableResult
+    private func addAccounts(
+        sessions: SessionManager,
+        token: EnclaveToken,
+        recorder: Recorder = Recorder(),
+        storeFails: Bool = false,
+        sdkKeepsAccounts: Bool = false,
+        whileAdding: () throws -> Void = {}
+    ) async throws -> Recorder {
         try await EnclaveSecretReplication.addAccounts(
-            ensureGrant: {
-                _ = try await sessions.validateSessionAndGetMasterKey(token: grant.token, invalidateShortSession: false)
+            seal: { try await sessions.reserveUsage(token: token).masterKey },
+            add: {
+                try whileAdding()
+                recorder.addedIds = ["primary", "derived"]
+                return recorder.addedIds
             },
-            add: {}
+            accountIds: { $0 },
+            store: { accountIds, _ in
+                if storeFails { throw EnclaveError.malformedEncryptedPayload }
+                recorder.storedIds = accountIds
+            },
+            settle: { _, spend in await sessions.settleReservedUsage(token: token, spend: spend) },
+            rollback: { accountIds, _ in
+                recorder.rolledBackIds = accountIds
+                return !sdkKeepsAccounts
+            }
         )
-
-        #expect(try await sessions.validateSessionAndGetMasterKey(token: grant.token, invalidateShortSession: true) == key)
+        return recorder
     }
 
     @Test
@@ -105,7 +200,22 @@ struct EnclaveSecretReplicationTests {
 }
 
 private final class Recorder {
+    var addedIds: [String] = []
+    var storedIds: [String] = []
+    var rolledBackIds: [String] = []
     var importedIds: [String] = []
     var duplicates: [(String, String)] = []
     var existingIds: Set<String> = []
+}
+
+private final class TestClock: @unchecked Sendable {
+    private let now = UnfairLock<Int64>(initialState: 1_000)
+
+    func sessions() -> SessionManager {
+        SessionManager(now: { self.now.withLock { $0 } }, wallClockMs: { self.now.withLock { $0 } })
+    }
+
+    func advance(by ms: Int64) {
+        now.withLock { $0 += ms }
+    }
 }

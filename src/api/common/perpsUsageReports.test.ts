@@ -14,7 +14,7 @@ const started: ApiPerpsOrderOperation = {
   steps: [{ id: 'deposit', state: 'running' }, { id: 'trade', state: 'pending' }],
   order: {
     kind: 'open', assetId: 'hyperliquid:hl:BTC', side: 'long', leverage: 5, address: ADDRESS, amount: '25',
-    deposit: { tokenId: USDT_ON_TON, symbol: 'USD₮', amount: '25.4' },
+    deposit: { fundingSource: 'nearIntents', tokenId: USDT_ON_TON, symbol: 'USD₮', amount: '25.4' },
   },
 };
 
@@ -44,11 +44,12 @@ it('reports each state or step of an order once, with what it deposited', async 
     {
       address: ADDRESS, operationId: 'op-1', kind: 'open', state: 'running', step: 'deposit',
       steps: 'deposit:running,trade:pending', assetId: 'hyperliquid:hl:BTC', side: 'long', leverage: 5,
-      amountUsd: 25, chain: 'ton', token: 'USD₮', tokenAmount: '25.4', at: 1,
+      amountUsd: 25, fundingSource: 'nearIntents', chain: 'ton', token: 'USD₮', tokenAmount: '25.4', at: 1,
     },
     expect.objectContaining({ state: 'running', step: 'trade', steps: 'deposit:done,trade:running', at: 2 }),
     expect.objectContaining({
-      state: 'needsAttention', step: 'trade', errorCode: 'order_failed', message: 'Order rejected', at: 3,
+      state: 'needsAttention', step: 'trade', fundingSource: 'nearIntents',
+      errorCode: 'order_failed', message: 'Order rejected', at: 3,
     }),
   ]);
 });

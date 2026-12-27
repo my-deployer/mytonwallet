@@ -1,7 +1,10 @@
 package io.mywallet.app_air.uimarket.viewControllers.market
 
 import androidx.core.graphics.toColorInt
+import io.mywallet.app_air.uicomponents.helpers.FuturesCurrency
 import io.mywallet.app_air.walletbasecontext.models.MBaseCurrency
+import io.mywallet.app_air.walletbasecontext.theme.WColor
+import io.mywallet.app_air.walletbasecontext.theme.signColor
 import io.mywallet.app_air.walletbasecontext.utils.toString
 import io.mywallet.app_air.walletbasecontext.utils.withLocalizedNumbers
 import io.mywallet.app_air.walletcore.WalletCore
@@ -16,7 +19,7 @@ import java.math.BigDecimal
 data class MarketToken(
     val token: IApiToken,
     val asset: MApiMarketAsset,
-    /** Priced in USD whatever the base currency, as Futures markets are. */
+    /** Priced in USD whatever the base currency, as Futures markets are, and shown in Futures' currency */
     val isPricedInUsd: Boolean = false
 ) {
     data class Chart(val tint: Int, val points: List<Float>)
@@ -48,8 +51,8 @@ data class MarketToken(
 
     val chart: Chart? by lazy { buildChart() }
 
-    val isPositive: Boolean
-        get() = change >= 0
+    val changeColor: WColor
+        get() = change.signColor(zero = WColor.SecondaryText)
 
     val changeText: String
         get() {
@@ -58,10 +61,13 @@ data class MarketToken(
         }
 
     private val currency: MBaseCurrency
-        get() = if (isPricedInUsd) MBaseCurrency.USD else WalletCore.baseCurrency
+        get() = if (isPricedInUsd) FuturesCurrency.currency else WalletCore.baseCurrency
+
+    private val shownPrice: Double?
+        get() = if (isPricedInUsd) price?.let(FuturesCurrency::convert) else price
 
     val priceText: String?
-        get() = price?.toString(
+        get() = shownPrice?.toString(
             decimals = 9,
             currency = currency.sign,
             currencyDecimals = currency.decimalsCount,

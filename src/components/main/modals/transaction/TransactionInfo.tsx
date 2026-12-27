@@ -8,7 +8,6 @@ import type {
   ApiCurrencyRates,
   ApiNft,
   ApiStakingState,
-  ApiSwapCexLabel,
   ApiTokenWithPrice,
   ApiToncoinStakingState,
   ApiTransactionActivity,
@@ -41,7 +40,7 @@ import { toNativeDigits } from '../../../../util/nativeDigits';
 import { getIsTransactionWithPoisoning } from '../../../../util/poisoningHash';
 import { shortenAddress } from '../../../../util/shortenAddress';
 import { getIsNewStakeAllowed, getStakingStateStatus } from '../../../../util/staking';
-import { getCexProviderName, getCexTrackingUrl } from '../../../../util/swap/cex';
+import { getCexProviderName, getCexTrackingUrl, getPerpsDepositCexLabel } from '../../../../util/swap/cex';
 import { ANIMATED_STICKERS_PATHS } from '../../../ui/helpers/animatedAssets';
 
 import useAppTheme from '../../../../hooks/useAppTheme';
@@ -100,8 +99,6 @@ interface OwnProps {
   onTokenClick?: (tokenId: string) => void;
   selectedExplorerIds?: Partial<Record<ApiChain, string>>;
 }
-
-const PERPS_DEPOSIT_CEX_LABEL: ApiSwapCexLabel = 'near-intents';
 
 const RESERVE_KEY_ML_HASH_LABEL = 'ML-DSA hash';
 const RESERVE_KEY_SLH_HASH_LABEL = 'SLH-DSA hash';
@@ -223,6 +220,9 @@ function TransactionInfo({
   const isNftTransfer = Boolean(transaction?.nft);
   const isPerpsTransfer = PERPS_TRANSACTION_TYPES.has(transaction?.type);
   const perpsDeposit = transaction?.extra?.perpsDeposit;
+  const auctionBeneficiary = transaction?.type === 'nftAuctionStart'
+    ? transaction.extra?.auctionBeneficiary
+    : undefined;
   const isPending = transaction && getIsActivityPending(transaction);
   // The fee is final once the chain confirms the transfer, whatever the transfer still waits for
   const isFeeFinal = transaction ? !isPending : undefined;
@@ -250,6 +250,22 @@ function TransactionInfo({
       <div className={styles.scamWarning}>
         {lang('This address mimics another address that you previously interacted with.')}
       </div>
+    );
+  }
+
+  function renderAuctionBeneficiary(beneficiary: string) {
+    return (
+      <>
+        <div className={styles.scamWarning}>{lang('$auction_beneficiary_warning')}</div>
+        <div className={transferStyles.label}>{lang('Proceeds Recipient')}</div>
+        <InteractiveTextField
+          chain={chain}
+          address={beneficiary}
+          copyNotification={addressCopiedMessage}
+          className={styles.copyButtonWrapper}
+          textClassName={styles.scamAddress}
+        />
+      </>
     );
   }
 
@@ -316,8 +332,11 @@ function TransactionInfo({
     );
   }
 
-  function renderPerpsDepositSwapId({ swapId, depositAddress, depositMemo }: ApiActivityPerpsDeposit) {
-    const trackingUrl = getCexTrackingUrl(PERPS_DEPOSIT_CEX_LABEL, {
+  function renderPerpsDepositSwapId({
+    swapId, depositAddress, depositMemo, source,
+  }: ApiActivityPerpsDeposit) {
+    const cexLabel = getPerpsDepositCexLabel(source);
+    const trackingUrl = getCexTrackingUrl(cexLabel, {
       transactionId: swapId,
       payinAddress: depositAddress,
       payinExtraId: depositMemo,
@@ -326,7 +345,7 @@ function TransactionInfo({
     return (
       <div className={buildClassName(styles.textFieldWrapper, styles.swapIdField)}>
         <span className={styles.textFieldLabel}>
-          {lang('Swap ID for %provider%', { provider: getCexProviderName(PERPS_DEPOSIT_CEX_LABEL) })}
+          {lang('Swap ID for %provider%', { provider: getCexProviderName(cexLabel) })}
         </span>
         <InteractiveTextField
           text={swapId}
@@ -515,6 +534,7 @@ function TransactionInfo({
       )}
 
       {isTransactionWithPoisoning && renderTransactionWithPoisoningWarning()}
+      {auctionBeneficiary && renderAuctionBeneficiary(auctionBeneficiary)}
 
       {transaction && (forceShowAddress || shouldShowTransactionAddress(transaction).includes('modal')) && (
         showBothAddresses ? (

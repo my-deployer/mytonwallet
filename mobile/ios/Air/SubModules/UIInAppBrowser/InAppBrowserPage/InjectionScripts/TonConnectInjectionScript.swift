@@ -2,7 +2,7 @@ import Foundation
 import WalletContext
 
 private var tonConnectWalletJsBridgeKey: String {
-    IS_GRAM_WALLET ? "gramwallet" : "mytonwallet"
+    IS_GRAMWALLET ? "gramwallet" : "mytonwallet"
 }
 
 struct TonConnectInjectionScript {
@@ -20,7 +20,7 @@ struct TonConnectInjectionScript {
             let invokeName = pair.1
             return acc + """
             '\(funcName)': (...args) => {
-                return new Promise((resolve, reject) => window._mtwAir_invokeFunc('\(invokeName)', args, resolve, reject))
+                return new Promise((resolve, reject) => window._mywalletAir_invokeFunc('\(invokeName)', args, resolve, reject))
             },
             
             """
@@ -30,11 +30,11 @@ struct TonConnectInjectionScript {
         (function() {
             if (window.\(tonConnectWalletJsBridgeKey)) return;
             function listen(cb) {
-                window._mtwAir_eventListeners.push(cb);
+                window._mywalletAir_eventListeners.push(cb);
                 return function() {
-                    const index = window._mtwAir_eventListeners.indexOf(cb);
+                    const index = window._mywalletAir_eventListeners.indexOf(cb);
                     if (index > -1) {
-                        window._mtwAir_eventListeners.splice(index, 1);
+                        window._mywalletAir_eventListeners.splice(index, 1);
                     }
                 };
             }

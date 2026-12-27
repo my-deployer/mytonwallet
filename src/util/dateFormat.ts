@@ -10,6 +10,8 @@ export const HOUR = MINUTE * 60;
 export const DAY = HOUR * 24;
 export const YEAR = 365 * DAY;
 
+const RECENT_ACTIVITY_AGE = 12 * HOUR;
+
 const formatDayToStringWithCache = withCache((
   langCode: LangCode,
   dayStartAt: number,
@@ -136,6 +138,16 @@ export function formatDayAndTime(lang: LangFn, time: number) {
 /** When saved data was read: a time today, or a day and time before */
 export function formatSavedTime(lang: LangFn, readAt: number, now: number) {
   return getDayStartAt(readAt) === getDayStartAt(now) ? formatTime(readAt) : formatDayAndTime(lang, readAt);
+}
+
+/**
+ * When an activity was made, in a short list without dates: the time of one made today or in the last twelve hours,
+ * and the day of an older one, as in "Aug 11", as Activity on the wallet screen of iOS and Android shows it
+ */
+export function formatTimeOrShortDay(langCode: LangCode, time: number, now = Date.now()) {
+  const isRecent = getDayStartAt(time) === getDayStartAt(now) || now - time <= RECENT_ACTIVITY_AGE;
+
+  return isRecent ? formatTime(time) : formatShortDay(langCode, time);
 }
 
 export function formatTime(datetime: string | number) {

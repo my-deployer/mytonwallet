@@ -123,10 +123,10 @@ internal class CardSurfaceMotion(val shineEnabled: Boolean = false) {
     private var reference: Attitude? = null
     private var rotation = -1
     private val targetGyro = DoubleArray(2)
-    private var gramTarget = 0.0
-    private var gramFadeTarget = 0.0
-    private var gram = 0.0
-    private var gramFade = 0.0
+    private var gramwalletTarget = 0.0
+    private var gramwalletFadeTarget = 0.0
+    private var gramwallet = 0.0
+    private var gramwalletFade = 0.0
     var lightX = 0.0
         private set
     var lightY = 0.0
@@ -181,10 +181,10 @@ internal class CardSurfaceMotion(val shineEnabled: Boolean = false) {
         activity = 0.0
         holdRemaining = 0.0
         fadeElapsed = 0.0
-        gram = 0.0
-        gramFade = 0.0
-        gramTarget = 0.0
-        gramFadeTarget = 0.0
+        gramwallet = 0.0
+        gramwalletFade = 0.0
+        gramwalletTarget = 0.0
+        gramwalletFadeTarget = 0.0
         targetGyro.fill(0.0)
         pressX = 0.0
         pressY = 0.0
@@ -227,18 +227,18 @@ internal class CardSurfaceMotion(val shineEnabled: Boolean = false) {
                 3 -> Pair(vy, -vx)
                 else -> Pair(vx, vy)
             }
-            gramFadeTarget = smooth((angle - 100 * PI / 180) / (60 * PI / 180))
-            gramTarget =
-                (ay - ax - vz) * (1 - gramFadeTarget)
+            gramwalletFadeTarget = smooth((angle - 100 * PI / 180) / (60 * PI / 180))
+            gramwalletTarget =
+                (ay - ax - vz) * (1 - gramwalletFadeTarget)
         }
         gyro.advance(targetGyro, 18.0, dt)
         val lightAmount = 1 - exp(-dt / .12)
         lightX += ((if (pressed) touchX else gyro.value[0]) - lightX) * lightAmount
         lightY += ((if (pressed) touchY else gyro.value[1]) - lightY) * lightAmount
-        val tau = .15 - .08 * min(1.0, abs(gramTarget - gram) / (12 * PI / 180))
-        val gramAmount = 1 - exp(-dt / tau)
-        gram += (gramTarget - gram) * gramAmount
-        gramFade += (gramFadeTarget - gramFade) * gramAmount
+        val tau = .15 - .08 * min(1.0, abs(gramwalletTarget - gramwallet) / (12 * PI / 180))
+        val gramwalletAmount = 1 - exp(-dt / tau)
+        gramwallet += (gramwalletTarget - gramwallet) * gramwalletAmount
+        gramwalletFade += (gramwalletFadeTarget - gramwalletFade) * gramwalletAmount
         val touchActivity = if (shineEnabled) unit(engagement) else 0.0
         val targetActivity = max(smooth((angularSpeed - .08) / .52), touchActivity)
         if (targetActivity > 0) {
@@ -290,6 +290,7 @@ internal class CardSurfaceMotion(val shineEnabled: Boolean = false) {
         blobTime += dt + 2 * integrated
         boost = targetBoost + (boost - targetBoost) * decay
     }
-    fun gramAngle(aspect: Double) = PI * tanh((gram + (-aspect * pressX + pressY) * PI / 3) / PI)
-    val gramEnergy get() = 1 - unit(gramFade)
+    fun gramwalletAngle(aspect: Double) =
+        PI * tanh((gramwallet + (-aspect * pressX + pressY) * PI / 3) / PI)
+    val gramwalletEnergy get() = 1 - unit(gramwalletFade)
 }

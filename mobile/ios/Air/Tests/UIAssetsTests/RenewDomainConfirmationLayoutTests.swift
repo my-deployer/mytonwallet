@@ -73,7 +73,8 @@ final class RenewDomainConfirmationLayoutTests: XCTestCase {
         XCTAssertEqual(keys.count, 12)
         for key in keys {
             let frame = key.convert(key.bounds, to: confirmation.view)
-            XCTAssertGreaterThanOrEqual(frame.height, 54)
+            // Converting the frame can leave a rounding error
+            XCTAssertGreaterThanOrEqual(frame.height, 54 - 0.001)
             XCTAssertGreaterThanOrEqual(frame.minY, passcode.frame.minY)
             XCTAssertLessThanOrEqual(frame.maxY, confirmation.view.safeAreaLayoutGuide.layoutFrame.maxY + 1)
         }

@@ -10,7 +10,6 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.URLUtil
 import android.widget.FrameLayout
-import android.widget.Toast
 import androidx.core.animation.doOnEnd
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isGone
@@ -33,14 +32,19 @@ import io.mywallet.app_air.uicomponents.commonViews.TabletHeaderActionsView
 import io.mywallet.app_air.uicomponents.commonViews.UpdateStatusView
 import io.mywallet.app_air.uicomponents.commonViews.cells.HeaderSpaceCell
 import io.mywallet.app_air.uicomponents.extensions.dp
+import io.mywallet.app_air.uicomponents.helpers.AnimationSuspension
 import io.mywallet.app_air.uicomponents.helpers.CubicBezierInterpolator
 import io.mywallet.app_air.uicomponents.helpers.DirectionalTouchHandler
 import io.mywallet.app_air.uicomponents.helpers.HomeToolbarActions
+import io.mywallet.app_air.uicomponents.helpers.PopupHelpers
+import io.mywallet.app_air.uicomponents.helpers.RevealUpdates
+import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.uicomponents.widgets.WCell
 import io.mywallet.app_air.uicomponents.widgets.WFrameLayout
 import io.mywallet.app_air.uicomponents.widgets.WProtectedView
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.fadeIn
+import io.mywallet.app_air.uicomponents.widgets.stories.StoriesPresentationSource
 import io.mywallet.app_air.uireceive.ReceiveVC
 import io.mywallet.app_air.uisend.send.MultisendLauncher
 import io.mywallet.app_air.uisend.send.SellWithCardLauncher
@@ -79,6 +83,7 @@ import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiPromotion
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import io.mywallet.app_air.walletcore.stores.AccountStore
+import io.mywallet.app_air.walletcore.stores.ActivityStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.NftStore
 import io.mywallet.app_air.walletcore.stores.RestrictedFeature
@@ -86,11 +91,15 @@ import io.mywallet.uihome.home.views.ActivityListView
 import io.mywallet.uihome.home.views.header.HomeHeaderView
 import io.mywallet.uihome.home.views.header.StickyHeaderView
 import io.mywallet.uihome.home.views.header.StickyHeaderView.Mode
+import io.mywallet.uihome.home.views.header.seasonal.GarlandTouch
 import io.mywallet.uihome.tabletTabs.TabletTabsVC
 import io.mywallet.uihome.tabs.BaseTabsVC
 import io.mywallet.uihome.tabs.PhoneTabsVC
 import io.mywallet.uihome.tabs.views.HomeSearchField
 import io.mywallet.uihome.walletsTabs.WalletsTabsVC
+import io.mywallet.uihome.yearRecap.YearRecapStore
+import io.mywallet.uihome.yearRecap.yearRecap
+import io.mywallet.uihome.yearRecap.yearRecapYear
 import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.absoluteValue
@@ -106,6 +115,9 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
     WProtectedView,
     ISortableView {
     companion object {
+        /** In milliseconds. How often a counted recap looks whether its stories can open by themselves by now. */
+        private const val YEAR_RECAP_SELF_OPENING_CHECK_PERIOD = 500L
+
         private const val TOP_TABS_CARD_OFFSET = 7
         private const val WIDE_HOME_TOP_GAP_REDUCTION = 10
 
@@ -218,8 +230,13 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
 
     override val displayedAccount: DisplayedAccount
         get() {
+            // The card already shows the wallet of a swipe while its change is pending. Returning the previous wallet
+            // would activate it over that change once Home appears again.
+            val pendingAccountId = WalletCore.nextAccountId?.takeIf {
+                mode == MScreenMode.Default && WalletCore.nextAccountIsPushedTemporary != true
+            }
             return DisplayedAccount(
-                homeVM.showingAccount?.accountId,
+                pendingAccountId ?: homeVM.showingAccount?.accountId,
                 mode is MScreenMode.SingleWallet
             )
         }
@@ -227,7 +244,7 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
 
     private data class InfoBanners(
         val promotions: List<ApiPromotion>,
-        val onAction: (ApiPromotion) -> Unit,
+        val onAction: (ApiPromotion, StoriesPresentationSource?) -> Unit,
         val onDismiss: (ApiPromotion) -> Unit
     )
 
@@ -236,24 +253,60 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
         setInfoBanners(
             accountId,
             promotions,
-            onAction = { promotion ->
+            onAction = { promotion, storiesSource ->
                 window?.let {
                     presentHomeInfoBannerAction(
                         it,
                         promotion,
                         accountId,
-                        homeVM.isGeneralDataAvailable
+                        homeVM.isGeneralDataAvailable,
+                        storiesSource
                     )
                 }
             },
             onDismiss = { promotion -> homeVM.dismissInfoBanner(accountId, promotion.id) }
         )
+        openYearRecapBySelf()
+    }
+
+    private val retryYearRecapSelfOpening = Runnable { openYearRecapBySelf() }
+
+    /**
+     * A counted recap opens its stories by itself, once since the launch: with its wallet on the screen, the app
+     * unlocked and in front, and nothing over Home, a menu and the search included. Until then it is looked at again, as nothing
+     * tells when the app is unlocked or what stood over Home is gone. Its banner is there for a tap all the while.
+     */
+    private fun openYearRecapBySelf() {
+        view.removeCallbacks(retryYearRecapSelfOpening)
+        if (mode != MScreenMode.Default) return
+        val account = AccountStore.accountById(AccountStore.activeAccountId) ?: return
+        val accountId = account.accountId
+        if (account.yearRecapYear == null || account.yearRecap == null ||
+            YearRecapStore.hasSelfOpened(accountId)
+        ) {
+            return
+        }
+        val window = window
+        val tabs = navigationController?.tabBarController as? BaseTabsVC
+        // A window of the system over the app's, such as the scanner's dialog, takes the focus from it
+        if (window == null || isDisappeared || !YearRecapStore.isAppInForeground ||
+            WalletContextManager.delegate?.get()?.isAppUnlocked() != true ||
+            window.navigationControllers.size > 1 || PopupHelpers.isPopupShown ||
+            tabs?.isSearchOverTabs == true || !window.hasWindowFocus()
+        ) {
+            view.postDelayed(retryYearRecapSelfOpening, YEAR_RECAP_SELF_OPENING_CHECK_PERIOD)
+            return
+        }
+        if (!YearRecapStore.takeSelfOpening(accountId)) return
+        val source = allActivityListViews.firstOrNull { it.showingAccountId == accountId }
+            ?.makeInfoBannerStoriesSource()
+        openYearRecap(window, account, source)
     }
 
     fun setInfoBanners(
         accountId: String,
         promotions: List<ApiPromotion>,
-        onAction: (ApiPromotion) -> Unit,
+        onAction: (ApiPromotion, StoriesPresentationSource?) -> Unit,
         onDismiss: (ApiPromotion) -> Unit
     ) {
         val banners = promotions.filter {
@@ -288,10 +341,14 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
         allActivityListViews.forEach { it.infoBannersUpdated() }
     }
 
-    override fun onInfoBannerAction(accountId: String, promotion: ApiPromotion) {
+    override fun onInfoBannerAction(
+        accountId: String,
+        promotion: ApiPromotion,
+        storiesSource: StoriesPresentationSource?
+    ) {
         val banners = infoBannersByAccount[accountId] ?: return
         if (banners.promotions.firstOrNull()?.id != promotion.id) return
-        banners.onAction(promotion)
+        banners.onAction(promotion, storiesSource)
     }
 
     override fun onInfoBannerDismiss(accountId: String, promotion: ApiPromotion) {
@@ -415,6 +472,47 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
         }
     private var swipeItemsOffset = 0
     private var swipeFadeInPercent = 1f
+    private var isSwipingBetweenWallets = false
+        set(value) {
+            if (field == value) return
+            field = value
+            updateTopBarBackdrop()
+            releaseHiddenTabsLayout?.invoke()
+            releaseHiddenTabsLayout = if (value) {
+                (navigationController?.tabBarController as? PhoneTabsVC)?.holdHiddenPagesLayout()
+            } else {
+                null
+            }
+            if (value) holdListUpdates() else releaseListUpdates()
+        }
+
+    // The lists cross-fade as finished pictures: a change inside one would draw it again on every frame of the swipe
+    private fun holdListUpdates() {
+        // The tablet's sidebar also swipes a Home that another tab covers, whose lists do not fade
+        if (!activityListViewsContainer.isAttachedToWindow) return
+        AnimationSuspension.suspend(activityListViewsContainer)
+        RevealUpdates.hold(activityListViewsContainer)
+    }
+
+    // From the next frame, as the current one may be the last of the swipe. A detached view runs no frame until it is
+    // attached again, which may never happen, so it releases at once.
+    private fun releaseListUpdates() {
+        if (!activityListViewsContainer.isAttachedToWindow) {
+            resumeListUpdates()
+            return
+        }
+        activityListViewsContainer.postOnAnimation {
+            if (!isSwipingBetweenWallets) resumeListUpdates()
+        }
+    }
+
+    private fun resumeListUpdates() {
+        AnimationSuspension.resume(activityListViewsContainer)
+        RevealUpdates.release(activityListViewsContainer)
+    }
+
+    // A swipe between wallets lays out no hidden tab: their updates for the new wallet wait for the swipe to end
+    private var releaseHiddenTabsLayout: (() -> Unit)? = null
     private var actionsLayoutFadeInPercent = 0f
 
     private val touchHandler by lazy {
@@ -461,7 +559,11 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
                     }
                 }
                 val wasCardPlaying = phoneHeaderView.isCardPlaying
-                val handled = if (isPassingToDirectionalTouchHandler && !wasCardPlaying) {
+                // A drag along the garland stays with its bulbs, so it neither pages the cards
+                // nor moves the header, whose move would cancel the drag
+                val isGarlandTouch = GarlandTouch.owns(ev.downTime)
+                val isCardTouch = wasCardPlaying || isGarlandTouch
+                val handled = if (isPassingToDirectionalTouchHandler && !isCardTouch) {
                     touchHandler.dispatchTouch(view, ev) ?: super.dispatchTouchEvent(ev)
                 } else {
                     super.dispatchTouchEvent(ev)
@@ -469,7 +571,7 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
                 if (ev.actionMasked == MotionEvent.ACTION_UP ||
                     ev.actionMasked == MotionEvent.ACTION_CANCEL
                 ) {
-                    if (wasCardPlaying) touchHandler.dispatchTouch(view, ev)
+                    if (isCardTouch) touchHandler.dispatchTouch(view, ev)
                     phoneHeaderView.releaseCardPress(
                         cancelled =
                             ev.actionMasked == MotionEvent.ACTION_CANCEL
@@ -806,11 +908,10 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
                         TonConnectController.connectStart(qr)
                         return@build
                     }
-                    Toast.makeText(
+                    ToastHelper.show(
                         context,
-                        LocaleController.getString("This QR Code is not supported"),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                        LocaleController.getString("This QR Code is not supported")
+                    )
                 }.show()
             }
 
@@ -962,6 +1063,8 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
 
     override fun viewWillAppear() {
         super.viewWillAppear()
+        // The tablet's sidebar header swipes Home while another tab is shown
+        isSwipingBetweenWallets = false
         if (isWideHome) updateTopBlurHorizontalPadding()
         phoneHeaderView.viewWillAppear()
         syncTopOverlayMode()
@@ -983,6 +1086,7 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
         restoreScrollOnAppear = !isWideHome &&
             currentActivityListView.recyclerView.scrollState != RecyclerView.SCROLL_STATE_IDLE
         phoneHeaderView.viewWillDisappear()
+        isSwipingBetweenWallets = false
     }
 
     override fun didSetupViews() {
@@ -1006,6 +1110,8 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
 
     override fun onDestroy() {
         super.onDestroy()
+        isSwipingBetweenWallets = false
+        view.removeCallbacks(retryYearRecapSelfOpening)
         topOverlayHeightAnimator?.cancel()
         wideActionBarSpaceAnimator?.cancel()
         initialContentRenderCallback = null
@@ -1033,15 +1139,9 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
             currentActivityListView.recyclerView.computeVerticalScrollOffset() == 0 &&
             phoneHeaderView.mode == HomeHeaderView.Mode.Expanded
         ) {
-            phoneHeaderView.setReparenting(true)
-            try {
-                (phoneHeaderView.parent as? ViewGroup)?.removeView(phoneHeaderView)
-                headerCell?.addView(phoneHeaderView)
-                headerCell?.setConstraints {
-                    toCenterX(phoneHeaderView, -ViewConstants.HORIZONTAL_PADDINGS.toFloat())
-                }
-            } finally {
-                phoneHeaderView.setReparenting(false)
+            headerCell.moveChildHere(phoneHeaderView)
+            headerCell.setConstraints {
+                toCenterX(phoneHeaderView, -ViewConstants.HORIZONTAL_PADDINGS.toFloat())
             }
         }
     }
@@ -1050,29 +1150,22 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
     private fun moveHeaderViewToParent() {
         if (isWideHome) return
         if (phoneHeaderView.parent != view) {
-            phoneHeaderView.setReparenting(true)
-            try {
-                (phoneHeaderView.parent as? ViewGroup)?.removeView(phoneHeaderView)
-                view.addView(
-                    phoneHeaderView,
-                    ViewGroup.LayoutParams(
-                        MATCH_PARENT,
-                        headerCell?.height ?: WRAP_CONTENT
-                    )
-                )
-                sortViews()
-            } finally {
-                phoneHeaderView.setReparenting(false)
-            }
+            view.moveChildHere(
+                phoneHeaderView,
+                ViewGroup.LayoutParams(MATCH_PARENT, headerCell.height)
+            )
+            sortViews()
         }
     }
 
-    // Header view is moved to recycler-view cell whenever user overscroll, to keep over-scroll effect
+    // Header view is moved to recycler-view cell whenever user overscroll, to keep over-scroll effect. During a swipe
+    // between wallets the view stays out of the lists, which fade.
     private fun moveActionsViewToCell() {
-        if (isWideHome || !activityListReserveActionsCell()) return
+        if (isWideHome || isSwipingBetweenWallets || !activityListReserveActionsCell()) return
         updateCardActions(headerView.centerAccount ?: homeVM.showingAccount)
         view.clipChildren = true
         view.post {
+            if (isSwipingBetweenWallets) return@post
             val actionsCellView = actionsCellView
             val actionsCell = actionsCell ?: return@post
             for (i in actionsCell.childCount - 1 downTo 0) {
@@ -1129,12 +1222,25 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
         }
     }
 
+    // Over the cards there is only the background, so the glass of the top bar needs no blur of the moving wallets
+    private fun updateTopBarBackdrop() {
+        val tabs = navigationController?.tabBarController as? PhoneTabsVC ?: return
+        val isPlain = isSwipingBetweenWallets && topBlurReversedCornerView.isGone &&
+            !isHeaderActionModeActive
+        val cardsTop = if (isPlain) phoneHeaderView.cardsTopInWindow else null
+        tabs.setPlainTopBackdrop(
+            color = cardsTop?.let { WColor.SecondaryBackground.color },
+            contentTop = cardsTop ?: 0
+        )
+    }
+
     fun applyHorizontalSwipe(progress: Float, verticalOffset: Int, actionsFadeInPercent: Float) {
         if (!currentActivityListView.isVisible) currentActivityListView.isInvisible = false
         currentActivityListView.updateAlpha(1 - abs(progress))
         if (progress == 0f) {
             actionsCellView.translationY = 0f
             view.post {
+                if (isDestroyed) return@post
                 configureActivityLists(
                     shouldLoadNewWallets = true,
                     skipSkeletonOnCache = true,
@@ -1145,8 +1251,11 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
         } else {
             moveActionsViewToParent()
             actionsCellView.translationY = swipeItemsOffset.toFloat()
-            endSorting()
+            // Once, as the swipe starts: ending sorting reorders the views, which lays the whole screen out again
+            if (!isSwipingBetweenWallets) endSorting()
         }
+        isSwipingBetweenWallets = progress != 0f
+        if (isSwipingBetweenWallets) updateTopBarBackdrop()
         this.swipeFadeInPercent = actionsFadeInPercent
         swipeItemsOffset = if (isWideHome) {
             (
@@ -1429,7 +1538,7 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
                     )
                 }
                 ).apply {
-                if (swipeItemsOffset == 0 && isVisible) hideOffscreenPage(this)
+                if (!isSwipingBetweenWallets && isVisible) hideOffscreenPage(this)
                 if (prevView == null || alpha == 0f) instantScrollToTop()
             }
         currentActivityListView =
@@ -1443,10 +1552,11 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
                 }
                 ).apply {
                 isInvisible = false
+                refreshIfOutdated()
                 if (currentView == null || alpha == 0f || resetCurrentScroll) {
                     instantScrollToTop(shouldLoadNewWallets)
                 }
-                if (swipeItemsOffset == 0) alpha = 1f
+                if (!isSwipingBetweenWallets) alpha = 1f
             }
         nextActivityListView = (
             nextView ?: activityListViewsCopy.removeAt(0).apply {
@@ -1457,7 +1567,7 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
                 )
             }
             ).apply {
-            if (swipeItemsOffset == 0 && isVisible) hideOffscreenPage(this)
+            if (!isSwipingBetweenWallets && isVisible) hideOffscreenPage(this)
             if (nextView == null || alpha == 0f) instantScrollToTop()
         }
     }
@@ -1517,6 +1627,21 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
             WalletCore.notifyEvent(WalletEvent.OpenActivity(accountId, transaction))
             return
         }
+        // A wallet swipe can defer the row refresh after the deposit has expired.
+        val current = if (transaction is MApiTransaction.Swap && transaction.status.isPending &&
+            transaction.swapType == SwapType.CROSS_CHAIN_TO_WALLET
+        ) {
+            ActivityStore.getTransaction(accountId, transaction.id)
+                ?: ActivityStore.getLocalAndPendingActivities(accountId, null)
+                    ?.firstOrNull { it.id == transaction.id }
+                ?: return
+        } else {
+            transaction
+        }
+        presentTransaction(accountId, current)
+    }
+
+    private fun presentTransaction(accountId: String, transaction: MApiTransaction) {
         window?.let { window ->
             val isWaitingToPaySwap = (transaction is MApiTransaction.Swap) &&
                 transaction.status.isPending &&
@@ -1541,6 +1666,7 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
                         transaction.toAmount
                             .toBigInteger(toToken.decimals),
                         transaction.cex?.payinAddress ?: "",
+                        transaction.cex?.payinExtraId,
                         transaction.cex?.transactionId ?: ""
                     )
                 )
@@ -1565,11 +1691,13 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
             homeVM.calledReady = true
             walletContextDelegate?.walletIsReady()
         }
+        if (isWideHome) return
         val accountNotLoadedYet = !homeVM.isGeneralDataAvailable &&
             state == UpdateStatusView.State.Updating &&
             stickyHeaderView.updateStatusView.state is UpdateStatusView.State.Updated
-        if (accountNotLoadedYet) return
-        if (isWideHome) {
+        if (accountNotLoadedYet) {
+            // The status label waits for the account, the shimmer goes with the ring around the avatar
+            phoneHeaderView.updateBalanceLoading()
             return
         }
         phoneHeaderView.update(state, animated)
@@ -2035,6 +2163,9 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
     private fun selectAllVisibleAssets() {
         currentActivityListView.assetsCell?.selectAllVisibleAssets()
     }
+
+    val isShowingCollectibles: Boolean
+        get() = currentActivityListView.assetsCell?.isShowingCollectibles == true
 
     override fun onBackPressed(): Boolean {
         if (currentActivityListView.assetsCell?.isInSelectionMode == true) {

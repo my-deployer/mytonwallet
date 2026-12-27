@@ -11,7 +11,7 @@ public class ChooseWalletVC: WViewController, UICollectionViewDelegate {
     
     public let host: String
     public let allowViewAccounts: Bool
-    public let requiredChains: [ApiDappSessionChain]
+    public let dappChains: [ApiDappSessionChain]
     public let onSelect: (String) -> Void
     
     @Dependency(\.accountStore) private var accountStore
@@ -23,10 +23,10 @@ public class ChooseWalletVC: WViewController, UICollectionViewDelegate {
         case main
     }
     
-    public init(host: String, allowViewAccounts: Bool, requiredChains: [ApiDappSessionChain] = [], onSelect: @escaping (String) -> Void) {
+    public init(host: String, allowViewAccounts: Bool, dappChains: [ApiDappSessionChain] = [], onSelect: @escaping (String) -> Void) {
         self.host = host
         self.allowViewAccounts = allowViewAccounts
-        self.requiredChains = requiredChains
+        self.dappChains = dappChains
         self.onSelect = onSelect
         super.init(nibName: nil, bundle: nil)
         preferredContentSize = CGSize(width: 520, height: 400)
@@ -78,13 +78,13 @@ public class ChooseWalletVC: WViewController, UICollectionViewDelegate {
             content.textProperties.color = .air.secondaryLabel
             supplementaryView.contentConfiguration = content
         }
-        let cellRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [allowViewAccounts, requiredChains] cell, _, accountId in
+        let cellRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [allowViewAccounts, dappChains] cell, _, accountId in
             let accountContext = AccountContext(accountId: accountId)
             cell.configurationUpdateHandler = { cell, state in
                 cell.contentConfiguration = UIHostingConfiguration {
                     WithPerceptionTracking {
                         let account = accountContext.account
-                        let isIncompatible = !Self.account(account, supports: requiredChains)
+                        let isIncompatible = !account.supports(dappChains: dappChains)
                         let isDisabled = isIncompatible || account.isView && (!allowViewAccounts || account.getChainInfo(chain: .ton)?.mfa != nil)
                         AccountListCell(accountContext: accountContext, isReordering: state.isEditing, showCurrentAccountHighlight: true)
                             .allowsHitTesting(!isDisabled)
@@ -127,7 +127,7 @@ public class ChooseWalletVC: WViewController, UICollectionViewDelegate {
     private func isAccountSelectable(indexPath: IndexPath) -> Bool {
         if let accountId = dataSource?.itemIdentifier(for: indexPath) {
             let account = accountStore.get(accountId: accountId)
-            guard Self.account(account, supports: requiredChains) else {
+            guard account.supports(dappChains: dappChains) else {
                 return false
             }
             if account.isView && account.getChainInfo(chain: .ton)?.mfa != nil {
@@ -142,13 +142,6 @@ public class ChooseWalletVC: WViewController, UICollectionViewDelegate {
         if let accountId = dataSource?.itemIdentifier(for: indexPath) {
             onSelect(accountId)
             presentingViewController?.dismiss(animated: true)
-        }
-    }
-
-    private static func account(_ account: MAccount, supports requiredChains: [ApiDappSessionChain]) -> Bool {
-        guard !requiredChains.isEmpty else { return true }
-        return requiredChains.allSatisfy { chain in
-            account.supports(chain: chain.chain)
         }
     }
 }

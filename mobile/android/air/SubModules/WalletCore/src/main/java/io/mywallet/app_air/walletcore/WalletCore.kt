@@ -12,6 +12,7 @@ import android.os.Looper
 import android.view.ViewGroup
 import androidx.core.view.isVisible
 import com.squareup.moshi.Moshi
+import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
 import io.mywallet.app_air.walletbasecontext.WBaseStorage
 import io.mywallet.app_air.walletbasecontext.logger.LogMessage
 import io.mywallet.app_air.walletbasecontext.logger.Logger
@@ -39,6 +40,7 @@ import io.mywallet.app_air.walletcore.models.blockchain.getStablecoinTokenIds
 import io.mywallet.app_air.walletcore.moshi.MoshiBuilder
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.moshi.api.ApiUpdate
+import io.mywallet.app_air.walletcore.pushNotifications.AirPushNotifications
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ActivityStore
 import io.mywallet.app_air.walletcore.stores.AddressStore
@@ -87,12 +89,13 @@ val ALL_STAKING_POOLS = setOf(
 const val MFA_BOT_URL = "https://t.me/tgmfabot/auth"
 
 fun buildMfaStartParam(id: String): String {
-    val appPrefix = if (ApplicationContextHolder.isGramApp) "g" else "m"
+    val appPrefix = if (ApplicationContextHolder.isGramWallet) "g" else "m"
     return "${appPrefix}_$id"
 }
 
 const val TONCOIN_TOKEN_ID = "ton:native"
 const val MYCOIN_TOKEN_ID = "ton:EQCFVNlRb-NHHDQfv3Q9xvDXBLJlay855_xREsq5ZDX6KN-w"
+const val MYCOIN_TESTNET_TOKEN_ID = "ton:EQAWlxpEbwhCDFX9gp824ee2xVBhAh5VRSGWfbNFDddAbbGa"
 const val USDE_TOKEN_ID = "ton:EQAIb6KmdfdDR7CN1GBqVJuP25iCnLKCvBlJ07Evuu2dzP5f"
 const val STAKE_TOKEN_ID = "ton:EQCqC6EhRJ_tpWngKxL6dV0k6DSnRUrs9GSVkLbfdCqsj6TE"
 const val STAKED_MYCOIN_TOKEN_ID = "ton:EQCbZVsfwQY_1eW8W6Uv60eWwoFYGOXXkkphdBFIk5Uizy7l"
@@ -144,8 +147,8 @@ const val ARC_TOKEN_ID = "arc:native"
 const val VIRTUAL_STAKING_POSITION_ID_PREFIX = "staking-"
 const val TON_DNS_COLLECTION = "EQC3dNlesgVD8YbAazcauIrXBPfiVhMMr5YYk2in0Mtsz0Bz"
 const val TELEGRAM_USERNAMES_COLLECTION = "EQCA14o1-VWhS2efqoh_9M1b_A9DtKTuoqfmkn83AbJzwnPi"
-const val MW_CARDS_COLLECTION = "EQCQE2L9hfwx1V8sgmF9keraHx1rNK9VmgR1ctVvINBGykyM"
-const val MW_CARDS_MINT_BASE_URL = "https://static.mytonwallet.org/mint-cards/"
+const val MYWALLET_CARDS_COLLECTION = "EQCQE2L9hfwx1V8sgmF9keraHx1rNK9VmgR1ctVvINBGykyM"
+const val MYWALLET_CARDS_MINT_BASE_URL = "https://static.mytonwallet.org/mint-cards/"
 const val MINT_CARD_ADDRESS = "EQBpst3ZWJ9Dqq5gE2YH-yPsFK_BqMOmgi7Z_qK6v7WbrPWv"
 const val MINT_CARD_COMMENT = "Mint card"
 const val MINT_CARD_REFUND_COMMENT = "Refund"
@@ -263,7 +266,7 @@ private fun defaultTokenIdsForChain(chain: MBlockchain, network: MBlockchainNetw
 fun defaultShownTokenIds(account: MAccount): Set<String> {
     val network = account.network
     val supportedChains = MBlockchain.supportedChains.filter { account.isChainSupported(it.name) }
-    if (ApplicationContextHolder.isGramApp && account.tonAddress != null) {
+    if (ApplicationContextHolder.isGramWallet && account.tonAddress != null) {
         return defaultTokenIdsForChain(MBlockchain.ton, network).toSet()
     }
     return if (supportedChains.size == 1) {
@@ -315,6 +318,7 @@ object WalletCore {
         baseCurrency = MBaseCurrency.valueOf(newBaseCurrency)
         WGlobalStorage.setBaseCurrency(newBaseCurrency)
         WBaseStorage.setBaseCurrency(newBaseCurrency)
+        call(ApiMethod.Other.SetBaseCurrency(newBaseCurrency)) { _, _ -> }
         scope.launch {
             BalanceStore.resetBalanceInBaseCurrency()
             withContext(Dispatchers.Main) {
@@ -531,6 +535,7 @@ object WalletCore {
                     PerpsStore.onBridgeReady()
                     CoreAddon.all.forEach { it.onBridgeReady() }
                     OperationsStore.onBridgeReady()
+                    AirPushNotifications.onBridgeReady()
                     setupWalletCore()
                     checkPendingBridgeTasks()
                     completePendingBridgeSetup(true)
@@ -759,7 +764,20 @@ object WalletCore {
         return accounts
     }
 
+    /**
+     * Answers some SDK calls in place of the SDK, in debug builds, as the demo menu's sample Futures account does: an
+     * answer, or null to let the SDK answer. It throws [JSWebViewBridge.ApiError] for an error the SDK would raise.
+     */
+    var demoResponder: (suspend (ApiMethod<*>) -> DemoAnswer?)? = null
+
+    /** What [demoResponder] answers a call with, the call's result */
+    class DemoAnswer(val value: Any?)
+
     suspend fun <T> call(method: ApiMethod<T>): T {
+        demoResponder?.takeIf { DEBUG_MODE }?.invoke(method)?.let {
+            @Suppress("UNCHECKED_CAST")
+            return it.value as T
+        }
         val bridge = bridge ?: throw JSWebViewBridge.ApiError(
             methodName = method.name,
             raw = null,
@@ -769,7 +787,26 @@ object WalletCore {
     }
 
     fun <T> call(method: ApiMethod<T>, callback: (String?, T?, JSWebViewBridge.ApiError?) -> Unit) {
-        bridge?.callApi(method.name, method.arguments, method.type, callback)
+        val responder = demoResponder?.takeIf { DEBUG_MODE }
+        if (responder == null) {
+            bridge?.callApi(method.name, method.arguments, method.type, callback)
+            return
+        }
+        scope.launch(Dispatchers.Main) {
+            val answer = try {
+                responder(method)
+            } catch (e: JSWebViewBridge.ApiError) {
+                callback(e.raw, null, e)
+                return@launch
+            }
+            if (answer == null) {
+                bridge?.callApi(method.name, method.arguments, method.type, callback)
+                return@launch
+            }
+            @Suppress("UNCHECKED_CAST")
+            val value = answer.value as T
+            callback(moshi.adapter<T>(method.type).toJson(value), value, null)
+        }
     }
 
     fun <T> call(method: ApiMethod<T>, callback: (T?, JSWebViewBridge.ApiError?) -> Unit) {
@@ -850,6 +887,10 @@ object WalletCore {
                 ensureMainThread {
                     notifyEvent(WalletEvent.OpenUrl(url, update.isExternal == true))
                 }
+            }
+
+            is ApiUpdate.ApiUpdateWalletCard -> {
+                ensureMainThread { NftStore.applyWalletCard(update) }
             }
 
             is ApiUpdate.ApiUpdateAccountConfig -> {
@@ -987,7 +1028,7 @@ object WalletCore {
                 val nft = update.nft ?: return
                 ensureMainThread {
                     NftStore.checkCardNftOwnership(update.accountId)
-                    NftStore.applyIncomingMwCard(update.accountId, nft)
+                    NftStore.applyIncomingMyWalletCard(update.accountId, nft)
                     if (AccountStore.activeAccountId != update.accountId) {
                         return@ensureMainThread
                     }
@@ -997,8 +1038,21 @@ object WalletCore {
 
             is ApiUpdate.ApiUpdatePerpsAssets -> notifyEvent(WalletEvent.PerpsAssetsUpdated)
 
+            is ApiUpdate.ApiUpdatePerpsPreviewPrice ->
+                notifyEvent(WalletEvent.PerpsPreviewPriceChanged(update.accountId, update.assetId))
+
             is ApiUpdate.ApiUpdatePerpsPrices -> {
                 ensureMainThread { PerpsStore.applyPrices(update.prices) }
+            }
+
+            is ApiUpdate.ApiUpdatePerpsPositions -> {
+                ensureMainThread {
+                    PerpsStore.applyStreamedPositions(
+                        update.accountId,
+                        update.snapshot,
+                        update.streamExpiresAt
+                    )
+                }
             }
 
             is ApiUpdate.ApiUpdatePerpsOperationUpdated -> {
@@ -1012,8 +1066,8 @@ object WalletCore {
             is ApiUpdate.ApiUpdateNftChanged -> {
                 ensureMainThread {
                     NftStore.checkCardNftOwnership(update.accountId)
-                    NftStore.applyChangedMwCard(update.accountId, update.nft)
-                    NftStore.applyIncomingMwCard(update.accountId, update.nft)
+                    NftStore.applyChangedMyWalletCard(update.accountId, update.nft)
+                    NftStore.applyIncomingMyWalletCard(update.accountId, update.nft)
                     if (AccountStore.activeAccountId != update.accountId) {
                         return@ensureMainThread
                     }
@@ -1024,7 +1078,7 @@ object WalletCore {
             is ApiUpdate.ApiUpdateNftSent -> {
                 ensureMainThread {
                     NftStore.checkCardNftOwnership(update.accountId)
-                    NftStore.pruneOwnedMwCardAddress(update.accountId, update.nftAddress)
+                    NftStore.pruneOwnedMyWalletCardAddress(update.accountId, update.nftAddress)
                     if (AccountStore.activeAccountId != update.accountId) {
                         return@ensureMainThread
                     }

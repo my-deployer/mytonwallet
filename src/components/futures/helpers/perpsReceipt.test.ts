@@ -2,9 +2,10 @@ import type {
   ApiPerpsAccountPosition, ApiPerpsFill, ApiPerpsOperation, ApiPerpsQuote,
 } from '../../../api/types';
 
-import { NEAR_INTENTS_EXPLORER_URL } from '../../../config';
+import { NEAR_INTENTS_EXPLORER_URL, RELAY_EXPLORER_URL } from '../../../config';
 import {
-  buildBalanceWithdrawalReceipt, buildFillReceipt, buildOperationReceipt, getPerpsReceiptStatus, getPerpsReceiptSummary,
+  buildBalanceWithdrawalReceipt, buildFillReceipt, buildMarginTopUpReceipt, buildOperationReceipt,
+  getPerpsReceiptStatus, getPerpsReceiptSummary,
 } from './perpsReceipt';
 
 const quote = {
@@ -34,6 +35,42 @@ const operation = {
   orderId: 7,
 } as ApiPerpsOperation;
 
+it('keeps the previous notional separate from the reviewed result until execution', () => {
+  const increase = { ...operation, kind: 'increase' } as const;
+  const reviewed = { ...quote, kind: 'increase', previousNotional: '500', notional: '625' } as const;
+  expect(buildOperationReceipt(increase, reviewed)).toMatchObject({ sizeBefore: '500', sizeAfter: '625' });
+  expect(buildOperationReceipt({ ...increase, state: 'failed' }, reviewed)).toMatchObject({
+    sizeBefore: '500', sizeAfter: undefined,
+  });
+});
+
+it('opens a margin receipt without a local quote and only shows the new collateral after settlement', () => {
+  const entry = {
+    kind: 'marginTopUp', activityId: 'a', positionId: 'p', assetId: 'btc', side: 'short', leverage: 5,
+    marginAmount: '0.000001', collateralBefore: '10', collateralAfter: '10.000001', timestamp: 23,
+  } as const;
+  const pending = buildMarginTopUpReceipt({ ...entry, status: 'pending' });
+  expect(getPerpsReceiptStatus(pending).status).toBe('pending');
+  expect(pending.amount).toBe('10');
+  const removed = buildMarginTopUpReceipt({
+    ...entry, status: 'completed', kind: 'marginRemoval', collateralAfter: '9.999999',
+  });
+  const local = buildOperationReceipt({
+    ...operation, kind: 'marginRemoval', state: 'completed',
+  }, { ...quote, kind: 'marginRemoval', equity: '10', paymentAmount: '0.000001' });
+  for (const change of [removed, local]) {
+    expect(change).toMatchObject({
+      event: 'marginRemoval', amountBefore: '10', amount: '9.999999', received: '0.000001', leverage: 5,
+    });
+    expect(change?.paid).toBeUndefined();
+  }
+
+  const receipt = buildMarginTopUpReceipt({ ...entry, status: 'completed' });
+  expect(receipt).toMatchObject({
+    event: 'marginTopUp', state: 'completed', paid: '0.000001', amountBefore: '10', amount: '10.000001', time: 23,
+  });
+});
+
 describe('buildOperationReceipt', () => {
   it('shows the estimates of the quote until the execution reports', () => {
     const receipt = buildOperationReceipt(operation, quote);
@@ -44,6 +81,16 @@ describe('buildOperationReceipt', () => {
     expect(receipt).not.toHaveProperty('liquidationAfter');
     expect(receipt?.price).toBeUndefined();
     expect(receipt?.areFeesEstimated).toBe(true);
+  });
+
+  it('keeps the estimate until a history row reports a fee, including zero', () => {
+    const fill = { coin: 'BTC', oid: 7, feeToken: 'USDC' } as ApiPerpsFill;
+    expect(buildOperationReceipt(operation, quote, undefined, { fill })).toMatchObject({
+      symbol: 'BTC', name: 'BTC', fees: quote.estimatedFees, areFeesEstimated: true,
+    });
+    expect(buildOperationReceipt(operation, quote, undefined, { fill: { ...fill, fee: '0' } })).toMatchObject({
+      fee: '0', feeToken: 'USDC',
+    });
   });
 
   it('replaces the estimates with the fill and the position', () => {
@@ -149,8 +196,8 @@ describe('a Near Intents deposit', () => {
 
     expect(buildFillReceipt(fill)).toMatchObject({
       transferId: 'ton-hash',
-      nearSwapId: 'swap-1',
-      nearSwapUrl: `${NEAR_INTENTS_EXPLORER_URL}${encodeURIComponent('UQDeposit')}`,
+      depositSwapId: 'swap-1',
+      depositSwapUrl: `${NEAR_INTENTS_EXPLORER_URL}${encodeURIComponent('UQDeposit')}`,
     });
   });
 
@@ -158,13 +205,13 @@ describe('a Near Intents deposit', () => {
     const receipt = buildOperationReceipt({
       ...operation,
       depositTxHash: 'ton-hash',
-      nearDeposit: { correlationId: 'swap-1', depositAddress: 'UQDeposit' },
+      swapDeposit: { source: 'nearIntents', correlationId: 'swap-1', depositAddress: 'UQDeposit' },
     }, { ...quote, funding: 'nearIntents' });
 
     expect(receipt).toMatchObject({
       transferId: 'ton-hash',
-      nearSwapId: 'swap-1',
-      nearSwapUrl: `${NEAR_INTENTS_EXPLORER_URL}${encodeURIComponent('UQDeposit')}`,
+      depositSwapId: 'swap-1',
+      depositSwapUrl: `${NEAR_INTENTS_EXPLORER_URL}${encodeURIComponent('UQDeposit')}`,
     });
   });
 
@@ -174,18 +221,61 @@ describe('a Near Intents deposit', () => {
       deposit: { ...deposit, depositMemo: 'comment' },
     } as ApiPerpsFill;
 
-    expect(buildFillReceipt(fill)).toMatchObject({ nearSwapId: 'swap-1' });
-    expect(buildFillReceipt(fill)?.nearSwapUrl).toBeUndefined();
+    expect(buildFillReceipt(fill)).toMatchObject({ depositSwapId: 'swap-1' });
+    expect(buildFillReceipt(fill)?.depositSwapUrl).toBeUndefined();
+  });
+});
+
+describe('a Relay deposit', () => {
+  const deposit = {
+    grossAmount: '11.2',
+    bridgeFee: '0',
+    creditedAmount: '11',
+    txHash: 'ton-hash',
+    correlationId: '0xrequest',
+    depositAddress: 'UQDeposit',
+    source: 'relay' as const,
+  };
+
+  it('links the swap next to the transfer, by its request id', () => {
+    const fill = {
+      coin: 'BTC', time: 2, feeToken: 'USDC', eventKind: 'opened', positionSide: 'long', notional: '22', deposit,
+    } as ApiPerpsFill;
+
+    expect(buildFillReceipt(fill)).toMatchObject({
+      transferId: 'ton-hash',
+      depositSwapId: '0xrequest',
+      depositSwapUrl: `${RELAY_EXPLORER_URL}0xrequest`,
+    });
+  });
+
+  it('shows the swap on the receipt that follows the deposit, before the history activity arrives', () => {
+    const receipt = buildOperationReceipt({
+      ...operation,
+      depositTxHash: 'ton-hash',
+      swapDeposit: { source: 'relay', correlationId: '0xrequest', depositAddress: 'UQDeposit' },
+    }, { ...quote, funding: 'relay' });
+
+    expect(receipt).toMatchObject({
+      depositSwapId: '0xrequest',
+      depositSwapUrl: `${RELAY_EXPLORER_URL}0xrequest`,
+    });
   });
 });
 
 describe('buildFillReceipt', () => {
-  it('reads as an operation under way when the wallet feed opened it before its order ran', () => {
+  it('keeps a failed trade failed when the wallet feed or a local order reports another state', () => {
     const fill = { coin: 'BTC', time: 2, feeToken: 'USDC', eventKind: 'opened', positionSide: 'long' } as ApiPerpsFill;
 
     // Another device submitted the operation, so this app holds no operation to tell its state
     expect(getPerpsReceiptStatus(buildFillReceipt(fill, undefined, undefined, true)!)).toEqual({ status: 'submitted' });
     expect(getPerpsReceiptStatus(buildFillReceipt(fill)!)).toEqual({ status: 'completed' });
+
+    const failed = { ...fill, oid: 7, status: 'failed' as const };
+    expect(getPerpsReceiptStatus(buildFillReceipt(failed, undefined, undefined, true)!).status).toBe('failed');
+    expect(getPerpsReceiptStatus(buildFillReceipt(failed, undefined, operation)!).status).toBe('failed');
+    const completed = { ...operation, state: 'completed' as const };
+    expect(getPerpsReceiptStatus(buildFillReceipt(failed, undefined, completed)!).status).toBe('failed');
   });
 
   it('sums up a trade with its size when the history does not know its collateral', () => {
@@ -248,6 +338,13 @@ describe('getPerpsReceiptSummary', () => {
     coin: 'BTC', oid: 7, time: 2, netPnl: '5', feeToken: 'USDC', eventKind: 'closed',
     withdrawal: { status: 'completed', receivedAmount: '105' },
   } as ApiPerpsFill;
+
+  it('only reports an amount received once the withdrawal is confirmed', () => {
+    const details = { receiveAmount: '107' };
+    expect(buildOperationReceipt(closeOperation, closeQuote, undefined, { details })?.received).toBeUndefined();
+    expect(buildOperationReceipt(closeOperation, closeQuote, undefined, { details, fill: closeFill })?.received)
+      .toBe('105');
+  });
 
   it('names the profit of a closed position', () => {
     expect(getPerpsReceiptSummary(buildFillReceipt(closeFill)!)).toEqual({

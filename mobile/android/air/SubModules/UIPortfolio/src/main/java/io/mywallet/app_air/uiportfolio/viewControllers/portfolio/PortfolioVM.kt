@@ -658,25 +658,6 @@ class PortfolioVM :
         ALTCOINS("altcoins", "Altcoins", BARREL_ALTCOINS)
     }
 
-    private fun barrelChainColor(chain: MBlockchain): Int = when (chain) {
-        MBlockchain.ton -> 0xFF0088FF.toInt()
-
-        MBlockchain.tron -> 0xFFFF0D19.toInt()
-
-        else -> when (chain.name) {
-            "solana" -> 0xFF864BFF.toInt()
-            "bnb" -> 0xFFFF8E00.toInt()
-            "hyperliquid" -> 0xFF5DCFC3.toInt()
-            "robinhood" -> 0xFFCCFF00.toInt()
-            "arc" -> 0xFF708BB8.toInt()
-            "ethereum" -> 0xFF5E5CEE.toInt()
-            "base" -> 0xFF00CAFF.toInt()
-            "arbitrum" -> 0xFF00CA48.toInt()
-            "optimism" -> 0xFFFF4F4F.toInt()
-            else -> fallbackChartColors[0]
-        }
-    }
-
     private fun collapseToMax(
         slices: List<PortfolioBreakdownSlice>
     ): List<PortfolioBreakdownSlice> {
@@ -782,10 +763,7 @@ class PortfolioVM :
                     id = dataset.dataset.contractAddress.takeIf { it.isNotBlank() }
                         ?: "asset_${dataset.dataset.assetId}_$index",
                     name = dataset.dataset.symbol,
-                    color = colorResolver.color(
-                        dataset.dataset.color,
-                        dataset.dataset.chartDisplayName()
-                    ),
+                    color = colorResolver.color(dataset.dataset.color, dataset.dataset.assetId),
                     values = timestamps.map {
                         (valuesByTimestamp[it] ?: 0.0).toChartValue(baseCurrency.decimalsCount)
                     }
@@ -923,7 +901,7 @@ class PortfolioVM :
                 id = dataset.dataset.contractAddress.takeIf { it.isNotBlank() }
                     ?: "asset_${dataset.dataset.assetId}_$index",
                 name = name,
-                color = colorResolver.color(dataset.dataset.color, name),
+                color = colorResolver.color(dataset.dataset.color, dataset.dataset.assetId),
                 values = timestamps.map {
                     (valuesByTimestamp[it] ?: 0.0).toSignedChartValue(baseCurrency.decimalsCount)
                 }
@@ -988,18 +966,22 @@ class PortfolioVM :
     private fun Long.toChartTimestampMs(): Long =
         if (this < UNIX_TIMESTAMP_MS_THRESHOLD) this * 1000 else this
 
-    // Shared across one state's charts so a token keeps the same color in every legend.
+    // Shared across one state's charts so an asset keeps the same color in every legend. While the palette has a free
+    // color, two assets never share one, even with the same symbol or the same color from the backend.
     private class ChartColorResolver {
-        private val colorByName = mutableMapOf<String, Int>()
+        private val colorByAsset = mutableMapOf<Int, Int>()
         private var nextDefaultColor = 0
 
-        fun color(backendColor: String?, name: String): Int =
-            backendColor?.toChartColor() ?: colorByName.getOrPut(name) { nextColor() }
+        fun color(backendColor: String?, assetId: Int): Int = colorByAsset.getOrPut(assetId) {
+            backendColor?.toChartColor()?.takeIf { it !in colorByAsset.values } ?: nextColor()
+        }
 
         private fun nextColor(): Int {
-            val color = fallbackChartColors[nextDefaultColor % fallbackChartColors.size]
-            nextDefaultColor++
-            return color
+            repeat(fallbackChartColors.size) {
+                val color = fallbackChartColors[nextDefaultColor++ % fallbackChartColors.size]
+                if (color !in colorByAsset.values) return color
+            }
+            return fallbackChartColors[nextDefaultColor++ % fallbackChartColors.size]
         }
 
         private fun String.toChartColor(): Int? {
@@ -1054,5 +1036,24 @@ class PortfolioVM :
             0xFFE65850.toInt(),
             0xFF5D5CDC.toInt()
         )
+
+        internal fun barrelChainColor(chain: MBlockchain): Int = when (chain) {
+            MBlockchain.ton -> 0xFF0088FF.toInt()
+
+            MBlockchain.tron -> 0xFFFF0D19.toInt()
+
+            else -> when (chain.name) {
+                "solana" -> 0xFF864BFF.toInt()
+                "bnb" -> 0xFFFF8E00.toInt()
+                "hyperliquid" -> 0xFF5DCFC3.toInt()
+                "robinhood" -> 0xFFCCFF00.toInt()
+                "arc" -> 0xFF708BB8.toInt()
+                "ethereum" -> 0xFF5E5CEE.toInt()
+                "base" -> 0xFF00CAFF.toInt()
+                "arbitrum" -> 0xFF00CA48.toInt()
+                "optimism" -> 0xFFFF4F4F.toInt()
+                else -> chain.displayColor ?: fallbackChartColors[0]
+            }
+        }
     }
 }

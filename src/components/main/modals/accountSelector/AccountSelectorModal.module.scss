@@ -43,10 +43,12 @@ $footerPaddingBottom: 1rem;
 
   width: 100%;
   height: calc($headerHeight + $tabsHeight);
-  border-radius: var(--border-radius-default) var(--border-radius-default) 0 0;
+  border-radius: var(--border-radius-modal) var(--border-radius-modal) 0 0;
 
   background-color: var(--color-background-window);
   backdrop-filter: var(--filter-blur-bar);
+
+  corner-shape: squircle;
 
   @include mixins.transition('background-color 300ms ease-out');
 
@@ -62,7 +64,9 @@ $footerPaddingBottom: 1rem;
     }
 
     &::before {
-      border-radius: var(--border-radius-default) var(--border-radius-default) 0 0;
+      border-radius: var(--border-radius-modal) var(--border-radius-modal) 0 0;
+
+      corner-shape: squircle;
 
       :global(html.is-telegram-app) &,
       :global(html.is-android) & {
@@ -82,16 +86,22 @@ $footerPaddingBottom: 1rem;
 
 .rootTransition {
   z-index: 0;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-modal);
+
+  corner-shape: squircle;
 }
 
 .rootTransitionSlide {
   z-index: 1;
-  border-radius: var(--border-radius-default) var(--border-radius-default) 0 0;
+  border-radius: var(--border-radius-modal) var(--border-radius-modal) 0 0;
   background-color: var(--background-color);
 
+  corner-shape: squircle;
+
   @include mixins.respond-above(xs) {
-    border-radius: var(--border-radius-default);
+    border-radius: var(--border-radius-modal);
+
+    corner-shape: squircle;
   }
 }
 
@@ -109,7 +119,9 @@ $footerPaddingBottom: 1rem;
   @include mixins.footerBar('.withBorder');
 
   @include mixins.respond-above(xs) {
-    border-radius: 0 0 var(--border-radius-default) var(--border-radius-default);
+    border-radius: 0 0 var(--border-radius-modal) var(--border-radius-modal);
+
+    corner-shape: squircle;
   }
 
   @include mixins.respond-below(xs) {
@@ -189,9 +201,11 @@ $footerPaddingBottom: 1rem;
   overscroll-behavior: contain;
 
   padding: 0 0.75rem var(--safe-area-bottom);
-  border-radius: var(--border-radius-default) var(--border-radius-default) 0 0;
+  border-radius: var(--border-radius-modal) var(--border-radius-modal) 0 0;
 
   background: var(--color-background-window);
+
+  corner-shape: squircle;
 
   @include mixins.adapt-padding-to-scrollbar(0.75rem);
 
@@ -235,9 +249,11 @@ $footerPaddingBottom: 1rem;
   display: flex;
   flex-direction: column;
 
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .actionsSection {

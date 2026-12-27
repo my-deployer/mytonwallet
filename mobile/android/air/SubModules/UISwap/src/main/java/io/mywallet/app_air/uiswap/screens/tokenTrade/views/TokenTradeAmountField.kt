@@ -54,14 +54,13 @@ class TokenTradeAmountField(context: Context) :
 
     var onChange: ((TokenTradeAmountInput) -> Unit)? = null
 
+    /** The vertical center of the digits, which moves as a long amount shrinks */
+    var onCapCenterChange: ((Float) -> Unit)? = null
+
     val editText = AmountEditText(context)
 
     private val clearCircle = context.getDrawableCompat(
         io.mywallet.app_air.icons.R.drawable.ic_clear_24_circle
-    )?.mutate()
-
-    private val resetIcon = context.getDrawableCompat(
-        io.mywallet.app_air.icons.R.drawable.ic_perps_edit_reset
     )?.mutate()
 
     private val clearButton = ImageView(context).apply {
@@ -80,19 +79,15 @@ class TokenTradeAmountField(context: Context) :
         setPadding(inset, inset, inset, inset)
         contentDescription = LocaleController.getString("Clear")
         visibility = GONE
-        setOnClickListener { onReset?.invoke() ?: editText.clear() }
+        setOnClickListener { editText.clear() }
     }
 
-    /** Replaces the clear button with one that restores the current amount. */
-    var onReset: (() -> Unit)? = null
+    /** Shows the clear button while the field has a value */
+    var isClearable = true
         set(value) {
             field = value
-            editText.isResetMode = value != null
-            clearButton.setImageDrawable(resetIcon)
-            clearButton.scaleType = ImageView.ScaleType.CENTER
-            clearButton.setPadding(0, 0, 0, 0)
-            clearButton.contentDescription = LocaleController.getString("Reset to Current Amount")
-            updateTheme()
+            editText.isClearable = value
+            if (!value) clearButton.visibility = GONE
         }
 
     init {
@@ -102,9 +97,7 @@ class TokenTradeAmountField(context: Context) :
         addView(clearButton, LayoutParams(44.dp, 44.dp, Gravity.END or Gravity.TOP))
         editText.onFrame = { layoutClearButton() }
         editText.onEdit = { input ->
-            if (onReset == null) {
-                clearButton.visibility = if (input.text.isEmpty()) GONE else VISIBLE
-            }
+            showClearButton(input)
             onChange?.invoke(input)
         }
         updateTheme()
@@ -117,11 +110,9 @@ class TokenTradeAmountField(context: Context) :
         suffix: String,
         hasAmount: Boolean,
         switchesUnit: Boolean = false,
-        isResettable: Boolean = false,
         /** The amount can't be sent, such as one above the balance, and turns red */
         isError: Boolean = false
     ) {
-        val isButtonVisible = if (onReset != null) isResettable else input.text.isNotEmpty()
         editText.configure(
             input,
             decimals,
@@ -129,10 +120,13 @@ class TokenTradeAmountField(context: Context) :
             suffix,
             hasAmount,
             switchesUnit,
-            isResettable,
             isError
         )
-        clearButton.visibility = if (isButtonVisible) VISIBLE else GONE
+        showClearButton(input)
+    }
+
+    private fun showClearButton(input: TokenTradeAmountInput) {
+        clearButton.visibility = if (isClearable && input.text.isNotEmpty()) VISIBLE else GONE
     }
 
     fun insert(text: String) = editText.insert(text)
@@ -145,13 +139,14 @@ class TokenTradeAmountField(context: Context) :
     }
 
     private fun layoutClearButton() {
-        clearButton.translationY = max(0f, editText.capCenter() - clearButton.height / 2f)
+        val capCenter = editText.capCenter()
+        clearButton.translationY = max(0f, capCenter - clearButton.height / 2f)
+        onCapCenterChange?.invoke(capCenter)
     }
 
     override fun updateTheme() {
         clearCircle?.setTint(WColor.SecondaryText.color)
-        resetIcon?.setTint(WColor.SecondaryText.color)
-        clearButton.alpha = if (onReset != null) 0.45f else 0.6f
+        clearButton.alpha = 0.6f
         editText.updateTheme()
     }
 
@@ -166,8 +161,7 @@ class TokenTradeAmountField(context: Context) :
         private var suffix = ""
         private var hasAmount = false
         private var isError = false
-        var isResetMode = false
-        private var isResettable = false
+        var isClearable = true
         private var scale = 1f
         private var numberWidth = 0f
         private var isApplyingText = false
@@ -298,17 +292,14 @@ class TokenTradeAmountField(context: Context) :
             suffix: String,
             hasAmount: Boolean,
             switchesUnit: Boolean,
-            isResettable: Boolean,
             isError: Boolean
         ) {
             this.decimals = decimals
             if (amountInput == input && this.prefix == prefix && this.suffix == suffix &&
-                this.hasAmount == hasAmount && this.isResettable == isResettable &&
-                this.isError == isError
+                this.hasAmount == hasAmount && this.isError == isError
             ) {
                 return
             }
-            this.isResettable = isResettable
             this.isError = isError
             val changedInput = amountInput != input
             val animatesSwitch =
@@ -461,12 +452,11 @@ class TokenTradeAmountField(context: Context) :
             formattedSize = width to height
             val number = amountInput.text
             val visibleNumber = number.ifEmpty { "0" }
-            val isButtonShown = if (isResetMode) isResettable else number.isNotEmpty()
-            val clearReserved = if (isButtonShown) 52.dp else 0
+            val clearReserved = if (isClearable && number.isNotEmpty()) 52.dp else 0
             val available = max(1f, width - clearReserved - 4f.dp)
 
             fun fullWidth(scale: Float): Float = measureNumber(visibleNumber, scale) +
-                measureAffix(prefix, 64f, scale) + measureAffix(suffix, 32f, scale)
+                measureAffix(prefix, 64f, scale) + measureSuffix(suffix, scale)
 
             var scale = if (width <= 0) {
                 1f
@@ -490,7 +480,7 @@ class TokenTradeAmountField(context: Context) :
                 val separator = indexOf('.')
                 if (separator >= 0) {
                     setSpan(
-                        AbsoluteSizeSpan((56f.dp * scale).roundToInt()),
+                        AbsoluteSizeSpan((FRACTION_SIZE.dp * scale).roundToInt()),
                         separator,
                         length,
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
@@ -567,7 +557,7 @@ class TokenTradeAmountField(context: Context) :
 
             val separator = number.indexOf('.')
             val integralSize = 72f.dp * scale
-            val fractionSize = 56f.dp * scale
+            val fractionSize = FRACTION_SIZE.dp * scale
             glyphPaint.textSize = integralSize
             val integralWidth = glyphPaint.measureText(
                 number,
@@ -616,7 +606,7 @@ class TokenTradeAmountField(context: Context) :
             val fraction = if (separator >= 0) number.substring(separator) else ""
             measurePaint.textSize = 72f.dp * scale
             var width = measurePaint.measureText(integral)
-            measurePaint.textSize = 56f.dp * scale
+            measurePaint.textSize = FRACTION_SIZE.dp * scale
             width += measurePaint.measureText(fraction)
             return width
         }
@@ -626,6 +616,17 @@ class TokenTradeAmountField(context: Context) :
             affixPaint.textSize = size.dp * scale
             return kotlin.math.ceil(affixPaint.measureText(text))
         }
+
+        private fun measureSuffix(suffix: String, scale: Float): Float =
+            if (suffix.isCurrencySign()) {
+                CURRENCY_SIGN_GAP.dp * scale + measureAffix(suffix.trim(), FRACTION_SIZE, scale)
+            } else {
+                measureAffix(suffix, TICKER_SIZE, scale)
+            }
+
+        /** A sign after the amount, as in "10 ₽", has the size of its cents; a ticker is small. */
+        private fun String.isCurrencySign(): Boolean = isNotBlank() &&
+            trim().all { Character.getType(it) == Character.CURRENCY_SYMBOL.toInt() }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
@@ -763,8 +764,12 @@ class TokenTradeAmountField(context: Context) :
                     affixPaint.textSize = 64f.dp * scale
                     drawText(prefix, 0f, baseline, affixPaint)
                 }
-                if (suffix.isNotEmpty()) {
-                    affixPaint.textSize = 32f.dp * scale
+                if (suffix.isCurrencySign()) {
+                    affixPaint.textSize = FRACTION_SIZE.dp * scale
+                    val x = numberEnd + CURRENCY_SIGN_GAP.dp * scale
+                    drawText(suffix.trim(), x, baseline, affixPaint)
+                } else if (suffix.isNotEmpty()) {
+                    affixPaint.textSize = TICKER_SIZE.dp * scale
                     drawText(suffix, numberEnd + 2f.dp, baseline, affixPaint)
                 }
             }
@@ -773,6 +778,9 @@ class TokenTradeAmountField(context: Context) :
 
     private companion object {
         const val CARET_BLINK_DURATION = 2000L
+        const val FRACTION_SIZE = 56f
+        const val TICKER_SIZE = 32f
+        const val CURRENCY_SIGN_GAP = 8f
     }
 
     private class DrawnNumber(

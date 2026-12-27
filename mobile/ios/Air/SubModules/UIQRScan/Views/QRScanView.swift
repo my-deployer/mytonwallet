@@ -28,8 +28,9 @@ final class QRScanView: UIView {
         scanner.onCodeDetected = { [weak self] code in
             self?.handleDetectedCode(code)
         }
-        scanner.onTorchAvailabilityChanged = { [weak self] isAvailable in
-            self?.updateTorchAvailability(isAvailable)
+        scanner.onConfigured = { [weak self] device in
+            self?.previewView.device = device
+            self?.updateTorchAvailability(device.hasTorch)
         }
         updateTorchAvailability(scanner.isTorchAvailable)
     }
@@ -281,7 +282,7 @@ private struct DetectedCode {
 
 private final class QRCodeScanner: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
     var onCodeDetected: ((DetectedCode?) -> Void)?
-    var onTorchAvailabilityChanged: ((Bool) -> Void)?
+    var onConfigured: (@MainActor (AVCaptureDevice) -> Void)?
 
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "io.mywallet.qrscan.session", qos: .userInitiated)
@@ -365,7 +366,9 @@ private final class QRCodeScanner: NSObject, AVCaptureMetadataOutputObjectsDeleg
 
             videoInput = input
             isConfigured = true
-            notifyTorchAvailabilityChanged()
+            DispatchQueue.main.async { [weak self] in
+                self?.onConfigured?(device)
+            }
             return true
         } catch {
             return false
@@ -381,13 +384,6 @@ private final class QRCodeScanner: NSObject, AVCaptureMetadataOutputObjectsDeleg
             device.torchMode = isActive ? .on : .off
             device.unlockForConfiguration()
         } catch {
-        }
-    }
-
-    private func notifyTorchAvailabilityChanged() {
-        let isAvailable = videoInput?.device.hasTorch == true
-        DispatchQueue.main.async { [weak self] in
-            self?.onTorchAvailabilityChanged?(isAvailable)
         }
     }
 
@@ -420,11 +416,49 @@ private final class QRCodeScanner: NSObject, AVCaptureMetadataOutputObjectsDeleg
 }
 
 private final class PreviewView: UIView {
+    var device: AVCaptureDevice? {
+        didSet { observeRotation() }
+    }
+    private var rotationObservation: NSKeyValueObservation?
+
     override class var layerClass: AnyClass {
         AVCaptureVideoPreviewLayer.self
     }
 
     var previewLayer: AVCaptureVideoPreviewLayer {
         layer as! AVCaptureVideoPreviewLayer
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        observeRotation()
+    }
+
+    private func observeRotation() {
+        rotationObservation = nil
+        guard let device, let scene = window?.windowScene, let connection = previewLayer.connection else {
+            return
+        }
+
+        if #available(iOS 17, *) {
+            let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: previewLayer)
+            // Keep the coordinator alive for the lifetime of the observation
+            rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) { [coordinator] _, _ in
+                let angle = coordinator.videoRotationAngleForHorizonLevelPreview
+                if connection.isVideoRotationAngleSupported(angle) {
+                    connection.videoRotationAngle = angle
+                }
+            }
+        } else if connection.isVideoOrientationSupported {
+            rotationObservation = scene.observe(\.effectiveGeometry, options: [.initial, .new]) { _, change in
+                switch change.newValue?.interfaceOrientation {
+                case .portrait: connection.videoOrientation = .portrait
+                case .portraitUpsideDown: connection.videoOrientation = .portraitUpsideDown
+                case .landscapeLeft: connection.videoOrientation = .landscapeLeft
+                case .landscapeRight: connection.videoOrientation = .landscapeRight
+                default: break
+                }
+            }
+        }
     }
 }

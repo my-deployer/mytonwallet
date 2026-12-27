@@ -147,6 +147,8 @@ export const LEDGER_WALLET_VERSIONS = {
 export const LEDGER_DEFAULT_WALLET_VERSION: keyof typeof LEDGER_WALLET_VERSIONS = 'v4R2';
 export const LEDGER_VESTING_SUBWALLET_ID = 0x10C;
 
+export const MISSING_CONTRACT_EXIT_CODE = -13;
+
 export enum OpCode {
   Comment = 0,
   Encrypted = 0x2167da4b,
@@ -428,8 +430,10 @@ export const KnownContracts: Record<ContractName, ContractInfo> = {
     oldHash: '14ce618a0e9a94adc99fa6e975219ddd675425b30dfa9728f98714c8dc55f9da',
     isSwapAllowed: true,
   },
+  // Example: https://tonviewer.com/EQDTb1w1TCohFqnNcyPrrbbBJQdAwwPn8DbCoaSUd0S5T4fB
   stonRouterV2_1: {
     name: 'stonRouterV2_1',
+    hash: '9d9e2cab335405d29758ba0145e3fc0b80ef24fa4f54f3ee4e88e6e5ba99062a',
     oldHash: 'd61cb7fb7bee0cc414286a482fccdec53c3f8717e4aae4fc362d98ab6254e6cd',
     isSwapAllowed: true,
   },

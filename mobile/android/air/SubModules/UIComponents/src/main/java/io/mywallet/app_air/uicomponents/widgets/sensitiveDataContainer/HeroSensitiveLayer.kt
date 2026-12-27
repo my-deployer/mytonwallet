@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.PowerManager
@@ -14,6 +15,9 @@ import io.mywallet.app_air.uicomponents.commonViews.cardMotion.CardFrameCadence
 import io.mywallet.app_air.uicomponents.commonViews.cardMotion.HeroParticleField
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
+
+// How often a hero layer off screen looks whether it has come back into sight
+private const val OFF_SCREEN_CHECK_MS = 500L
 
 @RequiresApi(34)
 internal class HeroSensitiveLayer(
@@ -27,6 +31,7 @@ internal class HeroSensitiveLayer(
     private var colors: Pair<Int, Int>? = null
     private val source = RectF()
     private var framePosted = false
+    private val visibleRect = Rect()
     private var lastFrame = 0L
     private val cadence = CardFrameCadence()
 
@@ -135,10 +140,19 @@ internal class HeroSensitiveLayer(
         field.draw(canvas)
         canvas.restoreToCount(save)
     }
-    private val frame = Choreographer.FrameCallback { time ->
+    private val frame: Choreographer.FrameCallback = Choreographer.FrameCallback { time ->
         framePosted = false
         if (!active || !host.isAttachedToWindow || !host.isShown || !host.hasWindowFocus()) {
             stop()
+            return@FrameCallback
+        }
+        // A header scrolled out of sight, or on a tab page beside the selected one, still counts
+        // as shown: it waits without frames until it is back in sight. A hide or reveal still plays to
+        // its end there, or a hidden amount would show again on the way back.
+        if (!field.animating && !host.getGlobalVisibleRect(visibleRect)) {
+            lastFrame = 0L
+            framePosted = true
+            Choreographer.getInstance().postFrameCallbackDelayed(frame, OFF_SCREEN_CHECK_MS)
             return@FrameCallback
         }
         if (!cadence.shouldTick(time, 60)) {
@@ -180,11 +194,13 @@ internal class HeroSensitiveLayer(
         )
     }
     fun schedule() {
-        if (framePosted || !active || !host.isAttachedToWindow || !host.isShown ||
-            !host.hasWindowFocus()
-        ) {
-            return
+        if (!active || !host.isAttachedToWindow || !host.isShown || !host.hasWindowFocus()) return
+        // A hide or reveal does not wait for the next off-screen check
+        if (framePosted && field.animating) {
+            Choreographer.getInstance().removeFrameCallback(frame)
+            framePosted = false
         }
+        if (framePosted) return
         if (!field.cloudActive) {
             if (field.localRevealPending) postRevealTimeout()
             return

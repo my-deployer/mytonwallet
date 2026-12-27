@@ -64,7 +64,7 @@ describe('EVM preview network fees', () => {
 
     const result = await parseTransactionForPreview('ethereum', rawTx, WALLET, 'mainnet');
 
-    expect(result.transfers[0].isDangerous).toBe(false);
+    expect(result.transfers[0].isUnknown).toBe(false);
     expect(result.emulation?.activities).toEqual([
       expect.objectContaining({ kind: 'transaction', amount: -ETH_AMOUNT, tokenId: nativeTokenId, fee: NETWORK_FEE }),
     ]);

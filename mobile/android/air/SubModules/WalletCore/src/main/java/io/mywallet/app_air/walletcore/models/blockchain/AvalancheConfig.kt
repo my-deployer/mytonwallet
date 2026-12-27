@@ -5,10 +5,18 @@ import io.mywallet.app_air.walletcore.AVALANCHE_USDT_MAINNET_TOKEN_ID
 import java.math.BigDecimal
 
 object AvalancheConfig : MBlockchainConfig {
+    override val pushNotificationNetworks = setOf(MBlockchainNetwork.MAINNET)
+
+    override val isLedgerSupported = true
 
     override val usdtTokenId = mapOf(
         MBlockchainNetwork.MAINNET to AVALANCHE_USDT_MAINNET_TOKEN_ID,
         MBlockchainNetwork.TESTNET to AVALANCHE_USDT_MAINNET_TOKEN_ID
+    )
+
+    override val additionalStablecoinIds = setOf(
+        "avalanche:0x86Ff09db814ac346a7C6FE2Cd648F27706D1D470", // USDS
+        "avalanche:0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E" // USDC
     )
 
     override val gas = MBlockchain.Gas(

@@ -2,10 +2,14 @@ import React, { memo } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
 import type { ApiPerpsAccountPosition, ApiPerpsMarketAsset } from '../../../api/types';
-import type { PerpsCurrency } from '../../../global/types';
+import type { PerpsCurrency, PerpsState } from '../../../global/types';
 
 import {
-  selectCurrentAccountPerps, selectPerpsCurrency, selectPerpsMarketAssetsById,
+  isPerpsPositionAtRisk,
+  isPerpsSnapshotStale,
+  selectCurrentAccountPerps,
+  selectPerpsCurrency,
+  selectPerpsMarketAssetsById,
 } from '../../../global/selectors';
 import buildClassName from '../../../util/buildClassName';
 
@@ -28,6 +32,8 @@ interface OwnProps {
 
 interface StateProps {
   positions?: ApiPerpsAccountPosition[];
+  isSnapshotStale: boolean;
+  liveContextById?: PerpsState['liveContextById'];
   isLoadFailed?: boolean;
   assetsById?: Record<string, ApiPerpsMarketAsset>;
   currency: PerpsCurrency;
@@ -38,6 +44,8 @@ function PositionList({
   limit,
   isStale,
   positions,
+  isSnapshotStale,
+  liveContextById,
   isLoadFailed,
   assetsById,
   currency,
@@ -77,6 +85,7 @@ function PositionList({
             currency={currency}
             isSensitiveDataHidden={isSensitiveDataHidden}
             isStale={isStale}
+            isAtRisk={isPerpsPositionAtRisk(position, liveContextById?.[position.assetId], isSnapshotStale)}
             onClick={handlePositionClick}
           />
         ))}
@@ -98,6 +107,8 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
 
   return {
     positions: accountPerps?.snapshot?.positions,
+    isSnapshotStale: isPerpsSnapshotStale(accountPerps?.snapshot),
+    liveContextById: global.perps.liveContextById,
     isLoadFailed: accountPerps?.isSnapshotLoadFailed,
     assetsById: selectPerpsMarketAssetsById(global),
     currency: selectPerpsCurrency(global),

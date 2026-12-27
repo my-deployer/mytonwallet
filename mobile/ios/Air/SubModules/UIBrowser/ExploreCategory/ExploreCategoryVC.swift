@@ -281,3 +281,7 @@ private final class ExploreCategoryCollectionView: UICollectionView {
         view is UIButton || super.touchesShouldCancel(in: view)
     }
 }
+
+extension ExploreCategoryVC: SearchOriginProviding {
+    var searchOrigin: SearchOrigin? { .apps }
+}

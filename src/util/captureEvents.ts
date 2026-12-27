@@ -76,8 +76,9 @@ type TSwipeAxis =
 export const IOS_SCREEN_EDGE_THRESHOLD = 20;
 export const SWIPE_DIRECTION_THRESHOLD = 10;
 export const SWIPE_DIRECTION_TOLERANCE = 1.5;
+/** `onRelease` ends only a drag that has come this far aside or up and down */
+export const MOVE_THRESHOLD = 15;
 
-const MOVE_THRESHOLD = 15;
 const SWIPE_THRESHOLD_DEFAULT = 20;
 const RELEASE_WHEEL_ZOOM_DELAY = 150;
 const RELEASE_WHEEL_DRAG_DELAY = 150;

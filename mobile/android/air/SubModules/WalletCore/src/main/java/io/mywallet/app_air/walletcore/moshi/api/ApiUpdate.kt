@@ -1,7 +1,11 @@
 package io.mywallet.app_air.walletcore.moshi.api
 
 import com.squareup.moshi.Json
+import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonClass
+import com.squareup.moshi.JsonReader
+import com.squareup.moshi.JsonWriter
+import com.squareup.moshi.Moshi
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiConnectionType
 import io.mywallet.app_air.walletcore.moshi.ApiDapp
@@ -12,8 +16,9 @@ import io.mywallet.app_air.walletcore.moshi.ApiPromotion
 import io.mywallet.app_air.walletcore.moshi.ApiTokenWithPrice
 import io.mywallet.app_air.walletcore.moshi.ApiTonConnectProof
 import io.mywallet.app_air.walletcore.moshi.MApiOperation
-import io.mywallet.app_air.walletcore.moshi.MApiPerpsLivePrice
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsLiveContext
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsOperation
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsSnapshot
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import io.mywallet.app_air.walletcore.moshi.MSignDataPayload
 import io.mywallet.app_air.walletcore.moshi.MUpdateStaking
@@ -26,6 +31,7 @@ import io.mywallet.app_air.walletcore.moshi.adapter.AccountDomainUpdate
 import io.mywallet.app_air.walletcore.moshi.adapter.MfaRecoveryUpdate
 import io.mywallet.app_air.walletcore.moshi.adapter.MfaUpdate
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2Update
+import java.lang.reflect.Type
 import java.math.BigInteger
 import org.json.JSONObject
 
@@ -45,6 +51,21 @@ enum class ApiTokenUpdateKind {
 
     val isFull: Boolean
         get() = this != PARTIAL
+}
+
+@JsonClass(generateAdapter = true)
+data class ApiWalletCardEffect(val type: String, val percent: Int? = null, val units: Long? = null)
+
+@JsonClass(generateAdapter = true)
+data class ApiWalletCardVisit(
+    val anxietyIndex: AnxietyIndex? = null,
+    val nightShift: NightShift? = null
+) {
+    @JsonClass(generateAdapter = true)
+    data class AnxietyIndex(val visitCount: Int, val previousVisitAt: Long, val expiresAt: Long)
+
+    @JsonClass(generateAdapter = true)
+    data class NightShift(val visitCount: Int, val openedAt: Long, val expiresAt: Long)
 }
 
 sealed class ApiUpdate {
@@ -75,6 +96,13 @@ sealed class ApiUpdate {
         ApiUpdateDappSignRequest {
 
         override val isDangerous: Boolean = transactions.any { it.isDangerous }
+
+        val isUnknown: Boolean
+            get() = transactions.any { it.isUnknown }
+
+        // The heading the SDK gave the first dangerous transfer, a localization key
+        val dangerTitle: String?
+            get() = transactions.firstOrNull { it.isDangerous }?.dangerTitle
 
         val hasStateInit: Boolean
             get() = transactions.any { !it.stateInit.isNullOrEmpty() }
@@ -171,6 +199,19 @@ sealed class ApiUpdate {
     data class ApiUpdateOpenUrl(val url: String, val isExternal: Boolean? = null) : ApiUpdate()
 
     @JsonClass(generateAdapter = true)
+    data class ApiUpdateWalletCard(
+        val accountId: String,
+        val ownerAddress: String,
+        val revision: Long,
+        val isPublic: Boolean? = null,
+        /** `none`, `active` or `unverified`. Keep the shown card while the selection is `unverified`. */
+        val status: String,
+        val effects: List<ApiWalletCardEffect> = emptyList(),
+        /** Set only for `active` */
+        val nft: ApiNft? = null
+    ) : ApiUpdate()
+
+    @JsonClass(generateAdapter = true)
     data class ApiUpdateAccountConfig(
         val accountId: String,
         val accountConfig: JSONObject? = null
@@ -210,8 +251,12 @@ sealed class ApiUpdate {
         val seasonalTheme: String? = null,
         val allowedOnOffRampCurrencies: List<String>? = null,
         val perpsRegionAccess: String? = null,
+        // Read as any JSON, like `restrictedFeatures`
+        val futuresFootnote: Any? = null,
         // Read as any JSON so that a value of another type stands for no list instead of failing the update
         val restrictedFeatures: Any? = null,
+        // Read as any JSON, like `restrictedFeatures`
+        val enabledFeatures: Any? = null,
         /** Whether the SDK loads the account data through the backend transport, which it does only when this says so */
         val isTransportEnabled: Boolean? = null
     ) : ApiUpdate()
@@ -220,10 +265,56 @@ sealed class ApiUpdate {
     @JsonClass(generateAdapter = true)
     data class ApiUpdatePerpsAssets(val fetchedAt: Long? = null) : ApiUpdate()
 
-    /** Streamed prices of the markets whose price changed, by asset ID, while `perpsWatchPrices` is on. */
     @JsonClass(generateAdapter = true)
-    data class ApiUpdatePerpsPrices(val prices: Map<String, MApiPerpsLivePrice> = emptyMap()) :
+    data class ApiUpdatePerpsPreviewPrice(val accountId: String, val assetId: String) : ApiUpdate()
+
+    /** Streamed contexts of the markets that changed, by asset ID, while `perpsWatchPrices` is on. */
+    @JsonClass(generateAdapter = true)
+    data class ApiUpdatePerpsPrices(val prices: Map<String, MApiPerpsLiveContext> = emptyMap()) :
         ApiUpdate()
+
+    @JsonClass(generateAdapter = true)
+    data class ApiUpdatePerpsPositions(
+        val accountId: String,
+        val streamExpiresAt: Long?,
+        val snapshot: MApiPerpsSnapshot
+    ) : ApiUpdate() {
+        @JsonClass(generateAdapter = true)
+        data class Header(val accountId: String, val streamExpiresAt: Long?)
+
+        // A factory resolves both adapters without relying on generic method signatures after R8
+        companion object : JsonAdapter.Factory {
+            override fun create(
+                type: Type,
+                annotations: Set<Annotation>,
+                moshi: Moshi
+            ): JsonAdapter<*>? {
+                if (type != ApiUpdatePerpsPositions::class.java ||
+                    annotations.isNotEmpty()
+                ) {
+                    return null
+                }
+                val headers = moshi.adapter(Header::class.java)
+                val snapshots = moshi.adapter(MApiPerpsSnapshot::class.java)
+                val delegate = moshi.nextAdapter<ApiUpdatePerpsPositions>(this, type, annotations)
+                return object : JsonAdapter<ApiUpdatePerpsPositions>() {
+                    override fun fromJson(reader: JsonReader): ApiUpdatePerpsPositions {
+                        // The SDK sends the account ID and the snapshot fields in the same object
+                        val header = reader.peekJson().use { requireNotNull(headers.fromJson(it)) }
+                        return ApiUpdatePerpsPositions(
+                            header.accountId,
+                            header.streamExpiresAt,
+                            requireNotNull(snapshots.fromJson(reader))
+                        )
+                    }
+
+                    override fun toJson(writer: JsonWriter, value: ApiUpdatePerpsPositions?) {
+                        delegate.toJson(writer, value)
+                    }
+                }
+            }
+        }
+    }
 
     @JsonClass(generateAdapter = true)
     data class ApiUpdatePerpsOperationUpdated(val operation: MApiPerpsOperation) : ApiUpdate()
@@ -373,7 +464,10 @@ sealed class ApiUpdate {
         /** `false` means the MFA was removed; absent means it has not changed */
         val mfa: MfaUpdate?,
         val mfaRecovery: MfaRecoveryUpdate? = null,
-        val version: String? = null
+        val extensionState: io.mywallet.app_air.walletcore.models.TonExtensionState? = null,
+        val version: String? = null,
+        /** The index of the wallet on the Ledger device, for a Ledger account */
+        val ledgerIndex: Int? = null
     ) : ApiUpdate()
 
     /* WalletConnect Pay */

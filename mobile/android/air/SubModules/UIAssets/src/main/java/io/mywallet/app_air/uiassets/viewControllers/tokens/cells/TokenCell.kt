@@ -236,6 +236,10 @@ class TokenCell(context: Context, val mode: TokensVC.Mode, private val compact: 
     private var showChain = false
     private var changeThreshold: MTokenChangeThreshold? = null
 
+    // The price line follows the token's price, which can change while a zero balance stays equal
+    private var shownPrice: Double? = null
+    private var shownPercentChange24h: Double? = null
+
     fun configure(
         accountId: String,
         isMultichain: Boolean,
@@ -273,6 +277,13 @@ class TokenCell(context: Context, val mode: TokensVC.Mode, private val compact: 
             topLeftLabel.text?.toString() == tokenName
         ) {
             updateTheme(forceUpdate = firstChanged || lastChanged)
+            val pricedToken = pricedToken(token)
+            // `compareValues` counts a missing 24h change (NaN) as unchanged
+            if (compareValues(pricedToken?.price, shownPrice) != 0 ||
+                compareValues(pricedToken?.percentChange24h, shownPercentChange24h) != 0
+            ) {
+                updateBottomLeftLabel(tokenBalance, token)
+            }
             if (this.stakingState != stakingState) {
                 this.stakingState = stakingState
                 tagHelper.configure(
@@ -441,15 +452,19 @@ class TokenCell(context: Context, val mode: TokensVC.Mode, private val compact: 
         }.also { pinAnimator = it }.start()
     }
 
+    private fun pricedToken(token: MToken?): MToken? = if (token?.tokenId == STAKE_TOKEN_ID) {
+        TokenStore.getToken(TONCOIN_TOKEN_ID)
+    } else {
+        token
+    }
+
     private fun updateBottomLeftLabel(tokenBalance: MTokenBalance, token: MToken?) {
         this.tokenBalance = tokenBalance
 
         val resolvedToken = token ?: TokenStore.getToken(tokenBalance.token)
-        val pricedToken = if (resolvedToken?.tokenId == STAKE_TOKEN_ID) {
-            TokenStore.getToken(TONCOIN_TOKEN_ID)
-        } else {
-            resolvedToken
-        }
+        val pricedToken = pricedToken(resolvedToken)
+        shownPrice = pricedToken?.price
+        shownPercentChange24h = pricedToken?.percentChange24h
 
         val price = pricedToken?.price
         if (price == null) {

@@ -2,30 +2,32 @@ package io.mywallet.app_air.uifutures.viewControllers.futures
 
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.forActivityCard
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.FuturesOnboarding
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.FuturesStoryMediaCache
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.FuturesWalletRestriction
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.FuturesActivityEntry
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.FuturesOperationActivity
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
-import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.PerpsRegionAccess
-import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsListedAsset
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsMarketSection
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsNativePosition
-import io.mywallet.app_air.walletcore.moshi.MApiPerpsOnboarding
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsSnapshot
 import io.mywallet.app_air.walletcore.moshi.PERPS_LAYOUT_ROWS
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.OperationsStore
+import io.mywallet.app_air.walletcore.stores.PerpsDemo
 import io.mywallet.app_air.walletcore.stores.PerpsStore
 import java.lang.ref.WeakReference
 
 class FuturesVM(delegate: Delegate) : WalletCore.EventObserver {
     interface Delegate {
         fun futuresUpdated()
+
+        /** Only [markets] and [marketGroups] changed, with streamed prices. */
+        fun marketPricesUpdated() = futuresUpdated()
     }
 
     private val delegate = WeakReference(delegate)
@@ -37,7 +39,11 @@ class FuturesVM(delegate: Delegate) : WalletCore.EventObserver {
     var positions: List<MApiPerpsNativePosition> = emptyList()
         private set
 
-    var activities: List<MApiPerpsFill> = emptyList()
+    /**
+     * The latest trades, with the orders and withdrawals that run as long operations or stopped among them by time, as
+     * many as the card shows
+     */
+    var activities: List<FuturesActivityEntry> = emptyList()
         private set
 
     var isLoading = false
@@ -53,8 +59,16 @@ class FuturesVM(delegate: Delegate) : WalletCore.EventObserver {
     var isPositionsStatusRetryable = false
         private set
 
-    /** Not refreshed since this account was shown. */
+    /** Not refreshed since this account was shown, or kept after failed reads as [savedAt] says. */
     var isStale = false
+        private set
+
+    /** When the positions shown were saved, while reads have failed to update them for a minute. */
+    var savedAt: Long? = null
+        private set
+
+    /** A Retry of the reads is running. */
+    var isRetrying = false
         private set
 
     var isLoadingActivities = false
@@ -77,8 +91,6 @@ class FuturesVM(delegate: Delegate) : WalletCore.EventObserver {
     /** What the user's region leaves, when it limits an account that could otherwise trade. */
     var regionAccess: PerpsRegionAccess? = null
         private set
-
-    private var prefetchedOnboarding: MApiPerpsOnboarding? = null
 
     /** Backend Futures sections, or all [markets] in one group when the backend has none. */
     var marketGroups: List<MApiPerpsMarketSection> = emptyList()
@@ -111,15 +123,41 @@ class FuturesVM(delegate: Delegate) : WalletCore.EventObserver {
         PerpsStore.refresh()
     }
 
+    fun retry() {
+        if (isRetrying) return
+        // The demo's saved state goes at once, whether or not the read that follows gets through
+        PerpsDemo.isDataOutdatedForced = false
+        isRetrying = true
+        PerpsStore.loadSnapshot(force = true)
+        delegate.get()?.futuresUpdated()
+    }
+
     override fun onWalletEvent(walletEvent: WalletEvent) {
         when (walletEvent) {
-            WalletEvent.PerpsUpdated,
-            WalletEvent.PerpsPricesUpdated,
+            // Each read ends with this event, whether it succeeds or fails
+            WalletEvent.PerpsUpdated -> {
+                isRetrying = false
+                rebuild()
+            }
+
+            WalletEvent.PerpsPricesUpdated -> {
+                readMarkets()
+                val updated = PerpsStore.displayedPositions(shownAccountId)
+                if (positions != updated) {
+                    positions = updated
+                    delegate.get()?.futuresUpdated()
+                } else {
+                    delegate.get()?.marketPricesUpdated()
+                }
+            }
+
             is WalletEvent.AccountChanged,
             WalletEvent.OperationsUpdated,
-            WalletEvent.FuturesAvailabilityChanged -> rebuild()
+            WalletEvent.FuturesAvailabilityChanged,
+            WalletEvent.FuturesActivitiesLimitChanged,
+            WalletEvent.BaseCurrencyChanged -> rebuild()
 
-            WalletEvent.PerpsAssetsUpdated -> if (isShown) PerpsStore.loadSnapshot(force = true)
+            WalletEvent.PerpsAssetsUpdated -> if (isShown) PerpsStore.onAssetsUpdated()
 
             WalletEvent.SideGuttersChanged -> delegate.get()?.futuresUpdated()
 
@@ -132,9 +170,12 @@ class FuturesVM(delegate: Delegate) : WalletCore.EventObserver {
         // Futures orders that move funds show as operations
         accountId?.let(OperationsStore::load)
         isLoading = PerpsStore.isLoadingPositions(accountId)
-        val (fills, hasMoreFills) =
-            PerpsStore.fillsFor(accountId).orEmpty().forActivityCard(VISIBLE_ACTIVITIES)
-        hasMoreActivities = hasMoreFills || PerpsStore.hasMoreFills(accountId)
+        val fills = PerpsStore.activitiesFor(accountId).orEmpty()
+        // The card's limit counts the orders too, as on iOS
+        val (shownActivities, hasMoreShown) =
+            FuturesActivityEntry.merge(FuturesOperationActivity.make(accountId), fills)
+                .forActivityCard(WGlobalStorage.getFuturesActivitiesTopLimit(accountId.orEmpty()))
+        hasMoreActivities = hasMoreShown || PerpsStore.hasMoreFills(accountId)
         snapshot = PerpsStore.snapshotFor(accountId)
         val account = AccountStore.activeAccount
         walletRestriction = FuturesWalletRestriction.forAccount(account)
@@ -148,7 +189,15 @@ class FuturesVM(delegate: Delegate) : WalletCore.EventObserver {
         }
         val isSnapshotStale = PerpsStore.isSnapshotStale(accountId)
         if (snapshot != null && !isSnapshotStale) hasFreshSnapshot = true
-        isStale = isSnapshotStale && !hasFreshSnapshot
+        // Positions that reads have failed to update for a minute stay faded under a row that says
+        // when they were saved
+        savedAt = snapshot?.timestamp?.takeIf {
+            it > 0 && (
+                PerpsDemo.isDataOutdatedForced ||
+                    (isSnapshotStale && PerpsStore.snapshotError(accountId) != null)
+                )
+        }
+        isStale = (isSnapshotStale && !hasFreshSnapshot) || savedAt != null
         regionAccess = ConfigStore.perpsRegionAccess.takeIf {
             it != PerpsRegionAccess.AVAILABLE && walletRestriction == null && unsupportedKey == null
         }
@@ -156,13 +205,16 @@ class FuturesVM(delegate: Delegate) : WalletCore.EventObserver {
         showsOnboarding =
             walletRestriction == null && unsupportedKey == null && accountId != null &&
             regionAccess == null &&
-            PerpsStore.onboarding?.stories?.isNotEmpty() == true &&
             PerpsStore.isNewToFutures(accountId) &&
             FuturesOnboarding.BANNER_ID !in WGlobalStorage.getDismissedHomeBannerIds(accountId)
-        if (showsOnboarding) PerpsStore.onboarding?.let(::prefetchOnboarding)
-        positions = snapshot?.openPositions.orEmpty()
-        activities = fills
+        positions = PerpsStore.displayedPositions(accountId)
+        activities = shownActivities
         isLoadingActivities = fills.isEmpty() && PerpsStore.isLoadingFills(accountId)
+        readMarkets()
+        delegate.get()?.futuresUpdated()
+    }
+
+    private fun readMarkets() {
         markets = PerpsStore.assetsById.values
             .filter { it.dex.isEmpty() && it.isDelisted != true }
             .sortedByDescending { it.volume24h }
@@ -182,7 +234,6 @@ class FuturesVM(delegate: Delegate) : WalletCore.EventObserver {
             )
         ).filter { it.assets.isNotEmpty() }
         marketGroups = groups
-        delegate.get()?.futuresUpdated()
     }
 
     fun dismissOnboarding() {
@@ -191,21 +242,9 @@ class FuturesVM(delegate: Delegate) : WalletCore.EventObserver {
         rebuild()
     }
 
-    private fun prefetchOnboarding(onboarding: MApiPerpsOnboarding) {
-        if (prefetchedOnboarding == onboarding) return
-        prefetchedOnboarding = onboarding
-        FuturesStoryMediaCache.prefetch(
-            ApplicationContextHolder.applicationContext,
-            onboarding.stories
-        ) { isComplete ->
-            if (!isComplete && prefetchedOnboarding === onboarding) prefetchedOnboarding = null
-        }
-    }
-
     companion object {
         const val ALL_MARKETS_GROUP_ID = "app:allMarkets"
 
-        private const val VISIBLE_ACTIVITIES = 5
         private const val VISIBLE_MARKETS = 10
     }
 }

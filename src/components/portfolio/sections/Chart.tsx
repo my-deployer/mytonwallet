@@ -27,7 +27,7 @@ function Chart({
   title, dateRange, data, cardClassName, noAnimation,
 }: OwnProps) {
   const isZoomable = Boolean(data?.params.isPercentage);
-  const { containerRef, isReady, isZoomed } = useLovelyChart(data?.params, isZoomable);
+  const { containerRef, isReady, isZoomed } = useLovelyChart(isZoomable, data?.params);
   const { ref: skeletonRef, shouldRender: shouldRenderSkeleton } = useShowTransition({
     isOpen: !isReady,
     withShouldRender: true,

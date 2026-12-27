@@ -78,6 +78,13 @@ struct PerpsPositionReceiptView: View {
 
     @ViewBuilder private var details: some View {
         switch data.event {
+        case .marginChange(_, let isRemoval):
+            InsetSection(dividersTrailingInset: 16, horizontalPadding: 0) {
+                AssetInfoMetricRow(title: lang(isRemoval ? "Remove Margin" : "Add Margin"), value: data.paymentAmount)
+                if !data.fee.isEmpty {
+                    AssetInfoMetricRow(title: lang("Fees"), info: lang("PerpsFeeEstimateHint"), value: data.fee)
+                }
+            }
         case .opened, .increased, .leverageChanged:
             PerpsPositionMetricsView(tokenName: data.token.name, positionSize: data.positionSize,
                                      price: data.price,
@@ -112,13 +119,18 @@ struct PerpsPositionReceiptView: View {
             if data.event.isLiquidated {
                 TradeNoticeView(title: lang("$perps_liquidated_title"), message: lang("$perps_liquidated_message"), isWarning: true)
             }
+            // `ForEach` builds its rows outside the view's tracking, so they take the values read here
+            let fee = data.fee
+            let feeRows = data.availableFeeRows
+            let feesAreEstimated = data.feesAreEstimated
             ForEach(data.outcomeSections, id: \.first?.id) { fields in
                 InsetSection(dividersTrailingInset: 16, horizontalPadding: 0) {
                     ForEach(fields) { field in
-                        AssetInfoMetricRow(title: field.title, info: field.info, value: field.value)
-                    }
-                    if fields.first?.id == "received", !data.availableFeeRows.isEmpty {
-                        PerpsFeeSummaryRow(fee: data.fee, rows: data.availableFeeRows, isEstimated: data.feesAreEstimated)
+                        if field.id == "fee", !feeRows.isEmpty {
+                            PerpsFeeSummaryRow(fee: fee, rows: feeRows, isEstimated: feesAreEstimated)
+                        } else {
+                            AssetInfoMetricRow(title: field.title, info: field.info, value: field.value)
+                        }
                     }
                 }
             }
@@ -128,6 +140,7 @@ struct PerpsPositionReceiptView: View {
     private func profitLossRow(_ value: PerpsPositionDisplayData.Value) -> some View {
         AssetInfoMetricRow(title: lang(value.tone == .negative ? "Loss" : "Profit"),
                            info: lang(value.tone == .negative ? "$perps_loss_hint" : "$perps_profit_hint"),
-                           value: value.text, valueColor: value.tone.color)
+                           // A loss reads in the text color, as a sent transfer does
+                           value: value.text, valueColor: (value.tone == .positive ? value.tone : .neutral).color)
     }
 }

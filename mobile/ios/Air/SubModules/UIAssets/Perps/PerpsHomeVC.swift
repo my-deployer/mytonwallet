@@ -7,8 +7,7 @@ import WalletCore
 private typealias PerpsSection = ActivityListViewController.CustomSectionDescriptor
 
 @MainActor
-public final class PerpsHomeVC: WViewController {
-    public var onLoadMoreActivity: (() -> Void)?
+public final class PerpsHomeVC: WViewController, WalletCoreData.EventsObserver {
     public var onVisibilityChanged: ((Bool) -> Void)?
     public var onOpenOnboarding: ((StoriesPresentationSource) -> Void)?
     public var onDismissOnboarding: (() -> Void)?
@@ -27,7 +26,7 @@ public final class PerpsHomeVC: WViewController {
     private static let cardSectionIDs: Set<String> = ["account-notice", "operation", "data-status", "region-status"]
     private var hasCompletedInitialAppearance = false
     private lazy var summaryRegistration = UICollectionView.CellRegistration<PerpsPositionsSummaryCell, PerpsPositionsDisplayData> { cell, _, data in
-        cell.configure(data)
+        cell.configure(data, revealsTotalLocally: true)
     }
     private lazy var onboardingRegistration = UICollectionView.CellRegistration<PerpsOnboardingBannerCell, String> { [weak self] cell, _, _ in
         cell.onOpen = { [weak self, weak cell] in
@@ -35,6 +34,9 @@ public final class PerpsHomeVC: WViewController {
             onOpenOnboarding?(cell.presentationSource())
         }
         cell.onDismiss = { [weak self] in self?.onDismissOnboarding?() }
+    }
+    private lazy var onboardingPillRegistration = UICollectionView.CellRegistration<PerpsOnboardingPillCell, String> { [weak self] cell, _, _ in
+        cell.pill.onTap = { [weak self] source in self?.onOpenOnboarding?(source) }
     }
     private lazy var marketRegistration = UICollectionView.CellRegistration<MarketSectionCell, MarketSectionDisplayData> { [weak self] cell, _, section in
         guard let self else { return }
@@ -45,6 +47,10 @@ public final class PerpsHomeVC: WViewController {
     }
     private let dividerRegistration = UICollectionView.CellRegistration<PerpsMarketDividerCell, String> { cell, _, title in
         cell.configure(title: title)
+    }
+    private let footnoteRegistration = UICollectionView.CellRegistration<PerpsFootnoteCell, String> { cell, _, text in
+        cell.configure(text: text)
+        cell.accessibilityIdentifier = "futures_home_footnote"
     }
     private let accountNoticeRegistration = UICollectionView.CellRegistration<AccountNoticeCell, String> { cell, _, message in
         cell.configure(message: message)
@@ -63,31 +69,8 @@ public final class PerpsHomeVC: WViewController {
         cell.configure(status)
         cell.onSelect = { [weak self] in self?.onAction(.refresh) }
     }
-    private lazy var operationRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, PerpsOperationStatusDisplayData> { cell, _, data in
-        var content = cell.defaultContentConfiguration()
-        content.text = data.title
-        content.applyTextStyle(.bodyStrong, scaling: .dynamic)
-        content.secondaryText = data.message
-        content.secondaryTextProperties.font = WTypography.uiFont(.supporting, scaling: .dynamic)
-        content.secondaryTextProperties.adjustsFontForContentSizeCategory = true
-        content.secondaryTextProperties.color = .air.secondaryLabel
-        content.secondaryTextProperties.numberOfLines = 0
-        content.image = UIImage(systemName: "clock")
-        cell.contentConfiguration = content
-        let dismiss = UIButton(type: .system)
-        dismiss.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)), for: .normal)
-        dismiss.tintColor = .air.secondaryLabel
-        dismiss.accessibilityLabel = lang("Hide")
-        dismiss.accessibilityIdentifier = "futures_home_operation_dismiss"
-        dismiss.addAction(UIAction { _ in data.onDismiss() }, for: .touchUpInside)
-        dismiss.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        dismiss.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        cell.accessories = [.customView(configuration: .init(customView: dismiss, placement: .trailing()))]
-        cell.accessibilityIdentifier = "futures_home_operation_banner"
-        var background = UIBackgroundConfiguration.listGroupedCell()
-        background.backgroundColor = .air.groupedItem
-        background.cornerRadius = 16
-        cell.backgroundConfiguration = background
+    private let operationRegistration = UICollectionView.CellRegistration<PerpsOperationStatusCell, PerpsOperationStatusDisplayData> { cell, _, data in
+        cell.configure(data)
     }
 
     public init(data: PerpsHomeDisplayData, onAction: @escaping (PerpsHomeAction) -> Void) {
@@ -102,15 +85,29 @@ public final class PerpsHomeVC: WViewController {
         title = lang("Futures")
         view.backgroundColor = .air.groupedBackground
         view.addStretchedToBounds(subview: collection)
-        collection.onNearBottom = { [weak self] in self?.onLoadMoreActivity?() }
         collection.accessibilityIdentifier = "futures_home_content"
         collection.contentInset.bottom = 32
         positions.onAction = { [weak self] in self?.onAction($0) }
+        balanceWithdrawal.onDeposit = { [weak self] in self?.onAction(.depositBalance) }
+        balanceWithdrawal.onInfo = { [weak self] in
+            guard let self, presentedViewController == nil, !isBeingDismissed else { return }
+            let tip = WAlertController(title: lang("Futures Balance"), message: lang("PerpsBalanceHint"),
+                                       actions: [.init(title: lang("OK"), style: .primary)])
+            present(tip, animated: true)
+        }
         balanceWithdrawal.onSelect = { [weak self] in self?.onAction(.withdrawBalance) }
         activity.onSelect = { [weak self] in self?.onAction(.activity($0)) }
+        activity.onShowAll = { [weak self] in self?.onAction(.allActivity) }
         MarketSectionContentView.prepareForUse()
-        _ = summaryRegistration; _ = onboardingRegistration; _ = marketRegistration; _ = operationRegistration; _ = accountNoticeRegistration
-        _ = regionStatusRegistration; _ = dataStatusRegistration
+        _ = summaryRegistration; _ = onboardingRegistration; _ = marketRegistration; _ = accountNoticeRegistration
+        _ = regionStatusRegistration; _ = dataStatusRegistration; _ = onboardingPillRegistration
+        WalletCoreData.addImmediately(eventObserver: self)
+        render()
+    }
+
+    public func walletCore(event: WalletCoreData.Event) {
+        // The menu of Show All on any Futures screen picks how many actions all of them list
+        guard case .futuresActivityVisibleItemsLimitChanged = event, isViewLoaded else { return }
         render()
     }
 
@@ -165,7 +162,12 @@ public final class PerpsHomeVC: WViewController {
         }
         if data.accountNotice == nil, !positions.itemIdentifiers.isEmpty { sections.append(positions) }
         balanceWithdrawal.data = data.accountNotice == nil ? data.balanceWithdrawal : nil
+        balanceWithdrawal.topSpacing = sections.last?.id == "onboarding" || sections.last?.id == positions.id ? 16 : 0
         if !balanceWithdrawal.itemIdentifiers.isEmpty { sections.append(balanceWithdrawal) }
+        // The latest actions stand over the market, as the wallet's home lists its activity over what it offers
+        activity.activities = data.activities
+        activity.isStale = data.isActivityStale
+        if !activity.itemIdentifiers.isEmpty { sections.append(activity) }
         if let lastMarketID = data.marketSections.last?.id {
             sections.append(PerpsSection(id: "market-divider", height: 70) { [weak self] collection, index in
                 guard let self else { return UICollectionViewCell() }
@@ -182,9 +184,21 @@ public final class PerpsHomeVC: WViewController {
                 })
             }
         }
-        activity.activities = data.activities
-        activity.isStale = data.isActivityStale
-        if !activity.itemIdentifiers.isEmpty { sections.append(activity) }
+        // The onboarding stays under the market, as at the bottom of a market screen, unless its card already opens the
+        // screen. Without the market the pill would stand under whatever loaded first and jump down when the market comes.
+        if !data.showsOnboarding, !data.marketSections.isEmpty {
+            sections.append(PerpsSection(id: "onboarding-pill", contentInsets: .init(top: 16, leading: 16, bottom: 0, trailing: 16),
+                                         height: 30) { [weak self] collection, index in
+                guard let self else { return UICollectionViewCell() }
+                return collection.dequeueConfiguredReusableCell(using: onboardingPillRegistration, for: index, item: "onboarding-pill")
+            })
+        }
+        if let footnote = data.footnote, !data.marketSections.isEmpty {
+            sections.append(PerpsSection(id: "footnote", contentInsets: .init(top: 16, leading: 32, bottom: 0, trailing: 32)) { [weak self] collection, index in
+                guard let self else { return UICollectionViewCell() }
+                return collection.dequeueConfiguredReusableCell(using: footnoteRegistration, for: index, item: footnote)
+            })
+        }
         let showsChange = PerpsPositionsSummaryCell.showsChange(for: data.positions)
         let animatePositions = data.positions.shouldAnimatePositionsChange(from: previousPositions)
         let animateHeight = previousPositions?.status == .ready && previousShowsChange != nil && previousShowsChange != showsChange
@@ -277,4 +291,12 @@ public final class PerpsPositionsVC: WViewController {
         previousPositions = data
         collection.update(sections: [positions], animatingDifferences: animated)
     }
+}
+
+extension PerpsHomeVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .futures }
+}
+
+extension PerpsPositionsVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .futures }
 }

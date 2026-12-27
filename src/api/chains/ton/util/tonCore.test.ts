@@ -1,9 +1,9 @@
 import { Address, Builder, Cell } from '@ton/core';
 
+import { packBytesAsSnakeCell } from './index';
 import {
   fetchTokenAddress,
   fetchTokenWallet,
-  packBytesAsSnakeCell,
   packBytesAsSnakeForEncryptedData,
   toBase64Address,
 } from './tonCore';

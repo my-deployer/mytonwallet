@@ -2,6 +2,7 @@ import UIKit
 import WalletContext
 
 open class SimpleGroupCell: UICollectionViewListCell {
+    public static let accessoryTrailingInset: CGFloat = 16
     private static let accessoryToTextSpacing: CGFloat = 8
 
     private let titleLabel: UILabel = {
@@ -139,23 +140,25 @@ extension SimpleGroupCell {
             return label
         }()
 
-        private let chevron: UIImageView = {
-            let iv = UIImageView(image: UIImage.airBundle("RightArrowIcon").withRenderingMode(.alwaysTemplate))
+        public static func makeChevron() -> UIImageView {
+            let image = UIImage.airBundle("RightArrowIcon").withRenderingMode(.alwaysTemplate)
+            let iv = UIImageView(image: image.imageFlippedForRightToLeftLayoutDirection())
             iv.tintColor = .air.secondaryLabel
             iv.contentMode = .scaleAspectFit
             iv.setContentHuggingPriority(.required, for: .horizontal)
-            iv.translatesAutoresizingMaskIntoConstraints = false
             return iv
-        }()
+        }
 
         public var text: String? {
             get { textLabel.text }
             set { textLabel.text = newValue }
         }
 
-        public init(text: String? = nil) {
+        public init(text: String? = nil, trailingInset: CGFloat = SimpleGroupCell.accessoryTrailingInset) {
             super.init(frame: .zero)
             isUserInteractionEnabled = false
+            let chevron = Self.makeChevron()
+            chevron.translatesAutoresizingMaskIntoConstraints = false
             addSubview(textLabel)
             addSubview(chevron)
             NSLayoutConstraint.activate([
@@ -163,7 +166,7 @@ extension SimpleGroupCell {
                 textLabel.topAnchor.constraint(equalTo: topAnchor),
                 textLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
                 chevron.leadingAnchor.constraint(equalTo: textLabel.trailingAnchor, constant: 8),
-                chevron.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+                chevron.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailingInset),
                 chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
             ])
             self.text = text
@@ -190,10 +193,15 @@ extension SimpleGroupCell {
             get { switchControl.accessibilityIdentifier }
             set { switchControl.accessibilityIdentifier = newValue }
         }
+
+        public var switchAccessibilityLabel: String? {
+            get { switchControl.accessibilityLabel }
+            set { switchControl.accessibilityLabel = newValue }
+        }
         
         override public var intrinsicContentSize: CGSize {
             let cs = switchControl.intrinsicContentSize
-            return CGSize(width: cs.width + 16, height: cs.height)
+            return CGSize(width: cs.width + SimpleGroupCell.accessoryTrailingInset, height: cs.height)
         }
 
         public init(isOn: Bool, onValueChange: @escaping (Bool) -> Void) {
@@ -203,7 +211,7 @@ extension SimpleGroupCell {
             NSLayoutConstraint.activate([
                 switchControl.centerYAnchor.constraint(equalTo: centerYAnchor),
                 switchControl.leadingAnchor.constraint(equalTo: leadingAnchor),
-                switchControl.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+                switchControl.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SimpleGroupCell.accessoryTrailingInset),
             ])
             configure(isOn: isOn, onValueChange: onValueChange)
         }

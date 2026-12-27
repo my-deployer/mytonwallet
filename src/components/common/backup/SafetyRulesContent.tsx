@@ -26,6 +26,8 @@ interface OwnProps {
   isFirstCheckboxSelected: boolean;
   isSecondCheckboxSelected: boolean;
   isThirdCheckboxSelected: boolean;
+  isSubmitLoading?: boolean;
+  isSubmitDisabled?: boolean;
   onFirstCheckboxClick: (isChecked: boolean) => void;
   onSecondCheckboxClick: (isChecked: boolean) => void;
   onThirdCheckboxClick: (isChecked: boolean) => void;
@@ -48,6 +50,8 @@ function SafetyRulesContent({
   textFirst,
   textSecond,
   textThird,
+  isSubmitLoading,
+  isSubmitDisabled,
   onFirstCheckboxClick,
   onSecondCheckboxClick,
   onThirdCheckboxClick,
@@ -55,7 +59,8 @@ function SafetyRulesContent({
 }: OwnProps) {
   const lang = useLang();
 
-  const canSubmit = isFirstCheckboxSelected && isSecondCheckboxSelected && isThirdCheckboxSelected;
+  const canSubmit = isFirstCheckboxSelected && isSecondCheckboxSelected && isThirdCheckboxSelected
+    && !isSubmitDisabled;
 
   const handleFirstCheckboxChange = useLastCallback((isChecked: boolean) => {
     if (isChecked) {
@@ -138,6 +143,7 @@ function SafetyRulesContent({
           isPrimary
           testId={getTestId('create_go_to_words')}
           isDisabled={!canSubmit}
+          isLoading={isSubmitLoading}
           className={isFullSizeButton ? styles.footerButton : undefined}
           onClick={handleSubmit}
         >

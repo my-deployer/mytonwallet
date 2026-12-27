@@ -20,6 +20,9 @@ import io.mywallet.app_air.uicomponents.base.showAlert
 import io.mywallet.app_air.uicomponents.commonViews.AccountSelectorView
 import io.mywallet.app_air.uicomponents.commonViews.InfoBannerStackView
 import io.mywallet.app_air.uicomponents.commonViews.ReversedCornerViewUpsideDown
+import io.mywallet.app_air.uicomponents.commonViews.successToast.ActivityWaiter
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToast
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastOverlay
 import io.mywallet.app_air.uicomponents.extensions.collectFlow
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
@@ -56,9 +59,12 @@ import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.TONCOIN_TOKEN_ID
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
+import io.mywallet.app_air.walletcore.api.StakingOperation
 import io.mywallet.app_air.walletcore.balanceDecimalsCount
+import io.mywallet.app_air.walletcore.helpers.ActivityHelpers
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.models.MBridgeError
+import io.mywallet.app_air.walletcore.models.MToken
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiForeignUnstakeDraft
 import io.mywallet.app_air.walletcore.moshi.ApiPromotion
@@ -74,6 +80,8 @@ import java.math.RoundingMode
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 @SuppressLint("ViewConstructor")
@@ -105,6 +113,7 @@ class StakingVC(
         StakeInputView(
             context,
             onClickEquivalentLabel = {
+                draftJob?.cancel()
                 stakingViewModel.onEquivalentClicked()
             },
             onClickMaxBalanceButton = { onMaxBalanceButtonClicked() },
@@ -180,7 +189,12 @@ class StakingVC(
             MBlockchain.valueOfOrNull(chain)?.nativeTokenId?.let(TokenStore::getToken) ?: return
         view.hideKeyboard()
         val header = ConfirmStakingHeaderView(context).apply {
-            config(token, draft.amountNative, true, LocaleController.getString("Confirm Unstaking"))
+            config(
+                token,
+                draft.amountNative,
+                true,
+                LocaleController.getString("Request for unstaking")
+            )
         }
         if (account.isHardware) {
             val address = account.tonAddress ?: return
@@ -195,6 +209,7 @@ class StakingVC(
                             providerName,
                             draft
                         ),
+                        successToast = foreignUnstakeSuccessToast(token, draft),
                         onDone = { finishForeignUnstake(accountId, chain, draft) }
                     ),
                     headerView = header
@@ -209,7 +224,7 @@ class StakingVC(
                     header,
                     LocaleController.getString("Confirm")
                 ),
-                task = { submitForeignUnstake(accountId, chain, providerName, draft, it) },
+                task = { submitForeignUnstake(accountId, chain, providerName, draft, token, it) },
                 allowsAutoConfirm = true
             )
         )
@@ -220,6 +235,7 @@ class StakingVC(
         chain: String,
         providerName: String,
         draft: ApiForeignUnstakeDraft,
+        token: MToken,
         enclaveToken: String
     ) {
         if (isForeignUnstakeRequested || AccountStore.activeAccountId != accountId) return
@@ -248,7 +264,8 @@ class StakingVC(
                     presentMfaConfirm(
                         StakingViewModel.VmToVcEvents.MfaRequested(
                             mfaRequestHash,
-                            isStake = false
+                            isStake = false,
+                            draft.amountNative
                         ),
                         onFinishOverride = {
                             AccountStore.dismissForeignStakingBanner(accountId, chain, providerName)
@@ -256,15 +273,11 @@ class StakingVC(
                         }
                     )
                 } else {
-                    check(!result.activityIds.isNullOrEmpty()) { "Missing unstake activity" }
+                    val activityIds = result.activityIds
+                    check(!activityIds.isNullOrEmpty()) { "Missing unstake activity" }
                     AccountStore.dismissForeignStakingBanner(accountId, chain, providerName)
                     stakingViewModel.onForeignUnstakeCompleted(accountId, chain, draft)
-                    val topVC = navigationController?.viewControllers?.lastOrNull()
-                    if (!draft.isInstant) {
-                        dismissStaking()
-                    } else if (topVC is PasscodeConfirmVC) {
-                        pop()
-                    }
+                    finishForeignUnstakeWithSuccessToast(accountId, token, draft, activityIds)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -305,15 +318,8 @@ class StakingVC(
     private val stakeButton: WButton by lazy {
         val wButton = WButton(context, WButton.Type.PRIMARY)
         wButton.id = UIComponentsR.id.stake_submit
-        wButton.setOnClickListener {
-            if (stakingViewModel.canProceedToConfirm()) {
-                if (AccountStore.activeAccount?.isHardware == true) {
-                    confirmHardware()
-                } else {
-                    pushConfirmView()
-                }
-            }
-        }
+        wButton.surfaceColor = WColor.SecondaryBackground
+        wButton.setOnClickListener { prepareConfirmation() }
         wButton
     }
 
@@ -409,7 +415,7 @@ class StakingVC(
 
         stakeInputView.setOnAmountInputListener {
             if (!stakingViewModel.isInputListenerLocked) {
-                stakingViewModel.clearRestakeAmount()
+                draftJob?.cancel()
                 stakingViewModel.onAmountInputChanged(it)
             }
         }
@@ -628,6 +634,11 @@ class StakingVC(
     }
 
     private fun onMaxBalanceButtonClicked() {
+        draftJob?.cancel()
+        if (stakingViewModel.isUnstake()) {
+            stakingViewModel.selectUnstakeMax()
+            return
+        }
         val maxBalance = stakingViewModel.tokenBalance ?: return
         stakingViewModel.clearRestakeAmount()
 
@@ -661,9 +672,7 @@ class StakingVC(
                 )
                 val txHash = MBlockchain.ton.idToTxHash(event.activityId)
                 if (txHash != null) {
-                    onDone(
-                        SubmittedStaking(event.accountId, txHash, event.estimatedUnstakePayoutAt)
-                    )
+                    finishWithSuccessToast(txHash, event.amount, event.estimatedUnstakePayoutAt)
                 } else {
                     if (isAutoConfirmSubmitting) {
                         isAutoConfirmSubmitting = false
@@ -715,7 +724,8 @@ class StakingVC(
             requestHash = event.requestHash,
             estimatedUnstakePayoutAt = event.estimatedUnstakePayoutAt,
             isUnstake = !stakingViewModel.isStake(),
-            onFinishOverride = onFinishOverride
+            onFinishOverride = onFinishOverride,
+            successToast = successToast(event.amount).takeIf { onFinishOverride == null }
         )
         val hasPasscodeScreen =
             navigationController?.viewControllers?.lastOrNull() is PasscodeConfirmVC
@@ -724,43 +734,89 @@ class StakingVC(
         })
     }
 
+    private var draftJob: Job? = null
     private var isAutoConfirmSubmitting = false
 
     private fun updateStakeButtonLoading(
         viewState: StakeViewState? = stakingViewModel.viewState.replayCache.lastOrNull()
     ) {
-        stakeButton.isLoading = isAutoConfirmSubmitting ||
+        stakeButton.isLoading = draftJob != null || isAutoConfirmSubmitting ||
             viewState?.buttonState is StakeButtonState.AwaitingBalance
     }
 
-    private fun pushConfirmView() {
-        if (isAutoConfirmSubmitting) return
-        val mode = if (stakingViewModel.isStake()) "stake" else "unstake"
-        Logger.d(
-            Logger.LogTag.STAKING,
-            "pushConfirmView: mode=$mode tokenId=${stakingViewModel.tokenId}"
-        )
+    override fun viewWillDisappear() {
+        draftJob?.cancel()
+        super.viewWillDisappear()
+    }
+
+    private fun prepareConfirmation() {
+        if (draftJob != null || isAutoConfirmSubmitting) return
+        val account = AccountStore.activeAccount ?: return
+        if (account.accountId != displayedAccount.accountId ||
+            account.accountId != AccountStore.activeAccountId
+        ) {
+            return
+        }
+        val state = stakingViewModel.stakingState ?: return showError(null)
+        val amount = stakingViewModel.getAmountInCrypto() ?: return
+        // The store may have refreshed before the form received the new balance.
+        if (stakingViewModel.isUnstakeMax && amount != state.unstakeableBalance) return
         view.hideKeyboard()
+        lifecycleScope.launch {
+            if (stakingViewModel.isUnstake()) {
+                draftJob = coroutineContext.job
+                updateStakeButtonLoading()
+            }
+            val operation = try {
+                StakingOperation.prepare(
+                    account.accountId,
+                    stakingViewModel.isStake(),
+                    amount,
+                    state,
+                    stakingViewModel.realFee
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: JSWebViewBridge.ApiError) {
+                showError(e.parsed)
+                return@launch
+            } catch (_: Exception) {
+                showError(null)
+                return@launch
+            } finally {
+                draftJob = null
+                updateStakeButtonLoading()
+            }
+            if (isDisappeared || AccountStore.activeAccountId != operation.accountId) return@launch
+            if (account.isHardware) {
+                confirmHardware(account, operation)
+            } else {
+                pushConfirmView(operation)
+            }
+        }
+    }
+
+    private fun pushConfirmView(operation: StakingOperation) {
         ProtectedActionAuth.confirm(
             onConfirmed = { token ->
                 isAutoConfirmSubmitting = true
                 view.lockView()
                 updateStakeButtonLoading()
-                stakingViewModel.onStakeConfirmed(token)
+                stakingViewModel.onStakeConfirmed(token, operation)
             },
-            onPasscodeRequired = { pushPasscodeConfirmView() }
+            onPasscodeRequired = { pushPasscodeConfirmView(operation) }
         )
     }
 
-    private fun pushPasscodeConfirmView() {
+    private fun pushPasscodeConfirmView(operation: StakingOperation) {
         val passcodeConfirmVC = PasscodeConfirmVC(
             context = context,
             passcodeViewState = PasscodeViewState.CustomHeader(
-                headerView = confirmHeaderView,
+                headerView = confirmHeaderView(operation.amount),
                 navbarTitle = LocaleController.getString("Confirm")
             ),
             task = { passcode ->
-                stakingViewModel.onStakeConfirmed(passcode)
+                stakingViewModel.onStakeConfirmed(passcode, operation)
             }
         )
         push(passcodeConfirmVC)
@@ -820,114 +876,78 @@ class StakingVC(
             ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarEndInset,
             0
         )
+        val stakeButtonBottomMargin = 20.dp + max(
+            (navigationController?.getSystemBars()?.bottom ?: 0),
+            (navigationController?.imeInsetBottom ?: 0)
+        )
         scrollView.setPadding(
             0,
             (navigationController?.getSystemBars()?.top ?: 0) + WNavigationBar.DEFAULT_HEIGHT.dp,
             0,
-            20.dp +
+            stakeButtonBottomMargin +
                 ViewConstants.BLOCK_RADIUS.dp.roundToInt() +
-                stakeButton.buttonHeight +
-                max(
-                    (navigationController?.getSystemBars()?.bottom ?: 0),
-                    (navigationController?.imeInsetBottom ?: 0)
-                )
+                stakeButton.buttonHeight
         )
         scrollView.clipToPadding = false
+        // Solid below the opaque button, so content scrolled past its bottom edge stays hidden
+        bottomReversedCornerViewUpsideDown.gradientFadeEndY = stakeButtonBottomMargin.toFloat()
         view.setConstraints {
             toStartPx(stakeButton, 20.dp + systemBarStartInset)
             toEndPx(stakeButton, 20.dp + systemBarEndInset)
-            toBottomPx(
-                stakeButton,
-                20.dp + max(
-                    (navigationController?.getSystemBars()?.bottom ?: 0),
-                    (navigationController?.imeInsetBottom ?: 0)
-                )
-            )
+            toBottomPx(stakeButton, stakeButtonBottomMargin)
         }
     }
 
-    private fun confirmHardware() {
-        val mode = if (stakingViewModel.isStake()) "stake" else "unstake"
-        Logger.d(
-            Logger.LogTag.STAKING,
-            "confirmHardware: mode=$mode tokenId=${stakingViewModel.tokenId}"
-        )
-        val account = AccountStore.activeAccount ?: return
+    private fun confirmHardware(account: MAccount, operation: StakingOperation) {
         val tonAddress = account.tonAddress ?: return
-        val stakingState = stakingViewModel.stakingState ?: return
         view.lockView()
         val ledgerConnectVC = LedgerConnectVC(
             context,
             mode = LedgerConnectVC.Mode.ConnectToSubmitTransfer(
                 tonAddress,
-                LedgerConnectVC.SignData.Staking(
-                    isStaking = stakingViewModel.isStake(),
-                    accountId = account.accountId,
-                    amount = stakingViewModel.getAmountInCrypto() ?: BigInteger.ZERO,
-                    stakingState = stakingState,
-                    realFee = stakingViewModel.realFee
-                ),
-                onDone = {
-                    // Handled in LedgerConnect
-                }
+                LedgerConnectVC.SignData.Staking(operation),
+                successToast = successToast(operation.amount),
+                onDone = {}
             ),
-            headerView = confirmHeaderView
+            headerView = confirmHeaderView(operation.amount)
         )
         push(ledgerConnectVC, onCompletion = {
             view.unlockView()
         })
     }
 
-    private data class SubmittedStaking(
-        val accountId: String,
-        val txHash: String,
-        val estimatedUnstakePayoutAt: Long?
-    )
-
-    private var submittedStaking: SubmittedStaking? = null
-    private var receivedLocalActivities: ArrayList<MApiTransaction>? = null
-    private fun checkReceivedActivity(receivedActivity: MApiTransaction, accountId: String?) {
-        if (accountId != null && accountId != displayedAccount.accountId) return
-        val submission = submittedStaking
-        if (submission == null) {
-            // Staking in-progress, cached received local activity to process on staking api callback is called
-            if (receivedActivity.isLocal()) {
-                if (receivedLocalActivities == null) receivedLocalActivities = ArrayList()
-                receivedLocalActivities?.add(receivedActivity)
-            }
-            return
-        }
-
-        val txMatch =
-            receivedActivity is MApiTransaction.Transaction &&
-                submission.txHash == receivedActivity.getTxHash()
-        if (!txMatch) {
-            return
-        }
-
-        submittedStaking = null
-        WalletCore.unregisterObserver(this)
-        dismissStaking {
-            submission.estimatedUnstakePayoutAt?.let { payoutAt ->
-                WalletCore.notifyEvent(
-                    WalletEvent.OpenActivity(
-                        submission.accountId,
-                        receivedActivity,
-                        estimatedUnstakePayoutAt = payoutAt,
-                        isUnstakeResult = true
-                    )
-                )
-            }
-        }
-    }
-
-    private fun dismissStaking(onDismiss: (() -> Unit)? = null) {
+    private fun dismissStaking() {
         if (window?.topNavigationController != navigationController) {
             window?.dismissNav(navigationController)
-            onDismiss?.invoke()
             return
         }
-        window?.dismissLastNav(onCompletion = onDismiss)
+        window?.dismissLastNav()
+    }
+
+    // An instant unstake keeps this screen under the toast; a delayed one closes the flow
+    private fun finishForeignUnstakeWithSuccessToast(
+        accountId: String,
+        token: MToken,
+        draft: ApiForeignUnstakeDraft,
+        activityIds: List<String>
+    ) {
+        val navigationController = navigationController ?: return
+        val txHashes = activityIds.mapNotNull(ActivityHelpers::getTxIdFromId).toSet()
+        val activity = ActivityWaiter(accountId) {
+            it is MApiTransaction.Transaction && it.getTxHash()?.let(txHashes::contains) == true
+        }
+        SuccessToastOverlay.play(
+            navigationController,
+            foreignUnstakeSuccessToast(token, draft),
+            onCovered = {
+                if (!draft.isInstant) {
+                    dismissStaking()
+                } else if (navigationController.viewControllers.lastOrNull() is PasscodeConfirmVC) {
+                    navigationController.pop()
+                }
+            },
+            onTap = activity::open
+        )
     }
 
     private fun finishForeignUnstake(
@@ -939,13 +959,49 @@ class StakingVC(
         if (draft.isInstant) pop() else dismissStaking()
     }
 
-    private fun onDone(submission: SubmittedStaking) {
-        if (submission.accountId != displayedAccount.accountId) return
-        submittedStaking = submission
-        receivedLocalActivities?.firstOrNull { it.getTxHash() == submission.txHash }?.let {
-            checkReceivedActivity(it, submission.accountId)
+    // The flow closes under the toast, which opens the stake or the request to unstake in Activity once it comes
+    private fun finishWithSuccessToast(
+        txHash: String,
+        amount: BigInteger,
+        estimatedUnstakePayoutAt: Long?
+    ) {
+        val navigationController = navigationController ?: return
+        val accountId = displayedAccount.accountId ?: AccountStore.activeAccountId ?: return
+        val activity = ActivityWaiter(
+            accountId,
+            estimatedUnstakePayoutAt,
+            isUnstakeResult = estimatedUnstakePayoutAt != null
+        ) {
+            it is MApiTransaction.Transaction && it.getTxHash() == txHash
         }
+        SuccessToastOverlay.play(
+            navigationController,
+            successToast(amount),
+            onCovered = ::dismissStaking,
+            onTap = activity::open,
+            // A remembered passcode skips its screen, whose header comes up in the flight instead
+            makeHeader = { confirmHeaderView(amount) }
+        )
     }
+
+    // The amount staked or asked back, as Activity names it
+    private fun successToast(amount: BigInteger): SuccessToast {
+        val isStake = stakingViewModel.isStake()
+        return ConfirmStakingHeaderView.successToast(
+            stakingViewModel.currentToken,
+            amount,
+            if (isStake) SuccessToast.Tint.INDIGO else SuccessToast.Tint.BLUE,
+            LocaleController.getString(if (isStake) "Staked" else "Unstake Requested")
+        )
+    }
+
+    private fun foreignUnstakeSuccessToast(token: MToken, draft: ApiForeignUnstakeDraft) =
+        ConfirmStakingHeaderView.successToast(
+            token,
+            draft.amountNative,
+            SuccessToast.Tint.GREEN,
+            LocaleController.getString("Unstaked")
+        )
 
     private fun switchableAccounts(): List<MAccount> = WalletCore.getAllAccounts().filter {
         it.supportsEarn
@@ -956,6 +1012,7 @@ class StakingVC(
         switchableAccounts().any { it.accountId != AccountStore.activeAccountId }
 
     private fun switchAccount(account: MAccount) {
+        draftJob?.cancel()
         accountSelectorView.setLoading(true)
         WalletCore.ensureAccountActivated(account.accountId) { accountChanged ->
             if (accountChanged) {
@@ -992,45 +1049,25 @@ class StakingVC(
         when (walletEvent) {
             WalletEvent.AccountConfigReceived,
             is WalletEvent.AccountChanged -> {
+                if (displayedAccount.accountId != AccountStore.activeAccountId) draftJob?.cancel()
                 foreignStakingBannerView.configure(stakingViewModel.foreignStakingBanners)
-            }
-
-            is WalletEvent.NewLocalActivities -> {
-                walletEvent.localActivities?.forEach { receivedActivity ->
-                    checkReceivedActivity(receivedActivity, walletEvent.accountId)
-                }
-            }
-
-            is WalletEvent.ReceivedPendingActivities -> {
-                walletEvent.pendingActivities?.forEach { receivedActivity ->
-                    checkReceivedActivity(receivedActivity, walletEvent.accountId)
-                }
-            }
-
-            is WalletEvent.ReceivedNewActivities -> {
-                walletEvent.newActivities?.forEach { receivedActivity ->
-                    checkReceivedActivity(receivedActivity, walletEvent.accountId)
-                }
             }
 
             else -> {}
         }
     }
 
-    private val confirmHeaderView: View
-        get() {
-            return ConfirmStakingHeaderView(context).apply {
-                config(
-                    token = stakingViewModel.currentToken,
-                    amountInCrypto = stakingViewModel.inputStateValue().amountInCrypto
-                        ?: BigInteger.ZERO,
-                    showPositiveSignForAmount = !stakingViewModel.isStake(),
-                    messageString = if (stakingViewModel.isStake()) {
-                        LocaleController.getString("Confirm Staking")
-                    } else {
-                        LocaleController.getString("Confirm Unstaking")
-                    }
-                )
-            }
+    private fun confirmHeaderView(amount: BigInteger): View =
+        ConfirmStakingHeaderView(context).apply {
+            config(
+                token = stakingViewModel.currentToken,
+                amountInCrypto = amount,
+                showPositiveSignForAmount = !stakingViewModel.isStake(),
+                messageString = if (stakingViewModel.isStake()) {
+                    LocaleController.getString("Moving to staking balance")
+                } else {
+                    LocaleController.getString("Request for unstaking")
+                }
+            )
         }
 }

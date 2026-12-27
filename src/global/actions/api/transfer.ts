@@ -1,7 +1,6 @@
 import type {
   ApiChain,
   ApiCheckTransactionDraftResult,
-  ApiNft,
   ApiSubmitTransferOptions,
   ApiTransferPayload,
 } from '../../../api/types';
@@ -22,7 +21,7 @@ import { callApi } from '../../../api';
 import { withEnclaveSessionRelease } from '../../helpers/enclave';
 import { isToAddressError } from '../../helpers/errors';
 import {
-  cancelInvalidTestCardReturn, handleTransferResult, isErrorTransferResult, prepareTransfer,
+  cancelInvalidTestCardReturn, handleTransferResult, isErrorTransferResult, isSameNftSelection, prepareTransfer,
 } from '../../helpers/transfer';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import {
@@ -39,6 +38,7 @@ import {
   selectAccountTokenByTokenId,
   selectCurrentAccount,
   selectCurrentAccountId,
+  selectCurrentAccountState,
   selectCurrentAccountTokenBalance,
   selectCurrentAccountTokens,
   selectCurrentNetwork,
@@ -105,6 +105,7 @@ addActionHandler('submitTransferInitial', async (global, actions, payload) => {
 
   const currentAccountId = selectCurrentAccountId(global)!;
   const isNftTransfer = Boolean(nfts?.length);
+  const { startId } = global.currentTransfer;
 
   setGlobal(updateCurrentTransferLoading(global, true));
 
@@ -134,6 +135,11 @@ addActionHandler('submitTransferInitial', async (global, actions, payload) => {
   }
 
   global = getGlobal();
+  // The result opens Confirm, so it is for the form that asked for it alone, while that form is open
+  if (global.currentTransfer.startId !== startId || global.currentTransfer.state === TransferState.None) {
+    return;
+  }
+
   global = updateCurrentTransferLoading(global, false);
 
   if (result) {
@@ -327,7 +333,13 @@ addActionHandler('submitTransfer', withEnclaveSessionRelease(async (global, acti
     stateInit,
     isGaslessWithStars,
     isNftBurn,
+    startId,
   } = global.currentTransfer;
+
+  // A link can start another transfer while this one is being sent
+  function updateSentTransfer(current: GlobalState, update: Partial<GlobalState['currentTransfer']>) {
+    return current.currentTransfer.startId === startId ? updateCurrentTransfer(current, update) : current;
+  }
 
   if (!prepareTransfer(TransferState.ConfirmHardware, updateCurrentTransfer)) {
     return;
@@ -369,7 +381,7 @@ addActionHandler('submitTransfer', withEnclaveSessionRelease(async (global, acti
 
       if (batchResult && 'activityIds' in batchResult) {
         global = getGlobal();
-        global = updateCurrentTransfer(global, {
+        global = updateSentTransfer(global, {
           sentNftsCount: (global.currentTransfer.sentNftsCount || 0) + batchResult.activityIds.length,
         });
         setGlobal(global);
@@ -404,14 +416,14 @@ addActionHandler('submitTransfer', withEnclaveSessionRelease(async (global, acti
     result = await callApi('submitTransfer', chain, options);
   }
 
-  if (!handleTransferResult(result, updateCurrentTransfer)) {
+  if (!handleTransferResult(result, updateSentTransfer)) {
     if (nfts?.length && getGlobal().currentTransfer.sentNftsCount) {
-      setGlobal(updateCurrentTransfer(getGlobal(), { state: TransferState.Complete }));
+      setGlobal(updateSentTransfer(getGlobal(), { state: TransferState.Complete }));
     }
     return;
   }
 
-  setGlobal(updateCurrentTransfer(getGlobal(), {
+  setGlobal(updateSentTransfer(getGlobal(), {
     state: ('mfaRequestHash' in result) ? TransferState.ConfirmMfa : TransferState.Complete,
     txId: ('activityIds' in result && result.activityIds[0])
       || ('activityId' in result && result.activityId)
@@ -423,7 +435,7 @@ addActionHandler('submitTransfer', withEnclaveSessionRelease(async (global, acti
 }));
 
 addActionHandler('cancelTransfer', (global, actions, { shouldReset } = {}) => {
-  const { promiseId, tokenId } = global.currentTransfer;
+  const { promiseId, tokenId, startId } = global.currentTransfer;
 
   if (shouldReset) {
     if (promiseId) {
@@ -431,7 +443,11 @@ addActionHandler('cancelTransfer', (global, actions, { shouldReset } = {}) => {
     }
 
     global = clearCurrentTransfer(global);
-    global = updateCurrentTransfer(global, { tokenId });
+    // A transfer closed while it is being sent still reports its result
+    global = updateCurrentTransfer(global, {
+      tokenId: selectCurrentAccountState(global)?.currentTokenId ?? tokenId,
+      startId,
+    });
 
     setGlobal(global);
     return;
@@ -474,9 +490,14 @@ addActionHandler('checkTransferAddress', async (global, actions, { address, chai
   }
 
   const network = selectCurrentNetwork(global);
+  const { startId } = global.currentTransfer;
   const result = await callApi('getAddressInfo', chain, network, address);
 
   global = getGlobal();
+  if (global.currentTransfer.startId !== startId) {
+    return;
+  }
+
   if (isErrorTransferResult(result)) {
     global = updateCurrentTransfer(global, { toAddressName: undefined, resolvedAddress: undefined });
   } else {
@@ -489,13 +510,13 @@ addActionHandler('checkTransferAddress', async (global, actions, { address, chai
 });
 
 addActionHandler('updateMfaRequestStatus', async (global) => {
-  const hash = global.currentTransfer.mfaRequestHash;
+  const { mfaRequestHash: hash, startId } = global.currentTransfer;
   if (!hash) return;
 
   const result = await callApi('fetchMfaRequest', hash);
 
-  if (result?.isConfirmed) {
-    global = getGlobal();
+  global = getGlobal();
+  if (result?.isConfirmed && global.currentTransfer.startId === startId) {
     global = updateCurrentTransfer(global, { state: TransferState.Complete });
     setGlobal(global);
   }
@@ -524,10 +545,4 @@ function getNftTransferComment(chain: ApiChain, comment?: string) {
 function hasCurrentTokenChanged(currentGlobal: GlobalState, oldTokenId: string) {
   const { tokenId, nfts } = currentGlobal.currentTransfer;
   return oldTokenId !== tokenId || nfts?.length;
-}
-
-function isSameNftSelection(currentNfts: ApiNft[], requestedNfts: ApiNft[]) {
-  return currentNfts.length === requestedNfts.length && currentNfts.every((nft, i) => (
-    nft.address === requestedNfts[i].address && nft.chain === requestedNfts[i].chain
-  ));
 }

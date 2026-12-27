@@ -29,51 +29,33 @@ public struct WalletCoreConnectedAppSearchSource: UniversalSearchSource {
         let apps = try await loader(context)
         return UniversalSearchSourceSnapshot(
             sourceID: sourceID,
-            authority: WalletCoreSearchSourceAuthority.local,
+            authority: WalletCoreSearchSourceAuthority.connectedApps,
             generatedAt: clock(),
             documents: Self.documents(apps: apps)
         )
     }
 
+    /// Connections of one app share an identifier. The first of them in URL order opens an app missing from the catalogue.
     public static func documents(apps: [ApiDapp]) -> [SearchDocument] {
-        var appByID: [String: ApiDapp] = [:]
-        for app in apps {
-            let id = WalletCoreApplicationIdentity.canonicalID(url: app.url)
-            if let previous = appByID[id] {
-                if (app.connectedAt ?? Int.min) > (previous.connectedAt ?? Int.min) {
-                    appByID[id] = app
-                }
-            } else {
-                appByID[id] = app
-            }
-        }
-
-        return appByID.map { id, app in
-            let host = WalletCoreApplicationIdentity.hostAlias(url: app.url)
-            return SearchDocument(
-                id: SearchEntityID("application:\(id)"),
-                kind: .application,
-                fields: makeSearchFields([
-                    (app.name, .title, .text),
-                    (app.url, .url, .text),
-                    (host, .domain, .text),
-                ]),
-                attributes: makeSearchAttributes([
-                    (WalletCoreSearchAttributeKey.iconURL, app.iconUrl),
-                    (WalletCoreSearchAttributeKey.url, app.url),
-                ]),
-                signals: SearchSignals(
-                    traits: [.connected],
-                    interaction: app.connectedAt.flatMap { connectedAt in
-                        guard connectedAt > 0 else { return nil }
-                        return SearchInteractionSignal(
-                            lastSelectedAt: Date(timeIntervalSince1970: Double(connectedAt) / 1_000),
-                            selectionCount: 1
-                        )
-                    }
+        apps
+            .sorted { $0.url.utf8.lexicographicallyPrecedes($1.url.utf8) }
+            .map { app in
+                SearchDocument(
+                    id: WalletCoreApplicationIdentity.entityID(url: app.url),
+                    kind: .application,
+                    fields: makeSearchFields([
+                        (app.name, .title, .text),
+                        (app.url, .url, .text),
+                        (WalletCoreApplicationIdentity.host(url: app.url), .domain, .exact),
+                        (WalletCorePageIdentity.canonicalURL(app.url), .identifier, .exact),
+                    ]),
+                    attributes: makeSearchAttributes([
+                        (WalletCoreSearchAttributeKey.iconURL, app.iconUrl),
+                        (WalletCoreSearchAttributeKey.url, app.url),
+                    ]),
+                    signals: SearchSignals(traits: .connected)
                 )
-            )
-        }.sorted { $0.id < $1.id }
+            }
     }
 
     private static func loadLiveApps(

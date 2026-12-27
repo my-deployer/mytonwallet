@@ -76,6 +76,7 @@ function AuthCheckPassword({
           containerClassName={styles.passwordForm}
           submitLabel={lang('Confirm')}
           cancelLabel={lang('Back')}
+          hasSticker
           noAutoConfirm
           onAuthorize={handleAuthorize}
           onCancel={cancelCheckPassword}

@@ -34,6 +34,23 @@ import AVFoundation
         return { soundSuspensions.remove(id) }
     }
 
+    /// Muted players still activate the shared session. Only change the default session and
+    /// keep the still image when another feature needs exclusive audio or the microphone.
+    public static func prepareForMutedVideo() -> Bool {
+        guard soundSuspensions.isEmpty else { return false }
+        let session = AVAudioSession.sharedInstance()
+        if session.category == .soloAmbient, session.mode == .default {
+            do {
+                try session.setCategory(.ambient, mode: .default)
+            } catch {
+                return false
+            }
+        }
+        let options = session.categoryOptions
+        guard !options.contains(.duckOthers), !options.contains(.interruptSpokenAudioAndMixWithOthers) else { return false }
+        return session.category == .ambient || (session.category == .playback && options.contains(.mixWithOthers))
+    }
+
     public static func play(sound: Sound) {
         play(sound: sound) { sound in
             guard let url = sound.url else {return}

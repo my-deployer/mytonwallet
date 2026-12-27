@@ -45,3 +45,9 @@ export type ApiMarketSectionWithTokenId = Omit<ApiMarketSection, 'assets'> & {
 export type ApiMarketAssetsResponseWithTokenId = {
   sections: ApiMarketSectionWithTokenId[];
 };
+
+export type ApiAssetCorrelation = {
+  tokenId: string;
+  correlation: number;
+  sampleCount: number;
+};

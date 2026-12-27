@@ -7,12 +7,13 @@ import { normalizeAddress } from './address';
 import {
   fetchPrivateKeyString,
   getWalletFromAddress,
-  getWalletFromBip39Mnemonic,
+  getWalletFromBip39Seed,
   getWalletFromPrivateKey,
 } from './auth';
 import { SOLANA_DERIVATION_PATHS } from './constants';
 import { signDappData, signDappTransfers } from './dapp';
 import { parseTransactionForPreview } from './emulation';
+import { getIsLedgerAppOpen, getWalletsFromLedgerAndLoadBalance, verifyLedgerWalletAddress } from './hardware';
 import {
   checkNftOwnership,
   checkNftTransferDraft,
@@ -27,11 +28,12 @@ import { fetchTransactionById } from './transactionInfo';
 import {
   checkTransactionDraft,
   fetchEstimateDiesel,
+  isProviderPaymentPending,
   sendSignedTransaction,
   submitGasfullTransfer,
   submitGaslessTransfer,
 } from './transfer';
-import { fetchAccountAssets, getAddressInfo, getWalletBalance } from './wallet';
+import { fetchAccountAssets, fetchTokenDecimals, getAddressInfo, getWalletBalance } from './wallet';
 
 function notSupported(): never {
   throw new Error('Not supported in Solana');
@@ -44,12 +46,13 @@ const solanaSdk: ChainSdk<'solana'> = {
   decryptComment: notSupported,
   normalizeAddress,
   getDefaultDerivation: () => ({ path: SOLANA_DERIVATION_PATHS.phantom, index: 0, label: 'phantom' }),
-  getWalletFromBip39Mnemonic,
+  getWalletFromBip39Seed,
   getWalletFromPrivateKey,
   getWalletFromAddress,
-  getWalletsFromLedgerAndLoadBalance: notSupported,
+  getWalletsFromLedgerAndLoadBalance,
   setupActivePolling,
   setupInactivePolling,
+  fetchTokenDecimals,
   fetchToken: notSupported,
   importToken: notSupported,
   checkTransactionDraft,
@@ -63,9 +66,9 @@ const solanaSdk: ChainSdk<'solana'> = {
   getAddressInfo,
   getWalletBalance,
   getWalletAssets: fetchAccountAssets,
-  verifyLedgerWalletAddress: notSupported,
+  verifyLedgerWalletAddress,
   fetchPrivateKeyString,
-  getIsLedgerAppOpen: notSupported,
+  getIsLedgerAppOpen,
   fetchTransactionById,
   dapp: {
     supportedProtocols: [DappProtocolType.WalletConnect],
@@ -83,6 +86,7 @@ const solanaSdk: ChainSdk<'solana'> = {
   fetchWalletPermissions: notSupported,
   revokeWalletPermission: notSupported,
   fetchWalletPlugins: notSupported,
+  isProviderPaymentPending,
   estimatePerpsDepositNetworkFee: notSupported,
 };
 

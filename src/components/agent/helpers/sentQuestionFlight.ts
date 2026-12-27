@@ -4,6 +4,7 @@ import type { BezierCurve, MotionPoint, MotionRect } from './agentMotion';
 import { requestMeasure, requestMutation } from '../../../lib/fasterdom/fasterdom';
 import { animate } from '../../../util/animation';
 import buildClassName from '../../../util/buildClassName';
+import { getBorderRadii } from '../../../util/clipCornerRadius';
 import { compositeCssColors, parseCssColor } from '../../../util/colors';
 import { lerp } from '../../../util/math';
 import {
@@ -11,7 +12,6 @@ import {
   copyTextStyle,
   createTextPicture,
   getBezierProgress,
-  getBorderRadii,
   getLayerRect,
 } from './agentMotion';
 

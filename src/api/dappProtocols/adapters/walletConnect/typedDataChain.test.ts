@@ -6,7 +6,12 @@ import { ApiCommonError } from '../../../types';
 import { DappProtocolType } from '../../types';
 
 import * as typedDataMessage from '../../../chains/evm/typedDataMessage';
-import { fetchStoredAccounts, fetchStoredChainAccount, getAccountIdByAddress } from '../../../common/accounts';
+import {
+  fetchMaybeStoredAccount,
+  fetchStoredAccounts,
+  fetchStoredChainAccount,
+  getAccountIdByAddress,
+} from '../../../common/accounts';
 import { createDappPromise } from '../../../common/dappPromises';
 import { getDapp } from '../../../methods/dapps';
 import { resolveWalletConnectEvmSerializedTx } from './evmTransaction';
@@ -37,6 +42,7 @@ jest.mock('../../../chains', () => ({
 }));
 jest.mock('../../../chains/evm/util/client', () => ({}));
 jest.mock('../../../common/accounts', () => ({
+  fetchMaybeStoredAccount: jest.fn(),
   fetchStoredAccounts: jest.fn(),
   fetchStoredChainAccount: jest.fn(),
   getAccountIdByAddress: jest.fn(),
@@ -61,6 +67,7 @@ jest.mock('./payMapping', () => ({
   buildPayAccounts: jest.fn(),
   buildPayMerchant: () => ({ name: 'Shop' }),
   parsePayOptionChain: () => 'base',
+  trimPayContextToSigning: (ctx: object) => ctx,
 }));
 
 const ACCOUNT_ID = '2-mainnet';
@@ -810,5 +817,133 @@ describe('injected typed data for a wallet on both networks', () => {
 
     expect(result).toMatchObject({ success: false, error: { code: -32602 } });
     expect(createDappPromise).not.toHaveBeenCalled();
+  });
+});
+
+describe('WalletConnect Pay quotes', () => {
+  type PayAdapter = {
+    activePayContext: unknown;
+    processPayment(paymentLink: string, accountId: string): Promise<unknown>;
+    showPayOptionSelection: jest.Mock;
+    signPayActionsWithApprove: jest.Mock;
+    walletKit: { pay: Record<string, jest.Mock> };
+  };
+
+  const NOW = 1_800_000_000_000;
+  const PAY_ACCOUNT = `eip155:8453:${ADDRESS}`;
+  const signDataAction = {
+    walletRpc: {
+      chainId: 'eip155:8453',
+      method: 'eth_signTypedData_v4',
+      params: JSON.stringify([ADDRESS, JSON.stringify(typedData(8453))]),
+    },
+  };
+  let now: number;
+
+  function option(id: string, expiresInSeconds: number) {
+    return { id, account: PAY_ACCOUNT, amount: { unit: 'USDC' }, expiresAt: (now / 1000) + expiresInSeconds };
+  }
+
+  async function startPayment(quote: ReturnType<typeof option>, freshQuote: ReturnType<typeof option>) {
+    const adapter = await createAdapter() as unknown as PayAdapter;
+    adapter.activePayContext = { accountId: ACCOUNT_ID, paymentId: 'payment', merchant: { name: 'Shop' } };
+    jest.mocked(buildPayAccounts).mockResolvedValue([PAY_ACCOUNT]);
+    adapter.walletKit.pay = {
+      getPaymentOptions: jest.fn()
+        .mockResolvedValueOnce({ paymentId: 'payment', options: [quote] })
+        .mockResolvedValue({ paymentId: 'fresh-payment', options: [freshQuote] }),
+      getRequiredPaymentActions: jest.fn().mockResolvedValue([signDataAction]),
+      confirmPayment: jest.fn().mockResolvedValue({ isFinal: true, status: 'succeeded' }),
+    };
+    adapter.showPayOptionSelection = jest.fn().mockResolvedValue({ option: quote, paymentId: 'payment' });
+    return adapter;
+  }
+
+  function confirmWith(...signatures: string[]) {
+    signatures.forEach((signature) => {
+      jest.mocked(createDappPromise).mockReturnValueOnce({
+        promiseId: signature,
+        promise: Promise.resolve({ result: { signature } }),
+      });
+    });
+  }
+
+  beforeEach(() => {
+    now = NOW;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+  });
+
+  afterEach(() => {
+    jest.mocked(Date.now).mockRestore();
+  });
+
+  it('signs a fresh quote for a Ledger account, whose user confirms on the device as long as they take', async () => {
+    jest.mocked(fetchMaybeStoredAccount).mockResolvedValue({ type: 'ledger' } as never);
+    const adapter = await startPayment(option('quote', 60), option('fresh-quote', 60));
+    confirmWith('0xsigned');
+
+    await adapter.processPayment('https://pay.example/payment', ACCOUNT_ID);
+
+    expect(adapter.walletKit.pay.getRequiredPaymentActions.mock.calls).toEqual([
+      [{ paymentId: 'fresh-payment', optionId: 'fresh-quote' }],
+    ]);
+    expect(adapter.walletKit.pay.confirmPayment).toHaveBeenCalledWith({
+      paymentId: 'fresh-payment',
+      optionId: 'fresh-quote',
+      signatures: ['0xsigned'],
+    });
+  });
+
+  it('fetches a quote that expires within 10 seconds again before it is signed', async () => {
+    const adapter = await startPayment(option('quote', 5), option('fresh-quote', 60));
+    confirmWith('0xsigned');
+
+    await adapter.processPayment('https://pay.example/payment', ACCOUNT_ID);
+
+    expect(adapter.walletKit.pay.getRequiredPaymentActions.mock.calls).toEqual([
+      [{ paymentId: 'fresh-payment', optionId: 'fresh-quote' }],
+    ]);
+    expect(adapter.walletKit.pay.confirmPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ optionId: 'fresh-quote', signatures: ['0xsigned'] }),
+    );
+  });
+
+  it('signs a fresh quote again when the quote expired while the user signed', async () => {
+    const adapter = await startPayment(option('quote', 60), option('fresh-quote', 180));
+    // The user takes two minutes to confirm the first signature
+    jest.mocked(createDappPromise).mockImplementationOnce(() => {
+      now += 120_000;
+      return { promiseId: 'late', promise: Promise.resolve({ result: { signature: '0xlate' } }) };
+    });
+    confirmWith('0xsigned');
+
+    await adapter.processPayment('https://pay.example/payment', ACCOUNT_ID);
+
+    expect(adapter.walletKit.pay.getRequiredPaymentActions.mock.calls).toEqual([
+      [{ paymentId: 'payment', optionId: 'quote' }],
+      [{ paymentId: 'fresh-payment', optionId: 'fresh-quote' }],
+    ]);
+    expect(adapter.walletKit.pay.confirmPayment.mock.calls).toEqual([
+      [{ paymentId: 'fresh-payment', optionId: 'fresh-quote', signatures: ['0xsigned'] }],
+    ]);
+  });
+
+  it('does not sign again a payment whose approval was sent, which signing again would send twice', async () => {
+    const adapter = await startPayment(option('quote', 60), option('fresh-quote', 180));
+    const approveAction = {
+      walletRpc: { chainId: 'eip155:8453', method: 'eth_sendTransaction', params: JSON.stringify([{}]) },
+    };
+    adapter.walletKit.pay.getRequiredPaymentActions.mockResolvedValue([signDataAction, approveAction]);
+    adapter.signPayActionsWithApprove = jest.fn(() => {
+      now += 120_000;
+      return Promise.resolve(['0xsigned', '0xapproval']);
+    });
+
+    await adapter.processPayment('https://pay.example/payment', ACCOUNT_ID);
+
+    expect(adapter.signPayActionsWithApprove).toHaveBeenCalledTimes(1);
+    expect(adapter.walletKit.pay.confirmPayment.mock.calls).toEqual([
+      [{ paymentId: 'payment', optionId: 'quote', signatures: ['0xsigned', '0xapproval'] }],
+    ]);
   });
 });

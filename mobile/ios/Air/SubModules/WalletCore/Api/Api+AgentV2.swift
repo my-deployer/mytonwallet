@@ -146,7 +146,11 @@ extension Api {
     }
 
     /// The device's push token, to which support pushes its replies once a support request of the user is open
-    @concurrent public static func setAgentV2SupportPushToken(_ token: String) async throws {
+    @concurrent public static func setAgentV2SupportPushToken(_ token: String?) async throws {
+        guard let token else {
+            try await bridge.callApiVoid("setAgentV2SupportPushToken")
+            return
+        }
         try await bridge.callApiVoid("setAgentV2SupportPushToken", ApiAgentV2SupportPushToken(platform: "ios", token: token))
     }
 
@@ -352,6 +356,35 @@ extension Api {
             decoding: ApiAgentV2MutationResult<ApiAgentV2ProblemReportResponse>.self
         )
         return try requireAgentV2OperationValue(result, methodName: "reportAgentV2Problem")
+    }
+
+    public struct DictationUpdate: Decodable, Sendable {
+        public let text: String
+        public let needsFile: Bool
+    }
+
+    @concurrent public static func startDictation(_ id: String, lang: String) async throws -> String {
+        try await bridge.callApi("startDictation", id, lang, decoding: String.self)
+    }
+
+    @concurrent public static func finishDictation(_ id: String) async throws -> DictationUpdate {
+        try await bridge.callApi("finishDictation", id, decoding: DictationUpdate.self)
+    }
+
+    @concurrent public static func cancelDictation(_ id: String) async {
+        _ = try? await bridge.callApi("cancelDictation", id, decoding: Bool.self)
+    }
+
+    @concurrent public static func submitDictationFile(_ id: String, audio: Data) async throws -> ApiAgentV2TranscriptionResponse {
+        let request = ApiAgentV2TranscriptionRequest(audio: audio.base64EncodedString(), format: .m4a)
+        try Task.checkCancellation()
+        let result = try await bridge.callApi(
+            "submitDictationFile",
+            id,
+            request,
+            decoding: ApiAgentV2MutationResult<ApiAgentV2TranscriptionResponse>.self
+        )
+        return try requireAgentV2OperationValue(result, methodName: "submitDictationFile")
     }
 
     @concurrent public static func transcribeAgentV2Audio(

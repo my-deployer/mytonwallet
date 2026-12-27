@@ -2,7 +2,10 @@ import { isAddress, TypedDataEncoder } from 'ethers';
 
 import type { ApiPerpsExchangeTypedData, ApiPerpsPermitData } from '../../types';
 
-import { HYPERLIQUID_BRIDGE_CHAIN_ID, HYPERLIQUID_BUILDER_ORDER_FEE } from '../../common/perps';
+import {
+  HYPERLIQUID_BRIDGE_CHAIN_ID, HYPERLIQUID_BUILDER_ADDRESS, HYPERLIQUID_BUILDER_ORDER_FEE,
+} from '../../common/perps';
+import { hashHyperliquidL1Action } from './hyperliquidActionHash';
 
 const HYPERLIQUID_CHAIN = 'Mainnet';
 
@@ -15,7 +18,6 @@ const HYPERLIQUID_CCTP_WITHDRAW_GAS_LIMIT = 200_000;
 const HYPERLIQUID_CCTP_WITHDRAW_SOURCE_DEX_PERPS = '';
 const HYPERLIQUID_CCTP_WITHDRAW_SOURCE_DEX_SPOT = 'spot';
 
-const HYPERLIQUID_BUILDER_ADDRESS = '0x09e8ed1a77387a6e4be4f0ee7ad2f6e1917a768b';
 const HYPERLIQUID_BUILDER_MAX_FEE_RATE = '0.1%';
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
@@ -191,7 +193,10 @@ function hyperliquidExchangeSignDigest(typedData: ApiPerpsExchangeTypedData): st
   return TypedDataEncoder.hash(typedData.domain, typesForHash, typedData.message);
 }
 
-function assertL1AgentTypedData(typedData: ApiPerpsExchangeTypedData): void {
+/** Returns the Agent payload rebuilt from the action and nonce, which the backend's copy must match */
+function assertL1AgentTypedData(
+  action: Record<string, unknown>, nonce: number, typedData: ApiPerpsExchangeTypedData,
+): ApiPerpsExchangeTypedData {
   if (typedData.primaryType !== 'Agent') {
     throw new HyperliquidPayloadValidationError('L1 exchange build must use Agent typedData');
   }
@@ -221,7 +226,17 @@ function assertL1AgentTypedData(typedData: ApiPerpsExchangeTypedData): void {
     throw new HyperliquidPayloadValidationError('L1 Agent source must be mainnet');
   }
 
-  normalizeHyperliquidDigestHex(String(typedData.message.connectionId));
+  const connectionId = hashHyperliquidL1Action(action, nonce);
+  if (normalizeHyperliquidDigestHex(String(typedData.message.connectionId)) !== connectionId) {
+    throw new HyperliquidPayloadValidationError('L1 Agent connectionId does not match the action and nonce');
+  }
+
+  return {
+    domain: L1_AGENT_DOMAIN,
+    types: { Agent: [...L1_AGENT_TYPES.Agent] },
+    primaryType: 'Agent',
+    message: { source: 'a', connectionId },
+  };
 }
 
 function assertHyperliquidServiceOrderBuilder(action: Record<string, unknown>): void {
@@ -263,10 +278,10 @@ function assertHyperliquidExecuteOrderAction(action: Record<string, unknown>): v
     throw new HyperliquidPayloadValidationError('Wire order side (b) must be boolean');
   }
   if (typeof order.p !== 'string' || !/^(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/u.test(order.p)) {
-    throw new HyperliquidPayloadValidationError('PerpsOrderRejected: Wire order price is invalid');
+    throw new HyperliquidPayloadValidationError('Wire order price is invalid');
   }
   if (typeof order.s !== 'string' || !/^(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/u.test(order.s)) {
-    throw new HyperliquidPayloadValidationError('PerpsOrderRejected: Wire order size is invalid');
+    throw new HyperliquidPayloadValidationError('Wire order size is invalid');
   }
 
   assertRecord(order.t, 'order.t');
@@ -294,7 +309,9 @@ function assertHyperliquidExecuteApproveBuilderFeeAction(action: Record<string, 
   }
 }
 
-function assertHyperliquidExecuteUpdateIsolatedMarginAction(action: Record<string, unknown>): void {
+function assertHyperliquidExecuteUpdateIsolatedMarginAction(
+  action: Record<string, unknown>, expectedNtli?: number,
+): void {
   if (action.type !== 'updateIsolatedMargin') {
     throw new HyperliquidPayloadValidationError('updateIsolatedMargin action type is invalid');
   }
@@ -304,8 +321,9 @@ function assertHyperliquidExecuteUpdateIsolatedMarginAction(action: Record<strin
   if (action.isBuy !== true) {
     throw new HyperliquidPayloadValidationError('updateIsolatedMargin isBuy must be true');
   }
-  if (!Number.isSafeInteger(action.ntli) || (action.ntli as number) <= 0) {
-    throw new HyperliquidPayloadValidationError('updateIsolatedMargin ntli must be a positive integer');
+  if (!Number.isSafeInteger(action.ntli) || !action.ntli
+    || (expectedNtli === undefined ? (action.ntli as number) < 0 : action.ntli !== expectedNtli)) {
+    throw new HyperliquidPayloadValidationError('Invalid updateIsolatedMargin ntli');
   }
 }
 
@@ -424,6 +442,8 @@ function assertHyperliquidUserSignedNonceMatches(action: Record<string, unknown>
 }
 
 export type HyperliquidExchangeSignOptions = {
+  /** Only a reviewed margin change can authorize a withdrawal. The signed delta is in micro-USDC. */
+  expectedIsolatedMarginNtli?: number;
   expectedSpotToPerpAmountUsdc?: string;
   /** Required for userSetAbstraction — the account whose mode the signature changes. */
   expectedAccount?: string;
@@ -449,7 +469,7 @@ function assertHyperliquidExchangeActionForSigning(
   }
 
   if (actionType === 'updateIsolatedMargin') {
-    assertHyperliquidExecuteUpdateIsolatedMarginAction(action);
+    assertHyperliquidExecuteUpdateIsolatedMarginAction(action, options?.expectedIsolatedMarginNtli);
     return;
   }
 
@@ -516,9 +536,7 @@ export function assertHyperliquidExchangeBuildIntegrity(
     if (!Number.isSafeInteger(params.nonce) || params.nonce < 0) {
       throw new HyperliquidPayloadValidationError('L1 exchange nonce must be a nonnegative safe integer');
     }
-    assertL1AgentTypedData(params.typedData);
-    // The configured backend constructs the venue-specific action commitment.
-    return params.typedData;
+    return assertL1AgentTypedData(params.action, params.nonce, params.typedData);
   }
 
   if (USER_SIGNED_ACTIONS.has(actionType)) {

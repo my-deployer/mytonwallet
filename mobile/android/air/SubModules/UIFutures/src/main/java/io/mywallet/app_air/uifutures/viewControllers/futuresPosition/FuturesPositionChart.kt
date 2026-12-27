@@ -1,9 +1,10 @@
 package io.mywallet.app_air.uifutures.viewControllers.futuresPosition
 
 import io.mywallet.app_air.icons.R
+import io.mywallet.app_air.uicomponents.helpers.FuturesCurrency
+import io.mywallet.app_air.uicomponents.helpers.toFuturesAmountString
 import io.mywallet.app_air.uicomponents.widgets.chart.WChartBubble
 import io.mywallet.app_air.uicomponents.widgets.chart.WLineChartAnnotations
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toUsdString
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.signColor
@@ -20,16 +21,16 @@ private val ENTRY_PRICE_TOLERANCE = BigDecimal("0.0001")
 private val HISTORY_PRICE_STEP = BigDecimal("0.000001")
 
 /**
- * The trades of [position] and its entry and liquidation prices, in USD as the chart. The trades show only while the
- * newest trade of the market [fills] left the position as it is, so none of them belongs to an earlier position. An
- * opening also has to be at the entry price, up to the six decimals the history keeps, since a history that lags
- * behind may end with the opening of a closed position of the same size.
+ * The trades of [position] and its entry and liquidation prices, in the base currency as the chart. The trades show
+ * only while the newest trade of the market [fills] left the position as it is, so none of them belongs to an earlier
+ * position. An opening also has to be at the entry price, up to the six decimals the history keeps, since a history
+ * that lags behind may end with the opening of a closed position of the same size.
  */
 internal fun buildPositionChartAnnotations(
     position: MApiPerpsNativePosition,
     fills: List<MApiPerpsFill>
 ): WLineChartAnnotations {
-    val openedAt = findOpenedAt(position, fills)
+    val openedAt = findPositionOpenedAt(position, fills)
     val markers = if (openedAt == null) {
         emptyList()
     } else {
@@ -48,7 +49,7 @@ internal fun buildPositionChartAnnotations(
             }
             WLineChartAnnotations.Marker(
                 fill.time / 1000.0,
-                price,
+                FuturesCurrency.convert(price),
                 icon,
                 color,
                 fill.chartDetails
@@ -58,7 +59,7 @@ internal fun buildPositionChartAnnotations(
     val levels = listOfNotNull(
         position.entryPrice?.let {
             WLineChartAnnotations.Level(
-                it,
+                FuturesCurrency.convert(it),
                 LocaleController.getString("\$perps_chart_entry"),
                 WColor.SecondaryText,
                 ENTRY_LABEL_ALPHA
@@ -66,7 +67,7 @@ internal fun buildPositionChartAnnotations(
         },
         position.liquidationPrice?.let {
             WLineChartAnnotations.Level(
-                it,
+                FuturesCurrency.convert(it),
                 LocaleController.getString("\$perps_chart_liquidation"),
                 WColor.Red,
                 LIQUIDATION_LABEL_ALPHA
@@ -76,7 +77,21 @@ internal fun buildPositionChartAnnotations(
     return WLineChartAnnotations(markers, levels)
 }
 
-private fun findOpenedAt(position: MApiPerpsNativePosition, fills: List<MApiPerpsFill>): Long? {
+/** The price history in the base currency, as the chart shows every Futures price */
+internal fun Array<Array<Double>>.toFuturesCurrency(): Array<Array<Double>> = Array(size) { index ->
+    this[index].copyOf().also { point ->
+        if (point.size > 1) point[1] = FuturesCurrency.convert(point[1])
+    }
+}
+
+/**
+ * When [position] opened, as its market's newest trade in [fills] tells while that trade left the position as it is,
+ * and an opening was at the entry price
+ */
+internal fun findPositionOpenedAt(
+    position: MApiPerpsNativePosition,
+    fills: List<MApiPerpsFill>
+): Long? {
     val newest = fills.filterNot { it.isFailed }.maxByOrNull { it.time } ?: return null
     val positionSize = position.size.toBigDecimalOrNull()?.abs() ?: return null
     val sizeAfter = newest.sizeAfter?.toBigDecimalOrNull()?.abs() ?: return null
@@ -96,11 +111,15 @@ private fun isEntryPrice(price: String?, entryPrice: String?): Boolean {
 private val MApiPerpsFill.chartDetails: WLineChartAnnotations.Details
     get() {
         val realizesPnl = activityType == MApiPerpsActivityType.REDUCED || isResult
-        val amount = if (realizesPnl) realizedPnl else tradeSize
+        val amount = if (realizesPnl) {
+            realizedPnl
+        } else {
+            notional?.toDoubleOrNull()?.takeIf { it >= 0 }
+        }
         val value = when {
             amount == null -> EMPTY_VALUE
-            realizesPnl -> amount.toUsdString(showPositiveSign = true)
-            else -> amount.toUsdString()
+            realizesPnl -> amount.toFuturesAmountString(showPositiveSign = true)
+            else -> amount.toFuturesAmountString()
         }
         val color =
             amount?.takeIf { realizesPnl }?.signColor(zero = WColor.PrimaryText)

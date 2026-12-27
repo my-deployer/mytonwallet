@@ -35,9 +35,4 @@ object EnvironmentStore : IStore {
         get() {
             return environmentVariables?.isAndroidDirect == true
         }
-
-    val appVersion: String?
-        get() {
-            return environmentVariables?.appVersion
-        }
 }

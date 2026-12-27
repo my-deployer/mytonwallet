@@ -17,23 +17,30 @@ import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
 import io.mywallet.app_air.uicomponents.helpers.WFont
+import io.mywallet.app_air.uicomponents.helpers.futuresShownProfitLoss
+import io.mywallet.app_air.uicomponents.helpers.toFuturesMoneyString
+import io.mywallet.app_air.uicomponents.helpers.toFuturesShownProfitLossString
 import io.mywallet.app_air.uicomponents.image.Content
 import io.mywallet.app_air.uicomponents.image.WCustomImageView
 import io.mywallet.app_air.uicomponents.widgets.WCell
+import io.mywallet.app_air.uicomponents.widgets.WEvaporateLabel
 import io.mywallet.app_air.uicomponents.widgets.WLabel
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.uicomponents.widgets.sensitiveDataContainer.WSensitiveDataContainer
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uifutures.R
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toFuturesAmountString
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toPercentString
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.setAnimatedText
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toReturnPercentString
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.wrapLtrInRtl
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.theme.signColor
+import io.mywallet.app_air.walletbasecontext.utils.withLocalizedNumbers
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsNativePosition
+import io.mywallet.app_air.walletcore.stores.PerpsDemo
+import java.math.RoundingMode
 import kotlin.math.abs
 
 const val POSITIONS_CARD_BOTTOM_SPACING = 12
@@ -59,8 +66,9 @@ class FuturesPositionCell(context: Context, private val onTap: (MApiPerpsNativeP
         setSingleLine()
     }
 
+    // The values change as token rows change theirs
     private val topRightLabel = WSensitiveDataContainer(
-        WLabel(context).apply {
+        WEvaporateLabel(context).apply {
             setStyle(16f)
             setSingleLine()
         },
@@ -68,7 +76,7 @@ class FuturesPositionCell(context: Context, private val onTap: (MApiPerpsNativeP
     ).apply { id = generateViewId() }
 
     private val bottomRightLabel = WSensitiveDataContainer(
-        WLabel(context).apply {
+        WEvaporateLabel(context).apply {
             setStyle(14f)
             setSingleLine()
         },
@@ -76,7 +84,7 @@ class FuturesPositionCell(context: Context, private val onTap: (MApiPerpsNativeP
     ).apply { id = generateViewId() }
 
     private val warningView = AppCompatImageView(context).apply {
-        id = generateViewId()
+        id = R.id.futures_positions_liquidation_warning
         setImageResource(IconsR.drawable.ic_warning_red_14)
     }
 
@@ -121,14 +129,27 @@ class FuturesPositionCell(context: Context, private val onTap: (MApiPerpsNativeP
     }
 
     override fun updateTheme() {
+        applyColors()
+        // The animated labels take their color when their text is set
+        topRightLabel.contentView.updateTheme()
+        bottomRightLabel.contentView.updateTheme()
+    }
+
+    private fun applyColors() {
         cardView.setPositionsCardBackground(isFirst, isLast)
         ripple.backgroundColor = Color.TRANSPARENT
         ripple.rippleColor = WColor.BackgroundRipple.color
         topLeftLabel.setTextColor(WColor.PrimaryText.color)
         bottomLeftLabel.setTextColor(WColor.SecondaryText.color)
         topRightLabel.contentView.setTextColor(WColor.PrimaryText.color)
-        bottomRightLabel.contentView.setTextColor((position?.pnl ?: 0.0).signColor().color)
+        val pnl = position?.let(::shownPnl)?.toDouble() ?: 0.0
+        // No change reads gray, as a change of 0% in the token list on Home
+        bottomRightLabel.contentView.setTextColor(pnl.signColor(zero = WColor.SecondaryText).color)
     }
+
+    // The value less Invested, as on the position's screen
+    private fun shownPnl(position: MApiPerpsNativePosition) =
+        futuresShownProfitLoss(position.value, position.invested)
 
     private var position: MApiPerpsNativePosition? = null
     private var isFirst = false
@@ -140,6 +161,8 @@ class FuturesPositionCell(context: Context, private val onTap: (MApiPerpsNativeP
         isLast: Boolean,
         isStale: Boolean = false
     ) {
+        // A row showing the same position again animates a new value; a bound one sets it
+        val animates = this.position?.coin == position.coin && isAttachedToWindow
         this.position = position
         this.isFirst = isFirst
         this.isLast = isLast
@@ -158,20 +181,26 @@ class FuturesPositionCell(context: Context, private val onTap: (MApiPerpsNativeP
         bottomRightLabel.setMaskCols(MASK_MIN_COLS + 1 + amountCols % (MASK_COLS_RANGE - 2))
         val image = position.image
         if (image != null) {
-            iconView.set(Content.ofUrl(image, position.asset?.isRwaStock == true))
+            iconView.set(Content.ofIcon(image, position.asset?.isRwaStock == true))
         } else {
             iconView.clear()
         }
         topLeftLabel.text = position.symbol
         bottomLeftLabel.text = position.sideText
-        topRightLabel.contentView.text = position.value.toFuturesAmountString()
-        bottomRightLabel.contentView.text = wrapLtrInRtl(
-            "${position.pnl.toFuturesAmountString(
-                showPositiveSign = true
-            )} (${position.pnlPercent.toPercentString()})"
+        warningView.isGone =
+            position.isNearLiquidation != true && !PerpsDemo.isLiquidationRiskForced
+        applyColors()
+        // The value of the position as its screen shows it, so the row and the screen give the same number
+        topRightLabel.contentView.setAnimatedText(
+            position.value.toFuturesMoneyString(rounding = RoundingMode.DOWN),
+            animates
         )
-        warningView.isGone = position.isNearLiquidation != true
-        updateTheme()
+        val pnl = shownPnl(position).toFuturesShownProfitLossString(showPositiveSign = true)
+        val percent = position.returnOnEquity?.toReturnPercentString()?.withLocalizedNumbers
+        bottomRightLabel.contentView.setAnimatedText(
+            wrapLtrInRtl(if (percent == null) pnl else "$pnl ($percent)"),
+            animates
+        )
     }
 
     private companion object {

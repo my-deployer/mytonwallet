@@ -6,6 +6,9 @@ public final class WGlassView: UIVisualEffectView {
     /// Nil keeps the glass a capsule at any size
     private let cornerRadius: CGFloat?
     private var tint: UIColor?
+    /// Clear glass shows more of what lies behind it, for controls over artwork
+    private var isClear = false
+    private var isSolid = false
     /// Glass ignores its alpha, so it appears and disappears by gaining and losing its effect, which animates inside
     /// an animation block
     public private(set) var isMaterialized = true
@@ -30,6 +33,20 @@ public final class WGlassView: UIVisualEffectView {
         applyEffect()
     }
 
+    /// Turns the glass clear, which takes no tint where the system has Liquid Glass
+    public func setClear(_ isClear: Bool) {
+        guard isClear != self.isClear else { return }
+        self.isClear = isClear
+        applyEffect()
+    }
+
+    /// Fills the glass with its tint, which glass alone darkens over a dark background
+    public func setSolid(_ isSolid: Bool) {
+        guard isSolid != self.isSolid else { return }
+        self.isSolid = isSolid
+        applyEffect()
+    }
+
     /// Shows or hides the glass and its content; call it inside an animation block to animate
     public func setMaterialized(_ isMaterialized: Bool) {
         guard isMaterialized != self.isMaterialized else { return }
@@ -45,13 +62,16 @@ public final class WGlassView: UIVisualEffectView {
     public func applyEffect() {
         guard isMaterialized else { return }
         if #available(iOS 26, iOSApplicationExtension 26, *), IOS_26_MODE_ENABLED {
-            let effect = UIGlassEffect(style: .regular)
+            let effect = UIGlassEffect(style: isClear ? .clear : .regular)
             effect.isInteractive = true
-            effect.tintColor = tint
+            effect.tintColor = isClear ? nil : tint
             self.effect = effect
             cornerConfiguration = cornerRadius.map { .corners(radius: .init(floatLiteral: $0)) } ?? .capsule()
+            contentView.backgroundColor = isSolid ? tint : .clear
+            // The glass does not clip its content
+            if isSolid { contentView.cornerConfiguration = cornerConfiguration }
         } else {
-            effect = UIBlurEffect(style: .systemMaterial)
+            effect = UIBlurEffect(style: isClear ? .systemUltraThinMaterialLight : .systemMaterial)
             contentView.backgroundColor = tint ?? .clear
             layer.cornerRadius = cornerRadius ?? bounds.height / 2
             layer.cornerCurve = .continuous

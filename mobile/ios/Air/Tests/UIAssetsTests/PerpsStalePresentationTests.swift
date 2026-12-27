@@ -32,7 +32,7 @@ struct PerpsStalePresentationTests {
             }
             var selected: MarketItemDisplayData?
             var visibility: [Bool] = []
-            let controller = MarketTokenListVC(title: "Markets", tokens: tokens) { selected = $0 }
+            let controller = MarketTokenListVC(title: "Markets", tokens: tokens, searchOrigin: .futures) { selected = $0 }
             controller.onVisibilityChanged = { visibility.append($0) }
             controller.loadViewIfNeeded()
             controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 600)

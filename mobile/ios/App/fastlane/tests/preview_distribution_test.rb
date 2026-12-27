@@ -19,7 +19,7 @@ def default_platform(_name); end
 def platform(_name); yield; end
 def desc(_description); end
 def before_all(&block); $before_all = block; end
-def lane(_name, &block); end
+def lane(name, &block); ($lanes ||= {})[name] = block; end
 def after_all(&block); end
 def error(&block); end
 load File.expand_path('../Fastfile', __dir__)
@@ -27,10 +27,10 @@ load File.expand_path('../Fastfile', __dir__)
 class PreviewDistributionTest < Minitest::Test
   ROOT = File.expand_path('../../../../..', __dir__)
 
-  def select_app(variant: 'mytonwallet', publish: '', rc: '', **overrides)
+  def select_app(variant: 'mywallet', publish: '', rc: '', **overrides)
     env = {
       'APP_VARIANT' => variant, 'PUBLISH_REPO' => publish, 'IS_RELEASE_CANDIDATE' => rc,
-      'IOS_TESTFLIGHT_GROUP' => '', 'IOS_PREVIEW_TESTFLIGHT_GROUP' => '', 'IOS_GRAM_TESTFLIGHT_GROUP' => '',
+      'IOS_TESTFLIGHT_GROUP' => '', 'IOS_PREVIEW_TESTFLIGHT_GROUP' => '', 'IOS_GRAMWALLET_TESTFLIGHT_GROUP' => '',
     }.merge(overrides.transform_keys(&:to_s))
     output, error, status = Open3.capture3(env, 'bash', File.join(ROOT, 'deploy/configure_ios_variant.sh'))
     assert status.success?, error
@@ -40,29 +40,29 @@ class PreviewDistributionTest < Minitest::Test
   def test_development_builds_use_preview_and_its_extensions
     config = select_app
     assert_equal 'preview', config['IOS_BUILD_CHANNEL']
-    assert_equal 'MyTonWallet_Preview', config['IOS_SCHEME']
+    assert_equal 'MyWallet_Preview', config['IOS_SCHEME']
     assert_equal 'org.mytonwallet.app.preview', config['IOS_APP_IDENTIFIER']
     assert_equal 'org.mytonwallet.app.preview.AirWidget', config['IOS_APP_IDENTIFIER_WIDGET']
     assert_equal 'org.mytonwallet.app.preview.notification-service', config['IOS_APP_IDENTIFIER_NOTIFICATION']
     assert_equal 'AirWidgetExtension_Preview', config['IOS_WIDGET_SCHEME']
-    assert_equal 'MyTonWalletNotificationServiceExtension_Preview', config['IOS_NOTIFICATION_SCHEME']
+    assert_equal 'MyWalletNotificationServiceExtension_Preview', config['IOS_NOTIFICATION_SCHEME']
   end
 
   def test_rc_and_publishing_repository_keep_main_app
     [{ rc: '1' }, { publish: 'mytonwallet-org/mytonwallet' }, { publish: 'mytonwallet-org/mytonwallet', rc: '1' }].each do |options|
       config = select_app(**options)
       assert_equal 'main', config['IOS_BUILD_CHANNEL']
-      assert_equal 'MyTonWallet', config['IOS_SCHEME']
+      assert_equal 'MyWallet', config['IOS_SCHEME']
       assert_equal 'org.mytonwallet.app', config['IOS_APP_IDENTIFIER']
       assert_equal 'org.mytonwallet.app.AirWidget', config['IOS_APP_IDENTIFIER_WIDGET']
       assert_equal 'org.mytonwallet.app.notification-service', config['IOS_APP_IDENTIFIER_NOTIFICATION']
     end
   end
 
-  def test_gram_keeps_its_identity_in_every_channel
+  def test_gramwallet_keeps_its_identity_in_every_channel
     ['', 'mytonwallet-org/mytonwallet'].product(['', '1']).each do |publish, rc|
-      config = select_app(variant: 'gram', publish: publish, rc: rc)
-      assert_equal 'gram', config['IOS_BUILD_CHANNEL']
+      config = select_app(variant: 'gramwallet', publish: publish, rc: rc)
+      assert_equal 'gramwallet', config['IOS_BUILD_CHANNEL']
       assert_equal 'GramWallet', config['IOS_SCHEME']
       assert_equal 'io.gramwallet.app', config['IOS_APP_IDENTIFIER']
     end
@@ -98,6 +98,23 @@ class PreviewDistributionTest < Minitest::Test
       $app_identifier = 'org.mytonwallet.app'
       assert_match(/does not match the uploaded app/, assert_raises(RuntimeError) { read_distribution_handoff }.message)
     end
+  end
+
+  def test_only_a_release_candidate_expires_older_builds_in_beta_review
+    saved = ENV.to_h
+    { '1' => ['26.12.7'], '' => [] }.each do |candidate, expected|
+      ENV['IS_RELEASE_CANDIDATE'] = candidate
+      expired = []
+      runner = Object.new
+      runner.define_singleton_method(:read_distribution_handoff) { ['26.12.7', '5001', 'Build notes'] }
+      runner.define_singleton_method(:should_distribute_external_beta?) { |_version| true }
+      runner.define_singleton_method(:upload_to_testflight) { |_params| nil }
+      runner.define_singleton_method(:expire_older_beta_reviews) { |version| expired << version }
+      runner.instance_exec(&$lanes[:distribute])
+      assert_equal expected, expired, candidate.inspect
+    end
+  ensure
+    ENV.replace(saved)
   end
 
   def test_preview_widget_api_is_required_and_shell_escaped
@@ -177,10 +194,10 @@ class PreviewDistributionTest < Minitest::Test
   end
 
   def test_signed_app_must_stay_out_of_other_apps_keychain_groups
-    gram = 'group.io.gramwallet.app.keychain'
-    signed_ipa(app_groups: ['group.org.mytonwallet.app.keychain', gram], widget_groups: []) do |ipa|
+    gramwallet = 'group.io.gramwallet.app.keychain'
+    signed_ipa(app_groups: ['group.org.mytonwallet.app.keychain', gramwallet], widget_groups: []) do |ipa|
       error = assert_raises(RuntimeError) { verify_keychain_entitlements!(ipa, 'org.mytonwallet.app') }
-      assert_includes error.message, gram
+      assert_includes error.message, gramwallet
     end
   end
 

@@ -135,7 +135,7 @@ final class PendingCardMints: Sendable {
               transaction.type != .nftTrade,
               getChainByTokenId(transaction.tokenId) == .ton
         else { return nil }
-        if transaction.nft?.chain == .ton && transaction.nft?.collectionAddress == MW_CARDS_COLLECTION {
+        if transaction.nft?.chain == .ton && transaction.nft?.collectionAddress == MYWALLET_CARDS_COLLECTION {
             return .delivery
         }
         if transaction.isMintCardRefund {

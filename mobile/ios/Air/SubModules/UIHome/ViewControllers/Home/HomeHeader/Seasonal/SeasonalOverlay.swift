@@ -11,11 +11,9 @@ struct SeasonalOverlay: View {
     var body: some View {
         Group {
             switch seasonalTheme {
-            case .newYear:
-                NewYearGarland()
             case .valentine:
                 ValentineHeartsOverlay()
-            case nil:
+            case .newYear, nil:
                 EmptyView()
             }
         }

@@ -1,0 +1,28 @@
+@use "./qr";
+
+.ornament {
+  pointer-events: none;
+
+  position: absolute;
+  inset-block: 0;
+  inset-inline: calc((qr.$qrSize - 17.8125rem) / 2);
+
+  height: 8rem;
+  margin-block: auto;
+
+  opacity: 0.5;
+}
+
+.ornamentIcon {
+  position: absolute;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: var(--icon-size);
+  height: var(--icon-size);
+
+  font-size: calc(var(--icon-size) * 0.8);
+  color: #000000;
+}

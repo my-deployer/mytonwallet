@@ -9,6 +9,7 @@ import { describeArguments, findUnexpectedArguments } from './launchArguments';
 import { setupSecrets } from './secrets';
 import { IS_LINUX, IS_MAC_OS, MTW_GTK_VERSION } from './utils';
 import { setupWalletConnectPayCollectHandlers } from './walletConnectPayCollect';
+import { setupWalletStorageHandlers } from './walletStorageIpc';
 import { createWindow, setupCloseHandlers, setupElectronActionHandlers } from './window';
 
 // Chromium switches that no fuse covers, checked on the parsed command line as well as in `argv`. Each lets
@@ -86,6 +87,7 @@ app.on('ready', () => {
   setupApplicationMenu();
   createWindow();
   setupElectronActionHandlers();
+  setupWalletStorageHandlers();
   setupWalletConnectPayCollectHandlers();
   setupCloseHandlers();
   setupSecrets();

@@ -5,11 +5,12 @@ import type { GlobalState, PerpsTradeState } from '../../types';
 import { IS_PERPS_SUPPORTED } from '../../../config';
 import { SECOND } from '../../../util/dateFormat';
 import { areSortedArraysEqual } from '../../../util/iteratees';
-import { getPerpsFractionAmount } from '../../helpers/perps';
+import { getIsPerpsTradeSending } from '../../helpers/perps';
+import { endPerpsFeedbackOf } from '../../helpers/perpsFeedback';
 import {
   buildPerpsReadCache, clearPerpsReadCache, loadPerpsReadCache, savePerpsReadCache,
 } from '../../helpers/perpsReadCache';
-import { addActionHandler, getActions, getGlobal, setGlobal } from '../../index';
+import { addActionHandler, type getActions, getGlobal, setGlobal } from '../../index';
 import {
   clearPerpsOpenedActivity,
   clearPerpsTrade,
@@ -28,13 +29,6 @@ import {
   selectIsFuturesEnabled,
   selectPerpsAutomaticFundingSource,
 } from '../../selectors';
-
-// The estimates of the previous draft are wrong for the new one, so the form waits for a new quote, as on iOS
-const CLEARED_ESTIMATES: Partial<PerpsTradeState> = {
-  preview: undefined,
-  isPreviewLoading: true,
-  error: undefined,
-};
 
 // The history of a Futures screen refreshes every 20 seconds, so the saved copy lags behind it by at most this much
 const READ_CACHE_SAVE_DELAY = 30 * SECOND;
@@ -105,56 +99,66 @@ addActionHandler('hidePerpsOperationBanner', (global, _, { operationId }) => {
   const operation = selectCurrentAccountPerpsOperation(global, operationId);
   if (!operation || operation.state === 'running') return undefined;
 
-  return hidePerpsOperationBanner(global, operation);
+  return hidePerpsOperationBanner(endPerpsFeedbackOf(global, operationId), operation);
 });
 
-addActionHandler('setPerpsTradeAmount', (global, _, { amount }) => {
+addActionHandler('setPerpsTradeAmount', (global, actions, { amount, fraction, typedAmount }) => {
   const { trade } = global.perps;
-  if (!trade || trade.amount === amount) return undefined;
+  if (trade?.step !== 'form' || (trade.kind === 'margin' && trade.isPreparing)) return undefined;
+  if (trade.amount === amount && trade.fraction === fraction) {
+    return trade.typedAmount === typedAmount ? undefined : updatePerpsTrade(global, { typedAmount });
+  }
 
-  return updatePerpsTradeInput(global, {
-    amount,
-    fraction: undefined,
-    ...CLEARED_ESTIMATES,
-    leverageEstimates: undefined,
-  });
+  // A percentage spends a share of the selected balance, so it keeps that source
+  if (fraction && trade.kind === 'open') {
+    return updatePerpsTrade(global, { amount, fraction, preview: undefined, isPreparing: undefined, error: undefined });
+  }
+
+  if (trade.kind === 'margin') {
+    return updatePerpsTrade(global, {
+      amount, typedAmount, preview: undefined, funding: undefined, error: undefined, isPreviewLoading: undefined,
+    });
+  }
+  return updatePerpsTradeInput(global, actions, { amount, typedAmount, fraction: undefined });
 });
 
-addActionHandler('applyPerpsTradeFraction', (global, _, { fraction }) => {
+addActionHandler('setPerpsTradeLeverage', (global, actions, { leverage }) => {
   const { trade } = global.perps;
-  if (trade?.kind !== 'open') return undefined;
+  if (trade?.step !== 'form' || trade.kind === 'margin' || trade.leverage === leverage) return undefined;
 
-  const amount = getPerpsFractionAmount(trade.funding?.availableCollateral, fraction);
-  if (amount === undefined || (trade.amount === amount && trade.fraction === fraction)) return undefined;
-
-  // The field shows the share at once, and the quote prices the exact share
-  return updatePerpsTrade(global, {
-    amount,
-    fraction: amount ? fraction : undefined,
-    ...CLEARED_ESTIMATES,
-    leverageEstimates: undefined,
-  });
-});
-
-addActionHandler('setPerpsTradeLeverage', (global, _, { leverage }) => {
-  const { trade } = global.perps;
-  if (!trade || trade.leverage === leverage) return undefined;
-
-  return updatePerpsTradeInput(global, { leverage, ...CLEARED_ESTIMATES });
+  return updatePerpsTradeInput(global, actions, { leverage });
 });
 
 addActionHandler('setPerpsTradeFundingSource', (global, actions, payload) => {
   const { trade } = global.perps;
-  if (!trade) return;
+  if (trade?.step !== 'form' || (trade.kind === 'margin' && trade.isPreparing)) return;
+
+  // Until the tokens that can pay are read for this trade, an automatic choice may still give way to one of them. The
+  // list from before can be of another account.
+  const selection = payload.isAutomatic
+    ? trade.kind !== 'open' && trade.hasLoadedDepositAssets && { isFundingPreselected: true as const }
+    : { hasSelectedFundingSource: true as const };
+  // The source chosen again stays as it is, with its quote, and from now on keeps its place as balances change
+  const keepSource = () => {
+    if (selection && (payload.isAutomatic ? !trade.isFundingPreselected : !trade.hasSelectedFundingSource)) {
+      setGlobal(updatePerpsTrade(global, selection));
+    }
+  };
 
   if ('depositTokenId' in payload) {
     // A reduce and a close release margin. An open and an increase can fund the deposit with a Near Intents swap.
-    if ((trade.kind !== 'open' && trade.kind !== 'edit') || trade.depositTokenId === payload.depositTokenId) return;
+    if (trade.kind !== 'open' && trade.kind !== 'edit' && trade.kind !== 'margin') return;
+
+    if (trade.depositTokenId === payload.depositTokenId) {
+      keepSource();
+      return;
+    }
 
     // The wallet estimate prices USDC on Arbitrum, so it says nothing about this token
     setGlobal(updatePerpsTrade(global, {
       depositTokenId: payload.depositTokenId,
-      ...(!payload.isAutomatic && { hasSelectedFundingSource: true }),
+      isPreparing: undefined,
+      ...selection,
       fraction: undefined,
       fundingSource: undefined,
       funding: undefined,
@@ -162,26 +166,27 @@ addActionHandler('setPerpsTradeFundingSource', (global, actions, payload) => {
       preview: undefined,
       isPreviewLoading: undefined,
       error: undefined,
-      leverageEstimates: undefined,
     }));
     return;
   }
 
   if ((trade.fundingSource ?? 'bridge') === payload.fundingSource && !trade.depositTokenId) {
-    if (!trade.hasSelectedFundingSource) setGlobal(updatePerpsTrade(global, { hasSelectedFundingSource: true }));
+    keepSource();
     return;
   }
 
   // The requirements and the estimates of one source say nothing about the other
   setGlobal(updatePerpsTrade(global, {
     fundingSource: payload.fundingSource,
-    hasSelectedFundingSource: true,
+    isPreparing: undefined,
+    ...selection,
     depositTokenId: undefined,
     ...(trade.depositTokenId ? { fraction: undefined } : undefined),
     funding: undefined,
     fundingError: undefined,
-    ...CLEARED_ESTIMATES,
-    leverageEstimates: undefined,
+    preview: undefined,
+    isPreviewLoading: trade.kind === 'edit' ? true : undefined,
+    error: undefined,
   }));
   actions.loadPerpsFundingRequirements();
 });
@@ -189,14 +194,30 @@ addActionHandler('setPerpsTradeFundingSource', (global, actions, payload) => {
 addActionHandler('setPerpsTradeStep', (global, _, { step }) => {
   const { trade } = global.perps;
   // During a wallet switch the trade already belongs to the new wallet, and it opens its form once the switch ends
-  if (!trade || trade.step === 'progress' || trade.accountId !== selectCurrentAccountId(global)) return undefined;
+  if (!trade || getIsPerpsTradeSending(trade) || trade.accountId !== selectCurrentAccountId(global)) return undefined;
+
+  if (step === 'balanceDeposit' && trade.balanceDeposit) {
+    return updatePerpsTrade(global, {
+      step, balanceDeposit: { asset: trade.balanceDeposit.asset }, isPreparing: undefined,
+      error: undefined, errorDetails: undefined, reviewNotice: undefined,
+    });
+  }
+
+  // Going back or picking another wallet discards the quote, including a request still in flight.
+  if ((trade.kind === 'open' && (step === 'form' || step === 'selectAccount'))
+    || (trade.kind === 'margin' && step === 'form' && trade.step === 'review')) {
+    return updatePerpsTrade(global, {
+      step, quote: undefined, isPreparing: undefined, error: undefined, reviewNotice: undefined,
+      previousReviewSize: undefined, previousReviewFeeLimit: undefined, preview: undefined,
+    });
+  }
 
   return updatePerpsTrade(global, { step, error: undefined, reviewNotice: undefined });
 });
 
 addActionHandler('cancelPerpsTrade', (global) => {
-  // A running operation cannot be stopped, so its modal stays until the result arrives
-  if (global.perps.trade?.step === 'progress') return undefined;
+  // A running operation or a deposit being sent cannot be stopped, so its modal stays until the result arrives
+  if (getIsPerpsTradeSending(global.perps.trade)) return undefined;
 
   return clearPerpsTrade(global);
 });
@@ -231,27 +252,23 @@ addActionHandler('openFuturesWalletActivity', (global, _, { id }) => {
   return transferId ? updateCurrentAccountState(global, { currentActivityId: transferId }) : undefined;
 });
 
-/**
- * A new amount or leverage can change the automatic source. The requirements of the previous source say nothing about
- * the new one, so a change clears them and loads them again.
- */
-function updatePerpsTradeInput(global: GlobalState, update: Partial<PerpsTradeState>) {
-  const fundingSource = selectPerpsAutomaticFundingSource(global, { ...global.perps.trade!, ...update });
-  if (!fundingSource) return updatePerpsTrade(global, update);
+function updatePerpsTradeInput(
+  global: GlobalState, actions: ReturnType<typeof getActions>, update: Partial<PerpsTradeState>,
+) {
+  const trade = global.perps.trade!;
+  const fundingSource = selectPerpsAutomaticFundingSource(global, { ...trade, ...update });
 
-  setGlobal(updatePerpsTrade(global, {
+  // Nested actions read the new source after this input update
+  if (fundingSource === 'bridge') actions.loadPerpsFundingRequirements();
+
+  return updatePerpsTrade(global, {
     ...update,
-    fundingSource,
-    funding: undefined,
-    fundingError: undefined,
-    ...(global.perps.trade!.depositTokenId && {
-      depositTokenId: undefined,
-      fraction: undefined,
-      leverageEstimates: undefined,
-    }),
-  }));
-  getActions().loadPerpsFundingRequirements();
-  return undefined;
+    isPreparing: undefined,
+    preview: undefined,
+    isPreviewLoading: trade.kind === 'edit' ? true : undefined,
+    error: undefined,
+    ...(fundingSource && { fundingSource, depositTokenId: undefined, fraction: undefined, funding: undefined }),
+  });
 }
 
 // The parts of the state the saved copy is built from, compared by reference to tell that it changed

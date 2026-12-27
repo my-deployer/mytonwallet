@@ -60,10 +60,6 @@ export function getPerpsReceiptDetails({ quote, operation, position, fill }: {
 
   if (fill?.withdrawal?.status === 'completed') {
     details.receiveAmount = fill.withdrawal.receivedAmount;
-  } else if (!fill?.withdrawal && !depositing && bridge !== undefined && withdrawalAmount !== undefined) {
-    const received = Big(withdrawalAmount).minus(bridge);
-
-    if (received.gte(0)) details.receiveAmount = received.toFixed();
   }
 
   if (fill?.receiptFees) {
@@ -125,11 +121,13 @@ export const PERPS_SLIPPAGE_SHOWN_FROM = '0.0005';
 /** How far the fill went from the reviewed price, with negative worse for the user, once it is worth showing. */
 function getPerpsReceiptSlippage(quote: ApiPerpsQuote, filledPrice?: string): ApiPerpsReceiptDetails {
   if (quote.slippage === undefined || !filledPrice) return {};
-  const reviewed = Big(quote.markPrice);
+  // The price Review shows. A close shows the mark, which its profit is counted from
+  const reviewedPrice = quote.kind === 'open' ? quote.referencePrice ?? quote.markPrice : quote.markPrice;
+  const reviewed = Big(reviewedPrice);
   const filled = Big(filledPrice);
   if (reviewed.lte(0) || filled.lte(0)) return {};
   const change = filled.div(reviewed).minus(1);
   if (change.abs().lt(PERPS_SLIPPAGE_SHOWN_FROM)) return {};
   const slippage = isPerpsQuoteBuying(quote) ? change.neg() : change;
-  return { slippage: slippage.round(6).toFixed(), reviewedPrice: quote.markPrice };
+  return { slippage: slippage.round(6).toFixed(), reviewedPrice };
 }

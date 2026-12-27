@@ -7,7 +7,7 @@ import type { UserToken } from '../../global/types';
 
 import buildClassName from '../../util/buildClassName';
 import { calculateFullBalance } from '../../util/calculateFullBalance';
-import { getShortCurrencySymbol } from '../../util/formatNumber';
+import { getIsCurrencySymbolAtStart, getShortCurrencySymbol } from '../../util/formatNumber';
 import { DEFAULT_CARD_ADDRESS } from './constants';
 
 import useCardCustomization from '../../hooks/useCardCustomization';
@@ -47,6 +47,7 @@ function NftCardItem({
 
   const { primaryValue, primaryWholePart, primaryFractionPart } = balance || {};
   const shortBaseSymbol = getShortCurrencySymbol(baseCurrency);
+  const isSymbolAtStart = getIsCurrencySymbolAtStart(shortBaseSymbol);
 
   useLayoutEffect(() => {
     if (primaryValue !== undefined) {
@@ -77,14 +78,14 @@ function NftCardItem({
           >
             {primaryWholePart !== undefined ? (
               <>
-                {shortBaseSymbol.length === 1 && (
+                {isSymbolAtStart && (
                   <span className={styles.balanceSymbol}>{shortBaseSymbol}</span>
                 )}
                 <span className={styles.balanceWhole}>{primaryWholePart}</span>
                 {primaryFractionPart && (
                   <span className={styles.balanceFraction}>.{primaryFractionPart}</span>
                 )}
-                {shortBaseSymbol.length > 1 && (
+                {!isSymbolAtStart && (
                   <span className={styles.balanceFraction}>&nbsp;{shortBaseSymbol}</span>
                 )}
               </>

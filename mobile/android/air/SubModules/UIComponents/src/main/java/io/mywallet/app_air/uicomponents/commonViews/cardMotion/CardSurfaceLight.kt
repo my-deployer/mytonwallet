@@ -14,12 +14,12 @@ internal data class CardSurfaceLight(
     val linearPosition: Double? = null,
     val linearAngle: Double? = null,
     val touch: Touch? = null,
-    val gram: Gram? = null
+    val gramwallet: GramWallet? = null
 ) {
     data class Point(val x: Double, val y: Double)
     data class Vector(val x: Double, val y: Double, val z: Double)
     data class Touch(val position: Point, val opacity: Double)
-    data class Gram(
+    data class GramWallet(
         val rotation: Double = 0.0,
         val balance: Double = 0.0,
         val energy: Double = 1.0,
@@ -52,13 +52,14 @@ internal data class CardSurfaceLight(
         ) {
             return false
         }
-        if (gram == null || other.gram == null) return gram == other.gram
-        return abs(shortArc(other.gram.rotation, gram.rotation)) <= .0002 &&
+        if (gramwallet == null || other.gramwallet == null) return gramwallet == other.gramwallet
+        return abs(shortArc(other.gramwallet.rotation, gramwallet.rotation)) <= .0002 &&
             close(
-                gram.balance,
-                other.gram.balance
-            ) && close(gram.energy, other.gram.energy, .0005) &&
-            vector(gram.light, other.gram.light) && vector(gram.view, other.gram.view)
+                gramwallet.balance,
+                other.gramwallet.balance
+            ) && close(gramwallet.energy, other.gramwallet.energy, .0005) &&
+            vector(gramwallet.light, other.gramwallet.light) &&
+            vector(gramwallet.view, other.gramwallet.view)
     }
 
     fun interpolated(
@@ -74,8 +75,8 @@ internal data class CardSurfaceLight(
         fun vector(a: Vector, b: Vector) =
             Vector(scalar(a.x, b.x), scalar(a.y, b.y), scalar(a.z, b.z))
         val spot = touch ?: from.touch
-        val a = from.gram ?: Gram()
-        val b = gram ?: Gram()
+        val a = from.gramwallet ?: GramWallet()
+        val b = gramwallet ?: GramWallet()
         val startAngle = from.linearAngle ?: 61.0
         val targetAngle = linearAngle ?: 61.0
         return copy(
@@ -115,8 +116,8 @@ internal data class CardSurfaceLight(
                     scalar(from.touch?.opacity ?: 0.0, touch?.opacity ?: 0.0)
                 )
             },
-            gram = if (gram != null || from.gram != null) {
-                Gram(
+            gramwallet = if (gramwallet != null || from.gramwallet != null) {
+                GramWallet(
                     a.rotation + shortArc(a.rotation, b.rotation) * p,
                     scalar(a.balance, b.balance),
                     scalar(a.energy, b.energy),
@@ -136,7 +137,7 @@ internal data class CardSurfaceLight(
         private fun shortArc(start: Double, target: Double) =
             atan2(sin(target - start), cos(target - start))
 
-        fun from(motion: CardSurfaceMotion, gram: Boolean, aspect: Double): CardSurfaceLight =
+        fun from(motion: CardSurfaceMotion, gramwallet: Boolean, aspect: Double): CardSurfaceLight =
             CardSurfaceLight(
                 motion.lightX,
                 motion.lightY,
@@ -148,10 +149,10 @@ internal data class CardSurfaceLight(
                 } else {
                     null
                 },
-                gram = if (gram) {
-                    Gram(
-                        rotation = motion.gramAngle(aspect),
-                        energy = motion.gramEnergy
+                gramwallet = if (gramwallet) {
+                    GramWallet(
+                        rotation = motion.gramwalletAngle(aspect),
+                        energy = motion.gramwalletEnergy
                     )
                 } else {
                     null

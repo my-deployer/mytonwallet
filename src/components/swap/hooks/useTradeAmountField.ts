@@ -46,26 +46,27 @@ export default function useTradeAmountField({
   const [amounts, setAmounts] = useState(EMPTY_AMOUNTS);
   // The last token amount handed over to the global state, or received from it
   const knownTokenAmountRef = useRef<string | undefined>();
-  const emitTimeoutRef = useRef<number | undefined>();
+  const pendingAmountRef = useRef<{ timeout: number; tokenAmount?: string }>();
 
   const cancelPendingAmount = useLastCallback(() => {
-    window.clearTimeout(emitTimeoutRef.current);
-    emitTimeoutRef.current = undefined;
+    window.clearTimeout(pendingAmountRef.current?.timeout);
+    pendingAmountRef.current = undefined;
   });
 
   const emitAmount = useLastCallback((tokenAmount: string | undefined, isImmediate = false) => {
     cancelPendingAmount();
-    knownTokenAmountRef.current = tokenAmount;
 
-    if (isImmediate) {
+    function emit() {
+      pendingAmountRef.current = undefined;
+      knownTokenAmountRef.current = tokenAmount;
       onAmountChange(tokenAmount);
-      return;
     }
 
-    emitTimeoutRef.current = window.setTimeout(() => {
-      emitTimeoutRef.current = undefined;
-      onAmountChange(tokenAmount);
-    }, SET_AMOUNT_DEBOUNCE_TIME);
+    if (isImmediate) {
+      emit();
+    } else {
+      pendingAmountRef.current = { timeout: window.setTimeout(emit, SET_AMOUNT_DEBOUNCE_TIME), tokenAmount };
+    }
   });
 
   const applyTokenAmount = useLastCallback((tokenAmount: string | undefined) => {
@@ -108,11 +109,11 @@ export default function useTradeAmountField({
 
   // A pending amount must reach the global state even if the screen is left for the asset picker
   useEffect(() => () => {
-    if (emitTimeoutRef.current === undefined) return;
+    const pending = pendingAmountRef.current;
+    if (!pending) return;
 
-    cancelPendingAmount();
-    onAmountChange(knownTokenAmountRef.current);
-  }, []); // eslint-disable-line react-hooks-static-deps/exhaustive-deps
+    emitAmount(pending.tokenAmount, true);
+  }, [emitAmount]);
 
   const handleInputChange = useLastCallback((value?: string) => {
     value ||= undefined;

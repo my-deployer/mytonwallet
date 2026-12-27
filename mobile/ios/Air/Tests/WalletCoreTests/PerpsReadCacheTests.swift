@@ -7,7 +7,27 @@ import WalletContext
 struct PerpsReadCacheTests {
     private let btc = "hyperliquid:hl:BTC"
 
+    @Test func worstTradeKeepsFullPrecisionWithoutLeverage() throws {
+        let json = """
+        {"activityId":"sale","assetId":"hyperliquid:hl:BTC","coin":"BTC",
+         "side":"short","time":1736010000000,"realizedPnl":"-1.000000000000001"}
+        """
+        let trade = try JSONDecoder().decode(ApiPerpsWorstTrade.self, from: Data(json.utf8))
+        #expect(trade.side == .short)
+        #expect(trade.leverage == nil)
+        #expect(trade.time == 1736010000000)
+        #expect(trade.realizedPnl == "-1.000000000000001")
+    }
+
     // MARK: - Cached render
+
+    @Test func catalogueDecodesWhenTheBackendStillSendsOnboardingMedia() throws {
+        let stories = #"{"stories":[{"id":"intro","url":"https://example.com/intro.mp4","preview":"https://example.com/intro.webp","duration":7,"bytes":1}]}"#
+        for onboarding in [stories, #"{"stories":[{"id":"intro"}]}"#, "null"] {
+            let data = Data(#"{"assets":[],"assetsFetchedAt":1,"onboarding":\#(onboarding)}"#.utf8)
+            #expect(try JSONDecoder().decode(ApiPerpsMarketSnapshot.self, from: data) == ApiPerpsMarketSnapshot(assets: [], assetsFetchedAt: 1))
+        }
+    }
 
     @Test func restoredPositionsActivityAndCatalogueNeedNoSDKCall() async throws {
         let directory = cacheDirectory()
@@ -253,7 +273,9 @@ struct PerpsReadCacheTests {
         client.history = { _, _ in .init(fills: []) }
         let original = store(client: client, directory: directory)
         await original.refresh(accountId: "a")
-        let operation = ApiPerpsOperation(id: "pending", accountId: "a", assetId: btc, kind: "increase", createdAt: 1)
+        var operation = ApiPerpsOperation(id: "pending", accountId: "a", assetId: btc, kind: "increase", createdAt: 1)
+        operation.stage = "trade"
+        operation.activityId = "activity"
         let restored = store(client: client, directory: directory, operations: [operation])
         var started = false
         let hydration = Task {
@@ -398,6 +420,9 @@ struct PerpsReadCacheTests {
         }
         #expect(value.isHistoryStale(accountId: "unknown", now: now))
         #expect(value.isSnapshotStale(accountId: "partial", now: now))
+        #expect(value.isSnapshotStale(accountId: "partial", dex: "xyz", now: now))
+        #expect(!value.isSnapshotStale(accountId: "partial", dex: "", now: now))
+        #expect(value.isSnapshotStale(accountId: "partial", dex: "", now: now.addingTimeInterval(61)))
         #expect(value.isSnapshotStale(accountId: "recent", now: now.addingTimeInterval(1)))
         #expect(value.isHistoryStale(accountId: "recent", now: now.addingTimeInterval(1)))
         #expect(value.isChartRestored(assetId: btc, period: "1D", now: now.addingTimeInterval(1)))
@@ -552,6 +577,44 @@ struct PerpsReadCacheTests {
         #expect(value.hasActivityHistory["a"] == true)
     }
 
+    @Test(arguments: [false, true])
+    func aStreamedBalanceWinsOverAnEarlierRefresh(readFails: Bool) async throws {
+        var response: CheckedContinuation<ApiPerpsAccountSnapshot, Error>?
+        var client = client()
+        client.positions = { _ in try await withCheckedThrowingContinuation { response = $0 } }
+        let directory = cacheDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let current = CurrentAccount("a")
+        let value = store(client: client, directory: directory, current: current)
+        let refresh = Task { await value.refresh(accountId: "a", includesHistory: false) }
+        while response == nil { await Task.yield() }
+        let now = Self.milliseconds(.now)
+        func send(_ balance: String, expiresAt: Int64) throws {
+            let update = try JSONDecoder().decode(ApiUpdate.UpdatePerpsPositions.self, from: Data("""
+            {"type":"updatePerpsPositions","accountId":"a","streamExpiresAt":\(expiresAt),
+             "spendableUsdcByDex":{"":"\(balance)"},"positions":[],"totalEquity":"0","totalPnl":"0",
+             "timestamp":\(now),"unavailableDexs":[]}
+            """.utf8))
+            value.walletCore(event: .updatePerpsPositions(update))
+        }
+        try send("30", expiresAt: now + 20_000)
+        try send("10", expiresAt: now - 1)
+        current.id = "b"
+        value.walletCore(event: .accountChanged(accountId: "b", isNew: false))
+        if readFails {
+            response?.resume(throwing: PerpsError.invalidResponse)
+        } else {
+            response?.resume(returning: account())
+        }
+        await refresh.value
+        #expect(value.snapshots["a"]?.spendableUsdcByDex?[""] == "30")
+        #expect(value.snapshotErrors["a"] == nil)
+
+        let restored = store(client: offlineClient(), directory: directory)
+        await restored.loadFromCache(accountIds: ["a"])
+        #expect(restored.snapshots["a"]?.spendableUsdcByDex?[""] == "30")
+    }
+
     @Test func theActiveAccountStaysLiveBetweenPushesUntilTheAccountChanges() async throws {
         let current = CurrentAccount("a")
         let longAgo = Date.now.addingTimeInterval(-600)
@@ -596,6 +659,19 @@ struct PerpsReadCacheTests {
     }
 
     // MARK: - Charts
+
+    @Test func tradeReplayKeepsTheFillBetweenTheTwoCandleSeries() throws {
+        let json = """
+        {"fill":{"activityId":"oid:11","coin":"BTC","time":1736010000010,"px":"95","feeToken":"USDC",
+          "eventKind":"closed","positionSide":"long"},"intervalMs":60000,
+         "before":[{"time":1736009940000,"open":"94","high":"96","low":"92","close":"95.000000000000001"}],
+         "reveal":[{"time":1736010000000,"open":"95","high":"120","low":"93","close":"119"}]}
+        """
+        let replay = try JSONDecoder().decode(ApiPerpsFillReplay.self, from: Data(json.utf8))
+        #expect(replay.fill.time == 1736010000010)
+        #expect(replay.before.first?.close == "95.000000000000001")
+        #expect(replay.reveal.first?.high == "120")
+    }
 
     @Test func chartsAreSharedByAccountsAndRestoredWhenFirstNeeded() async throws {
         let directory = cacheDirectory()
@@ -689,6 +765,29 @@ struct PerpsReadCacheTests {
         #expect(reopened.asset(id: btc)?.description == detail.description)
     }
 
+    @Test func reopeningMarketWaitsForItsPendingDescription() async throws {
+        let catalogue = try market()
+        var detail = try #require(catalogue.assets.first)
+        detail.description = "Bitcoin perpetual futures."
+        var response: CheckedContinuation<ApiPerpsAssetDetail, Error>?
+        var client = client()
+        client.marketSnapshot = { catalogue }
+        client.assetDetail = { _, _, _ in
+            guard response == nil else { throw PerpsError.invalidResponse }
+            return try await withCheckedThrowingContinuation { response = $0 }
+        }
+        let value = store(client: client)
+        await value.receiveAssetsUpdate(.init(langCode: nil, fetchedAt: catalogue.assetsFetchedAt))
+        let first = Task { await value.refreshAsset(accountId: "a", assetId: btc) }
+        while response == nil { await Task.yield() }
+
+        Task { response?.resume(returning: .init(asset: detail, history: .init(fills: []))) }
+        let reopened = await value.refreshAsset(accountId: "a", assetId: btc)
+        #expect(reopened)
+        #expect(value.asset(id: btc)?.description == "Bitcoin perpetual futures.")
+        #expect(await first.value)
+    }
+
     @Test func clearingDuringAnAssetOnlyFetchInvalidatesItsGeneration() async throws {
         let asset = try #require(try market().assets.first)
         var response: CheckedContinuation<ApiPerpsAssetDetail, Error>?
@@ -701,7 +800,7 @@ struct PerpsReadCacheTests {
         var described = asset
         described.description = "Bitcoin"
         response?.resume(returning: .init(asset: described, history: try history()))
-        await request.value
+        #expect(await request.value == false)
         #expect(value.fills(accountId: "a", assetId: asset.id) == nil)
         #expect(value.asset(id: asset.id) == nil)
     }

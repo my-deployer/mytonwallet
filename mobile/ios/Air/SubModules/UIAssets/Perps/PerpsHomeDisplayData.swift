@@ -101,6 +101,7 @@ public struct PerpsOperationStatusDisplayData {
 public struct PerpsBalanceWithdrawalRowDisplayData {
     public var token: ApiToken
     public var balance: String
+    public var canDeposit = false
     /// A view account sees its balance and cannot withdraw it.
     public var canWithdraw: Bool
     public var isStale: Bool
@@ -135,6 +136,8 @@ public struct PerpsHomeDisplayData {
     public var activities: [PerpsTradeActivity]
     public var isActivityStale: Bool
     public var showsOnboarding: Bool
+    /// The backend's text under everything else
+    public var footnote: String?
 
     public init(positions: PerpsPositionsDisplayData, accountNotice: String? = nil, balanceWithdrawal: PerpsBalanceWithdrawalRowDisplayData? = nil,
                 operationStatus: PerpsOperationStatusDisplayData? = nil,
@@ -155,11 +158,13 @@ public struct PerpsHomeDisplayData {
 public enum PerpsHomeAction: Equatable {
     case position(String)
     case allPositions
+    case depositBalance
     case withdrawBalance
     case refresh
     case marketToken(sectionID: String, tokenID: String)
     case marketSection(String)
     case activity(String)
+    case allActivity
 }
 
 extension PerpsPositionsDisplayData {

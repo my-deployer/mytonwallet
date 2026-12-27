@@ -445,6 +445,7 @@ class TabletHeaderActionsView(
         }
 
         init {
+            item.identifier.testViewId?.let { id = it }
             clipChildren = false
             clipToPadding = false
 

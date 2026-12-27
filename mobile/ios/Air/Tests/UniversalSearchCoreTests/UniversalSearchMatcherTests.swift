@@ -109,16 +109,65 @@ struct UniversalSearchMatcherTests {
         let match = try #require(matcher.match(document, query: .init("Грам")))
 
         #expect(match.kind == .exactPhrase)
-        #expect(match.usedTransliteration)
+    }
+
+    @Test(arguments: [("bitcon", true), ("bitcoinn", true), ("bitcxin", true), ("bitocin", false), ("bitn", false)])
+    func `one insertion deletion or substitution matches and a transposition does not`(query: String, isMatched: Bool) {
+        let bitcoin = makeDocument(id: "token:btc", kind: .token, fields: [.init("Bitcoin", kind: .title)])
+
+        #expect((matcher.match(bitcoin, query: .init(query)) != nil) == isMatched)
+    }
+
+    @Test(arguments: [("ab", true), ("a", false)])
+    func `a part inside a word needs two characters`(query: String, isMatched: Bool) {
+        let document = makeDocument(id: "token:cab", kind: .token, fields: [.init("Cabin", kind: .title)])
+
+        #expect((matcher.match(document, query: .init(query)) != nil) == isMatched)
+    }
+
+    @Test(arguments: [("vKPd", true), ("KPd", false), ("vkpd_x9", true), ("main vKPd", true)])
+    func `a fragment of a saved address needs four characters`(query: String, isMatched: Bool) {
+        let wallet = makeDocument(id: "wallet:1", kind: .wallet, fields: [
+            .init("Main", kind: .title),
+            .init("UQAbcdvKPd_x9zz", kind: .address, matchPolicy: .fragment),
+        ])
+        let match = matcher.match(wallet, query: .init(query))
+
+        #expect((match?.fieldKind == .address || match?.matchedTermCount == 2) == isMatched)
     }
 
     @Test
-    func `exact-only documents reject partial identifiers`() {
+    func `the complete saved address is an exact identifier`() {
+        let wallet = makeDocument(id: "wallet:1", kind: .wallet, fields: [
+            .init("UQAbcdvKPd_x9zz", kind: .address, matchPolicy: .fragment),
+        ])
+
+        #expect(matcher.match(wallet, query: .init("UQAbcdvKPd_x9zz"))?.kind == .exactIdentifier)
+    }
+
+    @Test
+    func `saved-wallet-name-prefix - a long query finds only the beginning of a saved wallet's name`() {
+        let name = "ExtraordinarilyLongSavingsWalletName"
+        let query = UniversalSearchQuery(String(name.prefix(24)))
+        let interior = UniversalSearchQuery(String(name.dropFirst(5).prefix(24)))
+        func document(kind: SearchEntityKind, traits: SearchTraits) -> SearchDocument {
+            makeDocument(id: "document:1", kind: kind, fields: [.init(name, kind: .title)], signals: .init(traits: traits))
+        }
+
+        for traits: SearchTraits in [[], [.viewOnly]] {
+            #expect(matcher.match(document(kind: .wallet, traits: traits), query: query)?.kind == .phrasePrefix)
+            #expect(matcher.match(document(kind: .wallet, traits: traits), query: interior) == nil)
+        }
+        #expect(matcher.match(document(kind: .wallet, traits: [.external]), query: query) == nil)
+        #expect(matcher.match(document(kind: .token, traits: [.held]), query: query) == nil)
+    }
+
+    @Test
+    func `an exact field rejects partial identifiers`() {
         let document = makeDocument(
             id: "wallet:external:alice.ton",
             kind: .wallet,
-            fields: [.init("alice.ton", kind: .domain, matchPolicy: .exact)],
-            matchRequirement: .exactIdentifier
+            fields: [.init("alice.ton", kind: .domain, matchPolicy: .exact)]
         )
 
         #expect(matcher.match(document, query: .init("alice")) == nil)
@@ -160,14 +209,12 @@ private func makeDocument(
     id: String,
     kind: SearchEntityKind,
     fields: [SearchField],
-    matchRequirement: SearchDocumentMatchRequirement = .anyTerm,
     signals: SearchSignals = .init()
 ) -> SearchDocument {
     SearchDocument(
         id: SearchEntityID(id),
         kind: kind,
         fields: fields,
-        matchRequirement: matchRequirement,
         signals: signals
     )
 }

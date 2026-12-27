@@ -3,6 +3,7 @@ import type { EnclaveErrorCode } from '../errors';
 
 import { PRIVATE_KEY_HEX_LENGTH } from '../../config';
 import { logDebugError } from '../../util/logs';
+import { getStorageSpaceFailure } from '../../util/storageSpace';
 import { checkWithPasscodeLimit, clearPasscodeFailures } from '../auth/passcodeLimit';
 import { getEnclaveErrorCode, getErrorCooldownEnd } from '../errors';
 
@@ -141,8 +142,7 @@ export function describeThrownError(err: unknown, step: MigrationStep): Migratio
     return { kind: 'canceled' };
   }
 
-  // The numeric `DOMException.code` is not an `EnclaveErrorCode`, so the name is what carries this
-  if (cause.name === 'QuotaExceededError') {
+  if (cause.name === 'QuotaExceededError' || getStorageSpaceFailure(err)) {
     return { kind: 'storageFull' };
   }
 
@@ -163,6 +163,7 @@ function describeEnclaveError(code: EnclaveErrorCode, cause: MigrationErrorCause
 
     // The legacy ciphertext took the password the verifier refused, and one typed password cannot be both
     case 'wrong_passcode':
+    case 'wrong_auth':
     case 'auth_already_configured':
     case 'auth_not_configured':
     case 'master_key_missing':
@@ -306,7 +307,7 @@ export async function migrateToEnclave(
     }
 
     // The stored password proves ownership, so a cooldown left by earlier typos must not refuse the passcode checks below
-    if (isPasswordFromStore) clearPasscodeFailures();
+    if (isPasswordFromStore) await clearPasscodeFailures();
 
     const privateKeyAccountIds = readable
       .filter(({ mnemonic }) => checkIsPrivateKey(mnemonic))

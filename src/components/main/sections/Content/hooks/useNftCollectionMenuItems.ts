@@ -4,7 +4,7 @@ import type { ApiNft } from '../../../../../api/types';
 import type { DropdownItem } from '../../../../ui/Dropdown';
 
 import {
-  MW_CARDS_COLLECTION,
+  MYWALLET_CARDS_COLLECTION,
   TELEGRAM_GIFTS_SUPER_COLLECTION,
 } from '../../../../../config';
 import { buildNftCollectionIndex, getCollectionKey } from '../../../../../global/helpers/nfts';
@@ -18,8 +18,8 @@ export const HIDDEN_NFTS_VALUE = 'hidden_nfts';
 const TELEGRAM_GIFTS_KEY = getCollectionKey('ton', TELEGRAM_GIFTS_SUPER_COLLECTION);
 const TELEGRAM_GIFTS_VALUE = `${TELEGRAM_GIFTS_SUPER_COLLECTION}@ton`;
 
-const MW_CARDS_KEY = getCollectionKey('ton', MW_CARDS_COLLECTION);
-const MW_CARDS_VALUE = `${MW_CARDS_COLLECTION}@ton`;
+const MYWALLET_CARDS_KEY = getCollectionKey('ton', MYWALLET_CARDS_COLLECTION);
+const MYWALLET_CARDS_VALUE = `${MYWALLET_CARDS_COLLECTION}@ton`;
 
 export default function useNftCollectionMenuItems({
   nfts,
@@ -40,7 +40,7 @@ export default function useNftCollectionMenuItems({
     );
 
     const hasTelegramGifts = byKey.has(TELEGRAM_GIFTS_KEY);
-    const hasMwCards = byKey.has(MW_CARDS_KEY);
+    const hasMyWalletCards = byKey.has(MYWALLET_CARDS_KEY);
     const telegramGiftsName = lang('Telegram Gifts');
     const unnamedLabel = lang('Unnamed Collection');
 
@@ -54,16 +54,16 @@ export default function useNftCollectionMenuItems({
       }
       const resolvedName = name || unnamedLabel;
       nameByKey.set(key, resolvedName);
-      if (key === MW_CARDS_KEY && hasMwCards) continue;
+      if (key === MYWALLET_CARDS_KEY && hasMyWalletCards) continue;
       items.push({ value: `${address}@${chain}`, name: resolvedName, noTranslate: true });
     }
 
     items.sort((a, b) => a.name.localeCompare(b.name));
 
-    if (hasMwCards) {
+    if (hasMyWalletCards) {
       items.unshift({
-        value: MW_CARDS_VALUE,
-        name: nameByKey.get(MW_CARDS_KEY) ?? unnamedLabel,
+        value: MYWALLET_CARDS_VALUE,
+        name: nameByKey.get(MYWALLET_CARDS_KEY) ?? unnamedLabel,
         fontIcon: 'card-alt',
         withDelimiterAfter: true,
         noTranslate: true,
@@ -75,7 +75,7 @@ export default function useNftCollectionMenuItems({
         value: TELEGRAM_GIFTS_VALUE,
         name: telegramGiftsName,
         fontIcon: 'gift',
-        withDelimiterAfter: !hasMwCards,
+        withDelimiterAfter: !hasMyWalletCards,
         noTranslate: true,
       });
     }

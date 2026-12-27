@@ -5,15 +5,15 @@ import React, {
 import { getActions, withGlobal } from '../../global';
 
 import type { ApiPerpsMarketAsset, ApiPerpsMarketSection } from '../../api/types';
-import type { PerpsAccountSnapshot, PerpsCurrency } from '../../global/types';
+import type { PerpsAccountSnapshot, PerpsCurrency, PerpsState } from '../../global/types';
 import type { StatusRowData } from '../common/StatusRow';
 
-import { APP_NAME } from '../../config';
 import { requestForcedReflow } from '../../lib/fasterdom/fasterdom';
 import { PERPS_ONBOARDING_BANNER_ID } from '../../global/helpers/perps';
 import {
   getIsPerpsWalletSwitchReason,
   isPerpsSnapshotStale,
+  selectCanDepositToPerpsBalance,
   selectCurrentAccountId,
   selectCurrentAccountPerps,
   selectIsCurrentAccountViewMode,
@@ -27,10 +27,15 @@ import {
 } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
 import { animateContentShift, animateShift } from '../../util/layoutChangeAnimation';
-import { buildPerpsSections, POSITIONS_PREVIEW_LIMIT, POSITIONS_SECTION_ID } from './helpers/buildPerpsSections';
+import {
+  ACTIVITY_SECTION_ID,
+  buildPerpsSections,
+  POSITIONS_PREVIEW_LIMIT,
+  POSITIONS_SECTION_ID,
+} from './helpers/buildPerpsSections';
 
+import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
 import { useDeviceScreen } from '../../hooks/useDeviceScreen';
-import useFlag from '../../hooks/useFlag';
 import useHeightChange from '../../hooks/useHeightChange';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
@@ -38,6 +43,7 @@ import useShowTransition from '../../hooks/useShowTransition';
 import useCataloguePositions from './hooks/useCataloguePositions';
 import usePerpsDataOutdated from './hooks/usePerpsDataOutdated';
 import usePerpsStaleness from './hooks/usePerpsStaleness';
+import useStories from './hooks/useStories';
 
 import OperationBanners from '../common/OperationBanners';
 import StatusRow from '../common/StatusRow';
@@ -48,17 +54,16 @@ import Skeleton from '../ui/Skeleton';
 import AccountActivity from './activity/AccountActivity';
 import DataStatusRow from './DataStatusRow';
 import LoadError from './LoadError';
+import OnboardingBanner, { ONBOARDING_BANNER_MORPH } from './OnboardingBanner';
+import OnboardingButton from './OnboardingButton';
 import PerpsBalanceRow from './positions/PerpsBalanceRow';
 import PositionList from './positions/PositionList';
 import PositionListSummary from './positions/PositionListSummary';
 import { WalletStatusCard } from './StatusCard';
-import Stories from './stories/Stories';
 
 import marketStyles from '../market/Market.module.scss';
 import futuresStyles from './Futures.module.scss';
 import styles from './Home.module.scss';
-
-import onboardingIllustrationUrl from '../../assets/futures/onboardingIllustration.webp';
 
 const SCROLL_CONTAINER_SELECTOR = '.custom-scroll';
 // Matches the transition of `.statusRow` in `Home.module.scss`
@@ -69,8 +74,10 @@ interface StateProps {
   accountId?: string;
   unavailableReason?: string;
   isViewOnly: boolean;
+  canDeposit: boolean;
   assetsById?: Record<string, ApiPerpsMarketAsset>;
   marketSections?: ApiPerpsMarketSection[];
+  liveContextById?: PerpsState['liveContextById'];
   isMarketLoadFailed?: true;
   isMarketStale: boolean;
   currency: PerpsCurrency;
@@ -79,14 +86,17 @@ interface StateProps {
   shouldShowOnboarding: boolean;
   isOnboardingExpected: boolean;
   regionBlockReason?: ReturnType<typeof selectPerpsRegionBlockReason>;
+  footnotes?: Record<string, string>;
 }
 
 function Home({
   accountId,
   unavailableReason,
   isViewOnly,
+  canDeposit,
   assetsById,
   marketSections,
+  liveContextById,
   isMarketLoadFailed,
   isMarketStale,
   currency,
@@ -95,6 +105,7 @@ function Home({
   shouldShowOnboarding,
   isOnboardingExpected,
   regionBlockReason,
+  footnotes,
 }: StateProps) {
   const {
     loadPerpsMarket, openFuturesMarket, openFuturesSection, dismissHomeBanner,
@@ -102,7 +113,6 @@ function Home({
 
   const lang = useLang();
   const { isPortrait } = useDeviceScreen();
-  const [areStoriesOpen, openStories, closeStories] = useFlag();
 
   const canRead = !unavailableReason;
   const walletStatusCard = getIsPerpsWalletSwitchReason(unavailableReason) ? (
@@ -127,6 +137,23 @@ function Home({
     className: 'slow',
   });
 
+  const { Stories, areStoriesOpen, openStories, closeStories } = useStories(onboardingRef);
+
+  // The pill at the bottom repeats the onboarding, so it waits until neither the banner nor its placeholder shows
+  const isOnboardingShown = shouldRenderOnboarding
+    || (canRead && !isViewOnly && !snapshot && !isSnapshotLoadFailed && isOnboardingExpected);
+  const shouldShowOnboardingPill = Boolean(marketSections) && !isOnboardingShown;
+  const footnote = marketSections && (footnotes?.[lang.code!] ?? footnotes?.en);
+
+  const perpsBalance = snapshot?.balanceWithdrawal?.balance ?? snapshot?.belowMinimumWithdrawalBalance;
+  // Region access and the snapshot can arrive later, so the card fades in and out rather than jumps
+  const { ref: balanceRef, shouldRender: shouldRenderBalance } = useShowTransition({
+    isOpen: Boolean(perpsBalance || canDeposit),
+    noMountTransition: true,
+    withShouldRender: true,
+  });
+  const renderedBalance = useCurrentOrPrev(perpsBalance, true);
+
   const hasBannerBelowSummary = canRead && snapshot && !isViewOnly && !shouldRenderOnboarding
     && (snapshot.positions.length > 0 || snapshot.unavailableDexs.length > 0);
 
@@ -139,11 +166,12 @@ function Home({
 
   // The showcase trims every section to its limit, while the "See All" screen lists all its markets
   const sections = useMemo(
-    () => marketSections && buildPerpsSections(lang, marketSections, currency, isPortrait).map((section) => ({
-      ...section,
-      tokens: section.tokens.slice(0, section.visibleLimit),
-    })),
-    [currency, isPortrait, lang, marketSections],
+    () => marketSections && buildPerpsSections(lang, marketSections, currency, liveContextById, isPortrait)
+      .map((section) => ({
+        ...section,
+        tokens: section.tokens.slice(0, section.visibleLimit),
+      })),
+    [currency, isPortrait, lang, liveContextById, marketSections],
   );
 
   const handleMarketClick = useLastCallback((assetId: string) => {
@@ -158,6 +186,10 @@ function Home({
     openFuturesSection({ sectionId: POSITIONS_SECTION_ID });
   });
 
+  const handleShowAllActivityClick = useLastCallback(() => {
+    openFuturesSection({ sectionId: ACTIVITY_SECTION_ID });
+  });
+
   const handleMarketRetry = useLastCallback(() => {
     loadPerpsMarket({ force: true });
   });
@@ -167,27 +199,7 @@ function Home({
   });
 
   function renderOnboarding() {
-    return (
-      <section ref={onboardingRef} className={styles.onboarding}>
-        <img src={onboardingIllustrationUrl} alt="" className={styles.onboardingIllustration} />
-        <div className={styles.onboardingText}>
-          {/* A plain value keeps the line break as text, so the stylesheet applies it only to the narrow banner */}
-          <h2 className={styles.onboardingTitle}>{lang('PerpsOnboardingTitle', APP_NAME)}</h2>
-          <p className={styles.onboardingDescription}>{lang('PerpsOnboardingDescription')}</p>
-        </div>
-        <button type="button" className={styles.onboardingButton} onClick={openStories}>
-          {lang('PerpsOnboardingOpen')}
-        </button>
-        <button
-          type="button"
-          className={styles.onboardingClose}
-          aria-label={lang('Close')}
-          onClick={handleOnboardingClose}
-        >
-          <i className="icon-close" aria-hidden />
-        </button>
-      </section>
-    );
+    return <OnboardingBanner ref={onboardingRef} onOpen={openStories} onClose={handleOnboardingClose} />;
   }
 
   function renderMarketDivider() {
@@ -197,12 +209,12 @@ function Home({
   }
 
   function renderBalance() {
-    const balance = snapshot?.balanceWithdrawal?.balance ?? snapshot?.belowMinimumWithdrawalBalance;
-    return balance && (
-      <div className={futuresStyles.card}>
+    return shouldRenderBalance && (
+      <div ref={balanceRef} className={futuresStyles.card}>
         <PerpsBalanceRow
-          balance={balance}
+          balance={perpsBalance ?? (canDeposit ? undefined : renderedBalance)}
           hasWithdrawal={Boolean(snapshot?.balanceWithdrawal)}
+          canDeposit={canDeposit}
           isStale={isPositionsStale}
         />
       </div>
@@ -274,7 +286,7 @@ function Home({
             totalPnl={snapshot.totalPnl}
             totalReturnOnEquity={snapshot.totalReturnOnEquity}
             currency={currency}
-            areTotalsRounded
+            isPnlShownDifference
             isIncomplete={isIncomplete}
           />
         </div>
@@ -331,6 +343,16 @@ function Home({
     );
   }
 
+  // The latest trades follow the positions and the balance, above the catalogue, as Activity follows the assets on the
+  // wallet screen
+  function renderActivity() {
+    return canRead && (
+      <ResizingBlock className={styles.activity}>
+        <AccountActivity isPreview onShowAllClick={handleShowAllActivityClick} />
+      </ResizingBlock>
+    );
+  }
+
   function renderOperationBanner(isInPositions?: boolean) {
     return (
       <ResizingBlock
@@ -344,19 +366,29 @@ function Home({
   if (!isPortrait) {
     return (
       <div className={buildClassName(marketStyles.slideWrapper, futuresStyles.screen)}>
-        <div className={buildClassName(marketStyles.slide, 'custom-scroll')} data-landscape-scroll-tab="futures">
+        <div
+          className={buildClassName(marketStyles.slide, styles.slide, 'custom-scroll')}
+          data-landscape-scroll-tab="futures"
+        >
           {canRead && !hasBannerBelowSummary && renderOperationBanner()}
           <ResizingBlock className={styles.positions}>
             {renderPositions()}
           </ResizingBlock>
+          {renderActivity()}
           {renderMarketDivider()}
-          <div className={styles.panel}>
-            {renderUnavailableNotice()}
-            {renderCatalogue()}
-          </div>
-          {canRead && <AccountActivity />}
+          {renderUnavailableNotice()}
+          <div className={styles.catalogue}>{renderCatalogue()}</div>
+          {shouldShowOnboardingPill && <OnboardingButton className={styles.onboardingPill} />}
+          {footnote && <p className={styles.footnote}>{footnote}</p>}
         </div>
-        <Stories isOpen={areStoriesOpen} onClose={closeStories} />
+        {Stories && (
+          <Stories
+            isOpen={areStoriesOpen}
+            sourceRef={onboardingRef}
+            sourceMorph={ONBOARDING_BANNER_MORPH}
+            onClose={closeStories}
+          />
+        )}
       </div>
     );
   }
@@ -368,10 +400,19 @@ function Home({
         <ResizingBlock className={styles.positions}>
           {renderPositions()}
         </ResizingBlock>
+        {renderActivity()}
         {renderMarketDivider()}
         <div className={styles.catalogue}>{renderCatalogue()}</div>
-        {canRead && <AccountActivity />}
-        <Stories isOpen={areStoriesOpen} onClose={closeStories} />
+        {shouldShowOnboardingPill && <OnboardingButton />}
+        {footnote && <p className={styles.footnote}>{footnote}</p>}
+        {Stories && (
+          <Stories
+            isOpen={areStoriesOpen}
+            sourceRef={onboardingRef}
+            sourceMorph={ONBOARDING_BANNER_MORPH}
+            onClose={closeStories}
+          />
+        )}
       </div>
     </div>
   );
@@ -380,6 +421,7 @@ function Home({
 export default memo(withGlobal((global): StateProps => {
   const accountPerps = selectCurrentAccountPerps(global);
   const isViewOnly = selectIsCurrentAccountViewMode(global);
+  const regionBlockReason = selectPerpsRegionBlockReason(global, 'open');
 
   return {
     accountId: selectCurrentAccountId(global),
@@ -387,6 +429,7 @@ export default memo(withGlobal((global): StateProps => {
     isViewOnly,
     assetsById: selectPerpsMarketAssetsById(global),
     marketSections: global.perps.market?.marketSections,
+    liveContextById: global.perps.liveContextById,
     isMarketLoadFailed: global.perps.isMarketLoadFailed,
     isMarketStale: selectIsPerpsMarketStale(global),
     currency: selectPerpsCurrency(global),
@@ -395,7 +438,9 @@ export default memo(withGlobal((global): StateProps => {
     // As on Android, a viewed wallet gets its card instead of the onboarding
     shouldShowOnboarding: !isViewOnly && selectShouldShowPerpsOnboarding(global),
     isOnboardingExpected: !isViewOnly && selectIsPerpsOnboardingExpected(global),
-    regionBlockReason: selectPerpsRegionBlockReason(global, 'open'),
+    regionBlockReason,
+    footnotes: global.futuresFootnote,
+    canDeposit: selectCanDepositToPerpsBalance(global),
   };
 })(Home));
 

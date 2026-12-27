@@ -12,6 +12,11 @@ import {
 import { fetchPrivateKeyString } from './auth';
 import { signPayload } from './sign';
 
+// Every account here keeps its key, so none signs on a Ledger
+jest.mock('../../common/accounts', () => ({
+  ...jest.requireActual('../../common/accounts'),
+  fetchMaybeLedgerWallet: jest.fn(),
+}));
 jest.mock('./auth', () => ({
   fetchPrivateKeyString: jest.fn(),
   getSignerFromPrivateKey: jest.fn((_network: string, privateKey: string) => {

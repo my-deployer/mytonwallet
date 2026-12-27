@@ -762,7 +762,7 @@ describe('TonConnectAdapter.sendTransaction', () => {
       expect.objectContaining({ supportsDedustSwap: supported }));
     expect(update.transactions[0]).toMatchObject({
       payload: supported ? { type: 'dedust:native-swap' } : { type: 'unknown', base64: rawPayload },
-      isDangerous: !supported,
+      isUnknown: !supported,
     });
   });
 

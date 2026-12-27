@@ -4,26 +4,26 @@ import { requestMutation } from '../lib/fasterdom/fasterdom';
 import animateHorizontalScroll from '../util/animateHorizontalScroll';
 import { applyStyles } from '../util/animation';
 import { stopEvent } from '../util/domEvents';
-import { clamp } from '../util/math';
+import { createPointerVelocityTracker } from '../util/pointerVelocity';
 import useLastCallback from './useLastCallback';
 
 interface OwnProps {
   containerRef: ElementRef<HTMLDivElement>;
   isDisabled?: boolean;
   dragThreshold?: number;
-  getScrollBounds?: () => [number, number] | undefined;
+  /** Where a drag may start, when only a part of the container takes it */
+  getIsDragTarget?: (target: HTMLElement) => boolean;
   onDragStart?: NoneToVoidFunction;
-  /** Replaces the built-in momentum. The velocity is in pixels per millisecond, and a resting pointer gives zero */
+  /** Replaces the built-in scrolling. The distance is in pixels from where the pointer passed the threshold. */
+  onDragMove?: (distance: number) => void;
+  /**
+   * Replaces the built-in momentum of a drag that `onDragMove` scrolls. The velocity is in pixels per millisecond, and
+   * a resting pointer gives zero.
+   */
   onDragEnd?: (velocity: number) => void;
 }
 
-interface MousePointerSample {
-  x: number;
-  t: number;
-}
-
 const DRAG_THRESHOLD_PX = 5;
-const VELOCITY_WINDOW_MS = 100;
 const MOMENTUM_DURATION_MS = 300;
 const MOMENTUM_MULTIPLIER = 0.6;
 const MOMENTUM_MIN_PX = 1;
@@ -32,24 +32,26 @@ function useDragScroll({
   containerRef,
   isDisabled,
   dragThreshold = DRAG_THRESHOLD_PX,
-  getScrollBounds,
+  getIsDragTarget,
   onDragStart,
+  onDragMove,
   onDragEnd,
 }: OwnProps) {
   const cleanupDragRef = useRef<NoneToVoidFunction | undefined>();
 
   const handleMouseDown = useLastCallback((e: MouseEvent) => {
     if (e.button !== 0) return;
+    if (getIsDragTarget && !getIsDragTarget(e.target as HTMLElement)) return;
 
     const container = containerRef.current;
     if (!container) return;
 
     const startX = e.pageX;
+    let dragStartX = startX;
     let startScrollLeft = container.scrollLeft;
     let hasDragged = false;
-    let hasReportedEnd = false;
     let pendingScrollLeft = container.scrollLeft;
-    const mousePointerSamples: MousePointerSample[] = [{ x: e.pageX, t: Date.now() }];
+    const velocityTracker = createPointerVelocityTracker(e.pageX);
 
     function handleMouseMove(moveEvent: MouseEvent) {
       // The page does not always receive a `mouseup` from outside the window
@@ -62,6 +64,7 @@ function useDragScroll({
       if (!hasDragged) {
         if (Math.abs(deltaX) < dragThreshold) return;
         hasDragged = true;
+        dragStartX = startX + Math.sign(deltaX) * dragThreshold;
         // A running scroll animation can move the container between the press and this moment
         startScrollLeft = container!.scrollLeft;
         onDragStart?.();
@@ -72,20 +75,16 @@ function useDragScroll({
         });
       }
 
-      const now = Date.now();
-      mousePointerSamples.push({ x: moveEvent.pageX, t: now });
-      // Keep only samples within velocity window
-      const cutoff = now - VELOCITY_WINDOW_MS;
-      while (mousePointerSamples.length > 1 && mousePointerSamples[0].t < cutoff) {
-        mousePointerSamples.shift();
+      velocityTracker.addSample(moveEvent.pageX);
+
+      if (onDragMove) {
+        onDragMove(moveEvent.pageX - dragStartX);
+        return;
       }
 
-      const bounds = getScrollBounds?.();
-
-      pendingScrollLeft = bounds ? clamp(startScrollLeft - deltaX, bounds[0], bounds[1]) : startScrollLeft - deltaX;
+      pendingScrollLeft = startScrollLeft - deltaX;
       requestMutation(() => {
-        // The position belongs to `onDragEnd` after the release
-        if (!hasReportedEnd) container!.scrollLeft = pendingScrollLeft;
+        container!.scrollLeft = pendingScrollLeft;
       });
     }
 
@@ -111,32 +110,17 @@ function useDragScroll({
         container!.style.removeProperty('--custom-cursor');
       });
 
-      let velocityPxPerMs = 0;
-      if (mousePointerSamples.length >= 2) {
-        const first = mousePointerSamples[0];
-        const last = mousePointerSamples[mousePointerSamples.length - 1];
-        const elapsedMs = last.t - first.t;
-        if (elapsedMs > 0) {
-          velocityPxPerMs = (last.x - first.x) / elapsedMs;
-        }
-      }
-
       window.addEventListener('click', stopEvent, { capture: true, once: true });
       // A release without its own `click`, such as outside the window, must keep the next real click
       setTimeout(() => window.removeEventListener('click', stopEvent, { capture: true }));
 
       if (onDragEnd) {
-        const { t: lastMoveAt } = mousePointerSamples[mousePointerSamples.length - 1];
-
-        // The callback reads the position, so the last move is written here instead of in its queued mutation
-        hasReportedEnd = true;
-        container!.scrollLeft = pendingScrollLeft;
-        onDragEnd(Date.now() - lastMoveAt < VELOCITY_WINDOW_MS ? velocityPxPerMs : 0);
+        onDragEnd(velocityTracker.getReleaseVelocity());
         restoreScrollSnap();
         return;
       }
 
-      const momentum = velocityPxPerMs * MOMENTUM_MULTIPLIER * MOMENTUM_DURATION_MS;
+      const momentum = velocityTracker.getVelocity() * MOMENTUM_MULTIPLIER * MOMENTUM_DURATION_MS;
       if (Math.abs(momentum) > MOMENTUM_MIN_PX) {
         // Restore `scroll-snap` in case `animateHorizontalScroll` returns early at scroll edge (`path === 0`)
         void animateHorizontalScroll(container!, pendingScrollLeft - momentum, MOMENTUM_DURATION_MS)

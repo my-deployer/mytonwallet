@@ -99,6 +99,18 @@ class TechnicalPlayOutcomeTest {
     }
 
     @Test
+    fun installerCategoryNeverIncludesAnArbitraryPackageName() {
+        assertNull(nonPlayInstallerKind(null))
+        assertNull(nonPlayInstallerKind("com.android.vending"))
+        assertEquals("other", nonPlayInstallerKind("com.sensitive.app"))
+        assertEquals("galaxy_store", nonPlayInstallerKind("com.sec.android.app.samsungapps"))
+        assertEquals("appgallery", nonPlayInstallerKind("com.huawei.appmarket"))
+        assertEquals("amazon_appstore", nonPlayInstallerKind("com.amazon.venezia"))
+        assertEquals("rustore", nonPlayInstallerKind("ru.vk.store"))
+        assertEquals("package_installer", nonPlayInstallerKind("com.android.packageinstaller"))
+    }
+
+    @Test
     fun onlySuccessfulAnswersCarryCollectionTime() {
         assertThrows(IllegalArgumentException::class.java) {
             PlaySnapshot(installedAt, null, "", "developer_error", null, installedAt)

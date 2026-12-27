@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import WalletContext
+import WalletCore
 
 /// The end of a confirmed action in place of a success screen. The confirmation goes under a veil, its pinpad sliding
 /// down out of the way, and its header flies to the middle while the edge of the display glows in the colors of the
@@ -11,8 +12,9 @@ import WalletContext
 ///
 /// The overlay lives in a window of its own above the app, so the toast stays while the flow under the veil closes. The
 /// veil covers the confirmation's own frame: a sheet across the window opens up into the whole window as the header
-/// falls, while one in the middle, as on iPad, on iPhone Duo open and in a resized window, keeps its frame. The light
-/// follows the edges of what the veil covers: the window's in any size and orientation, or the sheet's in the middle.
+/// falls, while one in the middle, as on iPad and on iPhone Duo open, keeps its frame until the window changes its size,
+/// when the veil takes the whole of it. The light follows the edges of what the veil covers: the window's in any size
+/// and orientation, or the sheet's in the middle.
 @MainActor
 public enum SuccessToastOverlay {
     /// What the overlay shows. `header` and `screen` are views of the confirmation still on screen.
@@ -56,6 +58,12 @@ public enum SuccessToastOverlay {
         current?.finish(animated: false)
     }
 
+    public static var isOnScreen: Bool { current != nil }
+
+    /// Whether the lock screen is away, which the overlay's window stands above. Without the app, as in previews, nothing
+    /// locks.
+    static var isAppUnlocked: Bool { WalletContextManager.delegate?.isAppUnlocked ?? true }
+
     /// Returns once no overlay is on screen, at once when there is none
     public static func waitUntilGone() async {
         while current != nil {
@@ -63,11 +71,20 @@ public enum SuccessToastOverlay {
         }
     }
 
-    /// Plays the transition. `onCovered` runs once the veil hides the confirmation, to close the flow under it, and
-    /// `onTap` when the toast is tapped. Returns once the toast has settled.
+    /// Returns once the overlay on screen now has gone, also when another takes its place, and at once when there is none
+    public static func waitUntilCurrentGone() async {
+        guard let shown = current else { return }
+        while current === shown {
+            await withCheckedContinuation { waiters.append($0) }
+        }
+    }
+
+    /// Plays the transition. `onCovered` runs once the veil hides the confirmation, or at once with the app's animations
+    /// off, to close the flow under it, and `onTap` when the toast is tapped. Returns once the toast has settled.
     public static func play(_ content: Content, onCovered: @escaping () -> Void, onTap: (() -> Void)?) async {
         current?.finish(animated: false)
-        guard let keyWindow = UIApplication.shared.anySceneKeyWindow, let scene = keyWindow.windowScene else {
+        // An action that ends after the app locked shows nothing over the lock screen
+        guard isAppUnlocked, let keyWindow = UIApplication.shared.anySceneKeyWindow, let scene = keyWindow.windowScene else {
             onCovered()
             return
         }
@@ -107,14 +124,37 @@ private enum Timing {
     /// The glow starts to fade, and is gone as the header is drawn into the toast
     static let glowOut: TimeInterval = 1.65
     static let toastLife: TimeInterval = 4
+    /// With the app's animations off the flow closes at once, and the toast is there a few frames later, so that it
+    /// takes its place on the screen under the flow
+    static let stillToastDelay: TimeInterval = 0.05
+}
+
+/// Leaves the status bar as the app's screen under the overlay has it
+private final class SuccessToastRootViewController: UIViewController {
+    private weak var appWindow: UIWindow?
+
+    init(appWindow: UIWindow) {
+        self.appWindow = appWindow
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    override var childForStatusBarStyle: UIViewController? {
+        var screen = appWindow?.rootViewController
+        while let presented = screen?.presentedViewController, !presented.isBeingDismissed,
+              presented.modalPresentationStyle == .fullScreen || presented.modalPresentationCapturesStatusBarAppearance {
+            screen = presented
+        }
+        return screen
+    }
 }
 
 private final class SuccessToastWindow: UIWindow {
     private let content: SuccessToastOverlay.Content
     private let onTap: (() -> Void)?
     private let veil = UIView()
-    /// A sheet across the window has opened up into the whole of it
-    private var veilFillsWindow = false
+    private var veilFadeTime: CFTimeInterval = 0
     /// The faint light the wave down the edges casts across the screen as it passes
     private let sweep = UIView()
     private let sweepBand = CAGradientLayer()
@@ -130,6 +170,8 @@ private final class SuccessToastWindow: UIWindow {
     /// What stands on the assets, as stills over the header, by the asset's place, and the view that holds them, which
     /// moves as the header does
     private var attachmentStills: [Int: UIView] = [:]
+    /// The header's assets that spin over it as solids
+    private var solidViews: [SolidAssetView] = []
     private var attachmentHolder: UIView?
     /// Keeps the header's live content alive while it flies, the stand-in's or the one in place of the passcode
     /// screen's, whose assets spin
@@ -140,8 +182,10 @@ private final class SuccessToastWindow: UIWindow {
     private var isFinished = false
     private var hiding: Task<Void, Never>?
     private var following: Task<Void, Never>?
+    private var landing: Task<Void, Never>?
     private var laidOutSize: CGSize = .zero
-    /// The confirmation's frame in the window as the transition starts, which the header falls to the middle of
+    /// What the veil covers, which the header falls to the middle of: the confirmation's frame as the transition starts,
+    /// or the whole window once the sheet opens up or the window changes its size
     private var coverFrame: CGRect = .zero
     private weak var appWindow: UIWindow?
     /// The app as it stood with a sheet under the veil, kept in place while the sheet closes under it
@@ -156,7 +200,6 @@ private final class SuccessToastWindow: UIWindow {
         toast = SuccessToastView(content: AnyView(
             content.toast
                 .environment(\.successToastTitle, content.title)
-                .environment(\.successToastOpensDetails, onTap != nil)
         ))
         super.init(windowScene: windowScene)
         let first = content.colors.first ?? .systemBlue
@@ -167,13 +210,26 @@ private final class SuccessToastWindow: UIWindow {
         overrideUserInterfaceStyle = keyWindow.overrideUserInterfaceStyle
         tintColor = keyWindow.tintColor
         frame = keyWindow.frame
+        // UIKit keeps the old size of a window without a root controller as the scene resizes, and draws it stretched
+        rootViewController = SuccessToastRootViewController(appWindow: keyWindow)
         toast.accessibilityLabel = content.accessibilityLabel
         toast.onTap = { [weak self] in self?.tap() }
         appWindow = keyWindow
         isHidden = false
+        followStatusBar()
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    /// UIKit takes the status bar's style from the overlay, and doesn't ask again as the app's screen under it changes
+    private func followStatusBar() {
+        Task { @MainActor [weak self] in
+            while let self, !isFinished {
+                rootViewController?.setNeedsStatusBarAppearanceUpdate()
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
 
     /// While the transition plays, the app under it takes no touches; then only the toast does
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -188,27 +244,72 @@ private final class SuccessToastWindow: UIWindow {
         super.safeAreaInsetsDidChange()
         guard laidOutSize != .zero else { return }
         layOutToast()
+        followScreen()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         guard laidOutSize != .zero, bounds.size != laidOutSize else { return }
-        // A turn or a resize: the light follows the new edges and the toast its new place, and the still of the app,
-        // which can't follow, makes way for the app itself
+        // A turn or a resize: the light follows the new edges, the header the new middle and the toast its new place. The
+        // still of the app and the wave of light can't follow, so they go.
+        layOutCover()
         laidOutSize = bounds.size
-        if let frozenApp {
-            UIView.animate(withDuration: 0.2) { frozenApp.alpha = 0 }
-        }
-        if veilFillsWindow {
-            veil.frame = bounds
-        }
-        glow.frame = bounds
-        glow.build(in: self, cornerRadius: displayCornerRadius)
+        frozenApp?.removeFromSuperview()
+        frozenApp = nil
         layOutToast()
+        // The app's window may take its new size after this one
+        followScreen()
+    }
+
+    /// The veil takes the whole of a resized window, as the sheet may still be closing under it at a size of its own
+    private func layOutCover() {
+        coverFrame = bounds
+        veil.layer.cornerRadius = 0
+        glow.layer.masksToBounds = false
+        keepVeil()
+        veil.frame = coverFrame
+        sweep.frame = coverFrame
+        for view in [flyer, attachmentHolder].compactMap({ $0 }) {
+            view.layer.removeAnimation(forKey: "fall")
+            // The content of a compact header's still may stand at its side, so the whole still fits in
+            if headerHost == nil {
+                let scale = min(1, coverFrame.width / max(view.bounds.width, 1))
+                view.bounds.size = CGSize(width: view.bounds.width * scale, height: view.bounds.height * scale)
+            }
+            view.center = CGPoint(x: coverFrame.midX, y: coverFrame.midY + view.bounds.height / 2)
+        }
+        sweepBand.removeAllAnimations()
+        glow.stopWave()
+        guard glow.isPlaying else { return }
+        glow.frame = coverFrame
+        buildGlow()
+    }
+
+    /// A fold of iPhone Duo can drop the window's running animations, and the veil would go with its delayed fade, so a
+    /// task starts the fade after a resize
+    private func keepVeil() {
+        let delay = veilFadeTime - CACurrentMediaTime()
+        guard delay > 0 else { return }
+        UIView.performWithoutAnimation {
+            veil.layer.removeAllAnimations()
+            veil.alpha = 1
+        }
+        Task { @MainActor [veil = self.veil] in
+            try? await Task.sleep(for: .seconds(delay))
+            UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut]) { veil.alpha = 0 }
+        }
+    }
+
+    private func buildGlow() {
+        glow.build(in: self, cornerRadius: coverFrame == bounds ? displayCornerRadius : veil.layer.cornerRadius)
     }
 
     func play(onCovered: @escaping () -> Void) async {
         laidOutSize = bounds.size
+        guard AppStorageHelper.animations else {
+            await playStill(onCovered: onCovered)
+            return
+        }
         let isReduced = UIAccessibility.isReduceMotionEnabled
         veil.backgroundColor = content.screen?.backgroundColor ?? .air.sheetBackground
         veil.clipsToBounds = true
@@ -216,13 +317,10 @@ private final class SuccessToastWindow: UIWindow {
         let screenFrame: CGRect
         if let sheet {
             screenFrame = sheet.convert(sheet.bounds, to: nil)
-            // The sheet's own corners: the roundest of the views that hold the controller it presents, which is the one
-            // that clips it
-            let rounding = sequence(first: sheet, next: { $0.superview }).prefix { !($0 is UIWindow) }
-                .max { Self.getCornerRadius(of: $0) < Self.getCornerRadius(of: $1) }
-            veil.layer.cornerRadius = rounding.map(Self.getCornerRadius) ?? 0
-            veil.layer.maskedCorners = rounding?.layer.maskedCorners ?? veil.layer.maskedCorners
-            veil.layer.cornerCurve = rounding?.layer.cornerCurve ?? .continuous
+            let rounding = SheetRounding(of: sheet)
+            veil.layer.cornerRadius = rounding.radius
+            veil.layer.maskedCorners = rounding.corners
+            veil.layer.cornerCurve = rounding.curve
         } else {
             let frame = content.screen.map { $0.convert($0.bounds, to: nil) } ?? bounds
             screenFrame = frame.intersection(bounds).isNull ? bounds : frame
@@ -273,7 +371,7 @@ private final class SuccessToastWindow: UIWindow {
             glow.layer.masksToBounds = true
         }
         addSubview(glow)
-        glow.build(in: self, cornerRadius: coverFrame == bounds ? displayCornerRadius : veil.layer.cornerRadius)
+        buildGlow()
 
         addSubview(toast)
         layOutToast()
@@ -318,7 +416,7 @@ private final class SuccessToastWindow: UIWindow {
             try? await Task.sleep(for: .seconds(screenParts.isEmpty ? screenFade : 0.15))
             if sheet != nil, let frozenApp = appWindow?.snapshotView(afterScreenUpdates: false) {
                 frozenApp.frame = bounds
-                let cover = UIView(frame: screenFrame)
+                let cover = UIView(frame: opensUp ? screenFrame : coverFrame)
                 cover.backgroundColor = veil.backgroundColor
                 cover.layer.cornerRadius = veil.layer.cornerRadius
                 cover.layer.maskedCorners = veil.layer.maskedCorners
@@ -341,7 +439,6 @@ private final class SuccessToastWindow: UIWindow {
         }
         // The sheet opens up into the whole window as the header falls, its top corners straightening into the display's
         if opensUp {
-            veilFillsWindow = true
             UIView.animate(withDuration: Timing.sheetOpening, delay: Timing.barFade, usingSpringWithDamping: 1, initialSpringVelocity: 0,
                            options: []) {
                 self.veil.frame = self.bounds
@@ -357,16 +454,14 @@ private final class SuccessToastWindow: UIWindow {
         if let standIn { animateAppearance(standIn) }
         if !isReduced { spinAssets() }
         if isReduced { toast.animateFade(delay: 0.6) }
+        veilFadeTime = CACurrentMediaTime() + veilOut
         UIView.animate(withDuration: 0.3, delay: veilOut, options: [.curveEaseInOut]) { self.veil.alpha = 0 }
 
         // Once the flow has closed, the toast takes its place on the screen that shows, and the header's assets fly
         // there as they stop spinning
         try? await Task.sleep(for: .seconds(isReduced ? 0.55 : Timing.windUp))
         guard !isFinished else { return }
-        layOutToast()
-        isToastTappable = true
-        // E2E cases tap the toast as soon as they find its id, so the id comes once a tap works
-        toast.accessibilityIdentifier = "success_toast"
+        placeToast()
         let settling: TimeInterval
         if isReduced {
             settling = 0.35
@@ -386,6 +481,31 @@ private final class SuccessToastWindow: UIWindow {
         veil.removeFromSuperview()
         frozenApp?.removeFromSuperview()
         frozenApp = nil
+        settle()
+    }
+
+    /// With the app's animations off nothing covers the flow as it closes, and the toast shows on the screen under it
+    private func playStill(onCovered: () -> Void) async {
+        addSubview(toast)
+        layOutToast()
+        toast.prepareHidden()
+        onCovered()
+        try? await Task.sleep(for: .seconds(Timing.stillToastDelay))
+        guard !isFinished else { return }
+        placeToast()
+        toast.animateFade(delay: 0)
+        settle()
+    }
+
+    /// The toast takes its place on the screen that shows, and a tap on it works from now on
+    private func placeToast() {
+        layOutToast()
+        isToastTappable = true
+        // E2E cases tap the toast as soon as they find its id, so the id comes once a tap works
+        toast.accessibilityIdentifier = "success_toast"
+    }
+
+    private func settle() {
         isSettled = true
         followScreen()
         if onTap != nil {
@@ -405,6 +525,7 @@ private final class SuccessToastWindow: UIWindow {
         isSettled = false
         hiding?.cancel()
         following?.cancel()
+        landing?.cancel()
         let close = { [weak self] in
             guard let self else { return }
             isHidden = true
@@ -429,6 +550,8 @@ private final class SuccessToastWindow: UIWindow {
     private func tap() {
         let onTap = onTap
         finish(animated: true)
+        // A tap as the app locks opens nothing over the lock screen
+        guard SuccessToastOverlay.isAppUnlocked else { return }
         onTap?()
     }
 
@@ -461,8 +584,13 @@ private final class SuccessToastWindow: UIWindow {
     /// large phone, in its middle.
     private func layOutToast() {
         let frame = restingFrame()
+        if !isToastResting(at: frame) { finishOpening() }
         toast.bounds.size = frame.size
         toast.center = CGPoint(x: frame.midX, y: frame.midY)
+    }
+
+    private func isToastResting(at frame: CGRect) -> Bool {
+        frame.size == toast.bounds.size && abs(frame.midX - toast.center.x) <= 0.5 && abs(frame.midY - toast.center.y) <= 0.5
     }
 
     private func restingFrame() -> CGRect {
@@ -491,8 +619,8 @@ private final class SuccessToastWindow: UIWindow {
         return CGRect(x: safeArea.midX - width / 2, y: bottom - height, width: width, height: height)
     }
 
-    /// The settled toast keeps to the screen under it, as when the position it rested over goes back to Futures home
-    /// after a close, gliding to the toast's place there
+    /// The toast keeps to the screen under it once it has settled or the window has changed, as when the position it
+    /// rested over goes back to Futures home after a close, gliding to the toast's place there
     private func followScreen() {
         following?.cancel()
         following = Task { @MainActor [weak self] in
@@ -500,14 +628,24 @@ private final class SuccessToastWindow: UIWindow {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard let self, !isFinished else { return }
                 let frame = restingFrame()
-                guard abs(frame.midY - toast.center.y) > 0.5 || frame.size != toast.bounds.size else { continue }
+                guard !isToastResting(at: frame) else { continue }
+                finishOpening()
                 UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0,
                                options: [.beginFromCurrentState, .allowUserInteraction]) {
                     self.toast.bounds.size = frame.size
                     self.toast.center = CGPoint(x: frame.midX, y: frame.midY)
+                    self.toast.layoutIfNeeded()
                 }
             }
         }
+    }
+
+    /// Shows the toast whole once its place changes as it opens, without the assets still flying to the old place
+    private func finishOpening() {
+        guard toast.finishOpening() else { return }
+        landing?.cancel()
+        flyer?.isHidden = true
+        for still in subviews where still is AssetStill { still.removeFromSuperview() }
     }
 
     private func makeFlyer() -> UIView? {
@@ -547,12 +685,6 @@ private final class SuccessToastWindow: UIWindow {
 
     /// The rounding of a sheet's top corners as drawn: how far along the diagonal from the top left corner of `image`,
     /// which shows the sheet's frame, the sheet begins, as a circular corner of radius r begins 0.29 r in
-    /// How round a view's top left corner is drawn: its layer's rounding, or on iOS 26 its corner configuration's
-    private static func getCornerRadius(of view: UIView) -> CGFloat {
-        if #available(iOS 26, *) { return max(view.layer.cornerRadius, view.effectiveRadius(corner: .topLeft)) }
-        return view.layer.cornerRadius
-    }
-
     private static func measureCornerRadius(of image: UIImage) -> CGFloat? {
         guard let cgImage = image.cgImage else { return nil }
         let side = min(Int(48 * image.scale), cgImage.width, cgImage.height)
@@ -661,16 +793,22 @@ private final class SuccessToastWindow: UIWindow {
         pinpad.layer.add(fade, forKey: "fade")
     }
 
-    /// The header as the passcode screen shows it, at the middle of the veil where the header falls to
+    /// The header as the passcode screen shows it, at the middle of the veil where the header falls to. It comes up in a
+    /// view of its own and stays opaque in it: a view draws into a still only as opaque as it shows, and what stands on
+    /// its assets is drawn into stills before it has come up.
     private func makeStandInFlyer() -> UIView? {
         guard let host = makeHeaderHost() else { return nil }
         let width = coverFrame.width
         let height = ceil(host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height)
         headerHost = host
-        host.view.layer.anchorPoint = CGPoint(x: 0.5, y: 1)
-        host.view.bounds = CGRect(x: 0, y: 0, width: width, height: height)
-        host.view.center = CGPoint(x: coverFrame.midX, y: coverFrame.midY + height / 2)
-        return host.view
+        let standIn = UIView()
+        standIn.isUserInteractionEnabled = false
+        standIn.layer.anchorPoint = CGPoint(x: 0.5, y: 1)
+        standIn.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        standIn.center = CGPoint(x: coverFrame.midX, y: coverFrame.midY + height / 2)
+        host.view.frame = standIn.bounds
+        standIn.addSubview(host.view)
+        return standIn
     }
 
     /// The header as the passcode screen hosts it, live in place of the one there and laid out in its size, so its
@@ -716,12 +854,66 @@ private final class SuccessToastWindow: UIWindow {
         host.view.layoutIfNeeded()
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(20))
-            // Ending as the light along the edges does
-            let duration = Timing.waveStart + Timing.wave - 0.02
             guard let self else { return }
             liftAttachments()
+            // The solids are drawn from the header once it shows without what stands on them
+            let wait: TimeInterval = flight.attachments.isEmpty ? 0 : 0.04
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            // Ending as the light along the edges does
+            let duration = Timing.waveStart + Timing.wave - 0.02 - wait
+            spinSolids(in: host, for: duration)
             headerHost?.rootView = makeHeaderRoot(headerContent, spin: duration)
         }
+    }
+
+    /// The header's assets spin over it as solids, each drawn from its flat picture, a coin as thick as the wallet logo's
+    /// and an NFT thinner, as a card, and show that picture again at rest, so the stills that fly into the toast take
+    /// them as they were. A row of overlapping assets turns together in its order, each from its own picture, which
+    /// one of the header would cut by the asset over it, and keeps turning flat where one has none.
+    private func spinSolids(in host: UIHostingController<AnyView>, for duration: TimeInterval) {
+        let view = host.view!
+        let offset = getHeaderOffset(in: host)
+        var solids: Set<Int> = []
+        for group in getAssetGroups(offset: offset) {
+            let still = drawHeader(view, in: group.frame)
+            let assets = group.indices.compactMap { index -> SolidAssetView.Asset? in
+                guard let place = flight.frames[index]?.offsetBy(dx: offset.x, dy: offset.y),
+                      abs(place.width - place.height) < 1,
+                      let image = group.indices.count == 1 ? still : flight.pictures[index]?(view, place)
+                else { return nil }
+                let turns = flight.turns[index] ?? 1
+                return SolidAssetView.Asset(
+                    image: image, frame: place,
+                    halfThickness: turns > 1 ? SolidAssetView.coinHalfThickness : SolidAssetView.cardHalfThickness
+                )
+            }
+            guard assets.count == group.indices.count,
+                  let solid = SolidAssetView(still: still, frame: group.frame, assets: assets) else { continue }
+            view.addSubview(solid)
+            solidViews.append(solid)
+            solid.spin(group.indices.map { index in
+                let delay = Double(index) * 0.1
+                // A moment before the flat assets, so the stills of the header made as they lift show the flat picture
+                return (flight.turns[index] ?? 1, delay, max(duration - delay - 0.06, 0.3))
+            })
+            solids.formUnion(group.indices)
+        }
+        flight.solids = solids
+    }
+
+    /// The header's assets, offset into its view by `offset`, in groups of overlapping ones, as a row of NFTs, and each
+    /// apart from others alone, with the frame of each group
+    private func getAssetGroups(offset: CGPoint) -> [(frame: CGRect, indices: [Int])] {
+        var groups: [(frame: CGRect, indices: [Int])] = []
+        for index in flight.frames.keys.sorted() {
+            guard let frame = flight.frames[index]?.offsetBy(dx: offset.x, dy: offset.y), !frame.isEmpty else { continue }
+            if let last = groups.last, last.frame.insetBy(dx: 1, dy: 1).intersects(frame) {
+                groups[groups.count - 1] = (last.frame.union(frame), last.indices + [index])
+            } else {
+                groups.append((frame, [index]))
+            }
+        }
+        return groups
     }
 
     /// The stand-in comes up in place over the veil, as the header lands from its fall
@@ -798,6 +990,7 @@ private final class SuccessToastWindow: UIWindow {
         }
         // The header's own assets hide under the stills, which stand where they do, and the rest of it fades
         flight.isLifted = true
+        solidViews.forEach { $0.isHidden = true }
         UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) { flyer.alpha = 0 }
         for (index, still) in stills.enumerated() {
             animateFlight(still, to: targets[index], delay: Double(index) * Timing.stagger)
@@ -810,8 +1003,9 @@ private final class SuccessToastWindow: UIWindow {
         let landingTime = CACurrentMediaTime() + landing
         toast.give(at: landingTime)
         stills.forEach { SuccessToastView.addGive(to: $0.layer, at: landingTime) }
-        Task { @MainActor [weak self] in
+        self.landing = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(landing))
+            guard !Task.isCancelled else { return }
             self?.land(stills, at: targets)
         }
         return landing + 0.3
@@ -820,19 +1014,10 @@ private final class SuccessToastWindow: UIWindow {
     /// Stills of the header's assets as they stand once their spin has ended, in the window: each asset apart on its
     /// own, and overlapping ones, as a row of NFTs, together with their rings
     private func makeAssetStills() -> [AssetStill] {
-        guard let host = headerHost, host.view === flyer, !flight.frames.isEmpty else { return [] }
+        guard let host = headerHost, let flyer, host.view.isDescendant(of: flyer), !flight.frames.isEmpty else { return [] }
         let view = host.view!
         let offset = getHeaderOffset(in: host)
-        var groups: [(frame: CGRect, indices: [Int])] = []
-        for index in flight.frames.keys.sorted() {
-            guard let frame = flight.frames[index]?.offsetBy(dx: offset.x, dy: offset.y), !frame.isEmpty else { continue }
-            if let last = groups.last, last.frame.insetBy(dx: 1, dy: 1).intersects(frame) {
-                groups[groups.count - 1] = (last.frame.union(frame), last.indices + [index])
-            } else {
-                groups.append((frame, [index]))
-            }
-        }
-        return groups.map { group in
+        return getAssetGroups(offset: offset).map { group in
             // Room around the asset for what is drawn past its frame, as a token's chain or the ring of overlapping ones
             let margin = max(2, min(group.frame.width, group.frame.height) * 0.15)
             let area = group.frame.insetBy(dx: -margin, dy: -margin)
@@ -857,21 +1042,21 @@ private final class SuccessToastWindow: UIWindow {
     /// header but don't spin, as a position's leverage, and a token's chain keeps the ring of the sheet's color that
     /// cuts it out of the coin as the coin leaves. The header's own then hide under them.
     private func liftAttachments() {
-        guard let host = headerHost, !flight.attachments.isEmpty else { return }
+        guard let host = headerHost, let flyer, !flight.attachments.isEmpty else { return }
         let view = host.view!
         let offset = getHeaderOffset(in: host)
         // Over the header, in its frame, and moving as it does, apart from it so that stills of the header leave them out
         let holder = UIView()
         holder.isUserInteractionEnabled = false
-        holder.layer.anchorPoint = view.layer.anchorPoint
-        holder.bounds = view.bounds
-        holder.center = view.center
-        holder.transform = view.transform
-        holder.alpha = view.alpha
-        for key in view.layer.animationKeys() ?? [] {
-            if let animation = view.layer.animation(forKey: key) { holder.layer.add(animation, forKey: key) }
+        holder.layer.anchorPoint = flyer.layer.anchorPoint
+        holder.bounds = flyer.bounds
+        holder.center = flyer.center
+        holder.transform = flyer.transform
+        holder.alpha = flyer.alpha
+        for key in flyer.layer.animationKeys() ?? [] {
+            if let animation = flyer.layer.animation(forKey: key) { holder.layer.add(animation, forKey: key) }
         }
-        insertSubview(holder, aboveSubview: view)
+        insertSubview(holder, aboveSubview: flyer)
         attachmentHolder = holder
         let ringColor = veil.backgroundColor?.resolvedColor(with: traitCollection)
         for (index, frame) in flight.attachments where !frame.isEmpty {
@@ -879,7 +1064,7 @@ private final class SuccessToastWindow: UIWindow {
             // stroke, drawn half past its frame, keeps its width
             let isRound = abs(frame.width - frame.height) < 1
             let shape = frame.offsetBy(dx: offset.x, dy: offset.y).insetBy(dx: isRound ? 0 : -1, dy: isRound ? 0 : -1)
-            let still = UIView(frame: shape)
+            let still = UIView(frame: view.convert(shape, to: flyer))
             still.backgroundColor = ringColor
             still.layer.cornerRadius = min(shape.width, shape.height) / 2
             still.clipsToBounds = true
@@ -1262,6 +1447,12 @@ private final class EdgeLightView: UIView {
         CATransaction.commit()
     }
 
+    var isPlaying: Bool { calm.animation(forKey: "light") != nil }
+
+    func stopWave() {
+        bright.removeAllAnimations()
+    }
+
     /// The bands when the light is `distance` along its way
     private func makePositions(at distance: CGFloat) -> (down: CGPoint, left: CGPoint, right: CGPoint) {
         let bottomY = bounds.height - alongBands[0].bounds.height / 2
@@ -1312,14 +1503,14 @@ private final class EdgeLightView: UIView {
 
 /// The toast: the app's toast, as Telegram's undo overlay, with what the action did. It has no button of its own: a tap
 /// anywhere on it opens the details.
-private final class SuccessToastView: UIView {
+final class SuccessToastView: UIView {
     var onTap: (() -> Void)?
     /// Where the picture stands, which the header's assets fly into, hidden until they land
     let picture: SuccessToastPicture
     private let host: UIHostingController<AnyView>
     /// The toast's panel, glass or blur as the app's toasts have it. It opens from a round drop around the picture in
     /// UIKit's own animation of its frame and rounding, which both keep their look in.
-    private let surface = ToastSurface()
+    private var surface = ToastSurface()
     private var isOpening = false
     /// The rounding and least height of `ToastView`
     static let cornerRadius: CGFloat = ToastView.cornerRadius
@@ -1416,6 +1607,21 @@ private final class SuccessToastView: UIView {
         layer.add(shadow, forKey: "shadow")
     }
 
+    /// Ends an opening under way at once and returns whether there was one. A new panel takes the old one's place, as the
+    /// old one's spring still runs from the size the toast had.
+    func finishOpening() -> Bool {
+        guard isOpening, !surface.isHidden else { return false }
+        isOpening = false
+        UIView.performWithoutAnimation {
+            surface.removeFromSuperview()
+            surface = ToastSurface()
+            surface.frame = bounds
+            insertSubview(surface, at: 0)
+        }
+        revealPicture()
+        return true
+    }
+
     func revealPicture() {
         picture.isHidden = false
     }
@@ -1460,6 +1666,8 @@ private final class SuccessToastView: UIView {
         picture.isTextHidden = false
         setNeedsLayout()
         layer.shadowOpacity = ToastSurface.isGlass ? 0 : Self.shadowOpacity
+        // Without the glass only the toast as a whole fades, so its content, hidden while it waited, shows again
+        host.view.alpha = 1
         setShown(false)
         UIView.animate(withDuration: 0.3, delay: delay, options: []) {
             self.setShown(true)

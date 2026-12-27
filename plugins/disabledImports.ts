@@ -3,7 +3,7 @@ import path from 'path';
 import type { Plugin } from 'vite';
 import { normalizePath, parseAst } from 'vite';
 
-const STUB_ID_PREFIX = '\0mw-disabled-import:';
+const STUB_ID_PREFIX = '\0mywallet-disabled-import:';
 
 interface DisabledImport {
   importer: string;
@@ -25,19 +25,18 @@ const DISABLED_IMPORTS: Record<string, Record<string, string[]>> = {
   NO_EVM: { 'src/api/chains/index.ts': ['./evm'] },
   NO_UTXO: { 'src/api/chains/index.ts': ['./utxo'] },
   NO_EXTRA_FEATURES: {
-    'src/api/common/swap.ts': ['../methods/perps'],
     'src/api/chains/ton/index.ts': ['./mfa', './staking'],
     'src/api/chains/ton/polling.ts': ['./staking'],
     'src/api/chains/ton/util/signer.ts': ['./encryption'],
     'src/api/dappProtocols/index.ts': ['./adapters/walletConnect'],
     'src/global/actions/index.ts': ['../../addons/uiAddonModules'],
-    'src/api/methods/auth.ts': ['./agentV2Lifecycle'],
+    'src/api/methods/walletCleanup.ts': ['./agentV2Lifecycle'],
     'src/api/methods/init.ts': ['./agentV2Lifecycle', './extra'],
     'src/api/methods/optional.ts': [
       './agentV2Lifecycle', './mfa', '../common/perpsAssets', './perpsPositions', './staking',
       './swap',
     ],
-    'src/api/methods/other.ts': ['../../assets/receiveGradientSvgs'],
+    'src/api/methods/other.ts': ['../../assets/receiveGradientSvgs', '../common/hyperliquidInfo'],
     'src/api/methods/registry.ts': ['./agentV2', './extra', '../apiAddonModules'],
   },
 };
@@ -88,7 +87,7 @@ export function disabledImports(rootDir: string): Plugin {
   );
 
   return {
-    name: 'mw:disabled-imports',
+    name: 'mywallet:disabled-imports',
     enforce: 'pre',
 
     config() {

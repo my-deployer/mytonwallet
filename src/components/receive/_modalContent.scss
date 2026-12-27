@@ -1,0 +1,17 @@
+@use "../../styles/mixins";
+
+@mixin layout {
+  overflow: hidden;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+
+  @supports (padding-bottom: var(--safe-area-bottom)) {
+    padding-bottom: max(var(--safe-area-bottom), 1rem);
+  }
+
+  @include mixins.respond-above(xs) {
+    border-end-start-radius: var(--border-radius-default);
+    border-end-end-radius: var(--border-radius-default);
+  }
+}

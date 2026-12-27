@@ -5,7 +5,7 @@ jest.mock('../../config', () => ({
   GLOBAL_STATE_CACHE_KEY: 'tonwallet-global-state',
   IS_AIR_APP: false,
   IS_EXTENSION: true,
-  IS_GRAM_WALLET: true,
+  IS_GRAMWALLET: true,
 }));
 jest.mock('../storages/extension', () => ({ __esModule: true, default: {} }));
 jest.mock('../storages/idb', () => ({
@@ -184,7 +184,6 @@ it('retains both network records and their per-account UI data through cache mig
       },
     },
     tokenInfo: { byTokenId: {} },
-    pushNotifications: { enabledAccounts: { [TWIN_ACCOUNT_ID]: { address: 'kQpush' } } },
     currencyRates: INITIAL_STATE.currencyRates,
   }));
 
@@ -198,7 +197,6 @@ it('retains both network records and their per-account UI data through cache mig
   expect(migrated.settings.byAccountId[TWIN_ACCOUNT_ID]?.pinnedItemIds).toEqual(
     ['ton:native', 'ton:EQD0GKBM8ZbryVk2aESmzfU6b9b_8era_IkvBSELujFZPnc4'],
   );
-  expect(migrated.pushNotifications.enabledAccounts).toEqual([TWIN_ACCOUNT_ID]);
 });
 
 it.each([1, 2, 3, 4, 5, 6, 7, 8])(

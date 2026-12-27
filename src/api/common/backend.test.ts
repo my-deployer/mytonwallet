@@ -40,6 +40,25 @@ describe('backend API helpers', () => {
     mockFetchWithRetry.mockReset();
   });
 
+  it('sends nothing while a storage migration holds the backend requests', async () => {
+    const { callBackendGet, callBackendPost } = await import('./backend');
+    const { holdBackendRequests, releaseBackendRequests } = await import('./backendHold');
+    mockFetchWithTimeout.mockResolvedValue({ json: () => Promise.resolve({}) });
+
+    holdBackendRequests();
+    const requests = Promise.all([callBackendGet('/swap/assets'), callBackendPost('/swap/build', {})]);
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(mockFetchJson).not.toHaveBeenCalled();
+    expect(mockFetchWithTimeout).not.toHaveBeenCalled();
+
+    releaseBackendRequests();
+    await requests;
+
+    expect(mockFetchJson).toHaveBeenCalledTimes(1);
+    expect(mockFetchWithTimeout).toHaveBeenCalledTimes(1);
+  });
+
   it('uses per-endpoint circuit breaker buckets for backend GET requests', async () => {
     const { callBackendGet } = await import('./backend');
 

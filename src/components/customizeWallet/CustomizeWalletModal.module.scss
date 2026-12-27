@@ -147,6 +147,24 @@
   text-align: center;
 }
 
+.profileVisibility {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+
+  padding: 1rem;
+  border-radius: var(--border-radius-card);
+
+  font-weight: 600;
+
+  background: var(--color-background-first);
+}
+
+.profileVisibilityLabel {
+  margin-bottom: 0;
+}
+
 .getMoreButton {
   cursor: var(--custom-cursor, pointer);
 

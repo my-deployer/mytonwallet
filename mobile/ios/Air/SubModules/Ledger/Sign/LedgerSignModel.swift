@@ -36,8 +36,12 @@ public final class LedgerSignModel<Payload: Sendable>: Sendable {
     }
 
     private let operation: HardwareOperation<Payload>
+    /// The network of the account that signs, whose app of the chain the device opens
+    private let network: ApiNetwork
     private var submissionAccumulator = ActionSubmissionStateAccumulator<Payload>()
     private lazy var flow = LedgerFlowController(
+        chain: operation.chain,
+        network: network,
         steps: ledgerSignStartSteps,
         allowsCancellation: { [weak self] in self?.allowsCancellation ?? false },
         onCancel: { [weak self] in self?.onCancel?() },
@@ -77,8 +81,9 @@ public final class LedgerSignModel<Payload: Sendable>: Sendable {
 
     public var viewModel: LedgerViewModel { flow.viewModel }
 
-    public init(operation: HardwareOperation<Payload>) {
+    public init(operation: HardwareOperation<Payload>, network: ApiNetwork) {
         self.operation = operation
+        self.network = network
     }
 
     public func start() {
@@ -140,8 +145,12 @@ public final class LedgerSignModel<Payload: Sendable>: Sendable {
         }
     }
 
+    /// A Ledger app's error names the app of the operation's chain
     private func errorDescription(_ error: any Error) -> String? {
-        (error as? LocalizedError)?.errorDescription
+        if let displayError = (error as? ApiAnyDisplayError) ?? (error as? SdkError)?.displayError {
+            return displayError.toLocalized(ledgerChain: operation.chain)
+        }
+        return (error as? LocalizedError)?.errorDescription
     }
 
 }

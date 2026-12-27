@@ -52,7 +52,11 @@ import io.mywallet.app_air.walletcontext.utils.AnimUtils.Companion.lerp
 import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.moshi.ApiTransactionStatus
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
+import io.mywallet.app_air.walletcore.moshi.PerpsWithdrawalStop
+import io.mywallet.app_air.walletcore.stores.OperationsStore
+import io.mywallet.app_air.walletcore.stores.PerpsStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import kotlin.math.roundToInt
 
@@ -119,6 +123,9 @@ class ActivityCell(
     private var accountId: String? = null
     private var transactionAddressName: String? = null
     private var shownTitle: String? = null
+    private var shownOperationStatus: OperationsStore.ActivityStatus? = null
+    private var shownPerpsTrade: MApiPerpsFill? = null
+    private var shownPerpsWithdrawalStop: PerpsWithdrawalStop? = null
     private var positioning: Positioning? = null
     private var baseCurrency: MBaseCurrency? = null
     private var baseCurrencyRate: Double? = null
@@ -191,12 +198,24 @@ class ActivityCell(
         isMultichain: Boolean,
         positioning: Positioning
     ) {
+        val perps = transaction as? MApiTransaction.Perps
+        val perpsTrade = perps?.let { PerpsStore.tradeOf(accountId, it) }
+        val perpsWithdrawalStop = perps?.let { PerpsStore.withdrawalStop(accountId, it) }
+        // The Futures history read again may bring the trade of a row it doesn't hold yet
+        if (perpsTrade == null && perps?.operation?.tradeType != null) {
+            PerpsStore.loadFillsIfStale(accountId)
+        }
         if (this.transaction?.isSame(transaction) == true &&
             this.transaction?.isChanged(transaction) == false &&
             this.accountId == accountId &&
             this.transactionAddressName == transaction.addressName() &&
             // A transfer can be named anew, such as one found to go to an addon
             this.shownTitle == transaction.title &&
+            // A transfer that started a long operation follows it
+            this.shownOperationStatus == OperationsStore.activityStatus(transaction, accountId) &&
+            // A perps row shows its trade once the Futures history has it, and how its proceeds stopped
+            this.shownPerpsTrade == perpsTrade &&
+            this.shownPerpsWithdrawalStop == perpsWithdrawalStop &&
             WalletCore.baseCurrency == baseCurrency &&
             TokenStore.baseCurrencyRate == baseCurrencyRate &&
             transaction.amountPrecisions() == amountPrecisions &&
@@ -214,6 +233,9 @@ class ActivityCell(
         this.accountId = accountId
         this.transactionAddressName = transaction.addressName()
         this.shownTitle = transaction.title
+        this.shownOperationStatus = OperationsStore.activityStatus(transaction, accountId)
+        this.shownPerpsTrade = perpsTrade
+        this.shownPerpsWithdrawalStop = perpsWithdrawalStop
         this.baseCurrency = WalletCore.baseCurrency
         this.baseCurrencyRate = TokenStore.baseCurrencyRate
         this.amountPrecisions = transaction.amountPrecisions()

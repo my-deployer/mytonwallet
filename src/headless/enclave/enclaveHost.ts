@@ -124,6 +124,14 @@ function createFileSimpleStorage(filePath: string): SimpleStorage {
         data[name] = String(value);
       });
     },
+    async setItems(entries) {
+      await store.mutate((data) => {
+        for (const [name, value] of entries) {
+          if (value === undefined) delete data[name];
+          else data[name] = value;
+        }
+      });
+    },
     async removeItem(name) {
       await store.mutate((data) => {
         delete data[name];

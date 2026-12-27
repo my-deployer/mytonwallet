@@ -16,7 +16,7 @@ struct JSBridgeMessageRoutingTests {
         let provider = RoutingStorageProbe()
         let source = CallbackWebView()
         let queue = DispatchQueue(label: "blockedUpdateDelivery")
-        let bridge = JSWebViewBridge(storage: JSBridgeStorage(provider: provider), updateQueue: queue, webView: source)
+        let bridge = JSWebViewBridge(storage: JSBridgeStorage(provider: provider), updateQueue: queue, webView: source, pageURL: testSdkPageURL)
         let gate = await QueueGate.blocking(queue)
         defer { gate.release() }
 
@@ -30,6 +30,33 @@ struct JSBridgeMessageRoutingTests {
     }
 
     @Test @MainActor
+    func onlyTheMainFrameOfTheSdkPageReachesStorage() async {
+        let provider = RoutingStorageProbe()
+        let source = CallbackWebView()
+        let bridge = JSWebViewBridge(
+            storage: JSBridgeStorage(provider: provider),
+            updateQueue: DispatchQueue(label: "updateDelivery"),
+            webView: source,
+            pageURL: testSdkPageURL
+        )
+        let controller = WKUserContentController()
+
+        bridge.userContentController(controller, didReceive: NativeCallMessage.storage(
+            source: source, frame: TestFrameInfo(isMainFrame: false), requestNumber: 1
+        ))
+        bridge.userContentController(controller, didReceive: NativeCallMessage.storage(
+            source: source, frame: TestFrameInfo(url: URL(string: "https://example.com/")!), requestNumber: 2
+        ))
+        bridge.userContentController(controller, didReceive: NativeCallMessage.storage(source: source, requestNumber: 3))
+        let response = await source.nextResponse()
+
+        // Storage serves calls in order, so a call let through earlier would have been answered before this one
+        #expect(response?.requestNumber == 3)
+        #expect(response?.value == "stored value")
+        #expect(provider.calls.withLock { $0 } == [.get])
+    }
+
+    @Test @MainActor
     func staleSourceCannotAccessStorageOrCompleteCurrentRuntime() async {
         let provider = RoutingStorageProbe()
         let stale = CallbackWebView()
@@ -37,7 +64,8 @@ struct JSBridgeMessageRoutingTests {
         let bridge = JSWebViewBridge(
             storage: JSBridgeStorage(provider: provider),
             updateQueue: DispatchQueue(label: "updateDelivery"),
-            webView: current
+            webView: current,
+            pageURL: testSdkPageURL
         )
 
         bridge.userContentController(WKUserContentController(), didReceive: NativeCallMessage.storage(
@@ -67,7 +95,8 @@ struct JSBridgeMessageRoutingTests {
         let bridge = JSWebViewBridge(
             storage: storage,
             updateQueue: DispatchQueue(label: "updateDelivery"),
-            webView: oldSource
+            webView: oldSource,
+            pageURL: testSdkPageURL
         )
         defer { gate.release() }
 
@@ -94,7 +123,8 @@ struct JSBridgeMessageRoutingTests {
         let bridge = JSWebViewBridge(
             storage: JSBridgeStorage(provider: RoutingStorageProbe()),
             updateQueue: DispatchQueue(label: "updateDelivery"),
-            webView: current
+            webView: current,
+            pageURL: testSdkPageURL
         )
         let observer = LedgerExchangeObserver(apdu: apdu)
         WalletCoreData.addImmediately(eventObserver: observer)
@@ -118,7 +148,8 @@ struct JSBridgeMessageRoutingTests {
         let bridge = JSWebViewBridge(
             storage: JSBridgeStorage(provider: RoutingStorageProbe()),
             updateQueue: DispatchQueue(label: "updateDelivery"),
-            webView: oldSource
+            webView: oldSource,
+            pageURL: testSdkPageURL
         )
         let observer = LedgerExchangeObserver(apdu: apdu)
         WalletCoreData.addImmediately(eventObserver: observer)
@@ -146,7 +177,8 @@ struct JSBridgeMessageRoutingTests {
         let bridge = JSWebViewBridge(
             storage: JSBridgeStorage(provider: RoutingStorageProbe()),
             updateQueue: queue,
-            webView: source
+            webView: source,
+            pageURL: testSdkPageURL
         )
         let observer = LedgerExchangeObserver(apdu: apdu)
         WalletCoreData.addImmediately(eventObserver: observer)
@@ -181,17 +213,41 @@ struct JSBridgeMessageRoutingTests {
     private let methodName: String
     private let arg0: String
     private let arg1: String?
+    private let frame: WKFrameInfo
+    private let requestNumber: Int
 
-    init(source: WKWebView, methodName: String, arg0: String, arg1: String? = nil) {
+    init(
+        source: WKWebView,
+        methodName: String,
+        arg0: String,
+        arg1: String? = nil,
+        frame: WKFrameInfo = TestFrameInfo(),
+        requestNumber: Int = 1
+    ) {
         self.source = source
         self.methodName = methodName
         self.arg0 = arg0
         self.arg1 = arg1
+        self.frame = frame
+        self.requestNumber = requestNumber
         super.init()
     }
 
-    static func storage(source: WKWebView, method: JSBridgeStorage.Method = .get, value: String? = nil) -> NativeCallMessage {
-        NativeCallMessage(source: source, methodName: method.rawValue, arg0: "storage-key", arg1: value)
+    static func storage(
+        source: WKWebView,
+        method: JSBridgeStorage.Method = .get,
+        value: String? = nil,
+        frame: WKFrameInfo = TestFrameInfo(),
+        requestNumber: Int = 1
+    ) -> NativeCallMessage {
+        NativeCallMessage(
+            source: source,
+            methodName: method.rawValue,
+            arg0: "storage-key",
+            arg1: value,
+            frame: frame,
+            requestNumber: requestNumber
+        )
     }
 
     static func ledgerExchange(source: WKWebView, apdu: String) -> NativeCallMessage {
@@ -200,8 +256,9 @@ struct JSBridgeMessageRoutingTests {
 
     override var name: String { "nativeCall" }
     override var webView: WKWebView? { source }
+    override var frameInfo: WKFrameInfo { frame }
     override var body: Any {
-        var data: [String: Any] = ["requestNumber": 1, "methodName": methodName, "arg0": arg0]
+        var data: [String: Any] = ["requestNumber": requestNumber, "methodName": methodName, "arg0": arg0]
         if let arg1 { data["arg1"] = arg1 }
         return data
     }

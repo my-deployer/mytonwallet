@@ -6,12 +6,14 @@ import android.graphics.Canvas
 import android.graphics.Typeface
 import android.os.Build
 import android.util.TypedValue
+import android.view.Gravity
 import androidx.appcompat.widget.AppCompatEditText
 import io.mywallet.app_air.uicomponents.AnimationConstants
 import io.mywallet.app_air.uicomponents.helpers.AmountTextWatcher
 import io.mywallet.app_air.uicomponents.helpers.EditTextTint
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.typeface
+import io.mywallet.app_air.walletbasecontext.models.MBaseCurrency
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
@@ -26,11 +28,19 @@ import me.vkryl.core.fromToArgb
 @SuppressLint("ViewConstructor")
 class WAmountEditText(
     context: Context,
-    val isLeadingSymbol: Boolean = true,
+    isLeadingSymbol: Boolean = true,
     val scaleSymbolWithFraction: Boolean = false
 ) : AppCompatEditText(context),
     WThemedView {
     val amountTextWatcher = AmountTextWatcher()
+
+    private val prefersLeadingSymbol = isLeadingSymbol
+
+    // A currency sign that the formatters write after the amount, as "985 ₽", follows the number
+    // here too
+    private var isLeadingSymbol = isLeadingSymbol
+    private val isSignAfterAmount: Boolean
+        get() = prefersLeadingSymbol && !isLeadingSymbol
 
     val isLoading = BoolAnimator(
         AnimationConstants.VERY_QUICK_ANIMATION,
@@ -82,6 +92,18 @@ class WAmountEditText(
                     }
                 if (isLeadingSymbol) {
                     canvas.drawText(symbol, scrollX.toFloat(), baseline.toFloat(), paint)
+                } else if (isSignAfterAmount) {
+                    val end = if (isRightAligned) {
+                        width + scrollX.toFloat() - additional
+                    } else {
+                        numberEnd()
+                    }
+                    canvas.drawText(
+                        symbol,
+                        end + paint.measureText(" "),
+                        baseline.toFloat(),
+                        paint
+                    )
                 } else {
                     canvas.drawText(
                         symbol,
@@ -113,6 +135,7 @@ class WAmountEditText(
 
         if (!symbol.isNullOrBlank()) {
             currentSymbolLastNonNull = symbol
+            updateSymbolSide(symbol)
         }
 
         currentSymbol = symbol
@@ -122,6 +145,32 @@ class WAmountEditText(
 
     fun hideBaseCurrencySymbol() {
         setBaseCurrencySymbol(null)
+    }
+
+    // Moves the room kept for the symbol to the side the sign stands on
+    private fun updateSymbolSide(symbol: String) {
+        val isLeading = prefersLeadingSymbol && !MBaseCurrency.isSignAfterAmount(symbol)
+        if (isLeading == isLeadingSymbol) {
+            return
+        }
+
+        val left = paddingLeft
+        val right = paddingRight
+        isLeadingSymbol = isLeading
+        setPadding(left, paddingTop, right, paddingBottom)
+    }
+
+    private val isRightAligned: Boolean
+        get() = (gravity and Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.RIGHT
+
+    // Where the number, or the hint while there is none, ends in the canvas of `onDraw`
+    private fun numberEnd(): Float {
+        val numberWidth = if (text.isNullOrEmpty()) {
+            paint.measureText(hint?.toString().orEmpty())
+        } else {
+            layout?.getLineWidth(0) ?: paint.measureText(text.toString())
+        }
+        return compoundPaddingLeft + numberWidth
     }
 
     private fun updateInputColor() {
@@ -142,6 +191,8 @@ class WAmountEditText(
                 val measured = paint.measureText(it)
                 paint.textSize = originalSize
                 measured
+            } else if (isSignAfterAmount) {
+                paint.measureText(" $it")
             } else {
                 paint.measureText(it)
             }

@@ -60,20 +60,20 @@ export function getNativeCardMotionSeed(nft: ApiNft) {
 
 export function getCardSurfaceProfile(
   nft: ApiNft | undefined,
-  isGram: boolean,
+  isGramWallet: boolean,
 ): CardSurfaceProfile {
   const type = nft?.metadata.mtwCardType ?? (nft ? 'standard' : undefined);
-  const isGramSurface = !nft && isGram;
+  const isGramWalletSurface = !nft && isGramWallet;
 
   return {
     isCustom: Boolean(nft),
-    isGram: isGramSurface,
-    // On the home screen only the Gram card shines; the shine sweep of other cards is off
-    shineOpacity: isGramSurface ? 0.33 : 0,
-    gramWidth: 120,
-    gramBlur: 18,
+    isGramWallet: isGramWalletSurface,
+    // On the home screen only the Gram Wallet card shines; the shine sweep of other cards is off
+    shineOpacity: isGramWalletSurface ? 0.33 : 0,
+    gramwalletWidth: 120,
+    gramwalletBlur: 18,
     material: type === 'black' ? 2 : type && type !== 'standard' ? 1 : 0,
-    intensity: isGramSurface ? 0
+    intensity: isGramWalletSurface ? 0
       : !type ? DEFAULT_MATERIAL_INTENSITY
         : MATERIAL_INTENSITIES[type] ?? NFT_MATERIAL_INTENSITY,
     seed: nft ? getNativeCardMotionSeed(nft) : 0,

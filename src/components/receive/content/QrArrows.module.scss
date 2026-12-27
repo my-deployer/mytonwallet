@@ -1,0 +1,19 @@
+@use "./qr";
+
+.qrArrows {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.qrArrowsStage {
+  position: absolute;
+  top: 0;
+  inset-inline: 0;
+  height: qr.$qrZoneHeight;
+}
+
+.qrArrow {
+  pointer-events: auto;
+}

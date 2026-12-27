@@ -6,6 +6,7 @@ import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.parseBridgeResult
 import java.math.BigDecimal
 import java.math.BigInteger
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,6 +15,26 @@ import org.junit.Test
 
 class SwapContractTest {
     private val moshi = MoshiBuilder.build()
+
+    @Test
+    fun cardReceiptKeepsSignedCostAndMillisecondTimestamps() {
+        val method = ApiMethod.Swap.FetchCardSwapRoundTrips("0-mainnet", moshi)
+        assertEquals("fetchCardSwapRoundTrips", method.name)
+        assertEquals("""["0-mainnet"]""", method.arguments)
+        val receipts = moshi.adapter<List<MApiSwapRoundTrip>>(method.type).fromJson(
+            """
+            [{
+              "outboundActivityId": "1::backend-swap", "returnActivityId": "2::backend-swap",
+              "startedAt": 1800000000000, "returnedAt": 1800086400000,
+              "tokenId": "ethereum:native", "viaTokenId": "base:native", "spentAmount": "1",
+              "viaAmount": "1.01", "returnedAmount": "1.000000000000000001", "costAmount": "-0.000000000000000001"
+            }]
+            """.trimIndent()
+        )
+        val receipt = requireNotNull(receipts).single()
+        assertEquals("-0.000000000000000001", receipt.costAmount)
+        assertEquals(1_800_086_400_000L, receipt.returnedAt)
+    }
 
     @Test
     fun swapClockFollowsStatusInsteadOfLocalId() {
@@ -375,5 +396,145 @@ class SwapContractTest {
         )
         assertNull(withoutRealFee.realNetworkFee)
         assertEquals("0.00130000", buildPayload(withoutRealFee)["networkFee"])
+    }
+
+    @Test
+    fun aSwapRouteStartsWithTheQuoteAsTheSdkSentIt() {
+        // A TON jetton to Solana's coin and on to a Solana token, the second hop through an exchange
+        val quoteJson = """
+            {
+              "routeId": "route-1", "expiresAt": 1734567890123,
+              "fromAmount": "100", "toAmount": "41.5", "toMinAmount": "40.2", "impact": 0.42,
+              "networkFeeByChain": {"ton": "0.05", "solana": "0.000005"},
+              "gasReserves": {"solana": "0.002"},
+              "slippage": 1.5,
+              "hops": [
+                {
+                  "from": "ton-eqdust", "to": "ton:native", "gasReserve": "0.1",
+                  "estimate": {
+                    "route": "dex", "dexRouterLabel": "dedust-router-v2", "from": "ton-eqdust", "to": "ton:native",
+                    "fromAmount": "100", "toAmount": "2.5", "toMinAmount": "2.46", "networkFee": "0.05",
+                    "realNetworkFee": "0.03", "swapFee": "0", "swapFeePercent": 0, "impact": 0.2,
+                    "routes": [[{"dexLabel": "dedust", "poolAddress": "EQpool"}]]
+                  }
+                },
+                {
+                  "from": "ton:native", "to": "solana-gram",
+                  "estimate": {
+                    "route": "cex", "cexLabel": "near-intents", "providerName": "NEAR Intents",
+                    "termsOfUseUrl": "https://terms", "fromAmount": "2.5", "toAmount": "41.5"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val quote = requireNotNull(MApiSwapRouteQuote.parse(JSONObject(quoteJson), moshi))
+
+        assertEquals(BigDecimal("40.2"), quote.value.toMinAmount)
+        assertEquals(0.42, quote.value.impact, 0.0)
+        assertEquals("0.03", quote.value.hops.first().estimate.realNetworkFee)
+        // Two hops read the secret three times each, as two swaps would
+        assertEquals(6, quote.secretReads)
+        // The exchange of the second hop asks for its terms, though the first hop goes through a DEX
+        assertEquals("NEAR Intents", quote.exchange?.providerName)
+        assertEquals("https://terms", quote.exchange?.termsOfUseUrl)
+
+        val start = ApiMethod.Swap.SwapRouteStart("account", "enclave", quote, moshi)
+        val argsType = Types.newParameterizedType(List::class.java, Any::class.java)
+        val args = requireNotNull(moshi.adapter<List<Any?>>(argsType).fromJson(start.arguments))
+        assertEquals("swapRouteStart", start.name)
+        assertEquals(listOf("account", "enclave"), args.take(2))
+        // The SDK names the route by its ID and holds each hop to the quote the user confirmed, fields this version
+        // doesn't read among them
+        assertEquals(moshi.adapter(Map::class.java).fromJson(quoteJson), args[2])
+    }
+
+    @Test
+    fun aSwapRouteShowsTheFeeOfItsFirstExchangeDepositAmongItsFeesByChainAndStartsAsQuoted() {
+        // The backend counts the fees of DEX hops alone, here a later one on Solana
+        val quoteJson = """
+            {
+              "routeId": "route-1", "fromAmount": "2.5", "toAmount": "41.5", "toMinAmount": "40.2", "impact": 0.42,
+              "networkFeeByChain": {"solana": "0.000005"}, "slippage": 1.5,
+              "hops": [{"from": "ton:native", "to": "solana:native", "estimate": {"route": "cex"}}]
+            }
+        """.trimIndent()
+        val quote = requireNotNull(MApiSwapRouteQuote.parse(JSONObject(quoteJson), moshi))
+
+        val priced = quote
+            .withNetworkFee("ton", BigDecimal("0.0123"))
+            .withNetworkFee("solana", BigDecimal("0.000001"))
+
+        assertEquals(
+            mapOf("solana" to "0.000006", "ton" to "0.0123"),
+            priced.value.networkFeeByChain
+        )
+        assertEquals(quote.raw.toString(), priced.raw.toString())
+    }
+
+    @Test
+    fun aSwapRouteEstimateAsksForTheAmountSoldWithTheNativeBalancesThatPayLaterHops() {
+        val method = ApiMethod.Swap.SwapRouteEstimate(
+            "account",
+            MApiSwapRouteEstimateRequest(
+                from = "ton-eqdust",
+                to = "solana-gram",
+                fromAmount = "100.5",
+                slippage = 1.5f,
+                nativeBalances = mapOf("ton" to "3.2", "solana" to "0.01")
+            ),
+            moshi
+        )
+        val argsType = Types.newParameterizedType(List::class.java, Any::class.java)
+
+        assertEquals("swapRouteEstimate", method.name)
+        assertEquals(
+            listOf(
+                "account",
+                mapOf(
+                    "from" to "ton-eqdust",
+                    "to" to "solana-gram",
+                    "fromAmount" to "100.5",
+                    "slippage" to 1.5,
+                    "nativeBalances" to mapOf("ton" to "3.2", "solana" to "0.01")
+                )
+            ),
+            moshi.adapter<List<Any?>>(argsType).fromJson(method.arguments)
+        )
+    }
+
+    @Test
+    fun aSwapRouteOperationReadsItsRouteAndHopsAsTheyGo() {
+        val operation = requireNotNull(
+            moshi.adapter(MApiOperation::class.java).fromJson(
+                """
+                {
+                  "id": "route-1", "kind": "swapRoute", "accountId": "account", "state": "running",
+                  "steps": [{"id": "hop1", "state": "done"}, {"id": "hop2", "state": "running"}],
+                  "route": {
+                    "from": {"tokenId": "ton-eqdust", "symbol": "DUST"},
+                    "to": {"tokenId": "solana-gram", "symbol": ""},
+                    "fromAmount": "100", "toAmount": "41.5", "toMinAmount": "40.2"
+                  },
+                  "hops": [
+                    {
+                      "from": {"tokenId": "ton-eqdust", "symbol": "DUST"}, "to": {"tokenId": "ton:native", "symbol": "TON"},
+                      "fromAmount": "100", "toAmount": "2.5", "route": "dex", "label": "dedust-router-v2"
+                    },
+                    {"from": {"tokenId": "ton:native", "symbol": "TON"}, "to": {"tokenId": "solana-gram", "symbol": ""}}
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+        val swapRoute = requireNotNull(operation.swapRoute)
+
+        assertEquals("solana-gram", swapRoute.route.to.tokenId)
+        assertNull(swapRoute.route.receivedAmount)
+        assertEquals("2.5", swapRoute.hops[0].toAmount)
+        assertEquals("dedust-router-v2", swapRoute.hops[0].label)
+        // The hop under way has swapped nothing yet
+        assertNull(swapRoute.hops[1].fromAmount)
+        assertNull(swapRoute.hops[1].route)
     }
 }

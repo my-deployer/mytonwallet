@@ -4,8 +4,18 @@ import WalletContext
 
 /// An adapter-owned quote, already priced and validated for review. No order is built by the view.
 public struct PerpsOrderReviewDisplayData {
-    public enum Operation: String, Sendable { case open, increase, reduce, close }
+    public enum Operation: String, Sendable { case open, increase, reduce, close, marginTopUp, marginRemoval }
+    public struct MarginChanges {
+        let isRemoval: Bool
+        let amount: String
+        let balance: String?
+        let bridgeFee: String?
+        let invested: String
+        let liquidation: String
+    }
+
     public enum Mode {
+        case marginChange(MarginChanges)
         case open
         case increase(PerpsPositionChange)
         case reduce(PerpsPositionChange)
@@ -13,6 +23,7 @@ public struct PerpsOrderReviewDisplayData {
 
         public var operation: Operation {
             switch self {
+            case .marginChange(let change): change.isRemoval ? .marginRemoval : .marginTopUp
             case .open: .open
             case .increase: .increase
             case .reduce: .reduce
@@ -29,6 +40,7 @@ public struct PerpsOrderReviewDisplayData {
 
         var title: String {
             switch self {
+            case .marginChange(let change): lang(change.isRemoval ? "Remove Margin" : "Add Margin")
             case .open: lang("Open Position")
             case .increase: lang("Increase Position")
             case .reduce: lang("Reduce Position")
@@ -39,20 +51,11 @@ public struct PerpsOrderReviewDisplayData {
         /// What the operation has set out to do with `position`, as the web app's toast says it
         func startedTitle(position: String) -> String {
             switch self {
+            case .marginChange(let change): lang(change.isRemoval ? "Remove Margin" : "Add Margin")
             case .open: L10n.perpsToastOpening(position: position)
             case .increase: L10n.perpsToastIncreasing(position: position)
             case .reduce: L10n.perpsToastReducing(position: position)
             case .close: L10n.perpsToastClosing(position: position)
-            }
-        }
-
-        /// What the operation did, as its receipt titles it
-        public var completedTitle: String {
-            switch self {
-            case .open: lang("Position Opened")
-            case .increase: lang("Position Increased")
-            case .reduce: lang("Position Reduced")
-            case .close: lang("Position Closed")
             }
         }
     }
@@ -68,25 +71,40 @@ public struct PerpsOrderReviewDisplayData {
     public var direction: PerpsTradeDirection
     public var leverage: Int
     public var margin: BaseCurrencyAmount
+    /// A profit is green, and a loss reads in the text color, as a sent transfer does
     var summaryTone: PerpsValue.Tone {
-        mode.operation == .close ? .init(signOf: margin.amount) : .neutral
+        mode.operation == .close && margin.amount > 0 ? .positive : .neutral
     }
     public var positionSize: String
     public var price: String
     /// How far the order may fill from `price`, as a fraction of it. Nil for an order the review doesn't bound.
     public var slippage: Double?
+    public var withdrawToWallet = true
     public var liquidationPrice: String?
     public var paymentAmount: String
+    var marginPayment: String? {
+        if case .marginChange(let changes) = mode { return changes.amount }
+        return nil
+    }
     public var paymentHint: String?
+    struct BudgetBreakdown {
+        let margin: String
+        let fees: String
+        let feesHint: String
+        let remaining: String
+    }
+
+    var budgetBreakdown: BudgetBreakdown?
+    public var networkFee: String?
     public var remainingCollateral: String?
     public var status: Status = .ready
-    public var arePricesUpdated = false
+    public var updateTitle: String?
     /// Set when the order also changes the whole Hyperliquid account.
     public var accountNotice: String?
     public var paymentToken: ApiToken
 
-    /// What the order has set out to do, such as "Closing BTC Long 10x": the toast after the passcode says no more,
-    /// as the order is still under way and its banners follow it to the end
+    /// What the order has set out to do, such as "Closing 10x Long BTC". The toast after the passcode says no more,
+    /// as the confirmation ends once the order is sent, before it fills.
     public var startedTitle: String {
         let position = L10n.perpsFeedbackPosition(leverage: "\(leverage)x", direction: lang(direction == .long ? "Long" : "Short"), asset: token.symbol)
         return mode.startedTitle(position: position)

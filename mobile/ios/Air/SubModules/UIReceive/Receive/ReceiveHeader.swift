@@ -108,7 +108,7 @@ private struct ReceiveHeaderItemView: View {
             ZStack {
                 receiveOrnament(progressAbs: progressAbs)
                 
-                if IS_GRAM_WALLET && chain == .ton && TelegramDiamondView.isAvailable {
+                if IS_GRAMWALLET && chain == .ton && TelegramDiamondView.isAvailable {
                     TelegramReceiveQRCodeView(address: address, renderingEnabled: progressAbs > 0.99)
                         .id(address)
                         .frame(width: 220, height: 220)

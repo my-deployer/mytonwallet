@@ -3,7 +3,9 @@
 .root {
   @include mixins.respond-above(xs) {
     overflow: hidden;
-    border-radius: var(--border-radius-default);
+    border-radius: var(--border-radius-block);
+
+    corner-shape: squircle;
   }
 }
 
@@ -12,6 +14,9 @@
   --header-height: calc(3rem + var(--safe-area-top));
   // Reused market components paint their surfaces with it
   --background-color: var(--color-app-background);
+  // The blurred header over the scrolled content takes the page's color, which the dark theme keeps darker than the
+  // cards, so that it does not read as one more card
+  --color-background-tab-bar: var(--color-background-tab-bar-explore);
 
   position: relative;
 
@@ -21,6 +26,10 @@
   height: 100%;
 
   background-color: var(--background-color);
+}
+
+.belowHomeToolbar {
+  @include mixins.belowHomeToolbar();
 }
 
 .body {
@@ -75,11 +84,9 @@
   justify-content: center;
 }
 
-.tiles {
-  display: flex;
-  flex-shrink: 0;
-  gap: 0.75rem;
-  justify-content: center;
+// Long and Short open a wide market screen right under its header, so they keep a gap from it
+.topActions {
+  margin-top: 0.75rem;
 }
 
 .fullWidthBody {
@@ -95,8 +102,12 @@
 .card {
   overflow: hidden;
   flex-shrink: 0;
-  border-radius: var(--border-radius-default);
+
+  border-radius: var(--border-radius-block);
+
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .panels {

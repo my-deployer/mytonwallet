@@ -9,11 +9,13 @@
 
   width: 100%;
   height: 3rem;
-  border-radius: var(--border-radius-default) var(--border-radius-default) 0 0;
+  border-radius: var(--border-radius-block) var(--border-radius-block) 0 0;
 
   color: var(--color-black);
 
   background: var(--color-background-first);
+
+  corner-shape: squircle;
 
   @include mixins.transition(background-color 150ms);
 }

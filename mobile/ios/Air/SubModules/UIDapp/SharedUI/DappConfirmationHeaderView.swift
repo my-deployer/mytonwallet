@@ -89,7 +89,7 @@ struct DappConfirmationHeaderView: ConfirmationContent {
 
     var assets: [Asset] {
         guard case .send(let request) = action, request.shouldHideTransfers != true else { return [] }
-        guard !request.transactions.contains(where: { $0.isDangerous }) else { return [] }
+        guard !request.transactions.contains(where: { $0.isUnknown || $0.isDangerous }) else { return [] }
         return request.transactions.map { transaction in
             if let payload = transaction.nftTransferPayload {
                 return .nft(payload)
@@ -101,7 +101,7 @@ struct DappConfirmationHeaderView: ConfirmationContent {
     var swapPayload: ApiDedustNativeSwapPayload? {
         guard case .send(let request) = action,
               request.shouldHideTransfers != true, request.transactions.count == 1,
-              !request.combinedInfo.isDangerous, !request.combinedInfo.isScam,
+              !request.combinedInfo.isUnknown, !request.combinedInfo.isDangerous, !request.combinedInfo.isScam,
               case .dedustNativeSwap(let payload) = request.transactions[0].payload else { return nil }
         return payload
     }

@@ -13,7 +13,7 @@ public final class AccountAssetsAndActivityData: Sendable {
     public final class State: Sendable {
         private let _data: UnfairLock<MAssetsAndActivityData?> = .init(initialState: nil)
         private let _didAutoPinStaking: UnfairLock<Bool> = .init(initialState: false)
-        private let _ownedMtwCardAddresses: UnfairLock<[String]> = .init(initialState: [])
+        private let _ownedMyWalletCardAddresses: UnfairLock<[String]> = .init(initialState: [])
 
         nonisolated init() {}
 
@@ -27,15 +27,15 @@ public final class AccountAssetsAndActivityData: Sendable {
             return _didAutoPinStaking.withLock { $0 }
         }
 
-        public var ownedMtwCardAddresses: [String] {
-            access(keyPath: \._ownedMtwCardAddresses)
-            return _ownedMtwCardAddresses.withLock { $0 }
+        public var ownedMyWalletCardAddresses: [String] {
+            access(keyPath: \._ownedMyWalletCardAddresses)
+            return _ownedMyWalletCardAddresses.withLock { $0 }
         }
 
         fileprivate func replace(
             data: MAssetsAndActivityData?,
             didAutoPinStaking: Bool,
-            ownedMtwCardAddresses: [String]
+            ownedMyWalletCardAddresses: [String]
         ) {
             withMutation(keyPath: \._data) {
                 _data.withLock { $0 = data }
@@ -43,8 +43,8 @@ public final class AccountAssetsAndActivityData: Sendable {
             withMutation(keyPath: \._didAutoPinStaking) {
                 _didAutoPinStaking.withLock { $0 = didAutoPinStaking }
             }
-            withMutation(keyPath: \._ownedMtwCardAddresses) {
-                _ownedMtwCardAddresses.withLock { $0 = ownedMtwCardAddresses }
+            withMutation(keyPath: \._ownedMyWalletCardAddresses) {
+                _ownedMyWalletCardAddresses.withLock { $0 = ownedMyWalletCardAddresses }
             }
         }
     }
@@ -64,15 +64,15 @@ public final class AccountAssetsAndActivityData: Sendable {
         state.didAutoPinStaking
     }
 
-    public var ownedMtwCardAddresses: [String] {
-        state.ownedMtwCardAddresses
+    public var ownedMyWalletCardAddresses: [String] {
+        state.ownedMyWalletCardAddresses
     }
 
-    func replace(data: MAssetsAndActivityData?, didAutoPinStaking: Bool, ownedMtwCardAddresses: [String]) {
+    func replace(data: MAssetsAndActivityData?, didAutoPinStaking: Bool, ownedMyWalletCardAddresses: [String]) {
         state.replace(
             data: data,
             didAutoPinStaking: didAutoPinStaking,
-            ownedMtwCardAddresses: ownedMtwCardAddresses
+            ownedMyWalletCardAddresses: ownedMyWalletCardAddresses
         )
     }
 }
@@ -83,8 +83,9 @@ public actor _AssetsAndActivityDataStore: WalletCoreData.EventsObserver {
     private let byAccountId: ByAccountIdStore<AccountAssetsAndActivityData> = .init(initialValue: { AccountAssetsAndActivityData(accountId: $0) })
     private var db: (any DatabaseWriter)?
     private var accountsWithLegacyTokenIds: Set<String> = []
+    private var scannedCardAccounts: Set<String> = []
 
-    private init() {}
+    init() {}
 
     public nonisolated func `for`(accountId: String) -> AccountAssetsAndActivityData {
         byAccountId.for(accountId: accountId)
@@ -98,8 +99,8 @@ public actor _AssetsAndActivityDataStore: WalletCoreData.EventsObserver {
         self.for(accountId: accountId).didAutoPinStaking
     }
 
-    public nonisolated func ownedMtwCardAddresses(accountId: String) -> [String] {
-        self.for(accountId: accountId).ownedMtwCardAddresses
+    public nonisolated func ownedMyWalletCardAddresses(accountId: String) -> [String] {
+        self.for(accountId: accountId).ownedMyWalletCardAddresses
     }
 
     public func use(db: any DatabaseWriter) {
@@ -112,6 +113,7 @@ public actor _AssetsAndActivityDataStore: WalletCoreData.EventsObserver {
     public func clean() {
         byAccountId.removeAll()
         accountsWithLegacyTokenIds.removeAll()
+        scannedCardAccounts.removeAll()
     }
 
     public nonisolated func update(accountId: String, update: @escaping @Sendable (inout MAssetsAndActivityData) -> Void) {
@@ -122,25 +124,42 @@ public actor _AssetsAndActivityDataStore: WalletCoreData.EventsObserver {
         Task { await self._autoPinStakingIfNeeded(accountId: accountId, tokenIds: tokenIds) }
     }
 
-    public func addOwnedMwCardAddressIfNeeded(accountId: String, address: String) -> Bool {
-        let current = ownedMtwCardAddresses(accountId: accountId)
+    // Older versions saved the addresses without a completion flag. The first full scan ranks all cards.
+    private func hasCardInventory(accountId: String) -> Bool {
+        scannedCardAccounts.contains(accountId) || !ownedMyWalletCardAddresses(accountId: accountId).isEmpty
+    }
+
+    public func addOwnedMyWalletCardAddressIfNeeded(accountId: String, address: String) -> Bool {
+        guard hasCardInventory(accountId: accountId) else { return false }
+        let current = ownedMyWalletCardAddresses(accountId: accountId)
         guard !current.contains(address) else {
             return false
         }
-        persistOwnedMwCardAddresses(accountId: accountId, addresses: current + [address])
-        return ownedMtwCardAddresses(accountId: accountId).contains(address)
+        persistOwnedMyWalletCardAddresses(accountId: accountId, addresses: current + [address])
+        return ownedMyWalletCardAddresses(accountId: accountId).contains(address)
     }
 
-    public func setOwnedMwCardAddresses(accountId: String, addresses: [String]) {
-        persistOwnedMwCardAddresses(accountId: accountId, addresses: unique(addresses))
+    /// Returns nil for a first inventory, and an empty set when the last completed inventory had no cards.
+    func replaceCardInventory(accountId: String, addresses: [String]) -> Set<String>? {
+        let context = byAccountId.for(accountId: accountId)
+        let previous = Set(context.ownedMyWalletCardAddresses)
+        let isFirstScan = !hasCardInventory(accountId: accountId)
+        persist(
+            accountId: accountId,
+            data: context.data ?? .empty,
+            didAutoPinStaking: context.didAutoPinStaking,
+            ownedMyWalletCardAddresses: unique(addresses),
+            completedCardInventory: true
+        )
+        return isFirstScan ? nil : previous
     }
 
-    public func pruneOwnedMwCardAddress(accountId: String, address: String) {
-        let current = ownedMtwCardAddresses(accountId: accountId)
+    public func pruneOwnedMyWalletCardAddress(accountId: String, address: String) {
+        let current = ownedMyWalletCardAddresses(accountId: accountId)
         guard current.contains(address) else {
             return
         }
-        persistOwnedMwCardAddresses(accountId: accountId, addresses: current.filter { $0 != address })
+        persistOwnedMyWalletCardAddresses(accountId: accountId, addresses: current.filter { $0 != address })
     }
 
     @MainActor public func walletCore(event: WalletCoreData.Event) {
@@ -155,10 +174,11 @@ public actor _AssetsAndActivityDataStore: WalletCoreData.EventsObserver {
             resolveLegacyTokenPreferences()
         case .accountDeleted(let accountId):
             accountsWithLegacyTokenIds.remove(accountId)
+            scannedCardAccounts.remove(accountId)
             byAccountId.existing(accountId: accountId)?.replace(
                 data: nil,
                 didAutoPinStaking: false,
-                ownedMtwCardAddresses: []
+                ownedMyWalletCardAddresses: []
             )
             byAccountId.remove(accountId: accountId)
         case .accountsReset:
@@ -176,7 +196,7 @@ public actor _AssetsAndActivityDataStore: WalletCoreData.EventsObserver {
             accountId: accountId,
             data: next,
             didAutoPinStaking: context.didAutoPinStaking,
-            ownedMtwCardAddresses: context.ownedMtwCardAddresses
+            ownedMyWalletCardAddresses: context.ownedMyWalletCardAddresses
         )
     }
 
@@ -190,7 +210,7 @@ public actor _AssetsAndActivityDataStore: WalletCoreData.EventsObserver {
                 accountId: accountId,
                 data: next,
                 didAutoPinStaking: true,
-                ownedMtwCardAddresses: context.ownedMtwCardAddresses
+                ownedMyWalletCardAddresses: context.ownedMyWalletCardAddresses
             )
             return
         }
@@ -201,17 +221,17 @@ public actor _AssetsAndActivityDataStore: WalletCoreData.EventsObserver {
             accountId: accountId,
             data: next,
             didAutoPinStaking: true,
-            ownedMtwCardAddresses: context.ownedMtwCardAddresses
+            ownedMyWalletCardAddresses: context.ownedMyWalletCardAddresses
         )
     }
 
-    private func persistOwnedMwCardAddresses(accountId: String, addresses: [String]) {
+    private func persistOwnedMyWalletCardAddresses(accountId: String, addresses: [String]) {
         let context = byAccountId.for(accountId: accountId)
         persist(
             accountId: accountId,
             data: context.data ?? .empty,
             didAutoPinStaking: context.didAutoPinStaking,
-            ownedMtwCardAddresses: addresses
+            ownedMyWalletCardAddresses: addresses
         )
     }
 
@@ -219,28 +239,32 @@ public actor _AssetsAndActivityDataStore: WalletCoreData.EventsObserver {
         accountId: String,
         data: MAssetsAndActivityData,
         didAutoPinStaking: Bool,
-        ownedMtwCardAddresses: [String]
+        ownedMyWalletCardAddresses: [String],
+        completedCardInventory: Bool = false
     ) {
         let context = byAccountId.for(accountId: accountId)
+        let isFirstScan = completedCardInventory && !scannedCardAccounts.contains(accountId)
         let dataChanged = context.data != data
         let autoPinChanged = context.didAutoPinStaking != didAutoPinStaking
-        let ownedMwCardsChanged = context.ownedMtwCardAddresses != ownedMtwCardAddresses
-        guard dataChanged || autoPinChanged || ownedMwCardsChanged else { return }
+        let ownedMyWalletCardsChanged = context.ownedMyWalletCardAddresses != ownedMyWalletCardAddresses
+        guard dataChanged || autoPinChanged || ownedMyWalletCardsChanged || isFirstScan else { return }
 
         do {
             guard let db else {
                 assertionFailure("database not ready")
                 return
             }
-            let row = MAccountAssetsAndActivityData(
+            var row = MAccountAssetsAndActivityData(
                 accountId: accountId,
                 data: data,
                 didAutoPinStaking: didAutoPinStaking,
-                ownedMtwCardAddresses: ownedMtwCardAddresses
+                ownedMyWalletCardAddresses: ownedMyWalletCardAddresses
             )
+            row.hasScannedCardInventory = completedCardInventory || scannedCardAccounts.contains(accountId)
             try db.write { db in
                 try row.upsert(db)
             }
+            if isFirstScan { scannedCardAccounts.insert(accountId) }
         } catch {
             log.error("save failed accountId=\(accountId, .public) error=\(error, .public)")
             return
@@ -252,7 +276,7 @@ public actor _AssetsAndActivityDataStore: WalletCoreData.EventsObserver {
         context.replace(
             data: data,
             didAutoPinStaking: didAutoPinStaking,
-            ownedMtwCardAddresses: ownedMtwCardAddresses
+            ownedMyWalletCardAddresses: ownedMyWalletCardAddresses
         )
 
         if dataChanged {
@@ -279,7 +303,7 @@ public actor _AssetsAndActivityDataStore: WalletCoreData.EventsObserver {
             guard var preferences = data(accountId: accountId) else { continue }
             preferences.resolveLegacyTokenIds { aliases[$0] }
             persist(accountId: accountId, data: preferences, didAutoPinStaking: didAutoPinStaking(accountId: accountId),
-                    ownedMtwCardAddresses: ownedMtwCardAddresses(accountId: accountId))
+                    ownedMyWalletCardAddresses: ownedMyWalletCardAddresses(accountId: accountId))
         }
     }
 
@@ -292,12 +316,13 @@ public actor _AssetsAndActivityDataStore: WalletCoreData.EventsObserver {
             let rows = try db.read { db in
                 try MAccountAssetsAndActivityData.fetchAll(db)
             }
+            scannedCardAccounts = Set(rows.filter { $0.hasScannedCardInventory }.map(\.accountId))
             for row in rows {
                 if !row.data.legacyTokenIds.isEmpty { accountsWithLegacyTokenIds.insert(row.accountId) }
                 byAccountId.for(accountId: row.accountId).replace(
                     data: row.data,
                     didAutoPinStaking: row.didAutoPinStaking,
-                    ownedMtwCardAddresses: row.ownedMtwCardAddresses
+                    ownedMyWalletCardAddresses: row.ownedMyWalletCardAddresses
                 )
             }
         } catch {

@@ -2,31 +2,25 @@ package io.mywallet.app_air.uifutures.viewControllers.futuresPosition.cells
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.text.Spannable
-import android.text.SpannableString
-import android.text.style.ForegroundColorSpan
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import androidx.recyclerview.widget.RecyclerView
-import io.mywallet.app_air.uicomponents.commonViews.KeyValueRowView
 import io.mywallet.app_air.uicomponents.extensions.dp
-import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
+import io.mywallet.app_air.uicomponents.helpers.toFuturesAmountString
+import io.mywallet.app_air.uicomponents.helpers.toFuturesMoneyString
 import io.mywallet.app_air.uicomponents.widgets.WCell
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.setCardPadding
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toFuturesAmountString
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toCoinAmountString
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toFuturesFeeString
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toPriceString
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toUsdString
-import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.theme.signColor
-import io.mywallet.app_air.walletbasecontext.utils.toString
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsNativePosition
-import kotlin.math.abs
 
 @SuppressLint("ViewConstructor")
 class FuturesPositionDetailsCell(
@@ -47,85 +41,74 @@ class FuturesPositionDetailsCell(
         }
     }
 
+    // The values change as token rows change theirs
+    private val metricRows = FuturesMetricRows(rowsView, onShowInfo)
+    private var coin: String? = null
+
     fun configure(position: MApiPerpsNativePosition) {
         setCardPadding(ViewConstants.GAP.dp)
-        rowsView.removeAllViews()
-        val rows = rows(position)
-        rows.forEachIndexed { index, row ->
-            row.setLast(index == rows.lastIndex)
-            rowsView.addView(row)
-        }
+        // Another position's rows are set at once, the same position's change in place
+        val animates = isAttachedToWindow && coin == position.coin
+        coin = position.coin
+        metricRows.update(metrics(position), animates)
         updateTheme()
     }
 
-    private fun rows(position: MApiPerpsNativePosition): List<KeyValueRowView> = listOf(
-        row(
+    private fun metrics(position: MApiPerpsNativePosition) = listOf(
+        FuturesMetric(
             "Invested",
-            position.invested.toFuturesAmountString(),
+            // With its cents, as a position's value
+            position.invested.toFuturesMoneyString(),
             hintKey = "\$perps_invested_hint",
             isSensitiveData = true
         ),
-        row(
-            "Entry Price",
-            position.entryPrice?.toPriceString() ?: EMPTY_VALUE,
-            hintKey = "\$perps_entry_price_hint"
-        ),
-        row(
-            "Current Price",
-            position.markPrice?.toPriceString() ?: EMPTY_VALUE,
-            hintKey = "\$perps_current_price_hint"
-        ),
-        row(
-            "Liquidation Price",
-            position.liquidationPrice?.toPriceString() ?: EMPTY_VALUE,
-            hintKey = "\$perps_liquidation_price_hint"
-        ),
-        row(
+        FuturesMetric(
             "Position Size",
             "${position.positionValue.toFuturesAmountString()} · ${
-                position.sizeAmount.toString(8, "", 8, smartDecimals = true)
-            } ${position.symbol}",
+                position.sizeAmount.toCoinAmountString(
+                    position.symbol,
+                    position.asset?.szDecimals,
+                    position.markPrice
+                )
+            }",
             hintKey = "\$perps_position_size_details_hint",
             isSensitiveData = true
         ),
-        row(
+        FuturesMetric(
+            "Entry Price",
+            position.entryPrice?.toPriceString(position.asset?.szDecimals) ?: EMPTY_VALUE,
+            hintKey = "\$perps_entry_price_hint"
+        ),
+        FuturesMetric(
+            "Current Price",
+            position.markPrice?.toPriceString(position.asset?.szDecimals) ?: EMPTY_VALUE,
+            hintKey = "\$perps_current_price_hint"
+        ),
+        FuturesMetric(
+            "Liquidation Price",
+            position.liquidationPrice?.toPriceString(position.asset?.szDecimals)
+                ?: EMPTY_VALUE,
+            hintKey = "\$perps_liquidation_price_hint"
+        ),
+        FuturesMetric(
             "Funding Payments",
             fundingText(position.fundingReceived),
             hintKey = "\$perps_funding_payments_hint",
+            color = position.fundingReceived
+                ?.takeIf { it != 0.0 }
+                ?.signColor()
+                ?: WColor.PrimaryText,
             isSensitiveData = true
         )
     )
 
-    private fun row(
-        key: String,
-        value: CharSequence,
-        hintKey: String,
-        isSensitiveData: Boolean = false
-    ) = KeyValueRowView(context, LocaleController.getString(key), value).apply {
-        this.isSensitiveData = isSensitiveData
-        setHint { onShowInfo(this.key, LocaleController.getString(hintKey)) }
-    }
-
-    private fun fundingText(fundingReceived: Double?): CharSequence {
+    private fun fundingText(fundingReceived: Double?): String {
         val received = fundingReceived ?: return EMPTY_VALUE
-        val amount = abs(received)
-        if (amount <= MAX_HIDDEN_USD) return 0.0.toUsdString()
-        val text = if (amount < 0.01) {
-            received.toUsdString(showPositiveSign = true, decimals = SUB_CENT_DECIMALS)
-        } else {
-            received.toFuturesAmountString(showPositiveSign = true)
-        }
-        return SpannableString(text).apply {
-            setSpan(
-                ForegroundColorSpan(received.signColor().color),
-                0,
-                text.length,
-                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
-        }
+        return received.toFuturesFeeString(showPositiveSign = true)
     }
 
     override fun updateTheme() {
+        metricRows.updateTheme()
         rowsView.setBackgroundColor(
             WColor.Background.color,
             ViewConstants.BLOCK_RADIUS.dp,
@@ -135,7 +118,5 @@ class FuturesPositionDetailsCell(
 
     private companion object {
         const val EMPTY_VALUE = "—"
-        const val MAX_HIDDEN_USD = 0.001
-        const val SUB_CENT_DECIMALS = 3
     }
 }

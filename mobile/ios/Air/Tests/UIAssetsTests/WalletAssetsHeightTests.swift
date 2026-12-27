@@ -54,6 +54,7 @@ final class WalletAssetsHeightTests: XCTestCase {
             let controller = WalletAssetsVC(accountSource: .accountId(accounts[0].id))
             controller.loadViewIfNeeded()
             let view = try XCTUnwrap(controller.view as? WalletAssetsView)
+            view.translatesAutoresizingMaskIntoConstraints = true
             view.frame = CGRect(x: 0, y: 0, width: 408, height: 600)
             view.layoutIfNeeded()
             let collectibles = try XCTUnwrap(controller.children.first as? NftsVC)

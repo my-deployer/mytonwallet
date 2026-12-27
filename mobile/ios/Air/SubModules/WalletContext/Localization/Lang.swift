@@ -37,6 +37,15 @@ public func supportedMessageLanguageCode(_ languageCode: String?) -> String? {
     })?.langCode
 }
 
+extension String {
+    /// Keeps an amount in its own order after right-to-left text joined by hand. `L10n` isolates its arguments itself.
+    public var leftToRightIsolated: String {
+        let languageCode = MessageScopedLocalization.languageCode ?? LocalizationSupport.shared.langCode
+        guard Language.supportedLanguages.first(id: languageCode)?.isRtl == true else { return self }
+        return "\u{2066}\(self)\u{2069}"
+    }
+}
+
 public func langFormat(_ keyAndDefault: String, _ arguments: CVarArg...) -> String {
     let languageCode = MessageScopedLocalization.languageCode
     let locale = languageCode.map(Locale.init(identifier:)) ?? LocalizationSupport.shared.locale

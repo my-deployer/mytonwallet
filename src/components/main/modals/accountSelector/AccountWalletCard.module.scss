@@ -47,8 +47,8 @@
 
   @include mixins.card-image("../../../../assets/", "account_button_bg", v.$defaultCardGradient);
 
-  &:global(.gram) {
-    @include mixins.card-image("../../../../assets/", "account_button_gram_bg", v.$gramCardGradient);
+  &:global(.gramwallet) {
+    @include mixins.card-image("../../../../assets/", "account_button_gramwallet_bg", v.$gramwalletCardGradient);
   }
 
   &.current {
@@ -68,19 +68,19 @@
       background-image: var(--bg) !important;
     }
 
-    &:global(.MwCard__black) {
+    &:global(.MyWalletCard__black) {
       background-image: var(--bg), linear-gradient(to bottom, #{v.$blackCardGradient}) !important;
     }
 
-    &:global(.MwCard__platinum) {
+    &:global(.MyWalletCard__platinum) {
       background-image: var(--bg), linear-gradient(to bottom, #{v.$platinumCardGradient}) !important;
     }
 
-    &:global(.MwCard__gold) {
+    &:global(.MyWalletCard__gold) {
       background-image: var(--bg), linear-gradient(to bottom, #{v.$goldCardGradient}) !important;
     }
 
-    &:global(.MwCard__silver) {
+    &:global(.MyWalletCard__silver) {
       background-image: var(--bg), linear-gradient(to bottom, #{v.$silverCardGradient}) !important;
     }
   }

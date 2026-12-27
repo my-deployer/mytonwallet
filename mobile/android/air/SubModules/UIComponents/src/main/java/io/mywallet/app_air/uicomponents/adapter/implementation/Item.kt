@@ -69,7 +69,8 @@ open class Item(type: Int, key: String? = null) : BaseListItem(type, key) {
         val isLast: Boolean
     ) : Item(Type.ACTIVITY.value)
 
-    data class Alert(val text: CharSequence) : Item(Type.ALERT.value)
+    /** A warning, in orange, or in red when it tells of a likely scam */
+    data class Alert(val text: CharSequence, val isDanger: Boolean = false) : Item(Type.ALERT.value)
 
     data class Gap(val height: Int = 12.dp) : Item(Type.GAP.value)
 

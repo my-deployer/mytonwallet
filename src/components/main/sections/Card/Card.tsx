@@ -17,7 +17,7 @@ import type { LangFn } from '../../../../hooks/useLang';
 import type { Signal } from '../../../../util/signals';
 import type { DropdownItem } from '../../../ui/Dropdown';
 
-import { IS_GRAM_WALLET } from '../../../../config';
+import { IS_EXPLORER, IS_GRAMWALLET } from '../../../../config';
 import {
   selectAccount,
   selectAccountSettings,
@@ -30,7 +30,9 @@ import {
 import buildClassName from '../../../../util/buildClassName';
 import { calculateFullBalance } from '../../../../util/calculateFullBalance';
 import { getCardTextPalette } from '../../../../util/card/surfaceProfile';
-import { formatCurrency, formatCurrencyExtended, getShortCurrencySymbol } from '../../../../util/formatNumber';
+import {
+  formatCurrency, formatCurrencyExtended, getIsCurrencySymbolAtStart, getShortCurrencySymbol,
+} from '../../../../util/formatNumber';
 import getTestId from '../../../../util/getTestId';
 import { getIsViewAccountDisabled } from '../../../../util/isViewAccount';
 import { toNativeDigits } from '../../../../util/nativeDigits';
@@ -42,11 +44,13 @@ import useCardArtwork from '../../../../hooks/useCardArtwork';
 import useCardBalanceGesture from '../../../../hooks/useCardBalanceGesture';
 import useCardController from '../../../../hooks/useCardController';
 import useCardCustomization from '../../../../hooks/useCardCustomization';
+import useContextMenuHandlers from '../../../../hooks/useContextMenuHandlers';
 import { useDeviceScreen } from '../../../../hooks/useDeviceScreen';
 import useFontScale from '../../../../hooks/useFontScale';
 import useIsMotionDisabled from '../../../../hooks/useIsMotionDisabled';
 import useLang from '../../../../hooks/useLang';
 import useLastCallback from '../../../../hooks/useLastCallback';
+import usePrevious from '../../../../hooks/usePrevious';
 import useUniqueId from '../../../../hooks/useUniqueId';
 import useUpdateIndicator from '../../../../hooks/useUpdateIndicator';
 import useWindowSize from '../../../../hooks/useWindowSize';
@@ -55,6 +59,7 @@ import PrivacyDust from '../../../common/PrivacyDust';
 import MintCardButton from '../../../mintCard/MintCardButton';
 import AnimatedCounter from '../../../ui/AnimatedCounter';
 import CardTilt from '../../../ui/CardTilt';
+import DropdownMenu from '../../../ui/DropdownMenu';
 import Image from '../../../ui/Image';
 import LoadingDots from '../../../ui/LoadingDots';
 import Spinner from '../../../ui/Spinner';
@@ -73,6 +78,7 @@ interface OwnProps {
   accountId: string;
   isActive: boolean;
   isPaused?: boolean;
+  isStill?: boolean;
   /** The width `CardCarousel` gives its cards, unknown until the carousel measures it after the layout effects */
   getCarouselCardWidth?: Signal<number | undefined>;
   onYieldClick: (stakingId?: string) => void;
@@ -87,6 +93,7 @@ interface StateProps {
   cardNft?: ApiNft;
   isSensitiveDataHidden?: true;
   isNftBuyingDisabled: boolean;
+  isTemporary?: boolean;
   isViewMode: boolean;
   animationLevel: number;
   is3dCardDisabled: boolean;
@@ -129,11 +136,20 @@ const CARD_PORTRAIT_WIDTH = 378;
 const CARD_PORTRAIT_HEIGHT = 220;
 const CARD_LANDSCAPE_WIDTH = 328;
 const CARD_LANDSCAPE_HEIGHT = 200;
+const CARD_MENU_ITEMS: DropdownItem<'customize'>[] = [
+  { value: 'customize', name: 'Customize', fontIcon: 'menu-magic' },
+];
+const CARD_MENU_LAYOUT = {
+  withPortal: true,
+  preferredPositionX: 'left',
+  topShiftY: 4,
+} as const;
 
 function Card({
   accountId,
   isActive,
   isPaused,
+  isStill = false,
   getCarouselCardWidth,
   theme,
   tokens,
@@ -143,6 +159,7 @@ function Card({
   stakingStates,
   isSensitiveDataHidden,
   isNftBuyingDisabled,
+  isTemporary,
   cardNft,
   isViewMode,
   animationLevel,
@@ -153,7 +170,7 @@ function Card({
 }: OwnProps & StateProps) {
   const {
     toggleSeasonalTheming, showToast, openPromotionModal, openMintCardModal, switchToPortfolio,
-    setIsSensitiveDataHidden,
+    setIsSensitiveDataHidden, openCustomizeWalletModal,
   } = getActions();
   const lang = useLang();
   const appTheme = useAppTheme(theme);
@@ -161,14 +178,21 @@ function Card({
   const fontScaleSignatureRef = useRef<string>();
   const balanceHitRef = useRef<HTMLSpanElement>();
   const balanceActionId = useUniqueId('balance-action-');
+  const currencyActionId = useUniqueId('balance-currency-');
   const { cardRef: surfaceRef, controller, handleMotionFrame } = useCardController();
   const isMotionDisabled = useIsMotionDisabled(animationLevel);
   const isTiltDisabled = is3dCardDisabled || isMotionDisabled;
+  const isDustStill = isMotionDisabled || isStill;
   const shortBaseSymbol = getShortCurrencySymbol(baseCurrency);
-  const { nft: shownCardNft, imageUrl: cardImageUrl } = useCardArtwork(cardNft, IS_GRAM_WALLET);
+  const isSymbolAtStart = getIsCurrencySymbolAtStart(shortBaseSymbol);
+  const prevBaseCurrency = usePrevious(baseCurrency);
+  // The balance rolls to its value in a new base currency, as every amount of the app does
+  const isBaseCurrencyChanged = prevBaseCurrency !== undefined && prevBaseCurrency !== baseCurrency;
+  const { nft: shownCardNft, imageUrl: cardImageUrl } = useCardArtwork(cardNft, IS_GRAMWALLET);
   const { classNames: customCardClassName, withTextGradient } = useCardCustomization(shownCardNft);
   const textPalette = getCardTextPalette(shownCardNft);
-  const balanceTextColor = shownCardNft?.metadata.mtwCardTextType === 'dark' ? '#000000' : '#FFFFFF';
+  const isLightCard = shownCardNft?.metadata.mtwCardTextType === 'dark';
+  const balanceTextColor = isLightCard ? '#000000' : '#FFFFFF';
   const balancePalette: [string, string] = withTextGradient ? textPalette : [balanceTextColor, balanceTextColor];
   const hasCustomCard = Boolean(shownCardNft);
 
@@ -211,10 +235,44 @@ function Card({
   });
 
   const isInteractive = isActive && !isPaused;
+  const canCustomize = isInteractive && !isTemporary && !IS_EXPLORER && !isNftBuyingDisabled;
+  const menuRef = useRef<HTMLDivElement>();
+  const lastPointerTypeRef = useRef<string>();
+  const {
+    isContextMenuOpen, contextMenuAnchor, handleContextMenu, handleContextMenuClose, handleContextMenuHide,
+  } = useContextMenuHandlers({
+    elementRef: surfaceRef,
+    isMenuDisabled: !canCustomize,
+    shouldDisableOnLongTap: true,
+  });
+
+  const handleCardPointerDown = useLastCallback((e: React.PointerEvent) => {
+    lastPointerTypeRef.current = e.pointerType;
+  });
+
+  const handleCardContextMenu = useLastCallback((e: React.MouseEvent) => {
+    // Some browsers send a plain MouseEvent for a touch hold, even after pointerup
+    const pointerType = ('pointerType' in e && e.pointerType) || lastPointerTypeRef.current;
+    if (e.defaultPrevented || pointerType === 'touch') return;
+
+    handleContextMenu(e);
+  });
+
+  const getTriggerElement = useLastCallback(() => surfaceRef.current);
+  const getRootElement = useLastCallback(() => document.body);
+  const getMenuElement = useLastCallback(() => menuRef.current);
+  const getLayout = useLastCallback(() => CARD_MENU_LAYOUT);
+  const handleCustomizeWallet = useLastCallback(() => {
+    openCustomizeWalletModal({ returnTo: undefined });
+  });
 
   useEffect(() => {
     if (isSensitiveDataHidden || !isInteractive) closeCurrencyMenu();
   }, [isSensitiveDataHidden, isInteractive]);
+
+  useEffect(() => {
+    if (!canCustomize) handleContextMenuClose();
+  }, [canCustomize, handleContextMenuClose]);
 
   const { seasonalContextMenuItems, handleDisableSeasonalTheming } = useSeasonalTheming({
     toggleSeasonalTheming,
@@ -286,70 +344,61 @@ function Card({
   }
 
   function renderBalance() {
-    const noAnimationCounter = !isUpdating || IS_SAFARI || IS_IOS || isSensitiveDataHidden;
+    const shouldRoll = isUpdating || (isBaseCurrencyChanged && !withTextGradient);
+    const noAnimationCounter = !shouldRoll || IS_SAFARI || IS_IOS || isSensitiveDataHidden;
 
     return (
       <>
         <div ref={amountRef} className={buildClassName(styles.balanceTransition, styles.balanceSlide)}>
           <div className={buildClassName(styles.primaryValue, 'rounded-font')}>
-            <span className={styles.balanceGroup}>
-              <span
-                ref={balanceHitRef}
-                className={buildClassName(styles.balanceHit, isSensitiveDataHidden && styles.balanceHitConcealed)}
-                data-testid={isActive ? getTestId('home_balance') : undefined}
-                role="button"
-                tabIndex={0}
-                data-card-play-allowed={isSensitiveDataHidden || undefined}
-                // The amount names the button. While it is hidden from screen readers, the label replaces it.
-                aria-label={isSensitiveDataHidden ? lang('Tap to reveal') : undefined}
-                aria-describedby={balanceActionId}
-                {...balanceGestureHandlers}
+            <span
+              ref={balanceHitRef}
+              className={buildClassName(styles.balanceHit, isSensitiveDataHidden && styles.balanceHitConcealed)}
+              data-testid={isActive ? getTestId('home_balance') : undefined}
+              role="button"
+              tabIndex={0}
+              data-card-play-allowed={isSensitiveDataHidden || undefined}
+              // The amount names the button. While it is hidden from screen readers, the label replaces it.
+              aria-label={isSensitiveDataHidden ? lang('Tap to reveal') : undefined}
+              aria-describedby={isSensitiveDataHidden ? balanceActionId : `${balanceActionId} ${currencyActionId}`}
+              aria-keyshortcuts={isSensitiveDataHidden ? undefined : 'Alt+ArrowDown'}
+              {...balanceGestureHandlers}
+            >
+              <PrivacyDust
+                isBalance
+                isHidden={Boolean(isSensitiveDataHidden)}
+                isDisabled={isDustStill}
+                palette={balancePalette}
+                controller={controller}
+                revision={shownCardNft?.address ?? 'default'}
               >
-                <PrivacyDust
-                  isBalance
-                  isHidden={Boolean(isSensitiveDataHidden)}
-                  isDisabled={isMotionDisabled}
-                  palette={balancePalette}
-                  controller={controller}
-                  revision={shownCardNft?.address ?? 'default'}
+                <span
+                  className={buildClassName(
+                    styles.currencySwitcher,
+                    isUpdating && 'glare-mask',
+                    !isUpdating && withTextGradient && 'gradientText',
+                  )}
                 >
-                  <span
-                    className={buildClassName(
-                      styles.currencySwitcher,
-                      isUpdating && 'glare-mask',
-                      !isUpdating && withTextGradient && 'gradientText',
-                    )}
-                  >
-                    {shortBaseSymbol.length === 1 && <span className={styles.currencySymbol}>{shortBaseSymbol}</span>}
-                    <AnimatedCounter isDisabled={noAnimationCounter} text={primaryWholePart ?? ''} />
-                    {primaryFractionPart && (
-                      <span className={styles.primaryFractionPart}>
-                        <AnimatedCounter isDisabled={noAnimationCounter} text={`.${primaryFractionPart}`} />
-                      </span>
-                    )}
-                    {shortBaseSymbol.length > 1 && (
-                      <span className={styles.primaryFractionPart}>&nbsp;{shortBaseSymbol}</span>
-                    )}
-                  </span>
-                  <span className={styles.balanceCaret}>
-                    <i className={buildClassName('icon-expand', styles.balanceCaretIcon)} aria-hidden />
-                  </span>
-                </PrivacyDust>
-              </span>
-              {!isSensitiveDataHidden && (
-                <button
-                  type="button"
-                  className={styles.balanceCaretButton}
-                  aria-label={lang('Base Currency')}
-                  aria-haspopup="menu"
-                  onClick={openCurrencyMenu}
-                />
-              )}
+                  {isSymbolAtStart && <span className={styles.currencySymbol}>{shortBaseSymbol}</span>}
+                  <AnimatedCounter isDisabled={noAnimationCounter} text={primaryWholePart ?? ''} />
+                  {primaryFractionPart && (
+                    <span className={styles.primaryFractionPart}>
+                      <AnimatedCounter isDisabled={noAnimationCounter} text={`.${primaryFractionPart}`} />
+                    </span>
+                  )}
+                  {!isSymbolAtStart && (
+                    <span className={styles.primaryFractionPart}>&nbsp;{shortBaseSymbol}</span>
+                  )}
+                </span>
+              </PrivacyDust>
             </span>
             {/* Outside the button, so the description does not become a part of the button name */}
             <span id={balanceActionId} className="visually-hidden">
               {lang(isSensitiveDataHidden ? 'Show Sensitive Data' : 'Hide Sensitive Data')}
             </span>
+            {!isSensitiveDataHidden && (
+              <span id={currencyActionId} className="visually-hidden">{lang('Base Currency')}</span>
+            )}
           </div>
         </div>
         <CurrencySwitcherMenu
@@ -363,7 +412,7 @@ function Card({
         {primaryValue !== '0' && (
           <PrivacyDust
             isHidden={Boolean(isSensitiveDataHidden)}
-            isDisabled={isMotionDisabled}
+            isDisabled={isDustStill}
             palette={textPalette}
             controller={controller}
             revision={`${shownCardNft?.address ?? 'default'}:${isChangePositive}`}
@@ -424,18 +473,23 @@ function Card({
           ref={surfaceRef}
           className={buildClassName(styles.container, customCardClassName, !isInteractive && styles.containerInert)}
           inert={!isInteractive}
+          onPointerDown={handleCardPointerDown}
+          onContextMenu={handleCardContextMenu}
         >
           <CardSurface
             nft={shownCardNft}
             imageUrl={cardImageUrl}
-            isGram={IS_GRAM_WALLET}
+            isGramWallet={IS_GRAMWALLET}
             isDark={appTheme === 'dark'}
-            isDisabled={isTiltDisabled}
+            isDisabled={isTiltDisabled || isStill}
             noSwitchAnimation={isMotionDisabled}
             controller={controller}
           />
           <SeasonalTheming
             animationLevel={animationLevel}
+            isPaused={!isInteractive}
+            isLightCard={isLightCard}
+            controller={controller}
             seasonalTheme={seasonalTheme}
             isSeasonalThemingDisabled={isSeasonalThemingDisabled}
             seasonalContextMenuItems={seasonalContextMenuItems}
@@ -494,6 +548,23 @@ function Card({
         </div>
       </CardTilt>
 
+      {contextMenuAnchor && (
+        <DropdownMenu
+          ref={menuRef}
+          withPortal
+          shouldTranslateOptions
+          isOpen={isContextMenuOpen}
+          items={CARD_MENU_ITEMS}
+          menuAnchor={contextMenuAnchor}
+          getTriggerElement={getTriggerElement}
+          getRootElement={getRootElement}
+          getMenuElement={getMenuElement}
+          getLayout={getLayout}
+          onSelect={handleCustomizeWallet}
+          onClose={handleContextMenuClose}
+          onCloseAnimationEnd={handleContextMenuHide}
+        />
+      )}
     </div>
   );
 }
@@ -502,13 +573,15 @@ export default memo(
   withGlobal<OwnProps>(
     (global, { accountId }): StateProps => {
       const accountState = selectAccountState(global, accountId);
+      const account = selectAccount(global, accountId);
       const stakingStates = selectAccountStakingStates(global, accountId);
       const { cardBackgroundNft: cardNft } = selectAccountSettings(global, accountId) || {};
 
       const { baseCurrency } = global.settings;
       return {
         theme: global.settings.theme,
-        isViewMode: getIsViewAccountDisabled(selectAccount(global, accountId)),
+        isViewMode: getIsViewAccountDisabled(account),
+        isTemporary: account?.isTemporary,
         tokens: selectAccountTokens(global, accountId),
         baseCurrency,
         currencyRates: global.currencyRates,

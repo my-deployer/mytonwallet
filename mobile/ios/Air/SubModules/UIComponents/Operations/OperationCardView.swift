@@ -87,8 +87,8 @@ public final class OperationCardView: UIView {
         set(titleLabel, data.title, animated: isAnimated)
         set(subtitleLabel, data.subtitle, animated: isAnimated)
         set(statusLabel, data.status, animated: isAnimated)
-        statusView.configure(phase: data.phase, progress: data.progress, animated: isAnimated)
-        let statusColor = Self.makeStatusColor(data.phase)
+        statusView.configure(phase: data.shownPhase, progress: data.progress, animated: isAnimated)
+        let statusColor = Self.makeStatusColor(data.shownPhase)
         let action = data.actionTitle
         let applyAction = {
             self.statusLabel.textColor = statusColor

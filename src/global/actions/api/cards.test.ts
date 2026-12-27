@@ -5,7 +5,7 @@ import type { ApiCardInfo, ApiCardsInfo, ApiNft, ApiTransactionActivity } from '
 import type { AccountType, ActionPayloads, GlobalState } from '../../types';
 import { MintCardState } from '../../types';
 
-import { MW_CARDS_COLLECTION } from '../../../config';
+import { MYWALLET_CARDS_COLLECTION } from '../../../config';
 import Deferred from '../../../util/Deferred';
 import { callApi } from '../../../api';
 import { addActionHandler, getActions, getGlobal, setGlobal } from '../../index';
@@ -321,7 +321,7 @@ describe('actions/api/cards', () => {
       const PAID_AT = 1_700_000_000_500;
       const card = {
         chain: 'ton', interface: 'default', index: 0, address: 'EQ-minted-card', isOnSale: false,
-        collectionAddress: MW_CARDS_COLLECTION, metadata: { mtwCardType: 'gold' },
+        collectionAddress: MYWALLET_CARDS_COLLECTION, metadata: { mtwCardType: 'gold' },
       } as ApiNft;
       const delivery: ApiTransactionActivity = {
         kind: 'transaction', id: 'minted-card-hash', timestamp: PAID_AT + 1000, amount: 0n, fromAddress: 'EQ-minter',
@@ -352,7 +352,9 @@ describe('actions/api/cards', () => {
       await submitted;
 
       expect(store.byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
-      expect(installActions.setCardBackgroundNft).toHaveBeenCalledWith({ nft: card, accountId: ACCOUNT_ID });
+      expect(installActions.setCardBackgroundNft).toHaveBeenCalledWith({
+        nft: card, accountId: ACCOUNT_ID, shouldSync: true,
+      });
     });
 
     it('leaves the modal closed when it is closed while the payment is sent', async () => {

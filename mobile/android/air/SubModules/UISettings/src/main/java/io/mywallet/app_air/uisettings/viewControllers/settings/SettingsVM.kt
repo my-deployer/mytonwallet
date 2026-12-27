@@ -61,8 +61,8 @@ class SettingsVM {
             title = LocaleController.getString("About"),
             children = listOf(
                 SettingsItem(
-                    identifier = SettingsItem.Identifier.MW_CARDS_NFT,
-                    icon = R.drawable.ic_mw_nft,
+                    identifier = SettingsItem.Identifier.MYWALLET_CARDS_NFT,
+                    icon = R.drawable.ic_mywallet_nft,
                     title = LocaleController.getString("My Wallet Cards NFT"),
                     hasTintColor = false
                 ),
@@ -73,7 +73,7 @@ class SettingsVM {
                     hasTintColor = false
                 ),
                 SettingsItem(
-                    identifier = SettingsItem.Identifier.ABOUT_MW,
+                    identifier = SettingsItem.Identifier.ABOUT_APP,
                     icon = R.drawable.ic_about,
                     title = LocaleController.getStringWithKeyValues(
                         "About %app_name%",
@@ -311,7 +311,7 @@ class SettingsVM {
             if (tipsUsername.isNotEmpty()) {
                 add(
                     SettingsItem(
-                        identifier = SettingsItem.Identifier.MW_FEATURES,
+                        identifier = SettingsItem.Identifier.APP_FEATURES,
                         icon = R.drawable.ic_features,
                         title = LocaleController.getStringWithKeyValues(
                             "%app_name% Features",

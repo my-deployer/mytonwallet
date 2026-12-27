@@ -1,5 +1,6 @@
 import type {
   ApiActivity,
+  ApiChain,
 } from '../types';
 import type {
   AgentApiChain,
@@ -16,8 +17,8 @@ export type FetchPastActivities = (
   limit: number,
   tokenId?: string,
   toTimestamp?: number,
-  options?: { signal?: AbortSignal; shouldThrowOnError?: boolean },
-) => Promise<{ activities: ApiActivity[]; hasMore: boolean } | undefined>;
+  options?: { signal?: AbortSignal; shouldThrowOnError?: boolean; requiredChains?: ApiChain[] },
+) => Promise<{ activities: ApiActivity[]; hasMore: boolean; hasFailedChain?: boolean } | undefined>;
 
 export type RefreshWalletHoldings = (
   accounts: AgentV2HostAccount[],

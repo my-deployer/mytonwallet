@@ -1,0 +1,43 @@
+{
+  "baseUrl": "https://s3.mywallet.io/public/tinyasr/25cfa0b2/",
+  "languages": {
+    "en": "en-ru-uk",
+    "ru": "en-ru-uk",
+    "uk": "en-ru-uk",
+    "es": "en-es-it-pt",
+    "it": "en-es-it-pt",
+    "zh-Hans": "zh",
+    "zh-Hant": "zh",
+    "de": "fr-de",
+    "tr": "tr-az",
+    "th": "th-lo",
+    "pl": "pl-cs-sk",
+    "ar": "ar",
+    "fa": "fa"
+  },
+  "sha256": {
+    "ar.tzf.gz": "X+Hq0HfeWMOtiZucqPJb9keXhyyo+KOA1BqO2Sfoy7Q=",
+    "en-es-it-pt.tzf.gz": "fy3Pzxar0HZ2kpGv9TivpIrghpfB7Gm5DHuYlvKLLiA=",
+    "en-ru-uk.tzf.gz": "UhXU5skLnBGfEmeGLYODO6W26pwoxd9Ovv5CZeJvL1M=",
+    "fa.tzf.gz": "qux5ixdSyskgcKIfdq3h61dz0RiZA0UAb5KJGXioFRQ=",
+    "fr-de.tzf.gz": "utgkUDriJQq6uQBONuhjdG5UAgngEgCiKUMU4YWmsiY=",
+    "pl-cs-sk.tzf.gz": "VxVQuVnlIU3j2EJtt1zxCO2mO7UyeVIAwy8IOPu5GEk=",
+    "silero_vad.onnx.gz": "T0/QlPfQWoUtA3xcGQyR/SwLhwR/T3iNpjrXMi5/vBM=",
+    "th-lo.tzf.gz": "64RUgiRotda4SEbNUa2SsXFCeNQ1zvuBj4tD3miRblw=",
+    "tr-az.tzf.gz": "hBILRkn6TQ1EiI7xSdA8rJ5M39iV090Xc58HzGPIX2c=",
+    "zh.tzf.gz": "XDgdq27TiKxIXJV4NeP+DWftrr8AyYFjsGZtq6tHjuo="
+  },
+  "vad": "silero_vad.onnx.gz",
+  "byteLengths": {
+    "ar.tzf.gz": 31288207,
+    "en-es-it-pt.tzf.gz": 32201841,
+    "en-ru-uk.tzf.gz": 33400935,
+    "fa.tzf.gz": 35815700,
+    "fr-de.tzf.gz": 32274593,
+    "pl-cs-sk.tzf.gz": 31813790,
+    "silero_vad.onnx.gz": 1936861,
+    "th-lo.tzf.gz": 36804890,
+    "tr-az.tzf.gz": 31313514,
+    "zh.tzf.gz": 37248441
+  }
+}

@@ -55,6 +55,7 @@ import io.mywallet.app_air.walletcontext.utils.MarginImageSpan
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.stores.BalanceStore
+import io.mywallet.app_air.walletcore.stores.PerpsStore
 import io.mywallet.uihome.wallets.WalletsVC
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -178,6 +179,7 @@ class WalletsTabsVC(context: Context, val defaultMode: MWalletSettingsViewMode) 
                 onSwitchAccountInProgress = {
                     WalletCore.unregisterObserver(this@WalletsTabsVC)
                 }
+                onRemoving = ::setRemoving
             }
             walletsViewControllers.add(vc)
             WSegmentedControllerItem(
@@ -242,7 +244,11 @@ class WalletsTabsVC(context: Context, val defaultMode: MWalletSettingsViewMode) 
                 if (isListReordering) {
                     val checkedAccounts =
                         walletsViewControllers[tabs.indexOf(WalletCategory.ALL)].checkedAccounts
-                    AccountDialogHelpers.presentSignOut(window, checkedAccounts.toList())
+                    AccountDialogHelpers.presentSignOut(
+                        window,
+                        checkedAccounts.toList(),
+                        ::setRemoving
+                    )
                 } else {
                     val walletCategory = selectedCategory
                     val vc = when (walletCategory) {
@@ -495,10 +501,14 @@ class WalletsTabsVC(context: Context, val defaultMode: MWalletSettingsViewMode) 
 
     override fun onWalletEvent(walletEvent: WalletEvent) {
         when (walletEvent) {
-            WalletEvent.BalanceChanged -> {
+            WalletEvent.BalanceChanged,
+            WalletEvent.NotActiveAccountBalanceChanged -> {
                 walletsViewControllers.forEach {
                     it.notifyBalanceChange(async = true)
                 }
+                // The label animates even to the text it shows, which most balance changes keep
+                val subtitle = subtitleText
+                if (subtitle != null && subtitle != shownSubtitleText) setSubtitle(subtitle)
             }
 
             is WalletEvent.AccountChangedInApp -> {
@@ -561,6 +571,8 @@ class WalletsTabsVC(context: Context, val defaultMode: MWalletSettingsViewMode) 
                     )?.viewController as? WalletsVC
                     )?.accounts
                     ?: allAccounts
+            // A wallet whose positions are read again after its order settled keeps the line as it was until they are
+            if (tabAccounts.any { PerpsStore.positionsEquityUsd(it.accountId) == null }) return null
             val baseCurrency = WalletCore.baseCurrency
             val amount = tabAccounts.sumOf {
                 BalanceStore.totalBalanceInBaseCurrency(it.accountId) ?: 0.0
@@ -593,9 +605,16 @@ class WalletsTabsVC(context: Context, val defaultMode: MWalletSettingsViewMode) 
                 animated = animated
             )
         }
+        setSubtitle(subtitleText ?: "", animated)
+    }
+
+    private var shownSubtitleText = ""
+
+    private fun setSubtitle(text: String, animated: Boolean = true) {
+        shownSubtitleText = text
         subtitleLabel.setText(
             WReplaceableLabel.Config(
-                text = subtitleText ?: "",
+                text = text,
                 isLoading = false,
                 isExpandable = false,
                 textColor = WColor.SecondaryText,
@@ -825,6 +844,18 @@ class WalletsTabsVC(context: Context, val defaultMode: MWalletSettingsViewMode) 
 
         addNewWalletButton.isError = isListReordering
         addNewWalletButton.isEnabled = !isListReordering
+    }
+
+    // Removing takes a few seconds per wallet; the list stays locked so it isn't asked for again meanwhile
+    private fun setRemoving(isRemoving: Boolean) {
+        addNewWalletButton.isLoading = isRemoving
+        if (isRemoving) {
+            view.lockView()
+        } else {
+            view.unlockView()
+            // Unlocking enables every child, Remove too, though no wallet may be left selected
+            if (isListReordering) updateRemoveWalletButton()
+        }
     }
 
     private fun updateRemoveWalletButton() {

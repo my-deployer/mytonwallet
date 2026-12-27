@@ -81,10 +81,10 @@ class UniversalSearchBaseCell: WHighlightCollectionViewCell {
 }
 
 @MainActor
-final class UniversalSearchResolvingDomainCell: UniversalSearchBaseCell {
+final class UniversalSearchLoadingCell: UniversalSearchBaseCell {
     override var usesDefaultSelectedAppearance: Bool { false }
 
-    func configure(domain: String) {
+    func configure(text: String) {
         highlightView.backgroundColor = .air.universalSearchHighlight
         contentConfiguration = UIHostingConfiguration {
             HStack(spacing: 8) {
@@ -104,7 +104,7 @@ final class UniversalSearchResolvingDomainCell: UniversalSearchBaseCell {
         }
         .margins(.all, 0)
         .background(Color.clear)
-        accessibilityLabel = "\(domain), \(lang("Loading..."))"
+        accessibilityLabel = "\(text), \(lang("Loading..."))"
         accessibilityTraits = .updatesFrequently
     }
 }

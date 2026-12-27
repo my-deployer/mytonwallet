@@ -46,6 +46,10 @@
   }
 }
 
+.lifted {
+  --drag-offset-px: calc(var(--tab-drag-offset, 0px) * var(--pill-direction, 1));
+}
+
 .button {
   user-select: none;
 
@@ -65,13 +69,17 @@
   background: transparent;
 
   -webkit-touch-callout: none;
+
+  @include mixins.tab-shift;
 }
 
 .shifting {
-  @include mixins.transition('transform 200ms, scale 200ms');
+  @include mixins.transition('translate 200ms, transform 200ms, scale 200ms');
 }
 
 .dragged {
+  --tab-shift: var(--tab-drag-offset, 0px);
+
   z-index: 2;
   scale: 1.1;
 

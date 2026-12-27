@@ -79,6 +79,8 @@ public struct ChainConfig: Sendable {
     public var isOnRampSupported: Bool = true
     /// Whether off-ramp providers support this chain
     public var isOffRampSupported: Bool = true
+    /// Tokens other than the native one that the on-ramp sells for an exact amount, such as USDC for Futures
+    public var onRampTokenIds: [String] = []
     /// Whether the chain supports on-chain swaps
     public var isOnchainSwapSupported: Bool = false
     /// Whether on-chain swaps can be estimated from the buy amount
@@ -91,6 +93,12 @@ public struct ChainConfig: Sendable {
     public var canTransferFullNativeBalance: Bool
     /// Whether Ledger support is implemented for this chain
     public var isLedgerSupported: Bool
+    /// Whether the chain's Ledger app signs a dApp's message in the form the dApp checks. Matters where Ledger supports
+    /// the chain.
+    public var isLedgerMessageSigningSupported: Bool = true
+    /// The names of the chain's Ledger app on the device by network, which the app opens. Set on a chain that is its own
+    /// standard: a chain of a standard, such as Base, has the app of its standard.
+    public var ledgerAppNames: [ApiNetwork: String] = [:]
     /// Whether the chain supports multi-wallet navigation in settings
     public var multiWalletSupport: MultiWalletSupport?
     /// The default derivation path for creating wallets in this chain
@@ -107,8 +115,9 @@ public struct ChainConfig: Sendable {
     public var canImportTokens: Bool
     /// If `true`, the Send form UI will show a scam warning if the wallet has tokens but not enough gas to sent them
     public var shouldShowScamWarningIfNotEnoughGas: Bool
-    /** Whether our own backend supports push notifications for addresses in this chain */
-    public var doesSupportPushNotifications: Bool
+    /// Networks where our backend supports push notifications for this chain
+    public var pushNotificationNetworks: [ApiNetwork]
+    public var pushNotificationCategories: Set<WalletNotificationCategory> = []
     /// A random but valid address for checking transfer fees
     public var feeCheckAddress: String
     /// Whether a token deposit to an exchange can go through the gasless relayer, its fee taken in the token on top
@@ -121,6 +130,9 @@ public struct ChainConfig: Sendable {
     /// The tokenId of the USDT token in this chain, if it has USDT
     public var usdtTokenId: [ApiNetwork: String]
     public var usdcTokenId: [ApiNetwork: String] = [:]
+    /// The other official dollar stablecoins of this chain on mainnet: `additionalTradeStablecoinIds` and
+    /// `additionalPerpsStablecoinIds` of `src/util/chain.ts`
+    public var additionalStablecoinIds: [String] = []
     /// The token tokenIds of this chain added to new accounts by default.
     public var defaultEnabledTokenIds: [ApiNetwork: [String]]
     /// The token tokenIds of this chain supported by the crosschain (CEX) swap mechanism.
@@ -175,7 +187,7 @@ private let DEFAULT_CHAIN_ORDER: [ApiChain] = [
     .litecoin,
     .bitcoincash,
 ]
-private let GRAM_CHAIN_ORDER: [ApiChain] = [
+private let GRAMWALLET_CHAIN_ORDER: [ApiChain] = [
     .ton,
     .ethereum,
     .solana,
@@ -196,7 +208,7 @@ private let GRAM_CHAIN_ORDER: [ApiChain] = [
    .avalanche,
 ]
 private var CHAIN_ORDER: [ApiChain] {
-    IS_GRAM_WALLET ? GRAM_CHAIN_ORDER : DEFAULT_CHAIN_ORDER
+    IS_GRAMWALLET ? GRAMWALLET_CHAIN_ORDER : DEFAULT_CHAIN_ORDER
 }
 private let TON_DEFAULT_DERIVATION_PATH = "m/44'/607'/{index}'"
 private let TRON_DEFAULT_DERIVATION_PATH = "m/44'/195'/0'/0/{index}"
@@ -241,7 +253,7 @@ private let SOLANA_USDC_MAINNET_ADDRESS = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZ
 private let MYCOIN_MAINNET_ADDRESS = "EQCFVNlRb-NHHDQfv3Q9xvDXBLJlay855_xREsq5ZDX6KN-w"
 private let MYCOIN_MAINNET_IMAGE = "https://mytonwallet.io/logo-256-blue.png"
 
-private let MYCOIN_TESTNET_TOKEN_ID = "ton:EQAWlxpEbwhCDFX9gp824ee2xVBhAh5VRSGWfbNFDddAbbGa"
+public let MYCOIN_TESTNET_TOKEN_ID = "ton:EQAWlxpEbwhCDFX9gp824ee2xVBhAh5VRSGWfbNFDddAbbGa"
 private let MYCOIN_TESTNET_ADDRESS = "kQAWlxpEbwhCDFX9gp824ee2xVBhAh5VRSGWfbNFDddAbQoQ"
 
 private let TON_USDT_MAINNET_IMAGE = "https://imgproxy.mytonwallet.org/imgproxy/T3PB4s7oprNVaJkwqbGg54nexKE0zzKhcrPv8jcWYzU/rs:fill:200:200:1/g:no/aHR0cHM6Ly90ZXRoZXIudG8vaW1hZ2VzL2xvZ29DaXJjbGUucG5n.webp"
@@ -381,14 +393,18 @@ private func makeOpenSeaMarketplace() -> ChainConfig.Marketplace {
 
 private func makeEvmChainConfig(
     title: String,
+    pushNotificationNetworks: [ApiNetwork] = [],
+    pushNotificationCategories: Set<WalletNotificationCategory> = .activity,
     nativeToken: ApiToken,
     buySwapTokenInTokenId: String? = nil,
     buySwapAmountIn: String,
     isOnRampSupported: Bool = true,
     isOffRampSupported: Bool = true,
+    onRampTokenIds: [String] = [],
     isOnchainSwapSupported: Bool = true,
     usdtTokenId: String? = nil,
     usdcTokenId: [ApiNetwork: String] = [:],
+    additionalStablecoinIds: [String] = [],
     defaultEnabledTokenIds: [String],
     crosschainSwapTokenIds: [String],
     tokenInfo: [ApiToken],
@@ -407,12 +423,13 @@ private func makeEvmChainConfig(
         canBuyWithCardInRussia: false,
         isOnRampSupported: isOnRampSupported,
         isOffRampSupported: isOffRampSupported,
+        onRampTokenIds: onRampTokenIds,
         isOnchainSwapSupported: isOnchainSwapSupported,
         canSwapByBuyAmount: isOnchainSwapSupported,
         isTransferPayloadSupported: false,
         isEncryptedCommentSupported: false,
         canTransferFullNativeBalance: false,
-        isLedgerSupported: false,
+        isLedgerSupported: true,
         multiWalletSupport: .path,
         defaultDerivationPath: EVM_DEFAULT_DERIVATION_PATH,
         addressRegex: EVM_ADDRESS_REGEX,
@@ -421,7 +438,8 @@ private func makeEvmChainConfig(
         doesBackendSocketSupport: false,
         canImportTokens: false,
         shouldShowScamWarningIfNotEnoughGas: false,
-        doesSupportPushNotifications: false,
+        pushNotificationNetworks: pushNotificationNetworks,
+        pushNotificationCategories: pushNotificationCategories,
         feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
         isCexDepositGaslessSupported: true,
         buySwap: .init(tokenInId: buySwapTokenInTokenId ?? nativeToken.tokenId, amountIn: buySwapAmountIn),
@@ -430,6 +448,7 @@ private func makeEvmChainConfig(
             .testnet: usdtTokenId,
         ],
         usdcTokenId: usdcTokenId,
+        additionalStablecoinIds: additionalStablecoinIds,
         defaultEnabledTokenIds: [
             .mainnet: defaultEnabledTokenIds,
             .testnet: defaultEnabledTokenIds,
@@ -459,12 +478,14 @@ private func makeEvmChainConfig(
 
 private func makeUtxoChainConfig(
     title: String,
+    isLedgerSupported: Bool = true,
     isOnRampSupported: Bool = true,
     isOffRampSupported: Bool = true,
     defaultDerivationPath: String,
     addressRegex: ChainConfig.RegexPattern,
     addressPrefixRegex: ChainConfig.RegexPattern,
     nativeToken: ApiToken,
+    pushNotificationNetworks: [ApiNetwork] = [],
     feeCheckAddress: String,
     explorerId: String,
     explorerName: String,
@@ -494,7 +515,9 @@ private func makeUtxoChainConfig(
         isTransferPayloadSupported: false,
         isEncryptedCommentSupported: false,
         canTransferFullNativeBalance: false,
-        isLedgerSupported: false,
+        isLedgerSupported: isLedgerSupported,
+        // The apps of these chains have their names, and a name with "Test" for testnet
+        ledgerAppNames: isLedgerSupported ? [.mainnet: title, .testnet: "\(title) Test"] : [:],
         multiWalletSupport: .path,
         defaultDerivationPath: defaultDerivationPath,
         addressRegex: addressRegex,
@@ -503,7 +526,8 @@ private func makeUtxoChainConfig(
         doesBackendSocketSupport: false,
         canImportTokens: false,
         shouldShowScamWarningIfNotEnoughGas: false,
-        doesSupportPushNotifications: false,
+        pushNotificationNetworks: pushNotificationNetworks,
+        pushNotificationCategories: [.incomingTransfers],
         feeCheckAddress: feeCheckAddress,
         usdtTokenId: [:],
         defaultEnabledTokenIds: [
@@ -530,6 +554,9 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         isEncryptedCommentSupported: true,
         canTransferFullNativeBalance: true,
         isLedgerSupported: true,
+        // The SDK can't sign TON Connect data with Ledger
+        isLedgerMessageSigningSupported: false,
+        ledgerAppNames: [.mainnet: "TON", .testnet: "TON"],
         multiWalletSupport: .version,
         defaultDerivationPath: TON_DEFAULT_DERIVATION_PATH,
         addressRegex: .init(pattern: #"^([-\w_]{48}|0:[\da-h]{64})$"#, isCaseInsensitive: true),
@@ -538,7 +565,8 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         doesBackendSocketSupport: true,
         canImportTokens: true,
         shouldShowScamWarningIfNotEnoughGas: false,
-        doesSupportPushNotifications: true,
+        pushNotificationNetworks: [.mainnet, .testnet],
+        pushNotificationCategories: .activity.union([.stakingRewards, .stakingActivity, .domainExpiry]),
         feeCheckAddress: "UQBE5NzPPnfb6KAy7Rba2yQiuUnihrfcFw96T-p5JtZjAl_c",
         isCexDepositGaslessSupported: true,
         buySwap: .init(tokenInId: TRON_USDT_TOKEN_ID, amountIn: "100"),
@@ -656,7 +684,8 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         isTransferPayloadSupported: false,
         isEncryptedCommentSupported: false,
         canTransferFullNativeBalance: false,
-        isLedgerSupported: false,
+        isLedgerSupported: true,
+        ledgerAppNames: [.mainnet: "Tron", .testnet: "Tron"],
         multiWalletSupport: .path,
         defaultDerivationPath: TRON_DEFAULT_DERIVATION_PATH,
         addressRegex: .init(pattern: #"^T[1-9A-HJ-NP-Za-km-z]{33}$"#),
@@ -665,7 +694,7 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         doesBackendSocketSupport: true,
         canImportTokens: false,
         shouldShowScamWarningIfNotEnoughGas: true,
-        doesSupportPushNotifications: false,
+        pushNotificationNetworks: [],
         feeCheckAddress: "TW2LXSebZ7Br1zHaiA2W1zRojDkDwjGmpw",
         hasHighTransferFees: true,
         buySwap: .init(tokenInId: TONCOIN_TOKEN_ID, amountIn: "10"),
@@ -706,7 +735,10 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         isTransferPayloadSupported: true,
         isEncryptedCommentSupported: false,
         canTransferFullNativeBalance: false,
-        isLedgerSupported: false,
+        isLedgerSupported: true,
+        // The Solana app adds a header to every message it signs, which a dApp doesn't expect
+        isLedgerMessageSigningSupported: false,
+        ledgerAppNames: [.mainnet: "Solana", .testnet: "Solana"],
         multiWalletSupport: .path,
         defaultDerivationPath: SOLANA_DEFAULT_DERIVATION_PATH,
         // A 32-byte Base58 address shorter than 43 characters starts with `1`
@@ -716,7 +748,8 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         doesBackendSocketSupport: false,
         canImportTokens: false,
         shouldShowScamWarningIfNotEnoughGas: false,
-        doesSupportPushNotifications: false,
+        pushNotificationNetworks: [.mainnet],
+        pushNotificationCategories: .activity,
         feeCheckAddress: "35YT7tt9edJbroEKaC3T3XY4cLNWKtVzmyTEfW8LHPEA",
         isCexDepositGaslessSupported: true,
         buySwap: .init(tokenInId: SOLANA_USDT_MAINNET_TOKEN_ID, amountIn: "100"),
@@ -724,6 +757,10 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
             .mainnet: SOLANA_USDT_MAINNET_TOKEN_ID,
         ],
         usdcTokenId: [.mainnet: SOLANA_USDC_MAINNET_TOKEN_ID],
+        additionalStablecoinIds: [
+            "solana:USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA", // USDS
+            "solana:USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB", // USD1
+        ],
         defaultEnabledTokenIds: [
             .mainnet: [SOLANA_TOKEN_ID],
             .testnet: [SOLANA_TOKEN_ID],
@@ -760,6 +797,7 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         addressRegex: .init(pattern: #"^(?:bc1|tb1)[a-z0-9]{25,62}$|^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$"#),
         addressPrefixRegex: .init(pattern: #"^(?:bc1|tb1)[a-z0-9]{0,62}$|^[13][a-km-zA-HJ-NP-Z1-9]{0,34}$"#),
         nativeToken: .BITCOIN,
+        pushNotificationNetworks: [.mainnet],
         feeCheckAddress: "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
         explorerId: "mempool",
         explorerName: "Mempool",
@@ -804,6 +842,7 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
     ),
     .zcash: makeUtxoChainConfig(
         title: "Zcash",
+        isLedgerSupported: false,
         isOnRampSupported: false,
         isOffRampSupported: false,
         defaultDerivationPath: ZCASH_DEFAULT_DERIVATION_PATH,
@@ -828,7 +867,8 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         isTransferPayloadSupported: false,
         isEncryptedCommentSupported: false,
         canTransferFullNativeBalance: false,
-        isLedgerSupported: false,
+        isLedgerSupported: true,
+        ledgerAppNames: [.mainnet: "Ethereum", .testnet: "Ethereum"],
         multiWalletSupport: .path,
         defaultDerivationPath: EVM_DEFAULT_DERIVATION_PATH,
         addressRegex: .init(pattern: #"^0x[a-fA-F0-9]{40}$"#),
@@ -837,7 +877,7 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         doesBackendSocketSupport: false,
         canImportTokens: false,
         shouldShowScamWarningIfNotEnoughGas: false,
-        doesSupportPushNotifications: false,
+        pushNotificationNetworks: [.mainnet],
         feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
         isCexDepositGaslessSupported: true,
         buySwap: .init(tokenInId: ETH_TOKEN_ID, amountIn: "0.001"),
@@ -846,6 +886,12 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
             .testnet: ETH_USDT_MAINNET_TOKEN_ID,
         ],
         usdcTokenId: [.mainnet: ETH_USDC_MAINNET_TOKEN_ID],
+        additionalStablecoinIds: [
+            "ethereum:0xdC035D45d973E3EC169d2276DDab16f1e407384F", // USDS
+            "ethereum:0x6B175474E89094C44Da98b954EedeAC495271d0F", // DAI
+            "ethereum:0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d", // USD1
+            "ethereum:0xFa2B947eEc368f42195f24F36d2aF29f7c24CeC2", // USDf
+        ],
         defaultEnabledTokenIds: [
             .mainnet: [ETH_TOKEN_ID],
             .testnet: [ETH_TOKEN_ID],
@@ -897,7 +943,7 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         isTransferPayloadSupported: false,
         isEncryptedCommentSupported: false,
         canTransferFullNativeBalance: false,
-        isLedgerSupported: false,
+        isLedgerSupported: true,
         multiWalletSupport: .path,
         defaultDerivationPath: EVM_DEFAULT_DERIVATION_PATH,
         addressRegex: .init(pattern: #"^0x[a-fA-F0-9]{40}$"#),
@@ -906,7 +952,7 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         doesBackendSocketSupport: false,
         canImportTokens: false,
         shouldShowScamWarningIfNotEnoughGas: false,
-        doesSupportPushNotifications: false,
+        pushNotificationNetworks: [.mainnet],
         feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
         isCexDepositGaslessSupported: true,
         buySwap: .init(tokenInId: BASE_TOKEN_ID, amountIn: "0.001"),
@@ -915,6 +961,9 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
             .testnet: BASE_USDT_MAINNET_TOKEN_ID,
         ],
         usdcTokenId: [.mainnet: BASE_USDC_MAINNET_TOKEN_ID],
+        additionalStablecoinIds: [
+            "base:0x820C137fa70C8691f0e44Dc420a5e53c168921Dc", // USDS
+        ],
         defaultEnabledTokenIds: [
             .mainnet: [],
             .testnet: [],
@@ -958,9 +1007,13 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
     ),
     .bnb: makeEvmChainConfig(
         title: "BNB",
+        pushNotificationNetworks: [.mainnet],
         nativeToken: .BNB,
         buySwapAmountIn: "1",
         usdtTokenId: BSC_USDT_MAINNET_TOKEN_ID,
+        additionalStablecoinIds: [
+            "bnb:0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", // USDC
+        ],
         defaultEnabledTokenIds: [BNB_TOKEN_ID],
         crosschainSwapTokenIds: [BNB_TOKEN_ID],
         tokenInfo: [
@@ -979,9 +1032,14 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
     ),
    .polygon: makeEvmChainConfig(
        title: "Polygon",
+       pushNotificationNetworks: [.mainnet],
        nativeToken: .POLYGON,
        buySwapAmountIn: "100",
        isOnchainSwapSupported: false,
+       additionalStablecoinIds: [
+           "polygon:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", // USDC
+           "polygon:0xc2132D05D31c914a87C6611C10748AEb04B58e8F", // USDT
+       ],
        defaultEnabledTokenIds: [],
        crosschainSwapTokenIds: [POLYGON_TOKEN_ID],
        tokenInfo: [
@@ -999,9 +1057,16 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
    ),
     .arbitrum: makeEvmChainConfig(
         title: "Arbitrum",
+        pushNotificationNetworks: [.mainnet],
+        pushNotificationCategories: .activity.union([.liquidationWarnings, .liquidations]),
         nativeToken: .ARBITRUM,
         buySwapAmountIn: "0.001",
+        onRampTokenIds: ["arbitrum:0xaf88d065e77c8cC2239327C5EDb3A432268e5831"],
         usdcTokenId: [.mainnet: "arbitrum:0xaf88d065e77c8cC2239327C5EDb3A432268e5831"],
+        additionalStablecoinIds: [
+            "arbitrum:0x6491c05A82219b8D1479057361ff1654749b876b", // USDS
+            "arbitrum:0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", // USDT0
+        ],
         defaultEnabledTokenIds: [],
         crosschainSwapTokenIds: [ARBITRUM_TOKEN_ID],
         tokenInfo: [
@@ -1019,9 +1084,16 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
     ),
     .optimism: makeEvmChainConfig(
         title: "Optimism",
+        pushNotificationNetworks: [.mainnet],
         nativeToken: .OPTIMISM,
         buySwapAmountIn: "0.001",
         isOffRampSupported: false,
+        additionalStablecoinIds: [
+            "optimism:0x4F13a96EC5C4Cf34e442b46Bbd98a0791F20edC3", // USDS
+            "optimism:0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85", // USDC
+            "optimism:0x94b008aA00579c1307B0EF2c499aD98a8ce58e58", // USDT
+            "optimism:0x01bFF41798a0BcF287b996046Ca68b395DbC1071", // USDT0
+        ],
         defaultEnabledTokenIds: [],
         crosschainSwapTokenIds: [OPTIMISM_TOKEN_ID],
         tokenInfo: [
@@ -1039,11 +1111,16 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
     ),
    .monad: makeEvmChainConfig(
        title: "Monad",
+       pushNotificationNetworks: [.mainnet],
        nativeToken: .MONAD,
        buySwapAmountIn: "10",
        isOnRampSupported: false,
        isOffRampSupported: false,
        isOnchainSwapSupported: false,
+       additionalStablecoinIds: [
+           "monad:0x754704Bc059F8C67012fEd69BC8A327a5aafb603", // USDC
+           "monad:0xe7cd86e13AC4309349F30B3435a9d337750fC82D", // USDT0
+       ],
        defaultEnabledTokenIds: [],
        crosschainSwapTokenIds: [MONAD_TOKEN_ID],
        tokenInfo: [
@@ -1061,10 +1138,15 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
    ),
    .avalanche: makeEvmChainConfig(
        title: "Avalanche",
+       pushNotificationNetworks: [.mainnet],
        nativeToken: .AVALANCHE,
        buySwapAmountIn: "0.1",
        isOnchainSwapSupported: false,
        usdtTokenId: AVALANCHE_USDT_MAINNET_TOKEN_ID,
+       additionalStablecoinIds: [
+           "avalanche:0x86Ff09db814ac346a7C6FE2Cd648F27706D1D470", // USDS
+           "avalanche:0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E", // USDC
+       ],
        defaultEnabledTokenIds: [],
        crosschainSwapTokenIds: [AVALANCHE_TOKEN_ID],
        tokenInfo: [
@@ -1083,6 +1165,8 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
    ),
     .hyperliquid: makeEvmChainConfig(
         title: "Hyperliquid",
+        pushNotificationNetworks: [.mainnet],
+        pushNotificationCategories: .activity.union([.liquidationWarnings, .liquidations]),
         nativeToken: .HYPERLIQUID,
         buySwapAmountIn: "0.1",
         isOffRampSupported: false,
@@ -1132,6 +1216,9 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         buySwapTokenInTokenId: TON_USDT_TOKEN_ID,
         buySwapAmountIn: "50",
         isOffRampSupported: false,
+        additionalStablecoinIds: [
+            "arc:0x3600000000000000000000000000000000000000", // USDC
+        ],
         defaultEnabledTokenIds: [ARC_TOKEN_ID],
         crosschainSwapTokenIds: [ARC_TOKEN_ID],
         tokenInfo: [
@@ -1173,7 +1260,7 @@ private func makeOtherChainConfig(for chain: ApiChain) -> ChainConfig {
         doesBackendSocketSupport: false,
         canImportTokens: false,
         shouldShowScamWarningIfNotEnoughGas: false,
-        doesSupportPushNotifications: false,
+        pushNotificationNetworks: [],
         feeCheckAddress: "",
         buySwap: .init(tokenInId: TONCOIN_TOKEN_ID, amountIn: "0"),
         usdtTokenId: [:],

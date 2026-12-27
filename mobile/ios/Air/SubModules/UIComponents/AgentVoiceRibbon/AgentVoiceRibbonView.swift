@@ -1,6 +1,7 @@
 import Metal
 import QuartzCore
 import UIKit
+import WalletCore
 
 @MainActor private enum AgentVoiceRibbonResources {
     static let device = MTLCreateSystemDefaultDevice()
@@ -18,8 +19,8 @@ import UIKit
 }
 
 /// A hands-free recording's voice inside the text field: a thread of light the voice spins out of the stop button,
-/// whose strands braid and glint on their crests. It runs frames only while it shows, in
-/// the foreground; with Reduce Motion it stands still and only its brightness follows the voice.
+/// whose strands braid and glint on their crests. It runs frames only while it shows, in the foreground; with Reduce
+/// Motion or the app's animations off it stands still and only its brightness follows the voice.
 public final class AgentVoiceRibbonView: UIView {
     public override static var layerClass: AnyClass { CAMetalLayer.self }
 
@@ -56,7 +57,7 @@ public final class AgentVoiceRibbonView: UIView {
             metalLayer.isOpaque = false
             metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
         }
-        model.isReduceMotion = UIAccessibility.isReduceMotionEnabled
+        model.isReduceMotion = AgentVoiceRecordingMetrics.isVoiceStill
         let center = NotificationCenter.default
         // The app is still in the background as it is about to enter the foreground, so the thread goes on once it is
         // active again
@@ -64,6 +65,7 @@ public final class AgentVoiceRibbonView: UIView {
             UIApplication.didEnterBackgroundNotification,
             UIApplication.didBecomeActiveNotification,
             UIAccessibility.reduceMotionStatusDidChangeNotification,
+            AppStorageHelper.animationsChangedNotification,
         ] {
             center.addObserver(self, selector: #selector(updatePlayback), name: name, object: nil)
         }
@@ -131,7 +133,7 @@ public final class AgentVoiceRibbonView: UIView {
     }
 
     @objc private func updatePlayback() {
-        model.isReduceMotion = UIAccessibility.isReduceMotionEnabled
+        model.isReduceMotion = AgentVoiceRecordingMetrics.isVoiceStill
         isHidden = model.isFinished
         if !isHidden && canRender {
             clock.start()

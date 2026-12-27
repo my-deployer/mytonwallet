@@ -3,10 +3,14 @@ package io.mywallet.app_air.uifutures.viewControllers.futuresPosition
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -22,6 +26,7 @@ import androidx.recyclerview.widget.RecyclerView
 import io.mywallet.app_air.icons.R
 import io.mywallet.app_air.uiassets.viewControllers.token.cells.TokenChartCell
 import io.mywallet.app_air.uicomponents.AnimationConstants
+import io.mywallet.app_air.uicomponents.base.IBottomBarHost
 import io.mywallet.app_air.uicomponents.base.ITabsVC
 import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WRecyclerViewAdapter
@@ -34,6 +39,7 @@ import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
 import io.mywallet.app_air.uicomponents.helpers.CubicBezierInterpolator
 import io.mywallet.app_air.uicomponents.helpers.SelectiveItemAnimator
 import io.mywallet.app_air.uicomponents.helpers.WFont
+import io.mywallet.app_air.uicomponents.search.ScreenSearch
 import io.mywallet.app_air.uicomponents.widgets.WButton
 import io.mywallet.app_air.uicomponents.widgets.WCell
 import io.mywallet.app_air.uicomponents.widgets.WLabel
@@ -42,16 +48,16 @@ import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uifutures.FuturesScreen
 import io.mywallet.app_air.uifutures.FuturesWalletPickerVC
-import io.mywallet.app_air.uifutures.viewControllers.futures.cells.FuturesActivityCell
+import io.mywallet.app_air.uifutures.viewControllers.futures.cells.FuturesActivityRowCell
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.FuturesOperationStatusCell
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.FuturesTransferBannerCell
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.FuturesWalletBannerView
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.pendingDepositAmount
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.FuturesOnboarding
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.FuturesStoryMediaCache
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.FuturesWalletRestriction
-import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.presentAllFuturesActivities
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.FuturesActivityEntry
 import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.presentFuturesActivity
+import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.FuturesOrderPrefill
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesEditPositionVC
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesEditPositionView
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesModifyReviewVC
@@ -60,12 +66,19 @@ import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.futuresErrorTex
 import io.mywallet.app_air.uifutures.viewControllers.futuresOpen.FuturesOpenPositionVC
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.FuturesOperationActions
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.FuturesOrderFeedback
+import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.isFeedbackFailure
+import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.isShownElsewhere
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.presentFuturesOperation
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.showFuturesOperationAlert
+import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.cells.FuturesLiquidationNoticeCell
 import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.cells.FuturesMarketOnboardingCell
 import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.cells.FuturesPositionDetailsCell
 import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.cells.FuturesPositionHeaderCell
 import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.cells.FuturesPositionInfoCell
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationDisplayData
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsPresentation
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsRouter
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsSectionCell
 import io.mywallet.app_air.uiswap.screens.swap.views.SwapHintView
 import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
@@ -73,19 +86,29 @@ import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
+import io.mywallet.app_air.walletbasecontext.utils.isSameDayAs
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.utils.IndexPath
 import io.mywallet.app_air.walletcontext.utils.VerticalImageSpan
 import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.models.MAccount
+import io.mywallet.app_air.walletcore.moshi.MApiOperation
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsOperation
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_CLOSE
+import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_INCREASE
+import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_MARGIN_REMOVAL
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_OPEN
+import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_REDUCE
+import io.mywallet.app_air.walletcore.moshi.isPerpsMarginChange
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.ExploreHistoryStore
+import io.mywallet.app_air.walletcore.stores.PerpsDemo
 import io.mywallet.app_air.walletcore.stores.PerpsStore
 import java.lang.ref.WeakReference
+import java.util.Date
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,9 +116,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 
 @SuppressLint("ViewConstructor")
-class FuturesPositionVC(context: Context, private val coin: String) :
+class FuturesPositionVC(context: Context, val coin: String) :
     WViewController(context),
     FuturesScreen,
+    IBottomBarHost,
     WRecyclerViewAdapter.WRecyclerViewDataSource,
     FuturesPositionVM.Delegate {
     @Suppress("PropertyName")
@@ -105,6 +129,11 @@ class FuturesPositionVC(context: Context, private val coin: String) :
 
     override val additionalBottomGradientHeight: Int
         get() = actionAreaHeight + BUTTONS_BOTTOM_MARGIN.dp
+
+    // The buttons, or the wallet's banner in their place, as on iOS
+    override val bottomBarTop: Int
+        get() = (navigationController?.getSystemBars()?.bottom ?: 0) +
+            additionalBottomGradientHeight
 
     private val actionAreaHeight: Int
         get() = when {
@@ -169,12 +198,14 @@ class FuturesPositionVC(context: Context, private val coin: String) :
         WeakReference(this),
         arrayOf(
             HEADER_CELL,
+            OPERATIONS_CELL,
             ADDING_BANNER_CELL,
-            ORDER_FAILURE_CELL,
+            ENDED_ORDER_CELL,
+            LIQUIDATION_CELL,
             DETAILS_CELL,
             CHART_CELL,
             INFO_CELL,
-            ACTIVITY_CELL,
+            ACTIVITY_ROW_CELL,
             ONBOARDING_CELL
         )
     ).apply {
@@ -193,6 +224,8 @@ class FuturesPositionVC(context: Context, private val coin: String) :
             layoutManager = LinearLayoutManager(context)
             itemAnimator = SelectiveItemAnimator().apply {
                 setAll(WGlobalStorage.getAreAnimationsActive())
+                // The position's hero and details fade in as the market's rows make way for them
+                addsWithMoves = true
             }
             clipToPadding = false
             addOnScrollListener(scrollListener)
@@ -201,7 +234,11 @@ class FuturesPositionVC(context: Context, private val coin: String) :
 
     private var chartCell: TokenChartCell? = null
     private var infoCell: FuturesPositionInfoCell? = null
-    private var displayedRows: List<WCell.Type> = emptyList()
+    private var displayedItems: List<Item> = emptyList()
+
+    // The trades the card of Activity lists, and the row of the list its first trade takes
+    private var displayedActivities: List<FuturesActivityEntry> = emptyList()
+    private var firstActivityRow = -1
     private var shownMarketMode: Boolean? = null
     private var modeAnimator: ValueAnimator? = null
 
@@ -239,6 +276,31 @@ class FuturesPositionVC(context: Context, private val coin: String) :
         }
     }
 
+    // Disabled by the region, a button shows a lock, and a tap on it explains the limit
+    private var isEditLocked = false
+    private var isCloseLocked = false
+
+    // A disabled button takes no taps, so these cover the locked ones
+    private val editLockTapView = lockTapView(
+        io.mywallet.app_air.uifutures.R.id.futures_market_long_lock
+    ) { editButton }
+    private val closeLockTapView = lockTapView(
+        io.mywallet.app_air.uifutures.R.id.futures_market_short_lock
+    ) { closeButton }
+
+    private val lockTip = FuturesLockTipView(context)
+
+    // Hides the tip on the first touch anywhere and lets the touch through, so a scroll starts
+    @SuppressLint("ClickableViewAccessibility")
+    private val lockTipDismissView = View(context).apply {
+        id = View.generateViewId()
+        isGone = true
+        setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) hideLockTip()
+            false
+        }
+    }
+
     private val noticeHint = SwapHintView(context, topPadding = 10) {}
 
     // Pads the hint off the buttons, so the gap goes with it when it hides
@@ -253,7 +315,11 @@ class FuturesPositionVC(context: Context, private val coin: String) :
         addView(noticeView, ViewGroup.LayoutParams(0, WRAP_CONTENT))
         addView(editButton, ViewGroup.LayoutParams(0, WRAP_CONTENT))
         addView(closeButton, ViewGroup.LayoutParams(0, WRAP_CONTENT))
+        addView(editLockTapView, ViewGroup.LayoutParams(0, 0))
+        addView(closeLockTapView, ViewGroup.LayoutParams(0, 0))
         setConstraints {
+            edgeToEdge(editLockTapView, editButton)
+            edgeToEdge(closeLockTapView, closeButton)
             toTop(noticeView)
             toCenterX(noticeView)
             topToBottom(editButton, noticeView)
@@ -282,10 +348,37 @@ class FuturesPositionVC(context: Context, private val coin: String) :
         }
     }
 
+    // The app's search, folded into a circle before Long and Short, as the token screen's before Buy and Sell
+    private val search = ScreenSearch(
+        this,
+        io.mywallet.app_air.uifutures.R.id.futures_market_search,
+        isShown = false,
+        look = ScreenSearch.Look(
+            heightDp = BUTTON_HEIGHT,
+            bottomMarginDp = BUTTONS_BOTTOM_MARGIN,
+            // Where Long and Short's row starts and ends in the market
+            sideMarginDp = { BUTTONS_HORIZONTAL_MARGIN + SIDE_BUTTONS_EXTRA_INSET }
+        ),
+        // Long and Short give way to the field as it grows over them, with the views over their locks, which TalkBack
+        // reads until they are fully transparent
+        onUnfolded = { progress ->
+            val buttonsAlpha = (1f - progress * 2f).coerceAtLeast(0f)
+            editButton.alpha = buttonsAlpha
+            closeButton.alpha = buttonsAlpha
+            editLockTapView.alpha = buttonsAlpha
+            closeLockTapView.alpha = buttonsAlpha
+        }
+    )
+
+    // Whether the buttons read Long and Short, which the search goes before
+    private var areMarketButtonsShown = false
+
     override fun didSetupViews() {
         super.didSetupViews()
         buttonsView.bringToFront()
         walletBanner.bringToFront()
+        lockTipDismissView.bringToFront()
+        lockTip.bringToFront()
     }
 
     override fun setupViews() {
@@ -294,9 +387,15 @@ class FuturesPositionVC(context: Context, private val coin: String) :
         view.addView(recyclerView, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         view.addView(buttonsView, ViewGroup.LayoutParams(0, WRAP_CONTENT))
         view.addView(walletBanner, ViewGroup.LayoutParams(0, WRAP_CONTENT))
+        view.addView(lockTipDismissView, ViewGroup.LayoutParams(0, 0))
+        view.addView(lockTip, ViewGroup.LayoutParams(0, WRAP_CONTENT))
+        search.setupViews()
         view.setConstraints {
             allEdges(recyclerView)
-            toCenterX(buttonsView, BUTTONS_HORIZONTAL_MARGIN)
+            allEdges(lockTipDismissView)
+            startToStart(lockTip, buttonsView)
+            endToEnd(lockTip, buttonsView)
+            bottomToTop(lockTip, buttonsView, LOCK_TIP_SPACING)
         }
         positionVM.start()
         updateTitle()
@@ -306,13 +405,23 @@ class FuturesPositionVC(context: Context, private val coin: String) :
 
     override fun viewWillAppear() {
         super.viewWillAppear()
+        search.searchResume.onShown()
         positionVM.refresh()
         positionVM.startPolling()
     }
 
+    override fun viewDidAppear() {
+        super.viewDidAppear()
+        val accountId = marketAccount.accountId ?: return
+        val market = PerpsStore.assetsByCoin[coin] ?: return
+        ExploreHistoryStore.saveFuturesMarketVisit(accountId, market.id)
+    }
+
     override fun viewWillDisappear() {
+        search.searchResume.onHidden()
         super.viewWillDisappear()
         positionVM.stopPolling()
+        hideLockTip()
     }
 
     override fun viewDidEnterForeground() {
@@ -323,6 +432,7 @@ class FuturesPositionVC(context: Context, private val coin: String) :
             accountId?.let(::bindTradingWallet)
         }
         super.viewDidEnterForeground()
+        search.searchResume.onShown()
     }
 
     override fun updateTheme() {
@@ -330,6 +440,10 @@ class FuturesPositionVC(context: Context, private val coin: String) :
         view.setBackgroundColor(WColor.SecondaryBackground.color)
         rvAdapter.updateTheme()
         walletBanner.updateTheme()
+        lockTip.updateTheme()
+        search.updateTheme()
+        // The lock takes the color of the button's text
+        if (shownMarketMode != null && modeAnimator == null) updateButtons()
         // Solid, as the notice floats over the scrolling content
         noticeHint.setBackgroundColor(
             ColorUtils.blendARGB(WColor.Background.color, WColor.Orange.color, NOTICE_TINT),
@@ -342,25 +456,41 @@ class FuturesPositionVC(context: Context, private val coin: String) :
     override fun insetsUpdated() {
         super.insetsUpdated()
         val bottomInset = navigationController?.getSystemBars()?.bottom ?: 0
+        val startInset = additionalTabletPadding + systemBarStartInset
         view.setConstraints {
+            toStartPx(buttonsView, BUTTONS_HORIZONTAL_MARGIN.dp + startInset)
+            toEndPx(buttonsView, BUTTONS_HORIZONTAL_MARGIN.dp + systemBarEndInset)
             toBottomPx(buttonsView, bottomInset + BUTTONS_BOTTOM_MARGIN.dp)
             toBottomPx(walletBanner, bottomInset + BUTTONS_BOTTOM_MARGIN.dp)
-            toStartPx(walletBanner, ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarStartInset)
+            toStartPx(walletBanner, ViewConstants.HORIZONTAL_PADDINGS.dp + startInset)
             toEndPx(walletBanner, ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarEndInset)
         }
         recyclerView.setPaddingLocalized(
-            additionalTabletPadding + systemBarStartInset,
+            startInset,
             navigationBar?.calculatedMinHeight ?: 0,
             systemBarEndInset,
             bottomInset + 2 * BUTTONS_BOTTOM_MARGIN.dp + actionAreaHeight
         )
+        // Above the navigation bar, so the search's results, which open under the field, cover the whole screen
+        search.insetsUpdated()
+        lockTipDismissView.bringToFront()
+        lockTip.bringToFront()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldW: Int, oldH: Int) {
+        super.onSizeChanged(w, h, oldW, oldH)
+        search.onSizeChanged(w, oldW)
     }
 
     override fun scrollToTop() {
         recyclerView.smoothScrollToPosition(0)
     }
 
+    override fun onBackPressed(): Boolean = search.onBackPressed() && super.onBackPressed()
+
     override fun onDestroy() {
+        search.onDestroy()
+        retryHandler.removeCallbacksAndMessages(null)
         scope.cancel()
         positionVM.onDestroy()
         modeAnimator?.cancel()
@@ -372,6 +502,17 @@ class FuturesPositionVC(context: Context, private val coin: String) :
         super.onDestroy()
     }
 
+    /** The search goes before Long and Short; a position's buttons and the wallet's banner take the whole row. */
+    private fun updateSearchVisibility() {
+        if (!search.isAvailable) return
+        val isShown = areMarketButtonsShown && buttonsView.visibility == View.VISIBLE
+        if (search.isShown == isShown) return
+        search.isShown = isShown
+        buttonsView.setConstraints {
+            toStartPx(editButton, if (isShown) BUTTON_HEIGHT.dp + BUTTONS_SPACING.toInt().dp else 0)
+        }
+    }
+
     override fun positionUpdated() {
         updateTitle()
         updateMode()
@@ -380,12 +521,121 @@ class FuturesPositionVC(context: Context, private val coin: String) :
         reloadRows()
     }
 
+    // An order that stopped, made again here once this screen has come in and settled, and when to stop waiting
+    private var pendingRetry: MApiOperation.Order? = null
+    private var onRetryPresented: (() -> Unit)? = null
+    private var retryDeadline = 0L
+    private val retryHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * Makes an order that stopped again from here: its form over this screen, filled in with what it asked for, or the
+     * review of the close for a close. The form comes once this screen is on top, settled, with nothing over it and its
+     * data in, however long its push takes, for up to 2 s. [onPresented] runs once it has come up.
+     */
+    fun retryOrder(order: MApiOperation.Order, onPresented: () -> Unit = {}) {
+        pendingRetry = order
+        onRetryPresented = onPresented
+        retryDeadline = SystemClock.uptimeMillis() + RETRY_WAIT_MS
+        retryHandler.removeCallbacksAndMessages(null)
+        retryHandler.postDelayed(::pollPendingRetry, RETRY_POLL_MS)
+    }
+
+    private fun pollPendingRetry() {
+        if (pendingRetry == null || runPendingRetry()) return
+        if (SystemClock.uptimeMillis() >= retryDeadline) {
+            // Nothing came up in the order's place, so its banner stays
+            pendingRetry = null
+            onRetryPresented = null
+            return
+        }
+        retryHandler.postDelayed(::pollPendingRetry, RETRY_POLL_MS)
+    }
+
+    // Whether the retry has run, or been dropped as nothing can be made of it here
+    private fun runPendingRetry(): Boolean {
+        val order = pendingRetry ?: return true
+        if (!isViewConfigured || isDisappeared || !isOnTop()) return false
+        if (window?.isAnimating == true ||
+            navigationController?.isTransitioning == true
+        ) {
+            return false
+        }
+        // Whether there is a position is known once the account's positions are read
+        if (PerpsStore.snapshotFor(displayedAccount.accountId) == null) return false
+        val position = positionVM.position
+        // A reduce records what should reach the wallet as its amount, so the margin it took out is its requested
+        // withdrawal
+        val amount =
+            (if (order.kind == PERPS_QUOTE_REDUCE) order.withdrawalRequestedAmount else null)
+                ?.toDoubleOrNull() ?: order.amount.toDoubleOrNull() ?: 0.0
+        when {
+            isPerpsMarginChange(order.kind) -> {
+                position ?: return false
+                pendingRetry = null
+                if (retryMargin(order)) retryPresented() else onRetryPresented = null
+            }
+
+            order.kind == PERPS_QUOTE_CLOSE -> {
+                position ?: return false
+                pendingRetry = null
+                openClosePosition()
+                retryPresented()
+            }
+
+            // An order to add to a position gone since, as one closed or liquidated, opens it again with what it was to
+            // add
+            (order.kind == PERPS_QUOTE_OPEN || order.kind == PERPS_QUOTE_INCREASE) &&
+                position == null -> {
+                if (positionVM.asset?.context?.markPx == null) return false
+                pendingRetry = null
+                // A sent deposit already paid the fees. Retry with the credited amount from the futures balance.
+                val sent = order.deposit?.txHash != null
+                val budget = if (sent) amount else order.spendBudget?.toDoubleOrNull() ?: amount
+                openNewPosition(
+                    order.side ?: MApiPerpsSide.LONG,
+                    FuturesOrderPrefill(
+                        budget,
+                        order.leverage,
+                        order.deposit?.tokenId.takeUnless { sent },
+                        isFromBalance = sent
+                    )
+                )
+                retryPresented()
+            }
+
+            position != null -> {
+                if (position.asset == null || position.markPrice == null) return false
+                pendingRetry = null
+                // The form of a position takes the margin it should come to
+                val target = if (order.kind == PERPS_QUOTE_REDUCE) {
+                    (position.invested - amount).coerceAtLeast(0.0)
+                } else {
+                    position.invested + amount
+                }
+                openEditPosition(FuturesOrderPrefill(target, null, order.deposit?.tokenId))
+                retryPresented()
+            }
+
+            else -> {
+                pendingRetry = null
+                onRetryPresented = null
+            }
+        }
+        return true
+    }
+
+    private fun retryPresented() {
+        onRetryPresented?.invoke()
+        onRetryPresented = null
+    }
+
     /** Moves between the market and the position layouts, like the token screen's balance mode. */
     private fun updateMode() {
         val marketMode = isMarketMode
         val previousMode = shownMarketMode
         if (previousMode == marketMode) return
         shownMarketMode = marketMode
+        hideLockTip()
         modeAnimator?.cancel()
         val target = if (marketMode) 1f else 0f
         if (previousMode == null ||
@@ -405,7 +655,7 @@ class FuturesPositionVC(context: Context, private val coin: String) :
                 val fraction = it.animatedValue as Float
                 chartCell?.iconProgress =
                     startIconProgress + (target - startIconProgress) * fraction
-                buttonsView.alpha = abs(1f - fraction * 2f)
+                setButtonsAlpha(abs(1f - fraction * 2f))
                 if (fraction >= 0.5f && !areButtonsSwapped) {
                     areButtonsSwapped = true
                     updateButtons()
@@ -413,7 +663,7 @@ class FuturesPositionVC(context: Context, private val coin: String) :
             }
             doOnEnd {
                 if (modeAnimator === it) modeAnimator = null
-                buttonsView.alpha = 1f
+                setButtonsAlpha(1f)
                 if (!areButtonsSwapped) updateButtons()
                 chartCell?.iconProgress = if (isMarketMode) 1f else 0f
             }
@@ -426,21 +676,24 @@ class FuturesPositionVC(context: Context, private val coin: String) :
      * stay are updated in place, as TokenVC updates its cells, so no change animation runs.
      */
     private fun reloadRows() {
-        val oldRows = displayedRows
-        val newRows = rows
-        displayedRows = newRows
+        val oldRows = displayedItems
+        val newRows = items
+        displayedItems = newRows
+        displayedActivities = newRows.mapNotNull { it.entry }
+        firstActivityRow = newRows.indexOfFirst { it.entry != null }
         if (oldRows.isEmpty() || newRows.isEmpty() || !view.isLaidOut) {
             rvAdapter.reloadData()
             return
         }
-        // A banner inserted above the first row would otherwise stay above the viewport
-        val isAtTop = !recyclerView.canScrollVertically(-1)
+        // A row inserted above the first one, such as a banner or the position's hero, would otherwise stay above the
+        // viewport
+        val isAtTop = isListAtTop()
         DiffUtil.calculateDiff(
             object : DiffUtil.Callback() {
                 override fun getOldListSize() = oldRows.size
                 override fun getNewListSize() = newRows.size
                 override fun areItemsTheSame(oldPos: Int, newPos: Int) =
-                    oldRows[oldPos] == newRows[newPos]
+                    oldRows[oldPos].id == newRows[newPos].id
 
                 override fun areContentsTheSame(oldPos: Int, newPos: Int) = true
             },
@@ -450,17 +703,39 @@ class FuturesPositionVC(context: Context, private val coin: String) :
         rvAdapter.updateVisibleCells()
     }
 
+    // By the first row's place rather than `canScrollVertically`, which skips a row with no height, such as the
+    // banners' row without banners, and so takes a list at its top for one scrolled down
+    private fun isListAtTop(): Boolean {
+        val firstRow = recyclerView.layoutManager?.findViewByPosition(0) ?: return false
+        return firstRow.top >= recyclerView.paddingTop
+    }
+
     /** No position is open in this market, so the screen shows the market and offers to open one. */
     private val isMarketMode: Boolean
         get() = positionVM.position == null
 
-    private val longTitle by lazy { sideTitle(R.drawable.ic_futures_long, "Long") }
-    private val shortTitle by lazy { sideTitle(R.drawable.ic_futures_short, "Short") }
+    private val longTitle by lazy {
+        iconTitle(R.drawable.ic_futures_long, "Long", WColor.TextOnTint.color)
+    }
+    private val shortTitle by lazy {
+        iconTitle(R.drawable.ic_futures_short, "Short", WColor.TextOnTint.color)
+    }
 
-    private fun sideTitle(icon: Int, title: String): CharSequence {
+    // The colors of the disabled text of a primary and a secondary button
+    private val lockedPrimaryTint get() = WColor.TextOnTint.color.colorWithAlpha(166)
+    private val lockedSecondaryTint get() = WColor.Tint.color.colorWithAlpha(128)
+
+    private val lockedLongTitle by lazy {
+        iconTitle(R.drawable.ic_lock, "Long", lockedPrimaryTint)
+    }
+    private val lockedShortTitle by lazy {
+        iconTitle(R.drawable.ic_lock, "Short", lockedPrimaryTint)
+    }
+
+    private fun iconTitle(icon: Int, title: String, tint: Int): CharSequence {
         val text = LocaleController.getString(title)
         val drawable = context.getDrawableCompat(icon)?.mutate() ?: return text
-        drawable.setTint(WColor.TextOnTint.color)
+        drawable.setTint(tint)
         drawable.setBounds(0, 0, SIDE_ICON_SIZE.dp, SIDE_ICON_SIZE.dp)
         return SpannableStringBuilder()
             .append(
@@ -471,22 +746,41 @@ class FuturesPositionVC(context: Context, private val coin: String) :
             .append(text)
     }
 
+    private fun setButtonsAlpha(alpha: Float) {
+        buttonsView.alpha = alpha
+        if (search.isAvailable) search.fieldView.alpha = alpha
+    }
+
     private fun updateButtons() {
+        areMarketButtonsShown = isMarketMode
         val sideInset = if (isMarketMode) SIDE_BUTTONS_EXTRA_INSET.dp else 0
         buttonsView.setPaddingRelative(sideInset, 0, sideInset, 0)
         if (isMarketMode) {
             editButton.type = WButton.Type.PRIMARY
             editButton.customTint = WColor.Buy.color
-            editButton.text = longTitle
+            editButton.text = if (isEditLocked) lockedLongTitle else longTitle
             closeButton.customTint = WColor.Sell.color
-            closeButton.text = shortTitle
+            closeButton.text = if (isCloseLocked) lockedShortTitle else shortTitle
         } else {
             editButton.type = WButton.Type.SECONDARY_WITH_BACKGROUND
             editButton.customTint = null
-            editButton.text = LocaleController.getString("Edit Position")
+            editButton.text = if (isEditLocked) {
+                iconTitle(R.drawable.ic_lock, "Edit Position", lockedSecondaryTint)
+            } else {
+                LocaleController.getString("Edit Position")
+            }
             closeButton.customTint = null
-            closeButton.text = LocaleController.getString("Close Position")
+            closeButton.text = if (isCloseLocked) {
+                iconTitle(R.drawable.ic_lock, "Close Position", lockedPrimaryTint)
+            } else {
+                LocaleController.getString("Close Position")
+            }
         }
+        editLockTapView.isGone = !isEditLocked
+        closeLockTapView.isGone = !isCloseLocked
+        editLockTapView.contentDescription = editButton.text?.toString()?.trim()
+        closeLockTapView.contentDescription = closeButton.text?.toString()?.trim()
+        updateSearchVisibility()
     }
 
     private fun updateAvailability() {
@@ -499,24 +793,33 @@ class FuturesPositionVC(context: Context, private val coin: String) :
         val regionAllowsEdit = showsWalletBanner || region.allowsEntry
         val regionAllowsClose = showsWalletBanner ||
             if (isMarketMode) region.allowsEntry else region.allowsClose
-        val notice = when {
-            isAssetUnavailable -> LocaleController.getString(
+        val notice = if (isAssetUnavailable) {
+            LocaleController.getString(
                 positionVM.asset?.tradingAvailability?.reason ?: "PerpsTradingUnavailable"
             )
-
-            !regionAllowsEdit -> region.refusalCode?.let(LocaleController::getString)
-
-            else -> null
+        } else {
+            null
+        }
+        val isEditLocked = !isAssetUnavailable && !regionAllowsEdit
+        val isCloseLocked = !isAssetUnavailable && !regionAllowsClose
+        if (isEditLocked != this.isEditLocked || isCloseLocked != this.isCloseLocked) {
+            this.isEditLocked = isEditLocked
+            this.isCloseLocked = isCloseLocked
+            hideLockTip()
+            if (shownMarketMode != null && modeAnimator == null) updateButtons()
         }
         val needsInsetsUpdate = walletBanner.isGone == showsWalletBanner
-        if (restriction != null) walletBanner.configure(restriction)
+        if (restriction != null) walletBanner.configure(restriction.title, restriction.message)
         walletBanner.isGone = !showsWalletBanner
         buttonsView.visibility = when {
             showsWalletBanner -> View.GONE
             positionVM.asset == null -> View.INVISIBLE
             else -> View.VISIBLE
         }
-        editButton.isEnabled = !isAssetUnavailable && regionAllowsEdit
+        updateSearchVisibility()
+        editButton.isEnabled =
+            !isAssetUnavailable && regionAllowsEdit &&
+            positionVM.position?.raw?.leverage?.type != "cross"
         closeButton.isEnabled = !isAssetUnavailable && regionAllowsClose
         if (notice != null) noticeHint.configure(title = "", message = notice, actionTitle = "")
         noticeView.isGone = notice == null
@@ -525,18 +828,52 @@ class FuturesPositionVC(context: Context, private val coin: String) :
         }
     }
 
-    /** An unsettled order blocks another, so its status opens in place of a new review. */
+    private fun lockTapView(viewId: Int, button: () -> WButton) = View(context).apply {
+        id = viewId
+        isGone = true
+        isClickable = true
+        setOnClickListener { showLockTip(button()) }
+    }
+
+    private fun showLockTip(button: WButton) {
+        val text = ConfigStore.perpsRegionAccess.refusalCode?.let(LocaleController::getString)
+            ?: return
+        lockTip.show(text, button)
+        lockTipDismissView.isGone = false
+    }
+
+    private fun hideLockTip() {
+        lockTip.hide()
+        lockTipDismissView.isGone = true
+    }
+
+    /**
+     * For a conflicting order on this market, show its status instead of a new review.
+     * For other markets and withdrawals, show only the pending alert.
+     */
     private fun presentPendingOperation(assetId: String? = null, kind: String? = null): Boolean {
         val accountId = displayedAccount.accountId ?: return false
-        val operation = PerpsStore.pendingOperation(accountId, assetId, kind) ?: return false
-        if (DEBUG_MODE) {
-            presentFuturesOperation(operation)
+        // A close starts with its proceeds kept in the Futures Balance
+        val operation =
+            PerpsStore.pendingOperation(accountId, assetId, kind, withdrawsToWallet = false)
+                ?: return false
+        if (assetId != null && operation.assetId != assetId) {
+            showAlert(null, LocaleController.getString("PerpsOperationPending"))
         } else {
-            val actions = operationActions?.takeIf { it.accountId == accountId }
-                ?: FuturesOperationActions(this, accountId, scope).also { operationActions = it }
-            showFuturesOperationAlert(operation, actions)
+            presentOperation(operation)
         }
         return true
+    }
+
+    private fun presentOperation(operation: MApiPerpsOperation) {
+        if (DEBUG_MODE) {
+            presentFuturesOperation(operation)
+            return
+        }
+        val actions = operationActions?.takeIf { it.accountId == operation.accountId }
+            ?: FuturesOperationActions(this, operation.accountId, scope)
+                .also { operationActions = it }
+        showFuturesOperationAlert(operation, actions)
     }
 
     /** Returns `false` after offering a trading wallet, as the shown one can't sign orders. */
@@ -591,21 +928,25 @@ class FuturesPositionVC(context: Context, private val coin: String) :
         positionVM.switchAccount(accountId)
     }
 
-    private fun openNewPosition(side: MApiPerpsSide) {
+    private fun openNewPosition(side: MApiPerpsSide, prefill: FuturesOrderPrefill? = null) {
         val asset = positionVM.asset?.takeIf { it.context?.markPx != null } ?: return
         if (presentPendingOperation(asset.id, PERPS_QUOTE_OPEN)) return
         val window = window ?: return
         val navVC = marginNavigationController(window)
-        navVC.setRoot(FuturesOpenPositionVC(context, asset, side, positionVM.displayName))
+        navVC.setRoot(
+            FuturesOpenPositionVC(
+                context,
+                asset,
+                side,
+                positionVM.displayName,
+                prefill = prefill
+            )
+        )
         window.present(navVC)
     }
 
     override fun priceDataUpdated() {
         configureChartCell()
-    }
-
-    override fun chartAnnotationsUpdated() {
-        chartCell?.annotations = positionVM.chartAnnotations
     }
 
     private val chartTitle: String
@@ -618,14 +959,51 @@ class FuturesPositionVC(context: Context, private val coin: String) :
             )
         }
 
-    private fun openEditPosition() {
+    private fun openEditPosition(prefill: FuturesOrderPrefill? = null) {
         val position = positionVM.position?.takeIf { it.asset != null && it.markPrice != null }
             ?: return
-        if (presentPendingOperation()) return
+        if (presentPendingOperation(position.assetId, PERPS_QUOTE_INCREASE)) return
         val window = window ?: return
         val navVC = marginNavigationController(window)
-        navVC.setRoot(FuturesEditPositionVC(context, position, positionVM.displayName))
+        navVC.setRoot(FuturesEditPositionVC(context, position, positionVM.displayName, prefill))
         window.present(navVC)
+    }
+
+    private fun retryMargin(order: MApiOperation.Order): Boolean {
+        val position = positionVM.position ?: return false
+        if (position.raw.leverage.type != "isolated" ||
+            positionVM.accountId != AccountStore.activeAccountId ||
+            order.assetId != position.assetId || order.side != position.side ||
+            order.leverage != position.leverage || !ensureTradingWallet() ||
+            presentPendingOperation(position.assetId)
+        ) {
+            return false
+        }
+        val current = position.collateral.toBigDecimalOrNull() ?: return false
+        val amount = order.amount.toBigDecimalOrNull()?.takeIf { it.signum() > 0 } ?: return false
+        val target = if (order.kind ==
+            PERPS_QUOTE_MARGIN_REMOVAL
+        ) {
+            current - amount
+        } else {
+            current + amount
+        }
+        if (target.signum() <= 0) {
+            showAlert(null, futuresErrorText("PerpsPositionChanged"))
+            return false
+        }
+        val window = window ?: return false
+        val nav = marginNavigationController(window)
+        nav.setRoot(
+            FuturesEditPositionVC(
+                context,
+                position,
+                positionVM.displayName,
+                marginTarget = target
+            )
+        )
+        window.present(nav)
+        return true
     }
 
     private fun marginNavigationController(window: WWindow) = object : WNavigationController(
@@ -646,7 +1024,7 @@ class FuturesPositionVC(context: Context, private val coin: String) :
     private fun openClosePosition() {
         if (closeButton.isLoading) return
         val position = positionVM.position ?: return
-        if (presentPendingOperation(position.asset?.id, PERPS_QUOTE_CLOSE)) return
+        if (presentPendingOperation(position.assetId, PERPS_QUOTE_CLOSE)) return
         closeButton.isLoading = true
         positionVM.prepareClose { result ->
             closeButton.isLoading = false
@@ -707,73 +1085,108 @@ class FuturesPositionVC(context: Context, private val coin: String) :
         navigationBar?.setCenteredTitleView(positionTitleView, animated = false)
     }
 
-    private val replayOnboarding
-        get() = PerpsStore.onboarding?.takeIf { it.stories.isNotEmpty() }
-
     private val marketAssetId get() = positionVM.position?.assetId ?: positionVM.asset?.id
 
-    private val orderFailure
+    /** The market's order that failed, or whose outcome stayed unknown */
+    private val endedOrder
         get() = marketAssetId?.let {
             FuturesOrderFeedback.get(window)?.failureFor(positionVM.accountId, it)
+                ?: PerpsStore.unconfirmedOrder(positionVM.accountId, it)
         }
 
+    // An order the SDK records shows among the operation banners above instead, as on Futures home
     private val pendingDepositAmount
-        get() = PerpsStore.pendingOperation(positionVM.accountId)
-            ?.takeIf { it.assetId == marketAssetId }
+        get() = PerpsStore.pendingOperation(positionVM.accountId, marketAssetId)
+            ?.takeIf { it.assetId == marketAssetId && !it.isShownElsewhere }
             ?.takeUnless { FuturesOrderFeedback.get(window)?.hidesBanner(it) == true }
             ?.pendingDepositAmount
 
+    // The banners of the market's orders that run as long operations or stopped, at the top of the page
+    private val operationBanners: List<OperationDisplayData>
+        get() {
+            val assetId = marketAssetId ?: return emptyList()
+            return OperationsPresentation.makeBanners(positionVM.accountId) {
+                it.order?.assetId == assetId
+            }
+        }
+
     private val rows: List<WCell.Type>
         get() {
-            val onboardingRow = ONBOARDING_CELL.takeIf {
-                (!isMarketMode || walletRestriction == null) && replayOnboarding != null
-            }
+            // How Futures Work stands above the activity, which loads older trades as the list scrolls, so it never ends
+            val onboardingRow = ONBOARDING_CELL
+            // The row stays without banners, so a banner's room opens and closes in it
+            val operationsRow = OPERATIONS_CELL
+            val hasActivity = positionVM.activities.isNotEmpty()
             val feedbackRow = when {
                 pendingDepositAmount != null -> ADDING_BANNER_CELL
-                orderFailure != null -> ORDER_FAILURE_CELL
+                endedOrder != null -> ENDED_ORDER_CELL
                 else -> null
             }
             if (isMarketMode) {
                 if (positionVM.asset == null) return emptyList()
                 return listOfNotNull(
+                    operationsRow,
                     feedbackRow,
                     CHART_CELL.takeIf { positionVM.chartToken != null },
                     INFO_CELL,
-                    ACTIVITY_CELL.takeIf { positionVM.activities.isNotEmpty() },
-                    onboardingRow
+                    onboardingRow,
+                    ACTIVITY_CARD.takeIf { hasActivity }
                 )
             }
+            // A position's banners show under its hero, as on iOS
             return listOfNotNull(
                 HEADER_CELL,
+                operationsRow,
                 feedbackRow,
+                LIQUIDATION_CELL.takeIf {
+                    positionVM.position?.isNearLiquidation == true ||
+                        (positionVM.position != null && PerpsDemo.isLiquidationRiskForced)
+                },
                 DETAILS_CELL,
                 CHART_CELL.takeIf { positionVM.chartToken != null },
                 INFO_CELL.takeIf {
                     positionVM.position?.asset != null || positionVM.description != null
                 },
-                ACTIVITY_CELL.takeIf { positionVM.activities.isNotEmpty() },
-                onboardingRow
+                onboardingRow,
+                ACTIVITY_CARD.takeIf { hasActivity }
             )
+        }
+
+    /**
+     * The rows, with the card of Activity as a row for each of the market's trades loaded so far, under the dates of
+     * their days with no title over them
+     */
+    private val items: List<Item>
+        get() = rows.flatMap { type ->
+            if (type != ACTIVITY_CARD) return@flatMap listOf(Item(type, type.value.toString()))
+            positionVM.activities.map { Item(ACTIVITY_ROW_CELL, it.key, it) }
         }
 
     override fun recyclerViewNumberOfSections(rv: RecyclerView): Int = 1
 
-    override fun recyclerViewNumberOfItems(rv: RecyclerView, section: Int): Int = displayedRows.size
+    override fun recyclerViewNumberOfItems(rv: RecyclerView, section: Int): Int =
+        displayedItems.size
 
     override fun recyclerViewCellItemId(rv: RecyclerView, indexPath: IndexPath): String =
-        displayedRows[indexPath.row].value.toString()
+        displayedItems[indexPath.row].id
 
     override fun recyclerViewCellType(rv: RecyclerView, indexPath: IndexPath): WCell.Type =
-        displayedRows[indexPath.row]
+        displayedItems[indexPath.row].type
 
     override fun recyclerViewCellView(rv: RecyclerView, cellType: WCell.Type): WCell =
         when (cellType) {
             HEADER_CELL -> FuturesPositionHeaderCell(context)
 
+            OPERATIONS_CELL -> OperationsSectionCell(context) { this }
+
             ADDING_BANNER_CELL -> FuturesTransferBannerCell(context)
 
-            ORDER_FAILURE_CELL -> FuturesOperationStatusCell(context) {
-                orderFailure?.let { operation ->
+            ENDED_ORDER_CELL -> FuturesOperationStatusCell(context) {
+                endedOrder?.let { operation ->
+                    if (!operation.isFeedbackFailure) {
+                        presentOperation(operation)
+                        return@let
+                    }
                     showAlert(
                         FuturesOrderFeedback.label(operation, FuturesOrderFeedback.Stage.FAILURE),
                         futuresErrorText(operation.error.orEmpty()),
@@ -783,6 +1196,8 @@ class FuturesPositionVC(context: Context, private val coin: String) :
                     )
                 }
             }
+
+            LIQUIDATION_CELL -> FuturesLiquidationNoticeCell(context)
 
             DETAILS_CELL -> FuturesPositionDetailsCell(context) { title, text ->
                 showAlert(title, text)
@@ -795,8 +1210,7 @@ class FuturesPositionVC(context: Context, private val coin: String) :
                 onAnalyze = null,
                 onHeightChange = null,
                 title = chartTitle,
-                isExpandedByDefault = true,
-                isPricedInUsd = true
+                isFuturesChart = true
             ).also {
                 it.iconProgress = if (isMarketMode) 1f else 0f
                 chartCell = it
@@ -806,20 +1220,24 @@ class FuturesPositionVC(context: Context, private val coin: String) :
                 showAlert(title, text)
             }.also { infoCell = it }
 
-            ONBOARDING_CELL -> FuturesMarketOnboardingCell(context) {
+            ONBOARDING_CELL -> FuturesMarketOnboardingCell(context) { source ->
                 val window = window ?: return@FuturesMarketOnboardingCell
-                val onboarding = replayOnboarding ?: return@FuturesMarketOnboardingCell
-                FuturesOnboarding.makeStoriesView(window, onboarding).present()
-            }.also {
-                // Stories opened from here start with their media on disk, as from Futures home
-                replayOnboarding?.let { onboarding ->
-                    FuturesStoryMediaCache.prefetch(context, onboarding.stories) {}
+                // A tile of this market leaves its screen as it is
+                val stories = FuturesOnboarding.makeStoriesView(window) { coin ->
+                    if (coin != this@FuturesPositionVC.coin) {
+                        navigationController?.push(FuturesPositionVC(context, coin))
+                    }
                 }
+                stories.presentationSource = source
+                stories.present()
             }
 
-            else -> FuturesActivityCell(context, ::presentFuturesActivity) {
-                presentAllFuturesActivities(coin)
-            }
+            else -> FuturesActivityRowCell(
+                context,
+                ::presentFuturesActivity,
+                onOperationTap = { OperationsRouter.open(this, it) },
+                drawsCard = true
+            )
         }
 
     override fun recyclerViewConfigureCell(
@@ -831,9 +1249,13 @@ class FuturesPositionVC(context: Context, private val coin: String) :
         when (val cell = cellHolder.cell) {
             is FuturesPositionHeaderCell -> position?.let(cell::configure)
 
+            is OperationsSectionCell -> cell.configure(operationBanners)
+
             is FuturesTransferBannerCell -> pendingDepositAmount?.let(cell::configureDeposit)
 
-            is FuturesOperationStatusCell -> orderFailure?.let(cell::configure)
+            is FuturesOperationStatusCell -> endedOrder?.let(cell::configure)
+
+            is FuturesLiquidationNoticeCell -> position?.let(cell::configure)
 
             is FuturesPositionDetailsCell -> position?.let(cell::configure)
 
@@ -848,16 +1270,53 @@ class FuturesPositionVC(context: Context, private val coin: String) :
                 isCollapsible = !isMarketMode
             )
 
-            is FuturesMarketOnboardingCell -> cell.configure()
-
-            is FuturesActivityCell -> cell.configure(
-                positionVM.activities,
-                bottomSpacing = if (ONBOARDING_CELL in displayedRows) ViewConstants.GAP else 0,
-                showsAll = positionVM.hasMoreActivities,
-                animatesChanges = WGlobalStorage.getAreAnimationsActive()
+            is FuturesMarketOnboardingCell -> cell.configure(
+                bottomSpacing = if (ACTIVITY_CARD in rows) ViewConstants.GAP else 0
             )
+
+            is FuturesActivityRowCell ->
+                configureActivityRow(cell, indexPath.row - firstActivityRow)
         }
     }
+
+    /**
+     * Each trade of the market under the date of its day when it is the first of that day, as the token screen lists its
+     * activity, and older trades load as the list nears its end
+     */
+    private fun configureActivityRow(cell: FuturesActivityRowCell, index: Int) {
+        val activities = displayedActivities
+        val activity = activities.getOrNull(index) ?: return
+        if (index >= activities.size - LOAD_MORE_THRESHOLD && positionVM.hasMoreActivities) {
+            positionVM.loadMoreActivities()
+        }
+        val isLast = index == activities.lastIndex
+        val positioning = FuturesActivityRowCell.Positioning(
+            isFirst = index == 0,
+            isFirstInDay = index == 0 ||
+                !Date(activity.time).isSameDayAs(Date(activities[index - 1].time)),
+            isLast = isLast,
+            isAdded = false,
+            isAddedAsNewDay = false
+        )
+        when (activity) {
+            is FuturesActivityEntry.Trade ->
+                cell.configure(
+                    activity.fill,
+                    positioning,
+                    activity.withdrawalStop,
+                    activity.failedOrder
+                )
+
+            is FuturesActivityEntry.Order -> cell.configure(activity.operation, positioning)
+        }
+    }
+
+    /** A row of the list: one of its cells, or one of the market's trades in the card of Activity */
+    private class Item(
+        val type: WCell.Type,
+        val id: String,
+        val entry: FuturesActivityEntry? = null
+    )
 
     /**
      * The cell sizes its chart and loading indicator from its own width, so it is inset by margins
@@ -874,27 +1333,42 @@ class FuturesPositionVC(context: Context, private val coin: String) :
 
     private fun configureChartCell() {
         val token = positionVM.chartToken ?: return
-        chartCell?.configure(token, positionVM.historyData, positionVM.selectedPeriod)
-        chartCell?.annotations = positionVM.chartAnnotations
+        chartCell?.configure(
+            token,
+            positionVM.historyData?.toFuturesCurrency(),
+            positionVM.selectedPeriod,
+            positionVM.chartAnnotations,
+            isHistoryRestored = positionVM.isHistoryRestored
+        )
     }
 
     private companion object {
         const val SIDE_ICON_SIZE = 20
+        const val RETRY_POLL_MS = 100L
+        const val RETRY_WAIT_MS = 2_000L
         val HEADER_CELL = WCell.Type(1)
         val DETAILS_CELL = WCell.Type(2)
         val CHART_CELL = WCell.Type(3)
         val INFO_CELL = WCell.Type(4)
-        val ACTIVITY_CELL = WCell.Type(5)
+
+        // Where the card of Activity goes among the rows, as its trades
+        val ACTIVITY_CARD = WCell.Type(5)
+
         val ONBOARDING_CELL = WCell.Type(6)
         val ADDING_BANNER_CELL = WCell.Type(7)
-        val ORDER_FAILURE_CELL = WCell.Type(8)
+        val ENDED_ORDER_CELL = WCell.Type(8)
+        val LIQUIDATION_CELL = WCell.Type(9)
+        val OPERATIONS_CELL = WCell.Type(10)
+        val ACTIVITY_ROW_CELL = WCell.Type(12)
+        const val LOAD_MORE_THRESHOLD = 20
 
         const val BUTTON_HEIGHT = 50
         const val BUTTONS_SPACING = 12f
-        const val BUTTONS_HORIZONTAL_MARGIN = 16f
+        const val BUTTONS_HORIZONTAL_MARGIN = 16
         const val SIDE_BUTTONS_EXTRA_INSET = 4
         const val BUTTONS_BOTTOM_MARGIN = 16
         const val NOTICE_BOTTOM_PADDING = 12
+        const val LOCK_TIP_SPACING = 8f
 
         // The share of the alert color in the notice, as iOS tints it
         const val NOTICE_TINT = 0.12f

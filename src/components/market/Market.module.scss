@@ -27,8 +27,11 @@ $section-inset: var(--market-section-inset, 1rem);
     // Mirrors `standaloneWrapper` of `LandscapeLayout`, which the market leaves at the full column width
     width: calc(100% - 1rem);
     max-width: v.$landscapeBlockMaxWidth;
-    border-radius: var(--border-radius-default);
+    border-radius: var(--border-radius-block);
+
     background-color: var(--background-color);
+
+    corner-shape: squircle;
   }
 }
 
@@ -66,9 +69,9 @@ $section-inset: var(--market-section-inset, 1rem);
   align-items: baseline;
   justify-content: space-between;
 
-  padding: 0 $section-inset 0.625rem;
+  padding: 0 var(--market-title-inset, #{$section-inset}) 0.625rem;
 
-  @include mixins.adapt-padding-to-scrollbar($section-inset);
+  @include mixins.adapt-padding-to-scrollbar(var(--market-title-inset, #{$section-inset}));
 }
 
 .sectionTitle {
@@ -102,12 +105,17 @@ $section-inset: var(--market-section-inset, 1rem);
   border-radius: 1.625rem;
   background-color: var(--color-background-first);
 
+  corner-shape: squircle;
+
   @include mixins.respond-above(xs) {
     border-radius: 1.5rem;
-    background-color: var(--color-background-first-disabled);
+    // A shade off the panel of the showcase. A showcase on the page sets the color of the cards around it.
+    background-color: var(--market-card-background, var(--color-background-first-disabled));
+
+    corner-shape: squircle;
 
     :global(html.theme-dark) & {
-      background-color: var(--color-background-first);
+      background-color: var(--market-card-background, var(--color-background-first));
     }
   }
 }
@@ -139,13 +147,13 @@ $section-inset: var(--market-section-inset, 1rem);
   display: flex;
   gap: 1rem;
 
-  padding-inline-start: $section-inset;
+  padding-inline-start: var(--market-inset, #{$section-inset});
 
   &::-webkit-scrollbar {
     display: none;
   }
 
-  @include mixins.adapt-padding-to-scrollbar($section-inset);
+  @include mixins.adapt-padding-to-scrollbar(var(--market-inset, #{$section-inset}));
 
   @include mixins.respond-above(xs) {
     gap: 0.75rem;
@@ -168,8 +176,10 @@ $section-inset: var(--market-section-inset, 1rem);
   border: none;
   border-radius: 1.5rem;
 
-  background-color: rgb(var(--market-tint-rgb, 44 146 240) / 6%);
+  background-color: rgb(var(--market-tint-rgb) / 6%);
   outline: none;
+
+  corner-shape: squircle;
 
   @include mixins.transition('opacity 150ms');
 
@@ -180,7 +190,7 @@ $section-inset: var(--market-section-inset, 1rem);
   }
 
   :global(html.theme-dark) & {
-    background-color: rgb(var(--market-tint-rgb, 44 146 240) / 24%);
+    background-color: rgb(var(--market-tint-rgb) / 24%);
   }
 }
 
@@ -220,25 +230,32 @@ $section-inset: var(--market-section-inset, 1rem);
 .sparkline {
   position: absolute;
   bottom: 0;
+
   width: 100%;
   height: 2.5rem;
+
+  color: var(--sparkline-light);
+
+  :global(html.theme-dark) & {
+    color: var(--sparkline-dark);
+  }
 }
 
 .sparklineLine {
   fill: none;
-  stroke: rgb(var(--market-tint-rgb, 44 146 240));
+  stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 1.5;
 }
 
 .sparklineGradientTop {
-  stop-color: rgb(var(--market-tint-rgb, 44 146 240));
+  stop-color: currentColor;
   stop-opacity: 0.25;
 }
 
 .sparklineGradientBottom {
-  stop-color: rgb(var(--market-tint-rgb, 44 146 240));
+  stop-color: currentColor;
   stop-opacity: 0;
 }
 
@@ -248,10 +265,10 @@ $section-inset: var(--market-section-inset, 1rem);
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 1rem 0.5rem;
 
-  margin-inline-start: $section-inset;
+  margin-inline-start: var(--market-inset, #{$section-inset});
   padding: 1.25rem 0.5rem;
 
-  @include mixins.adapt-margin-to-scrollbar($section-inset);
+  @include mixins.adapt-margin-to-scrollbar(var(--market-inset, #{$section-inset}));
 
   @container (width < 30rem) {
     > :nth-child(n + 9) {
@@ -295,9 +312,9 @@ $section-inset: var(--market-section-inset, 1rem);
 
 .rows {
   overflow: hidden;
-  margin-inline-start: $section-inset;
+  margin-inline-start: var(--market-inset, #{$section-inset});
 
-  @include mixins.adapt-margin-to-scrollbar($section-inset);
+  @include mixins.adapt-margin-to-scrollbar(var(--market-inset, #{$section-inset}));
 }
 
 .row {
@@ -391,14 +408,7 @@ $section-inset: var(--market-section-inset, 1rem);
 .listSlide {
   padding-top: 0;
 
-  :global(html.with-safe-area-top) & {
-    --header-padding-top: 0.75rem;
-  }
-
-  // Fix for Opera, dead zone of 37 pixels in extension window on Windows
-  :global(html.is-windows.is-opera.is-extension) & {
-    --header-padding-top: 2.3125rem;
-  }
+  @include mixins.belowHomeToolbar();
 }
 
 .listHeader {
@@ -494,6 +504,8 @@ $section-inset: var(--market-section-inset, 1rem);
   flex: 0 0 10rem;
   height: 10rem;
   border-radius: 1.5rem;
+
+  corner-shape: squircle;
 }
 
 .gridIconSkeleton {

@@ -50,7 +50,7 @@ public extension AccountContext {
         MChainDisplayConfiguration.automaticallyVisibleChains(
             defaultOrder: account.orderedChains.map(\.0),
             visibleTokenBalances: walletTokensData?.orderedTokenBalances ?? [],
-            isGramWallet: IS_GRAM_WALLET
+            isGramWallet: IS_GRAMWALLET
         )
     }
 

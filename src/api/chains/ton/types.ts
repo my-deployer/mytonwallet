@@ -5,6 +5,7 @@ import type {
   ApiActivity,
   ApiAnyDisplayError,
   ApiEmulationResult,
+  ApiMfaRefill,
   ApiParsedPayload,
   ApiTransaction,
   ApiTransferPayload,
@@ -129,7 +130,7 @@ export type GetAddressInfoResponse = {
   frozen_hash: string;
   sync_utime: number;
   '@extra': string;
-  state: 'uninitialized' | 'active';
+  state: 'uninitialized' | 'active' | 'frozen';
 };
 
 export type ApiSubmitSingleFATransferResult = {
@@ -169,7 +170,7 @@ export type ApiCheckMultiTransactionDraftResult = (
   }
 ) & {
   parsedPayloads?: (ApiParsedPayload | undefined)[];
-  mfaRefill?: { toAddress: string; amount: bigint };
+  mfaRefill?: ApiMfaRefill;
 };
 
 export type ApiTransactionExtended = ApiTransaction & {

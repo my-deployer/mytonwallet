@@ -1,7 +1,7 @@
 import type { ApiNft } from '../../api/types';
 import type { GlobalState } from '../types';
 
-import { MW_CARDS_COLLECTION } from '../../config';
+import { MYWALLET_CARDS_COLLECTION } from '../../config';
 import { INITIAL_STATE } from '../initialState';
 import { updateAccountSettingsBackgroundNft } from './nfts';
 
@@ -16,7 +16,7 @@ function makeCard(ownerAddress: string): ApiNft {
     thumbnail: '',
     image: '',
     isOnSale: false,
-    collectionAddress: MW_CARDS_COLLECTION,
+    collectionAddress: MYWALLET_CARDS_COLLECTION,
     ownerAddress,
   } as ApiNft;
 }

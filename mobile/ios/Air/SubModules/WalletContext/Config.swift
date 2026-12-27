@@ -2,7 +2,7 @@
 import Foundation
 
 public let SINGLETON_TABLE_ROW_ID: Int64 = 0
-public var IS_GRAM_WALLET: Bool {
+public var IS_GRAMWALLET: Bool {
     Bundle.main.bundleIdentifier?.hasPrefix("io.gramwallet.") == true
 }
 
@@ -13,8 +13,12 @@ public var IS_PREVIEW_APP: Bool {
 
 // reference: src/config.ts
 
-public var NATIVE_BIOMETRICS_USERNAME: String { IS_GRAM_WALLET ? "GramWallet" : "MyTonWallet" }
-public var NATIVE_BIOMETRICS_SERVER: String { IS_GRAM_WALLET ? "https://gramwallet.io" : "https://mytonwallet.app" }
+// The SDK storage version (`stateVersion`) from which the app may start without asking for the password. Below it a
+// storage migration that needs the secrets is pending. Must match `MIN_STORAGE_VERSION_FOR_AUTH_BYPASS` in `src/config.ts`
+public let MIN_STORAGE_VERSION_FOR_AUTH_BYPASS = 24
+
+public var NATIVE_BIOMETRICS_USERNAME: String { IS_GRAMWALLET ? "GramWallet" : "MyTonWallet" }
+public var NATIVE_BIOMETRICS_SERVER: String { IS_GRAMWALLET ? "https://gramwallet.io" : "https://mytonwallet.app" }
 
 public let PRICELESS_TOKEN_HASHES: Set<String?> = [
   "82566ad72b6568fe7276437d3b0c911aab65ed701c13601941b2917305e81c11", // Stonfi V1
@@ -72,29 +76,32 @@ public let MAX_PRICE_IMPACT_VALUE = 5.0
 
 public let JSBRIDGE_IDENTIFIER = "jsbridge"
 
-public var APP_WEBSITE_URL: String { IS_GRAM_WALLET ? "https://gramwallet.io" : "https://mywallet.io" }
+public let CARD_IMAGES_FALLBACK_BASE_URL = "https://static.mytonwallet.org"
+public var CARD_IMAGES_BASE_URL: String { IS_GRAMWALLET ? CARD_IMAGES_FALLBACK_BASE_URL : "https://card-images.mywallet.io" }
+
+public var APP_WEBSITE_URL: String { IS_GRAMWALLET ? "https://gramwallet.io" : "https://mywallet.io" }
 public let APP_BLOG_URL = "https://mywallet.io/en/blog/"
-public var APP_TERMS_OF_USE_URL: String { IS_GRAM_WALLET ? "https://gramwallet.io/terms-of-use/" : "https://mywallet.io/terms-of-use/" }
-public var APP_PRIVACY_POLICY_URL: String { IS_GRAM_WALLET ? "https://gramwallet.io/privacy-policy/" : "https://mywallet.io/privacy-policy/" }
+public var APP_TERMS_OF_USE_URL: String { IS_GRAMWALLET ? "https://gramwallet.io/terms-of-use/" : "https://mywallet.io/terms-of-use/" }
+public var APP_PRIVACY_POLICY_URL: String { IS_GRAMWALLET ? "https://gramwallet.io/privacy-policy/" : "https://mywallet.io/privacy-policy/" }
 // Increasing it asks every user to accept the third-party provider terms again
 public let THIRD_PARTY_PROVIDERS_TERMS_VERSION = 1
 // Increasing it asks every user to accept the Futures risk disclosure again before the next opening
 public let FUTURES_RISK_DISCLOSURE_VERSION = 1
-public var APP_THIRD_PARTY_PROVIDERS_URL: String { IS_GRAM_WALLET ? "https://gramwallet.io/third-party-providers/" : "https://mywallet.io/third-party-providers/" }
-public var APP_STORE_URL: String { IS_GRAM_WALLET ? "https://gramwallet.io/ios-store" : "https://get.mywallet.io/ios-store" }
+public var APP_THIRD_PARTY_PROVIDERS_URL: String { IS_GRAMWALLET ? "https://gramwallet.io/third-party-providers/" : "https://mywallet.io/third-party-providers/" }
+public var APP_STORE_URL: String { IS_GRAMWALLET ? "https://gramwallet.io/ios-store" : "https://get.mywallet.io/ios-store" }
 public var APP_INSTALL_URL: String { "\(APP_STORE_URL)?utm_source=app_share" }
 public let BOT_USERNAME = "MyTonWalletBot"
 public let SUPPORT_USERNAME = "mysupport"
 
-public let MW_TIPS_CHANNEL_NAME = "MyWalletTips"
-public let MW_TIPS_CHANNEL_NAME_RU = "MyWalletTipsRu"
+public let MYWALLET_TIPS_CHANNEL_NAME = "MyWalletTips"
+public let MYWALLET_TIPS_CHANNEL_NAME_RU = "MyWalletTipsRu"
 public let MFA_BOT_URL = "https://t.me/tgmfabot/auth"
 
 public func buildMfaBotUrl(startApp: String) -> URL? {
     guard var components = URLComponents(string: MFA_BOT_URL) else {
         return nil
     }
-    let appPrefix = IS_GRAM_WALLET ? "g" : "m"
+    let appPrefix = IS_GRAMWALLET ? "g" : "m"
     components.queryItems = [
         URLQueryItem(name: "startapp", value: "\(appPrefix)_\(startApp)"),
     ]
@@ -108,8 +115,8 @@ public let HELP_CENTER_DOMAIN_SCAM_URL_RU = "https://help.mywallet.io/ru/baza-zn
 public let HELP_CENTER_SEED_SCAM_URL = "https://help.mywallet.io/intro/scams/leaked-seed-phrases"
 public let HELP_CENTER_SEED_SCAM_URL_RU = "https://help.mywallet.io/ru/intro/scams/leaked-seed-phrases"
 public var DOMAIN_SCAM_REGEX: Regex<Substring> { /^[-\w]{26,}\./ }
-public let MW_CARDS_COLLECTION = "EQCQE2L9hfwx1V8sgmF9keraHx1rNK9VmgR1ctVvINBGykyM"
-public let MW_CARDS_MINT_BASE_URL = "https://static.mytonwallet.org/mint-cards/"
+public let MYWALLET_CARDS_COLLECTION = "EQCQE2L9hfwx1V8sgmF9keraHx1rNK9VmgR1ctVvINBGykyM"
+public let MYWALLET_CARDS_MINT_BASE_URL = "https://static.mytonwallet.org/mint-cards/"
 public let MINT_CARD_ADDRESS = "EQBpst3ZWJ9Dqq5gE2YH-yPsFK_BqMOmgi7Z_qK6v7WbrPWv"
 public let MINT_CARD_COMMENT = "Mint card"
 public let MINT_CARD_REFUND_COMMENT = "Refund"
@@ -123,7 +130,7 @@ public let SMALL_CARD_RATIO: CGFloat = 116/80
 public let MEDIUM_CARD_RATIO: CGFloat = 110/75
 public let LARGE_CARD_RATIO: CGFloat = 274/176
 
-public var APP_NAME: String { IS_GRAM_WALLET ? "Gram Wallet" : "My Wallet" }
+public var APP_NAME: String { IS_GRAMWALLET ? "Gram Wallet" : "My Wallet" }
 
 public enum DebugProductionMode {
     public static let userDefaultsKey = "debug_forceProductionMode"
@@ -291,10 +298,10 @@ public let IS_DEBUG_OR_TESTFLIGHT_DEFAULT: Bool = {
     #endif
 }()
 
-public var SELF_PROTOCOL_SCHEME: String { IS_GRAM_WALLET ? "gramwallet" : "mtw" }
-public var TONCONNECT_PROTOCOL_SCHEME: String { IS_GRAM_WALLET ? "gramwallet-tc" : "mytonwallet-tc" }
+public var SELF_PROTOCOL_SCHEME: String { IS_GRAMWALLET ? "gramwallet" : "mtw" }
+public var TONCONNECT_PROTOCOL_SCHEME: String { IS_GRAMWALLET ? "gramwallet-tc" : "mytonwallet-tc" }
 public var SELF_PROTOCOL: String { "\(SELF_PROTOCOL_SCHEME)://" }
-public var TONCONNECT_UNIVERSAL_URL: String { IS_GRAM_WALLET ? "https://connect.gramwallet.io" : "https://connect.mytonwallet.org" }
+public var TONCONNECT_UNIVERSAL_URL: String { IS_GRAMWALLET ? "https://connect.gramwallet.io" : "https://connect.mytonwallet.org" }
 public var SHORT_UNIVERSAL_URL: String { "https://my.tt/" }
-public var SELF_UNIVERSAL_URLS: [String] { [SHORT_UNIVERSAL_URL, IS_GRAM_WALLET ? "https://go.gramwallet.io/" : "https://go.mytonwallet.org/"] }
-public var SELF_UNIVERSAL_URL_HOSTS: Set<String> { ["my.tt", IS_GRAM_WALLET ? "go.gramwallet.io" : "go.mytonwallet.org"] }
+public var SELF_UNIVERSAL_URLS: [String] { [SHORT_UNIVERSAL_URL, IS_GRAMWALLET ? "https://go.gramwallet.io/" : "https://go.mytonwallet.org/"] }
+public var SELF_UNIVERSAL_URL_HOSTS: Set<String> { ["my.tt", IS_GRAMWALLET ? "go.gramwallet.io" : "go.mytonwallet.org"] }

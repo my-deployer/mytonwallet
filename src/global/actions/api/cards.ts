@@ -79,7 +79,7 @@ addActionHandler('submitMintCard', withEnclaveSessionRelease(async (global, acti
   const historyMint = resolveCardMintFromHistory(global, accountId);
   setGlobal(historyMint.global);
 
-  if (historyMint.cardToInstall) installCard(accountId, historyMint.cardToInstall);
+  if (historyMint.cardToInstall) installCard(accountId, historyMint.cardToInstall, true);
   if (!isStale && historyMint.global.byAccountId[accountId]?.cardMintSubmittedAt !== undefined) {
     actions.showToast({ message: getTranslation('$mint_card_result').replaceAll('**', '') });
   }
@@ -277,7 +277,7 @@ addActionHandler('checkCardNftOwnership', (global, actions, payload) => {
 });
 
 async function checkOwnershipForAccount(accountId: string, settings: AccountSettings) {
-  const cardBackgroundNftAddress = settings.cardBackgroundNft?.address;
+  const cardBackgroundNftAddress = settings.publicCardOwner ? undefined : settings.cardBackgroundNft?.address;
   const accentColorNftAddress = settings.accentColorNft?.address;
 
   if (!cardBackgroundNftAddress && !accentColorNftAddress) return;

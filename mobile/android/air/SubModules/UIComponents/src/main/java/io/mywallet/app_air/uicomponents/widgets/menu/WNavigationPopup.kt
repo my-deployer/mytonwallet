@@ -61,7 +61,8 @@ class WNavigationPopup(
     private val windowBackgroundStyle: WMenuPopup.BackgroundStyle,
     private val backdropStyle: WMenuPopup.BackdropStyle,
     private val usePillShadow: Boolean = false,
-    private val morphSource: View? = null
+    private val morphSource: View? = null,
+    private val isKeptWhileSourceMoves: Boolean = false
 ) : INavigationPopup {
 
     companion object {
@@ -521,7 +522,7 @@ class WNavigationPopup(
         captureView.captureHardwareImage(onResult)
     }
 
-    private fun presentMorph(source: View, host: WPopupHost) {
+    private fun updateSourceBounds(source: View, host: WPopupHost) {
         val location = IntArray(2)
         val hostLocation = IntArray(2)
         source.getLocationInWindow(location)
@@ -532,6 +533,10 @@ class WNavigationPopup(
             (location[0] - hostLocation[0] + source.width).toFloat(),
             (location[1] - hostLocation[1] + source.height).toFloat()
         )
+    }
+
+    private fun presentMorph(source: View, host: WPopupHost) {
+        updateSourceBounds(source, host)
         source.getGlobalVisibleRect(sourceLayoutBounds)
         host.getGlobalVisibleRect(hostLayoutBounds)
         hostContentBounds.set(host.getContentAreaBounds())
@@ -540,7 +545,8 @@ class WNavigationPopup(
             val currentHostBounds = Rect()
             source.getGlobalVisibleRect(currentSourceBounds)
             host.getGlobalVisibleRect(currentHostBounds)
-            if (currentSourceBounds != sourceLayoutBounds ||
+            val hasSourceMoved = currentSourceBounds != sourceLayoutBounds
+            if ((hasSourceMoved && !isKeptWhileSourceMoves) ||
                 currentHostBounds != hostLayoutBounds ||
                 host.getContentAreaBounds() != hostContentBounds
             ) {
@@ -675,10 +681,12 @@ class WNavigationPopup(
         isMorphDismissing = true
         initialPopupView.notifyWillDismiss()
         contentContainerLayout.interceptChildTouches = true
-        if (sourceAlpha == null || morphSource?.isAttachedToWindow != true) {
+        val source = morphSource?.takeIf { it.isAttachedToWindow }
+        if (sourceAlpha == null || source == null) {
             removeFromParent()
             return
         }
+        if (isKeptWhileSourceMoves) popupHost?.let { updateSourceBounds(source, it) }
         initialPopupView.resetExpandingPresentationScroll()
         animateMorph(0f)
     }

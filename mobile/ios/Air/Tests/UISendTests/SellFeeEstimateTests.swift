@@ -61,12 +61,43 @@ struct SellFeeEstimateTests {
     }
 
     @Test
-    func `full-native-balance chains keep their existing amount without a fee probe`() async throws {
+    func `a chain that can send its full balance still reserves the fee, as the provider's deposit is exact`() async throws {
+        // Native TON reports that it can send its full balance, even for an exact amount
         let amount = try await SellFeeEstimate.maximumAmount(
             accountId: "fee-test-mainnet", tokenId: TONCOIN_TOKEN_ID, chain: .ton, balance: 100,
-            checkDraft: { _, _ in throw Failure.offline }
+            checkDraft: { _, options in
+                try feeDraft(error: (options.amount ?? 0) + 5 > 100 ? "InsufficientBalance" : nil, canTransferFullBalance: true)
+            }
         )
-        #expect(amount == 100)
+        #expect(amount == 95)
+    }
+
+    @Test
+    func `a TON wallet with two-factor protection gets a maximum, though it cannot price an exact transfer of its whole balance`() async throws {
+        let unpriced = try decodeDraft("{\"error\":\"InsufficientBalance\"}")
+        let amount = try await SellFeeEstimate.maximumAmount(
+            accountId: "fee-test-mainnet", tokenId: TONCOIN_TOKEN_ID, chain: .ton, balance: 100,
+            checkDraft: { _, options in
+                if (options.amount ?? 0) + 5 > 100 {
+                    return unpriced
+                }
+                return try feeDraft(error: nil)
+            }
+        )
+        #expect(amount == 95)
+    }
+
+    @Test
+    func `a UTXO maximum reserves the fee of spending the whole balance`() async throws {
+        // Spending every coin costs 10, a smaller amount 3
+        let amount = try await SellFeeEstimate.maximumAmount(
+            accountId: "fee-test-mainnet", tokenId: BITCOIN_TOKEN_ID, chain: .bitcoin, balance: 100,
+            checkDraft: { _, options in
+                let fee: BigInt = options.amount == 100 ? 10 : 3
+                return try feeDraft(error: (options.amount ?? 0) + fee > 100 ? "InsufficientBalance" : nil, fee: fee)
+            }
+        )
+        #expect(amount == 90)
     }
 
     private func sellAmount(_ load: @Sendable () async throws -> ApiCheckTransactionDraftResult) async throws -> BigInt? {
@@ -97,11 +128,15 @@ private func decodeDraft(_ json: String) throws -> ApiCheckTransactionDraftResul
     try JSONDecoder().decode(ApiCheckTransactionDraftResult.self, from: Data(json.utf8))
 }
 
-private func feeDraft(error: String?) throws -> ApiCheckTransactionDraftResult {
+private func feeDraft(
+    error: String?,
+    fee: BigInt = 5,
+    canTransferFullBalance: Bool = false
+) throws -> ApiCheckTransactionDraftResult {
     var json: [String: Any] = [
         "explainedFee": [
-            "isGasless": false, "canTransferFullBalance": false,
-            "fullFee": ["precision": "exact", "terms": ["native": "5"], "nativeSum": "5"],
+            "isGasless": false, "canTransferFullBalance": canTransferFullBalance,
+            "fullFee": ["precision": "exact", "terms": ["native": "\(fee)"], "nativeSum": "\(fee)"],
         ],
     ]
     json["error"] = error

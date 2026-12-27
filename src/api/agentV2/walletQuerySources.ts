@@ -1,4 +1,4 @@
-import type { ApiActivity } from '../types';
+import type { ApiActivity, ApiChain } from '../types';
 import type { AgentToolCall, AgentWalletAccountFilterV1 } from './protocol/types';
 import type { AgentV2HostAccount } from './types';
 import type {
@@ -89,9 +89,9 @@ export async function refreshPositions(
 export async function scanTransactionAccount(
   dependencies: WalletQueryMaterializationDependencies,
   account: AgentV2HostAccount,
-  options: { tokenId?: string; targetHash?: string; periodStart?: number } = {},
+  options: { chains?: ApiChain[]; tokenId?: string; targetHash?: string; periodStart?: number } = {},
 ): Promise<TransactionScanOutcome> {
-  const { tokenId, targetHash, periodStart } = options;
+  const { chains, tokenId, targetHash, periodStart } = options;
   const fetchPastActivities = dependencies.fetchPastActivities!;
   const activities: ApiActivity[] = [];
   const seen = new Set<string>();
@@ -114,6 +114,7 @@ export async function scanTransactionAccount(
           return fetchPastActivities(account.accountId, requestLimit, tokenId, undefined, {
             signal: dependencies.signal,
             shouldThrowOnError: true,
+            ...(chains && { requiredChains: chains }),
           });
         },
         dependencies.signal,
@@ -123,7 +124,8 @@ export async function scanTransactionAccount(
     } catch (error) {
       if (dependencies.signal.aborted) throw dependencies.signal.reason ?? error;
       if (error instanceof WalletQueryProjectionError) throw error;
-      if (!isRetryableWalletSourceError(error)) throw error;
+      // The rows of the smaller reads stay valid when a larger one is refused
+      if (!activities.length && !isRetryableWalletSourceError(error)) throw error;
       failed = true;
       break;
     }
@@ -142,9 +144,12 @@ export async function scanTransactionAccount(
       }
     }
     if (targetHash && activities.some((activity) => activityHasTransactionHash(activity, targetHash))) {
+      failed = false;
       hasMore = false;
       break;
     }
+    // Each read covers the rows of the smaller ones, so the last read decides whether a chain is missing
+    failed = Boolean(slice.hasFailedChain);
     hasMore = slice.hasMore;
     // A row at exactly `periodStart` does not prove its equal-timestamp peers were read
     if (periodStart !== undefined && oldestTimestamp < periodStart) {

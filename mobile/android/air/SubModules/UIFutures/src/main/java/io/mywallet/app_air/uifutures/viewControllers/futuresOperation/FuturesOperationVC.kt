@@ -2,35 +2,55 @@ package io.mywallet.app_air.uifutures.viewControllers.futuresOperation
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
+import androidx.appcompat.widget.AppCompatImageView
 import androidx.constraintlayout.widget.ConstraintLayout
-import androidx.core.widget.NestedScrollView
-import io.mywallet.app_air.uicomponents.base.WNavigationBar
+import androidx.constraintlayout.widget.ConstraintSet
+import androidx.core.view.forEach
+import androidx.core.view.isGone
+import androidx.core.view.isVisible
 import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.base.showAlert
 import io.mywallet.app_air.uicomponents.commonViews.KeyValueRowView
-import io.mywallet.app_air.uicomponents.commonViews.ReversedCornerViewUpsideDown
+import io.mywallet.app_air.uicomponents.commonViews.cells.activity.PerpsActivityRow
 import io.mywallet.app_air.uicomponents.extensions.dp
+import io.mywallet.app_air.uicomponents.extensions.setPaddingDp
 import io.mywallet.app_air.uicomponents.helpers.WFont
+import io.mywallet.app_air.uicomponents.image.Content
+import io.mywallet.app_air.uicomponents.viewControllers.ActivityDetailsVC
+import io.mywallet.app_air.uicomponents.widgets.WAlertLabel
 import io.mywallet.app_air.uicomponents.widgets.WButton
 import io.mywallet.app_air.uicomponents.widgets.WLabel
+import io.mywallet.app_air.uicomponents.widgets.WThemedView
+import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uifutures.FuturesPasscodeConfirmVC
 import io.mywallet.app_air.uifutures.FuturesScreen
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.message
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.FuturesWithdrawalStatus
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toCoinAmountString
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toPriceString
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toWithdrawalUsdcText
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.withdrawalStatus
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.FuturesActivityHeaderView
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.FuturesReceipt
 import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.futuresTransferIdRow
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.isTradeOf
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.presentFuturesActivity
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.PERPS_QUOTE_EXPIRED_ERROR
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.futuresErrorText
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.futuresPaymentSymbol
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationDisplayAdapter
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationDisplayData
+import io.mywallet.app_air.uifutures.viewControllers.operations.perpsWithdrawalFailedTitle
 import io.mywallet.app_air.uipasscode.ProtectedActionAuth
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeViewState
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
@@ -38,23 +58,33 @@ import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.formatDateAndTime
+import io.mywallet.app_air.walletbasecontext.utils.formatStartEndAddress
+import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
+import io.mywallet.app_air.walletcore.moshi.MApiOperation
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsListedAsset
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsOperation
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
+import io.mywallet.app_air.walletcore.moshi.OPERATION_NEEDS_AUTHORIZATION
 import io.mywallet.app_air.walletcore.moshi.PERPS_OPERATION_COMPLETED
 import io.mywallet.app_air.walletcore.moshi.PERPS_OPERATION_FAILED
 import io.mywallet.app_air.walletcore.moshi.PERPS_OPERATION_PARTIAL
 import io.mywallet.app_air.walletcore.moshi.PERPS_OPERATION_RUNNING
 import io.mywallet.app_air.walletcore.moshi.PERPS_OPERATION_UNKNOWN
 import io.mywallet.app_air.walletcore.moshi.PERPS_PARTIAL_FILL_ERROR
+import io.mywallet.app_air.walletcore.moshi.PERPS_PAYMENT_TOKEN_ID
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_WITHDRAW
 import io.mywallet.app_air.walletcore.moshi.PERPS_WITHDRAWAL_REJECTED_ERROR
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.OperationsStore
 import io.mywallet.app_air.walletcore.stores.PerpsStore
+import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -66,14 +96,25 @@ import kotlinx.coroutines.launch
 private const val EXECUTION_UNKNOWN_ERROR = "PerpsExecutionUnknown"
 private val PRE_SUBMISSION_ERRORS = listOf(
     "PerpsUnchanged",
+    "PerpsReviewChanged",
+    "PerpsNetworkFeeChanged",
     PERPS_QUOTE_EXPIRED_ERROR,
     "PerpsUnsupportedAccount",
     "PerpsOperationPending",
     "PerpsInvalidOperation"
 )
 
+/** The status of an order or a withdrawal, in a sheet as Activity shows an action */
 internal fun WViewController.presentFuturesOperation(operation: MApiPerpsOperation) {
-    presentInNavigation(FuturesOperationVC(context, operation.accountId, operation.id))
+    val window = window ?: return
+    val nav = WNavigationController(
+        window,
+        WNavigationController.PresentationConfig(
+            style = WNavigationController.PresentationStyle.BottomSheet
+        )
+    )
+    nav.setRoot(FuturesOperationVC(context, operation.accountId, operation.id, operation))
+    window.present(nav)
 }
 
 internal fun futuresOperationSymbol(operation: MApiPerpsOperation): String =
@@ -82,7 +123,9 @@ internal fun futuresOperationSymbol(operation: MApiPerpsOperation): String =
         ?: operation.assetId.substringAfterLast(":")
 
 internal fun futuresOperationTitle(operation: MApiPerpsOperation): String {
-    val key = when (operation.kind) {
+    val key = when (operation.tradeKind) {
+        "marginTopUp" -> "Add Margin"
+        "marginRemoval" -> "Remove Margin"
         "open" -> "Open Position"
         "increase" -> "Increase Position"
         "reduce" -> "Reduce Position"
@@ -94,6 +137,10 @@ internal fun futuresOperationTitle(operation: MApiPerpsOperation): String {
     val symbol = futuresOperationSymbol(operation)
     return LocaleController.getString(key) + if (symbol.isEmpty()) "" else " · $symbol"
 }
+
+/** "Couldn't Withdraw $12", as its banner reads */
+internal fun futuresWithdrawalFailedTitle(operation: MApiPerpsOperation): String =
+    perpsWithdrawalFailedTitle(operation.balanceWithdrawal?.amount ?: operation.withdrawalAmount)
 
 internal fun futuresOperationMessage(operation: MApiPerpsOperation): String = when {
     operation.kind == PERPS_QUOTE_WITHDRAW -> futuresWithdrawalMessage(operation)
@@ -124,11 +171,15 @@ private fun futuresWithdrawalMessage(operation: MApiPerpsOperation): String =
         )
     }
 
-/** Only errors the SDK raises before submitting are safe to treat as failed. */
+/**
+ * Only errors the SDK raises before submitting are safe to treat as failed. A sent order whose outcome the SDK can
+ * still learn stays running, which keeps a second one from being sent.
+ */
 internal fun futuresSubmissionFailure(
     current: MApiPerpsOperation,
     error: Throwable
 ): MApiPerpsOperation {
+    if (current.isSentFromBalance) return current
     val thrownMessage = (error as? JSWebViewBridge.ApiError)?.thrownMessage
     val rejection = PRE_SUBMISSION_ERRORS.firstOrNull { thrownMessage?.contains(it) == true }
     return if (rejection != null) {
@@ -156,17 +207,27 @@ private fun futuresStateMessage(operation: MApiPerpsOperation): String = when (o
     )
 }
 
-/** The status of one reviewed order, and the way out of a blocked one. */
+/**
+ * The status of a Futures order or withdrawal, laid out as Activity shows an action: a sheet that opens half way with
+ * the summary under the title and its state, and Details, which expands it to the details, or opens the trade's
+ * receipt once there is one. The button under them shows only for what the order waits on the user for.
+ */
 @SuppressLint("ViewConstructor")
 class FuturesOperationVC(
     context: Context,
     private val accountId: String,
-    private val operationId: String
-) : WViewController(context),
+    private val operationId: String,
+    /** The record shown once the store lets the settled operation go */
+    private var lastKnown: MApiPerpsOperation? = null
+) : ActivityDetailsVC(context),
     FuturesScreen,
     WalletCore.EventObserver {
     @Suppress("PropertyName")
     override val TAG = "FuturesOperation"
+
+    /** The operation this screen follows to its end, whose result toast it takes the place of */
+    internal val followedOperationId: String
+        get() = operationId
 
     override val shouldDisplayBottomBar = false
 
@@ -178,90 +239,84 @@ class FuturesOperationVC(
         accountId,
         scope,
         onBusyChanged = { updateContent() },
-        onUpdated = { operation = it }
+        onUpdated = { lastKnown = it }
     )
-    private val isBusy
-        get() = actions.isBusy
+    private var status: FuturesOperationStatus? = null
+    private var fill: MApiPerpsFill? = null
 
-    // Settled operations leave the store, so the last known record stays on screen
-    private var operation = PerpsStore.operation(accountId, operationId)
+    // What the summary and the details were built from, so a read that changes nothing keeps them as they are
+    private var shownSummary: Summary? = null
+    private var shownDetails: List<Any?>? = null
 
-    private val messageLabel = WLabel(context).apply {
-        setStyle(16f)
-        gravity = Gravity.CENTER
-    }
-
-    private val rowsView = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-    }
-
-    private val scrollView = NestedScrollView(context).apply {
+    override val headerView = LinearLayout(context).apply {
         id = View.generateViewId()
-        isVerticalScrollBarEnabled = false
-    }
-
-    private val content = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(0, SUMMARY_TOP_PADDING.dp, 0, SUMMARY_BOTTOM_PADDING.dp)
     }
 
-    private val bottomPanel by lazy { ReversedCornerViewUpsideDown(context, scrollView) }
-
-    private val refreshButton = WButton(context).apply {
+    private val sectionViews = ArrayList<LinearLayout>()
+    override val detailsView = LinearLayout(context).apply {
         id = View.generateViewId()
-        type = WButton.Type.SECONDARY_WITH_BACKGROUND
-        text = LocaleController.getString("Refresh")
-        setOnClickListener { refresh() }
+        orientation = LinearLayout.VERTICAL
     }
 
     private val actionButton = WButton(context).apply {
         id = View.generateViewId()
         type = WButton.Type.PRIMARY
+        isGone = true
         setOnClickListener { performAction() }
+    }
+    override val footerView: View = actionButton
+
+    override val hasDetailsScreen: Boolean
+        get() = status?.canOpenReceipt == true
+
+    private val titleLabel = WLabel(context).apply {
+        setStyle(TITLE_SIZE, WFont.Medium)
+        setSingleLine()
+        ellipsize = TextUtils.TruncateAt.MARQUEE
+        isSelected = true
+        isHorizontalFadingEdgeEnabled = true
+    }
+
+    // The state beside the title, as Activity shows a swap's
+    private val badgeLabel = WLabel(context).apply {
+        setPaddingDp(BADGE_PADDING, 0, BADGE_PADDING, 0)
+        setStyle(BADGE_SIZE, WFont.Medium)
+        gravity = Gravity.CENTER
+        setSingleLine()
+        isGone = true
+    }
+
+    private val titleView = WView(context).apply {
+        addView(titleLabel, ConstraintLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        addView(badgeLabel, ConstraintLayout.LayoutParams(WRAP_CONTENT, BADGE_HEIGHT.dp))
+        setConstraints {
+            toTop(titleLabel)
+            toBottom(titleLabel)
+            toStart(titleLabel)
+            endToStart(titleLabel, badgeLabel)
+            constrainedWidth(titleLabel.id, true)
+            setHorizontalChainStyle(titleLabel.id, ConstraintSet.CHAIN_PACKED)
+            setHorizontalBias(titleLabel.id, 0f)
+            toTop(badgeLabel)
+            toBottom(badgeLabel)
+            startToEnd(badgeLabel, titleLabel, BADGE_GAP.toFloat())
+            toEnd(badgeLabel)
+        }
     }
 
     override fun setupViews() {
         super.setupViews()
-        setupNavBar(true)
-        navigationBar?.addCloseButton()
+        navigationBar?.setTitleView(titleView, animated = false)
         WalletCore.registerObserver(this)
-
-        content.addView(
-            messageLabel,
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                topMargin = STATUS_TOP_MARGIN.dp
-            }
-        )
-        content.addView(
-            rowsView,
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                topMargin = 24.dp
-            }
-        )
-        scrollView.addView(content, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        view.addView(scrollView, ConstraintLayout.LayoutParams(MATCH_PARENT, 0))
-        view.addView(bottomPanel, ConstraintLayout.LayoutParams(MATCH_PARENT, 0))
-        view.addView(refreshButton, ConstraintLayout.LayoutParams(0, WRAP_CONTENT))
-        view.addView(actionButton, ConstraintLayout.LayoutParams(0, WRAP_CONTENT))
-        view.setConstraints {
-            toTop(scrollView)
-            toCenterX(scrollView)
-            bottomToTop(scrollView, actionButton, 12f)
-            toStart(refreshButton, 20f)
-            endToStart(refreshButton, actionButton, 6f)
-            toEnd(actionButton, 20f)
-            startToEnd(actionButton, refreshButton, 6f)
-            topToTop(refreshButton, actionButton)
-            topToTop(bottomPanel, actionButton, -ViewConstants.GAP - ViewConstants.BLOCK_RADIUS)
-            toBottom(bottomPanel)
-        }
-        insetsUpdated()
-        updateTheme()
         updateContent()
     }
 
     override fun viewWillAppear() {
         super.viewWillAppear()
-        refresh()
+        PerpsStore.refreshOperations()
         PerpsStore.watch(this, isWatchingOperation = true)
     }
 
@@ -272,32 +327,24 @@ class FuturesOperationVC(
 
     override fun updateTheme() {
         super.updateTheme()
-        view.setBackgroundColor(WColor.SecondaryBackground.color)
-        messageLabel.setTextColor(WColor.SecondaryText.color)
-        rowsView.setBackgroundColor(
-            WColor.Background.color,
-            ViewConstants.BLOCK_RADIUS.dp,
-            clipToBounds = true
-        )
-    }
-
-    override fun insetsUpdated() {
-        super.insetsUpdated()
-        val bottomInset = navigationController?.getSystemBars()?.bottom ?: 0
-        content.setPaddingRelative(
-            ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarStartInset,
-            (navigationController?.getSystemBars()?.top ?: 0) + WNavigationBar.DEFAULT_HEIGHT.dp,
-            ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarEndInset,
-            0
-        )
-        view.setConstraints {
-            toBottomPx(actionButton, bottomInset + BUTTON_BOTTOM_MARGIN.dp)
+        titleLabel.setTextColor(WColor.PrimaryText.color)
+        updateBadge()
+        sectionViews.forEach {
+            it.setBackgroundColor(
+                WColor.Background.color,
+                ViewConstants.BLOCK_RADIUS.dp,
+                clipToBounds = true
+            )
         }
+        headerView.forEach { (it as? WThemedView)?.updateTheme() }
     }
 
     override fun onWalletEvent(walletEvent: WalletEvent) {
-        if (walletEvent != WalletEvent.PerpsUpdated) return
-        operation = PerpsStore.operation(accountId, operationId) ?: operation
+        if (walletEvent != WalletEvent.PerpsUpdated &&
+            walletEvent != WalletEvent.OperationsUpdated
+        ) {
+            return
+        }
         updateContent()
     }
 
@@ -308,94 +355,420 @@ class FuturesOperationVC(
         super.onDestroy()
     }
 
+    override fun showDetailsScreen() {
+        fill?.let(::presentFuturesActivity)
+    }
+
+    /** The long operation that records the order, which its banner follows */
+    private val recorded: MApiOperation?
+        get() = OperationsStore.operation(operationId)?.takeIf { it.accountId == accountId }
+
+    /**
+     * The SDK's record of the order, or the long operation that records it where the SDK has none or fails it as one
+     * it doesn't know while that operation still runs. Settled operations leave the store, so the last one stays, or
+     * how it ended if it was still running. The long operation keeps what the user reviewed from the SDK's record, so
+     * a close under way shows the result it expects, as its receipt does.
+     */
+    private fun readOperation(recorded: MApiOperation?): MApiPerpsOperation? {
+        val saved = PerpsStore.operation(accountId, operationId)
+        val operation = recorded?.mirroredPerpsOperation(saved)
+            ?.let { it.copy(reviewedQuote = it.reviewedQuote ?: saved?.reviewedQuote) }
+            ?: saved
+            ?: lastKnown?.takeIf { !it.isUnresolved }
+            ?: PerpsStore.endedOperation(accountId, operationId)
+        return (operation ?: lastKnown).also { lastKnown = it }
+    }
+
+    /** The order's trade in the history, whose receipt Details opens */
+    private fun findFill(operation: MApiPerpsOperation?, recorded: MApiOperation?): MApiPerpsFill? {
+        val fills = PerpsStore.fillsFor(accountId) ?: return null
+        val activityId = recorded?.order?.activityId
+        val orderId = operation?.orderId ?: recorded?.order?.result?.orderId
+        val assetId = operation?.assetId ?: recorded?.order?.assetId ?: return null
+        return fills.firstOrNull { it.isTradeOf(activityId, orderId, assetId) }
+    }
+
     private fun updateContent() {
-        val operation = operation
-        val isSuccess = operation?.state == PERPS_OPERATION_COMPLETED &&
-            operation.error != PERPS_PARTIAL_FILL_ERROR
-        setNavTitle(
-            LocaleController.getString(if (isSuccess) "PerpsCompleted" else "PerpsOperationStatus"),
-            animated = false
+        val recorded = recorded
+        val operation = readOperation(recorded)
+        val fill = findFill(operation, recorded)
+        val hadReceipt = status?.canOpenReceipt
+        // What the long operation's banner says: its step while it runs or waits, or where its funds stayed once it
+        // stopped
+        val display = recorded?.let(OperationDisplayAdapter::make)
+        val summary = makeSummary(operation, recorded, fill)
+        val status = FuturesOperationStatus(
+            operation,
+            operation?.let(::futuresOperationSymbol).orEmpty(),
+            hasAmount = summary.hasAmount,
+            recordedStatus = display?.status?.takeIf {
+                display.phase != OperationDisplayData.Phase.COMPLETED
+            },
+            isAwaitingConfirmation = recorded?.state == OPERATION_NEEDS_AUTHORIZATION,
+            isStopped = display?.phase == OperationDisplayData.Phase.FAILED,
+            hasReceipt = fill != null,
+            isUncertain = display?.isOutcomeUnknown == true
         )
-        messageLabel.text = operation?.let(::futuresOperationMessage)
-            ?: LocaleController.getString("Unavailable")
-        actionButton.text = LocaleController.getString(
-            when {
-                operation?.state == PERPS_OPERATION_PARTIAL -> "PerpsWithdrawReleased"
-                operation?.blocksTrading == true -> "Hide"
-                else -> "Close"
-            }
-        )
-        actionButton.isLoading = isBusy
-        actionButton.isEnabled = !isBusy
-        updateRows(operation)
+        this.status = status
+        this.fill = fill
+        titleLabel.text = status.title
+        operation?.let {
+            setNavSubtitle(
+                Date(it.createdAt).formatDateAndTime(usesFullMonth = true),
+                animated = false
+            )
+        }
+        updateBadge()
+        updateSummary(summary, status)
+        updateDetails(operation)
+        val actionTitle = status.actionTitle
+        val wasShowingAction = actionButton.isVisible
+        actionButton.isGone = actionTitle == null
+        actionTitle?.let { actionButton.text = it }
+        actionButton.isLoading = actions.isBusy
+        actionButton.isEnabled = !actions.isBusy
+        if (hadReceipt != status.canOpenReceipt) reloadActions()
+        if (wasShowingAction != actionButton.isVisible) headerHeightChanged()
     }
 
-    private fun updateRows(operation: MApiPerpsOperation?) {
-        rowsView.removeAllViews()
+    private fun updateBadge() {
+        val badge = status?.badge
+        badgeLabel.isGone = badge == null
+        badge ?: return
+        badgeLabel.text = badge.text
+        badgeLabel.setTextColor(badge.color.color)
+        badgeLabel.setBackgroundColor(
+            badge.color.color.colorWithAlpha(BADGE_ALPHA),
+            BADGE_RADIUS.dp
+        )
+    }
+
+    /** What heads the status: the summary the order's receipt has, or else the order its long operation records */
+    private fun makeSummary(
+        operation: MApiPerpsOperation?,
+        recorded: MApiOperation?,
+        fill: MApiPerpsFill?
+    ): Summary {
+        operation ?: return Summary.Glyph(PerpsActivityRow.Kind.OPEN)
+        val asset = PerpsStore.assetsById[operation.assetId]
+        val localize = { key: String -> LocaleController.getString(key) }
+        val errorText = { error: String? -> futuresErrorText(error.orEmpty()) }
+        val receipt = if (operation.kind == PERPS_QUOTE_WITHDRAW) {
+            FuturesReceipt.fromBalanceWithdrawal(operation, localize, errorText)
+        } else {
+            asset?.let { FuturesReceipt.fromOperation(operation, it, fill, localize, errorText) }
+        }
+        if (receipt != null) {
+            (receipt.event as? FuturesReceipt.Event.BalanceWithdrawal)?.let {
+                return Summary.Withdrawal(it.withdrawal.receiveAmount)
+            }
+            return Summary.Position(
+                asset,
+                receipt.side,
+                if (receipt.leverage >
+                    0
+                ) {
+                    "${receipt.leverage}x ${receipt.side.title}"
+                } else {
+                    receipt.side.title
+                },
+                receipt.summaryAmount,
+                previousAmount = receipt.summaryPreviousMargin,
+                showsSign = receipt.showsPlus,
+                tone = receipt.summaryTone
+            )
+        }
+        if (operation.kind == PERPS_QUOTE_WITHDRAW) {
+            val order = recorded?.order
+            val amount = (order?.withdrawalAmount ?: order?.amount)?.toDoubleOrNull()
+            return Summary.Withdrawal(amount)
+        }
+        val order = recorded?.order
+        asset ?: return Summary.Glyph(
+            PerpsActivityRow.orderKind(operation.kind) ?: PerpsActivityRow.Kind.REDUCE,
+            order?.side
+        )
+        val side = order?.side ?: return Summary.Position(asset, null, null, null)
+        return Summary.Position(
+            asset,
+            side,
+            order.leverage?.let { "${it}x ${side.title}" } ?: side.title,
+            order.amount.takeUnless { order.result?.isPartialFill == true }?.toDoubleOrNull()
+        )
+    }
+
+    // The summary, then what didn't happen or what the order is, then its step or a notice
+    private fun updateSummary(summary: Summary, status: FuturesOperationStatus) {
+        val content =
+            listOf(summary, status.caption, status.message, status.messageStyle, status.badge)
+        if (shownSummary == summary && headerView.tag == content) return
+        shownSummary = summary
+        headerView.tag = content
+        headerView.removeAllViews()
+        headerView.addView(
+            makeSummaryView(summary, status),
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+        )
+        status.caption?.let { caption ->
+            headerView.addView(
+                WLabel(context).apply {
+                    gravity = Gravity.CENTER
+                    text = caption
+                    if (status.hasAmount) {
+                        setStyle(NOTE_SIZE)
+                        setTextColor(WColor.SecondaryText.color)
+                    } else {
+                        setStyle(CAPTION_SIZE, WFont.Medium)
+                        setTextColor(WColor.PrimaryText.color)
+                    }
+                },
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                    topMargin = CAPTION_GAP.dp
+                    marginStart = MESSAGE_SIDE_PADDING.dp
+                    marginEnd = MESSAGE_SIDE_PADDING.dp
+                }
+            )
+        }
+        status.message?.let { message ->
+            val isNote = status.messageStyle == FuturesOperationStatus.MessageStyle.NOTE
+            val view = if (isNote) {
+                WLabel(context).apply {
+                    setStyle(NOTE_SIZE)
+                    gravity = Gravity.CENTER
+                    setTextColor(WColor.SecondaryText.color)
+                    text = message
+                }
+            } else {
+                val color = if (status.messageStyle == FuturesOperationStatus.MessageStyle.ERROR) {
+                    WColor.Red
+                } else {
+                    WColor.Orange
+                }
+                WAlertLabel(context, message, color.color, coloredText = true)
+            }
+            headerView.addView(
+                view,
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                    topMargin = (if (isNote) NOTE_GAP else NOTICE_GAP).dp
+                    val side = if (isNote) MESSAGE_SIDE_PADDING.dp else NOTICE_SIDE_PADDING.dp
+                    marginStart = side
+                    marginEnd = side
+                }
+            )
+        }
+        headerHeightChanged()
+    }
+
+    private fun makeSummaryView(summary: Summary, status: FuturesOperationStatus): View =
+        when (summary) {
+            is Summary.Position -> FuturesActivityHeaderView(
+                context,
+                summary.asset,
+                summary.side,
+                summary.badgeText,
+                summary.amount,
+                previousAmount = summary.previousAmount,
+                showsSign = summary.showsSign,
+                // A profit is green, and a loss reads in the text color, as a sent transfer does
+                amountColor = WColor.Green.takeIf { summary.tone == FuturesReceipt.Tone.POSITIVE },
+                isSensitiveData = true
+            )
+
+            is Summary.Withdrawal -> FuturesActivityHeaderView(
+                context,
+                asset = null,
+                side = null,
+                badgeText = null,
+                amount = summary.amount,
+                isSensitiveData = true,
+                iconContent = TokenStore.getToken(PERPS_PAYMENT_TOKEN_ID)?.let {
+                    Content.of(it, false)
+                },
+                amountSymbol = FuturesReceipt.USDC
+            )
+
+            // The icon of an order whose market isn't read yet, on the gradient of its row in Activity
+            is Summary.Glyph -> FrameLayout(context).apply {
+                addView(
+                    AppCompatImageView(context).apply {
+                        setImageResource(PerpsActivityRow.icon(summary.kind, summary.side))
+                        scaleType = ImageView.ScaleType.CENTER_INSIDE
+                        setPadding(
+                            GLYPH_SIZE.dp / 4,
+                            GLYPH_SIZE.dp / 4,
+                            GLYPH_SIZE.dp / 4,
+                            GLYPH_SIZE.dp / 4
+                        )
+                        background = PerpsActivityRow.iconBackground(
+                            summary.kind,
+                            isFailed = status.badge == FuturesOperationStatus.Badge.FAILED
+                        )
+                    },
+                    FrameLayout.LayoutParams(
+                        GLYPH_SIZE.dp,
+                        GLYPH_SIZE.dp,
+                        Gravity.CENTER_HORIZONTAL
+                    ).apply {
+                        bottomMargin = GLYPH_BOTTOM_GAP.dp
+                    }
+                )
+            }
+        }
+
+    private fun updateDetails(operation: MApiPerpsOperation?) {
+        val content = listOf(
+            operation?.state,
+            operation?.orderId,
+            operation?.filledSize,
+            operation?.averagePrice,
+            operation?.depositTxHash,
+            operation?.balanceWithdrawal
+        )
+        if (shownDetails == content) return
+        shownDetails = content
+        detailsView.removeAllViews()
+        sectionViews.clear()
         operation ?: return
-        val rows = buildList {
-            add(
-                KeyValueRowView(
-                    context,
-                    LocaleController.getString("Order"),
-                    futuresOperationTitle(operation)
+        detailSections(operation).filter { it.isNotEmpty() }.forEachIndexed { index, rows ->
+            val section = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                rows.forEachIndexed { rowIndex, row ->
+                    row.setLast(rowIndex == rows.lastIndex)
+                    addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                }
+                setBackgroundColor(
+                    WColor.Background.color,
+                    ViewConstants.BLOCK_RADIUS.dp,
+                    clipToBounds = true
                 )
+            }
+            sectionViews.add(section)
+            detailsView.addView(
+                section,
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                    if (index > 0) topMargin = ViewConstants.GAP.dp
+                }
             )
-            add(
-                KeyValueRowView(
-                    context,
-                    LocaleController.getString("Date"),
-                    Date(operation.createdAt).formatDateAndTime(DATE_FORMAT)
-                )
+        }
+    }
+
+    // What the order was and what it traded, or where a withdrawal goes, and the transfer it was paid with
+    private fun detailSections(operation: MApiPerpsOperation): List<List<KeyValueRowView>> {
+        val symbol = futuresOperationSymbol(operation)
+        val withdrawal = operation.balanceWithdrawal
+        val first = if (withdrawal != null) {
+            listOfNotNull(
+                row("You Receive", usdcText(withdrawal.receiveAmount))
+                    .takeIf { operation.state != PERPS_OPERATION_FAILED },
+                row("PerpsWithdrawalFromHyperliquid", usdcText(withdrawal.amount)),
+                row("PerpsBridgeFee", usdcText(withdrawal.bridgeFee)),
+                withdrawal.destination?.let {
+                    row(
+                        "PerpsWithdrawalToWallet",
+                        it.formatStartEndAddress(ADDRESS_EDGE, ADDRESS_EDGE)
+                    )
+                }
             )
-            operation.orderId?.let {
-                add(KeyValueRowView(context, LocaleController.getString("Order ID"), it.toString()))
-            }
-            operation.filledSize?.let {
-                add(
-                    KeyValueRowView(
-                        context,
-                        LocaleController.getString("Position Size"),
-                        "$it ${futuresOperationSymbol(operation)}".trim()
-                    )
+        } else {
+            listOfNotNull(
+                row("Order", futuresOperationTitle(operation)),
+                operation.orderId?.let { row("Order ID", it.toString()) }
+            )
+        }
+        val trade = listOfNotNull(
+            operation.filledSize?.let { size ->
+                val asset = PerpsStore.assetsById[operation.assetId]
+                val amount = size.toDoubleOrNull()?.toCoinAmountString(
+                    symbol,
+                    asset?.szDecimals,
+                    asset?.context?.markPx?.toDoubleOrNull()
                 )
-            }
-            operation.averagePrice?.toDoubleOrNull()?.let {
-                add(
-                    KeyValueRowView(
-                        context,
-                        LocaleController.getString("Price"),
-                        it.toPriceString()
-                    )
-                )
-            }
+                row("Position Size", amount ?: "$size $symbol".trim())
+            },
+            operation.averagePrice?.toDoubleOrNull()
+                ?.takeIf { operation.filledSize != null }
+                ?.let {
+                    val sizeDecimals = PerpsStore.assetsById[operation.assetId]?.szDecimals
+                    row("Price", it.toPriceString(sizeDecimals))
+                }
+        )
+        val transfer = listOfNotNull(
             operation.depositTxHash?.let {
-                add(futuresTransferIdRow(it, operation.depositChain ?: MBlockchain.arbitrum.name))
+                futuresTransferIdRow(it, operation.depositChain ?: MBlockchain.arbitrum.name)
             }
-        }
-        rows.forEachIndexed { index, row: KeyValueRowView ->
-            row.setLast(index == rows.lastIndex)
-            rowsView.addView(row)
-        }
+        )
+        return listOf(first, trade, transfer)
     }
 
-    private fun refresh() {
-        if (!isBusy) PerpsStore.refreshOperations()
-    }
+    private fun row(key: String, value: CharSequence) =
+        KeyValueRowView(context, LocaleController.getString(key), value)
 
+    private fun usdcText(amount: String): String =
+        amount.toDoubleOrNull()?.toWithdrawalUsdcText() ?: "$amount $futuresPaymentSymbol"
+
+    /** Does what the order waits on the user for, as [FuturesOperationStatus.actionTitle] names it */
     private fun performAction() {
-        if (isBusy) return
-        val operation = operation
+        if (actions.isBusy) return
+        val operation = status?.operation
+        val recorded = recorded
         when {
             operation?.state == PERPS_OPERATION_PARTIAL -> actions.withdrawReleasedMargin(operation)
-            else -> window?.dismissLastNav()
+
+            recorded?.state == OPERATION_NEEDS_AUTHORIZATION ->
+                FuturesOperationFlows.continueOperation(this, recorded)
+        }
+    }
+
+    /** What heads the status, as the summary heads the receipt */
+    private sealed interface Summary {
+        val hasAmount: Boolean
+
+        /** A trade: its market with the direction and leverage, and the amount it puts in or takes out */
+        data class Position(
+            val asset: MApiPerpsListedAsset?,
+            val side: MApiPerpsSide?,
+            val badgeText: String?,
+            val amount: Double?,
+            val previousAmount: Double? = null,
+            val showsSign: Boolean = false,
+            val tone: FuturesReceipt.Tone = FuturesReceipt.Tone.NEUTRAL
+        ) : Summary {
+            override val hasAmount: Boolean
+                get() = amount != null
+        }
+
+        data class Withdrawal(val amount: Double?) : Summary {
+            override val hasAmount: Boolean
+                get() = amount != null
+        }
+
+        /** The icon of an order whose market isn't read yet, as its row in Activity has */
+        data class Glyph(val kind: PerpsActivityRow.Kind, val side: MApiPerpsSide? = null) :
+            Summary {
+            override val hasAmount = false
         }
     }
 
     private companion object {
-        const val STATUS_TOP_MARGIN = 24
-        const val BUTTON_BOTTOM_MARGIN = 16
-        const val DATE_FORMAT = "MMM d, HH:mm"
+        const val SUMMARY_TOP_PADDING = 24
+        const val SUMMARY_BOTTOM_PADDING = 8
+        const val TITLE_SIZE = 22f
+        const val BADGE_SIZE = 14f
+        const val BADGE_HEIGHT = 20
+        const val BADGE_PADDING = 4
+        const val BADGE_GAP = 8
+        const val BADGE_RADIUS = 4f
+        const val BADGE_ALPHA = 25
+        const val CAPTION_SIZE = 22f
+        const val CAPTION_GAP = 4
+        const val NOTE_SIZE = 15f
+        const val NOTE_GAP = 8
+        const val NOTICE_GAP = 12
+        const val MESSAGE_SIDE_PADDING = 24
+        const val NOTICE_SIDE_PADDING = 16
+        const val GLYPH_SIZE = 80
+        const val GLYPH_BOTTOM_GAP = 20
+        const val ADDRESS_EDGE = 6
     }
 }
 
@@ -435,7 +808,9 @@ internal fun WViewController.showFuturesOperationAlert(
         else -> {
             PerpsStore.refreshOperations()
             showAlert(title, futuresOperationMessage(operation))
-            if (operation.isUnseenPartialFill) PerpsStore.dismissOperationStatus(operation.id)
+            if (operation.isUnseenPartialFill || operation.isUnconfirmed) {
+                PerpsStore.dismissOperationStatus(operation.id)
+            }
         }
     }
 }
@@ -488,7 +863,7 @@ internal class FuturesOperationActions(
                     FuturesPasscodeConfirmVC(
                         host.context,
                         PasscodeViewState.CustomHeader(
-                            withdrawalHeader(amount),
+                            withdrawalHeader(amount, releasedWithdrawalFee(saved)),
                             LocaleController.getString("Confirm")
                         ),
                         task = task
@@ -498,7 +873,17 @@ internal class FuturesOperationActions(
         )
     }
 
-    private fun withdrawalHeader(amount: String) = LinearLayout(host.context).apply {
+    /**
+     * The Bridge Fee of a withdrawal of a reduce's or close's proceeds, which no review comes before: the fee its order
+     * was reviewed with, or else the one a withdrawal of the balance costs now
+     */
+    private fun releasedWithdrawalFee(saved: MApiPerpsOperation): String? {
+        val fee = saved.reviewedQuote?.bridgeFee
+            ?: PerpsStore.snapshotFor(accountId)?.balanceWithdrawal?.bridgeFee
+        return fee?.toDoubleOrNull()?.toWithdrawalUsdcText()
+    }
+
+    private fun withdrawalHeader(amount: String, fee: String?) = LinearLayout(host.context).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(0, 24.dp, 0, 24.dp)
         addView(
@@ -518,6 +903,16 @@ internal class FuturesOperationActions(
                 text = "$amount $futuresPaymentSymbol"
             },
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = 8.dp }
+        )
+        fee ?: return@apply
+        addView(
+            WLabel(context).apply {
+                setStyle(14f)
+                gravity = Gravity.CENTER
+                setTextColor(WColor.SecondaryText.color)
+                text = "${LocaleController.getString("PerpsBridgeFee")} $fee"
+            },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = 4.dp }
         )
     }
 

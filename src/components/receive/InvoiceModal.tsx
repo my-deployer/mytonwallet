@@ -37,7 +37,8 @@ import RichNumberInput from '../ui/RichNumberInput';
 import Transition from '../ui/Transition';
 
 import modalStyles from '../ui/Modal.module.scss';
-import styles from './ReceiveModal.module.scss';
+import commonStyles from './Common.module.scss';
+import styles from './InvoiceModal.module.scss';
 
 interface StateProps {
   isOpen?: boolean;
@@ -128,7 +129,7 @@ function InvoiceModal({
               )}
             </div>
             <div className={buildClassName(styles.content, 'custom-scroll')}>
-              <div className={styles.contentTitle}>
+              <div className={commonStyles.contentTitle}>
                 {renderText(lang('$receive_invoice_description'))}
               </div>
               <RichNumberInput
@@ -156,14 +157,13 @@ function InvoiceModal({
                 />
               )}
 
-              <p className={styles.labelForInvoice}>
+              <p className={commonStyles.fieldLabel}>
                 {lang('Share this URL to receive %token%', { token: selectedToken?.symbol })}
               </p>
               <InteractiveTextField
                 text={invoiceUrl}
                 noExplorer
                 copyNotification={lang('Invoice Link Copied')}
-                className={styles.invoiceLinkField}
                 testId={isActive ? getTestId('invoice_link') : undefined}
               />
             </div>
@@ -197,7 +197,7 @@ function InvoiceModal({
   return (
     <Modal
       isOpen={isOpen}
-      dialogClassName={styles.modalDialog}
+      dialogClassName={commonStyles.modalDialog}
       onClose={closeInvoiceModal}
       onCloseAnimationEnd={closeTokenSelector}
     >

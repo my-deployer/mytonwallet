@@ -13,6 +13,8 @@ public struct ApiSubmitTransferOptions: ApiTransactionCommonOptions, Equatable, 
     public var stateInit: String?
     /// Must be set for gasless transfer (this can't be encoded with Swift type system)
     public var tokenAddress: String?
+    /// The recipient gets the full amount, even when it equals the balance, which otherwise sends the full balance with the fee taken from it
+    public var isAmountExact: Bool?
     
     // ApiSubmitTransferOptions
     /**
@@ -20,7 +22,7 @@ public struct ApiSubmitTransferOptions: ApiTransactionCommonOptions, Equatable, 
     * To show in the created local transaction.
     */
     public var realFee: BigInt?
-    public var mintCardType: ApiMwCardType?
+    public var mintCardType: ApiMyWalletCardType?
     public var isGasless: Bool?
     /// Must be set for gasless transfer (this can't be encoded with Swift type system)
     public var dieselAmount: BigInt?
@@ -52,7 +54,8 @@ public struct ApiSubmitTransferOptions: ApiTransactionCommonOptions, Equatable, 
         enclaveToken: EnclaveToken?,
         fee: BigInt?,
         noFeeCheck: Bool?,
-        mintCardType: ApiMwCardType? = nil
+        mintCardType: ApiMyWalletCardType? = nil,
+        isAmountExact: Bool? = nil
     ) {
         self.accountId = accountId
         self.toAddress = toAddress
@@ -69,5 +72,6 @@ public struct ApiSubmitTransferOptions: ApiTransactionCommonOptions, Equatable, 
         self.fee = fee
         self.noFeeCheck = noFeeCheck
         self.mintCardType = mintCardType
+        self.isAmountExact = isAmountExact
     }
 }

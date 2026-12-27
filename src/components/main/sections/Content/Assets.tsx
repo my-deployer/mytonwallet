@@ -410,7 +410,7 @@ function Assets({
   return (
     <InfiniteScroll
       className={styles.wrapper}
-      scrollContainerClosest={getScrollContainerClosestSelector(isActive, isPortrait)}
+      scrollContainerClosest={isActive ? getScrollContainerClosestSelector(isPortrait) : undefined}
       items={viewportTokenIds}
       itemSelector=".token-list-item"
       withAbsolutePositioning={Boolean(viewportTokenIds)}

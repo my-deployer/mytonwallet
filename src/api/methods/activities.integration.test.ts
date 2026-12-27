@@ -15,7 +15,8 @@ import { initClientId } from '../common/other';
 import { loadTokensCache } from '../common/tokens';
 import { setEnvironment } from '../environment';
 import { configureStorage } from '../storages';
-import { fetchActivityDetails, fetchPastActivities, reconcileActivityUpdate } from './activities';
+import { fetchActivityDetails, fetchPastActivities } from './activities';
+import { reconcileActivityUpdate } from './activityUpdates';
 
 // Use the app's real direct connector instead of a Worker unavailable in Jest. No SDK method is stubbed.
 jest.mock('../../api', () => jest.requireActual('../providers/direct/connector'));

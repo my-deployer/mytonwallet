@@ -3,6 +3,13 @@
   xmlns:tools="http://schemas.android.com/tools">
 
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <!--
+    Saves the pictures of the year recap to the gallery, and since Android 10 an app does so without it. Declared here
+    because the merger adds READ_EXTERNAL_STORAGE for every Android version when a module asks for it
+  -->
+  <uses-permission
+    android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+    android:maxSdkVersion="28" />
 
   <uses-feature
     android:name="android.hardware.microphone"
@@ -11,7 +18,7 @@
     android:name="android.hardware.camera"
     android:required="false" />
   <application
-    android:name=".MWApplication"
+    android:name=".WalletApplication"
     android:allowBackup="false"
     android:icon="@mipmap/ic_launcher"
     android:label="@string/app_name"

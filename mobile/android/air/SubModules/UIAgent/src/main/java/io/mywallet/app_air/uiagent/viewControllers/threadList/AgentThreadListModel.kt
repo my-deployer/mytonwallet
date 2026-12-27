@@ -11,7 +11,7 @@ import io.mywallet.app_air.uiagent.viewControllers.agent.AgentCachedHistories
 import io.mywallet.app_air.uiagent.viewControllers.agent.AgentHint
 import io.mywallet.app_air.uiagent.viewControllers.agent.AgentPromptChatRequest
 import io.mywallet.app_air.uiagent.viewControllers.agent.AgentSession
-import io.mywallet.app_air.uiagent.viewControllers.agent.appendAgentSupportHint
+import io.mywallet.app_air.uiagent.viewControllers.agent.appendAgentClientHints
 import io.mywallet.app_air.uiagent.viewControllers.agent.checkAgentSupportHandoff
 import io.mywallet.app_air.uiagent.viewControllers.agent.findAgentSupportThread
 import io.mywallet.app_air.uiagent.viewControllers.agent.isAgentSupportActive
@@ -19,7 +19,6 @@ import io.mywallet.app_air.uiagent.viewControllers.agent.isAgentSupportEntryPoin
 import io.mywallet.app_air.uiagent.viewControllers.agent.isAgentSupportVisible
 import io.mywallet.app_air.walletbasecontext.localization.WLanguage
 import io.mywallet.app_air.walletbasecontext.utils.WDateFormatter
-import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2EntryPoint
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2HintsResponse
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadDeleteResponse
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadListItem
@@ -134,10 +133,12 @@ internal class AgentThreadListModel(
         get() = isAgentSupportVisible && isSupportHandoffAllowed == true
 
     val shownStarterHints: List<AgentHint>
-        get() = if (isSupportRequestVisible && hasStarterHintsSettled &&
-            isAgentSupportEntryPointVisible(AgentSupportEntryPoint.AGENT_CHAT_LIST_HINT)
-        ) {
-            appendAgentSupportHint(starterHints)
+        get() = if (hasStarterHintsSettled) {
+            appendAgentClientHints(
+                starterHints,
+                isSupportShown = isSupportRequestVisible &&
+                    isAgentSupportEntryPointVisible(AgentSupportEntryPoint.AGENT_CHAT_LIST_HINT)
+            )
         } else {
             starterHints
         }
@@ -275,15 +276,7 @@ internal class AgentThreadListModel(
         onDrop?.invoke()
     }
 
-    fun makeHintChatRequest(hint: AgentHint) = AgentPromptChatRequest(
-        hint.prompt,
-        AgentV2EntryPoint(
-            kind = "emptyState",
-            surface = "agentTab",
-            hintId = hint.id,
-            catalogVersion = hint.catalogVersion
-        )
-    )
+    fun makeHintChatRequest(hint: AgentHint) = AgentPromptChatRequest(hint.prompt, hint.entryPoint)
 
     /** Reloads at least as many chats as the list shows, following cursors */
     fun refresh() {

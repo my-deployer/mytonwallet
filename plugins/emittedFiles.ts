@@ -19,7 +19,7 @@ const CONTENT_TYPES: Record<string, string> = {
  */
 export function emittedFiles(getFiles: () => EmittedFiles): Plugin {
   return {
-    name: 'mw:emitted-files',
+    name: 'mywallet:emitted-files',
 
     generateBundle() {
       for (const [fileName, getContent] of Object.entries(getFiles())) {

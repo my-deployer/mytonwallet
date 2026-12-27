@@ -91,6 +91,15 @@ declare module '*.frag?raw' {
   const source: string;
   export default source;
 }
+
+declare module '*.vert?raw' {
+  const source: string;
+  export default source;
+}
+declare module '*.js?raw' {
+  const source: string;
+  export default source;
+}
 declare module '*.tgs';
 declare module '*.mp3';
 declare module '*.mp4';
@@ -103,6 +112,21 @@ declare module '*?url' {
 declare module '*.glsl?raw' {
   const source: string;
   export default source;
+}
+
+declare module '*?url&no-inline' {
+  const url: string;
+  export default url;
+}
+
+declare module '*.wasm?url&inline' {
+  const url: string;
+  export default url;
+}
+
+declare module '*?worker&inline' {
+  const WorkerConstructor: new () => Worker;
+  export default WorkerConstructor;
 }
 
 declare module '*?worker' {

@@ -30,8 +30,8 @@ export const SEARCH_ACTION_ENTRIES: SearchActionEntry[] = [
   },
   {
     id: 'swap',
-    titleKey: 'Swap',
-    aliasKeys: ['Trade'],
+    titleKey: 'Trade',
+    aliasKeys: ['Swap'],
     keywords: ['exchange', 'convert'],
     iconClassName: 'icon-action-swap',
   },
@@ -52,6 +52,7 @@ export const SEARCH_ACTION_ENTRIES: SearchActionEntry[] = [
 
 export const SEARCH_SETTING_ENTRIES: SearchSettingEntry[] = [
   {
+    id: 'appearance',
     state: SettingsState.Appearance,
     titleKey: 'Appearance',
     subtitleKey: 'Night Mode, Palette, Card',
@@ -60,13 +61,14 @@ export const SEARCH_SETTING_ENTRIES: SearchSettingEntry[] = [
     iconUrl: appearanceImg,
   },
   {
+    id: 'notifications',
     state: SettingsState.PushNotifications,
-    titleKey: 'Notifications & Sounds',
-    subtitleKey: 'Wallets, Sounds',
+    titleKey: 'Sounds',
     aliasKeys: ['Notifications', 'Sounds'],
     iconUrl: notificationsImg,
   },
   {
+    id: 'assets',
     state: SettingsState.Assets,
     titleKey: 'Assets & Activity',
     subtitleKey: 'Base Currency, Token Order, Hidden NFTs',
@@ -75,6 +77,7 @@ export const SEARCH_SETTING_ENTRIES: SearchSettingEntry[] = [
     iconUrl: assetsActivityImg,
   },
   {
+    id: 'dapps',
     state: SettingsState.Dapps,
     titleKey: 'Connected Apps',
     aliasKeys: ['Connected Sites'],
@@ -82,38 +85,45 @@ export const SEARCH_SETTING_ENTRIES: SearchSettingEntry[] = [
     iconUrl: connectedDappsImg,
   },
   {
+    id: 'language',
     state: SettingsState.Language,
     titleKey: 'Language',
     iconUrl: languageImg,
   },
   {
+    id: 'wallet-versions',
     state: SettingsState.WalletVersions,
     titleKey: 'Wallet Versions',
     subtitleKey: 'Your assets on other TON contracts',
     iconUrl: tonWalletsImg,
   },
   {
+    id: 'security',
     state: SettingsState.Security,
     titleKey: 'Security',
     iconUrl: securityImg,
   },
   {
+    id: 'subwallets',
     state: SettingsState.WalletVariants,
     titleKey: 'Subwallets',
     subtitleKey: 'Other addresses for this wallet',
     iconUrl: walletVersionImg,
   },
   {
+    id: 'hidden-nfts',
     state: SettingsState.HiddenNfts,
     titleKey: 'Hidden NFTs',
     iconUrl: assetsActivityImg,
   },
   {
+    id: 'disclaimer',
     state: SettingsState.Disclaimer,
     titleKey: 'Use Responsibly',
     iconUrl: disclaimerImg,
   },
   {
+    id: 'about',
     state: SettingsState.About,
     titleKey: 'About',
     iconUrl: aboutImg,

@@ -30,9 +30,14 @@
   @media (hover: hover) {
     &:not(&_active):hover .content ,
     &:not(&_active):focus .content {
-      color: var(--color-gray-1);
+      color: var(--tab-hover-color, var(--color-gray-1));
     }
   }
+}
+
+.Tab[role="tab"]:focus-visible {
+  outline: 0.125rem solid currentColor;
+  outline-offset: -0.125rem;
 }
 
 .interactive {

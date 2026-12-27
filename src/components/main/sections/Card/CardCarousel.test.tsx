@@ -5,6 +5,10 @@ import TeactDOM from '../../../../lib/teact/teact-dom';
 import type { Account } from '../../../../global/types';
 import type { Signal } from '../../../../util/signals';
 
+import {
+  dispatchMouse, dispatchTouch, scrollViewport, swipeViewport,
+} from '../../../../../tests/helpers/snapCarouselGestures';
+
 import { preloadCardArtworks } from '../../../../hooks/useCardArtwork';
 
 import CardCarousel from './CardCarousel';
@@ -12,9 +16,12 @@ import CardCarousel from './CardCarousel';
 const CARD_STEP_PX = 308;
 const ACCOUNT_IDS = ['first', 'second', 'third', 'fourth', 'fifth'];
 
+let mockAccountIds = ACCOUNT_IDS;
 let mockAccountId = 'first';
 let mockShownAccountId: string | undefined;
 let isMotionDisabled = false;
+// Most cases check the carousel of full-width cards, which landscape keeps for a single card
+let mockIsPortrait = true;
 const mockSettingsByAccountId = Object.fromEntries(
   ACCOUNT_IDS.map((id) => [id, { cardBackgroundNft: { address: id } }]),
 );
@@ -45,14 +52,14 @@ jest.mock('../../../../util/windowEnvironment', () => ({
   REM: 16,
 }));
 jest.mock('../../../../hooks/useCardArtwork', () => ({ preloadCardArtworks: jest.fn() }));
-jest.mock('../../../../hooks/useDeviceScreen', () => ({ useDeviceScreen: () => ({ isPortrait: false }) }));
+jest.mock('../../../../hooks/useDeviceScreen', () => ({ useDeviceScreen: () => ({ isPortrait: mockIsPortrait }) }));
 jest.mock('../../../../hooks/useLang', () => ({ __esModule: true, default: () => (key: string) => key }));
 jest.mock('./Card', () => {
   const { useLayoutEffect } = jest.requireActual('../../../../lib/teact/teact');
 
   return {
     __esModule: true,
-    // Fits its balance as `Card` does, once the carousel reports the width of its cards
+    // Draws its face and fits its balance as `Card` does, once the carousel reports the width of its cards
     default: (props: { getCarouselCardWidth: Signal<number | undefined> }) => {
       const content = mockRenderCard(props);
       const { getCarouselCardWidth } = props;
@@ -66,7 +73,7 @@ jest.mock('./Card', () => {
         return getCarouselCardWidth.subscribe(fitBalance);
       }, [getCarouselCardWidth]);
 
-      return content;
+      return <div data-card-face>{content}</div>;
     },
   };
 });
@@ -77,24 +84,26 @@ let viewport: HTMLDivElement;
 beforeEach(() => {
   jest.useFakeTimers();
   jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(300);
+  mockAccountIds = ACCOUNT_IDS;
   mockAccountId = 'first';
   mockShownAccountId = undefined;
   isMotionDisabled = false;
+  mockIsPortrait = true;
   mockRenderCard.mockReset();
   mockFitCardBalance.mockReset();
   mockShowCardAccount.mockReset();
-  mockShowCardAccount.mockImplementation(({ accountId }: { accountId: string }) => {
+  mockShowCardAccount.mockImplementation(({ accountId }: { accountId: string }) => queueMicrotask(() => {
     if (mockShownAccountId === undefined && accountId === mockAccountId) return;
 
     mockShownAccountId = accountId;
     renderCarouselWithGlobal();
-  });
+  }));
   mockSwitchToCardAccount.mockReset();
-  mockSwitchToCardAccount.mockImplementation(({ accountId }: { accountId: string }) => {
+  mockSwitchToCardAccount.mockImplementation(({ accountId }: { accountId: string }) => queueMicrotask(() => {
     mockAccountId = accountId;
     mockShownAccountId = undefined;
     renderCarouselWithGlobal();
-  });
+  }));
   root = document.createElement('div');
   document.body.append(root);
 });
@@ -111,7 +120,7 @@ function getCarouselProps() {
   return {
     accountId: mockAccountId,
     selectedId: mockShownAccountId ?? mockAccountId,
-    accounts: ACCOUNT_IDS.map((id) => [id, { title: id }] as [string, Account]),
+    accounts: mockAccountIds.map((id) => [id, { title: id }] as [string, Account]),
     isMotionDisabled,
     onYieldClick: mockHandleYieldClick,
   };
@@ -131,31 +140,8 @@ function mockGetCarouselCardWidth() {
   return document.querySelector<HTMLElement>('[dir="ltr"]')!.style.getPropertyValue('--carousel-card-width');
 }
 
-function dispatchTouch(type: string, touches: unknown[], target: EventTarget = viewport) {
-  const event = new Event(type, { bubbles: true });
-
-  Object.assign(event, { touches });
-  target.dispatchEvent(event);
-}
-
-function dispatchMouse(type: string, target: EventTarget, pageX: number) {
-  const event = new MouseEvent(type, { bubbles: true, button: 0, buttons: 1 });
-
-  Object.defineProperty(event, 'pageX', { value: pageX });
-  target.dispatchEvent(event);
-}
-
-function scrollViewport(left: number) {
-  viewport.scrollLeft = left;
-  viewport.dispatchEvent(new Event('scroll'));
-}
-
 async function swipeTo(left: number) {
-  dispatchTouch('touchstart', [{}]);
-  scrollViewport(left);
-  dispatchTouch('touchend', [], window);
-  viewport.dispatchEvent(new Event('scrollend'));
-  await jest.advanceTimersByTimeAsync(50);
+  await swipeViewport(viewport, left, 50);
 }
 
 function getRenderedAccountIds() {
@@ -164,6 +150,14 @@ function getRenderedAccountIds() {
   return Array.from(new Set(accountIds)).sort((first, second) => (
     ACCOUNT_IDS.indexOf(first) - ACCOUNT_IDS.indexOf(second)
   ));
+}
+
+function getStillAccountIds() {
+  const lastPropsByAccountId = new Map(mockRenderCard.mock.calls.map(
+    ([props]: [{ accountId: string; isStill: boolean }]) => [props.accountId, props],
+  ));
+
+  return Array.from(lastPropsByAccountId.values()).filter(({ isStill }) => isStill).map(({ accountId }) => accountId);
 }
 
 function declineSwitches() {
@@ -183,8 +177,8 @@ it('asks for the account of the card after the gesture settles', async () => {
 
 it('shows the nearest card without asking for its account while the finger is on the card', async () => {
   await renderCarousel();
-  dispatchTouch('touchstart', [{}]);
-  scrollViewport(CARD_STEP_PX);
+  dispatchTouch('touchstart', [{}], viewport);
+  scrollViewport(viewport, CARD_STEP_PX);
   await jest.advanceTimersByTimeAsync(300);
 
   expect(mockShowCardAccount).toHaveBeenLastCalledWith({ accountId: 'second' });
@@ -253,6 +247,62 @@ it('fits the cards to the width that an ancestor leaves the carousel in its own 
   expect(mockFitCardBalance).not.toHaveBeenCalledWith('300px');
 });
 
+describe('when Home shows again', () => {
+  let resizeCallbacks: NoneToVoidFunction[];
+  let width: number;
+
+  beforeEach(async () => {
+    resizeCallbacks = [];
+    width = 300;
+    jest.spyOn(window, 'ResizeObserver').mockImplementation((callback) => {
+      resizeCallbacks.push(callback as NoneToVoidFunction);
+
+      return { observe: jest.fn(), unobserve: jest.fn(), disconnect: jest.fn() };
+    });
+    jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+    mockAccountId = 'third';
+    await renderCarousel();
+
+    // jsdom lays nothing out, while a browser has nowhere to scroll without the width of the cards
+    let scrollLeft = 2 * CARD_STEP_PX;
+    Object.defineProperty(viewport, 'scrollLeft', {
+      get: () => (width && mockGetCarouselCardWidth() !== '0px' ? scrollLeft : 0),
+      set: (left: number) => {
+        scrollLeft = width && mockGetCarouselCardWidth() !== '0px' ? left : 0;
+      },
+    });
+    width = 0;
+    await resize();
+    width = 300;
+  });
+
+  async function resize() {
+    resizeCallbacks.forEach((callback) => callback());
+    await jest.advanceTimersByTimeAsync(1000);
+  }
+
+  it('keeps the account when the browser reports the scroll position before the resize', async () => {
+    viewport.dispatchEvent(new Event('scroll'));
+    await jest.advanceTimersByTimeAsync(50);
+    await resize();
+
+    expect(mockSwitchToCardAccount).not.toHaveBeenCalled();
+    expect(viewport.scrollLeft).toBe(2 * CARD_STEP_PX);
+  });
+
+  it.each(['without', 'with'])('moves to an account chosen before the resize %s motion', async (motion) => {
+    isMotionDisabled = motion === 'without';
+    mockAccountId = 'fourth';
+    renderCarouselWithGlobal();
+    // The resize comes in the frame that starts the move
+    await jest.advanceTimersByTimeAsync(20);
+    await resize();
+
+    expect(mockSwitchToCardAccount).not.toHaveBeenCalled();
+    expect(viewport.scrollLeft).toBe(3 * CARD_STEP_PX);
+  });
+});
+
 it('mounts a far account before moving there and keeps the shown card until then', async () => {
   isMotionDisabled = true;
   await renderCarousel();
@@ -282,8 +332,8 @@ it('mounts a far account before moving there and keeps the shown card until then
 it('pauses only the current card during a gesture', async () => {
   await renderCarousel();
   mockRenderCard.mockClear();
-  dispatchTouch('touchstart', [{}]);
-  scrollViewport(100);
+  dispatchTouch('touchstart', [{}], viewport);
+  scrollViewport(viewport, 100);
   await jest.advanceTimersByTimeAsync(50);
 
   const pausedAccountIds = mockRenderCard.mock.calls
@@ -358,8 +408,8 @@ it('follows an account that another flow has activated during a gesture', async 
   isMotionDisabled = true;
   declineSwitches();
   await renderCarousel();
-  dispatchTouch('touchstart', [{}]);
-  scrollViewport(CARD_STEP_PX);
+  dispatchTouch('touchstart', [{}], viewport);
+  scrollViewport(viewport, CARD_STEP_PX);
   mockAccountId = 'third';
   await renderCarousel();
   dispatchTouch('touchend', [], window);
@@ -409,7 +459,7 @@ it('preloads the artwork of every wallet, nearest first', async () => {
 
 it('moves the mounted window to an account changed outside the carousel under a resting finger', async () => {
   await renderCarousel();
-  dispatchTouch('touchstart', [{}]);
+  dispatchTouch('touchstart', [{}], viewport);
   mockRenderCard.mockClear();
   mockAccountId = 'fifth';
   await renderCarousel();
@@ -418,9 +468,30 @@ it('moves the mounted window to an account changed outside the carousel under a 
   expect(getRenderedAccountIds()).not.toContain('third');
 });
 
+it('drops a pending jump to a far account when the current account returns to the settled card', async () => {
+  mockRenderCard.mockImplementation(({ accountId }: { accountId: string }) => (
+    <div data-rendered-account={accountId}>{accountId === 'fifth' && <img alt="" />}</div>
+  ));
+  mockFitCardBalance.mockImplementation(() => {
+    const artwork = root.querySelector('img');
+    if (artwork) artwork.decode = () => new Promise(() => undefined);
+  });
+  await renderCarousel();
+  mockAccountId = 'fifth';
+  await renderCarousel();
+  mockAccountId = 'first';
+  await renderCarousel();
+  dispatchTouch('touchstart', [{}], viewport);
+  dispatchTouch('touchend', [], window);
+  await jest.advanceTimersByTimeAsync(500);
+
+  expect(viewport.scrollLeft).toBe(0);
+  expect(mockSwitchToCardAccount).not.toHaveBeenCalled();
+});
+
 it('aligns back after an external account switch under a stationary finger settles', async () => {
   await renderCarousel();
-  dispatchTouch('touchstart', [{}]);
+  dispatchTouch('touchstart', [{}], viewport);
   mockAccountId = 'fifth';
   await renderCarousel();
   viewport.dispatchEvent(new Event('scroll'));
@@ -432,4 +503,111 @@ it('aligns back after an external account switch under a stationary finger settl
   await jest.advanceTimersByTimeAsync(100);
 
   expect(viewport.scrollLeft).toBe(0);
+});
+
+describe('cover flow in landscape', () => {
+  beforeEach(() => {
+    mockIsPortrait = false;
+  });
+
+  it('mounts the neighbours of the settled card and the cards behind them', async () => {
+    await renderCarousel();
+
+    expect(getRenderedAccountIds()).toEqual(['first', 'second', 'third']);
+  });
+
+  it('keeps the cards behind the neighbours still', async () => {
+    await renderCarousel();
+
+    expect(getStillAccountIds()).toEqual(['third']);
+
+    root.querySelectorAll('[data-card-face]')[1].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await jest.advanceTimersByTimeAsync(500);
+
+    expect(getStillAccountIds()).toEqual(['fourth']);
+  });
+
+  it('keeps the cards as wide as a single card and scrolls them by the minimum step', async () => {
+    await renderCarousel();
+
+    expect(mockFitCardBalance).toHaveBeenLastCalledWith('300px');
+    expect(viewport.style.getPropertyValue('--carousel-card-width')).toBe('300px');
+    expect(viewport.style.getPropertyValue('--carousel-slot-width')).toBe('40px');
+  });
+
+  it('turns to the neighbouring card that peeks out from behind the shown one when it is clicked', async () => {
+    await renderCarousel();
+
+    const nextCard = root.querySelectorAll('[data-card-face]')[1];
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+
+    nextCard.dispatchEvent(click);
+    await jest.advanceTimersByTimeAsync(500);
+
+    expect(click.defaultPrevented).toBe(true);
+    expect(mockSwitchToCardAccount).toHaveBeenLastCalledWith({ accountId: 'second' });
+  });
+
+  it('makes the wallet of a neighbouring card current when it is clicked without motion', async () => {
+    isMotionDisabled = true;
+    await renderCarousel();
+
+    root.querySelectorAll('[data-card-face]')[1].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await jest.advanceTimersByTimeAsync(500);
+
+    expect(mockSwitchToCardAccount).toHaveBeenLastCalledWith({ accountId: 'second' });
+    expect(mockAccountId).toBe('second');
+  });
+
+  it('leaves a click on the shown card to the card', async () => {
+    await renderCarousel();
+    mockShowCardAccount.mockClear();
+
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+
+    root.querySelector('[data-card-face]')!.dispatchEvent(click);
+    await jest.advanceTimersByTimeAsync(500);
+
+    expect(click.defaultPrevented).toBe(false);
+    expect(mockShowCardAccount).not.toHaveBeenCalled();
+    expect(mockSwitchToCardAccount).not.toHaveBeenCalled();
+  });
+
+  it('keeps the full-width carousel for a single card', async () => {
+    mockAccountIds = ['first'];
+    await renderCarousel();
+
+    expect(viewport.style.getPropertyValue('--carousel-slot-width')).toBe('');
+  });
+
+  it('keeps the neighbour of the shown card while the artwork of a far card decodes', async () => {
+    mockRenderCard.mockImplementation(({ accountId }: { accountId: string }) => (
+      <div data-rendered-account={accountId}>{accountId === 'fifth' && <img alt="" />}</div>
+    ));
+    mockFitCardBalance.mockImplementation(() => {
+      const artwork = root.querySelector('img');
+      if (artwork) artwork.decode = () => new Promise(() => undefined);
+    });
+    await renderCarousel();
+    mockAccountId = 'fifth';
+    await renderCarousel();
+    await jest.advanceTimersByTimeAsync(100);
+
+    expect(viewport.scrollLeft).toBe(0);
+    expect(root.querySelector('[data-rendered-account="second"]')).not.toBeNull();
+    expect(root.querySelector('[data-rendered-account="fifth"]')).not.toBeNull();
+  });
+
+  it('turns the neighbours flat once motion turns off', async () => {
+    await renderCarousel();
+
+    const nextCard = root.querySelectorAll<HTMLElement>('[data-card-carousel-pose]')[1];
+
+    expect(nextCard.style.transform).toContain('matrix3d');
+
+    isMotionDisabled = true;
+    await renderCarousel();
+
+    expect(nextCard.style.transform).not.toContain('matrix3d');
+  });
 });

@@ -1,8 +1,6 @@
 import type { AgentThreadListItemV2 } from '../../../api/agentV2/protocol/types';
 import type { StoredDappConnection } from '../../../api/dappProtocols/storage';
-import type { ApiSite } from '../../../api/types';
-import type { Account, UserSwapToken } from '../../../global/types';
-import type { LangFn } from '../../../util/langProvider';
+import type { Account } from '../../../global/types';
 import type { AgentV2StarterHintsView } from '../../agentV2/useAgentSuggestions';
 import type { SearchResult, SearchSection } from '../types';
 import type { SearchEmptyData } from './emptySections';
@@ -10,27 +8,35 @@ import type { SearchEmptyData } from './emptySections';
 import {
   MYCOIN_MAINNET, SOLANA, TON_USDT_MAINNET, TONCOIN, TRC20_USDT_MAINNET, TRX,
 } from '../../../config';
+import {
+  getSectionKeys,
+  getSectionNames,
+  makeSearchMarket,
+  makeSearchSite,
+  makeSearchToken,
+  searchLang as lang,
+} from '../../../../tests/helpers/search';
 import { buildSearchEmptySections } from './emptySections';
-import { buildAppDocuments, buildTokenDocuments } from './sources';
-
-const lang = ((key: string) => key) as unknown as LangFn;
+import {
+  buildAddonItemDocuments, buildAppDocuments, buildFuturesMarketDocuments, buildTokenDocuments,
+} from './sources';
 
 const TON_ACCOUNT_CHAINS: Account['byChain'] = { ton: { address: 'UQ-ton' } };
 const TON_TRON_ACCOUNT_CHAINS: Account['byChain'] = { ton: { address: 'UQ-ton' }, tron: { address: 'T-tron' } };
 
 const CATALOG_TOKENS = [
-  makeToken(TONCOIN.tokenId, 'ton'),
-  makeToken(TRX.tokenId, 'tron'),
-  makeToken(SOLANA.tokenId, 'solana'),
-  makeToken(TON_USDT_MAINNET.tokenId, 'ton'),
-  makeToken(TRC20_USDT_MAINNET.tokenId, 'tron'),
-  makeToken(MYCOIN_MAINNET.tokenId, 'ton'),
-  makeToken('ton-walmart', 'ton'),
+  makeSearchToken(TONCOIN.tokenId, { chain: 'ton' }),
+  makeSearchToken(TRX.tokenId, { chain: 'tron' }),
+  makeSearchToken(SOLANA.tokenId, { chain: 'solana' }),
+  makeSearchToken(TON_USDT_MAINNET.tokenId, { chain: 'ton' }),
+  makeSearchToken(TRC20_USDT_MAINNET.tokenId, { chain: 'tron' }),
+  makeSearchToken(MYCOIN_MAINNET.tokenId, { chain: 'ton' }),
+  makeSearchToken('ton-walmart', { chain: 'ton' }),
 ];
 
-const MAP_SITE = makeSite('https://tonmap.app', 'TON Map', true);
-const CARDS_SITE = makeSite('https://cards.mywallet.io', 'My Wallet Cards NFT', true);
-const POKER_SITE = makeSite('https://poker.app', 'Poker');
+const MAP_SITE = makeSearchSite('https://tonmap.app', 'TON Map', { isFeatured: true });
+const CARDS_SITE = makeSearchSite('https://cards.mywallet.io', 'My Wallet Cards NFT', { isFeatured: true });
+const POKER_SITE = makeSearchSite('https://poker.app', 'Poker');
 
 const SUGGESTIONS: AgentV2StarterHintsView = {
   starterHints: { catalogVersion: 'agent-starter-hints-v2', items: [{ id: 'wallet.total', group: 'wallet' }] },
@@ -84,7 +90,7 @@ describe('buildSearchEmptySections', () => {
     });
 
     it('leaves the section out when neither mode has tokens', () => {
-      expect(getKeys(build({ tokenDocuments: [] }))).toEqual(['chats']);
+      expect(getSectionKeys(build({ tokenDocuments: [] }))).toEqual(['chats']);
     });
   });
 
@@ -111,9 +117,9 @@ describe('buildSearchEmptySections', () => {
 
     it('tells Telegram mini apps apart by their bot and ignores `www.`', () => {
       const appDocuments = buildAppDocuments([
-        makeSite('https://t.me/wallet', 'Wallet'),
-        makeSite('https://t.me/notcoin_bot', 'Notcoin'),
-        makeSite('https://getgems.io', 'Getgems'),
+        makeSearchSite('https://t.me/wallet', 'Wallet'),
+        makeSearchSite('https://t.me/notcoin_bot', 'Notcoin'),
+        makeSearchSite('https://getgems.io', 'Getgems'),
       ]);
       const section = getSection(build({
         appDocuments,
@@ -121,6 +127,20 @@ describe('buildSearchEmptySections', () => {
       }), 'apps');
 
       expect(getAppNames(section)).toEqual(['Notcoin', 'Getgems']);
+    });
+
+    it('restores the chosen list while it has entries', () => {
+      const data = {
+        appDocuments: buildAppDocuments([MAP_SITE, POKER_SITE]),
+        catalogSites: [MAP_SITE, POKER_SITE],
+        browserHistory: ['https://poker.app/table'],
+      };
+
+      expect(getSection(build(data), 'apps').emptyMode?.mode).toBe('recent');
+      expect(getAppNames(getSection(build({ ...data, chosenModes: { apps: 'suggested' } }), 'apps')))
+        .toEqual(['TON Map']);
+      expect(getSection(build({ ...data, browserHistory: [], chosenModes: { apps: 'recent' } }), 'apps').emptyMode)
+        .toEqual({ section: 'apps', mode: 'suggested', modes: ['suggested'] });
     });
 
     it('offers the featured catalog sites as Trending', () => {
@@ -131,6 +151,64 @@ describe('buildSearchEmptySections', () => {
 
       expect(section.emptyMode).toEqual({ section: 'apps', mode: 'suggested', modes: ['suggested'] });
       expect(getAppNames(section)).toEqual(['TON Map', 'My Wallet Cards NFT']);
+    });
+  });
+
+  describe('Futures', () => {
+    const futuresMarketDocuments = buildFuturesMarketDocuments([
+      makeMarket('hyperliquid:hl:B', '100'),
+      makeMarket('hyperliquid:hl:NONE'),
+      makeMarket('hyperliquid:hl:ZERO', '0'),
+      makeMarket('hyperliquid:hl:TOP', '2000.5'),
+      makeMarket('hyperliquid:hl:A', '100'),
+    ]);
+
+    it('lists as Trending the markets with a volume, the largest first, and equal ones by their ids', () => {
+      const sections = build({ futuresMarketDocuments });
+
+      expect(getSection(sections, 'futures').emptyMode)
+        .toEqual({ section: 'futures', mode: 'suggested', modes: ['suggested'] });
+      expect(getSectionNames(sections, 'futures'))
+        .toEqual(['hyperliquid:hl:TOP', 'hyperliquid:hl:A', 'hyperliquid:hl:B']);
+    });
+
+    it('opens on the markets opened before, the last one first, unless the user chose Trending', () => {
+      const recentPerpsAssetIds = ['hyperliquid:hl:ZERO', 'hyperliquid:hl:GONE', 'hyperliquid:hl:TOP'];
+
+      const byDefault = build({ futuresMarketDocuments, recentPerpsAssetIds });
+      expect(getSection(byDefault, 'futures').emptyMode?.modes).toEqual(['recent', 'suggested']);
+      expect(getSectionNames(byDefault, 'futures')).toEqual(['hyperliquid:hl:ZERO', 'hyperliquid:hl:TOP']);
+
+      const chosen = build({ futuresMarketDocuments, recentPerpsAssetIds, chosenModes: { futures: 'suggested' } });
+      expect(getSectionNames(chosen, 'futures')[0]).toBe('hyperliquid:hl:TOP');
+    });
+  });
+
+  describe('the addon', () => {
+    it('lists the first nine items of its home in their order, each once, under the name of the only list', () => {
+      const titles = Array.from({ length: 11 }, (_, index) => `Market ${11 - index}`);
+      const addonItemDocuments = buildAddonItemDocuments(
+        [titles[0], ...titles].map((title) => ({ key: title, title, data: undefined })),
+      );
+      const sections = build({ addonItemDocuments });
+
+      expect(getSection(sections, 'addon').emptyMode)
+        .toEqual({ section: 'addon', mode: 'suggested', modes: ['suggested'] });
+      expect(getSectionNames(sections, 'addon')).toEqual(titles.slice(0, 9));
+    });
+
+    it('goes right after Futures, or after Apps when Futures has nothing', () => {
+      const data = {
+        tokenDocuments: buildTokens(TON_ACCOUNT_CHAINS),
+        appDocuments: buildAppDocuments([MAP_SITE]),
+        catalogSites: [MAP_SITE],
+        addonItemDocuments: buildAddonItemDocuments([{ key: 'fed', title: 'Fed', data: undefined }]),
+      };
+      const futuresMarketDocuments = buildFuturesMarketDocuments([makeMarket('hyperliquid:hl:BTC', '1')]);
+
+      expect(getSectionKeys(build({ ...data, futuresMarketDocuments })))
+        .toEqual(['chats', 'tokens', 'apps', 'futures', 'addon']);
+      expect(getSectionKeys(build(data))).toEqual(['chats', 'tokens', 'apps', 'addon']);
     });
   });
 
@@ -198,6 +276,8 @@ function build(data: Partial<SearchEmptyData>) {
   return buildSearchEmptySections({
     tokenDocuments: [],
     appDocuments: [],
+    futuresMarketDocuments: [],
+    addonItemDocuments: [],
     network: 'mainnet',
     chats: [],
     ...data,
@@ -205,11 +285,7 @@ function build(data: Partial<SearchEmptyData>) {
 }
 
 function buildTokens(accountChains: Account['byChain']) {
-  return buildTokenDocuments(lang, accountChains, undefined, CATALOG_TOKENS);
-}
-
-function getKeys(sections: SearchSection[]) {
-  return sections.map(({ key }) => key);
+  return buildTokenDocuments(lang, 'mainnet', accountChains, undefined, CATALOG_TOKENS);
 }
 
 function getSection(sections: SearchSection[], key: SearchSection['key']) {
@@ -228,23 +304,8 @@ function getAppNames({ results }: SearchSection) {
   return results.map((result) => (result.kind === 'app' ? result.name : undefined));
 }
 
-function makeToken(tokenId: string, chain: UserSwapToken['chain']): UserSwapToken {
-  return {
-    tokenId,
-    name: tokenId,
-    symbol: tokenId.toUpperCase(),
-    chain,
-    amount: 0n,
-    price: 0,
-    priceUsd: 0,
-    decimals: 9,
-    totalValue: '0',
-    isPopular: false,
-  };
-}
-
-function makeSite(url: string, name: string, isFeatured?: boolean) {
-  return { url, name, description: '', icon: '', isExternal: false, isFeatured } as ApiSite;
+function makeMarket(id: string, dayNtlVlm?: string) {
+  return makeSearchMarket(id, id, { context: { markPx: '1', dayNtlVlm } });
 }
 
 function makeChat(id: string): SearchResult {

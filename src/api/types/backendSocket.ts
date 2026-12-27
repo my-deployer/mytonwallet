@@ -16,7 +16,9 @@ type ApiBaseClientSocketMessage = {
 
 type ApiSubscribeSocketMessage = ApiBaseClientSocketMessage & {
   type: 'subscribe';
+  cardWatch?: { id: number; key: string };
   addresses: ApiSubscriptionAddress[];
+  utxoCoverage?: true;
 };
 
 type ApiOkSocketMessage = {
@@ -73,14 +75,25 @@ export type ApiUtxoActivityUpdateSocketMessage =
 
 export type ApiSubscribedSocketMessage = {
   type: 'subscribed';
+  utxoCoverage?: true;
   /** The id from the request */
   id: number;
 };
 
+export type ApiUtxoCoverageSocketMessage = {
+  type: 'utxoCoverage';
+  id: number;
+  chain: UTXOChain;
+  address: string;
+  ready: boolean;
+};
+
 export type ApiClientSocketMessage = ApiSubscribeSocketMessage;
 export type ApiServerSocketMessage =
+  | { type: 'cardChanged'; id: number }
   | ApiOkSocketMessage
   | ApiErrorSocketMessage
   | ApiSubscribedSocketMessage
+  | ApiUtxoCoverageSocketMessage
   | ApiNewActivitySocketMessage
   | ApiUtxoActivityUpdateSocketMessage;

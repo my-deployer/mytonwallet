@@ -11,6 +11,9 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import io.mywallet.app_air.uicomponents.base.WViewController
+import io.mywallet.app_air.uicomponents.commonViews.confirmation.ConfirmationAsset
+import io.mywallet.app_air.uicomponents.commonViews.confirmation.ConfirmationAssetIconsView
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastSpinningAssets
 import io.mywallet.app_air.uicomponents.drawable.AccountAvatarDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingDp
@@ -30,6 +33,7 @@ import io.mywallet.app_air.walletbasecontext.utils.formatStartEndAddress
 import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import io.mywallet.app_air.walletcontext.utils.CoinUtils
 import io.mywallet.app_air.walletcontext.utils.VerticalImageSpan
+import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiTokenWithPrice
 import io.mywallet.app_air.walletcore.stores.AccountStore
@@ -42,9 +46,29 @@ class PasscodeHeaderSendView(
     val viewController: WeakReference<WViewController>,
     val availableHeight: Int,
     private val titleSizeSp: Float = TITLE_SIZE_SP
-) : LinearLayout(viewController.get()!!.context) {
+) : LinearLayout(viewController.get()!!.context),
+    SuccessToastSpinningAssets {
 
     private val tokenToSendIconView = WCustomImageView(context)
+
+    // A coin turns three times as it flies into the toast after the action, and an NFT, rounded, once
+    private var isIconRound = true
+
+    override val spinningAssets: List<Pair<View, Int>>
+        get() {
+            (customIconView as? SuccessToastSpinningAssets)?.let { return it.spinningAssets }
+            if (tokenToSendIconView.visibility != VISIBLE) return emptyList()
+            return listOf(tokenToSendIconView to if (isIconRound) COIN_TURNS else NFT_TURNS)
+        }
+
+    override val assetAttachments: Map<Int, View>
+        get() = (customIconView as? SuccessToastSpinningAssets)?.assetAttachments.orEmpty()
+
+    override val assetInset: Int
+        get() = (customIconView as? SuccessToastSpinningAssets)?.assetInset ?: 0
+
+    override val assetCornerRadii: List<Float>
+        get() = (customIconView as? SuccessToastSpinningAssets)?.assetCornerRadii.orEmpty()
 
     private val tokenToSendTextView = WLabel(context).apply {
         textAlignment = TEXT_ALIGNMENT_CENTER
@@ -175,15 +199,14 @@ class PasscodeHeaderSendView(
         }
     }
 
+    /** An amount that leaves the wallet, with a minus as on iOS, and where it goes */
     fun configSendingToken(
         token: ApiTokenWithPrice,
         amountString: String,
         network: MBlockchainNetwork,
         resolvedAddress: String?
     ) {
-        val amount = SpannableStringBuilder(amountString)
-        CoinUtils.setSpanToFractionalPart(amount, WForegroundColorSpan(WColor.SecondaryText))
-        CoinUtils.setSpanToFractionalPart(amount, RelativeSizeSpan(28f / 36f))
+        val amount = amountTitle("-$amountString")
 
         val address = buildSendToSubtitle(
             LocaleController.getString("Send to"),
@@ -202,24 +225,13 @@ class PasscodeHeaderSendView(
         network: MBlockchainNetwork
     ): CharSequence {
         val knownAddress = resolvedAddress?.let { AddressStore.getAddress(it, blockchain?.name) }
-        val a = knownAddress?.name ?: resolvedAddress?.formatStartEndAddress() ?: ""
+        val a = recipientName(resolvedAddress, blockchain)
         return SpannableStringBuilder(prefix).apply {
             append(" ")
             if (knownAddress != null) {
-                val avatarSize = (sendingTextView.textSize * AVATAR_SIZE_EM).roundToInt()
-                val avatar = AccountAvatarDrawable(knownAddress.name, knownAddress.address).apply {
-                    setBounds(0, 0, avatarSize, avatarSize)
-                }
                 append(
                     " ",
-                    VerticalImageSpan(
-                        avatar,
-                        startPadding = 2.dp,
-                        endPadding = 4.dp,
-                        verticalOffsetEm = FontManager.inlineIconVerticalOffsetEm -
-                            0.5f.dp / sendingTextView.textSize,
-                        isRTL = LocaleController.isRTL
-                    ),
+                    avatarSpan(knownAddress.name, knownAddress.address),
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
             }
@@ -248,6 +260,41 @@ class PasscodeHeaderSendView(
         }
     }
 
+    /**
+     * [prefix] and one of the user's wallets after it, with its avatar and name, as a transfer to another of the user's
+     * wallets shows its recipient
+     */
+    fun buildToAccountSubtitle(prefix: String, account: MAccount): CharSequence {
+        val address = account.firstAddress.orEmpty()
+        val name = account.name.ifBlank { address.formatStartEndAddress() }
+        return SpannableStringBuilder(prefix).apply {
+            append(" ")
+            append(" ", avatarSpan(name, address), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            append(name)
+            setSpan(
+                WForegroundColorSpan(WColor.SecondaryText),
+                prefix.length,
+                length,
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+    }
+
+    private fun avatarSpan(name: String?, address: String): VerticalImageSpan {
+        val avatarSize = (sendingTextView.textSize * AVATAR_SIZE_EM).roundToInt()
+        val avatar = AccountAvatarDrawable(name, address).apply {
+            setBounds(0, 0, avatarSize, avatarSize)
+        }
+        return VerticalImageSpan(
+            avatar,
+            startPadding = 2.dp,
+            endPadding = 4.dp,
+            verticalOffsetEm = FontManager.inlineIconVerticalOffsetEm -
+                0.5f.dp / sendingTextView.textSize,
+            isRTL = LocaleController.isRTL
+        )
+    }
+
     fun config(
         content: Content,
         title: CharSequence,
@@ -255,12 +302,42 @@ class PasscodeHeaderSendView(
         rounding: Content.Rounding? = null
     ) {
         tokenToSendIconView.defaultRounding = rounding ?: Content.Rounding.Round
-        val hasIcon = content.image !is Content.Image.Empty
+        isIconRound = rounding == null || rounding == Content.Rounding.Round
+        val hasIcon = content.image !is Content.Image.Empty ||
+            content.placeholder !is Content.Placeholder.Default
         customIconView?.let { removeView(it) }
         customIconView = null
         tokenToSendIconView.visibility = if (hasIcon) VISIBLE else GONE
         if (hasIcon) tokenToSendIconView.set(content)
         applyTexts(hasIcon, title, subtitle)
+    }
+
+    /**
+     * The assets an action moves as a dapp's transfer shows them: one alone, a token round and an NFT rounded, or
+     * several overlapping
+     */
+    fun config(assets: List<ConfirmationAsset>, title: CharSequence, subtitle: CharSequence) {
+        val asset = assets.singleOrNull()
+        when {
+            assets.isEmpty() -> config(Content(Content.Image.Empty), title, subtitle)
+
+            asset?.isRound == true -> config(asset.content, title, subtitle)
+
+            asset != null -> config(
+                asset.content,
+                title,
+                subtitle,
+                Content.Rounding.Radius(NFT_CORNER_RADIUS_DP.dp.toFloat())
+            )
+
+            else -> config(
+                ConfirmationAssetIconsView(context, assets),
+                title,
+                subtitle,
+                iconVerticalInset = ConfirmationAssetIconsView.RING_WIDTH_DP.dp,
+                iconVerticalOffset = -ASSET_ROW_VERTICAL_OFFSET_DP.dp
+            )
+        }
     }
 
     fun config(
@@ -310,11 +387,86 @@ class PasscodeHeaderSendView(
         sendingTextView.highlightColor = Color.TRANSPARENT
     }
 
+    /** Shows [view] in place of the subtitle's text, such as a dapp with its icon */
+    fun setSubtitleView(view: View) {
+        val index = indexOfChild(sendingTextView).takeIf { it >= 0 } ?: return
+        val params = sendingTextView.layoutParams as LayoutParams
+        removeView(sendingTextView)
+        addView(
+            view,
+            index,
+            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = params.topMargin
+                bottomMargin = params.bottomMargin
+            }
+        )
+    }
+
     fun setSubtitleColor(color: WColor) {
         sendingTextView.setTextColor(color)
     }
 
     companion object {
+        /** The saved name of [address], or its start and end */
+        fun recipientName(address: String?, blockchain: MBlockchain?): String = address?.let {
+            AddressStore.getAddress(it, blockchain?.name)?.name
+                ?: it.formatStartEndAddress()
+        }
+            ?: ""
+
+        /**
+         * A large title with [emphasized] set off in it and the rest smaller in gray, as the count in "5 NFTs" or an
+         * NFT's name before its number
+         */
+        fun emphasizedTitle(title: String, emphasized: String): CharSequence {
+            val start = title.indexOf(emphasized)
+            if (start < 0) return title
+            val end = start + emphasized.length
+            return SpannableStringBuilder(title).apply {
+                listOf(0 until start, end until title.length).filterNot {
+                    it.isEmpty()
+                }.forEach { range ->
+                    setSpan(
+                        RelativeSizeSpan(SECONDARY_TITLE_SIZE_SP / TEXT_TITLE_SIZE_SP),
+                        range.first,
+                        range.last + 1,
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                    setSpan(
+                        WForegroundColorSpan(WColor.SecondaryText),
+                        range.first,
+                        range.last + 1,
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+            }
+        }
+
+        /** An amount as a large title, its fraction and symbol smaller in gray */
+        fun amountTitle(amount: String): CharSequence = SpannableStringBuilder(amount).apply {
+            CoinUtils.setSpanToFractionalPart(this, WForegroundColorSpan(WColor.SecondaryText))
+            CoinUtils.setSpanToFractionalPart(this, RelativeSizeSpan(28f / 36f))
+        }
+
+        /** An NFT's name as a large title, its number after "#" in gray */
+        fun nftNameTitle(name: String): CharSequence {
+            val suffix = NFT_NUMBER_SUFFIX.find(name) ?: return name
+            return emphasizedTitle(name, name.substring(0, suffix.range.first))
+        }
+
+        /** "5 NFTs", the number large and the rest in gray */
+        fun nftCountTitle(count: Int): CharSequence = emphasizedTitle(
+            LocaleController.getPlural(count, "%amount% NFTs", placeholder = "%amount%"),
+            count.toString()
+        )
+
+        private val NFT_NUMBER_SUFFIX = Regex("""\s+#[0-9]+$""")
+        private const val SECONDARY_TITLE_SIZE_SP = 22f
+        private const val NFT_CORNER_RADIUS_DP = 16
+        private const val COIN_TURNS = 3
+        private const val NFT_TURNS = 1
+        private const val ASSET_ROW_VERTICAL_OFFSET_DP = 4
         private const val AVATAR_SIZE_EM = 18f / 16f
         private const val DEFAULT_TITLE_TOP_MARGIN_DP = 28
         private const val CUSTOM_ICON_TITLE_TOP_MARGIN_DP = 28

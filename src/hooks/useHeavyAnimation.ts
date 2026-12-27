@@ -18,8 +18,8 @@ getIsHeavyAnimating.subscribe(() => {
 });
 
 export default function useHeavyAnimation(
-  onStart?: AnyToVoidFunction,
-  onEnd?: AnyToVoidFunction,
+  onStart: AnyToVoidFunction,
+  onEnd: AnyToVoidFunction,
   isDisabled = false,
 ) {
   const lastOnStart = useLastCallback(onStart);

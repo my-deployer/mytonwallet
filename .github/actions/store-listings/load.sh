@@ -8,11 +8,7 @@ if [[ "$GITHUB_REPOSITORY_ID" != 529723544 || -z "$PUBLISH_REPO" ]]; then
 fi
 case "$GITHUB_REF" in refs/heads/master|refs/heads/release/*) ;; *) echo "::error::Store listing access requires a release ref"; exit 1 ;; esac
 case "$LISTING_PLATFORM" in ios|android|chromium|firefox) ;; *) exit 1 ;; esac
-case "$LISTING_VARIANT" in
-  mytonwallet) app=mywallet ;;
-  gram) app=gramwallet ;;
-  *) exit 1 ;;
-esac
+case "$LISTING_VARIANT" in mywallet|gramwallet) ;; *) exit 1 ;; esac
 
 work=$(mktemp -d "$RUNNER_TEMP/store-listings.XXXXXXXX")
 trap 'rm -f "$work/key"; rm -rf "$work/repo"' EXIT
@@ -25,7 +21,7 @@ export GIT_SSH_COMMAND="ssh -i '$work/key' -o UserKnownHostsFile='$work/known_ho
 git init -q --bare "$work/repo"
 git -C "$work/repo" fetch --quiet --depth=1 --no-tags git@github.com:mytonwallet-org/store-listings.git refs/heads/main
 revision=$(git -C "$work/repo" rev-parse --verify 'FETCH_HEAD^{commit}')
-tree="$revision:$LISTING_PLATFORM/$app"
+tree="$revision:$LISTING_PLATFORM/$LISTING_VARIANT"
 if ! git -C "$work/repo" ls-tree -r "$tree" | awk '$1 != "100644" { bad=1 } END { exit bad }'; then
   echo "::error::Cannot read listing tree or it contains files other than regular non-executable files"
   exit 1

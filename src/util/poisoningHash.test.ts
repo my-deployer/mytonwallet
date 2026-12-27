@@ -133,7 +133,8 @@ describe('Test poison address attack', () => {
         type: 'perps_deposit',
         extra: {
           perpsDeposit: {
-            swapId: 'a16d2003', depositAddress: VALID_ADDRESS_1, backendSwapId: '4242', status: 'pending',
+            source: 'nearIntents', swapId: 'a16d2003', depositAddress: VALID_ADDRESS_1, backendSwapId: '4242',
+            status: 'pending',
           },
         },
       });

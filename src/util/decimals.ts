@@ -7,6 +7,13 @@ Big.PE = 100000; // Disable exponential form
 
 const ten = Big(10);
 
+/** The most decimals a token may have; larger values come from broken metadata */
+export const MAX_TOKEN_DECIMALS = 36;
+
+export function isValidTokenDecimals(decimals: unknown): decimals is number {
+  return typeof decimals === 'number' && Number.isInteger(decimals) && decimals >= 0 && decimals <= MAX_TOKEN_DECIMALS;
+}
+
 export function fromDecimal(value: string | number, decimals?: number) {
   return BigInt(Big(value).mul(ten.pow(decimals ?? TONCOIN.decimals)).round().toString());
 }

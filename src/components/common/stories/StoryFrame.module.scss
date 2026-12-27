@@ -1,0 +1,190 @@
+@use "../../../styles/mixins";
+
+.root {
+  position: fixed;
+  z-index: var(--z-media-viewer);
+  inset: 0;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+// The stories take no input while they close
+.closing {
+  pointer-events: none;
+}
+
+// Dims the page behind, which the opening also blurs
+.backdrop {
+  position: absolute;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.2);
+
+  @include mixins.respond-above(xs) {
+    background-color: rgba(0, 0, 0, 0.9);
+  }
+}
+
+// A phone shows the stories on the whole screen, and a wider window shows them in a card over the backdrop
+.card {
+  // The room of the close button over a page, and of the screen's edge under its copy
+  --story-padding-top: calc(var(--safe-area-top) + 4.4375rem);
+  --story-padding-bottom: max(calc(var(--safe-area-bottom) + 1.5rem), 3.625rem);
+
+  position: relative;
+
+  overflow: hidden;
+
+  width: 100%;
+  height: 100%;
+
+  color: var(--color-white);
+
+  // The dialog takes the focus only to be announced, and its buttons show their own focus
+  outline: none;
+
+  @include mixins.respond-above(xs) {
+    aspect-ratio: 402 / 874;
+    width: auto;
+    height: min(54.625rem, calc(100% - 2rem));
+    border-radius: 1rem;
+  }
+}
+
+.tapArea {
+  user-select: none;
+  position: absolute;
+  inset: 0;
+
+  -webkit-tap-highlight-color: transparent;
+}
+
+// Taps pass through the copy to the area under it, except for its controls. The copy shows above the pages, so a page change
+// fades only the copy.
+.copies {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+}
+
+.copySlot {
+  // On a layer of its own: in Chrome, a copy that left during the window's flight stayed painted under the next one
+  will-change: opacity;
+
+  position: absolute;
+  inset: 0;
+
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+
+  padding-top: var(--story-padding-top);
+  padding-bottom: var(--story-padding-bottom);
+}
+
+// The copy of a page that has been left stays where it stood and fades out, and its button takes no taps
+.copyLeaving {
+  opacity: 0;
+  animation: copy-out 60ms linear;
+
+  button {
+    pointer-events: none;
+  }
+}
+
+// The next copy, laid out unseen, rises in once the previous one has nearly gone
+.copyEntering {
+  animation: copy-in 100ms 50ms cubic-bezier(0.33, 1, 0.68, 1) both;
+}
+
+.progress {
+  pointer-events: none;
+
+  position: absolute;
+  top: calc(var(--safe-area-top) + 0.75rem);
+  inset-inline: 1.5rem;
+
+  display: flex;
+  gap: 0.25rem;
+
+  height: 0.1875rem;
+}
+
+.progressBar {
+  overflow: hidden;
+  flex: 1;
+  // Rounds the ends of the thin bar fully
+  border-radius: 1rem;
+  background-color: rgba(255, 255, 255, 0.35);
+}
+
+.progressFill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-color: var(--color-white);
+}
+
+.progressFillActive {
+  transform-origin: left;
+  transform: scaleX(0);
+  animation: progress var(--progress-duration) linear forwards;
+
+  :global(html[dir="rtl"]) & {
+    transform-origin: right;
+  }
+}
+
+.paused {
+  animation-play-state: paused;
+}
+
+// As large as the banner's cross, which turns into it, its middle where the smaller cross had it
+.close {
+  cursor: var(--custom-cursor, pointer);
+
+  position: absolute;
+  top: calc(var(--safe-area-top) + 1.8125rem);
+  inset-inline-end: 1.375rem;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: none;
+
+  font-size: 1.75rem;
+  color: var(--color-white);
+
+  background: none;
+}
+
+// The window fades the story's content out over its background before it turns into the button the stories close into
+.copies,
+.progress,
+.close {
+  opacity: var(--story-content-opacity, 1);
+}
+
+@keyframes copy-out {
+  from {
+    opacity: 1;
+  }
+}
+
+@keyframes copy-in {
+  from {
+    transform: translateY(0.5rem);
+    opacity: 0;
+  }
+}
+
+@keyframes progress {
+  to {
+    transform: scaleX(1);
+  }
+}

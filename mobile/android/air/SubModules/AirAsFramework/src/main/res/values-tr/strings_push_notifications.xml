@@ -37,4 +37,8 @@
   <string name="push_domain_expires_today">Alan adınız %1$s bugün süresi dolacak. Erişimi kaybetmemek için lütfen yenileyin</string>
   <string name="push_domain_expires_tomorrow">Alan adınız %1$s yarın süresi dolacak. Erişimi kaybetmemek için lütfen yenileyin</string>
   <string name="push_domain_expires_in_days">Alan adınız %1$s %2$s gün içinde süresi dolacak. Erişimi kaybetmemek için lütfen yenileyin</string>
+  <string name="push_perps_position_liquidated">%1$s pozisyonunuz likide edildi</string>
+  <string name="push_perps_position_partially_liquidated">%1$s pozisyonunuzun bir kısmı likide edildi</string>
+  <string name="push_year_recap_title">%1$s Yılınızın Özeti</string>
+  <string name="push_year_recap_body">Takaslar, transferler, staking ve daha fazlası.</string>
 </resources>

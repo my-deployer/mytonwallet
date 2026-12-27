@@ -30,6 +30,10 @@ export function labEuclideanDistance(color1: RGBColor, color2: RGBColor): number
   return Math.sqrt((l1 - l2) ** 2 + (a1 - a2) ** 2 + (b1 - b2) ** 2);
 }
 
+export function getLabLightness(rgb: RGBColor) {
+  return rgbToLab(rgb)[0];
+}
+
 function rgbToLab(rgb: RGBColor): RGBColor {
   let [r, g, b] = rgb.map((value) => value / 255);
   [r, g, b] = [r, g, b].map((value) => (value > 0.04045 ? ((value + 0.055) / 1.055) ** 2.4 : value / 12.92));

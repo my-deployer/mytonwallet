@@ -6,18 +6,22 @@ import {
   PRODUCTION_URL,
 } from '../../config';
 import renderText from '../../global/helpers/renderText';
-import { selectCurrentAccountId } from '../../global/selectors';
+import { selectCurrentAccountId, selectIsFeatureEnabled } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
+import { createChunkLoader } from '../../util/chunkLoading';
+import { getIsWalletStorageActive } from '../../util/electronWalletStorage';
 import getTestId from '../../util/getTestId';
 import { vibrate } from '../../util/haptics';
 import {
-  IS_LEGACY_APP_HOST, IS_NEW_WALLET_CREATION_HIDDEN,
+  IS_ANDROID, IS_ELECTRON, IS_IOS, IS_LEGACY_APP_HOST, IS_NEW_WALLET_CREATION_HIDDEN, IS_WEB,
 } from '../../util/windowEnvironment';
 
+import useChunk from '../../hooks/useChunk';
 import useLang from '../../hooks/useLang';
 
 import Button from '../ui/Button';
 import AuthLegalNotice from './AuthLegalNotice';
+import AuthStoreLinks from './AuthStoreLinks';
 import WelcomeLogo from './WelcomeLogo';
 import WelcomeParticles from './WelcomeParticles';
 
@@ -30,14 +34,20 @@ interface OwnProps {
 interface StateProps {
   hasAccounts?: boolean;
   isLoading?: boolean;
+  areStoreLinksEnabled: boolean;
 }
 
 const NEW_DOMAIN = new URL(PRODUCTION_URL).hostname;
+
+const loadOpenSavedWallets = createChunkLoader(
+  () => import('../../util/electronWalletDesktop').then((module) => module.OpenSavedWallets),
+);
 
 function AuthStart({
   isActive,
   hasAccounts,
   isLoading,
+  areStoreLinksEnabled,
 }: OwnProps & StateProps) {
   const {
     startCreatingWallet,
@@ -48,6 +58,8 @@ function AuthStart({
 
   const lang = useLang();
   const interactionRef = useRef<HTMLDivElement>();
+  const canOfferSavedWallets = IS_ELECTRON && !IS_EXPLORER && !hasAccounts && !isLoading && getIsWalletStorageActive();
+  const OpenSavedWallets = useChunk(loadOpenSavedWallets, canOfferSavedWallets);
 
   useEffect(() => {
     const logo = interactionRef.current!;
@@ -57,6 +69,8 @@ function AuthStart({
     logo.addEventListener('pointerdown', handlePress);
     return () => logo.removeEventListener('pointerdown', handlePress);
   }, []);
+
+  const textButtonClassName = buildClassName(styles.btn, styles.btn_text);
 
   return (
     <>
@@ -117,6 +131,9 @@ function AuthStart({
             >
               {lang('More about %app_name%', { app_name: APP_NAME })}{' '}›
             </Button>
+            {areStoreLinksEnabled && IS_WEB && (IS_IOS || IS_ANDROID) && (
+              <AuthStoreLinks className={styles.storeLinks} />
+            )}
             <div className={styles.buttons}>
               {!IS_NEW_WALLET_CREATION_HIDDEN && (
                 <Button
@@ -133,11 +150,14 @@ function AuthStart({
                 isText
                 testId={getTestId('intro_import_wallet')}
                 isDisabled={isLoading}
-                className={buildClassName(styles.btn, styles.btn_text)}
+                className={textButtonClassName}
                 onClick={!isLoading ? openAuthImportWalletModal : undefined}
               >
                 {lang('Import Existing Wallet')}
               </Button>
+              {canOfferSavedWallets && OpenSavedWallets && (
+                <OpenSavedWallets className={textButtonClassName} />
+              )}
             </div>
             <AuthLegalNotice className={styles.legalNotice} />
           </>
@@ -151,5 +171,6 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
   return {
     hasAccounts: Boolean(selectCurrentAccountId(global)),
     isLoading: global.auth.isLoading,
+    areStoreLinksEnabled: selectIsFeatureEnabled(global, 'mobileStoreLinks'),
   };
 })(AuthStart));

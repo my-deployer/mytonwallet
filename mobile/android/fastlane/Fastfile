@@ -36,21 +36,21 @@ def android_path(relative)
   File.expand_path(relative, $android_dir)
 end
 
-$variant = env_value('APP_VARIANT', 'mytonwallet').downcase
+$variant = env_value('APP_VARIANT', 'mywallet').downcase
 $variant_config = {
-  'mytonwallet' => {
+  'mywallet' => {
     package_name: 'org.mytonwallet.app',
     firebase_app_id: '1:155616896352:android:2d448728d65b6d277eaa05',
-    beta_gradle_task: ':app:assembleMytonwalletBetaRelease',
-    release_gradle_task: ':app:bundleMytonwalletProdRelease',
-    direct_gradle_task: ':app:assembleMytonwalletProdRelease',
+    beta_gradle_task: ':app:assembleMywalletBetaRelease',
+    release_gradle_task: ':app:bundleMywalletProdRelease',
+    direct_gradle_task: ':app:assembleMywalletProdRelease',
   },
-  'gram' => {
+  'gramwallet' => {
     package_name: 'io.gramwallet.app',
     firebase_app_id: '1:155616896352:android:539fe0c1f3fc36fa7eaa05',
-    beta_gradle_task: ':app:assembleGramBetaRelease',
-    release_gradle_task: ':app:bundleGramProdRelease',
-    direct_gradle_task: ':app:assembleGramProdRelease',
+    beta_gradle_task: ':app:assembleGramwalletBetaRelease',
+    release_gradle_task: ':app:bundleGramwalletProdRelease',
+    direct_gradle_task: ':app:assembleGramwalletProdRelease',
   },
 }
 

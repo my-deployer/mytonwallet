@@ -35,6 +35,7 @@ sealed interface MBridgeError {
         INSUFFICIENT_LIQUIDITY("Insufficient liquidity"),
         SWAP_QUOTE_UNAVAILABLE("No swap quote available"),
         SWAP_ROUTERS_UNAVAILABLE("Swap routers are unavailable"),
+        SWAP_SAFETY_CHECK_FAILED("SwapSafetyCheckFailed"),
         UNSUCCESSFUL_TRANSFER("UnsuccesfulTransfer"),
         MINT_CARD_QUOTE_EXPIRED("MintCardQuoteExpired"),
         CANCELED_BY_THE_USER("Canceled by the user"),
@@ -171,6 +172,10 @@ sealed interface MBridgeError {
 
                 Type.SWAP_ROUTERS_UNAVAILABLE -> LocaleController.getString(
                     "\$swap_service_unavailable"
+                )
+
+                Type.SWAP_SAFETY_CHECK_FAILED -> LocaleController.getString(
+                    "\$swap_safety_check_failed"
                 )
 
                 // The SDK answers so when it cannot tell whether the transfer reached the network

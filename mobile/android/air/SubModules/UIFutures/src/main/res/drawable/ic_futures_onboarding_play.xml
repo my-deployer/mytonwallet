@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The triangle of the pill that replays the onboarding; the box hugs it, so the pill's insets look even -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="9dp"
+    android:height="10dp"
+    android:viewportWidth="9"
+    android:viewportHeight="10">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M0,0.9v8.2a0.8,0.8 0,0 0,1.2 0.7l7.4,-4.1a0.8,0.8 0,0 0,0 -1.4L1.2,0.2A0.8,0.8 0,0 0,0 0.9z" />
+</vector>

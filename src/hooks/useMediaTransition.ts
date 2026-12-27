@@ -1,7 +1,7 @@
 import useShowTransition, { type HookParams } from './useShowTransition';
 
 export default function useMediaTransition<RefType extends HTMLElement = HTMLDivElement>(
-  mediaData?: unknown,
+  mediaData: unknown,
   options?: Partial<HookParams<RefType>>,
 ) {
   const isMediaReady = Boolean(mediaData);

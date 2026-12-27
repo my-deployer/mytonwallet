@@ -87,6 +87,7 @@ import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadNewsCard
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadSummary
 import io.mywallet.app_air.walletcore.pushNotifications.AgentNewsFeedView
 import io.mywallet.app_air.walletcore.pushNotifications.AgentNewsNotificationSettings
+import io.mywallet.app_air.walletcore.pushNotifications.NewsExperiment
 import java.lang.ref.WeakReference
 import java.util.Date
 import java.util.TimeZone
@@ -125,10 +126,10 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
         val id: String
 
         /**
-         * [isCollapsed]: the newest day, whose line the capsule pinned under the header stands in
-         * for
+         * [isLineHidden]: the newest day, whose line names it over the first post without the
+         * hairline, as no post stands above it
          */
-        data class Day(val timestamp: Long, val isCollapsed: Boolean) : Row {
+        data class Day(val timestamp: Long, val isLineHidden: Boolean) : Row {
             override val id = "day-$timestamp"
         }
 
@@ -184,6 +185,7 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
     // The view the feed last started its rows for, which a reset of that same view starts again
     private var resetView = model.view
     private var isVisible = false
+    private val viewedDigests = mutableSetOf<String>()
 
     // When the user left the tab for another tab or app, rather than for a chat over it, which
     // decides whether the feed opens as a new visit when the tab shows again
@@ -1377,7 +1379,8 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
         val headerTop = getHeaderTop()
         val top = getFeedTop(headerTop)
         recyclerView.setPadding(columnInset, top, columnInset, bottom + AGENT_COMPOSER_FIELD_TOP.dp)
-        skeleton.setPadding(0, top, 0, 0)
+        // The skeleton's posts start where the first post does, under the newest day's line
+        skeleton.setPadding(0, top + AgentNewsStreamDayCell.getHeight(context), 0, 0)
         headerBackdrop.updateLayoutParams { height = top }
         updateHeaderBand(top)
         contentContainer.setConstraints {
@@ -1540,7 +1543,7 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
                 model.refreshError?.let { add(Row.Failure(agentNewsErrorText(it))) }
             }
             days.asReversed().forEachIndexed { index, (day, dayRows) ->
-                add(Row.Day(day, isCollapsed = index == 0))
+                add(Row.Day(day, isLineHidden = index == 0))
                 addAll(dayRows.asReversed())
             }
         }
@@ -1755,6 +1758,12 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
             val position = recyclerView.getChildAdapterPosition(child)
             val row = rows.getOrNull(position) as? Row.Digest ?: continue
             model.markDigestReached(row.digest.id)
+            if (recyclerView.hasWindowFocus() && child.isShown &&
+                row.digest.id !in viewedDigests &&
+                NewsExperiment.viewed(child.context, row.digest.id)
+            ) {
+                viewedDigests.add(row.digest.id)
+            }
         }
     }
 
@@ -1783,7 +1792,10 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
         val pinnedCapsuleTop = floatingDay.getCapsuleScreenTop() -
             floatingDay.translationY.roundToInt() - headerLift.roundToInt()
         val dayTitleTop = dayView?.getTitleScreenTop()
-        val isStuck = day != null && (dayTitleTop == null || dayTitleTop < pinnedCapsuleTop)
+        // At the feed's top the newest day's own line names it, though it stands above the pinned
+        // capsule's place
+        val isStuck = day != null && (dayTitleTop == null || dayTitleTop < pinnedCapsuleTop) &&
+            recyclerView.canScrollVertically(-1)
         var nextDayTitleTop: Int? = null
         for (index in 0 until recyclerView.childCount) {
             val child = recyclerView.getChildAt(index) as? AgentNewsStreamDayCell ?: continue
@@ -2008,7 +2020,7 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
             }
 
             is Row.Day -> (cellHolder.cell as AgentNewsStreamDayCell).apply {
-                configure(Date(row.timestamp), row.isCollapsed)
+                configure(Date(row.timestamp), row.isLineHidden)
                 setTitleHidden(row.timestamp == stuckDayTimestamp && isFloatingDayShown)
             }
 

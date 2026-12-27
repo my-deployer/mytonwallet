@@ -260,6 +260,11 @@ extension ApiToken {
         tokenId == nativeTokenId
     }
 
+    /// Whether the on-ramp sells the token for an exact amount, as it does with USDC on Arbitrum
+    public var isOnRampToken: Bool {
+        chain.config.onRampTokenIds.contains(tokenId)
+    }
+
     /// The tag token rows show beside the name, as the web app does: the label the token data supplies
     public var badgeLabel: String? {
         label?.nilIfEmpty
@@ -303,6 +308,10 @@ extension ApiToken {
     
     public var internalDeeplinkUrl: URL {
         URL(string: "\(SELF_PROTOCOL)token/\(tokenId)")!
+    }
+
+    public var shareLink: String {
+        "\(SHORT_UNIVERSAL_URL)token/\(tokenId)"
     }
 }
 

@@ -152,9 +152,5 @@ export const INITIAL_STATE: GlobalState = {
     state: TransactionInfoState.None,
   },
 
-  pushNotifications: {
-    enabledAccounts: [],
-  },
-
   currencyRates: mapValues(CURRENCIES, (currency) => currency.fallbackRate) as ApiCurrencyRates,
 };

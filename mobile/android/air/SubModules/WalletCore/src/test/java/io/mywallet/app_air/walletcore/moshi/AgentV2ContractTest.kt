@@ -53,7 +53,9 @@ import io.mywallet.app_air.walletcore.pushNotifications.AgentNewsNotificationMod
 import io.mywallet.app_air.walletcore.pushNotifications.AgentNewsNotificationOutcome
 import io.mywallet.app_air.walletcore.pushNotifications.AgentNewsNotificationSettings
 import io.mywallet.app_air.walletcore.pushNotifications.AgentNewsNotificationState
+import io.mywallet.app_air.walletcore.pushNotifications.NewsInstallation
 import io.mywallet.app_air.walletcore.pushNotifications.NewsNotificationPermissionDenied
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -64,6 +66,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -307,14 +310,17 @@ class AgentV2ContractTest {
                 "ru",
                 21,
                 45,
-                "Europe/Moscow"
+                "Europe/Moscow",
+                installationKey = "key",
+                supportsNewsChannel = true
             ),
             argumentMoshi
         )
         assertEquals("setNewsNotifications", method.name)
         assertEquals(
             """[{"mode":"digest","userToken":"push-token","langCode":"ru","digestHour":21,""" +
-                """"digestMinute":45,"timeZone":"Europe/Moscow","platform":"android"}]""",
+                """"digestMinute":45,"timeZone":"Europe/Moscow","platform":"android",""" +
+                """"installationKey":"key","supportsNewsChannel":true}]""",
             method.arguments
         )
     }
@@ -381,6 +387,140 @@ class AgentV2ContractTest {
         assertEquals(digest.total, hydration.thread.digest!!.total)
         assertEquals(digest.top, hydration.thread.digest!!.top)
         assertEquals(true, hydration.messages.single().newsPost)
+    }
+
+    @Test
+    fun automaticDigestRotatesWithoutPromptOrManualSubscribeAndCannotOverrideOff() = runBlocking {
+        var stored: String? = null
+        var token = "first"
+        var device = NewsInstallation("key", false, true, true, true)
+        val requests = mutableListOf<ApiMethod.Notifications.EnrollNewsExperiment.Props>()
+        val manual = mutableListOf<ApiMethod.Notifications.SetNewsNotifications.Props>()
+        var disabled = 0
+        var online = true
+        var allowRotation = true
+        var serverToken: String? = null
+        var loseReply = false
+        var window: Long? = null
+        fun restore(manualChoice: Boolean = false) = AgentNewsNotificationSettings(
+            read = { stored },
+            write = { stored = it },
+            ensurePushToken = {
+                check(manualChoice) { "Enrollment must not prompt" }
+                token
+            },
+            getToken = { token },
+            language = { "en" },
+            timeZone = { "UTC" },
+            installation = { device },
+            supportsChannel = true,
+            setWindow = { window = it },
+            onDisabled = { disabled++ },
+            enroll = {
+                requests += it
+                val matches = serverToken == null || serverToken == it.userToken ||
+                    serverToken == it.previousUserToken
+                if (allowRotation && matches) {
+                    serverToken = it.userToken
+                    if (loseReply) error("Lost enrollment response")
+                    JSONObject(
+                        """{"ok":true,"enrolled":true,"arm":"B","mode":"digest","observeUntil":1800000000000}"""
+                    )
+                } else {
+                    JSONObject("""{"ok":true,"enrolled":false}""")
+                }
+            },
+            apply = {
+                manual += it
+                online
+            }
+        )
+        restore().reset()
+        val settings = restore()
+        settings.reapplyIfNeeded()
+        device = device.copy(isNew = true, channelEnabled = false)
+        settings.reapplyIfNeeded()
+        assertTrue(requests.isEmpty())
+        device = device.copy(channelEnabled = true)
+        loseReply = true
+        assertEquals(AgentNewsNotificationOutcome.Failed, settings.reapplyIfNeeded())
+        assertTrue(window != null)
+        val pending = stored
+        loseReply = false
+        assertEquals(
+            AgentNewsNotificationOutcome.Ok,
+            restore(manualChoice = true).setMode(AgentNewsNotificationMode.News)
+        )
+        assertTrue(requests.last().hasExplicitChoice)
+        manual.clear()
+        stored = pending
+        settings.reapplyIfNeeded()
+        assertEquals(1800000000000L, window)
+        assertEquals(AgentNewsNotificationMode.Digest, settings.mode)
+        val automatic = stored
+        token = "second"
+        val rotated = restore()
+        rotated.reapplyIfNeeded()
+        assertEquals("first", requests.last().previousUserToken)
+        assertTrue(manual.isEmpty())
+
+        token = "third"
+        assertEquals(AgentNewsNotificationOutcome.Ok, rotated.setDigestTime(22, 0))
+        assertEquals("second", requests.last().previousUserToken)
+        assertEquals("third", manual.single().userToken)
+        token = "fourth"
+        allowRotation = false
+        assertEquals(AgentNewsNotificationOutcome.Failed, rotated.setDigestTime(23, 0))
+        assertEquals(1, manual.size)
+        assertEquals(
+            AgentNewsNotificationOutcome.Ok,
+            rotated.setMode(AgentNewsNotificationMode.Off)
+        )
+        assertEquals("key", manual.last().installationKey)
+        assertEquals("fourth", manual.last().userToken)
+        assertEquals(1, disabled)
+        allowRotation = true
+        val restarted = restore()
+        restarted.reapplyIfNeeded()
+        assertTrue(requests.last().hasExplicitChoice)
+        assertEquals(AgentNewsNotificationMode.Off, restarted.mode)
+
+        stored = automatic
+        serverToken = "first"
+        token = "second"
+        loseReply = true
+        assertEquals(AgentNewsNotificationOutcome.Failed, restore().reapplyIfNeeded())
+        loseReply = false
+        token = "third"
+        assertEquals(AgentNewsNotificationOutcome.Ok, restore().reapplyIfNeeded())
+        assertEquals("third", serverToken)
+        assertEquals("second", requests.last().previousUserToken)
+
+        online = false
+        assertEquals(
+            AgentNewsNotificationOutcome.Failed,
+            restore().setMode(AgentNewsNotificationMode.Off)
+        )
+        assertEquals(1, disabled)
+        manual.clear()
+        online = true
+        restore().reapplyIfNeeded()
+        restore().reapplyIfNeeded()
+        assertEquals("off", manual.single().mode)
+        assertEquals(AgentNewsNotificationMode.Off, restore().mode)
+        assertEquals(2, disabled)
+
+        stored = automatic
+        serverToken = "first"
+        online = false
+        assertEquals(AgentNewsNotificationOutcome.Failed, restore().reset())
+        manual.clear()
+        online = true
+        restore().reapplyIfNeeded()
+        restore().reapplyIfNeeded()
+        assertEquals("off", manual.single().mode)
+        assertEquals("key", manual.single().installationKey)
+        assertEquals(2, disabled)
     }
 
     @Test
@@ -589,6 +729,61 @@ class AgentV2ContractTest {
     }
 
     @Test
+    fun enabledNewsRenewsDailyOnlyWithPermissionAndRetriesUntilAccepted() = runBlocking {
+        val choices = listOf(
+            AgentNewsNotificationMode.Digest to "digest",
+            AgentNewsNotificationMode.News to "news"
+        )
+        for ((mode, choice) in choices) {
+            var stored: String? = null
+            var time = 0L
+            var allowed = true
+            var online = true
+            val requests = mutableListOf<String>()
+            fun launch() = AgentNewsNotificationSettings(
+                read = { stored },
+                write = { stored = it },
+                ensurePushToken = { "token" },
+                getToken = { "token" },
+                language = { "en" },
+                timeZone = { "UTC" },
+                canRenew = { allowed },
+                now = { time },
+                apply = {
+                    requests += it.mode
+                    online
+                }
+            )
+
+            assertEquals(AgentNewsNotificationOutcome.Ok, launch().setMode(mode))
+            time = TimeUnit.DAYS.toMillis(1) - 1
+            assertEquals(AgentNewsNotificationOutcome.Ok, launch().reapplyIfNeeded())
+            assertEquals(listOf(choice), requests)
+            time++
+            allowed = false
+            assertEquals(AgentNewsNotificationOutcome.PermissionDenied, launch().reapplyIfNeeded())
+            assertEquals(listOf(choice), requests)
+            allowed = true
+            online = false
+            assertEquals(AgentNewsNotificationOutcome.Failed, launch().reapplyIfNeeded())
+            online = true
+            assertEquals(AgentNewsNotificationOutcome.Ok, launch().reapplyIfNeeded())
+            assertEquals(AgentNewsNotificationOutcome.Ok, launch().reapplyIfNeeded())
+            assertEquals(listOf(choice, choice, choice), requests)
+
+            time += TimeUnit.DAYS.toMillis(31)
+            assertEquals(AgentNewsNotificationOutcome.Ok, launch().reapplyIfNeeded())
+            assertEquals(
+                AgentNewsNotificationOutcome.Ok,
+                launch().setMode(AgentNewsNotificationMode.Off)
+            )
+            time += TimeUnit.DAYS.toMillis(31)
+            assertEquals(AgentNewsNotificationOutcome.Ok, launch().reapplyIfNeeded())
+            assertEquals(listOf(choice, choice, choice, choice, "off"), requests)
+        }
+    }
+
+    @Test
     fun newsNotificationHourAndChangedDeviceContextReapplyAndResetTurnsPushesOff() = runBlocking {
         var stored: String? = null
         var token = "first-token"
@@ -605,6 +800,7 @@ class AgentV2ContractTest {
             getToken = { token },
             language = { language },
             timeZone = { zone },
+            canRenew = { true },
             apply = {
                 calls += it
                 shouldSucceed
@@ -662,7 +858,7 @@ class AgentV2ContractTest {
     }
 
     @Test
-    fun newsNotificationSettingsStoredWithoutMinuteKeepTheirChoiceOnTheHourWithoutReapplying() =
+    fun newsNotificationSettingsStoredWithoutMinuteRenewTheirSubscriptionAtMinuteZero() =
         runBlocking {
             val stored = """{"state":{"mode":"Digest","digestHour":9,"newsView":"digests"},""" +
                 """"lastApplied":{"mode":"digest","userToken":"token","langCode":"en",""" +
@@ -674,6 +870,7 @@ class AgentV2ContractTest {
                 getToken = { "token" },
                 language = { "en" },
                 timeZone = { "Europe/Moscow" },
+                canRenew = { true },
                 apply = {
                     calls += it
                     true
@@ -683,7 +880,8 @@ class AgentV2ContractTest {
             assertEquals(9, settings.digestHour)
             assertEquals(0, settings.digestMinute)
             assertEquals(AgentNewsNotificationOutcome.Ok, settings.reapplyIfNeeded())
-            assertTrue(calls.isEmpty())
+            assertEquals("digest", calls.single().mode)
+            assertEquals(0, calls.single().digestMinute)
         }
 
     @Test
@@ -1053,7 +1251,7 @@ class AgentV2ContractTest {
                   "id":"user","threadId":"thread","role":"user","status":"complete",
                   "createdAt":"2026-11-08T12:00:01Z","content":{"kind":"markdown","text":""},
                   "attachments":[{
-                    "id":"zip","kind":"logs","mime":"application/zip","fileName":"mw-logs-1.zip",
+                    "id":"zip","kind":"logs","mime":"application/zip","fileName":"mywallet-logs-1.zip",
                     "byteSize":2048,"url":"https://agent.example/api/v2/attachments/zip?exp=1&sig=a",
                     "urlExpiresAt":"2026-11-08T13:00:01Z"
                   }]
@@ -1085,7 +1283,7 @@ class AgentV2ContractTest {
                     id = "zip",
                     kind = "logs",
                     mime = "application/zip",
-                    fileName = "mw-logs-1.zip",
+                    fileName = "mywallet-logs-1.zip",
                     byteSize = 2048,
                     url = "https://agent.example/api/v2/attachments/zip?exp=1&sig=a",
                     urlExpiresAt = "2026-11-08T13:00:01Z"

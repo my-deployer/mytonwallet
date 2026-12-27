@@ -13,8 +13,11 @@ public struct AccountChain: Equatable, Hashable, Sendable, Codable {
     public var domain: String?
     public var isMultisig: Bool?
     public var derivation: ApiDerivation?
+    public var extensionState: ApiTonExtensionState? = nil
     public var mfa: AccountMfa?
     public var mfaRecovery: ApiMfaRecoveryState? = nil
+    /// The index of the wallet on the Ledger device, in a Ledger account
+    public var ledgerIndex: Int? = nil
     
     public init(address: String, domain: String? = nil, isMultisig: Bool? = nil, derivation: ApiDerivation? = nil, mfa: AccountMfa? = nil) {
         self.address = address
@@ -39,4 +42,9 @@ extension AccountChain {
         if let domain, domain.contains(searchString) { return true }
         return false
     }
+}
+
+public struct ApiTonExtensionState: Equatable, Hashable, Sendable, Codable {
+    public var hasUnknownExtension: Bool
+    public var isSignatureAllowed: Bool
 }

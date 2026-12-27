@@ -168,9 +168,6 @@ function AgentNewsFeed({
   const [isPinnedDigestHeld, setIsPinnedDigestHeld] = useState(false);
   const pinnedIndex = getPinnedDigestIndex(digests, pinnedDigestId);
   const [isAwayFromLatest, setIsAwayFromLatest] = useState(false);
-  // The newest day's capsule shows stuck under the header only once the stream is scrolled away from its top, as it has
-  // no line of its own over the first post
-  const [isScrolledFromTop, setIsScrolledFromTop] = useState(false);
   // Grows as the stream changes its width, which wraps the posts' lines anew
   const [layoutKey, setLayoutKey] = useState(0);
   // The posts from the first one that was new as the visit started show a dot, and a line ends them
@@ -450,7 +447,6 @@ function AgentNewsFeed({
           && { key: newAnchor.key, offset: newAnchor.offset };
       }
       setIsAwayFromLatest(scrollTop > clientHeight);
-      setIsScrolledFromTop(scrollTop > 0);
       if (!digests.length || isPinnedDigestHeld || isAnimatingScroll(container)) return;
 
       const index = getPinnedDigestIndexForTopPost(topPost?.post, shownEntries!, digests);
@@ -558,19 +554,10 @@ function AgentNewsFeed({
             />
           </div>
         )}
-        {days.map(({ dayStartAt, entries }, dayIndex) => (
+        {days.map(({ dayStartAt, entries }) => (
           <section key={dayStartAt} className={styles.dayGroup} data-agent-news-day>
-            <div
-              className={buildClassName(styles.dayLine, dayIndex === 0 && styles.dayLineNewest)}
-              data-agent-news-day-line
-            >
-              <span
-                className={buildClassName(
-                  styles.dayCapsule, dayIndex === 0 && !isScrolledFromTop && styles.dayCapsuleHidden,
-                )}
-              >
-                {formatAgentDay(lang, dayStartAt)}
-              </span>
+            <div className={styles.dayLine} data-agent-news-day-line>
+              <span className={styles.dayCapsule}>{formatAgentDay(lang, dayStartAt)}</span>
             </div>
             {entries.flatMap((entry, index) => {
               const key = getAgentNewsStreamPostKey(entry);

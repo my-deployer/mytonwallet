@@ -18,6 +18,8 @@ import styles from './AgentHeader.module.scss';
 
 interface OwnProps {
   ref?: ElementRef<HTMLDivElement>;
+  /** Lies over the header's backdrop, under its title and buttons, as the snow does */
+  backdrop?: TeactNode;
   isScrolled?: boolean;
   /** Shows the trailing "…" button of the chat menu once the menu has an item */
   isMenuVisible?: boolean;
@@ -42,6 +44,7 @@ interface OwnProps {
 
 function AgentHeader({
   ref: externalRef,
+  backdrop,
   isScrolled = false,
   isMenuVisible,
   title,
@@ -90,6 +93,7 @@ function AgentHeader({
       className={buildClassName(styles.header, isScrolled && 'is-scrolled')}
       data-agent-header
     >
+      {backdrop}
       {shouldRenderBackButton ? (
         <Button
           ref={backButtonRef}

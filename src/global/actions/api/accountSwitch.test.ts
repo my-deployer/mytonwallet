@@ -6,7 +6,7 @@ import { StakingState, SwapState, TransferState } from '../../types';
 
 import Deferred from '../../../util/Deferred';
 import { cloneDeep } from '../../../util/iteratees';
-import { callApi } from '../../../api';
+import { callApi, callApiWithThrow } from '../../../api';
 import { addActionHandler, getGlobal, getPromiseActions, setGlobal } from '../../index';
 import { INITIAL_STATE } from '../../initialState';
 import { switchAccount } from './auth';
@@ -29,6 +29,7 @@ addActionHandler('changeNetwork', jest.fn());
 
 beforeEach(() => {
   jest.mocked(callApi).mockReset();
+  jest.mocked(callApiWithThrow).mockReset();
   const global = cloneDeep(INITIAL_STATE);
   const account = { title: 'Wallet', type: 'mnemonic', byChain: { ton: { address: 'ton-address' } } } as const;
   setGlobal({
@@ -50,7 +51,7 @@ beforeEach(() => {
 it.each(ACTIONS)('ignores %s after a newer account switch owns the screen', async (actionName) => {
   const activationStarted = new Deferred<void>();
   const activationFinished = new Deferred<void>();
-  jest.mocked(callApi).mockImplementation(async (method, ...args) => {
+  jest.mocked(callApiWithThrow).mockImplementation(async (method, ...args) => {
     if (method === 'activateAccount' && args[0] === REQUEST_ACCOUNT_ID) {
       activationStarted.resolve();
       return activationFinished.promise;

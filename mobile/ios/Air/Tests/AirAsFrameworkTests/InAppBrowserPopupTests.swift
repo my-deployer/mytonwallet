@@ -85,7 +85,7 @@ final class InAppBrowserPopupTests: XCTestCase {
         let browser = try await makeBrowser()
         defer { browser.close() }
 
-        try await browser.webView.evaluateJavaScript("window._mtwAir_invokeFunc('window:open', { url: 'mywallet-wc://wc?uri=wc%3Atest' }); void 0")
+        try await browser.webView.evaluateJavaScript("window._mywalletAir_invokeFunc('window:open', { url: 'mywallet-wc://wc?uri=wc%3Atest' }); void 0")
         try await waitFor { !browser.deeplinks.isEmpty }
         XCTAssertEqual(browser.deeplinks.first?.1, .inAppBrowser)
         XCTAssertTrue(browser.popups.isEmpty)

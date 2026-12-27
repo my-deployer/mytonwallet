@@ -9,12 +9,13 @@ import {
   createSubWalletFromDerivation,
   fetchPrivateKeyString,
   getWalletFromAddress,
-  getWalletFromBip39Mnemonic,
+  getWalletFromBip39Seed,
   getWalletFromPrivateKey,
 } from './auth';
 import { EVM_DERIVATION_PATHS } from './constants';
 import { signDappData, signDappTransfers } from './dapp';
 import { parseTransactionForPreview } from './emulation';
+import { getIsLedgerAppOpen, getWalletsFromLedgerAndLoadBalance, verifyLedgerWalletAddress } from './hardware';
 import {
   checkNftOwnership,
   checkNftTransferDraft,
@@ -22,8 +23,9 @@ import {
   streamAllAccountNfts,
   submitNftTransfers,
 } from './nfts';
-import { estimatePerpsDepositNetworkFee } from './perps';
+import { estimatePerpsDepositNetworkFee, estimatePerpsOriginRollupFee } from './perps';
 import { setupActivePolling, setupInactivePolling } from './polling';
+import { isProviderPaymentPending } from './providerPayment';
 import { buildOnchainSwapTransfer, resolveSwapNeedsBatch, submitOnchainSwapTransfer } from './swap';
 import { estimateEvmSwapNativeFee } from './swapNativeFee';
 import { fetchTransactionById } from './transactionInfo';
@@ -35,7 +37,9 @@ import {
   submitGasfullTransfer,
   submitGaslessTransfer,
 } from './transfer';
-import { fetchAccountBalances, fetchCrosschainAccountBalances, getAddressInfo, getWalletBalance } from './wallet';
+import {
+  fetchAccountBalances, fetchCrosschainAccountBalances, fetchTokenDecimals, getAddressInfo, getWalletBalance,
+} from './wallet';
 
 type OmitFirstArg<F extends (...args: any) => any> =
   Parameters<F> extends [any, ...infer Rest]
@@ -67,20 +71,21 @@ class EVMChainSdk<T extends EVMChain> implements ChainSdk<T> {
 
   normalizeAddress = normalizeAddress;
   getDefaultDerivation = () => ({ path: EVM_DERIVATION_PATHS.default, index: 0, label: 'default' });
-  getWalletFromBip39Mnemonic = this.#bindChain(getWalletFromBip39Mnemonic);
+  getWalletFromBip39Seed = this.#bindChain(getWalletFromBip39Seed);
   getWalletFromPrivateKey = getWalletFromPrivateKey;
   getWalletFromAddress = getWalletFromAddress;
 
   getWalletBalance = this.#bindChain(getWalletBalance);
   getWalletAssets = this.#bindChain(fetchAccountBalances);
 
-  getWalletsFromLedgerAndLoadBalance = notSupported;
+  getWalletsFromLedgerAndLoadBalance = this.#bindChain(getWalletsFromLedgerAndLoadBalance);
 
   createSubWalletFromDerivation = this.#bindChain(createSubWalletFromDerivation<T>);
 
   setupActivePolling = this.#bindChain(setupActivePolling);
   setupInactivePolling = this.#bindChain(setupInactivePolling);
 
+  fetchTokenDecimals = this.#bindChain(fetchTokenDecimals);
   fetchToken = notSupported;
   importToken = notSupported;
 
@@ -91,7 +96,7 @@ class EVMChainSdk<T extends EVMChain> implements ChainSdk<T> {
   submitGasfullTransfer = this.#bindChain(submitGasfullTransfer);
 
   submitGaslessTransfer = this.#bindChain(submitGaslessTransfer);
-  verifyLedgerWalletAddress = notSupported;
+  verifyLedgerWalletAddress = this.#bindChain(verifyLedgerWalletAddress);
 
   buildOnchainSwapTransfer = this.#bindChain(buildOnchainSwapTransfer);
   submitOnchainSwapTransfer = this.#bindChain(submitOnchainSwapTransfer);
@@ -101,7 +106,7 @@ class EVMChainSdk<T extends EVMChain> implements ChainSdk<T> {
 
   fetchPrivateKeyString = this.#bindChain(fetchPrivateKeyString);
 
-  getIsLedgerAppOpen = notSupported;
+  getIsLedgerAppOpen = getIsLedgerAppOpen;
 
   fetchTransactionById = this.#bindChain(fetchTransactionById);
 
@@ -125,7 +130,9 @@ class EVMChainSdk<T extends EVMChain> implements ChainSdk<T> {
 
   fetchWalletPlugins = notSupported;
 
+  isProviderPaymentPending = this.#bindChain(isProviderPaymentPending);
   estimatePerpsDepositNetworkFee = this.#bindChain(estimatePerpsDepositNetworkFee);
+  estimatePerpsOriginRollupFee = this.#bindChain(estimatePerpsOriginRollupFee);
 }
 
 export default EVMChainSdk;

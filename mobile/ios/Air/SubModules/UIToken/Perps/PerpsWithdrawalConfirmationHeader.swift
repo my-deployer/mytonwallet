@@ -26,7 +26,7 @@ public struct PerpsWithdrawalConfirmationHeader: ConfirmationContent {
             PerpsWithdrawalSummaryView(amount: amount, caption: description == nil ? title : nil,
                                        accessibilityPrefix: accessibilityPrefix)
             if let fee {
-                Text(verbatim: "\(lang("PerpsBridgeFee")) \(fee)")
+                Text(verbatim: "\(lang("PerpsBridgeFee")) \(fee.leftToRightIsolated)")
                     .textStyle(.body, content: .technical)
                     .foregroundStyle(Color.air.secondaryLabel)
                     .accessibilityIdentifier(accessibilityPrefix + "_fee")
@@ -49,7 +49,7 @@ public struct PerpsWithdrawalConfirmationHeader: ConfirmationContent {
                 TokenHeroView(token: amount.type, size: 48, shouldShowChain: false)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).textStyle(.bodyStrong)
-                    Text(verbatim: amount.optionalAmount == nil ? lang("Unavailable") : amount.formatted(.defaultAdaptive))
+                    Text(verbatim: amount.optionalAmount == nil ? lang("Unavailable") : DecimalAmountFormatStyle<ApiToken>().format(amount))
                         .textStyle(.body, content: .technical)
                 }
                 Spacer(minLength: 0)
@@ -64,7 +64,7 @@ public struct PerpsWithdrawalConfirmationHeader: ConfirmationContent {
 
     public var toastRepresentation: some View {
         SuccessToastSummary(
-            Text(verbatim: amount.optionalAmount == nil ? lang("Unavailable") : amount.formatted(.defaultAdaptive))
+            Text(verbatim: amount.optionalAmount == nil ? lang("Unavailable") : DecimalAmountFormatStyle<ApiToken>().format(amount))
                 .textStyle(.successToast, content: .technical)
         ) {
             SuccessToastAssets([.token(amount.type)])
@@ -75,6 +75,7 @@ public struct PerpsWithdrawalConfirmationHeader: ConfirmationContent {
 struct PerpsWithdrawalSummaryView: View {
     let amount: TokenAmount
     var caption: String? = nil
+    var format: DecimalAmountFormatStyle<ApiToken> = .init()
     let accessibilityPrefix: String
 
     var body: some View {
@@ -102,7 +103,7 @@ struct PerpsWithdrawalSummaryView: View {
         if amount.optionalAmount != nil {
             AmountText(
                 amount: amount,
-                format: .init(preset: .defaultAdaptive),
+                format: format,
                 integerFont: .compactRounded(ofSize: 34, weight: .bold),
                 fractionFont: .compactRounded(ofSize: 28, weight: .bold),
                 symbolFont: .compactRounded(ofSize: 28, weight: .bold),

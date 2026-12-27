@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 import UIKit
 import WalletContext
@@ -159,6 +160,42 @@ struct AmountInputTests {
         input.maximumValue = 40
         try edit(input, range: NSRange(location: 2, length: 1), replacement: "")
         #expect(input.text == "77")
+    }
+
+    @Test
+    func `a view update right after keystrokes keeps the typed amount`() throws {
+        var amount: BigInt?
+        func content(error: Bool) -> WUIAmountInput {
+            WUIAmountInput(
+                amount: Binding(get: { amount }, set: { amount = $0 }),
+                maximumFractionDigits: 9,
+                font: .systemFont(ofSize: 28),
+                fractionFont: .systemFont(ofSize: 22),
+                isFocused: .constant(false),
+                error: error
+            )
+        }
+        let host = UIHostingController(rootView: content(error: false))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        host.view.layoutIfNeeded()
+        let input = try #require(descendants(of: host.view).compactMap { $0 as? WAmountInput }.first)
+
+        try edit(input, range: NSRange(location: 0, length: 0), replacement: "1")
+        try edit(input, range: NSRange(location: 1, length: 0), replacement: ".")
+        // Another state of the screen changes before the run loop turns, as it does while the user types
+        host.rootView = content(error: true)
+        host.view.layoutIfNeeded()
+
+        #expect(input.error)
+        #expect(input.text == "1.")
+        #expect(amount == 1_000_000_000)
+    }
+
+    private func descendants(of view: UIView) -> [UIView] {
+        view.subviews.flatMap { [$0] + descendants(of: $0) }
     }
 
     private func makeInput(maximumFractionDigits: Int, onChange: @escaping (BigInt?) -> Void) -> WAmountInput {

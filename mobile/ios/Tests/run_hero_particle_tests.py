@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Host the native particle suites in the workspace's minimal UIKit-capable app.
-Build MyTonWallet_AirOnly/AirTests first, then pass its products directory and
+Build MyWallet_AirOnly/AirTests first, then pass its products directory and
 an existing simulator ID. This does not touch any wallet's on-device data.
 """
 import argparse
@@ -17,7 +17,7 @@ p.add_argument('--result', type=pathlib.Path, required=True)
 p.add_argument('--swift-fallback', default='')
 a = p.parse_args()
 products = a.products.resolve()
-source = next(products.glob('MyTonWallet_AirOnly_AirTests_*.xctestrun'))
+source = next(products.glob('MyWallet_AirOnly_AirTests_*.xctestrun'))
 with source.open('rb') as f:
     data = plistlib.load(f)
 config = data['TestConfigurations'][0]

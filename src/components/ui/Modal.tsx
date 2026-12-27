@@ -41,6 +41,7 @@ type OwnProps = {
   title?: string | TeactNode;
   className?: string;
   dialogClassName?: string;
+  ariaLabel?: string;
   titleClassName?: string;
   headerClassName?: string;
   contentClassName?: string;
@@ -91,6 +92,7 @@ function Modal({
   title,
   className,
   dialogClassName,
+  ariaLabel,
   titleClassName,
   headerClassName,
   contentClassName,
@@ -293,7 +295,7 @@ function Modal({
 
   return (
     <Portal>
-      <div ref={modalRef} className={fullClassName} tabIndex={-1} role="dialog">
+      <div ref={modalRef} className={fullClassName} tabIndex={-1} role="dialog" aria-label={ariaLabel}>
         <div className={styles.container}>
           <div
             className={buildClassName(styles.backdrop, hasOwnBackdrop && !noBackdrop && styles.backdropTint)}
@@ -329,4 +331,10 @@ function getCanCloseModal(lastScrollRef: RefObject<number | undefined>, el?: HTM
   const scrollEl = el?.closest('.custom-scroll');
 
   return !scrollEl || scrollEl.scrollTop === 0;
+}
+
+export function getIsInTopModal(element: HTMLElement) {
+  const entries = Array.from(openModalEntries);
+
+  return Boolean(entries[entries.length - 1]?.element.contains(element));
 }

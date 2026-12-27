@@ -32,9 +32,12 @@ function PasswordFormSlide({
   onSubmit,
 }: OwnProps) {
   const lang = useLang();
-  const { setIsPinAccepted } = getActions();
+  const { setIsPinAccepted, runSecretMigrations } = getActions();
 
-  const handleAuthorize = useLastCallback(async () => {
+  const handleAuthorize = useLastCallback(async (enclaveToken: string) => {
+    // The unlock reads no secret, so its token goes to a storage migration that waits for the password
+    runSecretMigrations({ enclaveToken });
+
     if (getDoesUsePinPad()) {
       setIsPinAccepted();
       await vibrateOnSuccess(true);

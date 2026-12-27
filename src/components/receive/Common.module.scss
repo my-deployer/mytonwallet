@@ -1,0 +1,28 @@
+.modalDialog {
+  overflow: hidden;
+  height: 43.1875rem;
+  padding-top: 0 !important;
+
+  @supports (height: env(safe-area-inset-bottom)) {
+    height: calc(43.1875rem + env(safe-area-inset-bottom));
+  }
+}
+
+.contentTitle {
+  margin-bottom: 1.5rem;
+
+  font-size: 0.9375rem;
+  line-height: 1.1875rem;
+  color: var(--color-gray-2);
+  text-align: center;
+}
+
+.fieldLabel {
+  margin-block: 0.3125rem 0.5rem;
+  margin-inline: 0.5rem 0;
+
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--color-gray-2);
+}

@@ -4,6 +4,7 @@ import GRDB
 import UIKit
 import XCTest
 @testable import UIComponents
+import UIAssets
 import UIReceive
 import UISettings
 import UIUniversalSearch
@@ -175,6 +176,338 @@ final class RootSearchRestorationTests: XCTestCase {
             XCTAssertNil(toolbar.universalSearchViewController)
             XCTAssertEqual(try navigation(root).viewControllers.count, 1)
         }
+    }
+
+    @available(iOS 17.0, *)
+    func testSearchPrefersTheSectionOfTheScreenItOpensOver() async throws {
+        let origins: [(AppTabId, SearchOrigin?)] = [
+            (.wallet, nil), (.market, .tokens), (.news, nil), (.futures, .futures), (.agent, .chats), (.explore, .apps),
+            (.settings, .settings),
+        ]
+        for sizeClass: UIUserInterfaceSizeClass in [.compact, .regular] {
+            let (root, window) = host(sizeClass)
+            defer { window.isHidden = true }
+            for (tab, origin) in origins {
+                selectTab(tab, in: root)
+                try await settle(window)
+                XCTAssertEqual(try searchOrigin(root), origin, "\(sizeClass) \(tab)")
+            }
+
+            selectTab(.wallet, in: root)
+            try await settle(window)
+            let pushedScreens: [(UIViewController, SearchOrigin)] = [
+                (AppearanceSettingsVC(), .settings),
+                (AssetsTabVC(accountSource: .constant(DUMMY_ACCOUNT), defaultTab: .tokens), .tokens),
+            ]
+            for (screen, origin) in pushedScreens {
+                try navigation(root).pushViewController(screen, animated: false)
+                try await settle(window)
+                XCTAssertEqual(try searchOrigin(root), origin, "\(sizeClass) \(type(of: screen))")
+            }
+        }
+    }
+
+    @available(iOS 17.0, *)
+    func testSettingsOfferSearchOnTheirMainScreenAlone() async throws {
+        for sizeClass: UIUserInterfaceSizeClass in [.compact, .regular] {
+            let (root, window) = host(sizeClass)
+            defer { window.isHidden = true }
+            let toolbar = root.searchController.searchToolbar
+            selectTab(.settings, in: root)
+            try await settle(window)
+            let navigation = try navigation(root)
+            let settings = try XCTUnwrap(navigation.topViewController as? SettingsVC)
+
+            let assertOffersSearch = { (step: String) in
+                let message = "\(sizeClass), \(step)"
+                XCTAssertEqual(toolbar.presentation, sizeClass == .compact ? .compactToolbar : .homeToolbar, message)
+                XCTAssertEqual(toolbar.compactAccessibilityIdentifier, sizeClass == .compact ? "settings_search_input" : nil, message)
+                XCTAssertFalse(toolbar.isHidden, message)
+                XCTAssertEqual(settings.additionalSafeAreaInsets.bottom, 64, message)
+            }
+            assertOffersSearch("opened")
+
+            let nested = AppearanceSettingsVC()
+            navigation.pushViewController(nested, animated: false)
+            try await settle(window)
+            XCTAssertEqual(toolbar.presentation, .empty)
+            XCTAssertEqual(nested.additionalSafeAreaInsets.bottom, 0)
+
+            navigation.popViewController(animated: false)
+            try await settle(window)
+            assertOffersSearch("back from a nested screen")
+
+            UIView.setAnimationsEnabled(true)
+            defer { UIView.setAnimationsEnabled(false) }
+            let push = try XCTUnwrap(navigation.beginInteractivePush(AppearanceSettingsVC()))
+            push.update(0.4)
+            try await Task.sleep(for: .milliseconds(50))
+            push.cancel()
+            try await settle(window)
+            XCTAssertTrue(navigation.topViewController === settings)
+            assertOffersSearch("after a cancelled push")
+        }
+    }
+
+    @available(iOS 17.0, *)
+    func testSwipeToSettingsTakesTheHomeToolbarOnlyWhenItFinishes() async throws {
+        let (root, window) = host(.compact)
+        defer { window.isHidden = true }
+        try await settle(window)
+        let toolbar = root.searchController.searchToolbar
+        let navigation = try navigation(root)
+        let settings = SettingsVC()
+        let menuGestures = toolbar.trailingButtonView.gestureRecognizers?.count
+        XCTAssertGreaterThan(menuGestures ?? 0, 0)
+
+        UIView.setAnimationsEnabled(true)
+        let cancelledPush = try XCTUnwrap(navigation.beginInteractivePush(settings))
+        cancelledPush.update(0.4)
+        try await Task.sleep(for: .milliseconds(50))
+        cancelledPush.cancel()
+        try await settle(window)
+        XCTAssertEqual(navigation.viewControllers.count, 1)
+        XCTAssertEqual(toolbar.presentation, .homeToolbar)
+        XCTAssertNil(toolbar.compactAccessibilityIdentifier)
+        XCTAssertEqual(toolbar.trailingButtonView.gestureRecognizers?.count, menuGestures)
+
+        let push = try XCTUnwrap(navigation.beginInteractivePush(settings))
+        push.update(0.4)
+        try await Task.sleep(for: .milliseconds(50))
+        push.finish()
+        try await settle(window)
+        XCTAssertTrue(navigation.topViewController === settings)
+        XCTAssertEqual(toolbar.presentation, .compactToolbar)
+        XCTAssertEqual(toolbar.compactAccessibilityIdentifier, "settings_search_input")
+    }
+
+    @available(iOS 17.0, *)
+    func testFuturesAndSettingsShowTheFullToolbarOnIPad() async throws {
+        let (root, window) = host(.regular)
+        defer { window.isHidden = true }
+        let toolbar = root.searchController.searchToolbar
+        selectTab(.market, in: root)
+        try await settle(window)
+        let menuGestures = toolbar.trailingButtonView.gestureRecognizers?.count
+        XCTAssertGreaterThan(menuGestures ?? 0, 0)
+
+        for tab: AppTabId in [.futures, .settings, .futures] {
+            selectTab(tab, in: root)
+            try await settle(window)
+            XCTAssertEqual(toolbar.presentation, .homeToolbar, "\(tab)")
+            XCTAssertEqual(toolbar.trailingButtonView.gestureRecognizers?.count, menuGestures, "\(tab)")
+            let screen = try XCTUnwrap(try navigation(root).topViewController)
+            XCTAssertEqual(screen.additionalSafeAreaInsets.bottom, 64, "\(tab)")
+        }
+    }
+
+    @available(iOS 17.0, *)
+    func testSettingsResultReturnsToTheSearchAndThenToSettings() async throws {
+        for sizeClass: UIUserInterfaceSizeClass in [.compact, .regular] {
+            let (root, window) = host(sizeClass)
+            defer { window.isHidden = true }
+            let controller = root.searchController
+            selectTab(.settings, in: root)
+            try await settle(window)
+            let navigation = try navigation(root)
+            let settings = try XCTUnwrap(navigation.topViewController as? SettingsVC)
+
+            controller.searchToolbar.onActivate?()
+            try await settle(window)
+            let search = try XCTUnwrap(controller.universalSearchViewController)
+            search.restoresKeyboard = false
+            controller.searchToolbar.onTextChange?("appearance")
+            let destination = AppearanceSettingsVC()
+            if let compact = navigation.viewControllers.first as? TopTabsRootViewController {
+                compact.switchToSettings(path: [destination])
+            } else {
+                XCTAssertTrue(controller.pushFromSearch(destination))
+            }
+            try await settle(window)
+            XCTAssertTrue(navigation.viewControllers.suffix(3).elementsEqual([settings, search, destination], by: ===))
+            XCTAssertNotNil(search.returnDeadline)
+
+            navigation.popViewController(animated: false)
+            try await settle(window)
+            XCTAssertTrue(controller.isSearchVisible)
+            XCTAssertEqual(controller.searchToolbar.configuration.text, "appearance")
+
+            controller.closeSearch()
+            try await settle(window)
+            XCTAssertTrue(navigation.topViewController === settings)
+            XCTAssertEqual(controller.searchToolbar.presentation, sizeClass == .compact ? .compactToolbar : .homeToolbar)
+        }
+    }
+
+    @available(iOS 17.0, *)
+    func testFullListOfFuturesMarketsOffersSearch() async throws {
+        for sizeClass: UIUserInterfaceSizeClass in [.compact, .regular] {
+            let (root, window) = host(sizeClass)
+            defer { window.isHidden = true }
+            let controller = root.searchController
+            let toolbar = controller.searchToolbar
+            let navigation = try navigation(root)
+            let coordinator = PerpsCoordinator(accountId: "wallet", store: try await makeFuturesStore())
+            let home = coordinator.makeHome()
+            navigation.pushViewController(home, animated: false)
+            try await settle(window)
+            let seeAll = try XCTUnwrap(findView(in: home.view, accessibilityIdentifier: "market_see_all") as? UIControl)
+            seeAll.sendActions(for: .touchUpInside)
+            try await settle(window)
+
+            let list = try XCTUnwrap(navigation.topViewController as? MarketTokenListVC)
+            XCTAssertEqual(toolbar.presentation, .compactToolbar)
+            XCTAssertEqual(toolbar.compactAccessibilityIdentifier, "futures_list_search_input")
+            XCTAssertEqual(list.additionalSafeAreaInsets.bottom, 64)
+            XCTAssertEqual(try searchOrigin(root), .futures)
+
+            toolbar.onActivate?()
+            try await settle(window)
+            let search = try XCTUnwrap(controller.universalSearchViewController)
+            search.restoresKeyboard = false
+            toolbar.onTextChange?("btc")
+            XCTAssertTrue(controller.pushFromSearch(UIViewController()))
+            try await settle(window)
+            navigation.popViewController(animated: false)
+            try await settle(window)
+            XCTAssertTrue(controller.isSearchVisible)
+            XCTAssertEqual(toolbar.configuration.text, "btc")
+
+            controller.closeSearch()
+            try await settle(window)
+            XCTAssertTrue(navigation.topViewController === list)
+            XCTAssertEqual(toolbar.presentation, .compactToolbar)
+        }
+    }
+
+    @available(iOS 17.0, *)
+    func testFullListOfTokensKeepsItsOwnSearchIdentifier() async throws {
+        let (root, window) = host(.compact)
+        defer { window.isHidden = true }
+        let list = MarketTokenListVC(title: "Trending", tokens: [], searchOrigin: .tokens) { _ in }
+        try navigation(root).pushViewController(list, animated: false)
+        try await settle(window)
+
+        XCTAssertEqual(root.searchController.searchToolbar.presentation, .compactToolbar)
+        XCTAssertEqual(root.searchController.searchToolbar.compactAccessibilityIdentifier, "market_list_search_input")
+    }
+
+    @available(iOS 17.0, *)
+    func testRoundSearchButtonLeavesTheRestOfItsRowToTheScreen() async throws {
+        let (root, window) = host(.compact)
+        defer { window.isHidden = true }
+        let toolbar = root.searchController.searchToolbar
+        let navigation = try navigation(root)
+        let list = MarketTokenListVC(title: "Trending", tokens: [], searchOrigin: .futures) { _ in }
+
+        for screen in [SettingsVC(), list] {
+            navigation.pushViewController(screen, animated: false)
+            try await settle(window)
+            let button = toolbar.searchButtonPresentationSourceView
+            let circle = button.convert(button.bounds, to: window)
+            XCTAssertEqual(circle.width, 48, accuracy: 0.5)
+
+            for x in [circle.maxX + 20, window.bounds.midX, window.bounds.maxX - 40] {
+                for y in [circle.midY, circle.maxY + 5] {
+                    let hit = try XCTUnwrap(window.hitTest(CGPoint(x: x, y: y), with: nil))
+                    XCTAssertTrue(hit.isDescendant(of: screen.view), "\(type(of: screen)) at \(x), \(y): \(type(of: hit))")
+                }
+            }
+
+            let onCircle = try XCTUnwrap(window.hitTest(CGPoint(x: circle.midX, y: circle.midY), with: nil))
+            XCTAssertTrue(onCircle.isDescendant(of: toolbar))
+            let underCircle = try XCTUnwrap(window.hitTest(CGPoint(x: circle.midX, y: circle.maxY + 5), with: nil))
+            XCTAssertFalse(underCircle.isDescendant(of: screen.view))
+        }
+    }
+
+    @available(iOS 17.0, *)
+    func testToolbarWithActionsKeepsItsWholeRow() async throws {
+        let (root, window) = host(.compact)
+        defer { window.isHidden = true }
+        let toolbar = root.searchController.searchToolbar
+        let screen = TradeActionsScreen()
+        try navigation(root).pushViewController(screen, animated: false)
+        try await settle(window)
+
+        let buttons = try ["buy", "sell"].map { try XCTUnwrap(findView(in: toolbar, accessibilityIdentifier: $0)) }
+        for button in buttons {
+            let frame = button.convert(button.bounds, to: window)
+            let hit = try XCTUnwrap(window.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil))
+            XCTAssertTrue(hit.isDescendant(of: button))
+            let underButton = try XCTUnwrap(window.hitTest(CGPoint(x: frame.midX, y: frame.maxY + 5), with: nil))
+            XCTAssertFalse(underButton.isDescendant(of: screen.view))
+        }
+
+        let frames = buttons.map { $0.convert($0.bounds, to: window) }
+        let gap = CGPoint(x: (frames[0].maxX + frames[1].minX) / 2, y: frames[0].midY)
+        let betweenButtons = try XCTUnwrap(window.hitTest(gap, with: nil))
+        XCTAssertFalse(betweenButtons.isDescendant(of: screen.view))
+    }
+
+    @available(iOS 17.0, *)
+    func testAnimatedReplacementWithAPlainScreenTakesTheActionsAway() async throws {
+        let (root, window) = host(.compact)
+        defer { window.isHidden = true }
+        let toolbar = root.searchController.searchToolbar
+        let navigation = try navigation(root)
+        let screen = TradeActionsScreen()
+        navigation.pushViewController(screen, animated: false)
+        try await settle(window)
+        XCTAssertEqual(toolbar.presentation, .compactToolbar)
+        XCTAssertTrue(screen.isHosted)
+
+        try await replaceTopScreen(of: navigation, with: UIViewController(), in: window)
+
+        XCTAssertEqual(toolbar.presentation, .empty)
+        XCTAssertTrue(toolbar.compactActions.isEmpty)
+        XCTAssertFalse(screen.isHosted)
+    }
+
+    @available(iOS 17.0, *)
+    func testAnimatedReplacementOfAPlainScreenBringsTheActions() async throws {
+        let (root, window) = host(.compact)
+        defer { window.isHidden = true }
+        let toolbar = root.searchController.searchToolbar
+        let navigation = try navigation(root)
+        navigation.pushViewController(UIViewController(), animated: false)
+        try await settle(window)
+        XCTAssertEqual(toolbar.presentation, .empty)
+        let screen = TradeActionsScreen()
+
+        try await replaceTopScreen(of: navigation, with: screen, in: window)
+
+        XCTAssertEqual(toolbar.presentation, .compactToolbar)
+        XCTAssertEqual(toolbar.compactActions, screen.sharedBottomToolbarActions)
+        XCTAssertTrue(screen.isHosted)
+        toolbar.onToolbarActionTap?("buy")
+        XCTAssertEqual(screen.performedActionIds, ["buy"])
+    }
+
+    private func makeFuturesStore() async throws -> PerpsStore {
+        let market = try JSONDecoder().decode(ApiPerpsMarketSnapshot.self, from: Data("""
+        {"assets":[],"marketSections":[{"id":"popular","title":"Popular","layout":"rows","hasMore":true,"assets":[
+          {"id":"hyperliquid:hl:BTC","name":"BTC","symbol":"BTC","chain":"hyperliquid","provider":"hyperliquid",
+           "dex":"","szDecimals":4,"maxLeverage":40,"context":{"markPx":"100","prevDayPx":"100"}}]}],"assetsFetchedAt":0}
+        """.utf8))
+        let snapshot = try JSONDecoder().decode(ApiPerpsAccountSnapshot.self, from: Data("""
+        {"positions":[],"totalEquity":"0","totalPnl":"0","timestamp":0,"unavailableDexs":[]}
+        """.utf8))
+        var client = PerpsClient()
+        client.supported = { true }
+        client.marketSnapshot = { market }
+        client.positions = { _ in snapshot }
+        client.history = { _, _ in .init(fills: []) }
+        let store = PerpsStore(client: client, load: { [] }, save: { _ in })
+        await store.refresh(accountId: "wallet")
+
+        return store
+    }
+
+    private func searchOrigin(_ root: AdaptiveRootViewController) throws -> SearchOrigin? {
+        let host: (any RootSearchToolbarHost)? = root.children.first as? SplitRootViewController
+            ?? (root.children.first as? WNavigationController)?.viewControllers.first as? TopTabsRootViewController
+        return (try XCTUnwrap(host).searchOriginScreen as? any SearchOriginProviding)?.searchOrigin
     }
 
     @available(iOS 17.0, *)
@@ -1157,6 +1490,25 @@ final class RootSearchRestorationTests: XCTestCase {
         }.first
     }
 
+    private func replaceTopScreen(
+        of navigation: WNavigationController,
+        with next: UIViewController,
+        in window: UIWindow
+    ) async throws {
+        UIView.setAnimationsEnabled(true)
+        defer { UIView.setAnimationsEnabled(false) }
+        let stack: [UIViewController] = navigation.viewControllers.dropLast() + [next]
+        var isAnimated = false
+        let isReplaced = await ContentReplaceAnimationCoordinator().replaceNavigationStack(
+            with: next, in: navigation, targetViewControllers: stack,
+            animateAlongside: { isAnimated = navigation.transitionCoordinator != nil }
+        )
+        XCTAssertTrue(isReplaced)
+        XCTAssertTrue(isAnimated)
+        try await settle(window)
+        XCTAssertEqual(navigation.viewControllers, stack)
+    }
+
     private func waitUntil(_ window: UIWindow, condition: () -> Bool) async throws {
         for _ in 0..<100 {
             window.layoutIfNeeded()
@@ -1286,6 +1638,20 @@ private final class AgentBarDictationRecorder: AgentDictationRecording {
     func getPeakPower() -> Float { -160 }
     func stop() async throws -> Data { Data([1, 2, 3]) }
     func cancel() {}
+}
+
+private final class TradeActionsScreen: UIViewController, SharedBottomToolbarContentProviding {
+    let sharedBottomToolbarActions = [
+        SharedBottomToolbarAction(id: "buy", title: "Buy", accessibilityIdentifier: "buy"),
+        SharedBottomToolbarAction(id: "sell", title: "Sell", accessibilityIdentifier: "sell"),
+    ]
+    var onSharedBottomToolbarActionsChange: (() -> Void)?
+
+    private(set) var isHosted = false
+    private(set) var performedActionIds: [String] = []
+
+    func setSharedBottomToolbarHosted(_ isHosted: Bool) { self.isHosted = isHosted }
+    func performSharedBottomToolbarAction(id: String) { performedActionIds.append(id) }
 }
 
 @MainActor

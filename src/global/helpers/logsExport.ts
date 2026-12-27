@@ -2,7 +2,7 @@ import type { Log } from '../../util/logs';
 import type { Account } from '../types';
 
 import {
-  APP_COMMIT_HASH, APP_ENV, APP_VERSION, IDB_ENGINE_STORAGE_KEY, IS_EXTENSION, IS_GRAM_WALLET, IS_TELEGRAM_APP,
+  APP_COMMIT_HASH, APP_ENV, APP_VERSION, IDB_ENGINE_STORAGE_KEY, IS_EXTENSION, IS_GRAMWALLET, IS_TELEGRAM_APP,
 } from '../../config';
 import { copyTextToClipboard } from '../../util/clipboard';
 import { getBuildPlatform, getFlagsValue } from '../../util/getBuildPlatform';
@@ -23,6 +23,7 @@ interface LogsContext {
 // The worker answers only after the SDK has started, and the storage failure this export reports can stop that start
 const API_LOGS_TIMEOUT = 5000;
 const DISK_STORAGE_TIMEOUT = 3000;
+const SHELL_LOGS_TIMEOUT = 3000;
 
 // iOS allows downloading files even in TMA, however, in other platforms,
 // downloading files from `blob:https://` schemes is limited by Telegram itself.
@@ -42,7 +43,7 @@ export async function exportLogs(context: LogsContext, logs = collectLogs(contex
     return true;
   }
 
-  const brandPrefix = IS_GRAM_WALLET ? 'gramwallet' : 'mywallet';
+  const brandPrefix = IS_GRAMWALLET ? 'gramwallet' : 'mywallet';
   await shareFile(`${brandPrefix}_logs_${new Date().toISOString()}.json`, logsString, 'application/json');
 
   return false;
@@ -59,11 +60,12 @@ export async function collectLogs({
 
   const mainLogs = getLogs();
   let isApiLogsTimedOut = false;
-  const [apiLogs, diskStorage] = await Promise.all([
+  const [apiLogs, diskStorage, shellLogs] = await Promise.all([
     withTimeout(callApi('getLogs'), API_LOGS_TIMEOUT, undefined, () => {
       isApiLogsTimedOut = true;
     }),
     getDiskStorage(),
+    getShellLogs(),
   ]);
 
   const time = new Date();
@@ -91,6 +93,7 @@ export async function collectLogs({
       logs: [
         ...mainLogs.map((log: Log) => ({ ...log, context: 'main' })),
         ...(apiLogs ?? []).map((log: Log) => ({ ...log, context: 'api' })),
+        ...shellLogs.map((log) => ({ ...log, context: 'shell' })),
       ]
         .sort((a, b) => a.time - b.time)
         .map((log) => ({ ...log, time: new Date(log.time).toISOString() })),
@@ -122,6 +125,18 @@ function getDiskStorage() {
     );
   } catch (err) {
     return describeError(err);
+  }
+}
+
+async function getShellLogs(): Promise<Log[]> {
+  try {
+    const logs: unknown = await withTimeout(
+      Promise.resolve(window.electron?.getShellLogs?.()), SHELL_LOGS_TIMEOUT, undefined,
+    );
+
+    return Array.isArray(logs) ? logs.filter((log) => typeof log?.time === 'number') : [];
+  } catch {
+    return [];
   }
 }
 

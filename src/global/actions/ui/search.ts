@@ -6,9 +6,13 @@ import { getIsSupportedChain } from '../../../util/chain';
 import { SECOND } from '../../../util/dateFormat';
 import { getUiAddon, selectIsAddonEnabled } from '../../../addons';
 import { addActionHandler, getGlobal } from '../../index';
-import { addSearchHistoryQuery, clearSearchHistory, updateSettings } from '../../reducers';
-import { updateTokenInfo } from '../../reducers/tokens';
-import { selectCanReadPerps, selectIsPerpsMarketStale, selectOpenSection } from '../../selectors';
+import {
+  addSearchHistoryQuery, addSearchSelection, clearSearchHistory, updateSettings,
+} from '../../reducers';
+import { addFetchedToken, updateTokenInfo } from '../../reducers/tokens';
+import {
+  selectCanReadPerps, selectIsPerpsMarketStale, selectOpenSection, selectSearchOrigin,
+} from '../../selectors';
 
 import { getIsPortrait } from '../../../hooks/useDeviceScreen';
 
@@ -41,7 +45,10 @@ addActionHandler('openSearch', (global, actions, payload) => {
     actions.loadExploreSites({ isLandscape: !getIsPortrait() });
   }
 
-  return { ...global, search: { isOpen: true, query: payload?.query } };
+  // The toolbar of another layout opens the open search again, with the origin it had
+  const origin = global.search?.isOpen ? global.search.origin : selectSearchOrigin(global);
+
+  return { ...global, search: { isOpen: true, origin, query: payload?.query } };
 });
 
 addActionHandler('closeSearch', (global) => {
@@ -51,27 +58,26 @@ addActionHandler('closeSearch', (global) => {
 });
 
 addActionHandler('suspendSearch', (global, actions, {
-  query, resultScreen, originSection, shouldRestoreFocus,
+  query, rankingSnapshot, resultScreen, originSection, shouldRestoreFocus,
 }) => {
   if (!global.search?.isOpen) return undefined;
 
-  const { isAddonSearch } = global.search;
+  const { isAddonSearch, origin } = global.search;
   const suspendedAt = Date.now();
   clearCloseSuspendedSearchTimeout();
-  // Back from an addon item leads to the matches it was picked from, however long it was read
-  if (!isAddonSearch) {
-    closeSuspendedSearchTimeout = window.setTimeout(() => {
-      // An account switch drops the search without this action, so by now another search may be open or suspended
-      if (getGlobal().search?.suspendedAt === suspendedAt) actions.closeSearch();
-    }, searchResumeTimeoutMs);
-  }
+  closeSuspendedSearchTimeout = window.setTimeout(() => {
+    // An account switch drops the search without this action, so by now another search may be open or suspended
+    if (getGlobal().search?.suspendedAt === suspendedAt) actions.closeSearch();
+  }, searchResumeTimeoutMs);
 
   return {
     ...global,
     search: {
       isOpen: false,
       isAddonSearch,
+      origin,
       query,
+      rankingSnapshot,
       suspendedAt,
       resultScreen,
       section: selectOpenSection(global),
@@ -83,14 +89,14 @@ addActionHandler('suspendSearch', (global, actions, {
 
 addActionHandler('resumeSearch', (global, actions) => {
   const {
-    isAddonSearch, query, suspendedAt, section, originSection, shouldRestoreFocus,
+    isAddonSearch, origin, query, rankingSnapshot, suspendedAt, section, originSection, shouldRestoreFocus,
   } = global.search ?? {};
   if (suspendedAt === undefined) return undefined;
 
   clearCloseSuspendedSearchTimeout();
 
   // A background tab may run the closing timer late, so the time is checked here as well
-  const isExpired = !isAddonSearch && Date.now() - suspendedAt >= searchResumeTimeoutMs;
+  const isExpired = Date.now() - suspendedAt >= searchResumeTimeoutMs;
   // The result was left for another section, as through the bottom bar, so the search stays behind
   const isSectionChanged = section !== selectOpenSection(global);
   if (isExpired || isSectionChanged) return { ...global, search: undefined };
@@ -102,7 +108,7 @@ addActionHandler('resumeSearch', (global, actions) => {
   return {
     ...global,
     search: {
-      isOpen: true, isAddonSearch, query, shouldRestoreFocus, isResumed: true,
+      isOpen: true, isAddonSearch, origin, query, rankingSnapshot, shouldRestoreFocus, isResumed: true,
     },
   };
 });
@@ -118,6 +124,10 @@ addActionHandler('clearSearchHistory', (global) => {
   return clearSearchHistory(global);
 });
 
+addActionHandler('addSearchSelection', (global, actions, { resultKey }) => {
+  return addSearchSelection(global, resultKey, Date.now());
+});
+
 // A token known only to the swap has no info for its screen, so it gets the swap's data, as on mobile, where the screen
 // takes the token found. The wallet does not get the token.
 addActionHandler('addSwapTokenInfo', (global, actions, { tokenId }) => {
@@ -125,6 +135,10 @@ addActionHandler('addSwapTokenInfo', (global, actions, { tokenId }) => {
   if (global.tokenInfo.byTokenId[tokenId] || !asset || !getIsSupportedChain(asset.chain)) return undefined;
 
   return updateTokenInfo(global, { [tokenId]: { ...asset, chain: asset.chain, percentChange24h: 0 } });
+});
+
+addActionHandler('addFetchedToken', (global, actions, { token }) => {
+  return addFetchedToken(global, token);
 });
 
 addActionHandler('setSearchEmptySectionMode', (global, actions, { section, mode }) => {

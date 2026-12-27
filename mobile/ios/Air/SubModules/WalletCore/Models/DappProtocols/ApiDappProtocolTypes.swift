@@ -73,12 +73,21 @@ public struct ApiDappSessionChain: Equatable, Hashable, Codable, Sendable {
     public var address: String
     public var network: ApiNetwork
     public var publicKey: String?
+    /// Set in a connect request only: the dApp can't connect without the chain
+    public var isRequired: Bool?
+    /// Set when the requested chain can only be used on the account's own network.
+    public var requiresMatchingNetwork: Bool?
 
-    public init(chain: ApiChain, address: String, network: ApiNetwork, publicKey: String? = nil) {
+    public init(
+        chain: ApiChain, address: String, network: ApiNetwork, publicKey: String? = nil,
+        isRequired: Bool? = nil, requiresMatchingNetwork: Bool? = nil
+    ) {
         self.chain = chain
         self.address = address
         self.network = network
         self.publicKey = publicKey
+        self.isRequired = isRequired
+        self.requiresMatchingNetwork = requiresMatchingNetwork
     }
 }
 

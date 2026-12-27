@@ -34,7 +34,10 @@
   width: 5rem;
   height: 5rem;
   border-radius: 1rem;
+
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 // The diamond canvas is 7.5rem with transparent padding around the gem, which itself is about the size of

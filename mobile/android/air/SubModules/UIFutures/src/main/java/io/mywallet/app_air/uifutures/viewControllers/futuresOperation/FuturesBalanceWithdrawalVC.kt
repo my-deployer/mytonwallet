@@ -19,6 +19,9 @@ import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.base.showAlert
 import io.mywallet.app_air.uicomponents.commonViews.KeyValueRowView
 import io.mywallet.app_air.uicomponents.commonViews.ReversedCornerViewUpsideDown
+import io.mywallet.app_air.uicomponents.commonViews.confirmation.ConfirmationAsset
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToast
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastOverlay
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.styleDots
 import io.mywallet.app_air.uicomponents.helpers.AddressPopupHelpers
@@ -34,12 +37,13 @@ import io.mywallet.app_air.uifutures.FuturesPasscodeConfirmVC
 import io.mywallet.app_air.uifutures.FuturesScreen
 import io.mywallet.app_air.uifutures.R
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.BALANCE_PRIMARY_SIZE
-import io.mywallet.app_air.uifutures.viewControllers.futures.cells.toBalanceText
+import io.mywallet.app_air.uifutures.viewControllers.futures.cells.toBalanceSpans
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toWithdrawalUsdcText
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.PERPS_QUOTE_EXPIRED_ERROR
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.PERPS_REVIEW_CHANGED_ERROR
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.futuresErrorText
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.futuresPaymentSymbol
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsPresentation
 import io.mywallet.app_air.uipasscode.ProtectedActionAuth
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeViewState
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.views.PasscodeScreenView
@@ -66,7 +70,6 @@ import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.PerpsStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.lang.ref.WeakReference
-import java.math.RoundingMode
 import java.util.UUID
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -96,8 +99,11 @@ class FuturesBalanceWithdrawalVC(
     private var isBalanceChanged = false
     private var pendingSubmissionId: String? = null
 
-    // Takes the withdrawal to the toast, which follows it as a long operation
+    // Hands the withdrawal to its banners, which follow it as a long operation
     private var handoff: FuturesOperationHandoff? = null
+
+    // The withdrawal as last seen, which its status shows once the store lets it go
+    private var lastKnownOperation: MApiPerpsOperation? = null
 
     private val token
         get() = TokenStore.getToken(PERPS_PAYMENT_TOKEN_ID)
@@ -105,9 +111,9 @@ class FuturesBalanceWithdrawalVC(
     private val receiveText
         get() = usdcText(quote.receiveAmount)
 
+    // The withdrawal moves USDC, so its header names the token, as Classic shows it
     private val receiveBalanceText
-        get() = quote.receiveAmount.toDoubleOrNull()?.toBalanceText(RoundingMode.DOWN)
-            ?: receiveText
+        get() = receiveText.toBalanceSpans()
 
     private val scrollView = NestedScrollView(context).apply {
         id = View.generateViewId()
@@ -208,7 +214,12 @@ class FuturesBalanceWithdrawalVC(
 
         // The Withdrawing banner on Futures confirms it from here
         pendingSubmissionId = null
-        window.dismissLastNav()
+        finishWithSuccessToast(
+            id,
+            withdrawingTitle(),
+            onCovered = { window.dismissLastNav() },
+            onTap = { screen -> showResult(screen, id) }
+        )
     }
 
     private fun addSection(view: View) {
@@ -413,17 +424,10 @@ class FuturesBalanceWithdrawalVC(
             (availableHeight * PasscodeScreenView.TOP_HEADER_MAX_HEIGHT_RATIO).roundToInt(),
             titleSizeSp = BALANCE_PRIMARY_SIZE
         ).apply {
-            val source = LocaleController.getString("PerpsFromBalance")
-                .replaceFirstChar { it.lowercaseChar() }
-            val subtitle = SpannableStringBuilder().append(
-                source,
-                WForegroundColorSpan(WColor.SecondaryText),
-                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
             config(
                 token?.let { Content.of(it, false) } ?: Content(Content.Image.Empty),
                 receiveBalanceText,
-                subtitle
+                withdrawalSubtitle(accountId)
             )
         }
     }
@@ -435,22 +439,32 @@ class FuturesBalanceWithdrawalVC(
         view.lockView()
         confirmButton.isLoading = true
         val operationId = UUID.randomUUID().toString()
-        handoff = FuturesOperationHandoff(accountId, operationId, waitsForDeposit = false) {
-            pendingSubmissionId = null
-            window?.dismissLastNav()
-        }.also { it.start() }
+        handoff =
+            FuturesOperationHandoff(accountId, operationId) {
+                // Its banners follow the withdrawal until it reaches the wallet
+                if (pendingSubmissionId == null) return@FuturesOperationHandoff
+                pendingSubmissionId = null
+                finishWithSuccessToast(
+                    operationId,
+                    withdrawingTitle(),
+                    onCovered = { window?.dismissLastNav() },
+                    onTap = { screen -> showResult(screen, operationId) }
+                )
+            }.also { it.start() }
+        val operation = MApiPerpsOperation(
+            id = operationId,
+            accountId = accountId,
+            assetId = PERPS_BALANCE_WITHDRAWAL_ASSET_ID,
+            kind = PERPS_QUOTE_WITHDRAW,
+            state = PERPS_OPERATION_RUNNING,
+            stage = "preparing",
+            createdAt = System.currentTimeMillis(),
+            withdrawalAmount = quote.amount,
+            balanceWithdrawal = quote
+        )
+        lastKnownOperation = operation
         val execution = PerpsStore.execute(
-            MApiPerpsOperation(
-                id = operationId,
-                accountId = accountId,
-                assetId = PERPS_BALANCE_WITHDRAWAL_ASSET_ID,
-                kind = PERPS_QUOTE_WITHDRAW,
-                state = PERPS_OPERATION_RUNNING,
-                stage = "preparing",
-                createdAt = System.currentTimeMillis(),
-                withdrawalAmount = quote.amount,
-                balanceWithdrawal = quote
-            ),
+            operation,
             submit = {
                 WalletCore.call(
                     ApiMethod.Perps.ExecuteBalanceWithdrawal(
@@ -467,20 +481,26 @@ class FuturesBalanceWithdrawalVC(
         dismissWhenSubmitted()
         scope.launch {
             val result = execution.await()
+            lastKnownOperation = result
             if (pendingSubmissionId != operationId) return@launch
-            // Ended before the toast took it, so the review says how it ended
+            // Ended before the banners took it, so the review says how it ended
             handoff?.stop()
             pendingSubmissionId = null
+            if (result.state == PERPS_OPERATION_COMPLETED) {
+                finishWithSuccessToast(
+                    operationId,
+                    LocaleController.getString("PerpsWithdrawalCompleted"),
+                    onCovered = { window?.dismissLastNav() },
+                    onTap = { screen -> showResult(screen, operationId) }
+                )
+                return@launch
+            }
             if (navigationController?.viewControllers?.lastOrNull() is FuturesPasscodeConfirmVC) {
                 pop()
             }
             isSubmitting = false
             view.unlockView()
             confirmButton.isLoading = false
-            if (result.state == PERPS_OPERATION_COMPLETED) {
-                window?.dismissLastNav()
-                return@launch
-            }
             // Nothing was sent
             if (result.error == PERPS_QUOTE_EXPIRED_ERROR ||
                 result.error == PERPS_REVIEW_CHANGED_ERROR
@@ -495,6 +515,44 @@ class FuturesBalanceWithdrawalVC(
             )
         }
     }
+
+    // The withdrawal's status and result, as its row opens it
+    private fun showResult(screen: WViewController, operationId: String) {
+        val operation = PerpsStore.operation(accountId, operationId)
+            ?: lastKnownOperation?.takeIf { it.id == operationId }
+            ?: return
+        screen.presentFuturesOperation(operation)
+    }
+
+    // The review closes under the toast, money back to the wallet as a Futures withdrawal in Activity, and the toast
+    // holds back the withdrawal's banner
+    private fun finishWithSuccessToast(
+        operationId: String,
+        title: String,
+        onCovered: () -> Unit,
+        onTap: (WViewController) -> Unit
+    ) {
+        val navigationController = navigationController ?: return
+        val window = navigationController.window
+        SuccessToastOverlay.play(
+            navigationController,
+            SuccessToast(
+                SuccessToast.Tint.GREEN,
+                title,
+                receiveText,
+                listOfNotNull(token?.let(ConfirmationAsset::Token))
+            ),
+            onCovered = onCovered,
+            onTap = { window.topViewController?.let(onTap) }
+        )
+        OperationsPresentation.holdBannerUnderSuccessToast(operationId)
+    }
+
+    // What the withdrawal has set out to do, as its banner says until the money is in the wallet
+    private fun withdrawingTitle() = LocaleController.getStringWithKeyValues(
+        "\$perps_withdrawing",
+        listOf("%amount%" to receiveText)
+    )
 
     private companion object {
         const val SUMMARY_ICON_SIZE = 80

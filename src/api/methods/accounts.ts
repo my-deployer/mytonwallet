@@ -1,9 +1,9 @@
 import type { ApiAccountInitialization, ApiActivityTimestamps, ApiChain, OnApiUpdate, UTXOChain } from '../types';
 
 import { IS_EXTENSION } from '../../config';
+import { getAccountChains } from '../../util/accountChains';
 import { getOrderedAccountChains } from '../../util/chain';
 import { logDebugError } from '../../util/logs';
-import { createTaskQueue } from '../../util/schedulers';
 import { getApiAddon } from '../addons';
 import { SOLANA_DERIVATION_PATHS } from '../chains/solana/constants';
 import { TRON_BIP39_PATH } from '../chains/tron/constants';
@@ -12,11 +12,11 @@ import {
   fetchMaybeStoredAccount,
   fetchStoredAccount,
   fetchStoredAccounts,
-  getAccountChains,
   getCurrentAccountId,
   loginResolve,
   updateStoredWallet,
 } from '../common/accounts';
+import { createStorageTaskQueue } from '../common/storageTaskQueue';
 import { sendUpdateTokens } from '../common/tokens';
 import { callHook } from '../hooks';
 import { storage } from '../storages';
@@ -65,7 +65,7 @@ function assertInitializationAccount(
   }
 }
 
-const activationQueue = createTaskQueue(1);
+const activationQueue = createStorageTaskQueue();
 
 export const activateAccount = activationQueue.wrap(async (
   accountId: string,
@@ -97,10 +97,10 @@ export const activateAccount = activationQueue.wrap(async (
 });
 
 /**
- * The frontend cache and the worker storage hold the account list independently, with no point where one is
- * reconciled against the other. When they diverge, every later read of this account throws `Account <id> doesn't
- * exist` from deep inside polling, naming neither the divergence nor the state the app was in. Report it once,
- * at the only place that knows the account the frontend asked for.
+ * The frontend cache and the worker storage hold the account list independently, and the frontend keeps an account
+ * that the worker may have lost. Every later read of this account throws `Account <id> doesn't exist` from deep
+ * inside polling, naming neither the divergence nor the state the app was in. Report it once, at the only place
+ * that knows the account the frontend asked for.
  */
 async function reportUnknownAccount(accountId: string, prevAccountId?: string) {
   try {
@@ -169,6 +169,17 @@ export async function loadAccountsWalletVersions(accountIds: string[]) {
       onUpdate({ type: 'updateAccount', accountId, chain: 'ton', version });
     }
   }
+}
+
+export async function fetchStoredAccountIds() {
+  const accounts = await fetchStoredAccounts();
+  const accountIds = Object.keys(accounts);
+  const withoutSecretIds = accountIds.filter((id) => {
+    const { type } = accounts[id];
+    return type === 'view' || type === 'ledger';
+  });
+
+  return { accountIds, withoutSecretIds };
 }
 
 export async function fetchStoredAccountSummary(accountId: string) {

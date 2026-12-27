@@ -9,11 +9,13 @@ public final class LedgerViewModel {
     
     public struct Step: Equatable, Identifiable {
         public var id: StepId
+        public var title: String
         public var status: StepStatus
         public var subtitle: String?
         
-        init(id: StepId, status: StepStatus, subtitle: String? = nil) {
+        init(id: StepId, title: String, status: StepStatus, subtitle: String? = nil) {
             self.id = id
+            self.title = title
             self.status = status
             self.subtitle = subtitle
         }

@@ -3,6 +3,7 @@ import { StorageType } from './types';
 
 import { IS_AIR_APP, IS_EXTENSION } from '../../config';
 import airStorage from './airStorage';
+import electronStorage from './electron';
 import extensionStorage from './extension';
 import idb from './idb';
 import localStorage from './localStorage';
@@ -16,7 +17,7 @@ const storages = {
 
 // These singletons live on globalThis so that duplicated bundle chunks share the same state.
 // Without this, split chunks each get their own module-local copies and storage context is lost.
-const STORAGE_GLOBALS_KEY = '__mwStorageGlobals';
+const STORAGE_GLOBALS_KEY = '__mywalletStorageGlobals';
 
 type NodeFileStorageFactory = (config: NodeFileStorageConfig) => Storage;
 
@@ -170,6 +171,10 @@ function resolveDefaultStorage() {
 function resolveStorage(storageConfig: ApiStorageConfig) {
   if (storageConfig.type === 'nodeFile') {
     return createNodeFileStorage(storageConfig);
+  }
+
+  if (storageConfig.type === 'electron') {
+    return electronStorage;
   }
 
   return resolveDefaultStorage();

@@ -24,7 +24,6 @@ jest.mock('../chains/ton/wallet', () => ({
 jest.mock('../common/accounts', () => ({
   fetchStoredChainAccount: jest.fn(),
   fetchStoredAccounts: jest.fn(),
-  getAccountChains: jest.fn((account) => account.byChain),
   getNewAccountId: jest.fn(),
   removeAccountValue: jest.fn(),
   removeNetworkAccountsValue: jest.fn(),
@@ -36,11 +35,17 @@ jest.mock('../common/mnemonic', () => ({}));
 jest.mock('../common/tokens', () => ({}));
 jest.mock('../db', () => ({ tokenRepository: { clear: jest.fn() } }));
 jest.mock('../environment', () => ({ getEnvironment: jest.fn().mockReturnValue({}) }));
-jest.mock('../storages', () => ({ storage: { removeItem: jest.fn() } }));
+jest.mock('../storages', () => {
+  const storage = { getItem: jest.fn().mockResolvedValue(undefined), setItem: jest.fn(), removeItem: jest.fn() };
+  return { storage, getCurrentStorage: () => storage };
+});
 jest.mock('./accounts', () => ({ activateAccount: jest.fn(), deactivateAllAccounts: jest.fn() }));
 jest.mock('./dapps', () => ({}));
 jest.mock('./other', () => ({}));
 jest.mock('./polling', () => ({ addPollingAccount: jest.fn() }));
+jest.mock('../../util/accountChains', () => ({
+  getAccountChains: jest.fn((account) => account.byChain),
+}));
 
 import {
   fetchStoredAccounts,

@@ -8,8 +8,8 @@ import useLastCallback from './useLastCallback';
 
 const useKeyboardListNavigation = (
   isOpen: boolean,
+  itemSelector: string,
   onSelectWithEnter?: (index: number) => void,
-  itemSelector?: string,
 ) => {
   const listRef = useRef<HTMLDivElement>();
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -23,7 +23,7 @@ const useKeyboardListNavigation = (
     const listEl = listRef.current;
 
     requestMeasure(() => {
-      const elementChildren = Array.from(itemSelector ? listEl.querySelectorAll(itemSelector) : listEl.children);
+      const elementChildren = Array.from(listEl.querySelectorAll(itemSelector));
       const activeElement = elementChildren[activeIndex] as HTMLElement;
 
       if (activeElement) {
@@ -56,7 +56,7 @@ const useKeyboardListNavigation = (
 
     e.preventDefault();
 
-    const listChildren = Array.from(itemSelector ? listEl.querySelectorAll(itemSelector) : listEl.children);
+    const listChildren = Array.from(listEl.querySelectorAll(itemSelector));
     const totalItems = listChildren.length;
 
     if (totalItems === 0) {

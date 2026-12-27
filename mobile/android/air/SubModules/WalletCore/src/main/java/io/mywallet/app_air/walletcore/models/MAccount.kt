@@ -15,6 +15,7 @@ import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.OnRampCurrencyPolicy
 import io.mywallet.app_air.walletcore.stores.StakingStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
+import io.mywallet.app_air.walletcore.utils.jsonObject
 import io.mywallet.app_air.walletcore.utils.sortedByBalance
 import java.math.BigInteger
 import org.json.JSONObject
@@ -44,8 +45,11 @@ class MAccount(
         val isMultisig: Boolean? = null,
         val derivation: ApiDerivation? = null,
         val mfa: AccountMfa? = null,
+        val extensionState: TonExtensionState? = null,
         val mfaRecovery: MfaRecoveryState? = null,
-        val version: String? = null
+        val version: String? = null,
+        /** The index of the wallet on the Ledger device, for a Ledger account */
+        val ledgerIndex: Int? = null
     ) {
         val jsonObject: JSONObject
             get() {
@@ -53,10 +57,12 @@ class MAccount(
                     put("address", address)
                     put("domain", domain)
                     put("isMultisig", isMultisig)
+                    extensionState?.let { put("extensionState", it.jsonObject) }
                     derivation?.let { put("derivation", it.toJSONObject()) }
                     mfa?.let { put("mfa", it.jsonObject) }
                     mfaRecovery?.let { put("mfaRecovery", it.jsonObject) }
                     version?.let { put("version", it) }
+                    ledgerIndex?.let { put("ledgerIndex", it) }
                 }
             }
     }
@@ -129,11 +135,20 @@ class MAccount(
                     derivation = chainData.optJSONObject("derivation")?.let {
                         ApiDerivation.fromJSONObject(it)
                     },
+                    extensionState = chainData.optJSONObject("extensionState")?.let {
+                        TonExtensionState(
+                            it.getBoolean("hasUnknownExtension"),
+                            it.getBoolean("isSignatureAllowed")
+                        )
+                    },
                     mfa = chainData.optJSONObject("mfa")?.let { AccountMfa.fromJson(it) },
                     mfaRecovery = chainData.optJSONObject("mfaRecovery")?.let {
                         MfaRecoveryState.fromJson(it)
                     },
-                    version = chainData.optString("version").takeIf { it.isNotEmpty() }
+                    version = chainData.optString("version").takeIf { it.isNotEmpty() },
+                    ledgerIndex = chainData.optInt("ledgerIndex").takeIf {
+                        chainData.has("ledgerIndex")
+                    }
                 )
             }
             return result
@@ -152,21 +167,7 @@ class MAccount(
                 }
             }
 
-        fun byChainToJson(byChain: Map<String, AccountChain>): JSONObject {
-            val json = JSONObject()
-            byChain.forEach { (chainName, accountChain) ->
-                val chain = JSONObject().apply {
-                    put("address", accountChain.address)
-                    accountChain.domain?.let { put("domain", it) }
-                    accountChain.isMultisig?.let { put("isMultisig", it) }
-                    accountChain.derivation?.let { put("derivation", it.toJSONObject()) }
-                    accountChain.mfa?.let { put("mfa", it.jsonObject) }
-                    accountChain.mfaRecovery?.let { put("mfaRecovery", it.jsonObject) }
-                }
-                json.put(chainName, chain)
-            }
-            return json
-        }
+        fun byChainToJson(byChain: Map<String, AccountChain>): JSONObject = byChain.jsonObject
     }
 
     val isHardware: Boolean
@@ -244,6 +245,11 @@ class MAccount(
             if (isMultisig) return false
             // The record is a transfer, so a wallet that cannot send during 2FA removal cannot publish it
             if (!supportsSend) return false
+            // A wallet flagged as a potential scam cannot sign the record, and a top-up there is lost
+            val extension = byChain["ton"]?.extensionState
+            if (extension?.hasUnknownExtension == true && !extension.isSignatureAllowed) {
+                return false
+            }
             // A wallet whose version is not known yet waits, since some versions cannot publish them
             val version = AccountStore.walletVersionsData?.takeIf { it.accountId == accountId }
                 ?.currentVersion?.takeIf { it.isNotEmpty() }
@@ -257,9 +263,12 @@ class MAccount(
             return isMainnet && supportsSend
         }
 
+    // WalletConnect Pay pays from an EVM network or Solana, as the SDK offers it the account's addresses on them
     val supportsWalletConnectPay: Boolean
         get() {
-            return accountType == AccountType.MNEMONIC && isMultichain
+            return !isViewOnly && byChain.keys.any {
+                it == MBlockchain.solana.name || MBlockchain.isEvmChain(it)
+            }
         }
 
     val supportsBuyWithCard: Boolean
@@ -348,9 +357,17 @@ class MAccount(
 
     fun isChainSupported(chain: String): Boolean = byChain.containsKey(chain)
 
-    fun supports(requiredChains: List<ApiDappSessionChain>): Boolean {
-        if (requiredChains.isEmpty()) return true
-        return requiredChains.all { isChainSupported(it.chain) }
+    /**
+     * Whether the account can connect to a dApp: with the dApp's chains that it has, which must include each
+     * required one
+     */
+    fun supports(dappChains: List<ApiDappSessionChain>): Boolean {
+        if (dappChains.isEmpty()) return true
+
+        fun matches(request: ApiDappSessionChain): Boolean = isChainSupported(request.chain) &&
+            (request.requiresMatchingNetwork != true || request.network == network.value)
+
+        return dappChains.all { it.isRequired != true || matches(it) } && dappChains.any(::matches)
     }
 
     fun dappChain(chain: String): ApiDappSessionChain? {
@@ -398,7 +415,7 @@ class MAccount(
             accountChainOrder = accountChainOrder,
             chainsWithBalance = chainsWithBalance,
             hasTokenBalance = hasTokenBalance,
-            isGramWallet = ApplicationContextHolder.isGramApp
+            isGramWallet = ApplicationContextHolder.isGramWallet
         )
     }
 
@@ -444,4 +461,13 @@ class MAccount(
             orderedChains = orderedChains.mapNotNull { chainsByName[it] }
         )
     }
+}
+
+@JsonClass(generateAdapter = true)
+data class TonExtensionState(val hasUnknownExtension: Boolean, val isSignatureAllowed: Boolean) {
+    val jsonObject: JSONObject
+        get() = JSONObject().apply {
+            put("hasUnknownExtension", hasUnknownExtension)
+            put("isSignatureAllowed", isSignatureAllowed)
+        }
 }

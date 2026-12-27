@@ -50,7 +50,7 @@ class SearchSectionCell(context: Context) :
     private var bottomRadius = ViewConstants.BLOCK_RADIUS.dp
     private var createCell: (() -> WCell)? = null
     private var configureCell: ((WCell, Int, Boolean) -> Unit)? = null
-    private val springSnap = SpringSnapHelper(snapToStart = true)
+    private val springSnap = SpringSnapHelper()
     private var contentSwitch: ValueAnimator? = null
 
     private val sectionAdapter = object : RecyclerView.Adapter<ColumnHolder>() {

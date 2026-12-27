@@ -5,6 +5,7 @@ plugins {
 
 android {
     namespace = "io.mywallet.app_air.walletcore"
+    testOptions.unitTests.isReturnDefaultValues = true
 }
 
 val airSubModulePath = project.property("airSubModulePath")
@@ -22,9 +23,11 @@ dependencies {
     implementation(libs.androidx.webkit)
     implementation(libs.install.referrer)
     implementation(libs.firebase.messaging)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.tweetnacl)
     implementation(project("$airSubModulePath:WalletContext"))
     implementation(project("$airSubModulePath:WalletBaseContext"))
     implementation(project("$airSubModulePath:Icons"))
     implementation(project("$airSubModulePath:NativeEnclave"))
+    implementation(project("$airSubModulePath:WalletNative"))
 }

@@ -16,8 +16,11 @@ import Perception
 private let log = Log("SettingsVC")
 
 @MainActor
-public class SettingsVC: SettingsBaseVC, Sendable, WalletCoreData.EventsObserver, UICollectionViewDelegate {
-    
+public class SettingsVC: SettingsBaseVC, Sendable, WalletCoreData.EventsObserver, UICollectionViewDelegate, SharedBottomToolbarContentProviding {
+    public var sharedBottomToolbarActions: [SharedBottomToolbarAction] { [] }
+    public var sharedBottomToolbarSearchAccessibilityIdentifier: String? { "settings_search_input" }
+    public var onSharedBottomToolbarActionsChange: (() -> Void)?
+
     private typealias Section = SettingsSection.Section
     private typealias Row = SettingsItem.Identifier
     
@@ -291,6 +294,9 @@ public class SettingsVC: SettingsBaseVC, Sendable, WalletCoreData.EventsObserver
     public override func scrollToTop(animated: Bool) {
         collectionView?.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: animated)
     }
+
+    public func setSharedBottomToolbarHosted(_ isHosted: Bool) {}
+    public func performSharedBottomToolbarAction(id: String) {}
     
     private func selected(item: SettingsItem.Identifier, sourceView: UIView?) {
         switch item {

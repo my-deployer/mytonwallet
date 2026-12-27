@@ -23,16 +23,36 @@ const electronApi: ElectronApi = {
   encryptPassword: (password: string) => ipcRenderer.invoke(ElectronAction.ENCRYPT_PASSWORD, password),
   decryptPassword: (encrypted: string) => ipcRenderer.invoke(ElectronAction.DECRYPT_PASSWORD, encrypted),
   setBiometricPrompt: (prompt: string) => ipcRenderer.invoke(ElectronAction.SET_BIOMETRIC_PROMPT, prompt),
+  getIsKeychainSupported: () => ipcRenderer.invoke(ElectronAction.GET_IS_KEYCHAIN_SUPPORTED),
+  keychainStore: (account: string, data: string) => ipcRenderer.invoke(ElectronAction.KEYCHAIN_STORE, account, data),
+  keychainRead: (account: string) => ipcRenderer.invoke(ElectronAction.KEYCHAIN_READ, account),
+  keychainRemove: (account: string) => ipcRenderer.invoke(ElectronAction.KEYCHAIN_REMOVE, account),
 
   setIsTrayIconEnabled: (value: boolean) => ipcRenderer.invoke(ElectronAction.SET_IS_TRAY_ICON_ENABLED, value),
   getIsTrayIconEnabled: () => ipcRenderer.invoke(ElectronAction.GET_IS_TRAY_ICON_ENABLED),
-  setIsAutoUpdateEnabled: (value: boolean) => ipcRenderer.invoke(ElectronAction.SET_IS_AUTO_UPDATE_ENABLED, value),
+  setIsAutoUpdateEnabled: (value: boolean, isAutomatic = false) => (
+    ipcRenderer.invoke(ElectronAction.SET_IS_AUTO_UPDATE_ENABLED, value, isAutomatic)
+  ),
   getIsAutoUpdateEnabled: () => ipcRenderer.invoke(ElectronAction.GET_IS_AUTO_UPDATE_ENABLED),
   changeAppLayout: (layout: AppLayout) => ipcRenderer.invoke(ElectronAction.CHANGE_APP_LAYOUT, layout),
 
   restoreStorage: () => ipcRenderer.invoke(ElectronAction.RESTORE_STORAGE),
   getDiskStorageSnapshot: () => ipcRenderer.invoke(ElectronAction.GET_DISK_STORAGE_SNAPSHOT),
   flushStorage: () => ipcRenderer.invoke(ElectronAction.FLUSH_STORAGE),
+  getShellLogs: () => ipcRenderer.invoke(ElectronAction.GET_SHELL_LOGS),
+
+  openWalletStorage: () => ipcRenderer.invoke(ElectronAction.OPEN_WALLET_STORAGE),
+  readWalletStorage: (area, keys) => ipcRenderer.invoke(ElectronAction.READ_WALLET_STORAGE, area, keys),
+  readWalletForCleanup: () => ipcRenderer.invoke(ElectronAction.READ_WALLET_FOR_CLEANUP),
+  beginOwnWalletCleanup: (revision) => ipcRenderer.invoke(ElectronAction.BEGIN_OWN_WALLET_CLEANUP, revision),
+  endOwnWalletCleanup: (id) => ipcRenderer.invoke(ElectronAction.END_OWN_WALLET_CLEANUP, id),
+  writeWalletStorage: (changes) => ipcRenderer.invoke(ElectronAction.WRITE_WALLET_STORAGE, changes),
+  confirmWalletStorageReady: () => ipcRenderer.invoke(ElectronAction.CONFIRM_WALLET_STORAGE_READY),
+  removeDamagedWalletStorage: (paths) => ipcRenderer.invoke(ElectronAction.REMOVE_DAMAGED_WALLET_STORAGE, paths),
+  readOtherProfileStorage: () => ipcRenderer.invoke(ElectronAction.READ_OTHER_PROFILE_STORAGE),
+  clearOtherProfileWalletCopy: (hash, revision, exitDeadline) => (
+    ipcRenderer.invoke(ElectronAction.CLEAR_OTHER_PROFILE_WALLET_COPY, hash, revision, exitDeadline)
+  ),
 
   openWalletConnectPayCollect: (url, confirmStrings) => ipcRenderer.invoke(
     ElectronAction.OPEN_WALLET_CONNECT_PAY_COLLECT,

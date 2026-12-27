@@ -138,10 +138,58 @@ test('a changed case runs alone, and a deleted or deferred one runs nothing', ()
   assert.equal(select([`${CASES}/deferred/itShouldWait.spec.ts`]).scope, 'none');
 });
 
-test('a helper runs the cases and the config rules that import it, and the shared fixtures run every case', () => {
+test('a helper runs the cases and the config rules that import it, and a shared file beside the folders runs smoke', () => {
   assert.deepEqual(select([`${CASES}/send/helpers.ts`]).cases, ['send/itShouldSend', 'send/itShouldSendOnTestnet']);
-  assert.equal(select([`${CASES}/fixtures.ts`]).scope, 'all');
+  assert.deepEqual(select([`${CASES}/fixtures.ts`]).cases, ['home/itShouldOpen']);
   assert.deepEqual(select([`${CASES}/wallets.ts`]).cases, ['home/itShouldOpen']);
+
+  writeFileSync(join(repoDir, `${CASES}/sendOnly.ts`), 'export {};\n');
+  writeFileSync(join(repoDir, `${CASES}/send/helpers.ts`), "import '../fixtures';\nimport '../sendOnly';\n");
+  try {
+    assert.deepEqual(select([`${CASES}/sendOnly.ts`]).cases, ['send/itShouldSend', 'send/itShouldSendOnTestnet']);
+  } finally {
+    rmSync(join(repoDir, `${CASES}/sendOnly.ts`));
+    writeFileSync(join(repoDir, `${CASES}/send/helpers.ts`), FILES[`${CASES}/send/helpers.ts`]);
+  }
+});
+
+test('a shared file beside the folders keeps the exact cases its traced names reach in many folders', () => {
+  const folders = ['a', 'b', 'c', 'd', 'swap'];
+  const specs = folders.map((folder) => `${CASES}/${folder}/itShould${folder === 'swap' ? 'Swap' : folder.toUpperCase()}.spec.ts`);
+  writeFileSync(join(repoDir, `${CASES}/shared.ts`), 'export function wide() {\n  return 1;\n}\n\nexport function narrow() {}\n');
+  specs.forEach((spec) => writeFileSync(join(repoDir, spec), "import { wide } from '../shared';\n"));
+  try {
+    const patch = '@@ -1 +1,3 @@\n-export function wide() {}\n+export function wide() {\n+  return 1;\n+}\n';
+    assert.deepEqual(selectWithPatch(`${CASES}/shared.ts`, patch).cases,
+      ['a/itShouldA', 'b/itShouldB', 'c/itShouldC', 'd/itShouldD', 'swap/itShouldSwap']);
+
+    const selection = select([`${CASES}/shared.ts`]);
+    assert.deepEqual(selection.cases, ['home/itShouldOpen']);
+    assert.match(formatSummary(selection), /`tests\/playwright\/web\/shared\.ts` reaches cases of more than 4 folders/);
+  } finally {
+    rmSync(join(repoDir, `${CASES}/shared.ts`));
+    specs.forEach((spec) => writeFileSync(join(repoDir, spec), FILES[spec]));
+  }
+});
+
+test('a setup beside the folders and a shared file a smoke rule imports keep all the cases they reach', () => {
+  const folders = ['a', 'b', 'c', 'd', 'swap'];
+  const specs = folders.map((folder) => `${CASES}/${folder}/itShould${folder === 'swap' ? 'Swap' : folder.toUpperCase()}.spec.ts`);
+  writeFileSync(join(repoDir, `${CASES}/wallet.setup.ts`), 'export {};\n');
+  specs.forEach((spec) => writeFileSync(join(repoDir, spec), "import '../wallet.setup';\n"));
+  writeFileSync(join(repoDir, `${CASES}/sendOnly.ts`), 'export {};\n');
+  writeFileSync(join(repoDir, `${CASES}/send/helpers.ts`), "import '../sendOnly';\n");
+  writeFileSync(join(repoDir, `${CASES}/playwright.config.ts`), "import './wallets';\nimport './sendOnly';\n");
+  try {
+    assert.deepEqual(select([`${CASES}/wallet.setup.ts`]).cases,
+      ['a/itShouldA', 'b/itShouldB', 'c/itShouldC', 'd/itShouldD', 'swap/itShouldSwap']);
+    assert.deepEqual(select([`${CASES}/sendOnly.ts`]).cases, ['home/itShouldOpen', 'send/itShouldSend', 'send/itShouldSendOnTestnet']);
+  } finally {
+    rmSync(join(repoDir, `${CASES}/wallet.setup.ts`));
+    rmSync(join(repoDir, `${CASES}/sendOnly.ts`));
+    [...specs, `${CASES}/send/helpers.ts`, `${CASES}/playwright.config.ts`]
+      .forEach((path) => writeFileSync(join(repoDir, path), FILES[path]));
+  }
 });
 
 test('an area file runs its folders and a gap runs nothing but is named', () => {
@@ -155,7 +203,42 @@ test('an area file runs its folders and a gap runs nothing but is named', () => 
 test('a shared file runs the areas whose files import it, through dynamic imports but not type imports', () => {
   assert.deepEqual(select(['src/util/format.ts']).cases, ['send/itShouldSend', 'send/itShouldSendOnTestnet', 'swap/itShouldSwap']);
   assert.deepEqual(select(['src/util/lazy.ts']).cases, ['swap/itShouldSwap']);
-  assert.equal(select(['src/util/types.ts']).cases.join(), 'home/itShouldOpen');
+});
+
+test('a file of only types runs nothing, unless either side of its diff declares code', () => {
+  assert.equal(selectWithPatch('src/util/types.ts', '@@ -1 +1 @@\n-export type X = number;\n+export type X = string;\n').scope,
+    'none');
+  // Without the diff the old side is unknown
+  assert.deepEqual(select(['src/util/types.ts']).cases, ['home/itShouldOpen']);
+
+  const files = {
+    'src/util/states.ts': 'export type A = 1;\nexport enum B { C }\n',
+    'src/util/declared.ts': 'export declare const X: number;\n',
+  };
+  for (const [path, text] of Object.entries(files)) writeFileSync(join(repoDir, path), text);
+  try {
+    assert.deepEqual(selectWithPatch('src/util/states.ts', '@@ -1 +1,2 @@\n export type A = 1;\n+export enum B { C }\n').cases,
+      ['home/itShouldOpen']);
+    assert.deepEqual(selectWithPatch('src/util/declared.ts', '@@ -0,0 +1 @@\n+export declare const X: number;\n').cases,
+      ['home/itShouldOpen']);
+    const typesOnly = [
+      "import type { A } from './a';",
+      "export type { B } from './b';",
+      'export interface C {',
+      '  d: A;',
+      '}',
+    ];
+    writeFileSync(join(repoDir, 'src/util/states.ts'), `${typesOnly.join('\n')}\n`);
+    assert.equal(selectWithPatch('src/util/states.ts', `@@ -0,0 +1,5 @@\n${typesOnly.map((line) => `+${line}`).join('\n')}\n`).scope,
+      'none');
+    writeFileSync(join(repoDir, 'src/util/states.ts'), "import { type A } from './a';\n");
+    assert.deepEqual(selectWithPatch('src/util/states.ts', "@@ -0,0 +1 @@\n+import { type A } from './a';\n").cases,
+      ['home/itShouldOpen']);
+    const patch = '@@ -1,2 +1 @@\n export type X = string;\n-export const enum Y { Z }\n';
+    assert.deepEqual(selectWithPatch('src/util/types.ts', patch).cases, ['home/itShouldOpen']);
+  } finally {
+    Object.keys(files).forEach((path) => rmSync(join(repoDir, path)));
+  }
 });
 
 test('a shared file runs smoke when it reaches an entry point, a smoke rule or too many areas', () => {
@@ -324,7 +407,8 @@ test('a change of English strings runs the cases that look for the old or new te
   try {
     const path = 'src/i18n/en.yaml';
     const areas = { ...AREAS, rules: [{ paths: [path], run: ['smoke'] }, ...AREAS.rules] };
-    const patch = '@@ -10,4 +10,5 @@\n Send: Send\n-Swap Now: Let\'s swap now\n+Swap Now: Let\'s Swap Now\n+$send_title: Send %amount%\n+Only Mobile: Only mobile\n';
+    const patch = '@@ -10,5 +10,6 @@\n Send: Send\n-Swap Now: Let\'s swap now\n+Swap Now: Let\'s Swap Now\n'
+      + '-$send_title: Send\n+$send_title: Send %amount%\n+Only Mobile: Only mobile\n';
     const selection = selectCases([path], areas, repoDir, new Map([[path, patch]]));
     assert.deepEqual(selection.cases, ['send/itShouldSend', 'send/itShouldSendOnTestnet', 'swap/itShouldSwap']);
     assert.match(formatSummary(selection), /runs the 3 cases that look for their old or new text/);
@@ -417,6 +501,11 @@ test('a changed short label reaches the cases that quote it whole or anchor a re
     const areas = { ...AREAS, rules: [{ paths: [path], run: ['smoke'] }, ...AREAS.rules] };
     const patch = '@@ -1 +1 @@\n-$send_action: Send\n+$send_action: Transfer\n';
     assert.deepEqual(selectCases([path], areas, repoDir, new Map([[path, patch]])).cases, ['a/itShouldA', 'c/itShouldC']);
+    writeFileSync(join(repoDir, `${CASES}/b/itShouldB.spec.ts`), 'await expect(message).toHaveText(/.*invalid.*/);\n');
+    writeFileSync(join(repoDir, `${CASES}/d/itShouldD.spec.ts`), 'await expect(message).toHaveText(/4 news items/);\n');
+    const pluralPatch = '@@ -1,3 +0,0 @@\n-$send_action:\n-  oneValue: Send\n-  otherValue: "%count% news items"\n';
+    assert.deepEqual(selectCases([path], areas, repoDir, new Map([[path, pluralPatch]])).cases,
+      ['a/itShouldA', 'c/itShouldC', 'd/itShouldD']);
     writeFileSync(join(repoDir, `${CASES}/b/itShouldB.spec.ts`), 'await expect(fee).toHaveText(/^Fee ~\\s?\\d/);\n');
     const feePatch = '@@ -1 +1 @@\n-$fee_value: Fee %fee%\n+$fee_value: Cost %fee%\n';
     assert.deepEqual(selectCases([path], areas, repoDir, new Map([[path, feePatch]])).cases, ['b/itShouldB']);
@@ -446,6 +535,53 @@ test('a changed string with a placeholder reaches the cases that fill it with a 
     for (const name of ['a/itShouldA', 'b/itShouldB', 'c/itShouldC']) {
       writeFileSync(join(repoDir, `${CASES}/${name}.spec.ts`), FILES[`${CASES}/${name}.spec.ts`]);
     }
+  }
+});
+
+test('a key the diff only adds runs nothing, while one shown as itself before, a field added under a kept key and '
+  + 'a renamed key still count', () => {
+  const added = findChangedStrings('@@ -1 +1,4 @@\n Send: Send\n+New one: New one\n+$new_key:\n+  oneValue: X\n+  otherValue: Y\n');
+  assert.deepEqual([added.keys, added.texts], [[], []]);
+  const relabeled = findChangedStrings('@@ -1 +1,2 @@\n Send: Send\n+Old label: New label text\n');
+  assert.deepEqual([relabeled.keys, relabeled.texts], [['Old label'], ['New label text']]);
+  const field = findChangedStrings('@@ -1 +1,2 @@\n Items:\n+  oneValue: One item\n');
+  assert.deepEqual([field.keys, field.texts], [['Items'], ['One item']]);
+  const renamed = findChangedStrings('@@ -1 +1 @@\n-Old label text: Old label text\n+New label text: New label text\n');
+  assert.deepEqual([renamed.keys, renamed.texts], [['Old label text'], ['Old label text']]);
+  const block = findChangedStrings('@@ -1 +1,3 @@\n Send: Send\n+$new_intro: |\n+  A new long intro text\n');
+  assert.deepEqual([block.keys, block.texts], [[], []]);
+  const moved = findChangedStrings('@@ -1,2 +1,2 @@\n-Moved label: Moved label\n Send: Send\n+Moved label: Moved label\n');
+  assert.deepEqual(moved.keys, ['Moved label']);
+
+  const path = 'src/i18n/en.yaml';
+  const areas = { ...AREAS, rules: [{ paths: [path], run: ['smoke'] }, ...AREAS.rules] };
+  const selection = selectCases([path], areas, repoDir, new Map([[path, '@@ -1 +1,2 @@\n Send: Send\n+New one: New one\n']]));
+  assert.equal(selection.scope, 'none');
+  assert.match(formatSummary(selection), /`src\/i18n\/en\.yaml` changes no string the app showed before/);
+});
+
+test('a regex of wildcards around short words is no sign a case reads a changed string', () => {
+  writeFileSync(join(repoDir, `${CASES}/wallets.ts`),
+    'const SEND_FORM_LINE = /^.{0,120}(?<!\\S)(fee|max|insufficient|invalid|error)(?=[\\s:.,]|$).{0,120}$/i;\n');
+  try {
+    const path = 'src/i18n/en.yaml';
+    const areas = { ...AREAS, rules: [{ paths: [path], run: ['smoke'] }, ...AREAS.rules] };
+    const pick = (patch) => selectCases([path], areas, repoDir, new Map([[path, patch]])).cases;
+    assert.deepEqual(pick('@@ -1 +1 @@\n'
+      + '-"$perps_invested_hint": "The amount of your own money used for this position."\n'
+      + '+"$perps_invested_hint": "Your money put into this position, after the transfer and opening fees. '
+      + 'For example, if you invest %amount% with 5x leverage, the position size will be %size%."\n'), []);
+    assert.deepEqual(pick('@@ -1 +1 @@\n-$fee_line: Network fee: %fee%\n+$fee_line: Network fee is %fee%\n'), []);
+    assert.deepEqual(pick('@@ -1 +1 @@\n-$bad_address: Wrong address %address%\n+$bad_address: Invalid address %address%\n'),
+      ['home/itShouldOpen']);
+
+    writeFileSync(join(repoDir, `${CASES}/wallets.ts`), 'const SWAP_BUTTON = /^(Swap|Exchange)$/;\n');
+    assert.deepEqual(pick('@@ -1 +1 @@\n-$swap_button: Trade\n+$swap_button: Swap\n'), ['home/itShouldOpen']);
+    writeFileSync(join(repoDir, `${CASES}/wallets.ts`), 'const FEE = /(Max|Minimum) fee/i;\nconst BUY = /^(Buy|Purchase) TON$/;\n');
+    assert.deepEqual(pick('@@ -1 +1 @@\n-$max_fee: Max fee\n+$max_fee: Top fee\n'), ['home/itShouldOpen']);
+    assert.deepEqual(pick('@@ -1 +1 @@\n-$buy: Buy TON\n+$buy: Get TON\n'), ['home/itShouldOpen']);
+  } finally {
+    writeFileSync(join(repoDir, `${CASES}/wallets.ts`), FILES[`${CASES}/wallets.ts`]);
   }
 });
 
@@ -528,6 +664,9 @@ test('the repository map runs canaries for the pipeline, smoke and two testnet s
   const guarded = selectCases(['tests/scripts/broadcastGuard.mjs'], areas, REPO_DIR).cases;
   assert.deepEqual(guarded.filter((spec) => !areas.smoke.includes(spec)),
     ['send/itShouldDeliverTonTransferOnTestnet', 'send/itShouldDeliverTrxTransferOnTestnet']);
+  const futures = selectCases(['tests/maestro/fixtures/perps/btc_short_position.yaml'], areas, REPO_DIR).cases;
+  assert.ok(futures.includes('futures/itShouldOpenCloseReviewWhenClosePositionIsTapped'), futures.join());
+  assert.ok(futures.every((spec) => spec.startsWith('futures/') || areas.smoke.includes(spec)), futures.join());
   assert.equal(selectCases(['deploy/import_store_listings.rb'], areas, REPO_DIR).scope, 'none');
   assert.ok(selectCases(['deploy/copy_to_dist.sh'], areas, REPO_DIR).cases.length > 10);
 });

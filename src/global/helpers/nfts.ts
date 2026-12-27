@@ -1,7 +1,7 @@
 import type { ApiActivity, ApiChain, ApiNft, ApiTransactionActivity } from '../../api/types';
 import type { AccountState } from '../types';
 
-import { MW_CARDS_COLLECTION, TELEGRAM_GIFTS_SUPER_COLLECTION } from '../../config';
+import { MYWALLET_CARDS_COLLECTION, TELEGRAM_GIFTS_SUPER_COLLECTION } from '../../config';
 import { DNS_TRANSACTION_TYPES, getIsTxIdLocal } from '../../util/activities';
 
 export function isLaterNftTransfer(
@@ -47,7 +47,7 @@ export function getCollectionKey(chain: ApiChain, address: string) {
   return `${chain}_${address}`;
 }
 
-export function pinMwCardsFirst(
+export function pinMyWalletCardsFirst(
   orderedAddresses: string[],
   byAddress: Record<string, ApiNft>,
 ): string[] {
@@ -55,7 +55,7 @@ export function pinMwCardsFirst(
   const rest: string[] = [];
   let isCardAfterOtherNft = false;
   for (const address of orderedAddresses) {
-    if (byAddress[address]?.collectionAddress === MW_CARDS_COLLECTION) {
+    if (byAddress[address]?.collectionAddress === MYWALLET_CARDS_COLLECTION) {
       isCardAfterOtherNft ||= rest.length > 0;
       cards.push(address);
     } else {

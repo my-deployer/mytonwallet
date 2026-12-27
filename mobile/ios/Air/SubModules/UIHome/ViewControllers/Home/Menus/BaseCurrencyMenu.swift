@@ -19,7 +19,7 @@ import WalletCore
 
         let items: [ContextMenuItem] = MBaseCurrency.allCases.map { bc in
             let exchangeRate = TokenStore.getCurrencyRate(bc)
-            let amount = BaseCurrencyAmount.fromDouble(amountUsd * exchangeRate, bc)
+            let balance = formatMenuBalance(usd: amountUsd, rate: exchangeRate, in: bc)
 
             return .custom(
                 .swiftUI(
@@ -35,7 +35,7 @@ import WalletCore
                 ) { _ in
                     BaseCurrencyMenuRowView(
                         title: bc.name,
-                        subtitle: amount.formatted(.baseCurrencyEquivalent),
+                        subtitle: balance,
                         isSelected: bc == TokenStore.baseCurrency
                     )
                 }
@@ -52,6 +52,14 @@ import WalletCore
             )
         )
     }
+}
+
+/// A balance below the rounding step of its currency, such as $0.40, keeps its digits instead of showing zero
+private func formatMenuBalance(usd amountUsd: Double, rate: Double, in currency: MBaseCurrency) -> String {
+    guard let balance = currency.roundBalance(usd: amountUsd, rate: rate) else {
+        return BaseCurrencyAmount.fromDouble(amountUsd * rate, currency).formatted(.baseCurrencyEquivalent)
+    }
+    return balance.formatted(nil, maxDecimals: currency.amountDecimals)
 }
 
 private struct BaseCurrencyMenuRowView: View {

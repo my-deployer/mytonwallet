@@ -44,6 +44,8 @@ public enum AssetListInitialPosition: Hashable, Sendable {
     static func hideAndReportNft(accountId: String, nft: ApiNft, onConfirmed: (() -> Void)?)
     static func hideNft(accountId: String, nft: ApiNft, onHidden: (() -> Void)?)
     static func lockApp(animated: Bool)
+    /// The Ledger connection that adds the device's wallet of the chain to a Ledger account that lacks the chain
+    static func makeAddLedgerChainViewController(accountId: String, chain: ApiChain, onDone: @escaping @MainActor () -> Void) -> UIViewController
     static func makeProtectedActionActivityDetailsPresentation(accountId: String, activity: ApiActivity, context: ActivityDetailsContext) async throws -> ActivityDetailsPresentation
     static func openAgentFuturesTrade(_ url: URL)
     static func openBannerInBrowser(_ url: URL)
@@ -98,9 +100,10 @@ public enum AssetListInitialPosition: Hashable, Sendable {
     /// there
     static func showPerpsPosition(accountId: String, positionId: String)
     static func showMarket()
+    static func showFutures()
     /// Opens the mint on `initialType`, or the first tier. Until `awaitedSwapUntil`, the button of every tier still short
     /// of its payment token waits for the tokens of a top-up swap the mint sent.
-    static func showMintCard(accountContext: AccountContext, initialType: ApiMwCardType?, awaitedSwapUntil: Date?)
+    static func showMintCard(accountContext: AccountContext, initialType: ApiMyWalletCardType?, awaitedSwapUntil: Date?)
     /// Shows the toast that follows an operation the user just started, until it completes or the user puts it away
     static func followOperation(_ operation: ApiOperation)
     /// What a long operation's toast or card opens: its details, or the authorization it waits for
@@ -114,7 +117,8 @@ public enum AssetListInitialPosition: Hashable, Sendable {
     static func showPromotion(_ promotion: ApiPromotion)
     static func showSystemUpdate()
     static func showPortfolio(accountContext: AccountContext)
-    static func showReceive(accountContext: AccountContext, chain: ApiChain?, buyingToken: String?)
+    static func showReceive(accountContext: AccountContext, chain: ApiChain?, buyingToken: String?,
+                            isAccountSwitchingAllowed: Bool, onDismiss: (() -> Void)?)
     static func showRenewDomain(accountSource: AccountSource, nftsToRenew: [String])
     static func showRenameAccount(accountId: String)
     static func showSaveAddressDialog(accountContext: AccountContext, chain: ApiChain, address: String)
@@ -124,18 +128,17 @@ public enum AssetListInitialPosition: Hashable, Sendable {
     static func showSend(accountContext: AccountContext, prefilledValues: SendPrefilledValues)
     static func showSendForm(accountContext: AccountContext, prefilledValues: SendPrefilledValues)
     static func showSell(accountContext: AccountContext, tokenId: String?)
-    static func showTokenTrade(accountContext: AccountContext, token: ApiToken, isBuying: Bool, onDismiss: (() -> Void)?) async
+    static func showTokenTrade(accountContext: AccountContext, token: ApiToken, isBuying: Bool, buyUsdc: String?, onDismiss: (() -> Void)?) async
     static func showTokenTradeOfframp(accountContext: AccountContext, amount: TokenAmount, currency: MBaseCurrency)
-    /// Whether the swap form came up.
-    /// `notice` is a line the swap shows under its token fields. `onDismiss` runs once the swap's sheet is dismissed,
-    /// telling whether the swap was sent; it needs `push` other than `true`, which leaves no sheet of its own.
+    /// Whether the swap form came up. `defaultSellingAmount` keeps a decimal string exact, which a `Double` may not hold.
+    /// `notice` appears under the token fields. With a sheet (`push` other than `true`), `onDismiss` reports whether
+    /// the swap may have been sent. If the sheet closes during confirmation, the callback waits for the outcome.
     @discardableResult
-    static func showSwap(accountContext: AccountContext, defaultSellingToken: String?, defaultBuyingToken: String?, defaultSellingAmount: Double?, defaultBuyingAmount: Double?, push: Bool?, isAccountSwitchingAllowed: Bool, notice: String?, onDismiss: ((_ isSent: Bool) -> Void)?) async -> Bool
+    static func showSwap(accountContext: AccountContext, defaultSellingToken: String?, defaultBuyingToken: String?, defaultSellingAmount: MDouble?, defaultBuyingAmount: Double?, push: Bool?, isAccountSwitchingAllowed: Bool, notice: String?, onDismiss: ((_ isSent: Bool) -> Void)?) async -> Bool
     static func showTemporaryViewAccount(network: ApiNetwork, addressOrDomainByChain: [String: String])
     static func showToast(_ config: ToastConfig)
     static func showSearch(query: String)
     static func showToken(accountSource: AccountSource, token: ApiToken, isInModal: Bool)
-    static func showTokenByAddress(chain: ApiChain, tokenAddress: String)
     static func showTokenByTokenId(_ tokenId: String)
     static func showUpgradeCard(accountContext: AccountContext)
     static func preloadUpgradeCard()
@@ -158,7 +161,7 @@ public enum AssetListInitialPosition: Hashable, Sendable {
 
 public extension AppActionsProtocol {
     static func showTokenTrade(accountContext: AccountContext, token: ApiToken, isBuying: Bool) async {
-        await showTokenTrade(accountContext: accountContext, token: token, isBuying: isBuying, onDismiss: nil)
+        await showTokenTrade(accountContext: accountContext, token: token, isBuying: isBuying, buyUsdc: nil, onDismiss: nil)
     }
 
     static func showPerps(accountId: String, positionId: String? = nil) {
@@ -219,8 +222,8 @@ public extension AppActionsProtocol {
         )
     }
 
-    static func showReceive(accountContext: AccountContext, chain: ApiChain?) {
-        showReceive(accountContext: accountContext, chain: chain, buyingToken: nil)
+    static func showReceive(accountContext: AccountContext, chain: ApiChain?, buyingToken: String? = nil) {
+        showReceive(accountContext: accountContext, chain: chain, buyingToken: buyingToken, isAccountSwitchingAllowed: true, onDismiss: nil)
     }
 
     static func showEarn(accountContext: AccountContext, tokenId: String?) {
@@ -233,7 +236,7 @@ public extension AppActionsProtocol {
     }
 
     @discardableResult
-    static func showSwap(accountContext: AccountContext, defaultSellingToken: String?, defaultBuyingToken: String?, defaultSellingAmount: Double?, defaultBuyingAmount: Double?, push: Bool?, isAccountSwitchingAllowed: Bool) async -> Bool {
+    static func showSwap(accountContext: AccountContext, defaultSellingToken: String?, defaultBuyingToken: String?, defaultSellingAmount: MDouble?, defaultBuyingAmount: Double?, push: Bool?, isAccountSwitchingAllowed: Bool) async -> Bool {
         await showSwap(
             accountContext: accountContext,
             defaultSellingToken: defaultSellingToken,
@@ -257,7 +260,7 @@ public extension AppActionsProtocol {
             accountContext: accountContext,
             defaultSellingToken: defaultSellingToken,
             defaultBuyingToken: defaultBuyingToken,
-            defaultSellingAmount: defaultSellingAmount,
+            defaultSellingAmount: defaultSellingAmount.map { MDouble($0) },
             defaultBuyingAmount: defaultBuyingAmount,
             push: push,
             isAccountSwitchingAllowed: true
@@ -280,6 +283,9 @@ private class DummyAppActionProtocolImpl: AppActionsProtocol {
     static func hideAndReportNft(accountId: String, nft: ApiNft, onConfirmed: (() -> Void)?) { onConfirmed?() }
     static func hideNft(accountId: String, nft: ApiNft, onHidden: (() -> Void)?) { onHidden?() }
     static func lockApp(animated: Bool) { }
+    static func makeAddLedgerChainViewController(accountId: String, chain: ApiChain, onDone: @escaping @MainActor () -> Void) -> UIViewController {
+        UIViewController()
+    }
     static func makeProtectedActionActivityDetailsPresentation(accountId: String, activity: ApiActivity, context: ActivityDetailsContext) async throws -> ActivityDetailsPresentation {
         ActivityDetailsPresentation(viewController: UIViewController(), animateAlongside: {})
     }
@@ -332,7 +338,8 @@ private class DummyAppActionProtocolImpl: AppActionsProtocol {
     static func showPerpsMarket(accountId: String, assetId: String) { }
     static func showPerpsPosition(accountId: String, positionId: String) { }
     static func showMarket() { }
-    static func showMintCard(accountContext: AccountContext, initialType: ApiMwCardType?, awaitedSwapUntil: Date?) { }
+    static func showFutures() { }
+    static func showMintCard(accountContext: AccountContext, initialType: ApiMyWalletCardType?, awaitedSwapUntil: Date?) { }
     static func followOperation(_ operation: ApiOperation) { }
     static func showOperation(id: String) { }
     static func continueOperation(id: String) { }
@@ -342,7 +349,8 @@ private class DummyAppActionProtocolImpl: AppActionsProtocol {
     static func showPromotion(_ promotion: ApiPromotion) { }
     static func showSystemUpdate() { }
     static func showPortfolio(accountContext: AccountContext) { }
-    static func showReceive(accountContext: AccountContext, chain: ApiChain?, buyingToken: String?) { }
+    static func showReceive(accountContext: AccountContext, chain: ApiChain?, buyingToken: String?,
+                            isAccountSwitchingAllowed: Bool, onDismiss: (() -> Void)?) { }
     static func showRenewDomain(accountSource: AccountSource, nftsToRenew: [String]) { }
     static func showRenameAccount(accountId: String) { }
     static func showSaveAddressDialog(accountContext: AccountContext, chain: ApiChain, address: String) { }
@@ -352,14 +360,13 @@ private class DummyAppActionProtocolImpl: AppActionsProtocol {
     static func showSend(accountContext: AccountContext, prefilledValues: SendPrefilledValues) { }
     static func showSendForm(accountContext: AccountContext, prefilledValues: SendPrefilledValues) { }
     static func showSell(accountContext: AccountContext, tokenId: String?) { }
-    static func showTokenTrade(accountContext: AccountContext, token: ApiToken, isBuying: Bool, onDismiss: (() -> Void)?) async { }
+    static func showTokenTrade(accountContext: AccountContext, token: ApiToken, isBuying: Bool, buyUsdc: String?, onDismiss: (() -> Void)?) async { }
     static func showTokenTradeOfframp(accountContext: AccountContext, amount: TokenAmount, currency: MBaseCurrency) { }
-    static func showSwap(accountContext: AccountContext, defaultSellingToken: String?, defaultBuyingToken: String?, defaultSellingAmount: Double?, defaultBuyingAmount: Double?, push: Bool?, isAccountSwitchingAllowed: Bool, notice: String?, onDismiss: ((_ isSent: Bool) -> Void)?) async -> Bool { false }
+    static func showSwap(accountContext: AccountContext, defaultSellingToken: String?, defaultBuyingToken: String?, defaultSellingAmount: MDouble?, defaultBuyingAmount: Double?, push: Bool?, isAccountSwitchingAllowed: Bool, notice: String?, onDismiss: ((_ isSent: Bool) -> Void)?) async -> Bool { false }
     static func showTemporaryViewAccount(network: ApiNetwork, addressOrDomainByChain: [String: String]) { }
     static func showToast(_ config: ToastConfig) { }
     static func showSearch(query: String) { }
     static func showToken(accountSource: AccountSource, token: ApiToken, isInModal: Bool) { }
-    static func showTokenByAddress(chain: ApiChain, tokenAddress: String) { }
     static func showTokenByTokenId(_ tokenId: String) { }
     static func showUpgradeCard(accountContext: AccountContext) { }
     static func showWalletSettings() { }

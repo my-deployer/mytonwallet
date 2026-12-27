@@ -153,7 +153,7 @@ struct AccountConfigFundableCardsTests {
         let cached = try JSONDecoder().decode(ApiCardsInfo.self, from: JSONEncoder().encode(cards))
         for snapshot in [cards, cached] {
             #expect(snapshot[.standard]?.paymentTokenId == TONCOIN_TOKEN_ID)
-            for type: ApiMwCardType in [.silver, .gold, .platinum, .black] {
+            for type: ApiMyWalletCardType in [.silver, .gold, .platinum, .black] {
                 #expect(snapshot[type]?.paymentTokenId == nil)
             }
         }

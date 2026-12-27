@@ -18,7 +18,7 @@ import {
 } from '../../util/rampCurrencies';
 import { getCexProviderName } from '../../util/swap/cex';
 import { getSwapType } from '../../util/swap/getSwapType';
-import { getChainByTokenId, getIsNativeToken } from '../../util/tokens';
+import { getChainByTokenId, getIsNativeToken, getIsOnRampToken } from '../../util/tokens';
 import withCache from '../../util/withCache';
 import {
   selectCurrentAccount,
@@ -246,11 +246,15 @@ export function selectSwapRoute(global: GlobalState): ApiSwapRouteType {
   return global.currentSwap.route ?? (selectSwapType(global) === SwapType.OnChain ? 'dex' : 'cex');
 }
 
-/** The provider of the cross-chain route the last estimate chose, and none once that estimate is lost */
+/**
+ * The provider of the cross-chain route the last estimate chose, and none once that estimate is lost. A route of hops
+ * goes through the exchange of any hop, whichever venue its first hop takes.
+ */
 export function selectCurrentCexProviderName(global: GlobalState) {
-  const { route, currentCexLabel, currentCexProviderName } = global.currentSwap;
+  const { route, currentCexLabel, currentCexProviderName, swapRoute } = global.currentSwap;
+  const hasCexHop = swapRoute?.hops.some(({ estimate }) => estimate.route === 'cex');
 
-  return route === 'cex'
+  return route === 'cex' || hasCexHop
     ? getCexProviderName(currentCexLabel, currentCexProviderName)
     : undefined;
 }
@@ -272,14 +276,16 @@ const selectTradeCardCurrenciesMemoized = memoize((
 });
 
 /**
- * The fiat currencies the Buy / Sell screen offers next to the counter tokens. Only the native coin of a
- * chain can be bought or sold for card money, so any other screen token gets an empty list.
+ * The fiat currencies the Buy / Sell screen offers next to the counter tokens. Cards buy and sell native coins
+ * and also buy the tokens in `onRampTokenIds` of the chain config.
  */
 export function selectTradeCardCurrencies(global: GlobalState): ApiBaseCurrency[] {
   const { tradeDirection, tokenInId, tokenOutId } = global.currentSwap;
   const screenTokenId = tradeDirection === 'buy' ? tokenOutId : tokenInId;
 
-  if (!tradeDirection || !screenTokenId || !getIsNativeToken(screenTokenId)) {
+  if (!tradeDirection || !screenTokenId || !(
+    getIsNativeToken(screenTokenId) || (tradeDirection === 'buy' && getIsOnRampToken(screenTokenId))
+  )) {
     return EMPTY_CURRENCIES;
   }
 

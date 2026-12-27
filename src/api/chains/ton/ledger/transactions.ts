@@ -163,7 +163,7 @@ function getFallbackTimeout() {
 async function getPayload(
   network: ApiNetwork,
   toAddress: Address,
-  tonPayload: Cell | undefined,
+  tonPayload: Cell,
   ledgerModel: DeviceModelId | undefined,
   ledgerTonVersion: string,
   isBlindSigningEnabled: boolean,

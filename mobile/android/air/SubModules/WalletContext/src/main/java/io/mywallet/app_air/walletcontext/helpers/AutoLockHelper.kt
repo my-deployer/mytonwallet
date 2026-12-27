@@ -39,13 +39,23 @@ class AutoLockHelper {
         fun appResumed() {
             val timerStartAt = timerStartAt ?: return
             val period = period ?: return
-            val passedTimeMs = System.currentTimeMillis() - timerStartAt
-            val periodTime = period * 1000L
-            if (passedTimeMs >= periodTime) {
+            val now = System.currentTimeMillis()
+            if (isLockDue(timerStartAt, period, now)) {
                 WalletContextManager.delegate?.get()?.lockScreen()
             } else {
-                resetTimer(periodTime - passedTimeMs)
+                resetTimer(timerStartAt + period * 1000L - now)
             }
+        }
+
+        /**
+         * The app locks, or has locked, since nobody used it for the auto-lock period. The timer of a process the
+         * system froze fires late, so this reads the clock, as the app does when it is shown again.
+         */
+        fun isLockDue() = isLockDue(timerStartAt, period, System.currentTimeMillis())
+
+        internal fun isLockDue(timerStartAt: Long?, period: Int?, now: Long): Boolean {
+            if (timerStartAt == null || period == null) return false
+            return now - timerStartAt >= period * 1000L
         }
 
         fun stop() {

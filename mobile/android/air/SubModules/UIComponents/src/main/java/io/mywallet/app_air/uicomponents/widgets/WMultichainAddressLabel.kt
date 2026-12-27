@@ -159,7 +159,7 @@ class WMultichainAddressLabel(context: Context) : WRadialGradientLabel(context) 
     private fun Map<String, AccountChain>.appAddressLineChains(
         accountId: String
     ): Map<String, AccountChain> {
-        if (!ApplicationContextHolder.isGramApp) return this
+        if (!ApplicationContextHolder.isGramWallet) return this
         if (size <= 1) return this
         val tonChain = this[MBlockchain.ton.name] ?: return this
         val balances = BalanceStore.getBalances(accountId) ?: return this

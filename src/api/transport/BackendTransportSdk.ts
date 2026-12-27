@@ -1,9 +1,10 @@
-import type { ApiNetwork } from '../types';
+import type { ApiNetwork, ApiOperationView } from '../types';
 import type {
   AccountInitData,
   BackendTransportChainEventMaps,
   BackendTransportChainSubscriptions,
   BackendTransportPushEvent,
+  BackendTransportPushEventMap,
   BackendTransportRpcMap,
   BackendTransportRpcMethod,
   BackendTransportTonEventMap,
@@ -16,6 +17,7 @@ import type {
   TransportGetNonBackendAssetsParams,
   TransportGetWalletAssetsParams,
   TransportGetWalletBalanceParams,
+  TransportOperationItem,
   TransportRefreshHeldActivitiesParams,
   TransportRefreshWalletParams,
   TransportSubscription,
@@ -25,7 +27,7 @@ import type {
 
 import { logDebugError } from '../../util/logs';
 import { pause } from '../../util/schedulers';
-import { applyActivitiesPush, applyBalancesPush } from './sidecar';
+import { isActivitiesPush, isBalancesPush, isNftsPush } from './pushValidation';
 import { BackendTransportSocket } from './socket';
 
 /**
@@ -49,6 +51,17 @@ type LiveSubscription = {
   sync: () => Promise<void>;
 };
 
+/** The operations the subscription of an account watches, which every subscribe of the account sends again */
+type OperationsWatch = {
+  items: TransportOperationItem[];
+  onOperations: (operations: ApiOperationView[]) => void;
+  /** The backend took the watch on the current connection */
+  isLive: boolean;
+  /** Counts the watches sent, so that the answer to a replaced one changes nothing */
+  generation: number;
+  retry?: ReturnType<typeof setTimeout>;
+};
+
 /** How long an account-scoped RPC waits for subscribe before failing. */
 const SUBSCRIBE_WAIT_TIMEOUT_MS = 15_000;
 /** The pause before the first retry of a subscribe that failed; it doubles with every retry up to the maximum */
@@ -62,6 +75,9 @@ export class BackendTransportSdk {
   readonly network: ApiNetwork;
 
   #socket: BackendTransportSocket;
+  #perpsWatch?: { accountId: string; start: NoneToVoidFunction; stop: NoneToVoidFunction };
+  #operationsWatches = new Map<string, OperationsWatch>();
+  #isListeningToOperations = false;
   #accountGates = new Map<string, AccountGate>();
   /**
    * The live subscriptions of each account, the latest last. The backend keeps the subscribe of an account that came
@@ -73,7 +89,14 @@ export class BackendTransportSdk {
     this.network = network;
     this.#socket = new BackendTransportSocket(network);
     // A new connection starts with no subscription on the backend
-    this.#socket.onDisconnect(() => this.#closeAccountGates());
+    this.#socket.onDisconnect(() => {
+      this.#closeAccountGates();
+      this.#pauseOperationsWatches();
+    });
+  }
+
+  watchCard(key: string, onChange: NoneToVoidFunction) {
+    return this.#socket.watchCard(key, onChange);
   }
 
   #request<K extends BackendTransportRpcMethod>(
@@ -99,6 +122,129 @@ export class BackendTransportSdk {
 
   getWalletAssets(params: TransportGetWalletAssetsParams) {
     return this.#request('getWalletAssets', params);
+  }
+
+  getPerpsHistory(params: BackendTransportRpcMap['getPerpsHistory']['params']) {
+    return this.#requestAfterSubscribe(params.accountId, 'getPerpsHistory', params);
+  }
+
+  getPerpsAsset(params: BackendTransportRpcMap['getPerpsAsset']['params']) {
+    return this.#requestAfterSubscribe(params.accountId, 'getPerpsAsset', params);
+  }
+
+  /** Futures is visible for one active account. A new account snapshot replaces its feed even on the same socket. */
+  watchPerpsHistory(
+    accountId: string, onPage: (snapshot: BackendTransportPushEventMap['perpsHistory']['snapshot']) => void,
+  ) {
+    this.#perpsWatch?.stop();
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let generation = 0;
+    const unsubscribe = this.#socket.onPush('perpsHistory', (event) => {
+      if (event.accountId !== accountId) return;
+      try {
+        onPage(event.snapshot);
+      } catch (error) {
+        logDebugError('Backend transport Futures history', error);
+      }
+    });
+
+    const start = () => {
+      clearTimeout(retry);
+      const current = ++generation;
+      void this.#request('watchPerpsHistory', {
+        accountId, isWatching: true, includeMarginRemovals: true,
+      }).catch((error) => {
+        if (generation !== current || !this.#accountGates.get(accountId)?.isOpen) return;
+        logDebugError('Backend transport watch Futures', error);
+        retry = setTimeout(start, SUBSCRIBE_RETRY_MAX_DELAY_MS);
+      });
+    };
+    const stop = () => {
+      if (this.#perpsWatch?.stop !== stop) return;
+      this.#perpsWatch = undefined;
+      generation++;
+      clearTimeout(retry);
+      unsubscribe();
+      if (this.#accountGates.get(accountId)?.isOpen) {
+        void this.#request('watchPerpsHistory', {
+          accountId, isWatching: false, includeMarginRemovals: true,
+        }).catch(() => undefined);
+      }
+    };
+    this.#perpsWatch = { accountId, start, stop };
+    if (this.#accountGates.get(accountId)?.isOpen) start();
+
+    return stop;
+  }
+
+  /**
+   * Watches operations the backend follows, of any subscribed account: the backend pushes them all after each watch,
+   * and then each one that changes, to `onOperations`. Every subscribe of the account sends the watch again, since a
+   * new connection starts without one. A call replaces what the account watches, and empty `items` stop the watch.
+   */
+  watchOperations(
+    accountId: string, items: TransportOperationItem[], onOperations: (operations: ApiOperationView[]) => void,
+  ) {
+    this.#listenToOperations();
+    const previous = this.#operationsWatches.get(accountId);
+    clearTimeout(previous?.retry);
+    const isSubscribed = Boolean(this.#accountGates.get(accountId)?.isOpen);
+    if (!items.length) {
+      this.#operationsWatches.delete(accountId);
+      if (previous && isSubscribed) {
+        void this.#request('watchOperations', { accountId, items: [] }).catch(() => undefined);
+      }
+      return;
+    }
+
+    this.#operationsWatches.set(accountId, { items, onOperations, isLive: false, generation: 0 });
+    if (isSubscribed) this.#sendOperationsWatch(accountId);
+  }
+
+  /** Whether the backend took the latest watch of the account's operations on the current connection */
+  isWatchingOperations(accountId: string) {
+    return Boolean(this.#operationsWatches.get(accountId)?.isLive);
+  }
+
+  #listenToOperations() {
+    if (this.#isListeningToOperations) return;
+    this.#isListeningToOperations = true;
+    this.#socket.onPush('operations', ({ accountId, operations }) => {
+      const watch = this.#operationsWatches.get(accountId);
+      // A push that crossed the account's unsubscribe belongs to a watch the backend dropped with the subscription.
+      // The watch itself stays, to go with the account's next subscribe.
+      if (!watch || !this.#subscriptionsByAccount.has(accountId)) return;
+      try {
+        watch.onOperations(operations);
+      } catch (error) {
+        logDebugError('Backend transport operations', error);
+      }
+    });
+  }
+
+  #sendOperationsWatch(accountId: string) {
+    const watch = this.#operationsWatches.get(accountId);
+    if (!watch) return;
+
+    clearTimeout(watch.retry);
+    const generation = ++watch.generation;
+    const isCurrent = () => this.#operationsWatches.get(accountId) === watch && watch.generation === generation;
+    watch.isLive = false;
+    this.#request('watchOperations', { accountId, items: watch.items }).then(() => {
+      if (isCurrent()) watch.isLive = true;
+    }, (error) => {
+      if (!isCurrent() || !this.#accountGates.get(accountId)?.isOpen) return;
+      logDebugError('Backend transport watch operations', error);
+      watch.retry = setTimeout(() => this.#sendOperationsWatch(accountId), SUBSCRIBE_RETRY_MAX_DELAY_MS);
+    });
+  }
+
+  #pauseOperationsWatches(watches: Iterable<OperationsWatch> = this.#operationsWatches.values()) {
+    for (const watch of watches) {
+      watch.generation++;
+      watch.isLive = false;
+      clearTimeout(watch.retry);
+    }
   }
 
   getAccountNfts(params: TransportGetAccountNftsParams) {
@@ -214,12 +360,14 @@ export class BackendTransportSdk {
   }
 
   disconnect() {
+    this.#perpsWatch?.stop();
+    this.#pauseOperationsWatches();
     this.#socket.disconnect();
   }
 
   subscribe(
     scope: TransportAccountSubscription,
-    handlers: TransportSubscriptionHandlers,
+    handlers: TransportSubscriptionHandlers = {},
   ): TransportSubscription {
     const removeListeners: NoneToVoidFunction[] = [];
     let isDestroyed = false;
@@ -290,6 +438,8 @@ export class BackendTransportSdk {
 
           applyInit(initData);
           this.#openAccountGate(accountId);
+          if (live.scope.isActive && this.#perpsWatch?.accountId === accountId) this.#perpsWatch.start();
+          this.#sendOperationsWatch(accountId);
           if (!initData.failedChains?.length) return;
 
           retryDelay = Math.min(
@@ -310,24 +460,24 @@ export class BackendTransportSdk {
     };
 
     // The socket is shared by every subscribed account, so each subscription takes only its account's pushes
-    removeListeners.push(
-      this.#socket.onPush('balances', (update) => {
-        if (update.accountId !== accountId) return;
-        enqueueApply(() => applyBalancesPush(update, handlers.onUpdate, () => isDestroyed));
-      }),
-      this.#socket.onPush('nfts', (update) => {
-        if (update.accountId !== accountId) return;
-        enqueueApply(() => handlers.onNftsPush?.(update));
-      }),
-      this.#socket.onPush('activities', (update) => {
-        if (update.accountId !== accountId) return;
-        enqueueApply(async () => {
-          await handlers.onBeforeActivitiesPush?.(update);
-          if (isDestroyed) return;
+    const onAccountPush = <E extends 'balances' | 'nfts' | 'activities'>(
+      event: E,
+      isValid: (push: unknown) => push is BackendTransportPushEventMap[E],
+      apply: ((push: BackendTransportPushEventMap[E]) => MaybePromise<void>) | undefined,
+    ) => this.#socket.onPush(event, (push: unknown) => {
+      if (!isValid(push)) {
+        logDebugError('Backend transport push', event, 'Unexpected payload, likely a malicious activity');
+        return;
+      }
+      if (push.accountId !== accountId) return;
 
-          await applyActivitiesPush(update, handlers.onUpdate, () => isDestroyed);
-        });
-      }),
+      enqueueApply(() => apply?.(push));
+    });
+
+    removeListeners.push(
+      onAccountPush('balances', isBalancesPush, handlers.onBalancesPush),
+      onAccountPush('nfts', isNftsPush, handlers.onNftsPush),
+      onAccountPush('activities', isActivitiesPush, handlers.onActivitiesPush),
       this.#socket.onConnect(() => {
         void syncSubscription();
       }),
@@ -417,6 +567,9 @@ export class BackendTransportSdk {
       new Error(`Backend transport: subscription for ${accountId} was destroyed`),
     );
     this.#accountGates.delete(accountId);
+    // The backend drops the watch with the subscription
+    const watch = this.#operationsWatches.get(accountId);
+    if (watch) this.#pauseOperationsWatches([watch]);
     return true;
   }
 }

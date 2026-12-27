@@ -73,7 +73,7 @@ function DappAmountField({
         {label}
       </span>
       <div className={buildClassName(styles.payloadField, styles.payloadField_expanded)}>
-        {amountTerms}
+        <bdi dir="ltr">{amountTerms}</bdi>
       </div>
     </>
   );

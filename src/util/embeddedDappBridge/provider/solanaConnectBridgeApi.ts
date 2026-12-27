@@ -41,7 +41,7 @@ export interface BrowserSolanaConnectBridgeMethods {
 
 let requestId = 0;
 
-export function buildSolanaConnectBridgeApi(pageUrl: string): BrowserSolanaConnectBridgeMethods | undefined {
+export function buildSolanaConnectBridgeApi(pageUrl: string): BrowserSolanaConnectBridgeMethods {
   const {
     openLoadingOverlay,
     closeLoadingOverlay,

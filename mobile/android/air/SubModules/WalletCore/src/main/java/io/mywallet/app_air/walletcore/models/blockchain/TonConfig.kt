@@ -3,9 +3,18 @@ package io.mywallet.app_air.walletcore.models.blockchain
 import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import io.mywallet.app_air.walletcore.TON_USDT_TESTNET_TOKEN_ID
 import io.mywallet.app_air.walletcore.TON_USDT_TOKEN_ID
+import io.mywallet.app_air.walletcore.pushNotifications.WalletNotificationGroup
 import java.math.BigDecimal
 
 object TonConfig : MBlockchainConfig {
+    private val BOUNCEABLE_ADDRESS = Regex("""^EQ[-\w]{46}$""")
+
+    override val pushNotificationNetworks = MBlockchainNetwork.entries.toSet()
+    override val notificationGroups = setOf(
+        WalletNotificationGroup.Transactions,
+        WalletNotificationGroup.StakingRewards,
+        WalletNotificationGroup.DomainExpiry
+    )
 
     override val usdtTokenId = mapOf(
         MBlockchainNetwork.MAINNET to TON_USDT_TOKEN_ID,
@@ -20,6 +29,16 @@ object TonConfig : MBlockchainConfig {
 
     override val nativeIcon: Int
         get() = io.mywallet.app_air.icons.R.drawable.ic_token_gram
+
+    override val isLedgerSupported = true
+
+    /** The SDK can't sign TON Connect data with Ledger */
+    override val isLedgerMessageSigningSupported = false
+
+    override val ledgerAppNames = mapOf(
+        MBlockchainNetwork.MAINNET to "TON",
+        MBlockchainNetwork.TESTNET to "TON"
+    )
 
     override val symbolIcon = io.mywallet.app_air.icons.R.drawable.ic_symbol_ton
 
@@ -41,6 +60,7 @@ object TonConfig : MBlockchainConfig {
     override val isEncryptedCommentSupported = true
     override val isOnchainSwapSupported = true
     override val canSwapByBuyAmount = true
+    override val canImportTokens = true
     override val isCexDepositGaslessSupported = true
     override val canTransferFullNativeBalance = true
 
@@ -49,6 +69,17 @@ object TonConfig : MBlockchainConfig {
 
     override fun isValidAddress(address: String): Boolean =
         Regex("""^([-\w_]{48}|0:[\da-fA-F]{64})$""").matches(address)
+
+    override fun isAddressOfNetwork(address: String, network: MBlockchainNetwork): Boolean {
+        val tonAddress = TonAddress.parse(address) ?: return false
+        return !tonAddress.isTestOnly || network == MBlockchainNetwork.TESTNET
+    }
+
+    /** An address with a typo equals only itself. A bounceable one, as all tokens have, is its own key. */
+    override fun addressKey(address: String): String {
+        if (BOUNCEABLE_ADDRESS.matches(address)) return address
+        return TonAddress.parse(address)?.bounceable ?: address
+    }
 
     override fun isValidDNS(address: String): Boolean {
         val zones = listOf(

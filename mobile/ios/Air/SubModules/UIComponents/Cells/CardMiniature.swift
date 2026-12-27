@@ -26,12 +26,13 @@ public struct CardMiniature: View {
     
     public var body: some View {
         WithPerceptionTracking {
-            if let imageUrl = accountContext.nft?.metadata?.mwCardBackgroundUrl {
+            if let metadata = accountContext.nft?.metadata, let image = metadata.mywalletCardBackgroundResource {
                 ZStack {
                     Color.clear
-                    KFImage(source: .network(imageUrl))
+                    KFImage(source: .network(image))
                         .resizable()
                         .fade(duration: 0.15)
+                        .alternativeSources(metadata.mywalletCardBackgroundFallbackUrl.map { [.network($0)] })
                         .loadDiskFileSynchronously(false)
                         .aspectRatio(contentMode: .fill)
                         .transition(.opacity.animation(.smooth(duration: 0.15)))
@@ -39,8 +40,8 @@ public struct CardMiniature: View {
                 .frame(width: cardPreviewSize.width, height: cardPreviewSize.height)
                 .clipShape(RoundedRectangle(cornerRadius: 3))
                 .overlay {
-                    MwCardMiniPlaceholders()
-                        .sourceAtop { MwCardInverseCenteredGradient(nft: accountContext.nft) }
+                    WalletCardMiniPlaceholders()
+                        .sourceAtop { WalletCardInverseCenteredGradient(nft: accountContext.nft) }
                         .scaleEffect(0.8)
                 }
                 .accessibilityHidden(true)

@@ -270,10 +270,9 @@ object LocaleController {
         }
     }
 
+    // The price widget formats amounts in a process that may never call `init`
     val isRTL: Boolean
-        get() {
-            return activeLanguage.isRTL
-        }
+        get() = _activeLanguage?.isRTL == true
     val rtlMultiplier: Int
         get() {
             return if (isRTL) -1 else 1

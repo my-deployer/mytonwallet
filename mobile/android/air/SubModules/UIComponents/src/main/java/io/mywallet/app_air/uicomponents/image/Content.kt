@@ -2,6 +2,7 @@ package io.mywallet.app_air.uicomponents.image
 
 import com.facebook.drawee.drawable.ScalingUtils
 import io.mywallet.app_air.icons.R
+import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletcore.STAKE_TOKEN_ID
 import io.mywallet.app_air.walletcore.TONCOIN_TOKEN_ID
@@ -41,10 +42,18 @@ data class Content(
         data object Default : Placeholder()
         data class Color(val color: WColor) : Placeholder()
         data class Initials(val text: String) : Placeholder()
+        data object Dapp : Placeholder()
     }
 
     companion object {
         const val STOCK_TOKEN_CORNER_RADIUS_RATIO = 0.3f
+
+        // Covers the largest icons: of a token over its page, and of a site in a category of Explore on a phone
+        private const val ICON_SIZE = 84
+
+        /** The SDK stands this blank GIF in for a TON Connect dApp without an icon (`BLANK_GIF_DATA_URL`) */
+        private const val BLANK_DAPP_ICON_URL =
+            "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="
 
         private fun roundingFor(token: IApiToken): Rounding = roundingFor(token.isRwaStock)
 
@@ -89,7 +98,8 @@ data class Content(
                     },
                     placeholder = Placeholder.Initials(tokenInitials(token.name, token.symbol)),
                     rounding = rounding,
-                    withBlackBackground = token.isRwaStock
+                    withBlackBackground = token.isRwaStock,
+                    decodeSize = iconDecodeSize()
                 )
             }
         }
@@ -152,7 +162,8 @@ data class Content(
                 subImageRes = finalSubImageRes,
                 placeholder = placeholder,
                 rounding = roundingFor(token),
-                withBlackBackground = token.isRwaStock
+                withBlackBackground = token.isRwaStock,
+                decodeSize = iconDecodeSize()
             )
         }
 
@@ -171,6 +182,27 @@ data class Content(
         }
 
         fun chain(chain: MBlockchain) = Content(image = Image.Res(chain.icon))
+
+        /** A dApp's icon, with the generic dApp icon while it has none or the icon can't be shown; see [ofIcon] */
+        fun ofDapp(iconUrl: String?): Content = Content(
+            image = iconUrl?.trim()
+                ?.takeIf { it.isNotEmpty() && it != BLANK_DAPP_ICON_URL }
+                ?.let { Image.Url(it) }
+                ?: Image.Empty,
+            placeholder = Placeholder.Dapp,
+            decodeSize = iconDecodeSize()
+        )
+
+        /**
+         * An icon decoded near the size it shows at, as the picture of a token, a site or an event may be many times
+         * larger. All icons share one decoded size, so that one shown before shows at once on another screen; only an icon
+         * larger than [ICON_SIZE] passes its [shownSize], in px
+         */
+        fun ofIcon(url: String, isRwaStock: Boolean = false, shownSize: Int = 0): Content =
+            ofUrl(url, isRwaStock).copy(decodeSize = iconDecodeSize(shownSize))
+
+        // The decoder may return a picture a quarter smaller than asked for
+        private fun iconDecodeSize(shownSize: Int = 0): Int = maxOf(ICON_SIZE.dp, shownSize) * 4 / 3
 
         fun ofUrl(url: String, isRwaStock: Boolean = false): Content = Content(
             image = Image.Url(url),

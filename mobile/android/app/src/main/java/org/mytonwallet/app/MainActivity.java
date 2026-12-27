@@ -3,6 +3,7 @@ package org.mytonwallet.app;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -13,6 +14,7 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.splashscreen.SplashScreen;
 import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 
 import io.mywallet.app_air.airasframework.airLauncher.AirLauncher;
 import io.mywallet.app_air.airasframework.airLauncher.LaunchConfig;
@@ -24,9 +26,11 @@ import io.mywallet.app_air.airasframework.airLauncher.LaunchConfig;
     - Plays splash-screen for My Wallet Air (This flow may be enhanced later)
  */
 public class MainActivity extends BaseActivity {
+  private static final String SYSTEM_WEBVIEW_PACKAGE = "com.google.android.webview";
+
   @Override
   public void onCreate(Bundle savedInstanceState) {
-    Log.i("MWAirApplication", "Main Activity Created");
+    Log.i("WalletAirApplication", "Main Activity Created");
     boolean shouldAnimateSplash = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
       Build.VERSION.SDK_INT > Build.VERSION_CODES.TIRAMISU;
     SplashScreen splashScreen = shouldAnimateSplash ? SplashScreen.installSplashScreen(this) : null;
@@ -34,6 +38,11 @@ public class MainActivity extends BaseActivity {
 
     if (!isWebViewAvailable()) {
       showWebViewUnavailableDialog();
+      return;
+    }
+    // `JSWebViewBridge` does not start the SDK without it, and the app would wait for the SDK forever
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+      showWebViewOutdatedDialog();
       return;
     }
 
@@ -85,33 +94,55 @@ public class MainActivity extends BaseActivity {
       new WebView(this).destroy();
       return true;
     } catch (Throwable t) {
-      Log.e("MWAirApplication", "WebView unavailable", t);
+      Log.e("WalletAirApplication", "WebView unavailable", t);
       return false;
     }
   }
 
   private void showWebViewUnavailableDialog() {
+    showWebViewDialog(
+      "WebView not available",
+      "This application needs Android System WebView to run. Please install or enable it from the Play Store, then reopen the app.",
+      SYSTEM_WEBVIEW_PACKAGE
+    );
+  }
+
+  private void showWebViewOutdatedDialog() {
+    // Chrome provides the web view on some Android versions, so the app to update is the current provider
+    PackageInfo provider = WebViewCompat.getCurrentWebViewPackage(this);
+    String packageName = provider != null ? provider.packageName : SYSTEM_WEBVIEW_PACKAGE;
+    CharSequence name = provider != null && provider.applicationInfo != null
+      ? provider.applicationInfo.loadLabel(getPackageManager())
+      : "Android System WebView";
+    showWebViewDialog(
+      "Update required",
+      "The version of " + name + " on this device is too old to run this application. Please update it from the Play Store, then reopen the app.",
+      packageName
+    );
+  }
+
+  private void showWebViewDialog(String title, String message, String storePackageName) {
     new AlertDialog.Builder(this)
-      .setTitle("WebView not available")
-      .setMessage("This application needs Android System WebView to run. Please install or enable it from the Play Store, then reopen the app.")
+      .setTitle(title)
+      .setMessage(message)
       .setCancelable(false)
       .setPositiveButton("Open Play Store", (dialog, which) -> {
-        openWebViewInStore();
+        openInStore(storePackageName);
         finish();
       })
       .setNegativeButton("Close", (dialog, which) -> finish())
       .show();
   }
 
-  private void openWebViewInStore() {
+  private void openInStore(String packageName) {
     Intent intent = new Intent(Intent.ACTION_VIEW,
-      Uri.parse("market://details?id=com.google.android.webview"));
+      Uri.parse("market://details?id=" + packageName));
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     try {
       startActivity(intent);
     } catch (ActivityNotFoundException e) {
       Intent web = new Intent(Intent.ACTION_VIEW,
-        Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.webview"));
+        Uri.parse("https://play.google.com/store/apps/details?id=" + packageName));
       web.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
       try {
         startActivity(web);

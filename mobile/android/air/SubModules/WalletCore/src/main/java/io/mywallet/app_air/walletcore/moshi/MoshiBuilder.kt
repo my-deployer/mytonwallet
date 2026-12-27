@@ -10,7 +10,6 @@ import io.mywallet.app_air.walletcore.moshi.adapter.EnumJsonAdapterFactory
 import io.mywallet.app_air.walletcore.moshi.adapter.JSONArrayAdapter
 import io.mywallet.app_air.walletcore.moshi.adapter.JSONObjectAdapter
 import io.mywallet.app_air.walletcore.moshi.adapter.KnownActivitiesAdapterFactory
-import io.mywallet.app_air.walletcore.moshi.adapter.LenientJsonAdapterFactory
 import io.mywallet.app_air.walletcore.moshi.adapter.MfaRecoveryUpdateAdapter
 import io.mywallet.app_air.walletcore.moshi.adapter.MfaUpdateAdapter
 import io.mywallet.app_air.walletcore.moshi.adapter.NftAddressAdapter
@@ -33,13 +32,13 @@ class MoshiBuilder {
             .add(BigIntegerJsonAdapter())
             .add(BigDecimalJsonAdapter())
             .add(ReturnStrategyAdapter())
+            .add(ApiUpdate.ApiUpdatePerpsPositions.Companion)
             .add(AccountDomainUpdateAdapter())
             .add(MfaUpdateAdapter())
             .add(MfaRecoveryUpdateAdapter())
             .add(EnumJsonAdapterFactory())
             .add(JSONArrayAdapter())
             .add(JSONObjectAdapter())
-            .add(LenientJsonAdapterFactory(MApiPerpsOnboarding::class.java))
             .add(OperationFieldsAdapterFactory)
             .add(KnownActivitiesAdapterFactory)
             .add(
@@ -96,6 +95,10 @@ class MoshiBuilder {
                     .withSubtype(ApiUpdate.ApiUpdateShowError::class.java, "showError")
                     .withSubtype(ApiUpdate.ApiUpdateOpenUrl::class.java, "openUrl")
                     .withSubtype(
+                        ApiUpdate.ApiUpdateWalletCard::class.java,
+                        "updateWalletCard"
+                    )
+                    .withSubtype(
                         ApiUpdate.ApiUpdateAccountConfig::class.java,
                         "updateAccountConfig"
                     )
@@ -107,7 +110,15 @@ class MoshiBuilder {
                     .withSubtype(ApiUpdate.ApiUpdateConfig::class.java, "updateConfig")
                     .withSubtype(ApiUpdate.ApiUpdateNftSent::class.java, "nftSent")
                     .withSubtype(ApiUpdate.ApiUpdatePerpsAssets::class.java, "updatePerpsAssets")
+                    .withSubtype(
+                        ApiUpdate.ApiUpdatePerpsPreviewPrice::class.java,
+                        "updatePerpsPreviewPrice"
+                    )
                     .withSubtype(ApiUpdate.ApiUpdatePerpsPrices::class.java, "updatePerpsPrices")
+                    .withSubtype(
+                        ApiUpdate.ApiUpdatePerpsPositions::class.java,
+                        "updatePerpsPositions"
+                    )
                     .withSubtype(
                         ApiUpdate.ApiUpdatePerpsOperationUpdated::class.java,
                         "perpsOperationUpdated"

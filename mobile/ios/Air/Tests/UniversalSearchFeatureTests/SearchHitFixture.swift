@@ -1,35 +1,26 @@
 @testable import UniversalSearchCore
 
+/// A hit of an exact name, whatever the fields of the document
 func makeSearchHit(_ document: SearchDocument) -> UniversalSearchHit {
-    UniversalSearchHit(
+    let match = SearchMatch(kind: .exactPhrase, fieldKind: .title, matchedTermCount: 1, totalTermCount: 1)
+    return UniversalSearchHit(
         document: document,
-        match: SearchMatch(
-            kind: .exactPhrase,
-            fieldKind: .title,
-            matchedTermCount: 1,
-            totalTermCount: 1,
-            usedTransliteration: false,
-            matchedValue: document.fields.first?.value ?? ""
-        ),
+        match: match,
         rank: SearchRankKey(
-            relevanceBand: .phrase,
-            matchKind: .exactPhrase,
-            matchedTermCount: 1,
-            totalTermCount: 1,
+            relevanceBand: match.relevanceBand,
             wordMatchCount: 1,
-            fieldPriority: 0,
-            hasInteraction: false,
+            matchedTermCount: 1,
+            stablecoinPosition: nil,
+            nativePosition: nil,
+            matchKind: match.kind,
+            isFromOrigin: false,
+            priority: SearchResultPriority(document, wasRecentlySelected: false),
+            ownership: .other,
             selectionCount: 0,
             lastSelectedAt: nil,
-            personalPriority: 0,
-            trustTier: .unknown,
             baseCurrencyValue: 0,
-            recommendationFreshness: .unavailable,
-            recommendationValue: 0,
-            popularityFreshness: .unavailable,
-            popularityValue: 0,
-            categoryPriority: 0
-        ),
-        rankingExplanation: []
+            trustTier: .unknown,
+            fieldPriority: match.fieldKind.rankingPriority
+        )
     )
 }

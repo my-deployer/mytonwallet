@@ -19,7 +19,7 @@ const FULL_RUN_PATTERN = new RegExp([
   '^tests/init\\.ts$',
   '^tests/staticFileMock\\.js$',
   // The job builds the default translations with these before Jest, and tests import only the output
-  '^dev/locales/(?:buildDefault|convertI18nYamlToJson)\\.js$',
+  '^dev/locales/(?:buildDefault|convertI18nYamlToJson|agentSnowPhrases)\\.js$',
   '^patches/',
   '(?:^|/)__mocks__/',
 ].join('|'));
@@ -40,6 +40,7 @@ const SPAWNED_SCRIPTS = {
 };
 // Files a test reads as text, which Jest's import graph does not follow either
 const REGISTRY_TEST = 'tests/featureFlagsRegistry.test.ts';
+const ELECTRON_CONFIG_TEST = 'src/electron/config.test.ts';
 export const READ_FILES = {
   'docs/features/feature-flags/server-config.md': REGISTRY_TEST,
   'src/api/types/backend.ts': REGISTRY_TEST,
@@ -47,6 +48,8 @@ export const READ_FILES = {
   'mobile/ios/Air/SubModules/WalletCore/Updates/UpdateConfig.swift': REGISTRY_TEST,
   'mobile/android/air/SubModules/WalletCore/src/main/java/io/mywallet/app_air/walletcore/moshi/api/ApiUpdate.kt':
     REGISTRY_TEST,
+  '.github/workflows/package-and-publish.yml': ELECTRON_CONFIG_TEST,
+  'public/electron-entitlements.mac.plist': ELECTRON_CONFIG_TEST,
 };
 // A test that reads whole folders as text
 const READ_FOLDERS_PATTERN = /^src\/(?:(?:api|util|enclave|lib)\/|config\.ts$)/;

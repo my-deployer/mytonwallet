@@ -1,11 +1,14 @@
-import type { ApiPerpsBuildPositionRequest, ApiPerpsExecutePositionResult, ApiUpdate, OnApiUpdate } from '../types';
-import { EvmSmartAccountError } from '../types';
+import type { ApiPerpsBuildPositionRequest, ApiPerpsExecutePositionResult, OnApiUpdate } from '../types';
+import { ApiTransactionError, EvmSmartAccountError } from '../types';
 
+import { MINUTE } from '../../util/dateFormat';
 import executeRequestsFixture from '../../../tests/fixtures/perpsExecuteRequests.json';
 import { perpsWithdrawalFixture } from '../../../tests/helpers/perpsWithdrawal';
+import { mockWebLocks } from '../../../tests/helpers/webLocks';
 import { chains } from '../chains';
 import {
   buildPerpsCctpDepositTransfer,
+  buildSignedPerpsCctpBatchCalls,
   estimatePerpsCctpDepositGasUsdc,
   signHyperliquidExchangeBuild,
   signHyperliquidExchangePayload,
@@ -13,12 +16,17 @@ import {
   signPerpsDepositCancel,
   submitPerpsCctpDepositTransfer,
 } from '../chains/evm/perps';
-import { fetchMaybeStoredAccount, fetchStoredAccount, fetchStoredChainAccount } from '../common/accounts';
-import { callBackendPost } from '../common/backend';
+import {
+  fetchMaybeStoredAccount, fetchStoredAccount, fetchStoredAddress, fetchStoredChainAccount,
+} from '../common/accounts';
+import { callBackendGet, callBackendPost } from '../common/backend';
 import { fetchHyperliquidActivities } from '../common/hyperliquidActivities';
 import { postHyperliquidInfo, readPerpsLiveMid } from '../common/hyperliquidInfo';
-import { fetchHyperliquidPositions, loadHyperliquidDexBooks } from '../common/hyperliquidPositions';
-import { PERPS_ACTIVITY_STATUS_POLL_INTERVAL_MS } from '../common/perps';
+import {
+  fetchHyperliquidPositions, fetchHyperliquidWithdrawalState, invalidateFirstTransferFee, loadHyperliquidDexBooks,
+} from '../common/hyperliquidPositions';
+import { assertNearIntentsDepositIntegrity } from '../common/nearIntentsDeposit';
+import { HYPERLIQUID_BUILDER_ADDRESS, PERPS_ACTIVITY_STATUS_POLL_INTERVAL_MS } from '../common/perps';
 import { swapGetHistoryItem } from '../common/swap';
 import { ApiServerError } from '../errors';
 import { setIsBackendTransportEnabled } from '../transport/config';
@@ -26,37 +34,81 @@ import { getBackendAuthToken } from './other';
 import {
   estimatePerpsDepositFundingGasUsdc,
   executePerpsClosePosition,
-  executePerpsDepositMargin,
+  executePerpsIncreaseFromSwap,
+  executePerpsMarginTopUp,
   executePerpsModifyPosition,
   executePerpsOpenFromBalance,
-  executePerpsOpenFromNearIntents,
+  executePerpsOpenFromSwap,
   executePerpsOpenPosition,
   executePerpsOpenPositionFromBalance,
   executePerpsWithdrawMargin,
   initPerps,
+  isPerpsRouteDeposit,
   perpsBuildWithdrawal,
   perpsEstimatePosition,
   perpsGetActivities,
   perpsGetAsset,
   perpsGetAssetChart,
+  perpsGetDepositAssets,
   perpsGetOpenOrders,
   perpsGetPositions,
+  perpsQuoteBalanceDeposit,
   perpsWithdrawReleasedMargin,
+  resolvePerpsSwapSource,
+  submitPerpsUnifiedBalanceDeposit,
 } from './perps';
-import { checkTransactionDraft, submitTransfer } from './transfer';
+import { initTransfer } from './transfer';
+
+// Past the ten minutes the SDK trusts a deposit asset list for
+const DEPOSIT_ASSETS_AGED_MS = 11 * MINUTE;
 
 jest.mock('../chains', () => {
   const arbitrum = {
     fetchPrivateKeyString: jest.fn(),
     normalizeAddress: (address: string) => address.toLowerCase(),
   };
-  const chains = { arbitrum };
+  const ethereum = {
+    checkTransactionDraft: jest.fn(),
+    isProviderPaymentPending: jest.fn(),
+    normalizeAddress: (address: string) => address.toLowerCase(),
+    submitGasfullTransfer: jest.fn(),
+  };
+  const ton = {
+    checkTransactionDraft: jest.fn(),
+    normalizeAddress: (address: string) => address,
+    submitGasfullTransfer: jest.fn(),
+  };
+  const chains = { arbitrum, ethereum, ton };
   return { __esModule: true, chains, default: chains };
 });
 jest.mock('../common/accounts', () => ({
   fetchMaybeStoredAccount: jest.fn(),
   fetchStoredAccount: jest.fn(),
+  fetchStoredAddress: jest.fn(),
   fetchStoredChainAccount: jest.fn(),
+}));
+jest.mock('../common/nearIntentsDeposit', () => ({
+  assertNearIntentsDepositIntegrity: jest.fn(() => Promise.resolve(Infinity)),
+}));
+const mockStored = new Map<string, unknown>();
+let mockIsNearIntentsDepositSupported = true;
+jest.mock('../../config', () => ({
+  ...jest.requireActual('../../config'),
+  get IS_NEAR_INTENTS_DEPOSIT_SUPPORTED() { return mockIsNearIntentsDepositSupported; },
+}));
+jest.mock('../storages', () => ({
+  ...jest.requireActual('../storages'),
+  storage: {
+    getItem: (key: string) => Promise.resolve(mockStored.get(key)),
+    setItem: (key: string, value: unknown) => {
+      mockStored.set(key, value);
+      return Promise.resolve();
+    },
+    removeItem: (key: string) => {
+      mockStored.delete(key);
+      return Promise.resolve();
+    },
+  },
 }));
 jest.mock('../common/swap', () => ({
   convertSwapItemToTrusted: (swap: { status: string }) => ({
@@ -66,12 +118,13 @@ jest.mock('../common/swap', () => ({
   swapItemToActivity: (swap: { id: string }) => ({ ...swap, id: `${swap.id}::backend-swap`, kind: 'swap' }),
 }));
 jest.mock('./other', () => ({ getBackendAuthToken: jest.fn() }));
-jest.mock('./transfer', () => ({ checkTransactionDraft: jest.fn(), submitTransfer: jest.fn() }));
 jest.mock('../common/backend', () => ({ callBackendGet: jest.fn(), callBackendPost: jest.fn() }));
 jest.mock('../common/perpsAssets', () => ({
   ...jest.requireActual('../common/perpsAssets'),
-  getPerpsAssets: jest.fn(() => Promise.resolve({
-    assetsByChain: { hyperliquid: [{ id: 'hyperliquid:hl:BTC', szDecimals: 5, index: 0, wireAssetIndex: 0 }] },
+  getPerpsTradingAssets: jest.fn(() => Promise.resolve({
+    assetsByChain: {
+      hyperliquid: [{ id: 'hyperliquid:hl:BTC', name: 'BTC', szDecimals: 5, index: 0, wireAssetIndex: 0 }],
+    },
   })),
 }));
 jest.mock('../common/hyperliquidActivities', () => ({ fetchHyperliquidActivities: jest.fn() }));
@@ -81,11 +134,14 @@ jest.mock('../common/hyperliquidInfo', () => ({
   readPerpsLiveMid: jest.fn(() => Promise.resolve('100000')),
 }));
 jest.mock('../common/hyperliquidPositions', () => ({
+  invalidateFirstTransferFee: jest.fn(),
   fetchHyperliquidPositions: jest.fn(),
+  fetchHyperliquidWithdrawalState: jest.fn(),
   loadHyperliquidDexBooks: jest.fn(),
 }));
 jest.mock('../chains/evm/perps', () => ({
   buildPerpsCctpDepositTransfer: jest.fn(),
+  buildSignedPerpsCctpBatchCalls: jest.fn(),
   estimatePerpsCctpDepositGasUsdc: jest.fn(),
   signHyperliquidExchangeBuild: jest.fn().mockResolvedValue({ r: '0x1', s: '0x2', v: 27 }),
   signHyperliquidExchangePayload: jest.fn().mockResolvedValue({}),
@@ -94,6 +150,8 @@ jest.mock('../chains/evm/perps', () => ({
   submitPerpsCctpDepositTransfer: jest.fn(),
 }));
 
+const depositState = { abstractionMode: 'unifiedAccount' } as const;
+const withdrawalState = { withdrawable: '15', spotUsdcAvailable: '0', firstTransferFeeUsdc: '0' };
 const fetchPrivateKeyString = jest.mocked(chains.arbitrum.fetchPrivateKeyString);
 const request: ApiPerpsBuildPositionRequest = {
   chain: 'hyperliquid', address: '0x123', asset: 'hyperliquid:hl:BTC',
@@ -112,15 +170,13 @@ test.each([undefined, '', 'xyz'])('reads only perpetual orders with exact IDs fo
   jest.mocked(postHyperliquidInfo).mockResolvedValueOnce([...spotOrders, row]);
 
   await expect(perpsGetOpenOrders('1-mainnet', dex)).resolves.toEqual([order]);
-  expect(postHyperliquidInfo).toHaveBeenCalledWith({ type: 'frontendOpenOrders', user: request.address, dex });
+  expect(postHyperliquidInfo).toHaveBeenCalledWith(
+    { type: 'frontendOpenOrders', user: request.address, dex }, { caller: 'perpsGetOpenOrders' },
+  );
 });
 
-test('a deposit gas estimate fails on a refusal that signing repeats and falls back on any other error', async () => {
-  const deposit = { chain: 'arbitrum' };
-  const estimateGas = () => {
-    jest.mocked(callBackendPost).mockResolvedValueOnce({ address: request.address, deposit });
-    return estimatePerpsDepositFundingGasUsdc('1-mainnet', request.address, '50.2');
-  };
+test('deposit gas is quoted without a backend build and falls back only on errors that allow signing', async () => {
+  const estimateGas = () => estimatePerpsDepositFundingGasUsdc('1-mainnet', request.address, '50.2');
 
   for (const error of [EvmSmartAccountError.UserOperationMismatch, EvmSmartAccountError.GaslessFeeAboveLimit]) {
     jest.mocked(estimatePerpsCctpDepositGasUsdc).mockResolvedValueOnce({ error });
@@ -133,7 +189,7 @@ test('a deposit gas estimate fails on a refusal that signing repeats and falls b
 
   jest.mocked(estimatePerpsCctpDepositGasUsdc).mockResolvedValueOnce({ gasUsdc: '0.024' });
   await expect(estimateGas()).resolves.toBe('0.024');
-  expect(estimatePerpsCctpDepositGasUsdc).toHaveBeenCalledWith('1-mainnet', request.address, deposit);
+  expect(callBackendPost).not.toHaveBeenCalled();
 });
 
 test('activity and position reads come from Hyperliquid and keep the request time bounds', async () => {
@@ -150,8 +206,38 @@ test('activity and position reads come from Hyperliquid and keep the request tim
   expect(await perpsGetPositions({ addressByChain: { hyperliquid: '0x123' } })).toEqual({
     positionsByChain: { hyperliquid: positions },
   });
-  expect(fetchHyperliquidPositions).toHaveBeenCalledWith('0x123', dexBooks, undefined);
+  expect(fetchHyperliquidPositions).toHaveBeenCalledWith('0x123', dexBooks, { caller: 'perpsGetPositions' });
   expect(callBackendPost).not.toHaveBeenCalled();
+});
+
+test('reads margin additions without orders and continues the journal without another exchange read', async () => {
+  const request = { addressByChain: { hyperliquid: '0x123' }, marginTopUpLimit: 20 };
+  const topUp = {
+    kind: 'marginTopUp', activityId: 'a', positionId: 'p', assetId: 'hyperliquid:hl:BTC', side: 'short',
+    marginAmount: '0.000001', leverage: 5, status: 'completed', timestamp: 8000,
+  };
+  jest.mocked(fetchHyperliquidActivities).mockResolvedValueOnce({ address: '0x123', activities: [] });
+  jest.mocked(callBackendPost)
+    .mockResolvedValueOnce({ contexts: [], marginTopUps: [topUp], nextMarginTopUpCursor: 'older' })
+    .mockResolvedValueOnce({ contexts: [], marginTopUps: [] });
+
+  const result = await perpsGetActivities(request);
+  expect(result.activitiesByChain.hyperliquid).toMatchObject({
+    activities: [], marginTopUps: [topUp], nextMarginTopUpCursor: 'older',
+  });
+  expect(callBackendPost).toHaveBeenCalledWith('/perps/enrichActivities', {
+    chain: 'hyperliquid', address: '0x123', includeMarginRemovals: true, marginTopUpLimit: 20,
+  });
+  await perpsGetActivities({ ...request, marginTopUpCursor: 'older' });
+  expect(callBackendPost).toHaveBeenLastCalledWith('/perps/enrichActivities', {
+    chain: 'hyperliquid', address: '0x123', includeMarginRemovals: true,
+    marginTopUpLimit: 20, marginTopUpCursor: 'older',
+  });
+  expect(fetchHyperliquidActivities).toHaveBeenCalledTimes(1);
+
+  jest.mocked(fetchHyperliquidActivities).mockResolvedValueOnce({ address: '0x123', activities: [] });
+  jest.mocked(callBackendPost).mockRejectedValueOnce(new Error('Journal unavailable'));
+  await expect(perpsGetActivities(request)).rejects.toThrow('Journal unavailable');
 });
 
 test('activities are merged with the journal rows of their orders in the time window of the page', async () => {
@@ -225,6 +311,7 @@ const build = {
   deposit: { amountUsdc: '50.2', creditedAmountUsdc: '50' },
   updateLeverage: { action: { type: 'updateLeverage' } },
 };
+const accepted = { address: request.address, activityId: JOURNAL.activityId, status: 'accepted', rawResponse: {} };
 const trade: ApiPerpsExecutePositionResult = {
   address: request.address,
   activityId: JOURNAL.activityId,
@@ -234,7 +321,15 @@ const trade: ApiPerpsExecutePositionResult = {
   avgPrice: '100000',
   rawResponse: {},
 };
+const completed = { ...trade, activityStatus: 'completed' };
+
 let onUpdate: jest.MockedFunction<OnApiUpdate>;
+
+function getDepositResponse(url: string) {
+  if (url.endsWith('/execute')) return accepted;
+  if (url.endsWith('/checkActivityStatus')) return completed;
+  return {};
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -246,8 +341,18 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+let restoreLocks: NoneToVoidFunction;
+beforeAll(() => {
+  restoreLocks = mockWebLocks();
+});
+
+afterAll(() => {
+  restoreLocks();
+});
+
 beforeEach(() => {
   jest.clearAllMocks();
+  mockStored.clear();
   onUpdate = jest.fn();
   initPerps(onUpdate);
   jest.mocked(fetchStoredChainAccount).mockResolvedValue({
@@ -362,8 +467,9 @@ describe('an order build under an account with a TON wallet', () => {
   });
 });
 
-test('leverage decrease estimates, builds, and starts execute before the deposit', async () => {
+test('a leverage decrease waits for acceptance before sending its deposit', async () => {
   const execution = deferred<ApiPerpsExecutePositionResult>();
+  const requested = deferred<void>();
   const order: string[] = [];
   const leverageBuild = {
     address: request.address,
@@ -376,10 +482,11 @@ test('leverage decrease estimates, builds, and starts execute before the deposit
     order.push(url);
     if (url.endsWith('/modify/estimate')) return Promise.resolve({ depositAmount: '20.2' });
     if (url.endsWith('/build')) return Promise.resolve(leverageBuild);
-    if (url === '/perps/position/attachTx') {
-      return Promise.resolve({ ...JOURNAL, address: request.address, context: {} });
+    if (url.endsWith('/execute')) {
+      requested.resolve();
+      return execution.promise;
     }
-    return execution.promise;
+    return Promise.resolve(url.endsWith('/checkActivityStatus') ? { activityStatus: 'completed', status: 'ok' } : {});
   });
   jest.mocked(submitPerpsCctpDepositTransfer).mockImplementation(() => {
     order.push('deposit');
@@ -391,6 +498,9 @@ test('leverage decrease estimates, builds, and starts execute before the deposit
     chain: 'hyperliquid', address: request.address, asset: request.asset, leverage: 5, depositAmount: '20.2',
   }, { onDeposit: deposited.resolve });
 
+  await requested.promise;
+  expect(submitPerpsCctpDepositTransfer).not.toHaveBeenCalled();
+  execution.resolve(accepted);
   expect(await deposited.promise).toBe('0xdeposit');
   expect(order).toEqual([
     '/perps/position/modify/estimate',
@@ -398,6 +508,7 @@ test('leverage decrease estimates, builds, and starts execute before the deposit
     '/perps/position/execute',
     'deposit',
     '/perps/position/attachTx',
+    '/perps/checkActivityStatus',
   ]);
   expect(callBackendPost).toHaveBeenCalledWith(
     '/perps/position/modify/build',
@@ -414,8 +525,7 @@ test('leverage decrease estimates, builds, and starts execute before the deposit
   expect(callBackendPost).toHaveBeenCalledWith('/perps/position/attachTx', {
     chain: 'hyperliquid', address: request.address, ...JOURNAL, depositTxHash: '0xdeposit',
   });
-  execution.resolve({ ...trade, status: 'ok' });
-  expect(await pending).toEqual({ ...trade, status: 'ok', depositTxHash: '0xdeposit' });
+  expect(await pending).toEqual({ ...accepted, status: 'ok', depositTxHash: '0xdeposit' });
 });
 
 test.each(['view', 'ledger'])('a %s account is refused before any build request or key read', async (type) => {
@@ -423,12 +533,15 @@ test.each(['view', 'ledger'])('a %s account is refused before any build request 
     type, byChain: { arbitrum: { address: request.address } },
   } as any);
   const balanceRequest = { chain: request.chain, address: request.address, amount: '10.2' };
+  const review = { networkFee: { amount: '0.1', symbol: 'USDC' }, expiresAt: Date.now() + 60_000 };
   for (const execute of [
     () => executePerpsOpenPosition('1-mainnet', 'token', request, {}),
     () => executePerpsModifyPosition('1-mainnet', 'token', resize, {}),
     () => executePerpsClosePosition('1-mainnet', 'token', request, {}),
-    () => executePerpsDepositMargin('1-mainnet', 'token', balanceRequest),
-    () => executePerpsWithdrawMargin('1-mainnet', 'token', balanceRequest),
+    () => submitPerpsUnifiedBalanceDeposit('1-mainnet', 'token', {
+      ...balanceRequest, buildState: depositState,
+    }, review),
+    () => executePerpsWithdrawMargin('1-mainnet', 'token', { ...balanceRequest, buildState: withdrawalState }),
     () => executePerpsOpenFromBalance('1-mainnet', 'token', { ...balanceRequest, asset: request.asset,
       side: 'long', amount: '50', leverage: 10, isCross: false }),
   ]) {
@@ -444,7 +557,7 @@ test('open validates and signs the build before starting execution, then deposit
   const events: string[] = [];
   jest.mocked(callBackendPost).mockImplementation((url) => {
     events.push(url);
-    return Promise.resolve(url.endsWith('/build') ? build : trade);
+    return Promise.resolve(url.endsWith('/build') ? build : getDepositResponse(url));
   });
   jest.mocked(signHyperliquidExchangeBuild).mockImplementationOnce(() => {
     events.push('sign');
@@ -461,8 +574,8 @@ test('open validates and signs the build before starting execution, then deposit
     onTrade: () => events.push('onTrade'),
   })).toEqual({ ...trade, depositTxHash: '0xdeposit' });
   expect(events).toEqual([
-    '/perps/position/build', 'validateBuild', 'sign', 'onSubmitting', '/perps/position/execute', 'deposit',
-    'onDeposit', '/perps/position/attachTx', 'onTrade',
+    '/perps/position/build', 'validateBuild', 'sign', '/perps/position/execute', 'onSubmitting', 'deposit',
+    'onDeposit', '/perps/position/attachTx', '/perps/checkActivityStatus', 'onTrade',
   ]);
   expect(callBackendPost).toHaveBeenCalledWith('/perps/position/attachTx', {
     chain: 'hyperliquid', address: request.address, ...JOURNAL, depositTxHash: '0xdeposit',
@@ -486,7 +599,9 @@ describe('the report of a deposit transfer', () => {
   function mockAttachTxAnswers(...answers: (Error | undefined)[]) {
     let attempts = 0;
     jest.mocked(callBackendPost).mockImplementation((url) => {
-      if (url !== '/perps/position/attachTx') return Promise.resolve(url.endsWith('/build') ? build : trade);
+      if (url !== '/perps/position/attachTx') {
+        return Promise.resolve(url.endsWith('/build') ? build : getDepositResponse(url));
+      }
 
       const error = answers[attempts++];
       return error ? Promise.reject(error) : Promise.resolve({ ...JOURNAL, address: request.address, context: {} });
@@ -523,7 +638,7 @@ describe('a deposit the wallet could not send', () => {
   function mockCancelAnswer(answer: Promise<unknown>) {
     jest.mocked(callBackendPost).mockImplementation((url) => (url === '/perps/position/cancel'
       ? answer
-      : Promise.resolve(url.endsWith('/build') ? build : trade)));
+      : Promise.resolve(url.endsWith('/build') ? build : getDepositResponse(url))));
   }
 
   async function isSettled(promise: Promise<unknown>) {
@@ -539,14 +654,36 @@ describe('a deposit the wallet could not send', () => {
     jest.useRealTimers();
   });
 
+  test('a fee refused before broadcast leaves no execution waiting on the backend', async () => {
+    mockCancelAnswer(Promise.resolve({}));
+    jest.mocked(submitPerpsCctpDepositTransfer).mockResolvedValueOnce({ error: 'PerpsNetworkFeeChanged' });
+    const onSubmitting = jest.fn();
+
+    await expect(executePerpsOpenPosition('1-mainnet', 'token', request, {
+      networkFeeLimit: { isUsdc: true, amount: '101' }, onSubmitting,
+    })).resolves.toEqual({ error: 'PerpsNetworkFeeChanged' });
+
+    expect(onSubmitting).not.toHaveBeenCalled();
+    expect(callBackendPost).not.toHaveBeenCalledWith('/perps/position/execute', expect.anything(), expect.anything());
+    expect(signPerpsDepositCancel).not.toHaveBeenCalled();
+  });
+
   test('stops the attempt that execute queued before the error reaches the user', async () => {
     const error = EvmSmartAccountError.UserOperationMismatch;
     const cancel = deferred<unknown>();
-    mockCancelAnswer(cancel.promise);
+    const sent = deferred<void>();
+    jest.mocked(callBackendPost).mockImplementation((url) => {
+      if (url.endsWith('/cancel')) {
+        sent.resolve();
+        return cancel.promise;
+      }
+      return Promise.resolve(url.endsWith('/build') ? build : getDepositResponse(url));
+    });
     jest.mocked(submitPerpsCctpDepositTransfer).mockResolvedValueOnce({ error });
 
     const result = executePerpsOpenPosition('1-mainnet', 'token', request, {});
 
+    await sent.promise;
     expect(await isSettled(result)).toBe(false);
     expect(signPerpsDepositCancel).toHaveBeenCalledWith(signer, JOURNAL.activityId);
     expect(callBackendPost).toHaveBeenCalledWith('/perps/position/cancel', { ...CANCEL, error, signature: '0xcancel' });
@@ -568,6 +705,31 @@ describe('a deposit the wallet could not send', () => {
 
     await jest.advanceTimersByTimeAsync(1);
     expect(await result).toEqual({ error });
+  });
+
+  test('a lost confirmation follows the accepted order and retains the CCTP permit', async () => {
+    const deposit = { ...build.deposit, permitData: { values: { nonce: '0xpermit', validBefore: '12345' } } };
+    jest.mocked(callBackendPost).mockImplementation((url) => {
+      if (url.endsWith('/checkActivityStatus')) return Promise.resolve({ ...completed, depositStatus: 'credited' });
+      return Promise.resolve(url.endsWith('/build') ? { ...build, deposit } : getDepositResponse(url));
+    });
+    jest.mocked(submitPerpsCctpDepositTransfer).mockImplementationOnce(async (_, __, ___, onSigned) => {
+      await onSigned!();
+      return { error: ApiTransactionError.UnsuccesfulTransfer };
+    });
+
+    const onDepositPending = jest.fn();
+    const result = await executePerpsOpenPosition('1-mainnet', 'token', request, {
+      networkFeeLimit: { amount: '101', isUsdc: true }, onDepositPending,
+    });
+
+    expect(onDepositPending).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ ...trade, depositStatus: 'credited' });
+    expect(signPerpsDepositCancel).not.toHaveBeenCalled();
+    expect(callBackendPost).not.toHaveBeenCalledWith('/perps/position/attachTx', expect.anything());
+    expect(mockStored.get('providerPayment:mainnet:' + request.address.toLowerCase())).toMatchObject({
+      origin: 'arbitrum', proof: { txId: '0xpermit', validBefore: '12345' },
+    });
   });
 
   test('leaves an operation the bundler still holds to wait for its credit', async () => {
@@ -605,12 +767,34 @@ test('a reviewed leverage deposit above a lower estimate builds with the reviewe
     expect.objectContaining({ leverage: 5, depositAmount: '20.2' }), expect.anything());
 });
 
+test('a fee-capped deposit requires acceptance of the same activity before broadcast', async () => {
+  jest.mocked(callBackendPost).mockImplementation((url) => {
+    if (url.endsWith('/execute')) return Promise.resolve({ ...accepted, activityId: 'other' });
+    return Promise.resolve(url.endsWith('/build') ? build : {});
+  });
+  const broadcast = jest.fn();
+  jest.mocked(submitPerpsCctpDepositTransfer).mockImplementationOnce(async (_, __, ___, onSigned) => {
+    try {
+      await onSigned!();
+    } catch {
+      return { error: EvmSmartAccountError.UserOperationFailed };
+    }
+    broadcast();
+    return { txHash: '0xdeposit' };
+  });
+  await expect(executePerpsOpenPosition('1-mainnet', 'token', request, {
+    networkFeeLimit: { isUsdc: true, amount: '101' },
+  })).rejects.toThrow('PerpsReviewChanged');
+  expect(broadcast).not.toHaveBeenCalled();
+});
+
 test.each(['open', 'modify'] as const)('reviewed %s waits for execution', async (flow) => {
   const execution = deferred<ApiPerpsExecutePositionResult>();
   const deposited = deferred<string>();
   const onTrade = jest.fn();
   jest.mocked(callBackendPost).mockImplementation((url) =>
-    url.endsWith('/build') ? Promise.resolve(build) : execution.promise);
+    url.endsWith('/checkActivityStatus') ? execution.promise
+      : Promise.resolve(url.endsWith('/build') ? build : getDepositResponse(url)));
   const onDeposit = jest.fn(deposited.resolve);
   const hooks = { onDeposit, onTrade };
   let finished = false;
@@ -623,7 +807,7 @@ test.each(['open', 'modify'] as const)('reviewed %s waits for execution', async 
     });
   await deposited.promise;
   expect(finished).toBe(false);
-  execution.resolve(trade);
+  execution.resolve(completed);
   expect(await pending).toEqual({ ...trade, depositTxHash: '0xdeposit' });
   expect(onDeposit).toHaveBeenCalledWith('0xdeposit');
   expect(onTrade).toHaveBeenCalledWith(trade);
@@ -633,7 +817,6 @@ test.each(['open', 'modify'] as const)('reviewed %s waits for execution', async 
 test.each(['open', 'increase'] as const)(
   'an accepted %s deposit polls until the activity completes, then reports that fill',
   async (flow) => {
-    const accepted = { address: request.address, activityId: JOURNAL.activityId, status: 'accepted', rawResponse: {} };
     const checks: number[] = [];
     jest.mocked(callBackendPost).mockImplementation((url) => {
       if (url.endsWith('/build')) return Promise.resolve(build);
@@ -661,7 +844,6 @@ test.each(['open', 'increase'] as const)(
 );
 
 test('an accepted deposit execute reports a failed activity as the trade result', async () => {
-  const accepted = { address: request.address, activityId: JOURNAL.activityId, status: 'accepted', rawResponse: {} };
   const failed = { ...trade, activityId: JOURNAL.activityId, oid: undefined, filledSize: undefined, avgPrice: undefined,
     status: 'error: Order must have minimum value of $10. asset=0' };
   jest.mocked(callBackendPost).mockImplementation((url) => {
@@ -685,11 +867,22 @@ test('an accepted deposit execute reports a failed activity as the trade result'
   });
 });
 
+test('a refused execute never broadcasts the CCTP deposit', async () => {
+  jest.mocked(callBackendPost).mockImplementation((url) => {
+    if (url.endsWith('/build')) return Promise.resolve(build);
+    if (url.endsWith('/execute')) return Promise.reject(new ApiServerError('PerpsReviewChanged', 400));
+    return Promise.resolve({});
+  });
+  await expect(executePerpsOpenPosition('1-mainnet', 'token', request, {})).rejects.toThrow('PerpsReviewChanged');
+  expect(submitPerpsCctpDepositTransfer).not.toHaveBeenCalled();
+});
+
 test('execution failure after a deposit reaches the reviewed caller', async () => {
   const execution = deferred<ApiPerpsExecutePositionResult>();
   const deposited = deferred<string>();
   jest.mocked(callBackendPost).mockImplementation((url) =>
-    url.endsWith('/build') ? Promise.resolve(build) : execution.promise);
+    url.endsWith('/checkActivityStatus') ? execution.promise
+      : Promise.resolve(url.endsWith('/build') ? build : getDepositResponse(url)));
   const pending = executePerpsOpenPosition('1-mainnet', 'token', request, { onDeposit: deposited.resolve });
   await deposited.promise;
   execution.reject(new Error('timeout'));
@@ -739,7 +932,7 @@ test('a first order signs the switch to Unified for its own account and sends it
     ((payload as unknown) === setAbstraction ? signedSwitch : {}) as any,
   ));
   jest.mocked(callBackendPost).mockImplementation((url) => url.endsWith('/build')
-    ? Promise.resolve({ ...build, setAbstraction }) : Promise.resolve(trade));
+    ? Promise.resolve({ ...build, setAbstraction }) : Promise.resolve(getDepositResponse(url)));
 
   await executePerpsOpenPosition('1-mainnet', 'token', request, {});
 
@@ -774,6 +967,73 @@ test('a build whose own action is the switch is not signed', async () => {
   expect(signHyperliquidExchangePayload).not.toHaveBeenCalled();
 });
 
+describe('a build whose data does not match its hash', () => {
+  const typedData = {
+    primaryType: 'Agent',
+    domain: { chainId: 1337, name: 'Exchange', version: '1', verifyingContract: `0x${'0'.repeat(40)}` },
+    types: { Agent: [{ name: 'source', type: 'string' }, { name: 'connectionId', type: 'bytes32' }] },
+    message: { source: 'a', connectionId: `0x${'1'.repeat(64)}` },
+  };
+  const orderBuild = {
+    ...build,
+    action: {
+      type: 'order',
+      orders: [{ a: 0, b: true, p: '95000', s: '0.1', r: false, t: { limit: { tif: 'Ioc' } } }],
+      grouping: 'na',
+      builder: { b: HYPERLIQUID_BUILDER_ADDRESS, f: 0 },
+    },
+    typedData,
+  };
+  const marginBuild = {
+    address: request.address,
+    ...JOURNAL,
+    updateIsolatedMargin: {
+      action: { type: 'updateIsolatedMargin', asset: 0, isBuy: true, ntli: 20_000_000 }, nonce: 3, typedData,
+    },
+  };
+  const onSubmitting = jest.fn();
+  const hooks = { onSubmitting };
+  const orders = [
+    ['open', orderBuild, () => executePerpsOpenPosition('1-mainnet', 'token', request, hooks)],
+    ['increase', orderBuild, () => executePerpsModifyPosition('1-mainnet', 'token', resize, hooks)],
+    ['reduce', orderBuild, () => executePerpsModifyPosition(
+      '1-mainnet', 'token', { ...resize, reduceOnly: true }, hooks,
+    )],
+    ['close', orderBuild, () => executePerpsClosePosition('1-mainnet', 'token', request, hooks)],
+    ['margin change', marginBuild, () => executePerpsMarginTopUp('1-mainnet', 'token', {
+      chain: request.chain, address: request.address, asset: request.asset, marginAmount: '20',
+      buildState: { abstractionMode: 'unifiedAccount' },
+    } as any, undefined, { ...hooks, validateBuild: () => Promise.resolve() })],
+  ] as const;
+
+  beforeEach(() => {
+    const actual = jest.requireActual('../chains/evm/perps');
+    jest.mocked(signHyperliquidExchangeBuild).mockImplementationOnce(actual.signHyperliquidExchangeBuild);
+    jest.mocked(signHyperliquidExchangePayload).mockImplementation(actual.signHyperliquidExchangePayload);
+  });
+
+  afterEach(() => {
+    jest.mocked(signHyperliquidExchangeBuild).mockReset().mockResolvedValue({ r: '0x1', s: '0x2', v: 27 });
+    jest.mocked(signHyperliquidExchangePayload).mockReset().mockResolvedValue({} as any);
+  });
+
+  test.each(orders)('leaves the %s unsigned and unsent, and says so', async (_, refusedBuild, execute) => {
+    jest.mocked(callBackendPost).mockResolvedValue(refusedBuild);
+
+    await expect(execute()).rejects.toThrow(/^PerpsOrderNotSigned: .*does not match/);
+
+    expect(onSubmitting).not.toHaveBeenCalled();
+    expect(callBackendPost).toHaveBeenCalledTimes(1);
+    expect(submitPerpsCctpDepositTransfer).not.toHaveBeenCalled();
+  });
+
+  test.each(orders)('is told apart from a server that did not build the %s', async (_, __, execute) => {
+    jest.mocked(callBackendPost).mockRejectedValue(new ApiServerError('HTTP Error 503', 503));
+
+    await expect(execute()).rejects.toThrow(/^HTTP Error 503$/);
+  });
+});
+
 test.each(['reduce', 'close'] as const)('a %s keeps its filled order when the venue rejects its withdrawal', async (
   kind,
 ) => {
@@ -803,7 +1063,7 @@ test.each(['reduce', 'close'] as const)('a %s keeps its filled order when the ve
   }
 });
 
-test('a filled close reports the close and then the withdrawal to the wallet', async () => {
+test.each([undefined, false])('a filled close honors withdrawToWallet=%s', async (withdrawToWallet) => {
   const withdraw = perpsWithdrawalFixture(request.address, '50');
   const completed = { address: request.address, phase: 'completed', withdrawResult: { ...trade, status: 'ok' } };
   jest.mocked(callBackendPost).mockImplementation((url, body) => {
@@ -814,21 +1074,29 @@ test('a filled close reports the close and then the withdrawal to the wallet', a
   });
 
   await expect(executePerpsClosePosition('1-mainnet', 'token', {
-    chain: request.chain, address: request.address, asset: request.asset,
+    chain: request.chain, address: request.address, asset: request.asset, withdrawToWallet,
   }, {})).resolves.toBeUndefined();
 
   expect(onUpdate.mock.calls.map(([update]) => update)).toEqual([
     { type: 'positionClosed', accountId: '1-mainnet', assetId: request.asset },
-    { type: 'walletWithdraw', accountId: '1-mainnet', amount: '50' },
+    ...(withdrawToWallet === false ? [] : [{ type: 'walletWithdraw', accountId: '1-mainnet', amount: '50' }]),
   ]);
+  if (withdrawToWallet === false) {
+    expect(callBackendPost).toHaveBeenCalledTimes(2);
+    expect(signHyperliquidWithdrawPermit).not.toHaveBeenCalled();
+    expect(invalidateFirstTransferFee).not.toHaveBeenCalled();
+  } else {
+    expect(invalidateFirstTransferFee).toHaveBeenCalledWith(request.address);
+  }
 });
 
-test('a failed withdrawal request is not reported as a venue rejection', async () => {
+test.each(['timeout', 'unknown'])('a withdrawal with %s has no definitive wallet outcome', async (outcome) => {
   const withdraw = perpsWithdrawalFixture(request.address, '50');
   jest.mocked(callBackendPost).mockImplementation((url, body) => {
     if (url.endsWith('/build')) return Promise.resolve(build);
     return (body as { action?: { type?: string } }).action?.type === 'sendToEvmWithData'
-      ? Promise.reject(new ApiServerError('Exchange request timed out', 500))
+      ? outcome === 'timeout' ? Promise.reject(new ApiServerError('Exchange request timed out', 500))
+        : Promise.resolve({ phase: 'completed', withdrawResult: { ...trade, status: 'unknown' } })
       : Promise.resolve({ phase: 'awaiting_withdraw_signature', close: trade, withdraw });
   });
   await expect(executePerpsClosePosition('1-mainnet', 'token', {
@@ -837,9 +1105,7 @@ test('a failed withdrawal request is not reported as a venue rejection', async (
   expect(onUpdate).toHaveBeenCalledWith({
     type: 'positionClosed', accountId: '1-mainnet', assetId: request.asset,
   });
-  expect(onUpdate).toHaveBeenCalledWith({
-    type: 'walletWithdraw', accountId: '1-mainnet', error: 'Exchange request timed out',
-  });
+  expect(onUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'walletWithdraw' }));
 });
 
 test.each(['close', 'reduce'])('a %s without the builder fee approval signs and sends it', async (kind) => {
@@ -924,43 +1190,46 @@ test('withdrawal submission starts only after authentication and signing succeed
   expect(onSubmitting).toHaveBeenCalledTimes(1);
 });
 
-test('perps asset page reads detail and chart from the backend', async () => {
+test('perps asset page reads only the detail from the backend', async () => {
   jest.mocked(callBackendPost).mockClear();
   jest.mocked(callBackendPost)
-    .mockResolvedValueOnce({ address: '0x123', asset: { id: 'hyperliquid:hl:BTC' }, activities: [] })
-    .mockResolvedValueOnce([[1_700_000_000, 100]]);
+    .mockResolvedValueOnce({ address: '0x123', asset: { id: 'hyperliquid:hl:BTC' }, activities: [] });
+  jest.mocked(postHyperliquidInfo).mockResolvedValueOnce([{ t: 1700000000000, c: '100' }]);
 
   await perpsGetAsset({
     address: '0x123',
     asset: 'hyperliquid:hl:BTC',
     chain: 'hyperliquid',
   });
-  await perpsGetAssetChart({ asset: 'hyperliquid:hl:BTC', period: '1D', chain: 'hyperliquid' });
+  const chart = await perpsGetAssetChart({ asset: 'hyperliquid:hl:BTC', period: '1D', chain: 'hyperliquid' });
+  expect(chart).toEqual([[1700000000, 100]]);
 
   expect(callBackendPost).toHaveBeenNthCalledWith(
     1,
     '/perps/asset',
     { address: '0x123', asset: 'hyperliquid:hl:BTC', chain: 'hyperliquid' },
   );
-  expect(callBackendPost).toHaveBeenNthCalledWith(
-    2,
-    '/perps/asset/chart',
-    { asset: 'hyperliquid:hl:BTC', period: '1D', chain: 'hyperliquid' },
-  );
+  expect(callBackendPost).toHaveBeenCalledTimes(1);
 });
 
-test('position estimates preserve backend figures', async () => {
+test('position estimates share the wallet fee read and send only the two rate fields', async () => {
   const estimate = { orderValue: '19.8', marginRequired: '9.9', size: '0.0002', liquidationPrice: '50250' };
   const estimateRequest = {
     chain: 'hyperliquid' as const, address: request.address, asset: request.asset,
-    depositAmount: '10.2', side: 'long' as const, leverage: 2, isCross: false,
+    depositAmount: '10.2', side: 'long' as const, leverage: 2, price: '50000',
   };
-  jest.mocked(callBackendPost).mockResolvedValueOnce(estimate);
+  const userFees = { userCrossRate: '0.0004', activeReferralDiscount: '0.04' };
+  jest.mocked(postHyperliquidInfo).mockResolvedValueOnce({ ...userFees, dailyUserVlm: [] });
+  jest.mocked(callBackendPost).mockResolvedValueOnce(estimate).mockResolvedValueOnce(estimate);
 
   expect(await perpsEstimatePosition(estimateRequest)).toBe(estimate);
-  expect(callBackendPost).toHaveBeenCalledWith('/perps/position/estimate', estimateRequest, {
-    isAllowBadRequest: true,
-  });
+  await perpsEstimatePosition({ ...estimateRequest, price: '50001' });
+  expect(postHyperliquidInfo).toHaveBeenCalledTimes(1);
+  expect(postHyperliquidInfo).toHaveBeenCalledWith(
+    { type: 'userFees', user: estimateRequest.address }, { source: 'public', caller: 'readPerpsUserFees' },
+  );
+  expect(callBackendPost).toHaveBeenCalledWith('/v2/perps/position/estimate',
+    { ...estimateRequest, userFees }, { isAllowBadRequest: true });
 });
 
 test('a position estimate proves its fee discount wallet in a header, never in the body', async () => {
@@ -973,7 +1242,7 @@ test('a position estimate proves its fee discount wallet in a header, never in t
   await perpsEstimatePosition({ ...estimateRequest, feeDiscountAuthToken: 'stored-token' });
 
   const [path, body, options] = jest.mocked(callBackendPost).mock.calls[0];
-  expect(path).toBe('/perps/position/estimate');
+  expect(path).toBe('/v2/perps/position/estimate');
   expect(body).toMatchObject(estimateRequest);
   expect(body).not.toHaveProperty('feeDiscountAuthToken');
   expect(options).toEqual({ isAllowBadRequest: true, authToken: 'stored-token' });
@@ -982,22 +1251,42 @@ test('a position estimate proves its fee discount wallet in a header, never in t
 test.each([
   [{ errors: [{ msg: 'Deposit is below the minimum' }, { msg: 'Invalid size' }] },
     'Deposit is below the minimum, Invalid size'],
+  [{ error: 'Order value too small for BTC' }, 'PerpsOrderTooSmall'],
+  [{ errors: [{ msg: 'Order value too small for ETH' }] }, 'PerpsOrderTooSmall'],
+  [{ error: 'PerpsOrderTooSmall' }, 'PerpsOrderTooSmall'],
+  [{ error: 'Near Intents is not quoting this pair right now' }, 'PerpsRouteUnavailable'],
+  [{ error: 'Relay is not quoting this pair right now' }, 'PerpsRouteUnavailable'],
+  [{ errors: [{ msg: 'Origin asset is not available through Relay' }] }, 'PerpsRouteUnavailable'],
+  [{ error: 'Near Intents quote failed: rate budget spent' }, 'Near Intents quote failed: rate budget spent'],
   [{ error: 'Position is no longer open' }, 'Position is no longer open'],
   [{ errors: [] }, 'Estimate failed.'],
   [{ error: '' }, 'Estimate failed.'],
 ])('position estimates return backend validation errors: %j', async (response, error) => {
   jest.mocked(callBackendPost).mockResolvedValueOnce(response);
   expect(await perpsEstimatePosition({
-    chain: request.chain, address: request.address, asset: request.asset,
+    chain: request.chain, address: request.address, asset: request.asset, price: '50000',
   })).toEqual({ error });
+});
+
+test('a balance deposit no provider quotes fails with the code of its payment token', async () => {
+  jest.mocked(callBackendGet).mockResolvedValue({ assets: [] });
+  jest.mocked(callBackendPost).mockResolvedValueOnce({ error: 'Near Intents is not quoting this pair right now' });
+
+  await expect(perpsQuoteBalanceDeposit({
+    buildState: { abstractionMode: 'unifiedAccount' }, address: request.address,
+    from: 'ton-usdt', fromAddress: 'UQSource', amount: '15', dry: true,
+  })).resolves.toEqual({ error: 'PerpsRouteUnavailable' });
 });
 
 test('withdrawal review asks the backend for the exact reduction and never starts execution', async () => {
   const withdraw = perpsWithdrawalFixture(request.address, '5');
   const recovery = { chain: 'hyperliquid' as const, address: request.address, asset: request.asset, amountUsdc: '5' };
+  jest.mocked(fetchHyperliquidWithdrawalState).mockResolvedValueOnce(withdrawalState);
   jest.mocked(callBackendPost).mockResolvedValueOnce({ address: request.address, withdraw });
   expect(await perpsBuildWithdrawal(recovery)).toEqual({ address: request.address, withdraw });
-  expect(callBackendPost).toHaveBeenCalledWith('/perps/position/withdraw/build', recovery);
+  expect(callBackendPost).toHaveBeenCalledWith('/perps/position/withdraw/build', {
+    ...recovery, buildState: withdrawalState,
+  });
   expect(signHyperliquidWithdrawPermit).not.toHaveBeenCalled();
   expect(signHyperliquidExchangeBuild).not.toHaveBeenCalled();
 });
@@ -1006,65 +1295,44 @@ const balanceOrder = {
   a: 0, b: true, p: '104500', s: '0.005', r: false, t: { limit: { tif: 'Ioc' } },
 };
 
-test('a balance deposit bridges the confirmed amount without waiting on the burn', async () => {
-  const execution = deferred<ApiPerpsExecutePositionResult>();
-  const bridge = deferred<{ txHash: string }>();
+const balanceDepositReview = { networkFee: { amount: '0.1', symbol: 'USDC' }, expiresAt: Date.now() + 60_000 };
+
+test('a balance deposit sends only the reviewed CCTP burn of a unified account', async () => {
   const deposit = { amountUsdc: '10.2', creditedAmountUsdc: '10' };
-  const spotToPerp = { action: { type: 'usdClassTransfer', amount: '10' }, nonce: 4, hash: '0xspot', typedData: {} };
-  jest.mocked(callBackendPost).mockImplementation((url) => url === '/perps/deposit/build'
-    ? Promise.resolve({ address: request.address, deposit, spotToPerp })
-    : execution.promise);
-  jest.mocked(submitPerpsCctpDepositTransfer).mockImplementation(() => bridge.promise);
-  const submitted = deferred<ApiUpdate>();
-  onUpdate.mockImplementation((update) => {
-    if (update.type === 'perpsDepositSubmitted') submitted.resolve(update);
-  });
-  const pending = await executePerpsDepositMargin('1-mainnet', 'token', {
-    chain: 'hyperliquid', address: request.address, amount: '10.2',
-  });
+  const calls = [{ to: '0xburn', value: 0n, data: '0x' }];
+  jest.mocked(callBackendPost).mockResolvedValue({ address: request.address, deposit });
+  jest.mocked(buildSignedPerpsCctpBatchCalls).mockResolvedValue(calls);
 
-  expect(pending).toMatchObject({ submitted: true });
-  if (!('completion' in pending)) throw new Error('expected a background deposit');
-  expect(submitPerpsCctpDepositTransfer).toHaveBeenCalledWith(signer, []);
-  expect(onUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'perpsDepositSubmitted' }));
+  expect(await submitPerpsUnifiedBalanceDeposit('1-mainnet', 'token', {
+    chain: 'hyperliquid', address: request.address, amount: '10.2', buildState: depositState,
+  }, balanceDepositReview)).toEqual({ txHash: '0xdeposit' });
+
+  expect(callBackendPost).toHaveBeenCalledTimes(1);
+  expect(callBackendPost).toHaveBeenCalledWith('/perps/balance/deposit/build', {
+    chain: 'hyperliquid', address: request.address, amount: '10.2', buildState: depositState,
+  }, expect.anything());
+  expect(buildSignedPerpsCctpBatchCalls).toHaveBeenCalledWith(signer, deposit);
+  // The reviewed 0.1 USDC is the most the paymaster may take for the burn
+  expect(submitPerpsCctpDepositTransfer).toHaveBeenCalledWith(signer, calls, expect.objectContaining({
+    needsGasless: true, maxCostLimit: 100_000n,
+  }));
   expect(signHyperliquidExchangeBuild).not.toHaveBeenCalled();
-  expect(signHyperliquidExchangePayload).toHaveBeenCalledWith(signer, spotToPerp, {
-    expectedSpotToPerpAmountUsdc: '10',
-  });
-  const executeCall = jest.mocked(callBackendPost).mock.calls.find((call) => call[0] === '/perps/position/execute');
-  expect(executeCall?.[1]).toEqual(expect.objectContaining({
-    chain: 'hyperliquid', address: request.address, depositAmount: '10.2', spotToPerp: {},
-  }));
-  expect(executeCall?.[1]).not.toHaveProperty('action');
-
-  bridge.resolve({ txHash: '0xdeposit' });
-  expect(await submitted.promise).toEqual({
-    type: 'perpsDepositSubmitted', accountId: '1-mainnet', flow: 'deposit', depositTxHash: '0xdeposit',
-  });
-  let settled = false;
-  const done = pending.completion.then(() => {
-    settled = true;
-  });
-  await Promise.resolve();
-  expect(settled).toBe(false);
-  execution.resolve({ ...trade, status: 'ok' });
-  await done;
-  expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({
-    type: 'perpsExecuteComplete', flow: 'deposit', depositTxHash: '0xdeposit',
-  }));
+  expect(signHyperliquidExchangePayload).not.toHaveBeenCalled();
 });
 
-test('a balance deposit for a different amount is refused before signing or bridging', async () => {
-  jest.mocked(callBackendPost).mockResolvedValue({
-    address: request.address,
-    deposit: { amountUsdc: '99', creditedAmountUsdc: '98.8' },
-  });
-  await expect(executePerpsDepositMargin('1-mainnet', 'token', {
-    chain: 'hyperliquid', address: request.address, amount: '10.2',
-  })).rejects.toThrow('PerpsReviewChanged');
-  expect(signHyperliquidExchangePayload).not.toHaveBeenCalled();
+test.each([
+  ['a different amount', { deposit: { amountUsdc: '99', creditedAmountUsdc: '98.8' } }],
+  ['a spot-to-perp action', {
+    deposit: { amountUsdc: '10.2', creditedAmountUsdc: '10' },
+    spotToPerp: { action: { type: 'usdClassTransfer', amount: '10' }, nonce: 4, hash: '0xspot', typedData: {} },
+  }],
+])('a balance deposit build with %s is refused before signing', async (_, changed) => {
+  jest.mocked(callBackendPost).mockResolvedValue({ address: request.address, ...changed });
+  await expect(submitPerpsUnifiedBalanceDeposit('1-mainnet', 'token', {
+    chain: 'hyperliquid', address: request.address, amount: '10.2', buildState: depositState,
+  }, balanceDepositReview)).rejects.toThrow('PerpsReviewChanged');
+  expect(fetchPrivateKeyString).not.toHaveBeenCalled();
   expect(submitPerpsCctpDepositTransfer).not.toHaveBeenCalled();
-  expect(callBackendPost).toHaveBeenCalledTimes(1);
 });
 
 test('a balance withdrawal signs only sendToEvmWithData back to the wallet', async () => {
@@ -1076,8 +1344,9 @@ test('a balance withdrawal signs only sendToEvmWithData back to the wallet', asy
     ? Promise.resolve(withdrawBuild)
     : Promise.resolve({ ...trade, status: 'ok' }));
   expect(await executePerpsWithdrawMargin('1-mainnet', 'token', {
-    chain: 'hyperliquid', address: request.address, amount: '10.2',
+    chain: 'hyperliquid', address: request.address, amount: '10.2', buildState: withdrawalState,
   })).toMatchObject({ status: 'ok' });
+  expect(invalidateFirstTransferFee).toHaveBeenCalledWith(request.address);
   expect(signHyperliquidExchangeBuild).toHaveBeenCalledWith(signer, withdrawBuild, {
     expectedWalletRecipient: request.address,
   });
@@ -1108,7 +1377,7 @@ test('a reviewed balance withdrawal validates its build before signing and repor
     return Promise.resolve({ r: '0x1', s: '0x2', v: 27 });
   });
   expect(await executePerpsWithdrawMargin('1-mainnet', 'token', {
-    chain: 'hyperliquid', address: request.address, amount: '10.2',
+    chain: 'hyperliquid', address: request.address, amount: '10.2', buildState: withdrawalState,
   }, {
     validateBuild: (build) => events.push(`validateBuild:${String(build.action?.sourceDex)}`),
     onSubmitting: () => events.push('onSubmitting'),
@@ -1125,7 +1394,7 @@ test('a balance withdrawal its reviewer refuses is neither signed nor submitted'
     action: { type: 'sendToEvmWithData', amount: '10.2', destinationRecipient: request.address, sourceDex: 'spot' },
   });
   await expect(executePerpsWithdrawMargin('1-mainnet', 'token', {
-    chain: 'hyperliquid', address: request.address, amount: '10.2',
+    chain: 'hyperliquid', address: request.address, amount: '10.2', buildState: withdrawalState,
   }, {
     validateBuild: () => {
       throw new Error('PerpsReviewChanged');
@@ -1143,7 +1412,7 @@ test('a balance withdrawal build carrying another action is refused before signi
     action: { type: 'usdClassTransfer', amount: '10.2', destinationRecipient: request.address },
   });
   await expect(executePerpsWithdrawMargin('1-mainnet', 'token', {
-    chain: 'hyperliquid', address: request.address, amount: '10.2',
+    chain: 'hyperliquid', address: request.address, amount: '10.2', buildState: withdrawalState,
   })).rejects.toThrow('PerpsReviewChanged');
   expect(signHyperliquidExchangeBuild).not.toHaveBeenCalled();
   expect(callBackendPost).toHaveBeenCalledTimes(1);
@@ -1329,7 +1598,7 @@ test('execute requests keep their wire shape', async () => {
           : { phase: 'completed', withdrawResult: { ...trade, status: 'ok' } }
         : url === '/perps/position/attachTx'
           ? { ...JOURNAL, address: request.address, context: {} }
-          : responses[url] ?? trade,
+          : url === '/perps/checkActivityStatus' ? completed : responses[url] ?? trade,
     ));
     const result = await run();
     if (result && typeof result === 'object' && 'completion' in result) await result.completion;
@@ -1338,11 +1607,16 @@ test('execute requests keep their wire shape', async () => {
     return jest.mocked(callBackendPost).mock.calls.map(([url, body]) => [url, JSON.parse(JSON.stringify(body))]);
   };
   const captured = {
-    open: await bodies({ '/perps/position/build': { ...orderBuild, deposit, ...sides } },
-      () => executePerpsOpenPosition('1-mainnet', 'token', request, {})),
-    increase: await bodies({ '/perps/position/modify/build': { ...orderBuild, deposit, ...sides } },
-      () => executePerpsModifyPosition('1-mainnet', 'token', resize, {})),
+    open: await bodies({
+      '/perps/position/build': { ...orderBuild, deposit, ...sides },
+      '/perps/position/execute': accepted,
+    }, () => executePerpsOpenPosition('1-mainnet', 'token', request, {})),
+    increase: await bodies({
+      '/perps/position/modify/build': { ...orderBuild, deposit, ...sides },
+      '/perps/position/execute': accepted,
+    }, () => executePerpsModifyPosition('1-mainnet', 'token', resize, {})),
     leverageDeposit: await bodies({
+      '/perps/position/execute': accepted,
       '/perps/position/modify/estimate': { depositAmount: '20.2' },
       '/perps/position/modify/build': { address: request.address, ...JOURNAL, deposit, ...sides },
     }, () => executePerpsModifyPosition('1-mainnet', 'token', { ...resize, depositAmount: '20.2', leverage: 5 }, {})),
@@ -1356,14 +1630,14 @@ test('execute requests keep their wire shape', async () => {
     close: await bodies({ '/perps/position/close/build': orderBuild },
       () => executePerpsClosePosition('1-mainnet', 'token', { ...resize, slippage: 0.1 }, {})),
     deposit: await bodies({
-      '/perps/deposit/build': { address: request.address, deposit, spotToPerp: sides.spotToPerp },
-    }, () => executePerpsDepositMargin('1-mainnet', 'token', {
-      chain: 'hyperliquid', address: request.address, amount: '50.2',
-    })),
+      '/perps/balance/deposit/build': { address: request.address, deposit },
+    }, () => submitPerpsUnifiedBalanceDeposit('1-mainnet', 'token', {
+      chain: 'hyperliquid', address: request.address, amount: '50.2', buildState: depositState,
+    }, balanceDepositReview)),
     withdraw: await bodies({ '/perps/withdraw/build': {
       ...orderBuild, action: { type: 'sendToEvmWithData', amount: '10.2', destinationRecipient: request.address },
     } }, () => executePerpsWithdrawMargin('1-mainnet', 'token', {
-      chain: 'hyperliquid', address: request.address, amount: '10.2',
+      chain: 'hyperliquid', address: request.address, amount: '10.2', buildState: withdrawalState,
     })),
     openFromBalance: await bodies({ '/perps/position/open': {
       ...orderBuild, marketReferencePrice: '100000', approveBuilderFee: sides.approveBuilderFee,
@@ -1422,6 +1696,16 @@ describe('balance funding', () => {
     });
     expect(buildPerpsCctpDepositTransfer).not.toHaveBeenCalled();
     expect(submitPerpsCctpDepositTransfer).not.toHaveBeenCalled();
+  });
+
+  test('a balance order returns its accepted activity without waiting for deposit polling', async () => {
+    jest.mocked(callBackendPost).mockImplementation((url) => {
+      if (url === '/perps/position/open') return Promise.resolve(openBuild);
+      if (url === '/perps/position/execute') return Promise.resolve(accepted);
+      return Promise.reject(new ApiServerError('Too many requests', 400));
+    });
+    const order = executePerpsOpenPositionFromBalance('1-mainnet', 'token', openRequest, { validateBuild: jest.fn() });
+    await expect(order).resolves.toEqual(accepted);
   });
 
   test('a reviewed open checks its size against the review, so lot rounding of a small order passes', async () => {
@@ -1553,7 +1837,8 @@ describe('a Near Intents deposit', () => {
   const nearBuild = {
     ...build,
     deposit: undefined,
-    nearIntents: {
+    swapDeposit: {
+      source: 'nearIntents' as const,
       amountIn: '0.0138', amountOut: '20', originAsset: 'nep141:eth.omft.near', destinationAsset: 'hip1',
       correlationId: 'a16d2003', depositAddress: '0xDepositAddress', swapId: '4242',
     },
@@ -1565,7 +1850,7 @@ describe('a Near Intents deposit', () => {
 
   function mockBackend(buildResponse: object = nearBuild) {
     jest.mocked(callBackendPost).mockImplementation((url) => (
-      Promise.resolve(url.endsWith('/build') ? buildResponse : url.endsWith('/execute') ? trade : {})
+      Promise.resolve(url.endsWith('/build') ? buildResponse : getDepositResponse(url))
     ));
   }
 
@@ -1577,8 +1862,10 @@ describe('a Near Intents deposit', () => {
   beforeEach(() => {
     jest.mocked(fetchStoredAccount).mockResolvedValue({ byChain: { ton: { address: HISTORY_ADDRESS } } } as any);
     jest.mocked(getBackendAuthToken).mockResolvedValue('auth-token');
-    jest.mocked(checkTransactionDraft).mockResolvedValue({} as any);
-    jest.mocked(submitTransfer).mockResolvedValue({ activityId: '0xdeposit:0:local' });
+    initTransfer(onUpdate);
+    jest.mocked(fetchStoredAddress).mockResolvedValue(request.address);
+    jest.mocked(chains.ethereum.checkTransactionDraft).mockResolvedValue({} as any);
+    jest.mocked(chains.ethereum.submitGasfullTransfer).mockResolvedValue({ txId: '0xdeposit' });
     jest.mocked(swapGetHistoryItem).mockResolvedValue(swapItem as any);
     // The cases below are of a wallet without the backend transport, but the last one
     setIsBackendTransportEnabled(false);
@@ -1588,11 +1875,315 @@ describe('a Near Intents deposit', () => {
     setIsBackendTransportEnabled(true);
   });
 
+  test('adding margin accepts one signed transfer before sending the reserved token amount', async () => {
+    const swapDeposit = { ...nearBuild.swapDeposit, swapQuoteId: 'live-margin' };
+    mockBackend({
+      address: request.address, ...JOURNAL, swapDeposit,
+      updateIsolatedMargin: {
+        action: { type: 'updateIsolatedMargin', asset: 0, isBuy: true, ntli: 20_000_000 },
+        nonce: 3, hash: '0xmargin', typedData: {},
+      },
+    });
+    const result = await executePerpsMarginTopUp('1-mainnet', 'token', {
+      ...nearRequest, marginAmount: '20', swapQuoteId: 'live-margin',
+      buildState: {
+        abstractionMode: 'unifiedAccount', spendableUsdc: '0',
+        position: {
+          coin: 'BTC', szi: '0.01', entryPx: '100000', liquidationPx: '90500',
+          leverage: { type: 'isolated', value: 10 },
+          marginUsed: '100', positionValue: '1000', unrealizedPnl: '0',
+        },
+      },
+    }, {
+      tokenId: nearRequest.from, symbol: 'ETH', decimals: 18, blockchain: 'ethereum',
+      amountIn: '0.0138', amountOut: '20',
+    }, { validateBuild: async () => {} });
+    expect(result).toMatchObject({ depositTxHash: '0xdeposit' });
+    expect(callBackendPost).toHaveBeenCalledWith('/perps/position/execute', {
+      ...JOURNAL, chain: 'hyperliquid', address: request.address, fundingSource: 'nearIntents',
+      depositAmount: '20', updateIsolatedMargin: {},
+    }, expect.anything());
+    expect(chains.ethereum.submitGasfullTransfer).toHaveBeenCalledTimes(1);
+    expect(chains.ethereum.submitGasfullTransfer).toHaveBeenCalledWith(expect.objectContaining({
+      amount: 13_800_000_000_000_000n,
+    }));
+  });
+
+  test('a lost acceptance cancels the attempt before another deposit can fund it', async () => {
+    jest.mocked(callBackendPost).mockImplementation((url) => {
+      if (url.endsWith('/execute')) return Promise.reject(new Error('timeout'));
+      return Promise.resolve(url.endsWith('/build') ? nearBuild : {});
+    });
+    await expect(executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, {}))
+      .rejects.toThrow('timeout');
+    expect(chains.ethereum.submitGasfullTransfer).not.toHaveBeenCalled();
+    expect(callBackendPost).toHaveBeenCalledWith('/perps/position/cancel', expect.objectContaining(JOURNAL));
+  });
+
+  test('the order of a Futures route sends its claim with the build, and signs and sends nothing its step refuses',
+    async () => {
+      mockBackend();
+      const operation = { id: 'route-1', step: 'open' as const, attemptId: 'attempt-1' };
+
+      await expect(executePerpsOpenFromSwap('1-mainnet', 'token', { ...nearRequest, operation }, origin, {
+        beforeSigning: () => Promise.reject(new Error('The attempt was given up.')),
+      })).rejects.toThrow('The attempt was given up.');
+
+      // The proof of the TON wallet that owns the route order goes with the claim
+      expect(callBackendPost).toHaveBeenCalledWith('/perps/position/build',
+        expect.objectContaining({ operation, historyAddress: HISTORY_ADDRESS }),
+        expect.objectContaining({ authToken: 'auth-token' }));
+      expect(callBackendPost).toHaveBeenCalledTimes(1);
+      expect(signHyperliquidExchangeBuild).not.toHaveBeenCalled();
+      expect(chains.ethereum.submitGasfullTransfer).not.toHaveBeenCalled();
+    });
+
+  test('the order of a Futures route builds nothing when the TON wallet that owns it cannot be proven', async () => {
+    mockBackend();
+    jest.mocked(getBackendAuthToken).mockRejectedValue(new Error('Failed to export the private key'));
+    const operation = { id: 'route-1', step: 'open' as const, attemptId: 'attempt-1' };
+
+    await expect(executePerpsOpenFromSwap('1-mainnet', 'token', { ...nearRequest, operation }, origin, {}))
+      .rejects.toThrow('PerpsRouteOwnerUnproven');
+
+    expect(callBackendPost).not.toHaveBeenCalled();
+  });
+
+  test('a budgeted open requotes an over-budget build before submitting the order or the transfer', async () => {
+    mockBackend({ ...nearBuild, swapDeposit: { ...nearBuild.swapDeposit, amountIn: '0.014001' } });
+    const order = { ...nearRequest, orderMargin: '18' };
+    await expect(executePerpsOpenFromSwap('1-mainnet', 'token', order, origin, {}))
+      .rejects.toThrow('PerpsQuoteExpired');
+    expect(callBackendPost).toHaveBeenCalledTimes(1);
+    expect(chains.ethereum.submitGasfullTransfer).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a different quote ID', { swapQuoteId: 'other' }],
+    ['a lower payment', { amountIn: '0.0138' }],
+    ['a different USDC credit', { amountOut: '19.99' }],
+  ] as const)('an increase rejects %s before signing or sending the payment', async (_, change) => {
+    const order = { ...nearRequest, swapQuoteId: 'live-2' };
+    mockBackend({
+      ...nearBuild,
+      updateLeverage: undefined,
+      swapDeposit: { ...nearBuild.swapDeposit, swapQuoteId: 'live-2', amountIn: origin.reviewedAmountIn, ...change },
+    });
+    await expect(executePerpsIncreaseFromSwap('1-mainnet', 'token', order, origin, {}))
+      .rejects.toThrow('PerpsQuoteExpired');
+    expect(signHyperliquidExchangeBuild).not.toHaveBeenCalled();
+    expect(chains.ethereum.submitGasfullTransfer).not.toHaveBeenCalled();
+  });
+
+  test('a fixed input must match Review and guarantee its credit before signing', async () => {
+    const order = { ...nearRequest, orderMargin: '18', originAmount: origin.reviewedAmountIn, swapQuoteId: 'live-1' };
+    const swapDeposit = {
+      ...nearBuild.swapDeposit, amountIn: '0.014', amountOut: '20.5', minAmountOut: '20.1', swapQuoteId: 'live-1',
+    };
+    for (const change of [
+      { minAmountOut: '19.99' }, { amountIn: '0.0139' }, { minAmountOut: undefined },
+      { swapQuoteId: 'other' }, { swapQuoteId: undefined },
+    ]) {
+      mockBackend({ ...nearBuild, swapDeposit: { ...swapDeposit, ...change } });
+      await expect(executePerpsOpenFromSwap('1-mainnet', 'token', order, origin, {}))
+        .rejects.toThrow('PerpsQuoteExpired');
+    }
+    expect(chains.ethereum.submitGasfullTransfer).not.toHaveBeenCalled();
+    mockBackend({ ...nearBuild, swapDeposit });
+    await executePerpsOpenFromSwap('1-mainnet', 'token', order, origin, {});
+    expect(callBackendPost).toHaveBeenCalledWith('/perps/position/build',
+      expect.objectContaining({ swapQuoteId: 'live-1' }), expect.anything());
+    expect(callBackendPost).toHaveBeenCalledWith('/perps/position/execute',
+      expect.objectContaining({ depositAmount: '20.1' }), expect.anything());
+    expect(chains.ethereum.submitGasfullTransfer).toHaveBeenCalledWith(expect.objectContaining({
+      amount: 14_000_000_000_000_000n,
+    }));
+
+    mockBackend({ ...nearBuild, swapDeposit: { ...swapDeposit, swapQuoteId: undefined } });
+    await executePerpsOpenFromSwap('1-mainnet', 'token', { ...order, swapQuoteId: undefined }, origin, {});
+    expect(chains.ethereum.submitGasfullTransfer).toHaveBeenCalledTimes(2);
+  });
+
+  /** 1Click's `/status` answer for the build's deposit address, as the real check reads it */
+  function mockOneClick(deadline: string, change?: (quoteRequest: Record<string, unknown>) => void) {
+    const { assertNearIntentsDepositIntegrity: realCheck } = jest.requireActual<
+      typeof import('../common/nearIntentsDeposit')
+    >('../common/nearIntentsDeposit');
+    jest.mocked(assertNearIntentsDepositIntegrity).mockImplementationOnce(realCheck);
+    const quoteRequest: Record<string, unknown> = {
+      dry: false, originAsset: 'nep141:eth.omft.near', depositType: 'ORIGIN_CHAIN',
+      destinationAsset: '1cs_v1:hypercore:hip1:0x6d1e7cde53ba9467b783cb7c530ce054',
+      recipient: request.address, recipientType: 'DESTINATION_CHAIN',
+      refundTo: request.address, refundType: 'ORIGIN_CHAIN',
+    };
+    change?.(quoteRequest);
+    const status = {
+      status: 'PENDING_DEPOSIT',
+      quoteResponse: {
+        quoteRequest,
+        quote: {
+          depositAddress: '0xDepositAddress', amountIn: '13800000000000000', minAmountOut: '2000000000', deadline,
+        },
+      },
+    };
+    const tokens = [{ assetId: 'nep141:eth.omft.near', blockchain: 'eth' }];
+    global.fetch = jest.fn((url: Parameters<typeof fetch>[0]) => Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve(new URL(url instanceof URL ? url.href : url as string).pathname === '/v0/status'
+        ? status
+        : tokens),
+    } as Response));
+  }
+
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  function wasExecuted() {
+    return jest.mocked(callBackendPost).mock.calls.some(([url]) => url.endsWith('/execute'));
+  }
+
+  test('to an address 1Click ties to the wallet is paid no later than 1Click honours the address', async () => {
+    mockBackend();
+    const deadline = new Date(Date.now() + 5_000).toISOString();
+    mockOneClick(deadline);
+
+    await executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, {});
+
+    expect(wasExecuted()).toBe(true);
+    expect(chains.ethereum.submitGasfullTransfer).toHaveBeenCalledWith(expect.objectContaining({
+      toAddress: '0xDepositAddress',
+      amount: 13_800_000_000_000_000n,
+      providerPayment: expect.objectContaining({ expiresAt: Date.parse(deadline) }),
+    }));
+  });
+
+  test('to an address 1Click does not tie to the wallet reaches neither the exchange nor the chain', async () => {
+    mockBackend();
+    mockOneClick(new Date(Date.now() + 60_000).toISOString(), (quoteRequest) => {
+      quoteRequest.recipient = '0x2222222222222222222222222222222222222222';
+    });
+
+    await expect(executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, {}))
+      .rejects.toThrow('PerpsReviewChanged');
+
+    expect(wasExecuted()).toBe(false);
+    expect(chains.ethereum.checkTransactionDraft).not.toHaveBeenCalled();
+    expect(chains.ethereum.submitGasfullTransfer).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['an open', executePerpsOpenFromSwap, nearBuild],
+    ['an increase', executePerpsIncreaseFromSwap, { ...nearBuild, updateLeverage: undefined }],
+  ] as const)('%s is refused when 1Click guarantees less than the reviewed credit', async (_, execute, build) => {
+    mockBackend(build);
+    mockOneClick(new Date(Date.now() + 60_000).toISOString());
+
+    await expect(execute('1-mainnet', 'token', nearRequest, { ...origin, reviewedAmountOut: '20.5' }, {}))
+      .rejects.toThrow('PerpsReviewChanged');
+
+    expect(signHyperliquidExchangeBuild).not.toHaveBeenCalled();
+    expect(chains.ethereum.submitGasfullTransfer).not.toHaveBeenCalled();
+  });
+
+  test('an order is refused when 1Click guarantees less than the exchange waits for', async () => {
+    mockBackend({ ...nearBuild, swapDeposit: { ...nearBuild.swapDeposit, amountOut: '20.1' } });
+    mockOneClick(new Date(Date.now() + 60_000).toISOString());
+
+    await expect(executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, {}))
+      .rejects.toThrow('PerpsReviewChanged');
+
+    expect(signHyperliquidExchangeBuild).not.toHaveBeenCalled();
+  });
+
+  test('a failed request to 1Click signs nothing, so a route order may try again', async () => {
+    mockBackend();
+    jest.mocked(assertNearIntentsDepositIntegrity).mockRejectedValueOnce(new Error('offline'));
+    const beforeSigning = jest.fn();
+
+    await expect(executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, { beforeSigning }))
+      .rejects.toThrow('offline');
+
+    expect(beforeSigning).not.toHaveBeenCalled();
+    expect(signHyperliquidExchangeBuild).not.toHaveBeenCalled();
+  });
+
+  test('an address that expires before the order is sent reaches neither the exchange nor the chain', async () => {
+    mockBackend();
+    jest.mocked(assertNearIntentsDepositIntegrity).mockResolvedValueOnce(Date.now() - 1);
+
+    await expect(executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, {}))
+      .rejects.toThrow('PerpsQuoteExpired');
+
+    expect(signHyperliquidExchangeBuild).not.toHaveBeenCalled();
+    expect(wasExecuted()).toBe(false);
+    expect(chains.ethereum.submitGasfullTransfer).not.toHaveBeenCalled();
+  });
+
+  test('an increase of an exact amount must be built for it, with no less credit and no reserved quote', async () => {
+    // The order was prepared for 0.014 ETH that credit no less than 20 USDC
+    const order = { ...nearRequest, originAmount: origin.reviewedAmountIn };
+    const swapDeposit = { ...nearBuild.swapDeposit, amountIn: '0.014', amountOut: '20.5', minAmountOut: '20.1' };
+    for (const change of [
+      { minAmountOut: '19.99' }, { amountIn: '0.0139' }, { minAmountOut: undefined }, { swapQuoteId: 'live-1' },
+    ]) {
+      mockBackend({ ...nearBuild, updateLeverage: undefined, swapDeposit: { ...swapDeposit, ...change } });
+      await expect(executePerpsIncreaseFromSwap('1-mainnet', 'token', order, origin, {}))
+        .rejects.toThrow('PerpsQuoteExpired');
+    }
+    expect(signHyperliquidExchangeBuild).not.toHaveBeenCalled();
+    expect(chains.ethereum.submitGasfullTransfer).not.toHaveBeenCalled();
+
+    mockBackend({ ...nearBuild, updateLeverage: undefined, swapDeposit });
+    await executePerpsIncreaseFromSwap('1-mainnet', 'token', order, origin, {});
+    expect(callBackendPost).toHaveBeenCalledWith('/perps/position/modify/build',
+      expect.objectContaining({ originAmount: '0.014', depositAmount: '20' }), expect.anything());
+    // The order is accepted for the least the deposit credits, and exactly the amount goes
+    expect(callBackendPost).toHaveBeenCalledWith('/perps/position/execute',
+      expect.objectContaining({ depositAmount: '20.1' }), expect.anything());
+    expect(chains.ethereum.submitGasfullTransfer).toHaveBeenCalledWith(expect.objectContaining({
+      amount: 14_000_000_000_000_000n,
+    }));
+  });
+
+  test('the increase of a Futures route sends its claim with the build, and builds nothing without the proof of the '
+    + 'TON wallet that owns it', async () => {
+    mockBackend();
+    const operation = { id: 'route-1', step: 'open' as const, attemptId: 'attempt-1' };
+    const order = { ...nearRequest, originAmount: origin.reviewedAmountIn, operation };
+
+    await expect(executePerpsIncreaseFromSwap('1-mainnet', 'token', order, origin, {
+      beforeSigning: () => Promise.reject(new Error('The attempt was given up.')),
+    })).rejects.toThrow();
+    expect(callBackendPost).toHaveBeenCalledWith('/perps/position/modify/build',
+      expect.objectContaining({ operation, historyAddress: HISTORY_ADDRESS }),
+      expect.objectContaining({ authToken: 'auth-token' }));
+
+    jest.mocked(callBackendPost).mockClear();
+    jest.mocked(getBackendAuthToken).mockRejectedValue(new Error('Failed to export the private key'));
+    await expect(executePerpsIncreaseFromSwap('1-mainnet', 'token', order, origin, {}))
+      .rejects.toThrow('PerpsRouteOwnerUnproven');
+    expect(callBackendPost).not.toHaveBeenCalled();
+  });
+
+  test('a refused execute never broadcasts the Near Intents deposit', async () => {
+    jest.mocked(callBackendPost).mockImplementation((url) => {
+      if (url.endsWith('/build')) return Promise.resolve(nearBuild);
+      if (url.endsWith('/execute')) return Promise.reject(new ApiServerError('PerpsReviewChanged', 400));
+      return Promise.resolve({});
+    });
+    await expect(executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, {}))
+      .rejects.toThrow('PerpsReviewChanged');
+    expect(chains.ethereum.submitGasfullTransfer).not.toHaveBeenCalled();
+  });
+
   test('that the wallet could not send stops the attempt that execute queued', async () => {
     mockBackend();
-    jest.mocked(submitTransfer).mockResolvedValueOnce({ error: 'InsufficientBalance' });
+    jest.mocked(chains.ethereum.submitGasfullTransfer).mockResolvedValueOnce({ error: 'InsufficientBalance' });
 
-    expect(await executePerpsOpenFromNearIntents('1-mainnet', 'token', nearRequest, origin, {}))
+    expect(await executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, {}))
       .toEqual({ error: 'InsufficientBalance' });
     await settleDepositReport();
 
@@ -1603,9 +2194,9 @@ describe('a Near Intents deposit', () => {
 
   test('awaiting its second factor leaves the attempt to wait for the credit', async () => {
     mockBackend();
-    jest.mocked(submitTransfer).mockResolvedValueOnce({ mfaRequestHash: 'mfa-request' });
+    jest.mocked(chains.ethereum.submitGasfullTransfer).mockResolvedValueOnce({ mfaRequestHash: 'mfa-request' });
 
-    await executePerpsOpenFromNearIntents('1-mainnet', 'token', nearRequest, origin, {});
+    await executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, {});
     await settleDepositReport();
 
     expect(callBackendPost).not.toHaveBeenCalledWith('/perps/position/cancel', expect.anything());
@@ -1614,7 +2205,7 @@ describe('a Near Intents deposit', () => {
   test('is built under the TON wallet that owns the swap history, with its proof', async () => {
     mockBackend();
 
-    await executePerpsOpenFromNearIntents('1-mainnet', 'token', nearRequest, origin, {});
+    await executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, {});
 
     expect(getBackendAuthToken).toHaveBeenCalledWith('1-mainnet', 'token');
     expect(callBackendPost).toHaveBeenCalledWith(
@@ -1627,13 +2218,14 @@ describe('a Near Intents deposit', () => {
   test('is sent as a transfer that awaits the exchange and names the swap kept for it from the start', async () => {
     mockBackend();
 
-    await executePerpsOpenFromNearIntents('1-mainnet', 'token', nearRequest, origin, {});
+    await executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, {});
 
-    expect(submitTransfer).toHaveBeenCalledWith('ethereum', expect.objectContaining({
+    expect(chains.ethereum.submitGasfullTransfer).toHaveBeenCalledWith(expect.objectContaining({
       activityType: 'perps_deposit',
       activityExtra: {
         perpsDeposit: {
-          swapId: 'a16d2003', depositAddress: '0xDepositAddress', backendSwapId: '4242', status: 'pending',
+          swapId: 'a16d2003', depositAddress: '0xDepositAddress', source: 'nearIntents', backendSwapId: '4242',
+          status: 'pending',
         },
       },
     }));
@@ -1642,7 +2234,7 @@ describe('a Near Intents deposit', () => {
   test('hands the platform the swap the backend keeps for it once the transfer is reported', async () => {
     mockBackend();
 
-    await executePerpsOpenFromNearIntents('1-mainnet', 'token', nearRequest, origin, {});
+    await executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, {});
     await settleDepositReport();
 
     expect(callBackendPost).toHaveBeenCalledWith('/perps/position/attachTx', expect.objectContaining({
@@ -1658,17 +2250,35 @@ describe('a Near Intents deposit', () => {
     });
   });
 
+  test('is paid as a provider payment of the Futures account, at the exact quoted amount', async () => {
+    mockBackend();
+    // An earlier payment of the Futures account whose broadcast outcome is unknown
+    mockStored.set(`providerPayment:mainnet:${request.address}`, {
+      origin: 'ethereum', proof: { txId: '0xunresolved', from: request.address, nonce: 7 },
+    });
+    jest.mocked(chains.ethereum.isProviderPaymentPending).mockResolvedValue(true);
+
+    await executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, {});
+
+    expect(chains.ethereum.submitGasfullTransfer).toHaveBeenCalledWith(expect.objectContaining({
+      toAddress: '0xDepositAddress', amount: 13_800_000_000_000_000n, isAmountExact: true, noFeeCheck: true,
+      providerPayment: expect.objectContaining({ address: request.address, retryHash: '0xunresolved' }),
+    }));
+  });
+
   test('on the backend transport names the exchange alone and hands the platform no swap', async () => {
     setIsBackendTransportEnabled(true);
     mockBackend();
 
-    await executePerpsOpenFromNearIntents('1-mainnet', 'token', nearRequest, origin, {});
+    await executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, {});
     await settleDepositReport();
 
     // The perps row of the deposit follows it there, and the transport never sends the swap a transfer would await
-    expect(submitTransfer).toHaveBeenCalledWith('ethereum', expect.objectContaining({
+    expect(chains.ethereum.submitGasfullTransfer).toHaveBeenCalledWith(expect.objectContaining({
       activityType: 'perps_deposit',
-      activityExtra: { perpsDeposit: { swapId: 'a16d2003', depositAddress: '0xDepositAddress' } },
+      activityExtra: {
+        perpsDeposit: { swapId: 'a16d2003', depositAddress: '0xDepositAddress', source: 'nearIntents' },
+      },
     }));
     expect(callBackendPost).toHaveBeenCalledWith('/perps/position/attachTx', expect.objectContaining({
       ...JOURNAL, depositTxHash: '0xdeposit',
@@ -1679,9 +2289,9 @@ describe('a Near Intents deposit', () => {
 
   test('of an account without a TON wallet is built without a history owner and shows no swap', async () => {
     jest.mocked(fetchStoredAccount).mockResolvedValue({ byChain: {} } as any);
-    mockBackend({ ...nearBuild, nearIntents: { ...nearBuild.nearIntents, swapId: undefined } });
+    mockBackend({ ...nearBuild, swapDeposit: { ...nearBuild.swapDeposit, swapId: undefined } });
 
-    await executePerpsOpenFromNearIntents('1-mainnet', 'token', nearRequest, origin, {});
+    await executePerpsOpenFromSwap('1-mainnet', 'token', nearRequest, origin, {});
     await settleDepositReport();
 
     const [, body, options] = jest.mocked(callBackendPost).mock.calls.find(([url]) => url.endsWith('/build'))!;
@@ -1689,10 +2299,213 @@ describe('a Near Intents deposit', () => {
     expect(body).not.toHaveProperty('feeDiscountAddress');
     expect(options).not.toHaveProperty('authToken');
     expect(getBackendAuthToken).not.toHaveBeenCalled();
-    expect(submitTransfer).toHaveBeenCalledWith('ethereum', expect.objectContaining({
-      activityExtra: { perpsDeposit: { swapId: 'a16d2003', depositAddress: '0xDepositAddress' } },
+    expect(chains.ethereum.submitGasfullTransfer).toHaveBeenCalledWith(expect.objectContaining({
+      activityExtra: {
+        perpsDeposit: { swapId: 'a16d2003', depositAddress: '0xDepositAddress', source: 'nearIntents' },
+      },
     }));
     expect(swapGetHistoryItem).not.toHaveBeenCalled();
     expect(onUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'newActivities' }));
+  });
+
+  test.each([
+    ['relay', true], ['relay', undefined], ['nearIntents', true], ['nearIntents', undefined],
+  ] as const)('reports the TON hash only to 1Click after broadcast (%s, pending %s)', async (source, isPending) => {
+    mockBackend({
+      ...nearBuild,
+      swapDeposit: {
+        ...nearBuild.swapDeposit, source, originAsset: '224235520:TON', destinationAsset: '1337:0x00',
+        correlationId: '0xrequest', depositMemo: '0xorder', depositAddress: 'UQdeposit',
+      },
+    });
+    const originalHash = 'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=';
+    jest.mocked(chains.ton.checkTransactionDraft).mockResolvedValue({});
+    jest.mocked(chains.ton.submitGasfullTransfer).mockResolvedValue({
+      txId: 'normalized', isPending, msgHashForCexSwap: isPending ? 'normalized' : originalHash,
+    });
+    await executePerpsOpenFromSwap('1-mainnet', 'token', {
+      ...nearRequest, fundingSource: source, from: 'ton:native', fromAddress: HISTORY_ADDRESS,
+    }, { chain: 'ton', decimals: 9, reviewedAmountIn: '0.014' }, {});
+    await settleDepositReport();
+
+    const report = jest.mocked(callBackendPost).mock.calls.find(([path]) => path === '/perps/position/attachTx')?.[1];
+    expect(report).toMatchObject({ ...JOURNAL, depositTxHash: 'normalized' });
+    expect(report).not.toHaveProperty('relayMessageHash');
+    if (source === 'nearIntents' && !isPending) expect(report).toHaveProperty('nearIntentsTxHash', originalHash);
+    else expect(report).not.toHaveProperty('nearIntentsTxHash');
+  });
+
+  test('through Relay is built, executed and paid with Relay as its source', async () => {
+    mockBackend({
+      ...nearBuild,
+      swapDeposit: {
+        ...nearBuild.swapDeposit, source: 'relay', originAsset: '1:0x00', destinationAsset: '1337:0x00',
+        correlationId: '0xrequest',
+      },
+    });
+
+    await executePerpsOpenFromSwap('1-mainnet', 'token', { ...nearRequest, fundingSource: 'relay' }, origin, {});
+
+    expect(callBackendPost).toHaveBeenCalledWith(
+      '/perps/position/build', expect.objectContaining({ fundingSource: 'relay', from: 'ethereum:native' }),
+      expect.anything(),
+    );
+    expect(callBackendPost).toHaveBeenCalledWith(
+      '/perps/position/execute', expect.objectContaining({ fundingSource: 'relay', depositAmount: '20' }),
+      expect.anything(),
+    );
+    expect(chains.ethereum.submitGasfullTransfer).toHaveBeenCalledWith(expect.objectContaining({
+      toAddress: '0xDepositAddress',
+      activityExtra: {
+        perpsDeposit: {
+          swapId: '0xrequest', depositAddress: '0xDepositAddress', source: 'relay', backendSwapId: '4242',
+          status: 'pending',
+        },
+      },
+    }));
+  });
+
+  test('is refused before signing when the build quoted another source than the order names', async () => {
+    mockBackend();
+
+    await expect(executePerpsOpenFromSwap('1-mainnet', 'token', { ...nearRequest, fundingSource: 'relay' }, origin, {}))
+      .rejects.toThrow('PerpsReviewChanged');
+    expect(signHyperliquidExchangeBuild).not.toHaveBeenCalled();
+    expect(chains.ethereum.submitGasfullTransfer).not.toHaveBeenCalled();
+  });
+});
+
+describe('the tokens that pay for an order', () => {
+  const gram = {
+    tokenId: 'ton:native', symbol: 'GRAM', name: 'Gram', decimals: 9, blockchain: 'ton', image: '', priceUsd: 0.75,
+    sources: ['nearIntents'],
+  };
+  const usdt = {
+    tokenId: 'ton:EQUSDT', symbol: 'USDT', name: 'Tether', decimals: 6, blockchain: 'ton', contract: 'EQUSDT',
+    image: '', priceUsd: 1, sources: ['relay', 'nearIntents'],
+  };
+  const swapAsset = (chain: string, address: string | undefined, symbol: string, priceUsd: number) => ({
+    tokenId: `${chain}:${address ?? 'native'}`, chain, tokenAddress: address, symbol, name: symbol, decimals: 9,
+    priceUsd, isPopular: false,
+  });
+  const catalogue = Object.fromEntries([
+    swapAsset('ton', undefined, 'GRAM', 0.75),
+    swapAsset('ton', 'EQUSDT', 'USDT', 1),
+    swapAsset('ton', 'EQDUST', 'DUST', 0.02),
+    // No price converts a dollar budget into it
+    swapAsset('ton', 'EQNOPRICE', 'NOPRICE', 0),
+    // No route serves the chain
+    swapAsset('solana', 'BONK', 'BONK', 0.00002),
+  ].map((asset) => [asset.tokenId, asset]));
+  const mnemonicAccount = { type: 'bip39', byChain: { ton: { address: 'UQ-owner' } } };
+  let swapAssets: jest.SpyInstance;
+
+  beforeEach(async () => {
+    swapAssets = jest.spyOn(await import('../common/tokens'), 'getCatalogSwapAssets').mockReturnValue(catalogue);
+    jest.mocked(callBackendGet).mockResolvedValue({ assets: [gram, usdt], routeChains: ['ton'] });
+    jest.mocked(fetchMaybeStoredAccount).mockResolvedValue(mnemonicAccount as any);
+    jest.mocked(fetchStoredAccount).mockResolvedValue(mnemonicAccount as any);
+  });
+
+  afterEach(async () => {
+    swapAssets.mockRestore();
+    // The list is kept for later deposits, so the other suites get one with no route
+    jest.mocked(callBackendGet).mockResolvedValue({ assets: [] });
+    await perpsGetDepositAssets();
+  });
+
+  test('are the tokens swap deposits take, then the other priced tokens of the chains a route serves', async () => {
+    const assets = await perpsGetDepositAssets('1-mainnet');
+
+    expect(assets.map(({ tokenId, sources }) => ({ tokenId, sources }))).toEqual([
+      { tokenId: 'ton:native', sources: ['nearIntents'] },
+      { tokenId: 'ton:EQUSDT', sources: ['relay', 'nearIntents'] },
+      { tokenId: 'ton:EQDUST', sources: ['route'] },
+    ]);
+    expect(assets[2]).toMatchObject({
+      symbol: 'DUST', decimals: 9, blockchain: 'ton', contract: 'EQDUST', priceUsd: 0.02, openPriceUsd: 0.02,
+    });
+  });
+
+  test.each([
+    ['a Ledger wallet', { type: 'ledger', byChain: { ton: { address: 'UQ-owner' } } }],
+    ['a wallet with two-factor signing', { type: 'bip39', byChain: { ton: { address: 'UQ-owner', mfa: {} } } }],
+  ])('leave out the tokens of a route for %s, which cannot sign the order once the swap delivered', async (
+    _, account,
+  ) => {
+    jest.mocked(fetchMaybeStoredAccount).mockResolvedValue(account as any);
+    jest.mocked(fetchStoredAccount).mockResolvedValue(account as any);
+
+    const assets = await perpsGetDepositAssets('1-mainnet');
+
+    expect(assets.map(({ tokenId }) => tokenId)).toEqual(['ton:native', 'ton:EQUSDT']);
+    await expect(isPerpsRouteDeposit('1-mainnet', { tokenId: 'ton:EQDUST', blockchain: 'ton' })).resolves.toBe(false);
+  });
+
+  test('leave out Near Intents, and the routes that end in it, where the build cannot reach 1Click', async () => {
+    mockIsNearIntentsDepositSupported = false;
+    try {
+      const assets = await perpsGetDepositAssets('1-mainnet');
+
+      expect(assets.map(({ tokenId, sources }) => ({ tokenId, sources }))).toEqual([
+        { tokenId: 'ton:EQUSDT', sources: ['relay'] },
+      ]);
+      await expect(isPerpsRouteDeposit('1-mainnet', { tokenId: 'ton:EQDUST', blockchain: 'ton' })).resolves.toBe(false);
+      await expect(resolvePerpsSwapSource('ton:EQUSDT')).resolves.toBe('relay');
+      await expect(resolvePerpsSwapSource('ton:native')).rejects.toThrow('PerpsUnavailable');
+    } finally {
+      mockIsNearIntentsDepositSupported = true;
+    }
+  });
+
+  test('leave them out when no account is named and when the backend serves no route', async () => {
+    await expect(perpsGetDepositAssets()).resolves.toHaveLength(2);
+
+    jest.mocked(callBackendGet).mockResolvedValue({ assets: [gram, usdt] });
+    await expect(perpsGetDepositAssets('1-mainnet')).resolves.toHaveLength(2);
+    await expect(isPerpsRouteDeposit('1-mainnet', { tokenId: 'ton:EQDUST', blockchain: 'ton' })).resolves.toBe(false);
+  });
+
+  test('go through a route only when no swap deposit takes them', async () => {
+    await perpsGetDepositAssets('1-mainnet');
+
+    await expect(isPerpsRouteDeposit('1-mainnet', { tokenId: 'ton:EQDUST', blockchain: 'ton' })).resolves.toBe(true);
+    await expect(isPerpsRouteDeposit('1-mainnet', { tokenId: 'ton:EQUSDT', blockchain: 'ton' })).resolves.toBe(false);
+    await expect(isPerpsRouteDeposit('1-mainnet', { tokenId: 'ton:native', blockchain: 'ton' })).resolves.toBe(false);
+    await expect(isPerpsRouteDeposit('1-mainnet', { tokenId: 'solana:BONK', blockchain: 'solana' }))
+      .resolves.toBe(false);
+  });
+});
+
+describe('resolvePerpsSwapSource', () => {
+  const asset = {
+    tokenId: 'ethereum:native', symbol: 'ETH', name: 'Ether', decimals: 18, blockchain: 'ethereum', image: '',
+    priceUsd: 3000,
+  };
+
+  afterEach(async () => {
+    // The list is kept for later deposits, so the other cases get one that names Near Intents alone
+    jest.mocked(callBackendGet).mockResolvedValue({ assets: [{ ...asset, sources: ['nearIntents'] }] });
+    await perpsGetDepositAssets();
+  });
+
+  test('takes the source the backend lists first for the token', async () => {
+    jest.mocked(callBackendGet).mockResolvedValue({ assets: [{ ...asset, sources: ['relay', 'nearIntents'] }] });
+    await perpsGetDepositAssets();
+
+    await expect(resolvePerpsSwapSource('ethereum:native')).resolves.toBe('relay');
+  });
+
+  test('takes Near Intents when a Relay-first list has aged and cannot be read again', async () => {
+    jest.mocked(callBackendGet).mockResolvedValue({ assets: [{ ...asset, sources: ['relay', 'nearIntents'] }] });
+    await perpsGetDepositAssets();
+    jest.mocked(callBackendGet).mockRejectedValue(new Error('offline'));
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + DEPOSIT_ASSETS_AGED_MS);
+
+    try {
+      await expect(resolvePerpsSwapSource('ethereum:native')).resolves.toBe('nearIntents');
+    } finally {
+      now.mockRestore();
+    }
   });
 });

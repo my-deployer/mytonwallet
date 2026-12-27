@@ -5,7 +5,7 @@ import WalletCore
 
 public struct TokenHeroView: View {
     public static func showsDiamond(for token: ApiToken) -> Bool {
-        showsDiamond(for: token, isGramWallet: IS_GRAM_WALLET, rendererAvailable: TelegramDiamondView.isAvailable)
+        showsDiamond(for: token, isGramWallet: IS_GRAMWALLET, rendererAvailable: TelegramDiamondView.isAvailable)
     }
 
     static func showsDiamond(for token: ApiToken, isGramWallet: Bool, rendererAvailable: Bool) -> Bool {

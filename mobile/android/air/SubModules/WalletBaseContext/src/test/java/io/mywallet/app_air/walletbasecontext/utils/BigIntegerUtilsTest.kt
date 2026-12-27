@@ -1,8 +1,11 @@
 package io.mywallet.app_air.walletbasecontext.utils
 
+import io.mywallet.app_air.walletbasecontext.localization.LocaleController
+import io.mywallet.app_air.walletbasecontext.localization.WLanguage
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.RoundingMode
+import java.text.Bidi
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -41,6 +44,23 @@ class BigIntegerUtilsTest {
             "1${thinSpace}234${thinSpace}567.89",
             format(BigInteger("1234567890000000"))
         )
+    }
+
+    @Test
+    fun keepsAGroupedNumberWholeInRightToLeftText() {
+        val language = LocaleController::class.java.getDeclaredField("_activeLanguage")
+            .apply { isAccessible = true }
+        val previousLanguage = language.get(null)
+        try {
+            for (rtlLanguage in listOf(WLanguage.ARABIC, WLanguage.PERSIAN)) {
+                language.set(null, rtlLanguage)
+                val price = format(BigInteger("49798500000000"), currency = "$")
+                // A price split into several runs is read as "798.5 $49"
+                assertEquals(1, Bidi(price, Bidi.DIRECTION_RIGHT_TO_LEFT).runCount)
+            }
+        } finally {
+            language.set(null, previousLanguage)
+        }
     }
 
     @Test

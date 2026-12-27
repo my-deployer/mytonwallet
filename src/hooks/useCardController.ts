@@ -11,6 +11,7 @@ export default function useCardController() {
   const handleMotionFrame = useLastCallback((frame: CardMotionFrame) => {
     controller.motion = frame;
     controller.wakeSurface?.();
+    controller.wakeDecoration?.();
   });
 
   return { cardRef, controller, handleMotionFrame };

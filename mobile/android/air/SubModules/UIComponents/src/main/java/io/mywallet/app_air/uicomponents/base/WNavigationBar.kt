@@ -38,7 +38,6 @@ import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
-import kotlin.math.max
 import kotlin.math.roundToInt
 
 @SuppressLint("ViewConstructor")
@@ -601,8 +600,9 @@ class WNavigationBar(
     }
 
     /**
-     * Keeps a centered title clear of the back, close, leading and trailing views; otherwise it may
-     * run under them. Measured after layout, with the same margin on both sides.
+     * Gives a centered title the room between the back, close, leading and trailing views, with the
+     * same margin on both sides as the widest of them needs, measured after layout. Otherwise the
+     * title keeps a fixed margin and may run under them.
      */
     var keepsCenteredTitleClearOfSideViews = false
         set(value) {
@@ -619,7 +619,7 @@ class WNavigationBar(
     private var sideViewsMargin = 0
 
     private val centeredTitleMargin: Int
-        get() = max((if (backButton.isVisible) 64 else 24).dp, sideViewsMargin)
+        get() = sideViewsMargin.takeIf { it > 0 } ?: (if (backButton.isVisible) 64 else 24).dp
 
     private val sideViewsLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         val width = contentView.width
@@ -666,21 +666,24 @@ class WNavigationBar(
         }
     }
 
-    fun fadeOutActions() {
-        if (!backButton.isGone) {
-            backButton.isEnabled = false
-            backButton.fadeOut {
-                backButton.visibility = INVISIBLE
+    // [shouldFadeClose] takes the close button along, as on a confirmation that can't be left once accepted
+    fun fadeOutActions(shouldFadeClose: Boolean = false) {
+        for (button in listOfNotNull(backButton, closeButton.takeIf { shouldFadeClose })) {
+            if (button.isGone || button.parent == null) continue
+            button.isEnabled = false
+            button.fadeOut {
+                button.visibility = INVISIBLE
             }
         }
         trailingView?.fadeOut()
     }
 
-    fun fadeInActions() {
-        if (!backButton.isGone) {
-            backButton.isEnabled = true
-            backButton.visibility = VISIBLE
-            backButton.fadeIn()
+    fun fadeInActions(shouldFadeClose: Boolean = false) {
+        for (button in listOfNotNull(backButton, closeButton.takeIf { shouldFadeClose })) {
+            if (button.isGone || button.parent == null) continue
+            button.isEnabled = true
+            button.visibility = VISIBLE
+            button.fadeIn()
         }
         trailingView?.fadeIn()
     }

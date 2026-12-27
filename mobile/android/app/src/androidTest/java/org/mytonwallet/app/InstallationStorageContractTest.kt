@@ -243,19 +243,20 @@ class InstallationStorageContractTest {
   }
 
   @Test fun technicalClaimCarriesCollectionTimeAndInstallerOutcome() {
-    var isPlay: Boolean? = true
+    var installer = "com.android.vending"
     val installedAt = 1_760_000_000_000L
     var clock = installedAt + 1000
-    val storage = InstallationFile(directory, { 123L }, now = { clock }, isPlayInstall = { isPlay }).apply { open() }
+    val storage = InstallationFile(directory, { 123L }, now = { clock }, installerPackage = { installer }).apply { open() }
     storage.observe(PlaySnapshot(null, installedAt, "1.0", "ok", SourceSnapshot("", "direct", "organic")))
     val latest = JSONObject(path.readText()).getJSONObject("play").getJSONObject("latest")
     assertEquals(installedAt + 1000, latest.getLong("collectedAt"))
     clock = installedAt + 91L * 24 * 60 * 60 * 1000
     assertEquals("organic", storage.syncWalletAttribution(null).getString("sourceOutcome"))
-    isPlay = false
+    installer = "ru.vk.store"
     val sideloaded = storage.syncWalletAttribution(null)
     assertEquals("direct", sideloaded.getString("technicalKind"))
     assertEquals("not_play_install", sideloaded.getString("sourceOutcome"))
+    assertEquals("rustore", sideloaded.getString("installerKind"))
     assertEquals(JSONObject(path.readText()).getString("installationId"), sideloaded.getString("installationId"))
   }
 

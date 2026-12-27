@@ -48,6 +48,7 @@ interface StateProps {
   chain?: ApiChain;
   provider?: 'moonpay' | 'avanchange';
   requestedCurrency?: ApiBaseCurrency;
+  buyUsdc?: string;
   byChain?: Partial<Record<ApiChain, { address: string }>>;
   countryCode?: ApiCountryCode;
   allowedCurrencies?: ApiBaseCurrency[];
@@ -63,7 +64,7 @@ const ANIMATION_TIMEOUT = 200;
 
 function OnRampWidgetModal({
   chain, byChain, countryCode, allowedCurrencies, baseCurrency, theme, currentAccountId, accountTitle,
-  hasMultipleAccounts, provider: requestedProvider, requestedCurrency, areProviderTermsAccepted,
+  hasMultipleAccounts, provider: requestedProvider, requestedCurrency, buyUsdc, areProviderTermsAccepted,
 }: StateProps) {
   const {
     closeOnRampWidgetModal,
@@ -176,6 +177,7 @@ function OnRampWidgetModal({
         const response = await callApi('getMoonpayOnrampUrl', {
           chain,
           addressByChain,
+          buyUsdc,
           theme: appTheme,
           currency: selectedCurrency,
         });
@@ -201,7 +203,8 @@ function OnRampWidgetModal({
       isCancelled = true;
     };
   }, [
-    address, appTheme, byChain, chain, isConsentPending, isOpen, lang, provider, selectedCurrency, supportedCurrencies,
+    address, appTheme, byChain, buyUsdc, chain, isConsentPending, isOpen, lang, provider, selectedCurrency,
+    supportedCurrencies,
   ]);
 
   const handleCardTypeChange = useLastCallback((value: ApiBaseCurrency) => {
@@ -369,6 +372,7 @@ export default memo(withGlobal((global): StateProps => {
     chain: onRampWidgetModal?.chain,
     provider: onRampWidgetModal?.provider,
     requestedCurrency: onRampWidgetModal?.currency,
+    buyUsdc: onRampWidgetModal?.buyUsdc,
     byChain,
     countryCode,
     allowedCurrencies: selectAllowedOnOffRampCurrencies(global),

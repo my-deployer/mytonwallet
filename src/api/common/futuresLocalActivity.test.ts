@@ -41,6 +41,10 @@ describe('buildLocalFuturesDeposit', () => {
       },
       deposit: { grossAmount: '100', bridgeFee: '0.2', creditedAmount: '99.8', chain: 'arbitrum', txHash: '0xburn' },
     });
+
+    expect(buildLocalFuturesDeposit({
+      build: BUILD, quote: quote({ kind: 'marginTopUp' }), hash: '0xburn', timestamp: NOW,
+    })).toMatchObject({ amount: '99.8', operation: { kind: 'leverage', isMarginTopUp: true } });
   });
 
   it('reads a Near Intents deposit as the origin asset of the quote', () => {
@@ -50,12 +54,12 @@ describe('buildLocalFuturesDeposit', () => {
         funding: 'nearIntents',
         paymentAmount: '50',
         bridgeFee: '0',
-        nearIntents: {
+        swapDeposit: {
           tokenId: 'ton:native', symbol: 'TON', decimals: 9, blockchain: 'ton', amountIn: '12.5', amountOut: '50',
         },
       }),
       hash: 'origin-hash',
-      nearDeposit: { correlationId: 'swap-1', depositAddress: 'UQDeposit' },
+      swapDeposit: { source: 'nearIntents', correlationId: 'swap-1', depositAddress: 'UQDeposit' },
       timestamp: NOW,
     })!;
 
@@ -77,12 +81,36 @@ describe('buildLocalFuturesDeposit', () => {
     });
   });
 
-  it('takes the amounts of a Near Intents deposit from the live quote the wallet sent by', () => {
+  it('reads a Relay deposit with its own source, on the row and on its exchange', () => {
     const row = buildLocalFuturesDeposit({
-      build: { ...BUILD, nearIntents: { amountIn: '12.47', amountOut: '49.9' } },
+      build: BUILD,
+      quote: quote({
+        funding: 'relay',
+        paymentAmount: '50',
+        bridgeFee: '0',
+        swapDeposit: {
+          tokenId: 'ton:native', symbol: 'TON', decimals: 9, blockchain: 'ton', amountIn: '12.5', amountOut: '50',
+        },
+      }),
+      hash: 'origin-hash',
+      swapDeposit: { source: 'relay', correlationId: '0xrequest', depositAddress: 'UQDeposit' },
+      timestamp: NOW,
+    })!;
+
+    expect(row).toMatchObject({
+      source: 'relay', amount: '12.5', deposit: { source: 'relay', correlationId: '0xrequest' },
+    });
+  });
+
+  it.each([
+    { minAmountOut: '49.4', expected: '49.4' },
+    { minAmountOut: undefined, expected: '49.9' },
+  ])('shows $expected for a pending Near Intents deposit with minimum $minAmountOut', ({ minAmountOut, expected }) => {
+    const row = buildLocalFuturesDeposit({
+      build: { ...BUILD, swapDeposit: { amountIn: '12.47', amountOut: '49.9', minAmountOut } },
       quote: quote({
         funding: 'nearIntents',
-        nearIntents: {
+        swapDeposit: {
           tokenId: 'ton:native', symbol: 'TON', decimals: 9, blockchain: 'ton', amountIn: '12.5', amountOut: '50',
         },
       }),
@@ -90,7 +118,7 @@ describe('buildLocalFuturesDeposit', () => {
       timestamp: NOW,
     })!;
 
-    expect(row).toMatchObject({ amount: '12.47', deposit: { grossAmount: '49.9', creditedAmount: '49.9' } });
+    expect(row).toMatchObject({ amount: '12.47', deposit: { grossAmount: expected, creditedAmount: expected } });
   });
 
   it('builds no row the backend row could not replace, or that moves nothing', () => {

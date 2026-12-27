@@ -6,6 +6,7 @@ import { setExtraStyles } from '../../lib/teact/teact-dom';
 
 import type { MicrophonePress } from '../../hooks/useMicrophonePress';
 import type { AgentDictationCircleMode } from './AgentDictationCircle';
+import type { DictationSelection } from './helpers/dictationText';
 import type { DictationHoldZone } from './helpers/getDictationTravel';
 import type { VoiceRibbonEnding } from './helpers/voiceRibbonModel';
 import type { AgentTranscriptReveal } from './hooks/useAgentTranscriptReveal';
@@ -15,15 +16,16 @@ import { requestForcedReflow, requestMeasure, requestMutation } from '../../lib/
 import buildClassName from '../../util/buildClassName';
 import captureEscKeyListener from '../../util/captureEscKeyListener';
 import { animateCapsuleEdges, animateShift } from '../../util/layoutChangeAnimation';
-import segmentGraphemes from '../../util/segmentGraphemes';
 import { SWIPE_DISABLED_CLASS_NAME } from '../../util/swipeController';
 import { IS_TOUCH_ENV } from '../../util/windowEnvironment';
 import {
   DESIGN_PIXEL, DICTATION_CIRCLE_SIZE, FIELD_BUTTON_INSET, FIELD_BUTTON_SIZE, FIELD_BUTTON_STEP,
 } from './helpers/agentFieldMetrics';
+import { getIsDarkTheme } from './helpers/agentGlowPalette';
 import { TELEGRAM_EASING } from './helpers/agentMotion';
 import getCanAnimate from './helpers/getCanAnimate';
 import getDictationTravel from './helpers/getDictationTravel';
+import { getStreamedCharacterCopyKeyframes, STREAMED_CHARACTER_DURATION_MS } from './helpers/streamingTextAppearance';
 import { VOICE_RIBBON_CANCEL_FADE_MS } from './helpers/voiceRibbonModel';
 
 import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
@@ -39,6 +41,7 @@ import useToggleClass from '../../hooks/useToggleClass';
 
 import AgentSupportIcon from '../agentV2/AgentSupportIcon';
 import { SEARCH_TRANSITION_DURATION_MS } from '../search/SearchPanelAsync';
+import DictationProgress, { showDictationProgress } from '../ui/DictationProgress';
 import Input, { updateTextAreaHeight } from '../ui/Input';
 import Portal from '../ui/Portal';
 import AgentDictationCircle from './AgentDictationCircle';
@@ -50,7 +53,7 @@ import styles from './AgentInputBar.module.scss';
 
 export type AgentInputBarDictation = Pick<AgentDictation,
   'phase' | 'level' | 'peakLevel' | 'isSending' | 'transcriptCount' | 'failureCount' | 'start' | 'finish' | 'cancel'
-  | 'cancelRecognition' | 'hasSpeech'>;
+  | 'cancelRecognition' | 'hasSpeech' | 'preview'>;
 
 export interface AgentInputBarSupport {
   isDisabled?: boolean;
@@ -102,8 +105,12 @@ interface OwnProps {
   dictationNotice?: TeactNode;
   /** Read out to a screen reader, unseen */
   dictationAnnouncement?: TeactNode;
-  /** The transcript the draft ends with, while its words come in */
+  /** The text the dictation brings into the field, while its characters come and go */
   transcriptReveal?: AgentTranscriptReveal;
+  /** Where the caret stands in the field while it shows `transcriptReveal`, which moves it as text comes before it */
+  selection?: DictationSelection;
+  /** The user moved the caret while the field shows `transcriptReveal` */
+  onSelect?: (selection: DictationSelection) => void;
   /** An answer is being produced, which `onStop` stops: Stop stands in the send button's place in the field */
   canStop?: boolean;
   /**
@@ -116,6 +123,8 @@ interface OwnProps {
   isSendAlwaysShown?: boolean;
   /** The paperclip before the field and the files it picked, in a chat that support has */
   attachments?: AgentInputBarAttachments;
+  /** Lies over the backdrop the messages fade out under, beneath the field, as the snow does */
+  backdrop?: TeactNode;
   onInput: (value: string) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
   onSend: NoneToVoidFunction;
@@ -127,8 +136,9 @@ interface OwnProps {
 
 function AgentInputBar({
   inputRef: externalInputRef, inputValue, placeholder, isDisabled, isDimmed, canStop = false, support,
-  hasSearchCircle, isSendAlwaysShown, attachments, dictation, isDictationHeld, onHeldDictation, dictationNotice,
-  dictationAnnouncement, transcriptReveal, onInput, onKeyDown, onSend, onStop, onFocus, onHeightChange,
+  hasSearchCircle, isSendAlwaysShown, attachments, backdrop, dictation, isDictationHeld, onHeldDictation,
+  dictationNotice, dictationAnnouncement, transcriptReveal, selection, onSelect, onInput, onKeyDown, onSend, onStop,
+  onFocus, onHeightChange,
 }: OwnProps) {
   const lang = useLang();
   const { isPortrait } = useDeviceScreen();
@@ -145,6 +155,8 @@ function AgentInputBar({
   const pillRef = useRef<HTMLDivElement>();
   const searchCircleSlotRef = useRef<HTMLDivElement>();
   const stripRef = useRef<HTMLDivElement>();
+  // The transcript's characters over the field's text
+  const revealRef = useRef<HTMLDivElement>();
   const dictationPhase = dictation?.phase ?? 'idle';
   const isDictating = dictationPhase !== 'idle';
   const isRecording = dictationPhase === 'recording';
@@ -206,18 +218,24 @@ function AgentInputBar({
   // button there, which queues the question behind the answer. A recording that is under way keeps its controls until
   // it ends.
   const isStopShown = Boolean(onStop) && canStop && !isDictating;
-  // With a draft, the recording's row goes under it, as on iOS: the draft stays, and the field grows by the row
-  const isDictatingUnderDraft = isDictating && Boolean(inputValue);
-  // The field takes its height again for the room the row needs, which the draft alone doesn't change, only as the row
+  // With text in the field, a draft or what the recording has heard, the recording's row goes under it, as on iOS: the
+  // text stays, and the field grows by the row. An empty field shows the row in the text's place until the first word
+  // is heard.
+  const isDictatingUnderText = isDictating && Boolean(inputValue);
+  // The field shows the recording's text as it was heard, so it shows no recognition of it
+  const hasHeardText = Boolean(transcriptReveal?.isLive && transcriptReveal.parts.some((part) => (
+    'characters' in part && part.characters.length
+  )));
+  // The field takes its height again for the room the row needs, which the text alone doesn't change, only as the row
   // comes or goes: the field's own sizing keeps its height otherwise. The height jumps, and the pill's top and the
-  // draft play the growth out on Telegram's curve, as the text rises a line on iOS.
+  // text play the growth out on Telegram's curve, as the text rises a line on iOS.
   // The field's height before the row comes or goes, read in the measure phase
   const fieldHeightRef = useRef<number>();
   useEffect(() => {
     fieldHeightRef.current = inputRef.current?.offsetHeight;
-  }, [inputRef, inputValue, isDictatingUnderDraft]);
-  useLayoutEffectWithPrevDeps(([wasDictatingUnderDraft]) => {
-    if (wasDictatingUnderDraft === undefined || wasDictatingUnderDraft === isDictatingUnderDraft) return;
+  }, [inputRef, inputValue, isDictatingUnderText]);
+  useLayoutEffectWithPrevDeps(([wasDictatingUnderText]) => {
+    if (wasDictatingUnderText === undefined || wasDictatingUnderText === isDictatingUnderText) return;
     const input = inputRef.current;
     const pill = pillRef.current;
     if (!(input instanceof HTMLTextAreaElement) || !pill) return;
@@ -231,8 +249,11 @@ function AgentInputBar({
       if (!getCanAnimate() || growth < 1 || !input.animate) return undefined;
       const { borderRadius } = getComputedStyle(pill);
       return () => {
-        // The bar stands on its bottom, so the field grows at its top, which the draft moves with
-        input.animate([{ transform: `translateY(${growth}px)` }, { transform: 'none' }], FIELD_GROWTH_TIMING);
+        // The bar stands on its bottom, so the field grows at its top, which the text moves with, and so do the
+        // transcript's characters drawn over it
+        const rise = [{ transform: `translateY(${growth}px)` }, { transform: 'none' }];
+        input.animate(rise, FIELD_GROWTH_TIMING);
+        revealRef.current?.animate?.(rise, FIELD_GROWTH_TIMING);
         // Only the top is clipped, so the pill's shadow stays at its sides and bottom
         pill.animate([
           { clipPath: `inset(${growth}px -1rem -1rem round ${borderRadius})` },
@@ -240,7 +261,7 @@ function AgentInputBar({
         ], FIELD_GROWTH_TIMING);
       };
     });
-  }, [isDictatingUnderDraft, inputRef]);
+  }, [isDictatingUnderText, inputRef]);
   // A recording puts Send at the field's end, which sends it, and the cross at its start, which cancels it. Send waits
   // in the field, dimmed, in a chat and on a phone without the microphone; elsewhere it comes with the draft.
   // Picked files are a draft too, which goes without text
@@ -304,8 +325,12 @@ function AgentInputBar({
     });
   }, [isSearchCircleOpen, lang.isRtl, inputRef]);
 
-  // The field glows while it recognizes, and until the transcript has come in, as on iOS; never while the user records
-  const isGlowing = isRecognizing || Boolean(transcriptReveal);
+  // The field glows while it recognizes a recording whose text it hasn't shown, and until that transcript has come in,
+  // as on iOS; never while the user records, also typing or moving the caret, nor for text the field showed as it was
+  // heard
+  const isRecognitionShown = isRecognizing && !hasHeardText;
+  const isGlowing = isRecognitionShown
+    || Boolean(transcriptReveal?.isCommitted && !transcriptReveal.isLive);
   const { ref: sendButtonRef } = useShowTransition<HTMLButtonElement>({
     isOpen: isSendButtonOpen,
     noMountTransition: true,
@@ -396,6 +421,7 @@ function AgentInputBar({
       return;
     }
     if (!dictation.start()) return;
+    showDictationProgress(lang);
     measureCircleAnchor(true);
     setDictationMode('handsFree');
   });
@@ -494,12 +520,51 @@ function AgentInputBar({
     return () => window.clearTimeout(timer);
   }, [failureCount, isCircleShownRef, measureCircleAnchor]);
 
-  // The transcript's words are drawn over the field's own text, which they match letter for letter, so each can
-  // come in blurred and in the accent and settle
-  const revealRef = useRef<HTMLDivElement>();
+  // The dictation's characters are drawn over the field's own text, which they match letter for letter, so each can
+  // come in as a streamed answer's does: out of a glow, in the Agent's blue that turns violet and then into the text's
+  // colour. The colours are read once the field is laid out, as the theme stands, and each character takes them as it
+  // comes. A correction keeps the letters it shares with what was heard, so only the letters it changes come in.
   const revealTextRef = useRef<HTMLDivElement>();
+  const characterKeyframesRef = useRef<{ isDark: boolean; keyframes?: Keyframe[] }>();
+  const animatedCharactersRef = useRef(new WeakSet<Element>());
+
+  const animateCharacters = useLastCallback(() => {
+    const text = revealTextRef.current;
+    const keyframes = characterKeyframesRef.current?.keyframes;
+    if (!text || !transcriptReveal || transcriptReveal.isReduced || !keyframes) return;
+    for (const character of Array.from(text.children)) {
+      if (!(character instanceof HTMLElement) || !character.animate || !character.dataset.dictated) continue;
+      if (animatedCharactersRef.current.has(character)) continue;
+      animatedCharactersRef.current.add(character);
+      character.animate(keyframes, { duration: STREAMED_CHARACTER_DURATION_MS, easing: 'linear' });
+    }
+  });
+
+  // The caret stays where the user put it as the dictation's text comes before it, which moves it in the field's text
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!selection || !input || document.activeElement !== input) return;
+    if (input.selectionStart === selection.start && input.selectionEnd === selection.end) return;
+    input.setSelectionRange(selection.start, selection.end);
+  }, [inputRef, inputValue, selection]);
+
+  // The caret the user moves while dictating, also before the recording has heard a word, is where it goes on
+  const isSelectionFollowed = Boolean(transcriptReveal) || isDictating;
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!isSelectionFollowed || !onSelect || !input) return undefined;
+
+    const handleSelectionChange = () => {
+      if (document.activeElement !== input) return;
+      onSelect({ start: input.selectionStart, end: input.selectionEnd });
+    };
+    document.addEventListener('selectionchange', handleSelectionChange);
+    return () => document.removeEventListener('selectionchange', handleSelectionChange);
+  }, [inputRef, isSelectionFollowed, onSelect]);
+
   useLayoutEffect(() => {
     if (!transcriptReveal) return;
+    animateCharacters();
     requestMeasure(() => {
       const input = inputRef.current;
       const reveal = revealRef.current;
@@ -508,13 +573,28 @@ function AgentInputBar({
       if (!input || !reveal || !text || !pill) return;
 
       const style = getComputedStyle(input);
-      const inputRect = input.getBoundingClientRect();
-      const pillRect = pill.getBoundingClientRect();
+      // From the layout rather than the screen, as the field's growth moves the text by a transform the characters
+      // follow on their own
+      let top = input.clientTop;
+      let left = input.clientLeft;
+      for (let element: HTMLElement | undefined = input; element && element !== pill;) {
+        top += element.offsetTop;
+        left += element.offsetLeft;
+        element = (element.offsetParent ?? undefined) as HTMLElement | undefined;
+      }
       const scrollTop = input.scrollTop;
+      const isDark = getIsDarkTheme();
+      if (characterKeyframesRef.current?.isDark !== isDark) {
+        characterKeyframesRef.current = {
+          isDark,
+          keyframes: getStreamedCharacterCopyKeyframes(getComputedStyle(reveal).color, isDark),
+        };
+      }
       requestMutation(() => {
+        animateCharacters();
         setExtraStyles(reveal, {
-          top: `${inputRect.top - pillRect.top + input.clientTop}px`,
-          left: `${inputRect.left - pillRect.left + input.clientLeft}px`,
+          top: `${top}px`,
+          left: `${left}px`,
           width: `${input.clientWidth}px`,
           height: `${input.clientHeight}px`,
           paddingTop: style.paddingTop,
@@ -533,13 +613,36 @@ function AgentInputBar({
     });
   }, [inputRef, inputValue, transcriptReveal]);
 
-  // The transcript reaches the draft before the count changes, so the caret can move to its end here
+  // The shown text scrolls with the field's own, also while the recording pauses and nothing else redraws it
+  const isRevealShown = Boolean(transcriptReveal);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!isRevealShown || !input) return undefined;
+
+    const handleScroll = () => {
+      requestMeasure(() => {
+        const scrollTop = input.scrollTop;
+        requestMutation(() => {
+          const text = revealTextRef.current;
+          if (text) setExtraStyles(text, { transform: scrollTop ? `translateY(${-scrollTop}px)` : '' });
+        });
+      });
+    };
+    input.addEventListener('scroll', handleScroll, { passive: true });
+    return () => input.removeEventListener('scroll', handleScroll);
+  }, [inputRef, isRevealShown]);
+
+  const getCommittedCaret = useLastCallback(() => selection?.end);
+
+  // The transcript reaches the draft before the count changes, so the caret can move to its end here, or stay after it
+  // where the dictation put it
   useEffect(() => {
     if (!transcriptCount) return undefined;
     const element = inputRef.current;
     if (element) {
       element.focus();
-      element.setSelectionRange(element.value.length, element.value.length);
+      const caret = getCommittedCaret() ?? element.value.length;
+      element.setSelectionRange(caret, caret);
     }
     setIsHighlighted(true);
     const timer = window.setTimeout(() => setIsHighlighted(false), DICTATION_HIGHLIGHT_MS);
@@ -571,6 +674,17 @@ function AgentInputBar({
   });
 
   useEffect(() => (isDictating ? captureEscKeyListener(handleDictationEscape) : undefined), [isDictating]);
+
+  // While the microphone is held, typing changes nothing in the field. A hands-free recording takes what the user types
+  // beside what it hears.
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!isHolding || !input) return undefined;
+
+    const preventInput = (e: Event) => e.preventDefault();
+    input.addEventListener('beforeinput', preventInput);
+    return () => input.removeEventListener('beforeinput', preventInput);
+  }, [inputRef, isHolding]);
 
   // A keyboard press on the microphone starts a hands-free recording; a pointer goes through the press below
   const handleMicrophoneClick = useLastCallback((e: React.MouseEvent<HTMLButtonElement>) => {
@@ -609,6 +723,8 @@ function AgentInputBar({
     e.preventDefault();
   });
 
+  // The recording's text goes into the field as it is heard, so the row keeps its voice or its hint, and a screen
+  // reader hears the text from it
   function renderDictation() {
     if (!dictation || !shouldRenderDictation) return undefined;
     const ending: VoiceRibbonEnding = isRecognizing ? (dictation.isSending ? 'send' : 'stop') : 'cancel';
@@ -617,6 +733,7 @@ function AgentInputBar({
     return (
       <div
         ref={stripRef}
+        aria-live="polite"
         className={buildClassName(styles.dictationRow, styles.dictation, !isDictating && styles.dictationEnded)}
         style={`--agent-dictation-hint-end: ${hintEnd}`}
       >
@@ -626,6 +743,7 @@ function AgentInputBar({
           level={dictation.peakLevel}
           stopCenter={stripStopCenter}
         />
+        {isRecording && dictation.preview && <span className="visually-hidden">{dictation.preview}</span>}
         {isHolding && (
           // A held microphone tells what letting go does where the finger is
           <span className={buildClassName(styles.dictationText, styles.dictationHint)}>
@@ -638,20 +756,26 @@ function AgentInputBar({
     );
   }
 
-  // The draft before the transcript stays as it is. Each of the transcript's characters comes in as it reaches the
-  // draft, or the whole transcript fades in where motion is reduced.
-  function renderTranscriptReveal({ start, isReduced }: AgentTranscriptReveal) {
-    const transcript = inputValue.slice(start);
-
+  // What the user typed stays as it is. Each of the dictation's characters comes in as it reaches the field, or fades
+  // in where motion is reduced. A character keeps its look as more come, and one in another's place comes in anew.
+  function renderTranscriptReveal({ parts, isReduced }: AgentTranscriptReveal) {
     return (
       <div ref={revealRef} className={styles.transcriptReveal} aria-hidden>
         <div ref={revealTextRef}>
-          {inputValue.slice(0, start)}
-          {isReduced ? (
-            <span className={styles.transcriptFade}>{transcript}</span>
-          ) : segmentGraphemes(transcript).map((character, index) => (
-            <span key={index} className={styles.transcriptCharacter}>{character}</span>
-          ))}
+          {parts.flatMap((part, index) => ('text' in part
+            ? <span key={`text-${index}`}>{part.text}</span>
+            : part.characters.map(({ text, key, isTentative }) => (
+              <span
+                key={key}
+                data-dictated="true"
+                className={buildClassName(
+                  isReduced ? styles.transcriptFade : styles.transcriptCharacter,
+                  isTentative && styles.transcriptTentative,
+                )}
+              >
+                {text}
+              </span>
+            ))))}
         </div>
       </div>
     );
@@ -659,6 +783,7 @@ function AgentInputBar({
 
   return (
     <div ref={wrapperRef} className={styles.wrapper}>
+      {backdrop}
       {dictationNotice !== undefined && (
         <div className={styles.statusSlot}>
           {dictationNotice}
@@ -706,7 +831,7 @@ function AgentInputBar({
             placeholder={placeholder ?? lang('Ask anything')}
             className={buildClassName(
               styles.input,
-              isDictating && (isDictatingUnderDraft ? styles.inputOverDictation : styles.inputUnderDictation),
+              isDictating && (isDictatingUnderText ? styles.inputOverDictation : styles.inputUnderDictation),
               isMicrophoneButtonOpen && styles.inputWithMicrophone,
               isFieldEndTaken && styles.inputWithSend,
               isMicrophoneButtonOpen && isFieldEndTaken && styles.inputWithMicrophoneAndSend,
@@ -719,7 +844,7 @@ function AgentInputBar({
           />
           {transcriptReveal && renderTranscriptReveal(transcriptReveal)}
           {renderDictation()}
-          {dictation && isRecognizing && (
+          {dictation && isRecognitionShown && (
             // No cross stands at the start while the recording is recognized, so the status starts where the text does
             <span className={buildClassName(styles.dictationRow, styles.dictationRecognizing)} role="status">
               <span className={buildClassName(styles.dictationText, styles.dictationRecognizingText)}>
@@ -765,6 +890,7 @@ function AgentInputBar({
               onClick={handleMicrophoneClick}
             >
               <AgentIcon name="microphone" className={styles.microphoneIcon} />
+              <DictationProgress />
             </button>
           )}
           <button

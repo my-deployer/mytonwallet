@@ -1,7 +1,7 @@
 package io.mywallet.app_air.uisettings.viewControllers.mintCard
 
 import io.mywallet.app_air.walletcore.models.MintCardPayment
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType
 
 /**
  * Whether the answer of a gasless check may go on to the payment it was started for. A swipe, an
@@ -13,9 +13,9 @@ import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
  * [currentPayment] is `null` once the tier can no longer be paid for.
  */
 internal fun isGaslessCheckCurrent(
-    checkedType: ApiMwCardType,
-    boundType: ApiMwCardType,
-    pageType: ApiMwCardType,
+    checkedType: ApiMyWalletCardType,
+    boundType: ApiMyWalletCardType,
+    pageType: ApiMyWalletCardType,
     isAccountActive: Boolean,
     isScreenShown: Boolean,
     checkedPayment: MintCardPayment<*>,

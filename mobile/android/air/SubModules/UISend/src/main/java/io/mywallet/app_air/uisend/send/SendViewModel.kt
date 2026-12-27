@@ -12,13 +12,16 @@ import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.logger.Logger
 import io.mywallet.app_air.walletbasecontext.models.MBaseCurrency
 import io.mywallet.app_air.walletcontext.helpers.DNSHelpers
+import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import io.mywallet.app_air.walletcontext.utils.CoinUtils
 import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.TONCOIN_TOKEN_ID
+import io.mywallet.app_air.walletcore.TON_CHAIN
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.helpers.TokenAmount
 import io.mywallet.app_air.walletcore.helpers.TokenEquivalent
+import io.mywallet.app_air.walletcore.isUtxoChain
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.models.MSavedAddress
@@ -57,12 +60,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 class SendViewModel :
     ViewModel(),
@@ -118,6 +119,8 @@ class SendViewModel :
         val fiatMode: Boolean = false,
         val amountSource: AmountSource = AmountSource.TOKEN,
         val isMax: Boolean = false,
+        // A provider's order amount, which the recipient must get as it is: never raised to Max or cut by the fee
+        val isAmountExact: Boolean = false,
         val binary: String? = null,
         val stateInit: String? = null
     ) {
@@ -132,6 +135,11 @@ class SendViewModel :
 
         internal val isAmountSourceDisplayed: Boolean
             get() = fiatMode == sourceInBaseCurrency
+
+        // Only Max lets the SDK send the full balance with the fee taken out of it. That send carries what the wallet
+        // holds when it executes, funds that arrive after signing among them, so a typed amount goes out as it reads.
+        internal val isSentExactly: Boolean
+            get() = !isMax
 
         val payload: ApiTransferPayload? = when {
             binary != null -> {
@@ -224,16 +232,27 @@ class SendViewModel :
         val state = _inputStateFlow.value
         val previousChain = TokenStore.getToken(state.tokenId)?.mBlockchain?.name
         val nextChain = TokenStore.getToken(tokenId)?.mBlockchain?.name
-        var newState = state.copy(
-            tokenId = tokenId,
-            tokenCodeHash = TokenStore.getToken(tokenId)?.codeHash,
-            destination = resolveDestinationForChainChange(
+        val enteredDestination = getEnteredDestination()
+        // A domain's resolved address holds only on the chain it resolved on, and the wallet of
+        // that address on the next chain would replace the domain the domain-like warning reads
+        val destination = if (previousChain != nextChain &&
+            enteredDestination != state.destination.trim() &&
+            DNSHelpers.isDnsDomain(enteredDestination)
+        ) {
+            enteredDestination
+        } else {
+            resolveDestinationForChainChange(
                 destination = state.destination,
                 destinationAccountId = state.destinationAccountId,
                 previousChain = previousChain,
                 nextChain = nextChain,
                 accounts = WalletCore.getAllAccounts()
-            ),
+            )
+        }
+        var newState = state.copy(
+            tokenId = tokenId,
+            tokenCodeHash = TokenStore.getToken(tokenId)?.codeHash,
+            destination = destination,
             amount = if (state.fiatMode) "" else state.amount,
             amountInBaseCurrency = if (state.fiatMode) state.amountInBaseCurrency else "",
             amountSource = if (state.fiatMode) {
@@ -241,13 +260,15 @@ class SendViewModel :
             } else {
                 AmountSource.TOKEN
             },
-            isMax = false
+            isMax = false,
+            isAmountExact = state.isAmountExact && tokenId == state.tokenId
         )
         newState = newState.updateOtherAmount(resolveInputAmountEquivalent(newState))
         _inputStateFlow.value = newState
     }
 
     fun onInputDestination(destination: String) {
+        val enteredDestination = getEnteredDestination()
         val state = _inputStateFlow.value
         _inputStateFlow.value = state.copy(
             destination = destination,
@@ -255,6 +276,10 @@ class SendViewModel :
                 state.destination == destination
             }
         )
+        if (getEnteredDestination() != enteredDestination) {
+            clearLookup()
+            domainScamWarningConfirmedAccountId = null
+        }
     }
 
     fun onDestinationAccountSelected(accountId: String, destination: String) {
@@ -264,22 +289,25 @@ class SendViewModel :
         )
     }
 
-    fun onInputAmount(amount: String) {
+    fun onInputAmount(amount: String, isExact: Boolean = false) {
         val state = _inputStateFlow.value
         if (amount == state.displayedAmount) return
+        domainScamWarningConfirmedAccountId = null
         var newState = if (state.fiatMode) {
             state.copy(
                 amount = "",
                 amountInBaseCurrency = amount,
                 amountSource = AmountSource.BASE_CURRENCY,
-                isMax = false
+                isMax = false,
+                isAmountExact = isExact
             )
         } else {
             state.copy(
                 amount = amount,
                 amountInBaseCurrency = "",
                 amountSource = AmountSource.TOKEN,
-                isMax = false
+                isMax = false,
+                isAmountExact = isExact
             )
         }
         newState = newState.updateOtherAmount(resolveInputAmountEquivalent(newState))
@@ -287,7 +315,10 @@ class SendViewModel :
     }
 
     fun onInputComment(comment: String) {
-        _inputStateFlow.value = _inputStateFlow.value.copy(comment = comment)
+        val state = _inputStateFlow.value
+        if (comment == state.comment) return
+        domainScamWarningConfirmedAccountId = null
+        _inputStateFlow.value = state.copy(comment = comment)
     }
 
     fun setBinaryData(binary: String) {
@@ -303,7 +334,8 @@ class SendViewModel :
             amount = equivalent.getRaw(false),
             amountInBaseCurrency = equivalent.getRaw(true),
             amountSource = AmountSource.TOKEN,
-            isMax = isMax
+            isMax = isMax,
+            isAmountExact = false
         )
     }
 
@@ -325,6 +357,7 @@ class SendViewModel :
             } ?: BigDecimal.ZERO
             TokenEquivalent.fromToken(tokenPrice, token, amount, WalletCore.baseCurrency)
         }
+        domainScamWarningConfirmedAccountId = null
         onInputTokenAmount(equivalent, true)
     }
 
@@ -339,7 +372,23 @@ class SendViewModel :
     }
 
     fun onShouldEncrypt(shouldEncrypt: Boolean) {
-        _inputStateFlow.value = _inputStateFlow.value.copy(shouldEncrypt = shouldEncrypt)
+        val state = _inputStateFlow.value
+        if (shouldEncrypt == state.shouldEncrypt) return
+        domainScamWarningConfirmedAccountId = null
+        _inputStateFlow.value = state.copy(shouldEncrypt = shouldEncrypt)
+    }
+
+    /**
+     * The sender whose Continue in the domain-like warning holds until the address, amount,
+     * comment or encryption changes. Another sender's "Allow Suspicious Actions" may forbid it.
+     */
+    private var domainScamWarningConfirmedAccountId: String? = null
+
+    fun didConfirmDomainScamWarning(accountId: String?) =
+        accountId != null && accountId == domainScamWarningConfirmedAccountId
+
+    fun confirmDomainScamWarning(accountId: String?) {
+        domainScamWarningConfirmedAccountId = accountId
     }
 
     /* Input Full */
@@ -365,37 +414,84 @@ class SendViewModel :
     private val _addressInfoFlow = MutableStateFlow<AddressInfo?>(null)
     val addressInfoFlow = _addressInfoFlow.asStateFlow()
     private var addressInfoJob: Job? = null
+    private var lookupDestination: String? = null
+    private var lookupChain: MBlockchain? = null
+    private var lookupNetwork: MBlockchainNetwork? = null
 
-    fun onDestinationEntered(address: String) {
-        val destination = address.trim()
-        if (destination.isEmpty()) {
-            _addressInfoFlow.value = null
-            return
-        }
-        val chain = TokenStore.getToken(getTokenId())?.mBlockchain ?: MBlockchain.ton
-        val destinationAccountId = _inputStateFlow.value.destinationAccountId
+    private fun getFormChain() = TokenStore.getToken(getTokenId())?.mBlockchain ?: MBlockchain.ton
+
+    private fun isLookupForCurrentForm() = lookupChain == getFormChain() &&
+        lookupNetwork == AccountStore.activeAccount?.network
+
+    /** The memo gate and the scam mark read the stored lookup without checking its input */
+    private fun clearLookup() {
         addressInfoJob?.cancel()
-        addressInfoJob = viewModelScope.launch {
-            val info = fetchAddressInfo(chain, destination, destinationAccountId)
-            val currentState = _inputStateFlow.value
-            if (currentState.destination.trim() == destination &&
-                TokenStore.getToken(currentState.tokenId)?.mBlockchain == chain
-            ) {
-                _inputStateFlow.value = currentState.copy(
-                    destinationAccountId = info?.accountId ?: currentState.destinationAccountId
-                )
-            }
-            _addressInfoFlow.emit(info)
+        _addressInfoFlow.value = null
+        lookupDestination = null
+    }
+
+    /**
+     * The lookup of the entered destination, when [address] is the other address it resolved to
+     * on the form's chain and network
+     */
+    fun getLookupResolvedTo(address: String): AddressInfo? {
+        val info = _addressInfoFlow.value ?: return null
+        return info.takeIf {
+            it.input != address && it.resolvedAddress == address && isLookupForCurrentForm()
         }
     }
 
-    val memoRequiredFlow = addressInfoFlow
-        .map { info -> info?.isMemoRequired == true }
-        .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+    fun onDestinationEntered(address: String) {
+        val destination = address.trim()
+        clearLookup()
+        if (destination.isEmpty()) return
+        lookupDestination = destination
+        val chain = getFormChain()
+        lookupChain = chain
+        val network = AccountStore.activeAccount?.network
+        lookupNetwork = network
+        val destinationAccountId = _inputStateFlow.value.destinationAccountId
+        addressInfoJob = viewModelScope.launch {
+            val info = fetchAddressInfo(chain, network, destination, destinationAccountId)
+            val currentState = _inputStateFlow.value
+            if (currentState.destination.trim() != destination ||
+                TokenStore.getToken(currentState.tokenId)?.mBlockchain != chain ||
+                AccountStore.activeAccount?.network != network
+            ) {
+                return@launch
+            }
+            _inputStateFlow.value = currentState.copy(
+                destinationAccountId = info?.accountId ?: currentState.destinationAccountId
+            )
+            _addressInfoFlow.value = info
+        }
+    }
+
+    /**
+     * The destination as the user entered it: a domain stays the domain after its resolved
+     * address replaces it in the field
+     */
+    fun getEnteredDestination(): String {
+        val destination = _inputStateFlow.value.destination.trim()
+        val entered = lookupDestination ?: return destination
+        val resolved = _addressInfoFlow.value?.takeIf { it.input == entered }?.resolvedAddress
+        return if (destination == resolved) entered else destination
+    }
+
+    /**
+     * The entered destination, when its lookup was made for another chain or network than the
+     * form's: a domain's resolved address holds only on that chain and network, and a lookup that
+     * ends after a switch is dropped
+     */
+    fun getDestinationToLookUpAgain(): String? {
+        val entered = lookupDestination ?: return null
+        if (isLookupForCurrentForm()) return null
+        return entered.takeIf { it == getEnteredDestination() }
+    }
 
     private suspend fun fetchAddressInfo(
         chain: MBlockchain,
+        network: MBlockchainNetwork?,
         destination: String,
         destinationAccountId: String?
     ): AddressInfo? {
@@ -445,26 +541,23 @@ class SendViewModel :
         val isValid =
             chain.isValidAddress(destination) ||
                 (chain == MBlockchain.ton && DNSHelpers.isDnsDomain(destination))
-        if (!isValid) return null
-        val network = AccountStore.activeAccount?.network ?: return null
+        if (!isValid || network == null) return null
         return try {
-            val result = withTimeoutOrNull(100) {
-                WalletCore.call(
-                    ApiMethod.WalletData.GetAddressInfo(
-                        chain = chain,
-                        network = network,
-                        addressOrDomain = destination
-                    )
+            val result = WalletCore.call(
+                ApiMethod.WalletData.GetAddressInfo(
+                    chain = chain,
+                    network = network,
+                    addressOrDomain = destination
                 )
-            }
+            )
             AddressInfo(
                 chain = chain,
                 input = destination,
-                resolvedAddress = result?.resolvedAddress,
-                addressName = result?.addressName,
-                isMemoRequired = result?.isMemoRequired,
-                isScam = result?.isScam,
-                error = result?.error
+                resolvedAddress = result.resolvedAddress,
+                addressName = result.addressName,
+                isMemoRequired = result.isMemoRequired,
+                isScam = result.isScam,
+                error = result.error
             )
         } catch (e: CancellationException) {
             throw e
@@ -480,12 +573,20 @@ class SendViewModel :
     sealed class InputStateFull {
         abstract val wallet: CurrentWalletState
         abstract val input: InputStateRaw
+        abstract val chain: MBlockchain?
+
+        /** What the engine says about a recipient holds for one address on one chain and network */
+        fun hasSameRecipient(other: InputStateFull) =
+            input.destination == other.input.destination &&
+                chain == other.chain &&
+                MBlockchainNetwork.ofAccountId(wallet.accountId) ==
+                MBlockchainNetwork.ofAccountId(other.wallet.accountId)
 
         data class Complete(
             override val wallet: CurrentWalletState,
             override val input: InputStateRaw,
             val token: ApiTokenWithPrice,
-            val chain: MBlockchain,
+            override val chain: MBlockchain,
             val tokenNative: ApiTokenWithPrice,
             val baseCurrency: MBaseCurrency
         ) : InputStateFull() {
@@ -521,7 +622,8 @@ class SendViewModel :
                     (amount.amountInteger > balance.amountInteger)
 
             val key =
-                "${token.tokenId}_${input.destination}_${amount}_${balance}_${input.shouldEncrypt}_${input.comment}"
+                "${token.tokenId}_${input.destination}_${amount}_${balance}_" +
+                    "${input.shouldEncrypt}_${input.comment}_${input.isSentExactly}"
         }
 
         data class Incomplete(
@@ -529,7 +631,9 @@ class SendViewModel :
             override val input: InputStateRaw,
             val token: ApiTokenWithPrice?,
             val baseCurrency: MBaseCurrency?
-        ) : InputStateFull()
+        ) : InputStateFull() {
+            override val chain: MBlockchain? = token?.mBlockchain
+        }
 
         companion object {
             fun of(
@@ -592,6 +696,8 @@ class SendViewModel :
         abstract val dieselStatus: MDieselStatus?
         abstract val explainedFee: MExplainedTransferFee?
         abstract val showingFee: MFee?
+        abstract val isMemoRequired: Boolean?
+        abstract val isScam: Boolean?
 
         data class Error(
             override val request: InputStateFull.Complete,
@@ -600,18 +706,20 @@ class SendViewModel :
             override val maxToSend: TokenEquivalent?,
             override val dieselStatus: MDieselStatus?,
             override val explainedFee: MExplainedTransferFee?,
-            override val showingFee: MFee?
+            override val showingFee: MFee?,
+            override val isMemoRequired: Boolean?,
+            override val isScam: Boolean?
         ) : DraftResult()
 
         data class Result(
             override val request: InputStateFull.Complete,
             val fee: BigInteger?,
             val addressName: String?,
-            val isScam: Boolean?,
+            override val isScam: Boolean?,
             val resolvedAddress: String?,
             val isToAddressNew: Boolean?,
             val isBounceable: Boolean?,
-            val isMemoRequired: Boolean?,
+            override val isMemoRequired: Boolean?,
             val diesel: MTransferDiesel?,
             val dieselAmount: BigInteger?,
             override val explainedFee: MExplainedTransferFee?,
@@ -635,11 +743,12 @@ class SendViewModel :
             } else {
                 null
             }
+        val canTransferFullBalance = explainedFee?.canTransferFullBalance ?: false
         val maxToSend = TransferHelpers.getMaxTransferAmount(
             req.wallet.balances[req.token.tokenId],
             isNativeToken,
             explainedFee?.fullFee?.terms,
-            explainedFee?.canTransferFullBalance ?: false
+            canTransferFullBalance
         )
         val maxToSendEquivalent = if (maxToSend == null) {
             prevMaxToSendEquivalent
@@ -651,28 +760,33 @@ class SendViewModel :
                 currency = req.baseCurrency
             )
         }
-        if (req.input.isMax && req.amount.amountInteger != maxToSend &&
-            maxToSendEquivalent != null
-        ) {
-            onInputTokenAmount(maxToSendEquivalent, true)
-        } else {
-            val balance = req.wallet.balances[req.token.tokenId]
-            val amount = req.amount.amountInteger
-            val fullFee =
-                TransferHelpers.getFullTransferFee(explainedFee?.fullFee?.terms, isNativeToken)
-            if (balance != null && fullFee != null && fullFee < balance && amount <= balance &&
-                amount + fullFee > balance
+        // The amount is adjusted only for the input the draft was made for: the user may have
+        // typed since the request, and the next draft adjusts that input
+        if (_inputStateFlow.value == req.input) {
+            if (req.input.isMax && req.amount.amountInteger != maxToSend &&
+                maxToSendEquivalent != null
             ) {
-                val adjustedAmount = balance - fullFee
-                onInputTokenAmount(
-                    TokenEquivalent.fromToken(
-                        price = req.tokenPrice,
-                        token = req.token,
-                        amount = adjustedAmount,
-                        currency = req.baseCurrency
-                    ),
-                    false
-                )
+                onInputTokenAmount(maxToSendEquivalent, true)
+            } else if (!req.input.isAmountExact && !canTransferFullBalance) {
+                // Where Max is the full balance, a typed amount that leaves too little for the fee stays as it is, and
+                // the SDK refuses it as an insufficient fee until the user chooses Max (`isSentExactly`)
+                val balance = req.wallet.balances[req.token.tokenId]
+                val amount = req.amount.amountInteger
+                val fullFee =
+                    TransferHelpers.getFullTransferFee(explainedFee?.fullFee?.terms, isNativeToken)
+                if (balance != null && fullFee != null && fullFee < balance && amount <= balance &&
+                    amount + fullFee > balance
+                ) {
+                    onInputTokenAmount(
+                        TokenEquivalent.fromToken(
+                            price = req.tokenPrice,
+                            token = req.token,
+                            amount = balance - fullFee,
+                            currency = req.baseCurrency
+                        ),
+                        false
+                    )
+                }
             }
         }
 
@@ -684,7 +798,9 @@ class SendViewModel :
                 maxToSend = maxToSendEquivalent,
                 dieselStatus = draft.diesel?.status,
                 explainedFee = explainedFee,
-                showingFee = showingFee(req, draft, explainedFee)
+                showingFee = showingFee(req, draft, explainedFee),
+                isMemoRequired = draft.isMemoRequired,
+                isScam = draft.isScam
             )
         }
         return DraftResult.Result(
@@ -723,7 +839,15 @@ class SendViewModel :
 
                         allowGasless = true,
 
-                        payload = req.input.payload
+                        payload = req.input.payload,
+                        isAmountExact = isDraftAmountExact(
+                            input = req.input,
+                            chain = req.chain.name,
+                            isNativeToken = req.token.tokenId == req.tokenNative.tokenId,
+                            amount = req.amount.amountInteger,
+                            balance = req.wallet.balances[req.token.tokenId],
+                            account = AccountStore.accountById(req.wallet.accountId)
+                        )
                     )
                 )
             )
@@ -735,6 +859,8 @@ class SendViewModel :
             var dieselStatus: MDieselStatus? = null
             var explainedFee: MExplainedTransferFee? = null
             var showingFee: MFee? = null
+            var isMemoRequired: Boolean? = null
+            var isScam: Boolean? = null
             (e as? JSWebViewBridge.ApiError)?.parsedResult?.let { parsedResult ->
                 (parsedResult as? MApiCheckTransactionDraftResult)?.let { draft ->
                     draft.error?.toErrorDialogMessage?.let { errorMessage ->
@@ -759,6 +885,8 @@ class SendViewModel :
                     dieselStatus = draft.dieselStatus
                     explainedFee = draft.explainedFee
                     showingFee = draft.showingFee
+                    isMemoRequired = draft.isMemoRequired
+                    isScam = draft.isScam
                 }
             }
             return DraftResult.Error(
@@ -768,7 +896,9 @@ class SendViewModel :
                 maxToSend = maxToSend,
                 dieselStatus = dieselStatus,
                 explainedFee = explainedFee,
-                showingFee = showingFee
+                showingFee = showingFee,
+                isMemoRequired = isMemoRequired,
+                isScam = isScam
             )
         }
     }
@@ -780,36 +910,8 @@ class SendViewModel :
         data object MissingResolvedAddress : TransferPreparation
     }
 
-    fun prepareTransfer(data: DraftResult.Result, enclaveToken: String): TransferPreparation {
-        val request = data.request
-        val diesel = data.diesel
-        val resolvedAddress = data.resolvedAddress
-            ?: return TransferPreparation.MissingResolvedAddress
-        return TransferPreparation.Ready(
-            chain = request.chain,
-            options = MApiSubmitTransferOptions(
-                accountId = request.wallet.accountId,
-                toAddress = resolvedAddress,
-                comment = request.input.binary ?: request.input.comment,
-                payload = request.input.payload,
-                stateInit = request.input.stateInit,
-                tokenAddress = if (!request.token.isBlockchainNative) {
-                    request.token.tokenAddress
-                } else {
-                    null
-                },
-                enclaveToken = enclaveToken,
-                amount = request.amount.amountInteger,
-                fee = data.explainedFee?.fullFee?.nativeSum ?: data.fee,
-                noFeeCheck = true,
-                realFee = data.explainedFee?.realFee?.nativeSum,
-                isGasless = data.explainedFee?.isGasless,
-                dieselAmount = data.dieselAmount,
-                isGaslessWithStars = diesel?.status == MDieselStatus.STARS_FEE,
-                gaslessTransaction = diesel?.transaction
-            )
-        )
-    }
+    fun prepareTransfer(data: DraftResult.Result, enclaveToken: String): TransferPreparation =
+        transferPreparation(data, enclaveToken)
 
     fun getTokenId(): String = _inputStateFlow.value.tokenId
 
@@ -872,8 +974,16 @@ class SendViewModel :
         internal val inputState: InputStateFull,
         internal val draft: DraftResult?,
         val uiAddressSearch: AddressSearchState,
-        val isMemoRequired: Boolean
+        private val addressInfo: AddressInfo?
     ) {
+        private val recipientDraft = draft?.takeIf { it.request.hasSameRecipient(inputState) }
+
+        // The lookup names a saved address or an own wallet without asking the engine, and an address left without Enter
+        // has no lookup. The draft checks every recipient, so either answer counts.
+        val isMemoRequired = addressInfo?.isMemoRequired == true ||
+            recipientDraft?.isMemoRequired == true
+        val isScamRecipient = addressInfo?.isScam == true || recipientDraft?.isScam == true
+
         val uiInput: TokenAmountInputView.State = buildUiInputState(inputState, draft)
         val uiButton: ButtonState = buildUiButtonState(inputState, draft, isMemoRequired)
     }
@@ -883,13 +993,13 @@ class SendViewModel :
         draftFlow,
         otherAccountsFlow,
         savedAddressesFlow,
-        memoRequiredFlow
-    ) { input, draft, otherAccounts, savedAddresses, memoRequired ->
+        addressInfoFlow
+    ) { input, draft, otherAccounts, savedAddresses, addressInfo ->
         UiState(
             input,
             draft,
             AddressSearchState(otherAccounts.isNotEmpty() || savedAddresses.isNotEmpty()),
-            memoRequired
+            addressInfo
         )
     }
 
@@ -902,7 +1012,11 @@ class SendViewModel :
 
     init {
         WalletCore.registerObserver(this)
-        collectFlow(uiStateFlow) { lastUiState = it }
+        collectFlow(uiStateFlow) {
+            lastUiState = it
+            // An exchange cannot read an encrypted memo
+            if (it.isMemoRequired && _inputStateFlow.value.shouldEncrypt) onShouldEncrypt(false)
+        }
     }
 
     override fun onCleared() {
@@ -911,6 +1025,32 @@ class SendViewModel :
     }
 
     fun getConfirmationPageConfig(): DraftResult.Result? = lastUiState?.draft as? DraftResult.Result
+
+    /**
+     * The draft review opens with, while [uiState] is ready to send and its draft was made for
+     * [accountId] and the inputs as they are now. A lookup that ends while a dialog is open can
+     * change the address after Continue, and the last draft would skip the memo gate.
+     */
+    fun getReadyConfirmationPageConfig(uiState: UiState?, accountId: String): DraftResult.Result? {
+        if (uiState == null) return null
+        val input = _inputStateFlow.value
+        val draft = uiState.draft as? DraftResult.Result ?: return null
+        val isCurrent = uiState.uiButton.status == ButtonStatus.Ready &&
+            uiState.inputState.input == input &&
+            uiState.inputState.wallet.accountId == accountId &&
+            draft.request.wallet.accountId == accountId &&
+            AccountStore.activeAccountId == accountId
+        if (!isCurrent) return null
+        // The memo gate of the last state may not have seen a lookup that just ended
+        val isMemoRequired = _addressInfoFlow.value?.isMemoRequired == true ||
+            draft.isMemoRequired == true
+        if (isMemoRequired && input.binary == null &&
+            (input.comment.isBlank() || input.shouldEncrypt)
+        ) {
+            return null
+        }
+        return draft
+    }
 
     override fun onWalletEvent(walletEvent: WalletEvent) {
         when (walletEvent) {
@@ -926,6 +1066,84 @@ class SendViewModel :
     }
 
     companion object {
+        internal fun transferPreparation(
+            data: DraftResult.Result,
+            enclaveToken: String
+        ): TransferPreparation {
+            val request = data.request
+            val diesel = data.diesel
+            val resolvedAddress = data.resolvedAddress
+                ?: return TransferPreparation.MissingResolvedAddress
+            val fee = data.explainedFee?.fullFee?.nativeSum ?: data.fee
+            val amount = request.amount.amountInteger
+            // The SDK prices a UTXO send of the whole balance again at submission, which can change what the recipient
+            // gets after the user confirmed. The balance less the quoted fee goes out as its confirmed sweep instead,
+            // which spends every output and pays exactly the fee shown.
+            val utxoFullBalanceFee = fee?.takeIf {
+                it > BigInteger.ZERO && it < amount &&
+                    amount == request.balance.amountInteger &&
+                    data.explainedFee?.canTransferFullBalance == true &&
+                    !request.input.isSentExactly &&
+                    isUtxoChain(request.chain)
+            }
+            // The SDK takes a TON Max's fee from the amount only while the balance it reads at submission still equals
+            // the amount. Once funds arrive or leave after review, the fee comes on top, and only its fee check refuses
+            // a transfer the balance no longer covers before it is broadcast.
+            val isTonMax = request.chain.name == TON_CHAIN && request.token.isBlockchainNative &&
+                !request.input.isSentExactly
+            return TransferPreparation.Ready(
+                chain = request.chain,
+                options = MApiSubmitTransferOptions(
+                    accountId = request.wallet.accountId,
+                    toAddress = resolvedAddress,
+                    comment = request.input.binary ?: request.input.comment,
+                    payload = request.input.payload,
+                    stateInit = request.input.stateInit,
+                    tokenAddress = if (!request.token.isBlockchainNative) {
+                        request.token.tokenAddress
+                    } else {
+                        null
+                    },
+                    enclaveToken = enclaveToken,
+                    amount = if (utxoFullBalanceFee !=
+                        null
+                    ) {
+                        amount - utxoFullBalanceFee
+                    } else {
+                        amount
+                    },
+                    isAmountExact = request.input.isSentExactly,
+                    fee = fee,
+                    noFeeCheck = !isTonMax,
+                    realFee = data.explainedFee?.realFee?.nativeSum,
+                    isGasless = data.explainedFee?.isGasless,
+                    dieselAmount = data.dieselAmount,
+                    isGaslessWithStars = diesel?.status == MDieselStatus.STARS_FEE,
+                    gaslessTransaction = diesel?.transaction
+                )
+            )
+        }
+
+        // A draft's amount is as exact as its submission's, except a typed whole balance of a two-factor TON wallet
+        // with no payload or state init. Such a wallet never sends the full balance, and the SDK prices its refill
+        // for that draft only when the amount is not exact; with the fee the amount is lowered to the balance less
+        // the fee, as Max is. A provider's order stays exact, and the submission still sends the amount as it reads
+        // (`isSentExactly`).
+        internal fun isDraftAmountExact(
+            input: InputStateRaw,
+            chain: String,
+            isNativeToken: Boolean,
+            amount: BigInteger,
+            balance: BigInteger?,
+            account: MAccount?
+        ): Boolean {
+            if (!input.isSentExactly || input.isAmountExact) return input.isSentExactly
+            val isPlainTwoFactorTonBalance = chain == TON_CHAIN && isNativeToken &&
+                input.payload == null && input.stateInit == null && amount == balance &&
+                account?.byChain?.get(TON_CHAIN)?.mfa != null
+            return !isPlainTwoFactorTonBalance
+        }
+
         internal fun resolveDestinationForChainChange(
             destination: String,
             destinationAccountId: String? = null,
@@ -1009,7 +1227,8 @@ class SendViewModel :
                     ?: BigInteger.ZERO,
                 transferAmount = state.amount.amountInteger,
                 fullFee = estimated.explainedFee?.fullFee?.terms,
-                canTransferFullBalance = estimated.explainedFee?.canTransferFullBalance ?: false,
+                canTransferFullBalance = estimated.explainedFee?.canTransferFullBalance == true &&
+                    !state.input.isSentExactly,
                 dieselStatus = estimated.dieselStatus
             )
             val maxToSend = if (tokenIdChanged) {
@@ -1123,6 +1342,9 @@ class SendViewModel :
                             )
                         )
                     }
+                    if (draft.dieselStatus == MDieselStatus.PENDING_PREVIOUS) {
+                        return pendingPreviousDieselButtonState()
+                    }
                     return ButtonState(
                         ButtonStatus.NotEnoughNativeToken,
                         LocaleController.getString("Insufficient Fee")
@@ -1170,10 +1392,7 @@ class SendViewModel :
                     }
                 }
                 if (draft.dieselStatus == MDieselStatus.PENDING_PREVIOUS) {
-                    return ButtonState(
-                        ButtonStatus.PendingPreviousDiesel,
-                        LocaleController.getString("Pending previous fee")
-                    )
+                    return pendingPreviousDieselButtonState()
                 }
             }
 
@@ -1182,6 +1401,11 @@ class SendViewModel :
                 LocaleController.getString("Continue")
             )
         }
+
+        private fun pendingPreviousDieselButtonState() = ButtonState(
+            ButtonStatus.PendingPreviousDiesel,
+            LocaleController.getString("Pending previous fee")
+        )
     }
 
     /* UI Events */

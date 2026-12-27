@@ -6,8 +6,9 @@ import { ApiCommonError } from '../../types';
 import { raceWithAbortSignal, throwIfAborted } from '../../../util/abortSignal';
 import { getDnsDomainZone, isTonChainDns } from '../../../util/dns';
 import { dnsResolve } from './util/dns';
+import { TonGetMethodError } from './util/TonClient';
 import { getTonClient, toBase64Address } from './util/tonCore';
-import { getIsKnownAddressListLoaded, getKnownAddressInfo } from '../../common/addresses';
+import { getIsKnownAddressListLoaded, getKnownAddressInfo, waitForKnownAddressList } from '../../common/addresses';
 import { DnsCategory } from './constants';
 import { fetchAddressBook } from './toncenter';
 
@@ -47,6 +48,9 @@ export async function resolveAddress(
   } catch {
     return { error: ApiCommonError.InvalidAddress };
   }
+
+  // A form may never recheck an unchanged recipient, so a flag missed before the list loads would stay missing
+  await raceWithAbortSignal(waitForKnownAddressList, signal);
   const known = getKnownAddressInfo(normalizedAddress);
   // Read together with the lookup, so a list that arrives later cannot make the missing flags look checked
   const isKnownAddressListMissing = !getIsKnownAddressListLoaded() || undefined;
@@ -54,8 +58,9 @@ export async function resolveAddress(
   if (known) {
     return {
       address,
-      ...known,
       name: domain ?? known.name,
+      isMemoRequired: known.isMemoRequired,
+      isScam: known.isScam,
       isKnownAddressListMissing,
     };
   }
@@ -82,9 +87,9 @@ export async function resolveAddressByDomain(network: ApiNetwork, domain: string
     }
 
     return toBase64Address(result, undefined, network);
-  } catch (err: any) {
+  } catch (err) {
     throwIfAborted(signal);
-    if (!err.message?.includes('exit_code')) {
+    if (!(err instanceof TonGetMethodError)) {
       throw err;
     }
     return undefined;

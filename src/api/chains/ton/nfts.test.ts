@@ -82,7 +82,7 @@ const RAW_NFT_ADDRESS_2 = '0:2485DF4016504E8893F093C8D917D275B96DADE7A2D4F201024
 const RAW_NFT_ADDRESS_3 = `0:${'A'.repeat(64)}`;
 const RAW_NFT_ADDRESS_4 = `0:${'B'.repeat(64)}`;
 const RAW_COLLECTION_ADDRESS = '0:4357CFBB796F7E1CD0FF86111FEA43EAFF16A6184265FAA6A7BBC085CB550F2D';
-const RAW_MW_CARDS_COLLECTION = '0:901362FD85FC31D55F2C82617D91EADA1F1D6B34AF559A047572D56F20D046CA';
+const RAW_MYWALLET_CARDS_COLLECTION = '0:901362FD85FC31D55F2C82617D91EADA1F1D6B34AF559A047572D56F20D046CA';
 const PROXIED_MEDIUM = 'https://imgproxy.toncenter.com/signature/pr:medium/encoded';
 
 const mockedFetchNftItems = jest.mocked(fetchNftItems);
@@ -145,7 +145,7 @@ describe('getAccountNfts', () => {
     // The batch is full, so pagination must continue even though one entry yields no NFT
     mockedFetchNftItems
       .mockResolvedValueOnce(makeResponse(
-        [makeItem(RAW_NFT_ADDRESS), makeItem(RAW_NFT_ADDRESS_2, { collection_address: RAW_MW_CARDS_COLLECTION })],
+        [makeItem(RAW_NFT_ADDRESS), makeItem(RAW_NFT_ADDRESS_2, { collection_address: RAW_MYWALLET_CARDS_COLLECTION })],
         [RAW_NFT_ADDRESS], // The card has no metadata
       ))
       .mockResolvedValueOnce(makeResponse([makeItem(RAW_NFT_ADDRESS_2)]));
@@ -608,7 +608,7 @@ describe('NFT sync parsing and updates', () => {
       return Promise.resolve();
     });
     const metadata = makeMetadata([RAW_NFT_ADDRESS]);
-    metadata[RAW_NFT_ADDRESS].token_info[0].name = 'Fresh metadata';
+    Object.assign(metadata[RAW_NFT_ADDRESS].token_info[0], { name: 'Fresh metadata' });
     jest.mocked(callBackendGet).mockResolvedValueOnce({
       status: 200,
       json: () => Promise.resolve({
@@ -654,7 +654,7 @@ describe('NFT sync parsing and updates', () => {
       makeItem(RAW_NFT_ADDRESS_4),
     ]);
     const metadata = makeMetadata([RAW_NFT_ADDRESS, RAW_NFT_ADDRESS_3, RAW_NFT_ADDRESS_4]);
-    metadata[RAW_NFT_ADDRESS].token_info[0].name = 'Updated NFT';
+    Object.assign(metadata[RAW_NFT_ADDRESS].token_info[0], { name: 'Updated NFT' });
     metadata[RAW_NFT_ADDRESS_4].token_info = [{ type: 'nft_items', is_scam: true }];
     snapshot.metadata = metadata;
     syncClient.sync.mockResolvedValueOnce({

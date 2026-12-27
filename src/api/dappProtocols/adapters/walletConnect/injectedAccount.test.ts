@@ -11,7 +11,11 @@ import { getAccountChains } from './namespaces';
 
 jest.mock('@reown/walletkit', () => ({}));
 jest.mock('@walletconnect/core', () => ({}));
-jest.mock('@walletconnect/utils', () => ({ buildApprovedNamespaces: () => ({}) }));
+jest.mock('@walletconnect/utils', () => ({
+  buildApprovedNamespaces: () => ({}),
+  mergeRequiredAndOptionalNamespaces: jest.requireActual('@walletconnect/utils').mergeRequiredAndOptionalNamespaces,
+  normalizeNamespaces: jest.requireActual('@walletconnect/utils').normalizeNamespaces,
+}));
 jest.mock('../../../../config', () => ({
   ...jest.requireActual('../../../../config'),
   WALLET_CONNECT_PROJECT_ID: '',
@@ -129,7 +133,11 @@ it('asks to connect the requested wallet instead of silently reusing another wal
   const result = await adapter.connect({ url: URL, accountId: CURRENT_ACCOUNT }, connectMessage, 1);
 
   expect(result).toMatchObject({ success: true, session: { accountId: CURRENT_ACCOUNT } });
-  expect(updates).toContainEqual(expect.objectContaining({ type: 'dappConnect', accountId: CURRENT_ACCOUNT }));
+  expect(updates).toContainEqual(expect.objectContaining({
+    type: 'dappConnect',
+    accountId: CURRENT_ACCOUNT,
+    dapp: expect.objectContaining({ chains: [{ chain: 'ethereum', network: 'mainnet', address: ADDRESS }] }),
+  }));
   expect(getDapp).toHaveBeenCalledWith(CURRENT_ACCOUNT, URL, 'jsbridge');
   expect(findLastConnectedAccount).not.toHaveBeenCalled();
   expect(addDapp).toHaveBeenCalledWith(CURRENT_ACCOUNT, expect.objectContaining({ url: URL }), 'jsbridge');
@@ -236,6 +244,7 @@ describe('transaction previews', () => {
     toAddress: '',
     amount: 0n,
     rawPayload,
+    isUnknown: false,
     isDangerous: false,
     normalizedAddress: '',
     displayedToAddress: '',
@@ -333,16 +342,16 @@ describe('transaction previews', () => {
     expect(result.success).toBe(true);
     const confirmation = updates.find((update) => update.type === 'dappSendTransactions');
     expect(confirmation).toMatchObject({
-      transactions: [transfers[0], { ...transfers[1], isDangerous: true }],
+      transactions: [transfers[0], { ...transfers[1], isUnknown: true }],
       emulation: undefined,
       shouldHideTransfers: true,
     });
   });
 
-  it('signs each batch transaction once in order and preserves danger from any parsed transfer', async () => {
+  it('signs each batch transaction once in order and preserves the unknown mark of any parsed transfer', async () => {
     parseTransactionForPreview.mockReset()
       .mockResolvedValueOnce({
-        transfers: [transfers[0], { ...transfers[0], isDangerous: true }],
+        transfers: [transfers[0], { ...transfers[0], isUnknown: true }],
         emulation: emulations[0],
       })
       .mockResolvedValueOnce({ transfers: [transfers[1]], emulation: emulations[1] });
@@ -359,11 +368,11 @@ describe('transaction previews', () => {
       },
     });
     expect(updates.find((update) => update.type === 'dappSendTransactions')).toMatchObject({
-      transactions: [{ ...transfers[0], isDangerous: true }, transfers[1]],
+      transactions: [{ ...transfers[0], isUnknown: true }, transfers[1]],
     });
   });
 
-  it('keeps one dangerous transfer for an unpreviewed batch transaction with multiple transfers', async () => {
+  it('keeps one unknown transfer for an unpreviewed batch transaction with multiple transfers', async () => {
     parseTransactionForPreview.mockReset()
       .mockResolvedValueOnce({ transfers: [transfers[0], { ...transfers[0] }] })
       .mockResolvedValueOnce({ transfers: [transfers[1]], emulation: emulations[1] });
@@ -373,7 +382,7 @@ describe('transaction previews', () => {
 
     expect(result.success).toBe(true);
     expect(updates.find((update) => update.type === 'dappSendTransactions')).toMatchObject({
-      transactions: [{ ...transfers[0], isDangerous: true }, transfers[1]],
+      transactions: [{ ...transfers[0], isUnknown: true }, transfers[1]],
       emulation: undefined,
     });
   });

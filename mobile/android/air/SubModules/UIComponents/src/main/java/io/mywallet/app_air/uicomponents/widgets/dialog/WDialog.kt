@@ -48,6 +48,7 @@ class WDialog(private val customView: ViewGroup, private val config: Config) : I
     )
 
     private var isPresented: Boolean = false
+    private var isWaitingForUnlock = false
     private var fullHeight: Int = 0
     private var isAnimating = true
     private var isDismissing = false
@@ -214,7 +215,15 @@ class WDialog(private val customView: ViewGroup, private val config: Config) : I
         if (viewController.isDisappeared) return false
         // The window view also hosts the chrome of nested navigation (tab headers, search),
         // so the overlay dims it together with the content.
-        val parentView = viewController.window?.windowView ?: return false
+        val window = viewController.window ?: return false
+        val parentView = window.windowView
+        // A dialog is drawn over every screen, so one from a screen under the lock waits for the unlock.
+        if (viewController.navigationController?.isAppLock != true &&
+            window.deferUntilUnlocked { presentAfterUnlock(viewController) }
+        ) {
+            isWaitingForUnlock = true
+            return true
+        }
         isPresented = true
         viewController.addActiveDialog(this)
         PopupHelpers.popupShown(this)
@@ -285,6 +294,12 @@ class WDialog(private val customView: ViewGroup, private val config: Config) : I
         return true
     }
 
+    private fun presentAfterUnlock(viewController: WViewController) {
+        if (isDismissing) return
+        // The screen may have closed under the lock. Its caller still waits for an answer.
+        if (!presentOn(viewController)) dismiss()
+    }
+
     val keyboardTop: Int
         get() {
             val viewController = parentViewController.get() ?: return 0
@@ -314,8 +329,13 @@ class WDialog(private val customView: ViewGroup, private val config: Config) : I
     }
 
     override fun dismiss() {
-        if (!isPresented) throw Exception("WDialog is not presented yet")
         if (isDismissing) return
+        if (!isPresented) {
+            if (!isWaitingForUnlock) throw Exception("WDialog is not presented yet")
+            isDismissing = true
+            onDismissListener?.invoke()
+            return
+        }
         isDismissing = true
         val fromHeight = presentAnimator?.let { it.animatedValue as Int } ?: contentView.height
         presentAnimator?.cancel()
@@ -350,6 +370,14 @@ class WDialog(private val customView: ViewGroup, private val config: Config) : I
 
     fun setOnDismissListener(listener: () -> Unit) {
         onDismissListener = listener
+    }
+
+    internal fun doOnDismiss(action: () -> Unit) {
+        val previous = onDismissListener
+        onDismissListener = {
+            previous?.invoke()
+            action()
+        }
     }
 
     private fun renderFrame(currentHeight: Int) {

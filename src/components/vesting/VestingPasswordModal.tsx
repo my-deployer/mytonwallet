@@ -147,6 +147,7 @@ function VestingPasswordModal({
             operationType="unfreeze"
             error={hasAmountError ? lang('Insufficient Balance for Fee') : error}
             submitLabel={lang('Confirm')}
+            hasSticker
             noAutoConfirm
             onAuthorize={handleAuthorize}
             onCancel={cancelClaimingVesting}

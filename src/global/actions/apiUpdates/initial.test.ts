@@ -5,7 +5,7 @@ import type { ApiUpdate } from '../../../api/types/updates';
 import type { GlobalState } from '../../types';
 import { AppState } from '../../types';
 
-import { MW_CARDS_COLLECTION, TELEGRAM_GIFTS_SUPER_COLLECTION } from '../../../config';
+import { MYWALLET_CARDS_COLLECTION, TELEGRAM_GIFTS_SUPER_COLLECTION } from '../../../config';
 import { callApi, callApiWithThrow } from '../../../api';
 import { persistCache } from '../../cache';
 import { getUpdateStartedAt, setUpdateStartedAt } from '../../helpers/updatingStatus';
@@ -43,12 +43,27 @@ function makeGlobal(currentAccountId: string): GlobalState {
       byAccountId: Object.fromEntries(accountIds.map((id) => [id, {}])),
       orderedAccountIds: accountIds,
     },
-    pushNotifications: { enabledAccounts: [] },
     auth: {},
   } as unknown as GlobalState;
 }
 
 describe('updateAccount api update', () => {
+  it('replaces extension state on its account and clears it without affecting another account', () => {
+    let global = makeGlobal('0-ton-mainnet');
+    for (const id of Object.keys(global.accounts!.byId)) {
+      global.accounts!.byId[id] = { ...global.accounts!.byId[id], byChain: { ton: { address: id } } };
+    }
+    for (const [hasUnknownExtension, isSignatureAllowed] of [[true, true], [true, false], [false, true]]) {
+      const extensionState = { hasUnknownExtension, isSignatureAllowed };
+      getApiUpdateHandler()(global, {}, {
+        type: 'updateAccount', accountId: '0-ton-mainnet', chain: 'ton', extensionState,
+      });
+      global = (setGlobal as jest.Mock).mock.calls.at(-1)![0];
+      expect(global.accounts!.byId['0-ton-mainnet'].byChain.ton?.extensionState).toEqual(extensionState);
+      expect(global.accounts!.byId['0-ton-testnet'].byChain.ton?.extensionState).toBeUndefined();
+    }
+  });
+
   beforeEach(() => {
     (setGlobal as jest.Mock).mockClear();
   });
@@ -101,6 +116,39 @@ describe('updateNfts api update', () => {
     jest.mocked(setGlobal).mockImplementation((global) => {
       jest.mocked(getGlobal).mockReturnValue(global);
     });
+  });
+
+  it('imports the displayed card only for a new profile and respects later resets', () => {
+    const global = makeGlobal(ACCOUNT_ID);
+    const ownerAddress = 'owner';
+    global.accounts!.byId[ACCOUNT_ID].byChain.ton = { address: ownerAddress };
+    const local = makeNft({ collectionAddress: MYWALLET_CARDS_COLLECTION });
+    global.settings.byAccountId[ACCOUNT_ID] = { cardBackgroundNft: local, accentColorNft: local };
+    const empty = {
+      type: 'updateWalletCard', status: 'none', accountId: ACCOUNT_ID, ownerAddress, revision: 0,
+      effects: [],
+    } as const;
+    getApiUpdateHandler()(global, {}, empty);
+    expect(callApi).toHaveBeenCalledWith('changeWalletCard', ACCOUNT_ID, {
+      action: 'adopt', ownerAddress, nftAddress: local.address,
+    });
+    expect(getGlobal().settings.byAccountId[ACCOUNT_ID].syncedCardOwner).toBeUndefined();
+
+    const other = makeNft({ address: 'another', collectionAddress: MYWALLET_CARDS_COLLECTION });
+    getApiUpdateHandler()(getGlobal(), {}, {
+      ...empty, revision: 1, status: 'active', nft: other,
+      effects: [{ type: 'grayscaleHome' }],
+    });
+    expect(getGlobal().byAccountId[ACCOUNT_ID].walletCard?.effects).toEqual([{ type: 'grayscaleHome' }]);
+    expect(getGlobal().settings.byAccountId[ACCOUNT_ID].cardBackgroundNft).toBe(other);
+    getApiUpdateHandler()(getGlobal(), {}, { ...empty, revision: 1, status: 'unverified' });
+    expect(getGlobal().settings.byAccountId[ACCOUNT_ID].cardBackgroundNft).toBe(other);
+    getApiUpdateHandler()(getGlobal(), {}, { ...empty, revision: 2 });
+    expect(getGlobal().byAccountId[ACCOUNT_ID].walletCard?.effects).toEqual([]);
+    expect(getGlobal().settings.byAccountId[ACCOUNT_ID].cardBackgroundNft).toBeUndefined();
+    expect(getGlobal().settings.byAccountId[ACCOUNT_ID].accentColorNft).toBe(local);
+    expect(getGlobal().settings.byAccountId[ACCOUNT_ID].syncedCardOwner).toBe(ownerAddress);
+    expect(callApi).toHaveBeenCalledTimes(1);
   });
 
   it('confirms full NFT coverage only after a successful stream, including an empty stream', () => {
@@ -215,7 +263,7 @@ describe('updateNfts api update', () => {
     const global = makeGlobal(ACCOUNT_ID);
     const otherNft = makeNft({ address: 'other-nft' });
     const oldNft = makeNft({
-      name: 'Old metadata', isHidden: true, collectionAddress: MW_CARDS_COLLECTION,
+      name: 'Old metadata', isHidden: true, collectionAddress: MYWALLET_CARDS_COLLECTION,
       metadata: { mtwCardType: 'standard' },
     });
     global.settings.byAccountId[ACCOUNT_ID].cardBackgroundNft = oldNft;
@@ -227,7 +275,7 @@ describe('updateNfts api update', () => {
       orderedAddresses: [otherNft.address, NFT_ADDRESS],
     };
     const nft = makeNft({
-      name: 'Fresh metadata', isOnSale: true, collectionAddress: MW_CARDS_COLLECTION,
+      name: 'Fresh metadata', isOnSale: true, collectionAddress: MYWALLET_CARDS_COLLECTION,
       metadata: { mtwCardType: 'silver' },
     });
 
@@ -427,7 +475,6 @@ describe('migrateLegacyCoreApplication api update', () => {
       accounts: { byId: {} },
       byAccountId: {},
       settings: { byAccountId: {}, isTestnet: false },
-      pushNotifications: { enabledAccounts: [] },
     } as unknown as GlobalState;
   }
 
@@ -640,6 +687,23 @@ describe('updateConfig api update', () => {
     });
   });
 
+  it('stores the features the backend turns on and forgets the ones it withdraws', () => {
+    const update = {
+      type: 'updateConfig' as const,
+      isLimited: false,
+      isCopyStorageEnabled: false,
+      isAppUpdateRequired: false,
+      seasonalTheme: undefined,
+    };
+    getApiUpdateHandler()(makeGlobalWithRestrictions(), {}, { ...update, enabledFeatures: ['mobileStoreLinks'] });
+    const enabledGlobal = (setGlobal as jest.Mock).mock.calls.at(-1)![0] as GlobalState;
+    expect(enabledGlobal.restrictions.enabledFeatures).toEqual(['mobileStoreLinks']);
+
+    getApiUpdateHandler()(enabledGlobal, {}, update);
+    const updatedGlobal = (setGlobal as jest.Mock).mock.calls.at(-1)![0] as GlobalState;
+    expect(updatedGlobal.restrictions.enabledFeatures).toBeUndefined();
+  });
+
   it.each([false, undefined])('stores the Agent support flag and clears a cached true with %s', (isEnabled) => {
     const update = {
       type: 'updateConfig' as const,
@@ -811,5 +875,86 @@ describe('updatingStatus api update', () => {
 
     now.mockRestore();
     setUpdateStartedAt(accountId, 'balance', undefined);
+  });
+});
+
+describe('updateStateVersion api update', () => {
+  const setIsManualLockActive = jest.fn();
+
+  beforeEach(() => {
+    (setGlobal as jest.Mock).mockClear();
+    setIsManualLockActive.mockClear();
+    jest.mocked(callApi).mockClear();
+  });
+
+  it('keeps the version in the cache that decides on the password at start', () => {
+    getApiUpdateHandler()(makeGlobal('0-ton-mainnet'), { setIsManualLockActive }, {
+      type: 'updateStateVersion', stateVersion: 24,
+    });
+
+    const [updatedGlobal] = (setGlobal as jest.Mock).mock.calls.at(-1)!;
+    expect((updatedGlobal as GlobalState).apiStateVersion).toBe(24);
+    expect(setIsManualLockActive).not.toHaveBeenCalled();
+  });
+
+  it('leaves an unlocked app open when a restarted SDK finds the migration pending', () => {
+    // `setIsAppLockActive({ isActive: false })` stores an unlocked app as an empty value
+    const global = { ...makeGlobal('0-ton-mainnet'), apiStateVersion: 23, isAppLockActive: undefined };
+
+    getApiUpdateHandler()(global, { setIsManualLockActive }, { type: 'updateStateVersion', stateVersion: 23 });
+
+    expect(setIsManualLockActive).not.toHaveBeenCalled();
+  });
+
+  it('lets the held backend requests go when there is no password to ask for', () => {
+    const global = { ...makeGlobal('0-ton-mainnet'), authTypes: undefined, accounts: undefined };
+
+    getApiUpdateHandler()(global, { setIsManualLockActive }, { type: 'updateStateVersion', stateVersion: 23 });
+
+    expect(callApi).toHaveBeenCalledWith('skipSecretMigrations');
+    expect(setIsManualLockActive).not.toHaveBeenCalled();
+  });
+
+  it('keeps the backend requests held for the lock screen when there is a password', () => {
+    const global = { ...makeGlobal('0-ton-mainnet'), apiStateVersion: 23, isAppLockActive: true };
+
+    getApiUpdateHandler()(global, { setIsManualLockActive }, { type: 'updateStateVersion', stateVersion: 23 });
+
+    expect(callApi).not.toHaveBeenCalledWith('skipSecretMigrations');
+  });
+
+  it('lets a new run start after an SDK restart left the earlier one unanswered', () => {
+    const { beginSecretMigrationRun, endSecretMigrationRun } = jest.requireActual('../../helpers/enclave');
+    const staleRun = beginSecretMigrationRun();
+    expect(beginSecretMigrationRun()).toBeUndefined();
+
+    const global = { ...makeGlobal('0-ton-mainnet'), isAppLockActive: true };
+    getApiUpdateHandler()(global, { setIsManualLockActive }, { type: 'updateStateVersion', stateVersion: 23 });
+
+    const run = beginSecretMigrationRun();
+    expect(run).toBeDefined();
+    endSecretMigrationRun(staleRun);
+    expect(beginSecretMigrationRun()).toBeUndefined();
+    endSecretMigrationRun(run);
+  });
+
+  it('keeps a run in flight when the SDK reports the migration finished', () => {
+    const { beginSecretMigrationRun, endSecretMigrationRun } = jest.requireActual('../../helpers/enclave');
+    const run = beginSecretMigrationRun();
+
+    getApiUpdateHandler()(makeGlobal('0-ton-mainnet'), { setIsManualLockActive }, {
+      type: 'updateStateVersion', stateVersion: 24,
+    });
+
+    expect(beginSecretMigrationRun()).toBeUndefined();
+    endSecretMigrationRun(run);
+  });
+
+  it('leaves a lock screen that is up alone', () => {
+    const global = { ...makeGlobal('0-ton-mainnet'), isAppLockActive: true };
+
+    getApiUpdateHandler()(global, { setIsManualLockActive }, { type: 'updateStateVersion', stateVersion: 23 });
+
+    expect(setIsManualLockActive).not.toHaveBeenCalled();
   });
 });

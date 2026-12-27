@@ -5,7 +5,7 @@ import type { AddressBook, AnyAction, NftCollectionMetadata, NftItemMetadata } f
 import { TON_TSUSDE } from '../../../config';
 import { makeMockSwapActivity, makeMockTransactionActivity } from '../../../../tests/mocks';
 import * as addressHelpers from '../../common/addresses';
-import { parseActionsToActivities } from './toncenter/actions';
+import { parseActions, parseActionsToActivities } from './toncenter/actions';
 import { fillActivityDetails } from './activities';
 import { parseTrace } from './traces';
 
@@ -772,6 +772,160 @@ describe('parseActionsToActivities', () => {
     });
   });
 
+  describe('a sale that pays its proceeds to a beneficiary other than the seller', () => {
+    const RAW_WALLET = '0:7E6A76D3B598667FE2B3B57010556CAB954042D38021EB46A8FDAAFDAED86285';
+    const WALLET = 'UQB-anbTtZhmf-KztXAQVWyrlUBC04Ah60ao_ar9rthihczy';
+    const RAW_BENEFICIARY = '0:0D11588CDC0290CE2E808F7B047B2A85BBCA57AA1CBD43DC46A0877FD2AA7708';
+    const BENEFICIARY = 'EQANEViM3AKQzi6Aj3sEeyqFu8pXqhy9Q9xGoId_0qp3CNVJ';
+    const RAW_BUYER = '0:BE7E781DA0BD595385BD13BF0CA7FFF9422FE020F3EA2AB7FB4F3EB9628A9961';
+    const BUYER = 'UQC-fngdoL1ZU4W9E78Mp__5Qi_gIPPqKrf7Tz65YoqZYczH';
+    const RAW_NFT = '0:CFD2E967EF5605AF54E4073E1239672F6B164514DB50CD8306205C8DACF56313';
+    const NFT = 'EQDP0uln71YFr1TkBz4SOWcvaxZFFNtQzYMGIFyNrPVjE_x2';
+    const addressBook: AddressBook = {
+      [RAW_WALLET]: { user_friendly: WALLET, domain: '' },
+      [RAW_BENEFICIARY]: { user_friendly: BENEFICIARY, domain: '' },
+      [RAW_BUYER]: { user_friendly: BUYER, domain: '' },
+      [RAW_NFT]: { user_friendly: NFT, domain: '' },
+    };
+    const baseAction = {
+      action_id: 'teleitem-sale-action-id',
+      trace_id: 'teleitem-sale-trace-id',
+      start_lt: '124418040000022',
+      end_lt: '124418040000023',
+      start_utime: 1797779300,
+      end_utime: 1797779300,
+      transactions: ['teleitem-sale-transaction-hash'],
+      success: true,
+      trace_end_lt: '124418040000023',
+      trace_end_utime: 1797779300,
+      trace_mc_seqno_end: 113064000,
+      trace_external_hash: 'teleitem-sale-external-hash',
+    };
+    // A Teleitem auction of the wallet that sold the NFT for 6.1 TON: 0.30 TON went to the royalty, and the rest to
+    // the beneficiary the auction was started with
+    const sale = {
+      ...baseAction,
+      type: 'nft_transfer',
+      details: {
+        nft_collection: '0:80D78A35F955A14B679FAA887FF4CD5BFC0F43B4A4EEA2A7E6927F3701B273C2',
+        nft_item: RAW_NFT,
+        nft_item_index: '1',
+        old_owner: RAW_WALLET,
+        new_owner: RAW_BUYER,
+        is_purchase: true,
+        query_id: '124418040000022',
+        response_destination: ABSENT,
+        custom_payload: ABSENT,
+        forward_payload: '',
+        forward_amount: ABSENT,
+        price: '6100000000',
+        marketplace: ABSENT,
+        payout_amount: '5794933333',
+        payout_address: RAW_BENEFICIARY,
+        royalty_amount: '304933333',
+        royalty_address: '0:408DA3B28B6C065A593E10391269BAAA9C5F8CAEBC0C69D9F0AABBAB2A99256B',
+      },
+    } satisfies AnyAction;
+    const auctionStart = {
+      ...baseAction,
+      type: 'teleitem_start_auction',
+      details: {
+        nft_collection: '0:80D78A35F955A14B679FAA887FF4CD5BFC0F43B4A4EEA2A7E6927F3701B273C2',
+        nft_item: RAW_NFT,
+        nft_item_index: '1',
+        owner: RAW_WALLET,
+        listing_address: ABSENT,
+        auction_address: RAW_NFT,
+        marketplace_address: ABSENT,
+        marketplace_fee_factor: '0',
+        marketplace_fee_base: '0',
+        royalty_fee_base: '0',
+        max_bid: '0',
+        min_bid: '2000000000',
+        marketplace_fee_address: RAW_BENEFICIARY,
+        royalty_address: ABSENT,
+        marketplace: ABSENT,
+      },
+    } satisfies AnyAction;
+
+    function parse(action: AnyAction, walletAddress: string) {
+      return parseActionsToActivities([action], {
+        network: 'mainnet', walletAddress, addressBook, metadata: {}, nftSuperCollectionsByCollectionAddress: {},
+      })[0];
+    }
+
+    it('shows the seller a sale of the NFT that brought it no coins', () => {
+      // A trade, as a plain transfer would leave an NFT listed by the auction in the wallet
+      expect(parse(sale, WALLET)).toMatchObject({
+        kind: 'transaction', type: 'nftTrade', isIncoming: true, amount: 0n, toAddress: BUYER,
+      });
+      const [parsed] = parseActions([sale], {
+        network: 'mainnet', walletAddress: WALLET, addressBook, metadata: {},
+        nftSuperCollectionsByCollectionAddress: {},
+      });
+      expect(parsed.toncoinChange).toBe(0n);
+    });
+
+    it('shows the payout to a recipient the transfer does not name as an owner, whatever its response address', () => {
+      const listed = { ...sale, details: { ...sale.details, response_destination: RAW_BUYER } } satisfies AnyAction;
+
+      expect(parse(listed, BENEFICIARY)).toMatchObject({ type: 'nftTrade', amount: 5794933333n });
+      expect(parse(listed, BENEFICIARY).shouldHide).toBeFalsy();
+    });
+
+    it('counts the whole price once for a payee without a payout amount, though the royalty goes there too', () => {
+      const own = {
+        ...sale,
+        details: {
+          ...sale.details, payout_amount: ABSENT, payout_address: RAW_WALLET, royalty_address: RAW_WALLET,
+        },
+      } satisfies AnyAction;
+
+      expect(parse(own, WALLET)).toMatchObject({ type: 'nftTrade', isIncoming: true, amount: 6100000000n });
+    });
+
+    it('shows the beneficiary the payout as coins it got', () => {
+      expect(parse(sale, BENEFICIARY)).toMatchObject({
+        kind: 'transaction', type: 'nftTrade', isIncoming: true, amount: 5794933333n,
+      });
+    });
+
+    it('names the beneficiary in the start of the auction', () => {
+      expect(parse(auctionStart, WALLET)).toMatchObject({
+        type: 'nftAuctionStart', extra: { auctionBeneficiary: BENEFICIARY },
+      });
+    });
+
+    it('names no beneficiary in the start of an auction that pays the wallet', () => {
+      const ownAuction = {
+        ...auctionStart,
+        details: { ...auctionStart.details, marketplace_fee_address: RAW_WALLET },
+      } satisfies AnyAction;
+
+      expect(parse(ownAuction, WALLET)).not.toHaveProperty('extra');
+    });
+  });
+
+  it('shows the seller of a Fragment sale the forwarded proceeds as a transfer of their own, beside the sale', () => {
+    // The sale pays a sale contract, which forwards the proceeds to the seller within the same trace
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const response = require('./testData/fragment/buyNftTraceResponse.json');
+    const activities = parseActionsToActivities(response.traces[0].actions, {
+      network: 'mainnet',
+      walletAddress: 'UQDPAdYMyJJNPDTFSleHuRdbzY1F2a2pE3H5MxjfK3br29J6',
+      addressBook: response.address_book,
+      metadata: response.metadata,
+      nftSuperCollectionsByCollectionAddress: {},
+    }) as ApiTransactionActivity[];
+
+    expect(activities.find((activity) => activity.nft)).toMatchObject({
+      type: 'nftTrade', isIncoming: true, amount: 0n,
+    });
+    const forwarding = activities.find((activity) => !activity.nft && activity.amount === 6582517217n);
+    expect(forwarding).toMatchObject({ isIncoming: true });
+    expect(forwarding?.shouldHide).toBeFalsy();
+  });
+
   it('attaches the NFT to a teleitem first-bid deploy', () => {
     const walletAddress = 'UQB-anbTtZhmf-KztXAQVWyrlUBC04Ah60ao_ar9rthihczy';
     const nftAddress = 'EQDP0uln71YFr1TkBz4SOWcvaxZFFNtQzYMGIFyNrPVjE_x2';
@@ -838,8 +992,8 @@ describe('parseToncenterNft', () => {
   const RAW_SENDER_ADDRESS = '0:0D11588CDC0290CE2E808F7B047B2A85BBCA57AA1CBD43DC46A0877FD2AA7708';
   const RAW_NFT_ADDRESS = '0:6DA90942D3DC56FE838724EACCA1F0E616774EAD8EF30A377B6D810B22869B3B';
   const RAW_COLLECTION_ADDRESS = '0:2485DF4016504E8893F093C8D917D275B96DADE7A2D4F2010247817182F9EB91';
-  // `MW_CARDS_COLLECTION` in the raw form
-  const RAW_MW_CARDS_COLLECTION = '0:901362FD85FC31D55F2C82617D91EADA1F1D6B34AF559A047572D56F20D046CA';
+  // `MYWALLET_CARDS_COLLECTION` in the raw form
+  const RAW_MYWALLET_CARDS_COLLECTION = '0:901362FD85FC31D55F2C82617D91EADA1F1D6B34AF559A047572D56F20D046CA';
   const AUTHOR_HOSTED_IMAGE = 'https://s.getgems.io/nft/b/c/6675a4fb084c43038af2c273/images/ad63ec80';
   const PROXIED_MEDIUM = 'https://imgproxy.toncenter.com/JuFXGLYNNFbAeGMdWXPiHMdbmWd85cDD6o3J3FrH-qE/pr:medium/enc';
   const PROXIED_BIG = 'https://imgproxy.toncenter.com/M9HLUi0lVj6JpH-HtOIw8yn6xmPciHtq_Kij-Tbo26c/pr:big/enc';
@@ -1107,7 +1261,7 @@ describe('parseToncenterNft', () => {
     const CARD_IMAGE = 'https://static.mytonwallet.org/cards/v4/preview/178-02a4c.jpg';
     const nft = parseNftFromTransfer(
       { image: CARD_IMAGE, extra: { _image_medium: PROXIED_MEDIUM } },
-      RAW_MW_CARDS_COLLECTION,
+      RAW_MYWALLET_CARDS_COLLECTION,
     );
 
     expect(nft).toMatchObject({ thumbnail: CARD_IMAGE, image: CARD_IMAGE });

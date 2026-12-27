@@ -14,7 +14,12 @@ export interface NodeFileStorageConfig {
   profile?: string;
 }
 
-export type ApiStorageConfig = NodeFileStorageConfig;
+export interface ElectronStorageConfig {
+  type: 'electron';
+  isWalletConnectIncluded?: true;
+}
+
+export type ApiStorageConfig = NodeFileStorageConfig | ElectronStorageConfig;
 
 export interface Storage {
   getItem(name: StorageKey, force?: boolean): Promise<any>;
@@ -35,9 +40,13 @@ export interface Storage {
 }
 
 export type StorageKey = ApiAddonStorageKey
+  | `providerPayment:${string}`
+  | `perpsDepositReceipts:${string}`
   | 'layerzeroSwaps'
   | 'accounts'
   | 'operations'
+  | 'longOperations'
+  | 'pendingWalletCleanups'
   | 'stateVersion'
   | 'currentAccountId'
   | 'clientId'
@@ -45,6 +54,7 @@ export type StorageKey = ApiAddonStorageKey
   | 'webFunnelHandoff'
   | 'referrer'
   | 'langCode'
+  | `tinyAsrEnabled:${string}`
   | 'tonDnsCache'
   // For install attribution
   | 'attributionClaimed'

@@ -16,4 +16,5 @@ struct TokenSendConfiguration: Equatable, Sendable {
     let initialComment: String
     let binaryPayload: String?
     let stateInit: String?
+    var requiresPasscode = false
 }

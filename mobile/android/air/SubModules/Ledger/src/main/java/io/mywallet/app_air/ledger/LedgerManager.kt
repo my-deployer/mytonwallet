@@ -6,11 +6,14 @@ import android.os.Looper
 import com.ledger.live.ble.BleManagerFactory
 import io.mywallet.app_air.ledger.connectionManagers.ILedgerConnectionManager
 import io.mywallet.app_air.ledger.connectionManagers.LedgerBleManager
+import io.mywallet.app_air.ledger.connectionManagers.LedgerE2eManager
 import io.mywallet.app_air.ledger.connectionManagers.LedgerUsbManager
 import io.mywallet.app_air.walletbasecontext.logger.Logger
+import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.MBridgeError
+import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import org.json.JSONObject
 
 object LedgerManager : WalletCore.EventObserver {
@@ -22,7 +25,7 @@ object LedgerManager : WalletCore.EventObserver {
     sealed class ConnectionState {
         data object None : ConnectionState()
         data object Connecting : ConnectionState()
-        data class ConnectingToTonApp(val device: LedgerDevice) : ConnectionState()
+        data class ConnectingToApp(val device: LedgerDevice) : ConnectionState()
         data class Done(val device: LedgerDevice) : ConnectionState()
         data class Error(
             val step: Step,
@@ -31,7 +34,7 @@ object LedgerManager : WalletCore.EventObserver {
         ) : ConnectionState() {
             enum class Step {
                 CONNECT,
-                TON_APP,
+                APP,
                 SIGN
             }
         }
@@ -54,30 +57,27 @@ object LedgerManager : WalletCore.EventObserver {
         WalletCore.registerObserver(this)
     }
 
-    fun startConnection(mode: ConnectionMode, onUpdate: (ConnectionState) -> Unit) {
+    /** Connects to the device, and then waits until the app of the chain, for the network, is open on it */
+    fun startConnection(
+        mode: ConnectionMode,
+        chain: MBlockchain,
+        network: MBlockchainNetwork,
+        onUpdate: (ConnectionState) -> Unit
+    ) {
         this.onUpdate = onUpdate
         this.activeMode = mode
-        when (mode) {
-            ConnectionMode.BLE -> {
-                activeManager = LedgerBleManager
-                LedgerBleManager.startConnection(onUpdate = {
-                    Handler(Looper.getMainLooper()).post {
-                        connectionState = it
-                        this.onUpdate?.invoke(it)
-                    }
-                })
-            }
-
-            ConnectionMode.USB -> {
-                activeManager = LedgerUsbManager
-                LedgerUsbManager.startConnection(onUpdate = {
-                    Handler(Looper.getMainLooper()).post {
-                        connectionState = it
-                        this.onUpdate?.invoke(it)
-                    }
-                })
-            }
+        val manager = when {
+            LedgerE2eManager.isEnabled -> LedgerE2eManager
+            mode == ConnectionMode.BLE -> LedgerBleManager
+            else -> LedgerUsbManager
         }
+        activeManager = manager
+        manager.startConnection(chain, network, onUpdate = {
+            Handler(Looper.getMainLooper()).post {
+                connectionState = it
+                this.onUpdate?.invoke(it)
+            }
+        })
     }
 
     fun stopConnection() {
@@ -91,7 +91,7 @@ object LedgerManager : WalletCore.EventObserver {
         when (walletEvent) {
             is WalletEvent.LedgerDeviceModelRequest -> {
                 val device = when (val state = connectionState) {
-                    is ConnectionState.ConnectingToTonApp -> state.device
+                    is ConnectionState.ConnectingToApp -> state.device
                     is ConnectionState.Done -> state.device
                     else -> null
                 }

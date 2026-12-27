@@ -41,6 +41,7 @@ import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.base.showAlert
 import io.mywallet.app_air.uicomponents.commonViews.ReversedCornerViewUpsideDown
+import io.mywallet.app_air.uicomponents.commonViews.confirmation.ConfirmationAsset
 import io.mywallet.app_air.uicomponents.commonViews.toast.ToastManager
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingDp
@@ -53,7 +54,6 @@ import io.mywallet.app_air.uicomponents.helpers.DieselAuthorizationHelpers
 import io.mywallet.app_air.uicomponents.helpers.HapticType
 import io.mywallet.app_air.uicomponents.helpers.Haptics
 import io.mywallet.app_air.uicomponents.helpers.spans.WForegroundColorSpan
-import io.mywallet.app_air.uicomponents.image.Content
 import io.mywallet.app_air.uicomponents.viewControllers.MfaActionConfirmVC
 import io.mywallet.app_air.uicomponents.widgets.WButton
 import io.mywallet.app_air.uicomponents.widgets.WImageButton
@@ -95,7 +95,7 @@ import io.mywallet.app_air.walletcore.models.MintCardGaslessStep
 import io.mywallet.app_air.walletcore.models.MintCardPayment
 import io.mywallet.app_air.walletcore.models.MintCountdown
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType
 import io.mywallet.app_air.walletcore.moshi.ApiTransferPayload
 import io.mywallet.app_air.walletcore.moshi.MApiCheckTransactionDraftOptions
 import io.mywallet.app_air.walletcore.moshi.MApiCheckTransactionDraftResult
@@ -770,7 +770,7 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
         }
     }
 
-    private fun discountOf(type: ApiMwCardType) = cardsInfo?.get(type)
+    private fun discountOf(type: ApiMyWalletCardType) = cardsInfo?.get(type)
         ?.takeUnless { it.isSoldOut && !allowSoldOutUpgrade }
         ?.discount
 
@@ -929,7 +929,7 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
             // A flip still running would show the previous card's countdown over this card's button
             buttonEffects.cancelFlip()
             shownCountdownTime = null
-            prosView.setStandardCard(orderedTypes[targetIndex].type == ApiMwCardType.STANDARD)
+            prosView.setStandardCard(orderedTypes[targetIndex].type == ApiMyWalletCardType.STANDARD)
             bindButton(targetIndex)
             updateDiscountNotice()
         }
@@ -957,11 +957,11 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
         )
     }
 
-    private fun bottomSectionBaseColor(type: ApiMwCardType): Int =
-        if (type == ApiMwCardType.BLACK) Color.BLACK else WColor.SecondaryBackground.color
+    private fun bottomSectionBaseColor(type: ApiMyWalletCardType): Int =
+        if (type == ApiMyWalletCardType.BLACK) Color.BLACK else WColor.SecondaryBackground.color
 
-    private fun buttonTextColor(type: ApiMwCardType): Int =
-        if (type == ApiMwCardType.BLACK) Color.BLACK else WColor.TextOnTint.color
+    private fun buttonTextColor(type: ApiMyWalletCardType): Int =
+        if (type == ApiMyWalletCardType.BLACK) Color.BLACK else WColor.TextOnTint.color
 
     private fun applyBaseColor(color: Int) {
         view.setBackgroundColor(color)
@@ -969,14 +969,14 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
         bottomReversedCorner.setBlurOverlayColor(color)
     }
 
-    private fun blackProgress(type: ApiMwCardType): Float =
-        if (type == ApiMwCardType.BLACK) 1f else 0f
+    private fun blackProgress(type: ApiMyWalletCardType): Float =
+        if (type == ApiMyWalletCardType.BLACK) 1f else 0f
 
     private fun lerpFloat(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
     private fun bindFixedContent(position: Int) {
         val info = orderedTypes[position]
-        prosView.setStandardCard(info.type == ApiMwCardType.STANDARD)
+        prosView.setStandardCard(info.type == ApiMyWalletCardType.STANDARD)
         val accent = MintCardTypeInfo.accentColor(info.type)
         prosView.setAccentColor(accent)
         upgradeButton.customTint = accent
@@ -1411,15 +1411,15 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
                     )
                 }
             config(
-                Content.of(payment.token, AccountStore.activeAccount?.isMultichain == true),
-                payment.priceText,
+                listOf(ConfirmationAsset.Token(payment.token)),
+                PasscodeHeaderSendView.amountTitle(payment.priceText),
                 cardName
             )
         }
     }
 
     private fun buildTransferOptions(
-        type: ApiMwCardType,
+        type: ApiMyWalletCardType,
         payment: MintCardPayment<MToken>,
         enclaveToken: String,
         gasless: MintCardGaslessStep.SubmitGasless? = null
@@ -1479,8 +1479,7 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
         payment: MintCardPayment<MToken>,
         gasless: MintCardGaslessStep.SubmitGasless?
     ) {
-        lateinit var passcodeConfirmVC: PasscodeConfirmVC
-        passcodeConfirmVC = PasscodeConfirmVC(
+        val passcodeConfirmVC = PasscodeConfirmVC(
             context,
             PasscodeViewState.CustomHeader(
                 headerView(info, payment),
@@ -1488,13 +1487,7 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
                 showNavbarTitle = false
             ),
             task = { enclaveToken ->
-                // The passcode is checked asynchronously, so the sheet may be closing by now: it is
-                // marked dismissed before its close animation and destroyed only after it. A sheet
-                // only covered by another screen goes on: dropping the confirmed passcode there would
-                // leave the sheet locked.
-                val isSheetClosing = passcodeConfirmVC.isDestroyed ||
-                    passcodeConfirmVC.navigationController?.isDismissed != false
-                if (isDestroyed || isSheetClosing) return@PasscodeConfirmVC
+                if (isDestroyed) return@PasscodeConfirmVC
                 submitMintWithToken(info.type, payment, enclaveToken, gasless)
             }
         )
@@ -1502,7 +1495,7 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
     }
 
     private fun submitMintWithToken(
-        type: ApiMwCardType,
+        type: ApiMyWalletCardType,
         payment: MintCardPayment<MToken>,
         token: String,
         gasless: MintCardGaslessStep.SubmitGasless?
@@ -1632,18 +1625,23 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
         NftStore.setCardMinting(snapshot.accountId, true)
         ActivityStore.markCardMintSubmitted(snapshot)
         Haptics.play(view, HapticType.SUCCESS)
+        closeAfterMint()
+    }
+
+    private fun closeAfterMint() {
+        val win = window
+        // The lock is not a screen opened over the mint: until the unlock the button stays locked and nothing closes
+        if (win?.deferUntilUnlocked { closeAfterMint() } == true) return
         val message = LocaleController.getString("\$mint_card_result").replace("**", "")
         val showToast = {
             ToastManager.show(
                 ToastManager.Toast(
                     iconResId = R.drawable.ic_check,
-                    text = message,
-                    isLarge = true
+                    text = message
                 ),
                 onUndelivered = { Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
             )
         }
-        val win = window
         if (win != null && win.navigationControllers.lastOrNull() === flowNav) {
             win.dismissNav(navigationController, animated = false)
             win.dismissLastNav(onCompletion = showToast)

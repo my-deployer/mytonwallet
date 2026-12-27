@@ -1,5 +1,7 @@
 import type { ApiSwapDefaults, ApiSwapDefaultsRequest, ApiToken } from '../types';
 
+import { DEFAULT_SLIPPAGE_VALUE } from '../../config';
+import { Big } from '../../lib/big.js';
 import { getChainConfig } from '../../util/chain';
 
 export function resolveSwapDefaults(request: ApiSwapDefaultsRequest): ApiSwapDefaults {
@@ -40,6 +42,17 @@ export function resolveSwapDefaults(request: ApiSwapDefaultsRequest): ApiSwapDef
     ...ranked.filter(({ token }) => token.chain !== fixedToken.chain && isStable(token)),
     ...ranked.filter(({ token }) => token.chain !== fixedToken.chain && isNative(token)),
   ];
+  // Prefer a single payment token that also covers the swap and network fees, which the default slippage bounds.
+  // The usual pair stays available if cards are restricted.
+  if (request.buyUsdc && tokenOut) {
+    const required = Big(request.buyUsdc).times(100 + DEFAULT_SLIPPAGE_VALUE).div(100);
+    const funded = candidates.find(({ balanceUsd }) => required.lte(balanceUsd));
+    return {
+      tokenIn: funded?.token ?? candidates.find(({ balanceUsd }) => balanceUsd > 0)?.token ?? candidates[0]?.token,
+      tokenOut,
+      preferCard: !funded,
+    };
+  }
   const opposite = (tokenIn ? candidates[0] : candidates.find((item) => item.balanceUsd > 0) ?? candidates[0])?.token;
 
   return { tokenIn: tokenIn ?? opposite, tokenOut: tokenOut ?? opposite };

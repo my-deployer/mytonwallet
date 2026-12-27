@@ -27,7 +27,7 @@ import type { AgentThreadUnreadStart } from './agentThreadReadState';
 import { MediaType } from '../../global/types';
 
 import { getAgentV2SupportChatTitle } from '../../global/agentV2/uiCapabilities';
-import { selectIsAgentSupportEntryPointEnabled } from '../../global/selectors';
+import { selectIsAgentSnowAvailable, selectIsAgentSupportEntryPointEnabled } from '../../global/selectors';
 import { findLast } from '../../util/iteratees';
 import { callApi } from '../../api';
 import { getSecretPhraseWordList, hasPrivateKey, hasSecretPhrase } from '../../api/agentV2/secretPhrase';
@@ -37,6 +37,7 @@ import { formatAgentDigestDiscussionTitle } from '../agent/helpers/agentDateForm
 import { getMessageAuthor } from '../agent/helpers/buildMessageRunJoins';
 import getCanAnimate from '../agent/helpers/getCanAnimate';
 import { getChatTargetIsFromDigestsView, getChatTargetNewsLocale } from './agentNewsFeedItems';
+import { buildAgentSnowHint, getIsAgentSnowHint } from './agentSnow';
 import {
   AGENT_SUPPORT_MAX_ATTACHMENTS,
   buildAgentSupportPictures,
@@ -48,11 +49,13 @@ import {
 import { AGENT_THREAD_LIST_PAGE_SIZE } from './agentThreadListSections';
 import { findAgentThreadFirstUnreadMessage, getAgentThreadUnreadStart } from './agentThreadReadState';
 import { updateAgentV2InputBarSpacing } from './inputBarSpacing';
+import useAgentSnowfall from './useAgentSnowfall';
 import useAgentSupportAttachmentDraft from './useAgentSupportAttachmentDraft';
 import { findAgentV2SupportThread } from './useAgentV2ThreadList';
 import useRegenerationDissolve from './useRegenerationDissolve';
 
 import useFlag from '../../hooks/useFlag';
+import useIsMotionDisabled from '../../hooks/useIsMotionDisabled';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import usePrevious2 from '../../hooks/usePrevious2';
@@ -129,6 +132,8 @@ interface StateProps {
   isSupportSafetyNoticeShown?: boolean;
   /** The config opens in-app support from the chat's menu */
   isMenuSupportEnabled?: boolean;
+  isSnowAvailable?: boolean;
+  isAppLockActive?: boolean;
 }
 
 const ANALYZING_REQUEST_ACTIVITY: AgentRunActivityType = { kind: 'analyzingRequest' };
@@ -166,6 +171,8 @@ export function AgentV2Classic({
   hasWallet = false,
   isSupportSafetyNoticeShown = false,
   isMenuSupportEnabled = false,
+  isSnowAvailable = false,
+  isAppLockActive,
   isSupportEntryVisible = false,
   onInitialMessageSent,
   onUnreadStartResolved,
@@ -212,6 +219,7 @@ export function AgentV2Classic({
     isHistoryCached,
     isOpenedWithCachedHistory,
     isShowingCachedHistory,
+    isHistoryLoaded,
     hasPendingQuestion,
     isInputDisabled,
     isSendDisabled,
@@ -449,7 +457,14 @@ export function AgentV2Classic({
   });
 
   const handleHint = useLastCallback((hint: AgentHint) => {
-    runSendAction(() => sendHint(hint));
+    runSendAction(() => {
+      // "Let it snow ❄️" goes as a question the user typed, without the entry point of the Agent's starter hints
+      if (getIsAgentSnowHint(hint)) {
+        sendMessage(hint.prompt);
+      } else {
+        sendHint(hint);
+      }
+    });
   });
 
   // The run's indicator moves from under the question into the answer's message as the message starts, its top going
@@ -799,9 +814,24 @@ export function AgentV2Classic({
   const isLinkedDiscussion = Boolean(session?.scrollToStartRequest || session?.initial?.shouldScrollToStart);
   const isCachedHistoryHidden = isHistoryCached
     && (isLinkedDiscussion || unreadStart !== undefined || isUnreadStateUnknown || Boolean(session?.initial));
+  const snowfall = useAgentSnowfall({
+    isAvailable: isSnowAvailable,
+    messages: isCachedHistoryHidden ? NO_MESSAGES : messages,
+    workingQuestionId: isAgentRunActive && runningMessage?.isOutgoing ? runningMessage.id : undefined,
+    threadId: loadedThread?.id,
+    hasOlderMessages,
+    isHistoryCached: isHistoryCached || Boolean(isShowingCachedHistory),
+    isHistoryLoaded,
+    isPaused: isAppLockActive,
+  });
+  const isMotionDisabled = useIsMotionDisabled(animationLevel);
+  const snowHint = useMemo(() => (
+    isSnowAvailable && !isMotionDisabled ? buildAgentSnowHint(lang) : undefined
+  ), [isMotionDisabled, isSnowAvailable, lang]);
   const conversation = useMemo(() => ({
     messages: isCachedHistoryHidden ? NO_MESSAGES : shownMessages,
     hints,
+    trailingHint: snowHint,
     // A news discussion shows its post, a new chat its question, and a thread the device's copy of its history, while
     // the server is still preparing them
     isInitialLoadComplete: isLinkedDiscussion
@@ -829,7 +859,7 @@ export function AgentV2Classic({
     historyPlaceholderLayout, hints, isAgentRunActive, isCachedHistoryHidden, isHistoryCached, isInitialLoadComplete,
     isLinkedDiscussion, isOpenedWithCachedHistory, isOpeningNews, isPostLoadedUnderPlaceholder, isStatusDissolving,
     isShowingCachedHistory, queuedMessageCount,
-    renderMessage, retryHistory, shownMessages, target, textRevealPresentations,
+    renderMessage, retryHistory, shownMessages, snowHint, target, textRevealPresentations,
   ]);
   // A question sent during an answer is queued behind it, so the field sends while Stop waits in the microphone's place
   const composer = useMemo(() => ({
@@ -991,6 +1021,7 @@ export function AgentV2Classic({
         session={session}
         // An operator answers in seconds or minutes, if at all, so the chat scrolls as a messenger does
         noLiveTail={isWithSupport}
+        snowfall={snowfall}
       />
       <AgentSupportRequestModal
         isOpen={isSupportEntryVisible && Boolean(supportRequestSource)}
@@ -1016,6 +1047,8 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     hasWallet: Boolean(global.currentAccountId),
     isSupportSafetyNoticeShown: global.settings.isAgentSupportSafetyNoticeShown,
     isMenuSupportEnabled: selectIsAgentSupportEntryPointEnabled(global, 'agentChatMenu'),
+    isSnowAvailable: selectIsAgentSnowAvailable(global),
+    isAppLockActive: global.isAppLockActive,
   };
 })(AgentV2Classic));
 

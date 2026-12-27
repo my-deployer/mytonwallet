@@ -54,7 +54,7 @@ class MToken internal constructor(json: TokenFields) :
         json.optString("minterAddress")
             .ifBlank { json.optString("tokenAddress") }
             .ifBlank { null }
-    override val isPopular: Boolean = json.optBoolean("isPopular")
+    override var isPopular: Boolean = json.optBoolean("isPopular")
     override val chain: String = json.optString("chain").ifBlank { json.optString("blockchain") }
     val codeHash: String? = json.optString("codeHash")
     override val label: String? = json.optString("label").ifBlank { null }
@@ -72,7 +72,7 @@ class MToken internal constructor(json: TokenFields) :
     var priceUsd: Double = json.optDouble("priceUsd")
     var priceUsdForTrade: Double? = json.optDouble("priceUsdForTrade").takeIf { it.isFinite() }
     override var precision: Int? = json.optNullableInt("precision")
-    val isFromBackend: Boolean = json.optBoolean("isFromBackend")
+    var isFromBackend: Boolean = json.optBoolean("isFromBackend")
     val type: String = json.optString("type")
 
     /** Fractional digits for displaying this token amount (`0` / `2` / `4`). */

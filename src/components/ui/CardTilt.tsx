@@ -34,7 +34,7 @@ function CardTilt({
   return (
     <div ref={ref} className={buildClassName(styles.root, className)}>
       <div ref={rotatorRef} className={buildClassName(styles.rotator, isDisabled && styles.disabled)}>
-        <div className={styles.plane}>
+        <div className={styles.plane} data-card-face>
           {children}
         </div>
       </div>

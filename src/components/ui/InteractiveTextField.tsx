@@ -75,7 +75,7 @@ interface OwnProps {
 interface StateProps {
   savedAddresses?: SavedAddress[];
   isTestnet?: boolean;
-  selectedExplorerIds?: Partial<Record<ApiChain, string>>;
+  selectedExplorerId?: string;
 }
 
 type MenuHandler = 'copy' | 'share' | 'addressBook' | 'explorer' | 'viewInApp';
@@ -109,7 +109,7 @@ function InteractiveTextField({
   noDimming,
   shareLink,
   testId,
-  selectedExplorerIds,
+  selectedExplorerId,
 }: OwnProps & StateProps) {
   const { showToast, addSavedAddress, openTemporaryViewAccount } = getActions();
 
@@ -127,7 +127,6 @@ function InteractiveTextField({
     }));
   }, [address, chain, savedAddresses]);
 
-  const selectedExplorerId = chain ? selectedExplorerIds?.[chain] : undefined;
   const resolvedAddressUrl = addressUrl ?? (chain
     ? getExplorerAddressUrl(chain, address, isTestnet, selectedExplorerId)
     : undefined);
@@ -471,14 +470,16 @@ function InteractiveTextField({
   );
 }
 
+export const InteractiveTextFieldView = memo(InteractiveTextField);
+
 export default memo(withGlobal<OwnProps>(
-  (global): StateProps => {
+  (global, { chain }): StateProps => {
     const accountState = selectCurrentAccountState(global);
 
     return {
       savedAddresses: accountState?.savedAddresses,
       isTestnet: global.settings.isTestnet,
-      selectedExplorerIds: global.settings.selectedExplorerIds,
+      selectedExplorerId: chain ? global.settings.selectedExplorerIds?.[chain] : undefined,
     };
   },
 )(InteractiveTextField));

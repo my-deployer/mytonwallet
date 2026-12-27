@@ -2,6 +2,7 @@ package io.mywallet.app_air.walletcore.moshi.ledger
 
 import com.squareup.moshi.JsonClass
 import io.mywallet.app_air.walletcore.models.MAccount
+import io.mywallet.app_air.walletcore.moshi.ApiDerivation
 import java.math.BigInteger
 
 @JsonClass(generateAdapter = true)
@@ -18,8 +19,9 @@ data class MLedgerWalletInfo(
         val address: String,
         val publicKey: String?,
 
-        val version: String,
+        val version: String?,
         val isInitialized: Boolean?,
-        val authToken: String?
+        val authToken: String?,
+        val derivation: ApiDerivation? = null
     )
 }

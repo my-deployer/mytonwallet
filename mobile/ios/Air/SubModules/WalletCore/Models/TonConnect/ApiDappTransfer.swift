@@ -15,13 +15,17 @@ public struct ApiDappTransfer: ApiTransferToSignProtocol, Equatable, Hashable, D
 
     public var isScam: Bool?
     /** Whether the transfer should be treated with cautiousness, because its payload is unclear */
+    public var isUnknown: Bool
+    /** Whether the transfer is most likely a scam, as one that starts an auction paying a third party */
     public var isDangerous: Bool
+    /** The localization key of what makes a dangerous transfer dangerous, the heading of its warning */
+    public var dangerTitle: String?
     public var normalizedAddress: String
     /** The transfer address to show in the UI */
     public var displayedToAddress: String
     public var networkFee: BigInt
     
-    public init(chain: ApiChain? = nil, toAddress: String, amount: BigInt, rawPayload: String? = nil, payload: ApiParsedPayload? = nil, stateInit: String? = nil, parsedStateInit: ApiParsedStateInit? = nil, isScam: Bool? = nil, isDangerous: Bool, normalizedAddress: String, displayedToAddress: String, networkFee: BigInt) {
+    public init(chain: ApiChain? = nil, toAddress: String, amount: BigInt, rawPayload: String? = nil, payload: ApiParsedPayload? = nil, stateInit: String? = nil, parsedStateInit: ApiParsedStateInit? = nil, isScam: Bool? = nil, isUnknown: Bool = false, isDangerous: Bool = false, dangerTitle: String? = nil, normalizedAddress: String, displayedToAddress: String, networkFee: BigInt) {
         self.chain = chain
         self.toAddress = toAddress
         self.amount = amount
@@ -30,10 +34,37 @@ public struct ApiDappTransfer: ApiTransferToSignProtocol, Equatable, Hashable, D
         self.stateInit = stateInit
         self.parsedStateInit = parsedStateInit
         self.isScam = isScam
+        self.isUnknown = isUnknown
         self.isDangerous = isDangerous
+        self.dangerTitle = dangerTitle
         self.normalizedAddress = normalizedAddress
         self.displayedToAddress = displayedToAddress
         self.networkFee = networkFee
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case chain, toAddress, amount, rawPayload, payload, stateInit, parsedStateInit, isScam
+        case isUnknown, isDangerous, dangerTitle, normalizedAddress, displayedToAddress, networkFee
+    }
+
+    /// The danger fields decode leniently: a request without one, as an SDK that predates `isUnknown` sends, still
+    /// reaches the confirmation instead of failing the whole update
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        chain = try container.decodeIfPresent(ApiChain.self, forKey: .chain)
+        toAddress = try container.decode(String.self, forKey: .toAddress)
+        amount = try container.decode(BigInt.self, forKey: .amount)
+        rawPayload = try container.decodeIfPresent(String.self, forKey: .rawPayload)
+        payload = try container.decodeIfPresent(ApiParsedPayload.self, forKey: .payload)
+        stateInit = try container.decodeIfPresent(String.self, forKey: .stateInit)
+        parsedStateInit = try container.decodeIfPresent(ApiParsedStateInit.self, forKey: .parsedStateInit)
+        isScam = try container.decodeIfPresent(Bool.self, forKey: .isScam)
+        isUnknown = try container.decodeIfPresent(Bool.self, forKey: .isUnknown) ?? false
+        isDangerous = try container.decodeIfPresent(Bool.self, forKey: .isDangerous) ?? false
+        dangerTitle = try container.decodeIfPresent(String.self, forKey: .dangerTitle)
+        normalizedAddress = try container.decode(String.self, forKey: .normalizedAddress)
+        displayedToAddress = try container.decode(String.self, forKey: .displayedToAddress)
+        networkFee = try container.decode(BigInt.self, forKey: .networkFee)
     }
 }
 

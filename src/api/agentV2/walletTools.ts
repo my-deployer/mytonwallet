@@ -1,7 +1,6 @@
 import type { ApiActivity } from '../types';
 import type {
   AgentToolCall,
-  AgentToolFreshness,
   AgentToolResultRequestV2,
   AgentWalletDirectoryResultV1,
   AgentWalletDirectorySuccessV1,
@@ -108,11 +107,7 @@ export class AgentV2WalletToolDispatcher implements AgentV2ToolExecutor {
           walletContextSession: toolCall.walletContextSession,
           toolName: toolCall.name,
           status: 'success',
-          result: successEnvelope(result, completedAt, {
-            freshness: storeFreshness(completedAt),
-            omittedFields: ['rawAccountId', 'fullTransactionHash'],
-            maxResultBytes: toolCall.maxResultBytes,
-          }),
+          result: successEnvelope(result, completedAt, toolCall.maxResultBytes),
         } satisfies AgentToolResultRequestV2;
         fitWalletQueryV5Request(request, toolCall.maxResultBytes ?? MAX_RESULT_BYTES);
       } else {
@@ -351,26 +346,15 @@ function failure(
   }
 }
 
-function successEnvelope<T>(
-  result: T,
-  completedAt: string,
-  metadata?: {
-    freshness?: AgentToolFreshness;
-    omittedFields?: string[];
-    maxResultBytes?: number;
-    redactionLevel?: 'minimal' | 'scoped';
-    warnings?: { code: 'partial_coverage' }[];
-  },
-) {
+function successEnvelope<T>(result: T, completedAt: string, maxResultBytes = MAX_RESULT_BYTES) {
   return {
     schemaVersion: 1 as const,
-    freshness: metadata?.freshness ?? storeFreshness(completedAt),
+    freshness: storeFreshness(completedAt),
     redaction: {
-      level: metadata?.redactionLevel ?? 'scoped' as const,
-      omittedFields: metadata?.omittedFields ?? ['rawAccountId', 'address', 'walletAddress'],
-      maxResultBytes: metadata?.maxResultBytes ?? MAX_RESULT_BYTES,
+      level: 'scoped' as const,
+      omittedFields: ['rawAccountId', 'fullTransactionHash'],
+      maxResultBytes,
     },
-    ...(metadata?.warnings?.length ? { warnings: metadata.warnings } : {}),
     result,
   };
 }

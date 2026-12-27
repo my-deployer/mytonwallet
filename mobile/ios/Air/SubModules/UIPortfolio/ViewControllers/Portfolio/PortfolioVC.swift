@@ -158,6 +158,8 @@ public final class PortfolioVC: WViewController, UICollectionViewDelegate, WBack
     private lazy var rangeSegmentedControl = makeRangeSegmentedControl()
     private lazy var dataSource = makeDataSource()
 
+    package var followsCurrentAccount: Bool { viewModel.accountContext.source == .current }
+
     public init(accountContext: AccountContext) {
         PortfolioGraphKitAdapter.configureTypography()
         let viewModel = PortfolioVM(accountContext: accountContext)

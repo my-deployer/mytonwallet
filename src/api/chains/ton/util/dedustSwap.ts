@@ -22,9 +22,9 @@ export async function parseDedustNativeSwapPayload(
   address: string,
   slice: Slice,
   queryId: bigint,
-  options?: { expectedOwnerAddress?: string; messageAmount?: bigint; stateInit?: string },
+  options: { expectedOwnerAddress?: string; messageAmount?: bigint; stateInit?: string },
 ): Promise<ApiDedustNativeSwapPayload | undefined> {
-  const { expectedOwnerAddress, messageAmount, stateInit } = options ?? {};
+  const { expectedOwnerAddress, messageAmount, stateInit } = options;
   if (network !== 'mainnet' || !expectedOwnerAddress || messageAmount === undefined || stateInit
     || !areAddressesEqual(address, NATIVE_VAULT)) return undefined;
 

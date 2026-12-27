@@ -9,7 +9,7 @@ import useShowTransition from '../../../hooks/useShowTransition';
 
 const WINDOW_GUTTER = 16;
 
-export default function useLockTip(lockReason: string | undefined, onClick?: NoneToVoidFunction) {
+export default function useLockTip(lockReason: string | undefined, onClick: NoneToVoidFunction) {
   const [isTipOpen, openTip, closeTip] = useFlag();
   const rootRef = useRef<HTMLDivElement>();
   const { shouldRender: shouldRenderTip, ref: tipRef } = useShowTransition({
@@ -51,7 +51,7 @@ export default function useLockTip(lockReason: string | undefined, onClick?: Non
 
   const handleClick = useLastCallback(() => {
     if (!lockReason) {
-      onClick?.();
+      onClick();
       return;
     }
 

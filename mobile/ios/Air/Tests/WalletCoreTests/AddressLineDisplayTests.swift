@@ -35,7 +35,7 @@ struct AddressLineDisplayTests {
     }
 
     @Test
-    func `gram wallet with no token chains shows only ton address`() {
+    func `Gram Wallet with no token chains shows only ton address`() {
         let orderedChains = makeOrderedChains([.ethereum, .ton, .solana])
         let account = makeAccount(chains: [.ethereum, .ton, .solana])
         let addressLine = account.addressLine(orderedChains: orderedChains, tokenChains: [], isGramWallet: true)
@@ -44,7 +44,7 @@ struct AddressLineDisplayTests {
     }
 
     @Test
-    func `gram wallet with only ton token chains shows only ton address`() {
+    func `Gram Wallet with only ton token chains shows only ton address`() {
         let orderedChains = makeOrderedChains([.ethereum, .ton, .solana])
         let account = makeAccount(chains: [.ethereum, .ton, .solana])
         let addressLine = account.addressLine(orderedChains: orderedChains, tokenChains: [.ton], isGramWallet: true)
@@ -53,7 +53,7 @@ struct AddressLineDisplayTests {
     }
 
     @Test
-    func `gram wallet with non ton token chains keeps ordered chains`() {
+    func `Gram Wallet with non ton token chains keeps ordered chains`() {
         let orderedChains = makeOrderedChains([.ethereum, .ton, .solana])
         let account = makeAccount(chains: [.ethereum, .ton, .solana])
         let addressLine = account.addressLine(orderedChains: orderedChains, tokenChains: [.ton, .ethereum], isGramWallet: true)
@@ -62,7 +62,7 @@ struct AddressLineDisplayTests {
     }
 
     @Test
-    func `non gram wallet keeps ordered chains when token chains are empty`() {
+    func `non Gram Wallet keeps ordered chains when token chains are empty`() {
         let orderedChains = makeOrderedChains([.ethereum, .ton, .solana])
         let account = makeAccount(chains: [.ethereum, .ton, .solana])
         let addressLine = account.addressLine(orderedChains: orderedChains, tokenChains: [], isGramWallet: false)

@@ -28,6 +28,7 @@ import focusAtEnd from '../agent/helpers/focusAtEnd';
 import getCanAnimate from '../agent/helpers/getCanAnimate';
 import { createSnapGhost, getSnapEffectKind, getSnapEffectLayer } from '../agent/helpers/snapEffect';
 import { startOpeningSuggestionMorph, startOpeningTextFlight } from './agentOpeningQuestion';
+import { buildAgentSnowHint } from './agentSnow';
 import { buildAgentThreadListSections } from './agentThreadListSections';
 import { getIsAgentThreadUnread, subscribeToAgentThreadReadState } from './agentThreadReadState';
 import { getAgentV2LoadErrorText } from './agentV2Copy';
@@ -110,6 +111,8 @@ interface OwnProps {
   isSupportHintHidden?: boolean;
   /** Leaves the headset out of the field, where the config opens Telegram support instead */
   isSupportHeadsetHidden?: boolean;
+  /** Offers "Let it snow ❄️" after the suggestions, as the New Year theme does while the snow can fall */
+  isSnowHintOffered?: boolean;
   onLoadMore: NoneToVoidFunction;
   /** Loads the chats again after they failed to load, or the page that failed */
   onRetry: NoneToVoidFunction;
@@ -149,6 +152,7 @@ function AgentThreadList({
   canRequestSupport = false,
   isSupportHintHidden = false,
   isSupportHeadsetHidden = false,
+  isSnowHintOffered = false,
   onLoadMore,
   onRetry,
   onRename,
@@ -193,6 +197,7 @@ function AgentThreadList({
       : undefined
   ), [canRequestSupport, isCovered, isSupportHeadsetHidden, items?.length, onRequestSupport, shouldShowSuggestions]);
   const suggestions = useAgentSuggestions(lang, isActive && shouldShowSuggestions);
+  const snowHint = useMemo(() => (isSnowHintOffered ? buildAgentSnowHint(lang) : undefined), [isSnowHintOffered, lang]);
   const rootRef = useRef<HTMLElement>();
   const inputRef = useRef<HTMLTextAreaElement>();
   // While a limit holds, the field is dimmed and a question goes nowhere: a toast says why, as on iOS and Android
@@ -527,6 +532,7 @@ function AgentThreadList({
         <AgentHints
           isOpen={shouldShowSuggestions}
           hints={suggestions?.hints}
+          trailingHint={snowHint}
           isSupportDisabled={!canRequestSupport}
           onHintClick={handleSuggestionClick}
           onSupportClick={onRequestSupport && !isSupportHintHidden ? handleHintSupport : undefined}

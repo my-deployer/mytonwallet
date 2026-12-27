@@ -321,7 +321,7 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
 
     /// A discussion can start while its post is unchanged, or its thread summary can arrive after the post.
     func refreshDiscussionState() {
-        if isVisible { updateFeed() }
+        if isVisible { updateFeed(onlyIfDiscussionsChanged: true) }
     }
 
     public override func viewSafeAreaInsetsDidChange() {
@@ -696,7 +696,10 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
         scrollToLatest(animated: true)
     }
 
-    private func updateFeed() {
+    private func updateFeed(onlyIfDiscussionsChanged: Bool = false) {
+        let newStartedDiscussionIds = Set(model.items.lazy.filter { self.isDiscussionStarted(for: $0) }.map(\.eventId))
+        if onlyIfDiscussionsChanged, newStartedDiscussionIds == startedDiscussionIds { return }
+
         let entries = model.entries
         finishRequestedDigestSearchIfNeeded()
         let isRevealingFromSkeleton = !skeletonView.isHidden && !entries.isEmpty && view.window != nil
@@ -713,7 +716,6 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
             loadErrorView.showMessage(model.hasLoaded ? lang(emptyKey) : nil)
         }
         let newItemsById = Dictionary(uniqueKeysWithValues: model.items.map { ($0.eventId, $0) })
-        let newStartedDiscussionIds = Set(model.items.lazy.filter { self.isDiscussionStarted(for: $0) }.map(\.eventId))
         let newDigestsById = Dictionary(uniqueKeysWithValues: model.digests.map { ($0.id, $0) })
         var ids: [ItemID] = []
         var previousDay: Date?

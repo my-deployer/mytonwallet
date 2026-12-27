@@ -1,4 +1,5 @@
 import { BRILLIANT_API_BASE_URL, HYPERLIQUID_INFO_URL } from '../../config';
+import { getLogs } from '../../util/logs';
 import { fetchHyperliquidActivities } from './hyperliquidActivities';
 import { postHyperliquidInfo } from './hyperliquidInfo';
 import { getPerpsAssets } from './perpsAssets';
@@ -7,6 +8,8 @@ jest.mock('../../config', () => ({ ...jest.requireActual('../../config'), IS_STA
 jest.mock('../environment', () => ({ getEnvironment: jest.fn(() => ({ apiHeaders: {} })) }));
 jest.mock('./perpsAssets', () => ({ getPerpsAssets: jest.fn() }));
 
+const READ = { caller: 'fetchHyperliquidActivities' };
+const PUBLIC_READ = { caller: 'fetchHyperliquidActivities', source: 'public' } as const;
 const originalFetch = global.fetch;
 const fetchMock = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
 const backendInfoUrl = `${BRILLIANT_API_BASE_URL}/hyperliquid/info`;
@@ -35,11 +38,16 @@ afterEach(() => {
   global.fetch = originalFetch;
 });
 
-test('reads the newest fills from the backend', async () => {
-  const request = { type: 'userFills', user: ADDRESS };
+test.each([
+  { type: 'userFills', user: ADDRESS },
+  { type: 'userFillsByTime', user: ADDRESS, startTime: 0 },
+  { type: 'userNonFundingLedgerUpdates', user: ADDRESS },
+])('reads $type from the backend', async (request) => {
   fetchMock.mockResolvedValueOnce(makeJsonResponse(FILLS));
+  const before = getLogs().filter(({ message }) => message === 'Hyperliquid public /info').length;
 
-  await expect(postHyperliquidInfo(request)).resolves.toEqual(FILLS);
+  await expect(postHyperliquidInfo(request, READ)).resolves.toEqual(FILLS);
+  expect(getLogs().filter(({ message }) => message === 'Hyperliquid public /info')).toHaveLength(before);
   expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.body])).toEqual([
     [backendInfoUrl, JSON.stringify(request)],
   ]);
@@ -52,15 +60,21 @@ test.each([503, 422])('reads the newest fills from the public API after a backen
   } as unknown as Response);
   fetchMock.mockResolvedValueOnce(makeJsonResponse(FILLS));
 
-  await expect(postHyperliquidInfo({ type: 'userFills', user: ADDRESS })).resolves.toEqual(FILLS);
+  await expect(postHyperliquidInfo({ type: 'userFills', user: ADDRESS }, READ)).resolves.toEqual(FILLS);
   expect(getRequestedUrls()).toEqual([backendInfoUrl, HYPERLIQUID_INFO_URL]);
   expect(cancel).toHaveBeenCalledTimes(1);
+  const entry = getLogs().filter(({ message }) => message === 'Hyperliquid public /info').at(-1)!;
+  expect(JSON.parse(entry.args[0])).toEqual({
+    caller: 'fetchHyperliquidActivities', type: 'userFills', reason: `backend-${status}`, attempts: 1,
+    status: 'ok', baseWeight: 20, items: 1,
+  });
 });
 
 test('a backend 500 for the newest fills is returned without a public request', async () => {
   fetchMock.mockResolvedValueOnce(makeJsonResponse({ error: 'Internal error' }, 500));
 
-  await expect(postHyperliquidInfo({ type: 'userFills', user: ADDRESS })).rejects.toMatchObject({ statusCode: 500 });
+  await expect(postHyperliquidInfo({ type: 'userFills', user: ADDRESS }, READ))
+    .rejects.toMatchObject({ statusCode: 500 });
   expect(getRequestedUrls()).toEqual([backendInfoUrl]);
 });
 
@@ -70,9 +84,8 @@ test.each([
   { type: 'userFills', user: ADDRESS },
 ])('reads $type from the public API when the request names it', async (request) => {
   fetchMock.mockResolvedValueOnce(makeJsonResponse([]));
-  const source = request.type === 'userFills' ? 'public' : undefined;
 
-  await expect(postHyperliquidInfo(request, source)).resolves.toEqual([]);
+  await expect(postHyperliquidInfo(request, PUBLIC_READ)).resolves.toEqual([]);
   expect(getRequestedUrls()).toEqual([HYPERLIQUID_INFO_URL]);
 });
 

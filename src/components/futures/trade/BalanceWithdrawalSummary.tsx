@@ -12,14 +12,16 @@ import TradeSummary from './TradeSummary';
 
 interface OwnProps {
   withdrawal: ApiPerpsBalanceWithdrawalQuote;
+  isSensitiveDataHidden?: true;
   currency: PerpsCurrency;
 }
 
-function BalanceWithdrawalSummary({ withdrawal, currency }: OwnProps) {
+function BalanceWithdrawalSummary({ withdrawal, currency, isSensitiveDataHidden }: OwnProps) {
   const formatAmount = useLastCallback((amount: string) => formatPerpsRoundedNumber(amount, currency));
 
   return (
     <TradeSummary
+      isSensitiveDataHidden={isSensitiveDataHidden}
       token={ARBITRUM_USDC_MAINNET}
       amount={convertPerpsMoney(withdrawal.receiveAmount, currency)}
       currency={getPerpsCurrencySymbol(currency)}

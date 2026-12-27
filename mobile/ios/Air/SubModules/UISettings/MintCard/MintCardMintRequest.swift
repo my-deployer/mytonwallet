@@ -40,12 +40,12 @@ struct MintCardPayment: Equatable {
 /// nearest to hand gets a type error here rather than a transfer priced from invented numbers.
 /// The token is the one the same server card names, looked up with `tokenById`.
 struct MintCardMintRequest: Equatable, Sendable {
-    let cardType: ApiMwCardType
+    let cardType: ApiMyWalletCardType
     let token: ApiToken
     let tokenAddress: String?
     let amount: BigInt
 
-    init?(cards: FundableCardsInfo, type: ApiMwCardType, tokenById: (String) -> ApiToken?) {
+    init?(cards: FundableCardsInfo, type: ApiMyWalletCardType, tokenById: (String) -> ApiToken?) {
         guard let cardInfo = cards[type],
               cardInfo.all > 0, cardInfo.notMinted > 0,
               let tokenId = cardInfo.paymentTokenId,

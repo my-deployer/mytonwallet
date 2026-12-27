@@ -32,6 +32,26 @@ private val finalCollectionFailures =
 const val PLAY_REFERRER_TTL_MS = 90L * 24 * 60 * 60 * 1000
 private const val PLAY_STORE_INSTALLER = "com.android.vending"
 
+internal fun nonPlayInstallerKind(name: String?): String? = when (name) {
+    null, "", PLAY_STORE_INSTALLER -> null
+    "com.sec.android.app.samsungapps" -> "galaxy_store"
+    "com.huawei.appmarket" -> "appgallery"
+    "com.amazon.venezia" -> "amazon_appstore"
+    "ru.vk.store" -> "rustore"
+    "com.android.packageinstaller", "com.google.android.packageinstaller" -> "package_installer"
+    else -> "other"
+}
+
+private val invalidSourceReasons = setOf(
+    "malformed_encoding",
+    "empty_source",
+    "source_too_long",
+    "invalid_slug",
+    "google_play_non_organic",
+    "invalid_referrer",
+    "owned_referrer"
+)
+
 private fun safeDate(value: Long?) =
     require(value == null || value in -9007199254740991L..9007199254740991L)
 
@@ -42,12 +62,17 @@ data class PlaySnapshot(
     val installVersion: String,
     val collectionStatus: String,
     val source: SourceSnapshot?,
-    val collectedAt: Long? = null
+    val collectedAt: Long? = null,
+    val invalidSourceReason: String? = null
 ) {
     init {
         safeDate(packageInstalledAt)
         safeDate(playInstalledAt)
         safeDate(collectedAt)
+        if (invalidSourceReason != null) {
+            require(source?.sourceOutcome == "invalid_source")
+            require(invalidSourceReason in invalidSourceReasons)
+        }
         require(installVersion.length <= 64)
         require(
             collectionStatus in setOf(
@@ -85,6 +110,16 @@ fun resolveTechnicalPlayOutcome(play: PlaySnapshot, isPlayInstall: Boolean?, now
     return if (age > PLAY_REFERRER_TTL_MS) "stale_referrer" else outcome
 }
 
+fun isOwnedAttributionDomain(domain: String) = listOf(
+    "mywallet.io",
+    "mytonwallet.io",
+    "mytonwallet.org",
+    "mytonwallet.app",
+    "my.tt",
+    "gramwallet.io",
+    "gramwallet.app"
+).any { domain == it || domain.endsWith(".$it") }
+
 @JsonClass(generateAdapter = true)
 data class SourceSnapshot(
     val channel: String,
@@ -121,17 +156,7 @@ data class SourceSnapshot(
                     "(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
                 ).matches(domain)
             )
-            require(
-                listOf(
-                    "mywallet.io",
-                    "mytonwallet.io",
-                    "mytonwallet.org",
-                    "mytonwallet.app",
-                    "my.tt",
-                    "gramwallet.io",
-                    "gramwallet.app"
-                ).none { domain == it || domain.endsWith(".$it") }
-            )
+            require(!isOwnedAttributionDomain(domain))
         } else {
             require(referrerDomain.isNullOrEmpty())
         }
@@ -183,7 +208,7 @@ data class InstallationRecord(
 // Fields added after records were first written keep null as an absent key, the only form older
 // writers produced, so their records stay canonical
 private val fieldsAbsentWhenNull = mapOf<Type, Set<String>>(
-    PlaySnapshot::class.java to setOf("collectedAt")
+    PlaySnapshot::class.java to setOf("collectedAt", "invalidSourceReason")
 )
 
 private object AbsentWhenNullFields : JsonAdapter.Factory {
@@ -219,7 +244,7 @@ class InstallationFile(
     checkpoint: (String) -> Unit = {},
     private val randomId: () -> String = { UUID.randomUUID().toString() },
     private val now: () -> Long = System::currentTimeMillis,
-    private val isPlayInstall: () -> Boolean? = { null }
+    private val installerPackage: () -> String? = { null }
 ) {
     private val file = AtomicJsonFile(
         directory,
@@ -261,6 +286,8 @@ class InstallationFile(
         }
         return changed
     }
+
+    fun installationId() = checkNotNull(establishedId)
 
     fun getPending(): JSONArray {
         val state = read()
@@ -377,7 +404,9 @@ class InstallationFile(
             file.write(state.copy(walletAttribution = selected))
         }
         val play = state.play.latest
-        val outcome = resolveTechnicalPlayOutcome(play, isPlayInstall(), now())
+        val installer = installerPackage()?.takeIf { it.isNotEmpty() }
+        val outcome =
+            resolveTechnicalPlayOutcome(play, installer?.let { it == PLAY_STORE_INSTALLER }, now())
         return JSONObject()
             .put("source", selected.source?.json() ?: JSONObject.NULL)
             .put(
@@ -385,6 +414,12 @@ class InstallationFile(
                 outcome?.let { if (it == "referral") "referral" else "direct" } ?: JSONObject.NULL
             )
             .put("sourceOutcome", outcome ?: JSONObject.NULL)
+            .apply {
+                when (outcome) {
+                    "invalid_source" -> put("invalidSourceReason", play.invalidSourceReason)
+                    "not_play_install" -> put("installerKind", nonPlayInstallerKind(installer))
+                }
+            }
             .put("playInstalledAt", play.playInstalledAt ?: JSONObject.NULL)
             .put("installationId", state.installationId)
     }
@@ -442,7 +477,7 @@ object WInstallationStorage {
                     context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime
                 }.getOrNull()
             },
-            isPlayInstall = { getInstallerPackage(context)?.let { it == PLAY_STORE_INSTALLER } }
+            installerPackage = { getInstallerPackage(context) }
         ).also { store = it }
         isOpened = false
         val changed = current.open()
@@ -493,6 +528,7 @@ object WInstallationStorage {
     }
 
     fun observe(snapshot: PlaySnapshot) = checkNotNull(store).observe(snapshot)
+    fun installationId() = checkNotNull(store).installationId()
     fun getPending() = checkNotNull(store).getPending()
     fun acknowledge(slot: String, response: JSONObject) =
         checkNotNull(store).acknowledge(slot, response)

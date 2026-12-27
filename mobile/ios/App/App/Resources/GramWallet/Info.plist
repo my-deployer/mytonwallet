@@ -63,7 +63,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>For an easier and faster operation verification.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Photo library access is needed to download NFTs.</string>
+	<string>Photo library access is needed to save pictures.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIAppFonts</key>
@@ -91,6 +91,10 @@
 			</array>
 		</dict>
 	</dict>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>io.mywallet.tinyasr.install</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>

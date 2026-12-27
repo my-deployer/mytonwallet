@@ -4,20 +4,23 @@ import { getActions, withGlobal } from '../../global';
 import type { PerpsNavigation } from '../../global/types';
 
 import {
-  selectCanReadPerps, selectCurrentAccountPerps, selectCurrentAccountPerpsPosition,
+  selectCanReadPerps, selectCurrentAccountId, selectCurrentAccountPerps, selectCurrentAccountPerpsPosition,
+  selectIsTransportEnabled,
 } from '../../global/selectors';
 import captureEscKeyListener from '../../util/captureEscKeyListener';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
 import { onApiReady } from '../../api';
+import { getIsMarketSection } from './helpers/buildPerpsSections';
 import { PERPS_REFRESH_INTERVAL } from './helpers/perpsRefresh';
 
 import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
 import useHideHomeToolbar from '../../hooks/useHideHomeToolbar';
 import useHistoryBack from '../../hooks/useHistoryBack';
-import useIsInForeground from '../../hooks/useIsInForeground';
+import useIsPageVisible from '../../hooks/useIsPageVisible';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import usePolling from '../../hooks/usePolling';
+import useTimeout from '../../hooks/useTimeout';
 import usePerpsSnapshotPolling from './hooks/usePerpsSnapshotPolling';
 
 import Transition from '../ui/Transition';
@@ -37,6 +40,8 @@ interface StateProps {
   assetId?: string;
   sectionId?: string;
   canRead: boolean;
+  isTransportEnabled: boolean;
+  historyFallbackAccountId?: string;
   hasSnapshot: boolean;
   hasPosition: boolean;
 }
@@ -57,7 +62,7 @@ const SLIDE_BY_SCREEN: Record<PerpsNavigation['screen'], Slide> = {
 };
 
 function Futures({
-  isActive, screen, assetId, sectionId, canRead, hasSnapshot, hasPosition,
+  isActive, screen, assetId, sectionId, canRead, isTransportEnabled, historyFallbackAccountId, hasSnapshot, hasPosition,
 }: OwnProps & StateProps) {
   const {
     closeFuturesScreen, switchToWallet, loadPerpsMarket, loadPerpsHistory, reconcilePerpsOperations,
@@ -66,19 +71,19 @@ function Futures({
 
   const lang = useLang();
   const isHomeScreen = screen === 'home';
+  const isMarketListScreen = screen === 'section' && getIsMarketSection(sectionId!);
   // The screen being left keeps its market or section while it slides out
   const renderedAssetId = useCurrentOrPrev(assetId, true);
   const renderedSectionId = useCurrentOrPrev(sectionId, true);
 
   // The positions refresh only while the section is on screen, and the catalogue refreshes together with them
   usePerpsSnapshotPolling(isActive && canRead);
-
   // Section titles and descriptions come translated from the backend. A wallet without Futures still browses markets.
-  usePolling(loadPerpsMarket, isActive, undefined, [lang.code]);
+  usePolling(loadPerpsMarket, isActive, undefined, [lang.code], 'hide');
 
-  // The prices of every market stream while the section is on screen
-  const isInForeground = useIsInForeground();
-  const isWatchingPrices = Boolean(isActive && isInForeground);
+  // The prices of every market stream while the section is on screen, including in a window without focus
+  const isPageVisible = useIsPageVisible();
+  const isWatchingPrices = Boolean(isActive && isPageVisible);
   useEffect(() => {
     if (!isWatchingPrices) return undefined;
 
@@ -92,14 +97,19 @@ function Futures({
     };
   }, [isWatchingPrices]);
 
-  // New trades reach the history together with the positions, and unfinished operations are read back from the SDK
-  // while the user can see them
+  // A silent subscription needs one explicit read so a failed first load offers a retry
+  useTimeout(
+    loadPerpsHistory,
+    isWatchingPrices && historyFallbackAccountId ? PERPS_REFRESH_INTERVAL : undefined,
+    [historyFallbackAccountId],
+  );
+
   const refreshAccount = useLastCallback(() => {
-    loadPerpsHistory();
+    if (!isTransportEnabled) loadPerpsHistory();
     reconcilePerpsOperations();
   });
 
-  usePolling(refreshAccount, isActive && canRead, PERPS_REFRESH_INTERVAL, [lang.code]);
+  usePolling(refreshAccount, isActive && canRead, PERPS_REFRESH_INTERVAL, [lang.code, isTransportEnabled], 'hide');
 
   // The market and the position are two states of one screen, so a position that opens, even on another device, or
   // closes switches between them. The last complete snapshot without the position means it has closed.
@@ -121,7 +131,7 @@ function Futures({
     }
   });
 
-  useHideHomeToolbar(Boolean(isActive && !isHomeScreen));
+  useHideHomeToolbar(Boolean(isActive && !isHomeScreen && !isMarketListScreen));
 
   useHistoryBack({ isActive, onBack: switchToWallet });
   useHistoryBack({ isActive: isActive && !isHomeScreen, onBack: closeFuturesScreen });
@@ -162,13 +172,19 @@ function Futures({
 
 export default memo(withGlobal<OwnProps>((global): StateProps => {
   const { screen, assetId, sectionId } = global.perps.navigation;
+  const perps = selectCurrentAccountPerps(global);
+  const canRead = selectCanReadPerps(global);
+  const isTransportEnabled = selectIsTransportEnabled(global);
 
   return {
     screen,
     assetId,
     sectionId,
-    canRead: selectCanReadPerps(global),
-    hasSnapshot: Boolean(selectCurrentAccountPerps(global)?.snapshot),
+    canRead,
+    isTransportEnabled,
+    historyFallbackAccountId: isTransportEnabled && canRead && (!perps?.history?.fetchedAt || perps.history.isRestored)
+      ? selectCurrentAccountId(global) : undefined,
+    hasSnapshot: Boolean(perps?.snapshot),
     hasPosition: Boolean(assetId && selectCurrentAccountPerpsPosition(global, assetId)),
   };
 })(Futures));

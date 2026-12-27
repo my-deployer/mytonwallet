@@ -25,6 +25,7 @@ import { isValidAddress } from './address';
 import { fetchPrivateKeyString, getSignerFromPrivateKey } from './auth';
 import { EVM_RPC_URLS } from './constants';
 import { estimateEvmFee } from './fee';
+import { signTransactionWithLedger } from './hardware';
 import { buildTransaction } from './transfer';
 import { getIsWalletActive, getWalletBalance } from './wallet';
 
@@ -140,7 +141,7 @@ async function fetchNftsPage(
   chain: EVMChain,
   network: ApiNetwork,
   address: string,
-  options?: {
+  options: {
     contractAddresses?: string[];
     pageSize?: number;
     pageKey?: string;
@@ -149,14 +150,14 @@ async function fetchNftsPage(
   const params: Record<string, string | number | boolean | string[] | undefined> = {
     owner: address,
     withMetadata: true,
-    pageSize: options?.pageSize ?? EVM_NFT_PAGE_SIZE,
+    pageSize: options.pageSize ?? EVM_NFT_PAGE_SIZE,
   };
 
-  if (options?.contractAddresses?.length) {
+  if (options.contractAddresses?.length) {
     params['contractAddresses[]'] = options.contractAddresses;
   }
 
-  if (options?.pageKey) {
+  if (options.pageKey) {
     params.pageKey = options.pageKey;
   }
 
@@ -299,11 +300,19 @@ export async function submitNftTransfers(
 
     const account = await fetchStoredChainAccount(accountId, chain);
 
-    if (account.type === 'ledger') throw new Error('Not supported by Ledger accounts');
     if (account.type === 'view') throw new Error('Not supported by View accounts');
 
     const { address: fromAddress } = account.byChain[chain];
     const provider = getEvmProvider(network, chain);
+    const transaction = buildTransaction({ from: fromAddress, to: toAddress, amount: 0n, nft });
+
+    if (account.type === 'ledger') {
+      const signed = await signTransactionWithLedger(account.byChain[chain], provider, transaction);
+      if (typeof signed !== 'string') return signed;
+
+      const response = await provider.broadcastTransaction(signed);
+      return { transfers: [{ toAddress, msgHashNormalized: response.hash }] };
+    }
 
     const privateKey = await fetchPrivateKeyString(chain, accountId, enclaveToken, account);
 
@@ -312,8 +321,6 @@ export async function submitNftTransfers(
     }
 
     const signer = getSignerFromPrivateKey(network, privateKey).connect(provider);
-
-    const transaction = buildTransaction({ from: fromAddress, to: toAddress, amount: 0n, nft });
     const response = await signer.sendTransaction(transaction);
 
     return {

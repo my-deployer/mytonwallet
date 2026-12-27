@@ -4,14 +4,37 @@ import WalletCore
 
 struct PerpsFormattingTests {
     @Test(arguments: [
-        ("11.68", "$12"), ("11.49", "$11"), ("11.5", "$12"), ("0.42", "$0.42"), ("-165.69", "-" + signSpace + "$166"),
+        ("10.681503", "$10.68"), ("10.695", "$10.7"), ("21.4378", "$21.44"), ("0", "$0"),
+        ("-0.00391", "-" + signSpace + "$0.0039"),
+        ("0.000000391", "$0.00000039"), ("-0.000001956", "-" + signSpace + "$0.000002"),
     ] as [(String, String)])
-    func roundAmountsOfOneDollarOrMoreToWholeDollars(value: String, expected: String) {
-        #expect(PerpsFormatting.roundedMoney(value) == expected)
+    func showPositionAmountsInCentsWithoutLosingSmallChanges(value: String, expected: String) {
+        #expect(PerpsFormatting.positionMoney(value) == expected)
     }
 
-    @Test func keepPricesExact() {
-        #expect(PerpsFormatting.money("11.68") == "$11.68")
+    @Test func pricesRespectMarketPrecision() {
+        #expect(PerpsFormatting.price("57.911324", sizeDecimals: 2) == "$57.911")
+        #expect(PerpsFormatting.price("57.911324", sizeDecimals: 4) == "$57.91")
+        #expect(PerpsFormatting.price("0.000000123456", sizeDecimals: 2) == "$0.00000012346")
+    }
+
+    /// A coin amount has the digits the wallet shows a token of its price with: four significant ones for a coin of
+    /// $1,000 and more, two for one of a dollar, whole coins for a cheap one, and every digit without the price
+    @Test(arguments: [
+        ("0.02085", "BTC", 100_000, "0.02085 BTC"), ("1.23456", "BTC", 100_000, "1.2346 BTC"),
+        ("0.408496", "ETH", 2448, "0.4085 ETH"), ("0.371200", "SOL", 150, "0.37 SOL"), ("12.3456", "SOL", 150, "12.35 SOL"),
+        ("123", "DOGE", 0.1, "123 DOGE"), ("5.5", "DOGE", 0.1, "5.5 DOGE"), ("0.371200", "SOL", nil, "0.3712 SOL"),
+    ] as [(String, String, Double?, String)])
+    func showCoinAmountsWithTheDigitsOfTheirPrice(value: String, symbol: String, priceUsd: Double?, expected: String) {
+        #expect(PerpsFormatting.positionQuantity(value, symbol: symbol, priceUsd: priceUsd) == expected)
+    }
+
+    @Test func preservePaymentsAndSmallReturns() {
+        #expect(PerpsFormatting.payment("0.228497", symbol: "USDC") == "0.228497 USDC")
+        #expect(PerpsFormatting.payment("-0.000267") == "-" + signSpace + "$0.000267")
+        #expect(PerpsFormatting.payment("0.000000391") == "$0.00000039")
+        #expect(PerpsFormatting.returnPercent("-0.00004") == "<0.01%")
+        #expect(PerpsFormatting.returnPercent("0.002") == "0.2%")
     }
 
     /// Every option without binary noise
@@ -30,14 +53,8 @@ struct PerpsFormattingTests {
     }
 
     @Test func roundProfitAndLossKeepingItsSign() {
-        #expect(PerpsFormatting.profitLoss("11.68", isRounded: true).text == "+$12")
-        #expect(PerpsFormatting.profitLoss("-165.69", isRounded: true).text == "-" + signSpace + "$166")
-        #expect(PerpsFormatting.profitLoss("0.42", isRounded: true).text == "+$0.42")
-    }
-
-    @Test func showWholeDollarTotalsWithoutCents() throws {
-        let total = PerpsFormatting.roundedUsd("1234.56")
-        #expect(try #require(PerpsFormatting.roundedFormat(total)).format(total) == "$1 235")
-        #expect(PerpsFormatting.roundedFormat(PerpsFormatting.roundedUsd("0.42")) == nil)
+        #expect(PerpsFormatting.baseCurrencyProfitLoss("11.68", isRounded: true).text == "+$11.68")
+        #expect(PerpsFormatting.baseCurrencyProfitLoss("-165.69", isRounded: true).text == "-" + signSpace + "$165.69")
+        #expect(PerpsFormatting.baseCurrencyProfitLoss("0.42", isRounded: true).text == "+$0.42")
     }
 }

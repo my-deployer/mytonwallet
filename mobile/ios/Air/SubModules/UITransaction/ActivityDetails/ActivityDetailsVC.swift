@@ -25,8 +25,21 @@ public final class ActivityDetailsVC: WViewController, WSensitiveDataProtocol, W
         (navigationController ?? self).sheetPresentationController
     }
     
-    public init(activity: ApiActivity, accountSource: AccountSource, context: ActivityDetailsContext) {
-        self.viewModel = ActivityDetailsViewModel(activity: activity, accountSource: accountSource, detailsExpanded: false, scrollingDisabled: true, context: context)
+    /// `sentActivity` is the activity a success toast kept, when `activity` is the row that took its place
+    public init(
+        activity: ApiActivity,
+        sentActivity: ApiActivity? = nil,
+        accountSource: AccountSource,
+        context: ActivityDetailsContext
+    ) {
+        self.viewModel = ActivityDetailsViewModel(
+            activity: activity,
+            sentActivity: sentActivity,
+            accountSource: accountSource,
+            detailsExpanded: false,
+            scrollingDisabled: true,
+            context: context
+        )
         super.init(nibName: nil, bundle: nil)
         viewModel.onHeightChange = { [weak self] in self?.onHeightChange() }
         viewModel.onDetailsExpandedChanged = { [weak self] in self?.onDetailsExpandedChanged() }
@@ -43,7 +56,13 @@ public final class ActivityDetailsVC: WViewController, WSensitiveDataProtocol, W
     public override func loadView() {
         super.loadView()
         setupViews()
-        WalletCoreData.add(eventObserver: self)
+        WalletCoreData.addImmediately(eventObserver: self)
+        // The row may have changed between the tap and this point, which is reported once
+        Task {
+            await handleActivitiesChanged(
+                accountId: viewModel.accountContext.account.id, updatedIds: [activity.id], replacedIds: [:]
+            )
+        }
     }
         
     private func setupViews() {
@@ -56,6 +75,14 @@ public final class ActivityDetailsVC: WViewController, WSensitiveDataProtocol, W
         navigationItem.titleView = HostingView {
             ActivityDetailsNavigationHeader(viewModel: viewModel)
         }
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = .air.sheetBackground
+        appearance.shadowColor = .clear
+        navigationItem.standardAppearance = appearance
+        navigationItem.scrollEdgeAppearance = appearance
+        navigationItem.compactAppearance = appearance
+        navigationItem.compactScrollEdgeAppearance = appearance
         addCloseNavigationItemIfNeeded()
         if let sheet = detailsSheet {
             if IOS_26_MODE_ENABLED {
@@ -284,6 +311,13 @@ public final class ActivityDetailsVC: WViewController, WSensitiveDataProtocol, W
             }
         }
         
+        // The replacement may have come before the screen started to listen
+        if newActivity == nil,
+           let currentActivity = await ActivityStore.getCurrentVersion(accountId: accountId, activity: activity),
+           currentActivity.id != id {
+            newActivity = currentActivity
+        }
+
         // workaround for unstake request getting replaced by excess
         if activity.isLocal && activity.type == .unstakeRequest {
             for updatedId in updatedIds {
@@ -319,6 +353,9 @@ public final class ActivityDetailsVC: WViewController, WSensitiveDataProtocol, W
 
         switch (activity, replacementActivity) {
         case (.transaction(let transaction), .transaction(let replacementTransaction)):
+            // The NFTs sent together share one hash
+            if let nft = transaction.nft, let replacementNft = replacementTransaction.nft,
+               nft.address != replacementNft.address { return false }
             return transaction.type == replacementTransaction.type
         case (.swap(let swap), .swap(let replacementSwap)):
             return isSwapFromAmountCloseEnough(swap.fromAmount, replacementSwap.fromAmount)

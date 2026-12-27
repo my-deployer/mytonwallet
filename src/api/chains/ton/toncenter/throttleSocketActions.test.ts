@@ -1,14 +1,21 @@
 import type { DefaultActivitiesUpdate } from '../../../common/websocket/abstractWsClient';
 import type { SocketFinality } from './types';
 
-import { pause } from '../../../../util/schedulers';
 import { makeMockTransactionActivity } from '../../../../../tests/mocks';
 import { throttleToncenterSocketActions } from './throttleSocketActions';
 
 describe('throttleToncenterSocketActions', () => {
   const DELAY_MS = 20;
 
-  it.concurrent('handles "pending -> long delay -> pending -> finalized" sequence correctly', async () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('handles "pending -> long delay -> pending -> finalized" sequence correctly', () => {
     const onUpdates = jest.fn();
     const throttled = throttleToncenterSocketActions(DELAY_MS, onUpdates);
 
@@ -20,8 +27,8 @@ describe('throttleToncenterSocketActions', () => {
     throttled(firstPending);
     expect(onUpdates).toHaveBeenCalledWith([firstPending]);
 
-    // Step 2: Wait longer than delayMs (simulating "long time")
-    await pause(DELAY_MS + 10);
+    // Step 2: Let the first throttle window expire
+    jest.advanceTimersByTime(DELAY_MS * 2);
     expect(onUpdates).toHaveBeenCalledTimes(1);
 
     // Step 3: Second pending update arrives (should be delayed because it's not the first)
@@ -34,11 +41,11 @@ describe('throttleToncenterSocketActions', () => {
     expect(onUpdates).toHaveBeenNthCalledWith(2, [finalized]);
 
     // Step 5: Verify no additional calls after full delay
-    await pause(DELAY_MS + 10);
+    jest.advanceTimersByTime(DELAY_MS * 2);
     expect(onUpdates).toHaveBeenCalledTimes(2);
   });
 
-  it.concurrent('throttles subsequent pending updates with same hash', async () => {
+  it('throttles subsequent pending updates with same hash', () => {
     const onUpdates = jest.fn();
     const throttled = throttleToncenterSocketActions(DELAY_MS, onUpdates);
 
@@ -55,13 +62,15 @@ describe('throttleToncenterSocketActions', () => {
     throttled(thirdPending);
     expect(onUpdates).toHaveBeenCalledTimes(1);
 
-    // After delay, only the latest update should be delivered
-    await pause(DELAY_MS + 10); // Add small buffer for timing
+    jest.advanceTimersByTime(DELAY_MS - 1);
+    expect(onUpdates).toHaveBeenCalledTimes(1);
+
+    jest.advanceTimersByTime(1);
     expect(onUpdates).toHaveBeenCalledTimes(2);
     expect(onUpdates).toHaveBeenNthCalledWith(2, [thirdPending]);
   });
 
-  it.concurrent('handles multiple hashes independently', async () => {
+  it('handles multiple hashes independently', () => {
     const onUpdates = jest.fn();
     const throttled = throttleToncenterSocketActions(DELAY_MS, onUpdates);
 
@@ -79,12 +88,12 @@ describe('throttleToncenterSocketActions', () => {
     expect(onUpdates).toHaveBeenCalledTimes(2);
 
     // After delay, the throttled update should be delivered
-    await pause(DELAY_MS + 10); // Add small buffer for timing
+    jest.advanceTimersByTime(DELAY_MS);
     expect(onUpdates).toHaveBeenCalledTimes(3);
     expect(onUpdates).toHaveBeenNthCalledWith(3, [pending1Again]);
   });
 
-  it.concurrent('handles confirmed status updates correctly (not final, can be invalidated)', async () => {
+  it('handles confirmed status updates correctly (not final, can be invalidated)', () => {
     const onUpdates = jest.fn();
     const throttled = throttleToncenterSocketActions(DELAY_MS, onUpdates);
 
@@ -107,11 +116,11 @@ describe('throttleToncenterSocketActions', () => {
     expect(onUpdates).toHaveBeenNthCalledWith(2, [invalidation]);
 
     // Step 4: Verify no additional calls after delay
-    await pause(DELAY_MS + 10);
+    jest.advanceTimersByTime(DELAY_MS * 2);
     expect(onUpdates).toHaveBeenCalledTimes(2);
   });
 
-  it.concurrent('prevents finality regression: pending update cannot overwrite confirmed update', async () => {
+  it('prevents finality regression: pending update cannot overwrite confirmed update', () => {
     const onUpdates = jest.fn();
     const throttled = throttleToncenterSocketActions(DELAY_MS, onUpdates);
 
@@ -132,12 +141,12 @@ describe('throttleToncenterSocketActions', () => {
     expect(onUpdates).toHaveBeenCalledTimes(1);
 
     // Step 4: After delay, the confirmed update should be delivered, not the pending one
-    await pause(DELAY_MS + 10);
+    jest.advanceTimersByTime(DELAY_MS);
     expect(onUpdates).toHaveBeenCalledTimes(2);
     expect(onUpdates).toHaveBeenNthCalledWith(2, [confirmed]);
   });
 
-  it.concurrent('allows finality progression: confirmed can overwrite pending', async () => {
+  it('allows finality progression: confirmed can overwrite pending', () => {
     const onUpdates = jest.fn();
     const throttled = throttleToncenterSocketActions(DELAY_MS, onUpdates);
 
@@ -158,7 +167,7 @@ describe('throttleToncenterSocketActions', () => {
     expect(onUpdates).toHaveBeenCalledTimes(1);
 
     // Step 4: After delay, the confirmed update should be delivered
-    await pause(DELAY_MS + 10);
+    jest.advanceTimersByTime(DELAY_MS);
     expect(onUpdates).toHaveBeenCalledTimes(2);
     expect(onUpdates).toHaveBeenNthCalledWith(2, [confirmed]);
   });

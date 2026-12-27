@@ -38,8 +38,12 @@ class ExploreCategorySiteCell(
 ) : WCell(context, LayoutParams(MATCH_PARENT, 80.dp)),
     WThemedView {
 
+    // An icon that isn't square or is white at its edges needs an outline to stand apart, as on iOS
+    private val iconOutline = GradientDrawable().apply { cornerRadius = 12f.dp }
+
     private val img = WCustomImageView(context).apply {
         defaultRounding = Content.Rounding.Radius(12f.dp)
+        foreground = iconOutline
     }
 
     private val titleLabel = WLabel(context).apply {
@@ -136,7 +140,7 @@ class ExploreCategorySiteCell(
         this.site = site
         this.isFirst = isFirst
         this.isLast = isLast
-        img.set(Content.ofUrl(site.iconUrl ?: ""))
+        img.set(Content.ofIcon(site.iconUrl ?: ""))
         titleLabel.text = site.name
         titleLabel.isSelected = false
         Handler(Looper.getMainLooper()).postDelayed({
@@ -156,6 +160,7 @@ class ExploreCategorySiteCell(
         addRippleEffect(WColor.SecondaryBackground.color)
         titleLabel.setTextColor(WColor.PrimaryText.color)
         subtitleLabel.setTextColor(WColor.SecondaryText.color)
+        iconOutline.setStroke(1, WColor.Separator.color)
         if (site?.withBorder == true) {
             val border = GradientDrawable()
             border.setColor(WColor.Background.color)

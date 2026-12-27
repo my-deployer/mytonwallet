@@ -7,10 +7,10 @@ jest.mock('../storages', () => ({
   },
 }));
 
-// Force the Gram web flavor so `purgeCoreTwins` runs its purge instead of gating out.
+// Force the Gram Wallet web flavor so `purgeCoreTwins` runs its purge instead of gating out.
 jest.mock('../../config', () => ({
   ...jest.requireActual('../../config'),
-  IS_GRAM_WALLET: true,
+  IS_GRAMWALLET: true,
   IS_AIR_APP: false,
   IS_EXTENSION: false,
 }));

@@ -5,11 +5,16 @@
  * lookup on a namespace pins every export in it: nothing re-exported there can ever be tree-shaken. These
  * reach the dispatch table in `methods/registry.ts` only when `NO_EXTRA_FEATURES` is off, so such a build drops them.
  */
+export * from './dictation';
 export * from './exploreSites';
 export * from './legacyAuth';
 export * from './mfa';
-export * from './notifications';
+export {
+  subscribeNotifications, unsubscribeNotifications, setNewsNotifications,
+  enrollNewsExperiment, reportNewsExperimentEvents,
+} from './notifications';
 export * from './portfolio';
+export * from './yearRecap';
 export {
   initPerps,
   perpsGetPositions,
@@ -22,6 +27,8 @@ export {
 } from './perps';
 export * from './staking';
 export * from './swap';
+export { swapRouteEstimate, swapRouteStart } from './swapRoutes';
+export { futuresRouteOrderEstimate, futuresRouteOrderStart } from './futuresRouteOrders';
 export * from './walletConnectPay';
 
 export * from './perpsTrading';

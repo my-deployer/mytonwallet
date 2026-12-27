@@ -43,7 +43,7 @@ export function createBundleStatsPlugins(baselinePath?: string) {
   ];
 
   const workerPlugins = (): Plugin[] => [{
-    name: 'mw:collect-worker-bundle',
+    name: 'mywallet:collect-worker-bundle',
     generateBundle(_, bundle) {
       workerBundles.push({ ...bundle });
     },

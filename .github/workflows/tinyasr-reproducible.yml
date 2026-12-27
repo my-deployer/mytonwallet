@@ -1,0 +1,40 @@
+name: Reproduce tinyasr wasm
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - src/lib/tinyasr/*.wasm
+      - deploy/tinyasr_build.sh
+  pull_request:
+    paths:
+      - src/lib/tinyasr/*.wasm
+      - deploy/tinyasr_build.sh
+
+jobs:
+  rebuild:
+    name: Rebuild tinyasr wasm from source
+    permissions:
+      contents: read
+    # The committed binary comes out of the recipe only on x86_64 Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build
+        # The recipe creates a directory in `/home`, which takes root
+        run: |
+          mkdir "$RUNNER_TEMP/tinyasr"
+          sudo env PATH="$PATH" bash deploy/tinyasr_build.sh "$RUNNER_TEMP/tinyasr"
+
+      - name: Compare with the committed binary
+        run: cmp "$RUNNER_TEMP/tinyasr/tinyasr.wasm" src/lib/tinyasr/tinyasr.wasm
+
+      - name: Upload the rebuilt binary
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tinyasr-rebuilt
+          path: ${{ runner.temp }}/tinyasr

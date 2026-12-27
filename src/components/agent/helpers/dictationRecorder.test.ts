@@ -1,6 +1,12 @@
+import Deferred from '../../../util/Deferred';
 import { pause } from '../../../util/schedulers';
+import { callApiWithThrow } from '../../../api';
 import { startDictationRecorder } from './dictationRecorder';
 import { getDictationRecorderFormat } from './dictationSupport';
+
+jest.mock('../../../api', () => ({ callApiWithThrow: jest.fn() }));
+
+const call = jest.mocked(callApiWithThrow);
 
 let supportedTypes: string[] = [];
 let inputSample = 0;
@@ -46,6 +52,10 @@ class FakeMediaRecorder {
 class FakeAudioContext extends EventTarget {
   state = audioContextState;
 
+  constructor(private options?: AudioContextOptions) {
+    super();
+  }
+
   createAnalyser() {
     return {
       fftSize: 0,
@@ -54,6 +64,7 @@ class FakeAudioContext extends EventTarget {
   }
 
   createMediaStreamSource() {
+    if (this.options?.sampleRate === 16000) throw new DOMException('Sample rate mismatch', 'NotSupportedError');
     return { connect: jest.fn() };
   }
 
@@ -64,6 +75,7 @@ class FakeAudioContext extends EventTarget {
 
 describe('dictationRecorder', () => {
   beforeEach(() => {
+    call.mockReset().mockResolvedValue('file');
     supportedTypes = ['audio/mp4', 'audio/ogg;codecs=opus'];
     inputSample = 0;
     audioContextState = 'running';
@@ -92,18 +104,65 @@ describe('dictationRecorder', () => {
   it('returns the recording as base64 and releases the microphone', async () => {
     inputSample = 0.1;
     const onLevel = jest.fn();
-    const recorder = await startDictationRecorder(onLevel);
+    const recorder = await startDictationRecorder(onLevel, 'en');
     await pause(100);
 
-    await expect(recorder.stop()).resolves.toEqual({ audio: 'YWJj', format: 'm4a', hasSpeech: true });
+    await expect(recorder.stop()).resolves.toMatchObject({ audio: 'YWJj', format: 'm4a', hasSpeech: true });
     expect(onLevel).toHaveBeenCalledWith(expect.closeTo(0.4, 5), expect.closeTo(0.1, 5), true);
     expect(track.stop).toHaveBeenCalled();
     expect(audioContextClose).toHaveBeenCalled();
   });
 
+  it('captures quiet speech and releases the microphone even when mode selection outlasts the phrase', async () => {
+    const mode = new Deferred<'stream'>();
+    const started = new Deferred();
+    call.mockImplementationOnce(() => {
+      started.resolve();
+      return mode.promise;
+    }).mockResolvedValueOnce({ needsFile: false, text: 'Whole phrase' });
+    inputSample = 0.005;
+    const opening = startDictationRecorder(jest.fn(), 'ru');
+    await started.promise;
+    expect(recorderStart).toHaveBeenCalled();
+    const recorder = await opening;
+    await pause(100);
+    const stopped = recorder.stop();
+    await pause(0);
+    expect(track.stop).toHaveBeenCalled();
+    mode.resolve('stream');
+    const result = await stopped;
+    expect(call).toHaveBeenCalledWith('finishDictation', result.id, 'YWJj');
+    expect(result.transcript).toBe('Whole phrase');
+  });
+
+  it.each([
+    { sample: 0.1, audio: 'YWJj', hasSpeech: true },
+    { sample: 0.005, audio: '', hasSpeech: false },
+  ])('filters quiet audio before cloud fallback ($sample)', async ({ sample, audio, hasSpeech }) => {
+    call.mockResolvedValueOnce('stream').mockResolvedValueOnce({ needsFile: true, text: '' });
+    inputSample = sample;
+    const recorder = await startDictationRecorder(jest.fn(), 'ru');
+    await pause(100);
+    const recording = await recorder.stop();
+    expect(call).toHaveBeenCalledWith('startDictation', recording.id, 'ru');
+    expect(call).toHaveBeenCalledWith('finishDictation', recording.id, 'YWJj');
+    expect(recording).toMatchObject({ audio, format: 'm4a', hasSpeech });
+  });
+
+  it('keeps silence on the device when the browser rejects the 16 kHz microphone source', async () => {
+    const original = window.AudioWorkletNode;
+    Object.assign(window, { AudioWorkletNode: jest.fn() });
+    try {
+      const recorder = await startDictationRecorder(jest.fn(), 'en');
+      await expect(recorder.stop()).resolves.toMatchObject({ hasSpeech: false, audio: '' });
+    } finally {
+      Object.assign(window, { AudioWorkletNode: original });
+    }
+  });
+
   it('tells a quiet room from speech', async () => {
     inputSample = 0.005;
-    const recorder = await startDictationRecorder(jest.fn());
+    const recorder = await startDictationRecorder(jest.fn(), 'en');
     await pause(100);
 
     await expect(recorder.stop()).resolves.toMatchObject({ hasSpeech: false });
@@ -115,7 +174,7 @@ describe('dictationRecorder', () => {
       throw error;
     });
 
-    await expect(startDictationRecorder(jest.fn())).rejects.toBe(error);
+    await expect(startDictationRecorder(jest.fn(), 'en')).rejects.toBe(error);
     expect(track.stop).toHaveBeenCalledTimes(1);
     expect(audioContextClose).toHaveBeenCalledTimes(1);
   });
@@ -123,7 +182,7 @@ describe('dictationRecorder', () => {
   it('sends the recording when the audio context stays suspended', async () => {
     audioContextState = 'suspended';
     audioContextResume.mockRejectedValueOnce(new Error('Audio context could not resume'));
-    const recorder = await startDictationRecorder(jest.fn());
+    const recorder = await startDictationRecorder(jest.fn(), 'en');
     await pause(100);
 
     await expect(recorder.stop()).resolves.toMatchObject({ hasSpeech: true });
@@ -134,7 +193,7 @@ describe('dictationRecorder', () => {
     recorderStop.mockImplementationOnce(() => {
       throw error;
     });
-    const recorder = await startDictationRecorder(jest.fn());
+    const recorder = await startDictationRecorder(jest.fn(), 'en');
 
     await expect(recorder.stop()).rejects.toBe(error);
     expect(track.stop).toHaveBeenCalledTimes(1);

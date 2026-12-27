@@ -7,6 +7,8 @@ import io.mywallet.app_air.uicomponents.adapter.implementation.Item
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.widgets.WAlertLabel
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
+import io.mywallet.app_air.walletbasecontext.theme.WColor
+import io.mywallet.app_air.walletbasecontext.theme.color
 
 class ListAlertCell(context: Context) :
     WAlertLabel(
@@ -27,6 +29,7 @@ class ListAlertCell(context: Context) :
         private val view = itemView as ListAlertCell
         override fun onBind(item: Item.Alert) {
             view.text = item.text
+            view.alertColor = if (item.isDanger) WColor.Red.color else WColor.Orange.color
         }
     }
 }

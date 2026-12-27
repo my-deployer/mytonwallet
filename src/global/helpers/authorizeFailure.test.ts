@@ -46,6 +46,13 @@ describe('presentAuthorizeFailure', () => {
     expect(presentAuthorizeFailure(rebuilt, 'passcode', ['passcode'], false)).toEqual(DATA_MISSING);
   });
 
+  it.each(['passcode', 'biometric'] as const)('tells to restart when the wallet file fails a %s check', (authType) => {
+    const error = new Error('Error invoking remote method \'read-wallet-storage\': Error: WalletStorage: damaged');
+
+    expect(presentAuthorizeFailure(error, authType, [authType], false))
+      .toEqual({ kind: 'inline', text: '$wallet_file_unavailable' });
+  });
+
   it('does not call a passcode failure it cannot name a wrong password', () => {
     const error = Object.assign(new Error('Internal error opening backing store'), { name: 'UnknownError' });
 

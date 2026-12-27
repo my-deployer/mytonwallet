@@ -3,15 +3,18 @@ import WalletContext
 
 @MainActor struct CrosschainSwapFlow: SwapFlow {
     private let estimateEngine: CrosschainSwapEstimateEngine
+    private let routeEstimateEngine: SwapRouteEstimateEngine
     private let presenter: CrosschainSwapPresenter
     private let executor: CrosschainSwapExecutor
 
     init(
         validator: CrosschainSwapValidator,
         estimateEngine: CrosschainSwapEstimateEngine = CrosschainSwapEstimateEngine(),
+        routeEstimateEngine: SwapRouteEstimateEngine = SwapRouteEstimateEngine(),
         executor: CrosschainSwapExecutor = CrosschainSwapExecutor()
     ) {
         self.estimateEngine = estimateEngine
+        self.routeEstimateEngine = routeEstimateEngine
         self.presenter = CrosschainSwapPresenter(validator: validator)
         self.executor = executor
     }
@@ -45,7 +48,8 @@ import WalletContext
         if swapType == .crosschainInsideWallet {
             return try await OnchainSwapFlow(
                 validator: OnchainSwapValidator(),
-                estimateEngine: OnchainSwapEstimateEngine(fetchEstimate: estimateEngine.fetchEstimate)
+                estimateEngine: OnchainSwapEstimateEngine(fetchEstimate: estimateEngine.fetchEstimate),
+                routeEstimateEngine: routeEstimateEngine
             ).estimate(
                 input,
                 changedFrom: changedFrom,

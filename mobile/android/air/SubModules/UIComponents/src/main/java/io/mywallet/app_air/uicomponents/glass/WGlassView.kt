@@ -97,6 +97,26 @@ class WGlassView(context: Context) :
      */
     var holdsPart = false
 
+    /**
+     * Glass views of one group over the same root share one blur part, spanning the gaps between them: each part is
+     * captured and blurred on its own every frame the content under it changes.
+     */
+    var partGroup: Any? = null
+
+    /** A plain [color] that fills the window down to [bottom], in px, where other content may start */
+    data class PlainBackdrop(val color: Int, val bottom: Int)
+
+    /**
+     * What shows behind this glass while its host knows that it is only a plain color. The root blurs the color instead
+     * of its content, which would blur this glass again on every frame the content changes anywhere.
+     */
+    var plainBackdrop: PlainBackdrop? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
     var style = Style.PILL
         set(value) {
             if (field == value) return
@@ -152,6 +172,14 @@ class WGlassView(context: Context) :
 
     internal val renderNodeDrawable: BlurredBackgroundDrawableRenderNode?
         get() = pill as? BlurredBackgroundDrawableRenderNode
+
+    /**
+     * Whether this view's display list holds the glass. A transparent glass over a render-node root records none:
+     * the frame would still walk its capture chain, which holds the root's content, and render its layers. The root
+     * redraws it as it shows again.
+     */
+    internal var isGlassRecorded = false
+        private set
 
     internal val blurDrawable: BlurredBackgroundDrawable?
         get() = pill
@@ -427,6 +455,10 @@ class WGlassView(context: Context) :
             return
         }
         val drawn = drawn ?: return
+        if (!GlassCapture.capturing) {
+            isGlassRecorded = glassRoot == null || alpha > 0f
+            if (!isGlassRecorded) return
+        }
         if (drawInFront) {
             val path = pill?.path ?: return
             canvas.save()

@@ -18,6 +18,8 @@ interface OwnProps {
   title?: TeactNode;
   /** A smaller line under the title */
   subtitle?: TeactNode;
+  /** Takes the place of the account pill, such as a menu button */
+  leading?: TeactNode;
   /** The menu button before the close button */
   menu?: TeactNode;
   className?: string;
@@ -28,13 +30,20 @@ interface OwnProps {
 
 /** The header of a trade form: the account pill, an optional title, the menu button and the close button */
 function TradeHeader({
-  accountId, accountTitle, hasMultipleAccounts, title, subtitle, menu, className, onAccountClick, onClose,
+  accountId, accountTitle, hasMultipleAccounts, title, subtitle, leading, menu, className, onAccountClick, onClose,
 }: OwnProps) {
   const lang = useLang();
 
   return (
-    <div className={buildClassName(styles.header, Boolean(title) && styles.headerWithTitle, className)}>
-      {hasMultipleAccounts && accountId ? (
+    <div
+      className={buildClassName(
+        styles.header,
+        Boolean(title) && styles.headerWithTitle,
+        leading !== undefined && styles.headerWithLeading,
+        className,
+      )}
+    >
+      {leading !== undefined ? leading : hasMultipleAccounts && accountId ? (
         <AccountSwitcherPill
           accountId={accountId}
           title={accountTitle}
@@ -43,7 +52,7 @@ function TradeHeader({
         />
       ) : <span />}
       {Boolean(title) && (
-        <div className={styles.headerTitle}>
+        <div className={buildClassName(styles.headerTitle, leading !== undefined && styles.headerTitleWide)}>
           <span className={styles.headerTitleText}>{title}</span>
           {Boolean(subtitle) && <span className={styles.headerSubtitle}>{subtitle}</span>}
         </div>

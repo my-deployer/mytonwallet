@@ -14,7 +14,7 @@ const PACKAGE_JSON_PATH = path.join(ROOT_DIR, 'package.json');
 export const SDK_ENV_DEFAULTS: Record<string, string> = {
   ...getAddonEnvDefaults(ROOT_DIR),
   APP_ENV: 'production',
-  IS_GRAM_WALLET: '0',
+  IS_GRAMWALLET: '0',
   IS_HEADLESS: '',
   APP_VERSION: JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8')).version,
   PLATFORM_ENV: '',
@@ -60,6 +60,7 @@ export const SDK_ENV_DEFAULTS: Record<string, string> = {
   NO_UTXO: '0',
   NO_EXTRA_FEATURES: '0',
   NO_LEDGER: '0',
+  NO_TINY_ASR: '0',
 };
 
 /**
@@ -108,6 +109,7 @@ export function defineHeadlessEnv({ isRelease, appEnv }: { isRelease: boolean; a
         IS_HEADLESS: '1',
         NO_EXTRA_FEATURES: '1',
         NO_LEDGER: '1',
+        NO_TINY_ASR: '1',
       },
       isRelease ? {} : process.env,
     ),

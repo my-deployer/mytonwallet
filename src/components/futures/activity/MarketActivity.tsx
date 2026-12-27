@@ -1,24 +1,29 @@
 import React, { memo, useMemo } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
-import type {
-  ApiOperation, ApiPerpsAccountPosition, ApiPerpsMarketAsset, ApiPerpsOperation,
-} from '../../../api/types';
-import type { PerpsMarketDetailState } from '../../../global/types';
+import type { ApiOperation, ApiPerpsMarketAsset, ApiPerpsOperation } from '../../../api/types';
+import type { PerpsHistoryState, PerpsMarketDetailState } from '../../../global/types';
 
-import { isPerpsOrderAwaitingTrade, isPerpsTradeUnderWay } from '../../../global/helpers/perps';
+import {
+  getPerpsStoppedProceedsWithdrawal,
+  hasPerpsFailedTrade,
+  isPerpsOrderAwaitingTrade,
+  isPerpsOrderFailed,
+  isPerpsTradeUnderWay,
+  mergePerpsJournalEntries,
+} from '../../../global/helpers/perps';
 import {
   isPerpsHistoryStale,
   selectCurrentAccountPerps,
-  selectCurrentAccountPerpsPosition,
   selectCurrentAccountState,
+  selectIsTransportEnabled,
   selectPerpsMarketAsset,
   selectPerpsOperations,
 } from '../../../global/selectors';
-import { buildPositionActivityItems } from '../helpers/perpsActivity';
+import { isPerpsMarginChange } from '../../../api/common/perps';
+import { buildPositionActivityItems, mergeAccountFills } from '../helpers/perpsActivity';
 import { PERPS_REFRESH_INTERVAL } from '../helpers/perpsRefresh';
 
-import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 import usePolling from '../../../hooks/usePolling';
 import usePerpsStaleness from '../hooks/usePerpsStaleness';
@@ -31,42 +36,52 @@ interface OwnProps {
 }
 
 interface StateProps {
+  isTransportEnabled: boolean;
   detail?: PerpsMarketDetailState;
+  accountHistory?: PerpsHistoryState;
   asset?: ApiPerpsMarketAsset;
-  position?: ApiPerpsAccountPosition;
   operations?: ApiPerpsOperation[];
   longOperations?: ApiOperation[];
 }
 
 /**
- * The trades of the market since the current position opened, or its recent trades without a position or when the
- * opening time is unknown
+ * Every trade of the account in the market, over all its positions, under the dates of their days with no title over
+ * them, older ones loading as the screen scrolls, as the activity of a token does. The market detail brings only the
+ * account's own trades.
  */
 function MarketActivity({
-  assetId, isActive, detail, asset, position, operations, longOperations,
+  assetId, isActive, isTransportEnabled, detail, accountHistory, asset, operations, longOperations,
 }: OwnProps & StateProps) {
   const { loadPerpsMarketDetail } = getActions();
-  const lang = useLang();
 
   const refresh = useLastCallback(() => {
     loadPerpsMarketDetail({ assetId });
   });
 
-  // A trade made from this screen, or on another device, reaches the list with the next refresh
-  usePolling(refresh, isActive, PERPS_REFRESH_INTERVAL, [assetId]);
+  // The transport refreshes the open market when the account history changes.
+  usePolling(refresh, isActive, isTransportEnabled ? undefined : PERPS_REFRESH_INTERVAL,
+    [assetId, isTransportEnabled], 'hide');
 
   const history = detail?.history;
-  const fills = history?.fills;
-  const { items, isSinceOpening } = useMemo(
-    () => buildPositionActivityItems(fills ?? [], position),
-    [fills, position],
+  const marketFills = history?.fills;
+  const accountFills = accountHistory?.fills;
+  const fills = useMemo(
+    () => mergeAccountFills(assetId, accountFills, marketFills),
+    [assetId, accountFills, marketFills],
   );
-  const isStale = usePerpsStaleness(isPerpsHistoryStale(history), Boolean(history?.fills.length));
-  // The list leaves out the trades of an earlier position, so a completed order is matched against the whole history,
-  // or the closing of the earlier position would stand in for its trade under the new one
+  const items = useMemo(() => buildPositionActivityItems(fills).items, [fills]);
+  const marginTopUps = useMemo(() => mergePerpsJournalEntries(
+    history?.marginTopUps, accountHistory?.marginTopUps?.filter((item) => item.assetId === assetId),
+  ), [accountHistory?.marginTopUps, assetId, history?.marginTopUps]);
+  const isStale = usePerpsStaleness(
+    isPerpsHistoryStale(history ?? accountHistory), Boolean(fills.length || marginTopUps?.length),
+  );
   const pendingOperations = useMemo(() => operations?.filter((operation) => (
     operation.assetId === assetId && (
       isPerpsTradeUnderWay(operation) || isPerpsOrderAwaitingTrade(operation, longOperations, fills)
+      || Boolean(getPerpsStoppedProceedsWithdrawal(operation, longOperations))
+      || hasPerpsFailedTrade(operation, longOperations, fills) || isPerpsOrderFailed(operation)
+      || (isPerpsMarginChange(operation.kind) && operation.state === 'completed')
     )
   )), [assetId, fills, longOperations, operations]);
 
@@ -76,10 +91,10 @@ function MarketActivity({
 
   return (
     <ActivityList
-      title={lang(isSinceOpening ? 'Activity' : 'Recent Market Activity')}
       items={items}
       operations={pendingOperations}
-      nextCursor={history?.nextCursor}
+      marginTopUps={marginTopUps}
+      nextCursor={history?.nextCursor ?? history?.nextMarginTopUpCursor}
       isStale={isStale}
       asset={asset}
       onRetry={detail?.hasError ? refresh : undefined}
@@ -89,10 +104,13 @@ function MarketActivity({
 }
 
 export default memo(withGlobal<OwnProps>((global, { assetId }): StateProps => {
+  const perps = selectCurrentAccountPerps(global);
+
   return {
-    detail: selectCurrentAccountPerps(global)?.marketDetailById?.[assetId],
+    isTransportEnabled: selectIsTransportEnabled(global),
+    detail: perps?.marketDetailById?.[assetId],
+    accountHistory: perps?.history,
     asset: selectPerpsMarketAsset(global, assetId),
-    position: selectCurrentAccountPerpsPosition(global, assetId),
     operations: selectPerpsOperations(global),
     longOperations: selectCurrentAccountState(global)?.operations,
   };

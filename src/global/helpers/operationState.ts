@@ -30,8 +30,27 @@ export function isOperationUnderWay(operation: ApiOperation) {
   return !isOperationFinished(operation) && operation.state !== 'needsAttention';
 }
 
-export function isOperationStopped({ state }: ApiOperation) {
-  return state === 'needsAttention' || state === 'failed';
+/** Stopped short of its end; one that only looks stopped while its outcome is pending goes on */
+export function isOperationStopped({ state, isOutcomePending }: ApiOperation) {
+  return !isOutcomePending && (state === 'needsAttention' || state === 'failed');
+}
+
+/** Under way, or going on at the backend while it looks stopped until its outcome is known */
+export function isOperationGoingOn(operation: ApiOperation) {
+  return isOperationUnderWay(operation) || Boolean(operation.isOutcomePending);
+}
+
+/**
+ * It stopped where what it did may have gone through, or looks stopped while the backend still follows it, so it reads
+ * as under way, with where to look
+ */
+export function isOperationOutcomeUnknown({ error, isOutcomePending }: ApiOperation) {
+  return Boolean(isOutcomePending || error?.code.endsWith('_uncertain'));
+}
+
+/** Its deposit went through, so a step after it is what stopped, not the transfer that started it */
+export function isOperationDepositDone({ steps }: ApiOperation) {
+  return steps.some(({ id, state }) => id === 'deposit' && state === 'done');
 }
 
 /** The app resumes it without an authorization once it reads the operations, and whenever it becomes active */

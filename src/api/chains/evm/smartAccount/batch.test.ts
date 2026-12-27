@@ -1,7 +1,9 @@
 import { ApiTransactionError, EvmSmartAccountError } from '../../../types';
 
 import { getEvmProvider } from '../util/client';
+import depositFixture from '../../../../../tests/fixtures/perpsDeposit.json';
 import { getEvmDelegationAddress } from '../approvals';
+import { buildPerpsCctpDepositTransfer, submitPerpsCctpDepositTransfer } from '../perps';
 import { getErc20Balance } from '../wallet';
 import {
   estimateMaxCostFromPrepareResult,
@@ -32,7 +34,6 @@ jest.mock('./alchemyWallet', () => ({
 jest.mock('./constants', () => ({
   ...jest.requireActual<typeof import('./constants')>('./constants'),
   isPimlicoGasToken: () => true,
-  getEvmChainId: () => 1n,
 }));
 jest.mock('./evmDieselBackend', () => ({ estimateEvmGaslessBatch: jest.fn() }));
 jest.mock('./pimlicoOutcome', () => ({ sendPimlicoUserOp: jest.fn(), waitForPimlicoUserOpOutcome: jest.fn() }));
@@ -81,21 +82,26 @@ describe('estimateBatchUserOpFee', () => {
 });
 
 describe('submitBatchUserOp', () => {
+  const onFeeLimitExceeded = jest.fn();
+  const onSigned = jest.fn();
   const submit = (maxCostLimit: bigint) => submitBatchUserOp(
-    'ethereum', 'mainnet', ADDRESS, '0x01', [{ to: ROUTER, value: VALUE }], { needsGasless: false, maxCostLimit },
+    'ethereum', 'mainnet', ADDRESS, '0x01', [{ to: ROUTER, value: VALUE }],
+    { needsGasless: false, maxCostLimit, onFeeLimitExceeded, onSigned },
   );
 
   it('refuses to sign an operation prepared above the cost limit', async () => {
     provider.getBalance.mockResolvedValue(VALUE + GAS);
 
     await expect(submit(GAS - 1n)).resolves.toEqual({ error: EvmSmartAccountError.UserOperationMismatch });
+    expect(onFeeLimitExceeded).toHaveBeenCalledWith(GAS);
+    expect(onSigned).not.toHaveBeenCalled();
     expect(signAlchemyPreparedCalls).not.toHaveBeenCalled();
   });
 
   describe('a gasless operation estimated at 1000', () => {
-    const submitGasless = (maxCostLimit: bigint) => submitBatchUserOp(
+    const submitGasless = (maxCostLimit: bigint, onSigned?: () => Promise<void>) => submitBatchUserOp(
       'ethereum', 'mainnet', ADDRESS, `0x${'01'.padStart(64, '0')}`, [{ to: ROUTER, value: 0n }],
-      { needsGasless: true, gasToken: USDC, maxCostLimit },
+      { needsGasless: true, gasToken: USDC, maxCostLimit, onFeeLimitExceeded, onSigned },
     );
 
     beforeEach(() => {
@@ -110,8 +116,82 @@ describe('submitBatchUserOp', () => {
     });
 
     it('is signed within a cost limit of 1000', async () => {
-      await expect(submitGasless(1000n)).resolves.toEqual(expect.objectContaining({ success: true }));
+      await expect(submitGasless(1000n, onSigned)).resolves.toEqual(expect.objectContaining({ success: true }));
+      expect(onSigned).toHaveBeenCalledTimes(1);
+      expect(onSigned).toHaveBeenCalledWith(1000n);
       expect(signPimlicoUserOperation).toHaveBeenCalled();
+    });
+
+    describe('a CCTP deposit paid in USDC', () => {
+      const deposit = { ...depositFixture, requiresPermitSignature: true as const };
+      const signer = {
+        network: 'mainnet' as const, address: deposit.permitData.values.from, privateKey: `0x${'01'.padStart(64, '0')}`,
+      };
+
+      beforeEach(() => {
+        jest.mocked(getEvmProvider).mockReturnValue({
+          ...provider,
+          getBalance: () => Promise.resolve(0n),
+          getFeeData: () => Promise.resolve({ maxFeePerGas: 40_000_000n }),
+        } as never);
+      });
+
+      it('quotes a fee-capped CCTP batch only once after signing the permit', async () => {
+        const limit = { isUsdc: true, amount: '1000' };
+        const transfer = await buildPerpsCctpDepositTransfer(signer, deposit, limit);
+        if ('error' in transfer) throw new Error(transfer.error);
+        await expect(submitPerpsCctpDepositTransfer(signer, transfer.calls, limit, onSigned))
+          .resolves.toEqual({ txHash: '0xtx' });
+        expect(estimateEvmGaslessBatch).toHaveBeenCalledTimes(1);
+        expect(onSigned).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        ['1000', 'PerpsNetworkFeeChanged', true],
+        ['1000001', EvmSmartAccountError.GaslessFeeAboveLimit, true],
+        ['999', EvmSmartAccountError.UserOperationMismatch, false],
+      ] as const)('refuses a capped deposit at cost %s (%s)', async (maxCost, error, isBound) => {
+        const limit = { isUsdc: true, amount: '999' };
+        const transfer = await buildPerpsCctpDepositTransfer(signer, deposit, limit);
+        if ('error' in transfer) throw new Error(transfer.error);
+        jest.mocked(estimateEvmGaslessBatch).mockResolvedValueOnce({ maxCost, userOperation: {} } as never);
+        jest.mocked(getErc20Balance).mockResolvedValue(2_000_000n);
+        jest.mocked(isPimlicoUserOperationBound).mockReturnValue(isBound);
+
+        await expect(submitPerpsCctpDepositTransfer(signer, transfer.calls, limit, onSigned))
+          .resolves.toEqual({ error });
+        expect(signPimlicoUserOperation).not.toHaveBeenCalled();
+        expect(onSigned).not.toHaveBeenCalled();
+        expect(sendPimlicoUserOp).not.toHaveBeenCalled();
+      });
+
+      it('still refuses an uncapped deposit with insufficient USDC before the order can be queued', async () => {
+        jest.mocked(getErc20Balance).mockResolvedValue(999n);
+        await expect(buildPerpsCctpDepositTransfer(signer, deposit))
+          .resolves.toEqual({ error: ApiTransactionError.InsufficientBalance });
+      });
+    });
+
+    it('does not broadcast when saving the signed payment fails', async () => {
+      await expect(submitGasless(1000n, () => Promise.reject(new Error('storage unavailable'))))
+        .resolves.toHaveProperty('error');
+      expect(sendPimlicoUserOp).not.toHaveBeenCalled();
+    });
+
+    it('prices the missing call and calldata gas using the live rate and wallet overhead', async () => {
+      jest.mocked(getErc20Balance).mockResolvedValue(100_000n);
+      jest.mocked(estimateEvmGaslessBatch).mockResolvedValueOnce({
+        maxCost: '15000',
+        userOperation: {
+          callGasLimit: '23190', preVerificationGas: '50000', verificationGasLimit: '41810',
+          paymasterVerificationGasLimit: '60000', paymasterPostOpGasLimit: '125000',
+        },
+      } as never);
+
+      await expect(estimateBatchUserOpFee(
+        'ethereum', 'mainnet', ADDRESS, [{ to: ROUTER, value: 0n }],
+        { needsGasless: true, gasToken: USDC, gasFloor: { callGasLimit: 187_144n, preVerificationGas: 80_000n } },
+      )).resolves.toEqual({ maxCost: 24_698n }); // ceil(15000 * 493954 / 300000)
     });
 
     it('re-delegates an account delegated elsewhere with only the calls the user asked for', async () => {
@@ -136,7 +216,11 @@ describe('submitBatchUserOp', () => {
     });
 
     it('is refused unsigned under a cost limit of 999', async () => {
-      await expect(submitGasless(999n)).resolves.toEqual({ error: EvmSmartAccountError.GaslessFeeAboveLimit });
+      await expect(submitGasless(999n, onSigned)).resolves.toEqual({
+        error: EvmSmartAccountError.GaslessFeeAboveLimit,
+      });
+      expect(onFeeLimitExceeded).toHaveBeenCalledWith(1000n);
+      expect(onSigned).not.toHaveBeenCalled();
       expect(signPimlicoUserOperation).not.toHaveBeenCalled();
       expect(sendPimlicoUserOp).not.toHaveBeenCalled();
     });
@@ -170,6 +254,9 @@ describe('submitBatchUserOp', () => {
       jest.mocked(sendPimlicoUserOp).mockResolvedValue(undefined);
 
       await expect(submitGasless(1000n)).resolves.toEqual({ error: ApiTransactionError.UnsuccesfulTransfer });
+      await expect(submitGasless(1000n, async () => {})).resolves.toEqual({
+        error: EvmSmartAccountError.UserOperationFailed,
+      });
       expect(waitForPimlicoUserOpOutcome).not.toHaveBeenCalled();
     });
 
@@ -194,21 +281,21 @@ describe('submitBatchUserOp', () => {
       );
 
       beforeEach(() => {
-        jest.mocked(getErc20Balance).mockResolvedValue(10_000_000n);
+        jest.mocked(getErc20Balance).mockResolvedValue(20_000_000n);
       });
 
       it('is priced at the tolerance and refused by the estimate one unit above it', async () => {
-        jest.mocked(estimateEvmGaslessBatch).mockResolvedValue({ maxCost: '800000', userOperation: {} } as never);
-        await expect(estimateGasless()).resolves.toEqual({ maxCost: 800_000n });
+        jest.mocked(estimateEvmGaslessBatch).mockResolvedValue({ maxCost: '10000000', userOperation: {} } as never);
+        await expect(estimateGasless()).resolves.toEqual({ maxCost: 10_000_000n });
 
-        jest.mocked(estimateEvmGaslessBatch).mockResolvedValue({ maxCost: '800001', userOperation: {} } as never);
+        jest.mocked(estimateEvmGaslessBatch).mockResolvedValue({ maxCost: '10000001', userOperation: {} } as never);
         await expect(estimateGasless()).resolves.toEqual({ error: EvmSmartAccountError.GaslessFeeAboveLimit });
       });
 
       it('is refused unsigned with the same error as the estimate', async () => {
-        jest.mocked(estimateEvmGaslessBatch).mockResolvedValue({ maxCost: '800001', userOperation: {} } as never);
+        jest.mocked(estimateEvmGaslessBatch).mockResolvedValue({ maxCost: '10000001', userOperation: {} } as never);
 
-        await expect(submitGasless(10_000_000n)).resolves.toEqual({
+        await expect(submitGasless(20_000_000n)).resolves.toEqual({
           error: EvmSmartAccountError.GaslessFeeAboveLimit,
         });
         expect(signPimlicoUserOperation).not.toHaveBeenCalled();

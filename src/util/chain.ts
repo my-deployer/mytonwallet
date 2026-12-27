@@ -20,7 +20,7 @@ import {
   ETH_USDT_MAINNET,
   HYPERLIQUID,
   HYPERLIQUID_USDC_MAINNET,
-  IS_GRAM_WALLET,
+  IS_GRAMWALLET,
   LITECOIN,
   MONAD,
   MYCOIN_MAINNET,
@@ -46,8 +46,10 @@ import { EVM_DERIVATION_PATHS, EVM_FEE_CHECK_ADDRESS } from '../api/chains/evm/c
 import { SOLANA_DERIVATION_PATHS } from '../api/chains/solana/constants';
 import { SOLANA_DERIVATION_SPEC, SOLANA_DERIVATION_VERSION } from '../api/chains/solana/derivationConstants';
 import { TON_BIP39_PATH } from '../api/chains/ton/derivationConstants';
+import { normalizeTonTypedAddress } from '../api/chains/ton/typedAddress';
 import { TRON_BIP39_PATH } from '../api/chains/tron/constants';
 import { getDefaultUtxoDerivationPath, UTXO_COIN_TYPES } from '../api/chains/utxo/constants';
+import { normalizeBitcoinCashTypedAddress } from '../api/chains/utxo/typedAddress';
 import formatTonTransferUrl from './ton/formatTransferUrl';
 import { buildCollectionByKey, compact } from './iteratees';
 import withCache from './withCache';
@@ -94,12 +96,16 @@ export interface ChainConfig {
   chainStandard?: ApiChain;
   /** External Zerion fallback identifier, independent of the wallet token identity */
   zerionNativeAssetId?: string;
+  /** `blockchain` of the chain in NEAR Intents 1Click token list; a chain without it cannot fund a 1Click deposit */
+  nearIntentsBlockchain?: string;
   /** Whether the chain supports domain names that resolve to regular addresses */
   isDnsSupported: boolean;
   /** Whether My Wallet supports purchasing crypto in that blockchain with a bank card in Russia */
   canBuyWithCardInRussia: boolean;
   /** Whether the chain is supported by the on-ramp widget (Moonpay outside RU, Avanchange in RU) */
   isOnRampSupported: boolean;
+  /** Tokens other than the native one that the on-ramp sells for an exact amount, such as USDC for Futures */
+  onRampTokenIds?: string[];
   /** Whether the chain is supported by the off-ramp widget (Moonpay) */
   isOffRampSupported: boolean;
   /** Whether the chain supports onchain swaps (DEX) */
@@ -127,10 +133,20 @@ export interface ChainConfig {
    * Extra format accounts keep that chain's wallet and derive other chains at a reserved index offset.
    */
   doesImportAddressFormatsSeparately?: boolean;
+  /**
+   * Seed import aborts when the chain's wallet discovery throws, rather than take its default wallet: the discovered
+   * version or derivation decides which address holds the user's funds
+   */
+  isImportDiscoveryRequired?: boolean;
   /** Regular expression for wallet and contract addresses in the chain */
   addressRegex: RegExp;
   /** The same regular expression but matching any prefix of a valid address */
   addressPrefixRegex: RegExp;
+  /**
+   * Turns a typed address into the spelling that wallets keep, for a chain that has several. Returns `undefined` for an
+   * address of the other network.
+   */
+  normalizeTypedAddress?: (text: string, network: ApiNetwork) => string | undefined;
   /**
    * Chains with the same address format accept the same addresses. When a pasted address fits several of them,
    * the selected chain stays. For example, an `0x…` address keeps Base selected and does not switch to Ethereum.
@@ -154,10 +170,12 @@ export interface ChainConfig {
   canImportTokens: boolean;
   /** If `true`, the Send form UI will show a scam warning if the wallet has tokens but not enough gas to sent them */
   shouldShowScamWarningIfNotEnoughGas: boolean;
-  /** Whether our own backend supports push notifications for addresses in this chain */
-  doesSupportPushNotifications: boolean;
+  /** Networks where our backend supports push notifications for this chain */
+  pushNotificationNetworks: ApiNetwork[];
   /** A random but valid address for checking transfer fees */
   feeCheckAddress: string;
+  /** Sample comment for estimating the fee of a native Relay deposit */
+  nativeRelayFeeCheckMemo?: string;
   /** Whether a token deposit to an exchange can go through the gasless relayer, its fee taken in the token on top */
   isCexDepositGaslessSupported?: boolean;
   /**
@@ -170,6 +188,8 @@ export interface ChainConfig {
   usdcTokenId?: Record<ApiNetwork, string | undefined>;
   /** Additional official stablecoins eligible for dollar pricing during Buy/Sell amount entry */
   additionalTradeStablecoinIds?: string[];
+  /** Dollar stablecoins accepted for Futures deposits in addition to the Buy / Sell list */
+  additionalPerpsStablecoinIds?: string[];
   /** The token tokenIds of this chain added to new accounts by default. */
   defaultEnabledTokenIds: Record<ApiNetwork, string[]>;
   /** The token tokenIds of this chain supported by the crosschain (CEX) swap mechanism. */
@@ -198,6 +218,7 @@ export interface ChainConfig {
   marketplaces: MarketplaceConfig[];
   /** Whether the chain supports NFTs */
   isNftSupported: boolean;
+  supportsWalletCards?: boolean;
   /** The SDK splits one NFT submission into wallet-sized transactions using one authorization */
   canSubmitMultipleNftTransactions?: boolean;
   /** Max number of NFTs to request per pagination batch (for NFT-supporting chains) */
@@ -280,6 +301,8 @@ export const CHAIN_DISPLAY_ORDER: ApiChain[] = [
 const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
   ton: {
     title: 'TON',
+    nearIntentsBlockchain: 'ton',
+    isImportDiscoveryRequired: true,
     isDnsSupported: true,
     canBuyWithCardInRussia: true,
     isOnRampSupported: true,
@@ -294,17 +317,21 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isSubwalletsSupported: true,
     defaultDerivationPath: TON_BIP39_PATH,
     isNftSupported: true,
+    supportsWalletCards: true,
     canSubmitMultipleNftTransactions: true,
     addressRegex: /^([-\w_]{48}|0:[\da-h]{64})$/i,
     addressPrefixRegex: /^([-\w_]{1,48}|0:[\da-h]{0,64})$/i,
+    normalizeTypedAddress: normalizeTonTypedAddress,
     nativeToken: TONCOIN,
     foreignStakingTokenAddresses: [TONSTAKERS_JETTON],
     displayColor: '#2C92F0',
     doesBackendSocketSupport: true,
     canImportTokens: true,
     shouldShowScamWarningIfNotEnoughGas: false,
-    doesSupportPushNotifications: true,
+    pushNotificationNetworks: ['mainnet', 'testnet'],
     feeCheckAddress: 'UQBE5NzPPnfb6KAy7Rba2yQiuUnihrfcFw96T-p5JtZjAl_c',
+    // Relay's TON Depository requires the order id as a 66-byte plain comment.
+    nativeRelayFeeCheckMemo: `0x${'0'.repeat(64)}`,
     isCexDepositGaslessSupported: true,
     usdtTokenId: {
       mainnet: TON_USDT_MAINNET.tokenId,
@@ -394,6 +421,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
   },
   tron: {
     title: 'TRON',
+    nearIntentsBlockchain: 'tron',
     isDnsSupported: false,
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
@@ -402,7 +430,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: false,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: TRON_BIP39_PATH,
     isNftSupported: false,
@@ -413,7 +441,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     doesBackendSocketSupport: true,
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: true,
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: [],
     feeCheckAddress: 'TW2LXSebZ7Br1zHaiA2W1zRojDkDwjGmpw',
     hasHighTransferFees: true,
     usdtTokenId: {
@@ -449,6 +477,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
   },
   solana: {
     title: 'Solana',
+    nearIntentsBlockchain: 'sol',
     isDnsSupported: false,
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
@@ -458,7 +487,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: true,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: false,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: SOLANA_DERIVATION_PATHS.phantom,
     isNftSupported: true,
@@ -482,6 +511,9 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     },
     additionalTradeStablecoinIds: [
       'solana:USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA', // USDS
+    ],
+    additionalPerpsStablecoinIds: [
+      'solana:USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB', // USD1
     ],
     defaultEnabledTokenIds: {
       mainnet: [SOLANA.tokenId],
@@ -523,7 +555,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nftBatchLimit: 500,
     nftBatchPauseMs: 1000,
     isNetWorthSupported: false,
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: ['mainnet'],
     derivation: {
       spec: SOLANA_DERIVATION_SPEC,
       version: SOLANA_DERIVATION_VERSION,
@@ -532,6 +564,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
   ethereum: {
     zerionNativeAssetId: 'eth',
     title: 'Ethereum',
+    nearIntentsBlockchain: 'eth',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
     isDnsSupported: false,
@@ -543,7 +576,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: false,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: EVM_DERIVATION_PATHS.default,
     addressRegex: /^0x[a-fA-F0-9]{40}$/,
@@ -566,6 +599,11 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     },
     additionalTradeStablecoinIds: [
       'ethereum:0xdC035D45d973E3EC169d2276DDab16f1e407384F', // USDS
+    ],
+    additionalPerpsStablecoinIds: [
+      'ethereum:0x6B175474E89094C44Da98b954EedeAC495271d0F', // DAI
+      'ethereum:0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d', // USD1
+      'ethereum:0xFa2B947eEc368f42195f24F36d2aF29f7c24CeC2', // USDf
     ],
     defaultEnabledTokenIds: {
       mainnet: [ETH.tokenId],
@@ -600,12 +638,13 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       nft: '{base}item/{chain}/{address}',
     }],
     isNetWorthSupported: false,
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: ['mainnet'],
     isNftSupported: true,
   },
   base: {
     zerionNativeAssetId: 'base',
     title: 'Base',
+    nearIntentsBlockchain: 'base',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
     isDnsSupported: false,
@@ -617,7 +656,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: false,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: EVM_DERIVATION_PATHS.default,
     addressRegex: /^0x[a-fA-F0-9]{40}$/,
@@ -670,12 +709,13 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       nft: '{base}item/{chain}/{address}',
     }],
     isNetWorthSupported: false,
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: ['mainnet'],
     isNftSupported: true,
   },
   bnb: {
     zerionNativeAssetId: 'bnb',
     title: 'BNB',
+    nearIntentsBlockchain: 'bsc',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
     isDnsSupported: false,
@@ -687,7 +727,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: false,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: EVM_DERIVATION_PATHS.default,
     addressRegex: /^0x[a-fA-F0-9]{40}$/,
@@ -704,6 +744,9 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       mainnet: BSC_USDT_MAINNET.tokenId,
       testnet: BSC_USDT_MAINNET.tokenId,
     },
+    additionalPerpsStablecoinIds: [
+      'bnb:0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', // USDC
+    ],
     defaultEnabledTokenIds: {
       mainnet: [BNB.tokenId],
       testnet: [BNB.tokenId],
@@ -733,12 +776,13 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       nft: '{base}item/{chain}/{address}',
     }],
     isNetWorthSupported: false,
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: ['mainnet'],
     isNftSupported: true,
   },
   polygon: {
     zerionNativeAssetId: 'pol',
     title: 'Polygon',
+    nearIntentsBlockchain: 'pol',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
     isDnsSupported: false,
@@ -750,7 +794,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: false,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: EVM_DERIVATION_PATHS.default,
     addressRegex: /^0x[a-fA-F0-9]{40}$/,
@@ -769,6 +813,9 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     },
     additionalTradeStablecoinIds: [
       'polygon:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359', // USDC
+    ],
+    additionalPerpsStablecoinIds: [
+      'polygon:0xc2132D05D31c914a87C6611C10748AEb04B58e8F', // USDT
     ],
     defaultEnabledTokenIds: {
       mainnet: [POLYGON.tokenId],
@@ -799,24 +846,26 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       nft: '{base}item/{chain}/{address}',
     }],
     isNetWorthSupported: false,
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: ['mainnet'],
     isNftSupported: true,
   },
   arbitrum: {
     zerionNativeAssetId: 'arb',
     title: 'Arbitrum',
+    nearIntentsBlockchain: 'arb',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
     isDnsSupported: false,
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
+    onRampTokenIds: [ARBITRUM_USDC_MAINNET.tokenId],
     isOffRampSupported: true,
     isOnchainSwapSupported: true,
     canSwapByBuyAmount: true,
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: false,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: EVM_DERIVATION_PATHS.default,
     addressRegex: /^0x[a-fA-F0-9]{40}$/,
@@ -839,6 +888,9 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     },
     additionalTradeStablecoinIds: [
       'arbitrum:0x6491c05A82219b8D1479057361ff1654749b876b', // USDS
+    ],
+    additionalPerpsStablecoinIds: [
+      'arbitrum:0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', // USDT0
     ],
     defaultEnabledTokenIds: {
       mainnet: [ARBITRUM.tokenId],
@@ -869,12 +921,13 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       nft: '{base}item/{chain}/{address}',
     }],
     isNetWorthSupported: false,
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: ['mainnet'],
     isNftSupported: true,
   },
   optimism: {
     zerionNativeAssetId: 'op',
     title: 'Optimism',
+    nearIntentsBlockchain: 'op',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
     isDnsSupported: false,
@@ -886,7 +939,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: false,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: EVM_DERIVATION_PATHS.default,
     addressRegex: /^0x[a-fA-F0-9]{40}$/,
@@ -906,6 +959,10 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     additionalTradeStablecoinIds: [
       'optimism:0x4F13a96EC5C4Cf34e442b46Bbd98a0791F20edC3', // USDS
       'optimism:0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85', // USDC
+    ],
+    additionalPerpsStablecoinIds: [
+      'optimism:0x94b008aA00579c1307B0EF2c499aD98a8ce58e58', // USDT
+      'optimism:0x01bFF41798a0BcF287b996046Ca68b395DbC1071', // USDT0
     ],
     defaultEnabledTokenIds: {
       mainnet: [OPTIMISM.tokenId],
@@ -936,12 +993,13 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       nft: '{base}item/{chain}/{address}',
     }],
     isNetWorthSupported: false,
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: ['mainnet'],
     isNftSupported: true,
   },
   monad: {
     zerionNativeAssetId: 'mon',
     title: 'Monad',
+    nearIntentsBlockchain: 'monad',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
     isDnsSupported: false,
@@ -953,7 +1011,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: false,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: EVM_DERIVATION_PATHS.default,
     addressRegex: /^0x[a-fA-F0-9]{40}$/,
@@ -972,6 +1030,9 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     },
     additionalTradeStablecoinIds: [
       'monad:0x754704Bc059F8C67012fEd69BC8A327a5aafb603', // USDC
+    ],
+    additionalPerpsStablecoinIds: [
+      'monad:0xe7cd86e13AC4309349F30B3435a9d337750fC82D', // USDT0
     ],
     defaultEnabledTokenIds: {
       mainnet: [MONAD.tokenId],
@@ -1002,12 +1063,13 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       nft: '{base}item/{chain}/{address}',
     }],
     isNetWorthSupported: false,
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: ['mainnet'],
     isNftSupported: false,
   },
   avalanche: {
     zerionNativeAssetId: 'ava',
     title: 'Avalanche',
+    nearIntentsBlockchain: 'avax',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
     isDnsSupported: false,
@@ -1019,7 +1081,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: false,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: EVM_DERIVATION_PATHS.default,
     addressRegex: /^0x[a-fA-F0-9]{40}$/,
@@ -1069,7 +1131,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       nft: '{base}item/{chain}/{address}',
     }],
     isNetWorthSupported: false,
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: ['mainnet'],
     isNftSupported: false,
   },
   hyperliquid: {
@@ -1085,7 +1147,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: false,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: EVM_DERIVATION_PATHS.default,
     addressRegex: /^0x[a-fA-F0-9]{40}$/,
@@ -1139,12 +1201,13 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       nft: '{base}item/{chain}/{address}',
     }],
     isNetWorthSupported: false,
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: ['mainnet'],
     isNftSupported: false,
   },
   robinhood: {
     zerionNativeAssetId: 'robinhood',
     title: 'Robinhood',
+    nearIntentsBlockchain: 'hood',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
     isDnsSupported: false,
@@ -1156,7 +1219,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: false,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: EVM_DERIVATION_PATHS.default,
     addressRegex: /^0x[a-fA-F0-9]{40}$/,
@@ -1202,7 +1265,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       nft: '{base}item/{chain}/{address}',
     }],
     isNetWorthSupported: false,
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: [],
     isNftSupported: false,
   },
   arc: {
@@ -1219,7 +1282,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: false,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: EVM_DERIVATION_PATHS.default,
     addressRegex: /^0x[a-fA-F0-9]{40}$/,
@@ -1268,11 +1331,12 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       nft: '{base}item/{chain}/{address}',
     }],
     isNetWorthSupported: false,
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: [],
     isNftSupported: false,
   },
   bitcoin: {
     title: 'Bitcoin',
+    nearIntentsBlockchain: 'btc',
     isDnsSupported: false,
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
@@ -1281,7 +1345,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: true,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: getDefaultUtxoDerivationPath('bitcoin'),
     doesImportAddressFormatsSeparately: true,
@@ -1298,7 +1362,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       mainnet: undefined,
       testnet: undefined,
     },
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: ['mainnet'],
     defaultEnabledTokenIds: {
       mainnet: [BITCOIN.tokenId],
       testnet: [BITCOIN.tokenId],
@@ -1322,6 +1386,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
   },
   litecoin: {
     title: 'Litecoin',
+    nearIntentsBlockchain: 'ltc',
     isDnsSupported: false,
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
@@ -1330,7 +1395,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: true,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: getDefaultUtxoDerivationPath('litecoin'),
     doesImportAddressFormatsSeparately: true,
@@ -1347,7 +1412,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       mainnet: undefined,
       testnet: undefined,
     },
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: [],
     defaultEnabledTokenIds: {
       mainnet: [LITECOIN.tokenId],
       testnet: [LITECOIN.tokenId],
@@ -1371,6 +1436,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
   },
   bitcoincash: {
     title: 'Bitcoin Cash',
+    nearIntentsBlockchain: 'bch',
     addressFormat: 'bitcoin',
     isDnsSupported: false,
     canBuyWithCardInRussia: false,
@@ -1380,13 +1446,14 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: true,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: getDefaultUtxoDerivationPath('bitcoincash'),
     doesImportAddressFormatsSeparately: true,
     isNftSupported: false,
     addressRegex: /^(?:bitcoincash:|bchtest:)?[qp][a-z0-9]{41}$|^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$/i,
     addressPrefixRegex: /^(?:bitcoincash:|bchtest:)?[qp][a-z0-9]{0,41}$|^[13][a-km-zA-HJ-NP-Z1-9]{0,34}$/i,
+    normalizeTypedAddress: normalizeBitcoinCashTypedAddress,
     nativeToken: BITCOINCASH,
     displayColor: '#0AC18E',
     doesBackendSocketSupport: false,
@@ -1397,7 +1464,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       mainnet: undefined,
       testnet: undefined,
     },
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: [],
     defaultEnabledTokenIds: {
       mainnet: [BITCOINCASH.tokenId],
       testnet: [BITCOINCASH.tokenId],
@@ -1421,6 +1488,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
   },
   dogecoin: {
     title: 'Dogecoin',
+    nearIntentsBlockchain: 'doge',
     isDnsSupported: false,
     canBuyWithCardInRussia: false,
     isOnRampSupported: true,
@@ -1429,7 +1497,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isTransferPayloadSupported: false,
     isEncryptedCommentSupported: false,
     canTransferFullNativeBalance: true,
-    isLedgerSupported: false,
+    isLedgerSupported: true,
     isSubwalletsSupported: true,
     defaultDerivationPath: getDefaultUtxoDerivationPath('dogecoin'),
     doesImportAddressFormatsSeparately: true,
@@ -1446,7 +1514,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       mainnet: undefined,
       testnet: undefined,
     },
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: [],
     defaultEnabledTokenIds: {
       mainnet: [DOGECOIN.tokenId],
       testnet: [DOGECOIN.tokenId],
@@ -1470,6 +1538,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
   },
   zcash: {
     title: 'Zcash',
+    nearIntentsBlockchain: 'zec',
     isDnsSupported: false,
     canBuyWithCardInRussia: false,
     isOnRampSupported: false,
@@ -1495,7 +1564,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       mainnet: undefined,
       testnet: undefined,
     },
-    doesSupportPushNotifications: false,
+    pushNotificationNetworks: [],
     defaultEnabledTokenIds: {
       mainnet: [ZCASH.tokenId],
       testnet: [ZCASH.tokenId],
@@ -1656,6 +1725,13 @@ export const getStablecoinTokenIds = /* #__PURE__ */ withCache((): ReadonlySet<s
   );
 });
 
+/** USDT, then USDC of one chain */
+export function getChainStablecoinTokenIds(chain: ApiChain, network: ApiNetwork) {
+  const { usdtTokenId, usdcTokenId } = getChainConfig(chain);
+
+  return compact([usdtTokenId[network], usdcTokenId?.[network]]);
+}
+
 export const getTradeStablecoinTokenIds = /* #__PURE__ */ withCache((): ReadonlySet<string> => {
   return new Set([
     ...getStablecoinTokenIds(),
@@ -1663,12 +1739,19 @@ export const getTradeStablecoinTokenIds = /* #__PURE__ */ withCache((): Readonly
   ]);
 });
 
+export const getPerpsStablecoinTokenIds = /* #__PURE__ */ withCache((): ReadonlySet<string> => {
+  return new Set([
+    ...getTradeStablecoinTokenIds(),
+    ...Object.values(CHAIN_CONFIG).flatMap(({ additionalPerpsStablecoinIds }) => additionalPerpsStablecoinIds ?? []),
+  ]);
+});
+
 export const getDefaultEnabledTokenIds = /* #__PURE__ */ withCache((network: ApiNetwork): ReadonlySet<string> => {
-  // The TON-forward Gram brand defaults to TON tokens even though it supports every chain, matching Air
+  // The TON-forward Gram Wallet brand defaults to TON tokens even though it supports every chain, matching Air
   // (`ApiToken.defaultTokenIds`). It also spares the legacy wallet.ton.org accounts, whose TON-native mnemonic cannot
   // derive foreign addresses, zero-balance rows they can never use: `updateBalances` (`global/reducers/misc.ts`)
   // seeds every default tokenId and empty wallets render them all.
-  const chainConfigs = IS_GRAM_WALLET ? [CHAIN_CONFIG.ton] : Object.values(CHAIN_CONFIG);
+  const chainConfigs = IS_GRAMWALLET ? [CHAIN_CONFIG.ton] : Object.values(CHAIN_CONFIG);
 
   return new Set(
     chainConfigs.flatMap((chainConfig) => chainConfig.defaultEnabledTokenIds[network]),
@@ -1677,11 +1760,11 @@ export const getDefaultEnabledTokenIds = /* #__PURE__ */ withCache((network: Api
 
 /**
  * The chains a wallet that holds nothing shows: there are no balances to sort or filter by, so it offers everything
- * it supports to receive the first funds in. Keyed on the build like `getDefaultEnabledTokenIds` - the Gram brand is
- * TON-forward, so its empty wallets list TON alone.
+ * it supports to receive the first funds in. Keyed on the build like `getDefaultEnabledTokenIds` - the Gram Wallet
+ * brand is TON-forward, so its empty wallets list TON alone.
  */
 export const getAllSupportedVisibleChains = /* #__PURE__ */ withCache((): ReadonlySet<ApiChain> => {
-  return new Set(IS_GRAM_WALLET ? [TONCOIN.chain] : getSupportedChains());
+  return new Set(IS_GRAMWALLET ? [TONCOIN.chain] : getSupportedChains());
 });
 
 export const getTokenIdsSupportingCexSwap = /* #__PURE__ */ withCache((): ReadonlySet<string> => {

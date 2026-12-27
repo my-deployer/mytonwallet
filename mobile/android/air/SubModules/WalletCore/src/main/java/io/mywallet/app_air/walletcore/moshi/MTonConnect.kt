@@ -115,7 +115,12 @@ data class ApiDappTransfer(
     val stateInit: String? = null,
     val parsedStateInit: ApiParsedStateInit? = null,
     val isScam: Boolean? = null,
+    // Whether the transfer should be treated with cautiousness, because its payload is unclear
+    val isUnknown: Boolean = false,
+    // Whether the transfer is most likely a scam, as one that starts an auction paying a third party
     val isDangerous: Boolean = false,
+    // The localization key of what makes a dangerous transfer dangerous, the heading of its warning
+    val dangerTitle: String? = null,
     val normalizedAddress: String,
     val displayedToAddress: String,
     val networkFee: BigInteger

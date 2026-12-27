@@ -40,6 +40,13 @@
     transform: translateY(1rem);
   }
 
+  // Disable catching events on closing modals, so the app under one takes clicks at once, also through content that
+  // sets its own, such as a `custom-scroll` box
+  &:global(.closing) .container,
+  &:global(.closing) .container * {
+    pointer-events: none;
+  }
+
 }
 
 .slideUpAnimation {
@@ -51,22 +58,19 @@
     padding: 0;
   }
 
-  // Disable catching events on closing modals
-  &:global(.closing) .container {
-    pointer-events: none;
-  }
-
   .dialog {
     transform: translateY(100%);
 
     max-width: 28rem;
     max-height: min(calc(95 * var(--vh, 1vh)), calc(100vh - var(--safe-area-top)));
     margin: 0;
-    border-radius: var(--border-radius-default) var(--border-radius-default) 0 0;
+    border-radius: var(--border-radius-modal) var(--border-radius-modal) 0 0;
 
     background: var(--color-background-window);
 
     transition: transform var(--transition);
+
+    corner-shape: squircle;
 
     :global(html:not(.animation-level-0)) & {
       opacity: 1;
@@ -78,7 +82,9 @@
 
     > :global(.Transition-slideLayers),
     > :global(.Transition-slideLayersBackwards) {
-      border-radius: var(--border-radius-default) var(--border-radius-default) 0 0;
+      border-radius: var(--border-radius-modal) var(--border-radius-modal) 0 0;
+
+      corner-shape: squircle;
     }
   }
 
@@ -234,15 +240,19 @@
   max-width: 26rem;
   max-height: 100%;
   margin: 2rem auto;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-modal);
 
   background-color: var(--color-background-window);
   box-shadow: var(--default-shadow);
 
+  corner-shape: squircle;
+
   .content > :global(.Transition-slideLayers),
   .content > :global(.Transition-slideLayersBackwards) {
     overflow: hidden;
-    border-radius: var(--border-radius-default);
+    border-radius: var(--border-radius-modal);
+
+    corner-shape: squircle;
   }
 
   @media (min-width: 416.01px) {
@@ -263,19 +273,19 @@
   }
 }
 
-// Opt-in corner radius (larger than the shared `--border-radius-default`), applied via `dialogClassName` to modals
+// Opt-in larger `--border-radius-modal`, applied via `dialogClassName` to modals
 // where the extra rounding reads better. `overflow: hidden` clips the content to the rounded box, so the corners
 // hold regardless of the inner Transition structure; the mobile bottom sheet keeps its bottom corners square since
 // it sits flush to the screen edge.
 .dialog.extraRounded {
-  --dialog-radius: 2rem;
+  --border-radius-modal: 2rem;
 
   overflow: hidden;
-  border-radius: var(--dialog-radius);
+  border-radius: var(--border-radius-modal);
 }
 
 .slideUpAnimation .dialog.extraRounded {
-  border-radius: var(--dialog-radius) var(--dialog-radius) 0 0;
+  border-radius: var(--border-radius-modal) var(--border-radius-modal) 0 0;
 }
 
 .header {

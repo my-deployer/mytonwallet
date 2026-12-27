@@ -17,6 +17,7 @@ import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.base.WViewControllerWithModelStore
 import io.mywallet.app_air.uicomponents.base.showAlert
 import io.mywallet.app_air.uicomponents.commonViews.AccountSelectorView
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastOverlay
 import io.mywallet.app_air.uicomponents.extensions.collectFlow
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingDp
@@ -38,6 +39,9 @@ import io.mywallet.app_air.uiswap.BuyWithCardLauncher
 import io.mywallet.app_air.uiswap.screens.cex.SwapSendAddressOutputVC
 import io.mywallet.app_air.uiswap.screens.cex.receiveAddressInput.SwapReceiveAddressInputVC
 import io.mywallet.app_air.uiswap.screens.swap.SwapViewModel
+import io.mywallet.app_air.uiswap.screens.swap.confirmSwapRoute
+import io.mywallet.app_air.uiswap.screens.swap.finishSwapRouteStart
+import io.mywallet.app_air.uiswap.screens.swap.models.SwapEstimateResponse
 import io.mywallet.app_air.uiswap.screens.swap.models.SwapHint
 import io.mywallet.app_air.uiswap.screens.swap.requestCexProviderConsent
 import io.mywallet.app_air.uiswap.screens.swap.resolvedProviderName
@@ -50,12 +54,14 @@ import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.boldSubstring
 import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
 import io.mywallet.app_air.walletcontext.WalletContextManager
+import io.mywallet.app_air.walletcontext.utils.CoinUtils
 import io.mywallet.app_air.walletcontext.utils.VerticalImageSpan
 import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
 import io.mywallet.app_air.walletcore.models.MAccount
+import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
@@ -67,8 +73,12 @@ import kotlinx.coroutines.launch
 
 /** Buys or sells one token for another asset or a card, quoting through the shared swap model. */
 @SuppressLint("ViewConstructor")
-class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTradeDirection) :
-    WViewControllerWithModelStore(context) {
+class TokenTradeVC(
+    context: Context,
+    token: MApiSwapAsset,
+    direction: TokenTradeDirection,
+    private var buyUsdc: String? = null
+) : WViewControllerWithModelStore(context) {
     @Suppress("PropertyName")
     override val TAG = "TokenTrade"
 
@@ -118,7 +128,8 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
     init {
         swapViewModel.setDefaultTokens(
             sendingToken = token.takeIf { direction == TokenTradeDirection.SELL },
-            receivingToken = token.takeIf { direction == TokenTradeDirection.BUY }
+            receivingToken = token.takeIf { direction == TokenTradeDirection.BUY },
+            buyUsdc = buyUsdc
         )
     }
 
@@ -150,6 +161,10 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
 
         collectFlow(swapViewModel.uiInputStateFlow) {
             model.update(state = it)
+            buyUsdc?.let { amount ->
+                buyUsdc = null
+                model.prefillUsdc(amount, swapViewModel.preferCard)
+            }
             render()
         }
         collectFlow(swapViewModel.simulatedSwapFlow) {
@@ -351,6 +366,13 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
                 caller = WeakReference(this),
                 chain = chain,
                 baseCurrency = currency,
+                buyUsdc = {
+                    if (model.isOnRampTokenBuy) {
+                        CoinUtils.toDecimalString(model.typedTokenAmount, model.token.decimals)
+                    } else {
+                        null
+                    }
+                },
                 canOpen = { model.canContinue && model.cardCurrency == currency }
             )
         } else {
@@ -409,6 +431,8 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
                     slippageText?.let { "$it%" },
                     showsChevron = true
                 ) { presentSlippage() }
+                // A route whose hop goes through an exchange names it, as a cross-chain trade does
+                model.cexEstimate?.let { items += providerMenuItem(it.resolvedProviderName) }
             } else {
                 items += providerMenuItem(model.cexEstimate?.resolvedProviderName)
             }
@@ -514,6 +538,7 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
                         event.estimate.fromAmount,
                         event.estimate.toAmount,
                         event.cex.payinAddress,
+                        event.cex.payinExtraId,
                         event.cex.transactionId,
                         event.response.swap.cexLabel ?: event.estimate.cex?.cexLabel,
                         event.response.swap.cex?.providerName,
@@ -528,7 +553,7 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
                 if (event.request.shouldShowPriceImpactWarning) {
                     showAlert(
                         title = LocaleController.getString("Warning"),
-                        text = priceImpactWarningMessage(event.request.dex?.impact),
+                        text = priceImpactWarningMessage(event.request.impact),
                         button = LocaleController.getString("Trade"),
                         buttonPressed = { showConfirm(event) },
                         secondaryButton = LocaleController.getString("Cancel"),
@@ -546,6 +571,21 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
                 presentMfaConfirm(event)
             }
 
+            is SwapViewModel.Event.SwapRouteStarted -> {
+                if (isSwapDone) return
+                isSwapDone = true
+                confirmedSwap?.let { finishSwapRouteStart(it, event.operationId) }
+                    ?: navigationController?.let { window?.dismissNav(it) }
+            }
+
+            is SwapViewModel.Event.SwapRouteFailed -> {
+                if (navigationController?.viewControllers?.lastOrNull() is PasscodeConfirmVC) pop()
+                showAlert(
+                    LocaleController.getString("Error"),
+                    event.message ?: MBridgeError.Type.UNKNOWN.toLocalized
+                )
+            }
+
             is SwapViewModel.Event.ClearEstimateLayout -> {}
         }
     }
@@ -559,28 +599,48 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
         }
         if (isSwapDone) return
         isSwapDone = true
-        if (window?.topNavigationController != navigationController) {
+        val navigationController = navigationController ?: return
+        val swap = confirmedSwap ?: run {
             window?.dismissNav(navigationController)
             return
         }
-        window?.dismissLastNav {
-            val activity = event.activity ?: return@dismissLastNav
-            val accountId = displayedAccount.accountId ?: run {
-                Logger.e(
-                    Logger.LogTag.SWAP,
-                    "Trade activity could not be opened: displayed account is missing"
-                )
-                return@dismissLastNav
-            }
-            WalletCore.notifyEvent(
-                WalletEvent.OpenActivity(
-                    accountId,
-                    activity,
-                    if (event.isOnchain) LocaleController.getString("Swapped") else null
-                )
-            )
+        // The flow closes under the toast, which opens the trade in Activity
+        val accountId = displayedAccount.accountId
+        val activity = event.activity
+        SuccessToastOverlay.play(
+            navigationController,
+            SwapConfirmView.successToast(
+                swap.request.tokenToSend,
+                swap.request.tokenToReceive,
+                swap.fromAmount,
+                swap.toAmount,
+                event.isOnchain
+            ),
+            onCovered = { navigationController.window.dismissNav(navigationController) },
+            onTap = if (accountId != null && activity != null) {
+                { WalletCore.notifyEvent(WalletEvent.OpenActivity(accountId, activity)) }
+            } else {
+                null
+            },
+            makeHeader = { makeConfirmHeader(swap) }
+        )
+    }
+
+    // The trade above its passcode, which also comes up in the toast's flight when a remembered passcode skips it
+    private fun makeConfirmHeader(request: SwapEstimateResponse) = SwapConfirmView(context).apply {
+        config(
+            request.request.tokenToSend,
+            request.request.tokenToReceive,
+            request.fromAmount,
+            request.toAmount
+        )
+        if (request.isBatchTx) {
+            setBatchNotice(LocaleController.getString("\$swap_batch_tx_duration_hint"))
         }
     }
+
+    // The trade whose toast the confirmation ends with
+    private var confirmedSwap: SwapEstimateResponse? = null
 
     private fun stopAutoConfirmSubmitting() {
         if (!isAutoConfirmSubmitting) return
@@ -591,6 +651,13 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
 
     private fun showConfirm(event: SwapViewModel.Event.ShowConfirm) {
         if (isAutoConfirmSubmitting) return
+        event.request.swapRoute?.let { quote ->
+            confirmSwapRoute(event.request, quote) { token ->
+                confirmedSwap = event.request
+                swapViewModel.doSend(token, event.request, null)
+            }
+            return
+        }
         // The duration notice stays on this screen. An active session confirms from here.
         if (event.request.isBatchTx) {
             showPasscodeConfirm(event, allowsAutoConfirm = true)
@@ -601,6 +668,7 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
                 isAutoConfirmSubmitting = true
                 view.lockView()
                 tradeView.continueButton.isLoading = true
+                confirmedSwap = event.request
                 swapViewModel.doSend(token, event.request, event.addressToReceive)
             },
             onPasscodeRequired = { showPasscodeConfirm(event) }
@@ -616,22 +684,11 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
             PasscodeConfirmVC(
                 context,
                 PasscodeViewState.CustomHeader(
-                    SwapConfirmView(context).apply {
-                        config(
-                            request.request.tokenToSend,
-                            request.request.tokenToReceive,
-                            request.fromAmount,
-                            request.toAmount
-                        )
-                        if (request.isBatchTx) {
-                            setBatchNotice(
-                                LocaleController.getString("\$swap_batch_tx_duration_hint")
-                            )
-                        }
-                    },
+                    makeConfirmHeader(request),
                     LocaleController.getString("Confirm")
                 ),
                 task = { passcode ->
+                    confirmedSwap = request
                     swapViewModel.doSend(passcode, request, event.addressToReceive)
                 },
                 extraAuthUsages = if (request.reservesBatchKeyRead) 1 else 0,
@@ -649,6 +706,13 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
             context,
             requestHash = event.requestHash,
             chip = MfaActionConfirmVC.Chip(leading = request.tokenToSend, text = chipText),
+            successToast = SwapConfirmView.successToast(
+                request.tokenToSend,
+                request.tokenToReceive,
+                event.estimate.fromAmount,
+                event.estimate.toAmount,
+                isOnchain = event.estimate.cex == null
+            ),
             onConfirmed = { txHash ->
                 if (swapId != null && accountId != null && !txHash.isNullOrBlank()) {
                     WalletCore.scope.launch {
@@ -697,5 +761,18 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
     companion object {
         val centeredWindowMinHeight: Int
             get() = TokenTradeView.minimumHeight(WNavigationBar.DEFAULT_HEIGHT.dp, 0)
+
+        fun present(caller: WViewController, token: MApiSwapAsset, direction: TokenTradeDirection) {
+            val window = caller.window ?: return
+            val navVC = object : WNavigationController(
+                window,
+                PresentationConfig.PreferredFullScreen
+            ) {
+                override val centeredWindowMinHeight: Int
+                    get() = TokenTradeVC.centeredWindowMinHeight
+            }
+            navVC.setRoot(TokenTradeVC(caller.context, token, direction))
+            window.present(navVC)
+        }
     }
 }

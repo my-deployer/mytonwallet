@@ -5,9 +5,29 @@
 import type { DieselStatus } from '../../global/types';
 import type { ExplainedTransferFee } from '../../util/fee/transferFee';
 import type { SignedMfaRequest } from '../chains/ton/util/signer';
-import type { ApiTransactionActivity } from './activities';
+import type { ApiActivityPerpsDeposit, ApiTransactionActivity } from './activities';
 import type { ApiAnyDisplayError } from './errors';
-import type { ApiLocalTransactionParams, ApiMwCardType, ApiTransactionType } from './misc';
+import type { ApiLocalTransactionParams, ApiMyWalletCardType, ApiTransactionType } from './misc';
+
+/** A signed payment's identity and the on-chain condition that makes it unusable a second time */
+export type ApiProviderPaymentProof =
+  | { txId: string; lastValidBlockHeight: string }
+  | { txId: string; expiration: number }
+  | { txId: string; from: string; seqno: number; validUntil?: number; extension?: string }
+  | { txId: string; inputTxId: string; inputIndex: number; expiryHeight?: number }
+  | { txId: string; from: string; nonce: number }
+  /** A USDC transfer authorization, identified by its nonce */
+  | { txId: string; from: string; validBefore: string };
+
+export type ApiMfaRefill = { toAddress: string; amount: bigint };
+
+export type ApiPerpsDepositReceipt = {
+  deposit: ApiActivityPerpsDeposit;
+  tokenId: string;
+  fromAddress: string;
+  amount: string;
+  fee: string;
+};
 
 export type ApiTransferPayload =
   | { type: 'comment'; text: string; shouldEncrypt?: boolean }
@@ -41,7 +61,7 @@ export interface ApiCheckTransactionDraftOptions extends ApiTransactionCommonOpt
 
 export interface ApiSubmitTransferOptions extends ApiSubmitGasfullTransferOptions {
   /** Recheck this tier against a fresh account config before signing the confirmed amount. */
-  mintCardType?: ApiMwCardType;
+  mintCardType?: ApiMyWalletCardType;
   /**
    * The real fee (from `explainedFee.realFee.nativeSum`) to show in the created local transaction.
    */
@@ -61,14 +81,30 @@ export interface ApiSubmitTransferOptions extends ApiSubmitGasfullTransferOption
 }
 
 export interface ApiSubmitGasfullTransferOptions extends ApiTransactionCommonOptions {
+  /**
+   * A payment to a provider's one-time deposit address. The chain records the signed payment before broadcasting it,
+   * and refuses another one for the same owner while it can still land.
+   */
+  providerPayment?: {
+    /** The account the provider credits. Its payments are serialized. */
+    address: string;
+    /** The provider's quote deadline. A payment is not signed or broadcast after it. */
+    expiresAt: number;
+    /** The unresolved EVM payment this one may replace with the same nonce */
+    retryHash?: string;
+    /** The reviewed TON two-factor refill. Without it, a two-factor wallet refuses the payment. */
+    mfaRefill?: ApiMfaRefill;
+    /** Filled by `submitTransfer` from `activityExtra.perpsDeposit` */
+    receipt?: ApiPerpsDepositReceipt;
+  };
   /** Required only for mnemonic accounts */
   enclaveToken?: string;
   amount: bigint;
   /** To cap the fee in TRON transfers. EVM transfers ignore it and price the real transaction before signing. */
   fee?: bigint;
   /**
-   * The most the signed transaction may pay the network. EVM and UTXO transfers, which price the fee again before
-   * signing, refuse with `FeeTooHigh` above it; on the other chains the network fixes the fee or `fee` caps it. A Solana
+   * EVM and UTXO transfers price the fee again before signing and refuse with `FeeTooHigh` above this limit.
+   * TON two-factor deposits keep the reviewed extension refill while the network fee remains an estimate. A Solana
    * token transfer opens the recipient's missing token account, whose rent its quote counts in the fee, only when
    * `maxFee` is unset or at least that rent. The L1 data fee that OP Stack chains such as Base and Optimism charge on
    * top is neither estimated nor capped.
@@ -90,6 +126,8 @@ export interface ApiSubmitGaslessTransferOptions extends ApiSubmitGasfullTransfe
 }
 
 export interface ApiCheckTransactionDraftResult {
+  /** The exact TON transfer to the two-factor contract included in the displayed fee */
+  mfaRefill?: ApiMfaRefill;
   addressName?: string;
   isScam?: boolean;
   resolvedAddress?: string;
@@ -155,10 +193,13 @@ export interface ApiFetchEstimateDieselResult {
 }
 
 export interface ApiSubmitGasfullTransferResult {
+  /** The node may have accepted this signed origin payment. Its hash is known. */
+  isPending?: true;
   txId?: string;
 
-  /** This field is required if the wallet uses a MFA extension */
+  /** The caller publishes a signed MFA request unless the chain has already registered it */
   mfaRequest?: SignedMfaRequest;
+  mfaRequestHash?: string;
 
   /**
    * The fields that are necessary to add to the local activity (`ApiTransactionActivity`), excluding fields that the

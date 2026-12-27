@@ -238,7 +238,6 @@ Total: المجموع
 Zoom Out: كل الوقت
 Yesterday: أمس
 Now: الآن
-$receive_description: امسح رمز QR هذا ضوئيًا أو شارك العنوان لتعبئة رصيد المحفظة.
 Wrong password, please try again.: كلمة المرور خاطئة، يرجى المحاولة مرة أخرى.
 Appearance: مظهر
 Light: ضوء
@@ -382,6 +381,10 @@ Add: يضيف
 Try Again: حاول ثانية
 Driver: سائق
 Unlock it and open the %chain% App: افتحه وافتح تطبيق %chain%
+"Add more networks?": "إضافة شبكات أخرى؟"
+"%chain% is added. You can also add other networks of this Ledger. Each one asks you to open its app on the device.": "تمت إضافة %chain%. يمكنك أيضًا إضافة شبكات أخرى من جهاز Ledger هذا. يتطلب كل منها فتح تطبيقها على الجهاز."
+"Ledger can't sign messages on %chain%.": "لا يمكن لـ Ledger توقيع الرسائل على %chain%."
+Added: "تمت الإضافة"
 Maybe you need to check the password or change the driver.: ربما تحتاج إلى التحقق من كلمة المرور أو تغيير برنامج التشغيل.
 Confirm via Ledger: قم بالتأكيد عبر Ledger
 $ledger_confirm_progress: قم بتأكيد %current% من %total%
@@ -856,6 +859,14 @@ Reset Palette: إعادة ضبط اللوحة
 Notifications & Sounds: الإخطارات والأصوات
 Sounds: يبدو
 Push Notifications: الإشعارات الفورية
+Wallet Notifications: "إشعارات المحافظ"
+Transactions: "المعاملات"
+Staking Rewards: "مكافآت التحصيص"
+Domain Expiry: "انتهاء صلاحية النطاق"
+Support Replies: "ردود الدعم"
+Product News & Offers: "أخبار المنتج والعروض"
+Changes haven’t synced yet: "لم تتم مزامنة التغييرات بعد"
+Enable Notifications: "تفعيل الإشعارات"
 Select up to %count% wallets for notifications: حدد ما يصل إلى محافظ %count% للإشعارات
 Accumulated Rewards: المكافآت المتراكمة
 $swap_reverse_prohibited: من المستحيل تحديد مبلغ الشراء لهذا الزوج من الرموز المميزة
@@ -949,6 +960,10 @@ $buy_nft_action: شراء NFT
 Sold NFT: تم بيعها NFT
 Selling NFT: بيع NFT
 $sell_nft_action: بيع NFT
+Proceeds Recipient: مستلم العائدات
+$auction_beneficiary_warning: تذهب عائدات هذا المزاد إلى عنوان آخر، وليس إلى هذه المحفظة.
+$auction_third_party_proceeds: "بعد هذه العملية، سيحصل طرف ثالث على العائدات."
+$dangerous_transaction_warning: "على الأرجح هذه المعاملة احتيالية."
 Receiving: الاستلام
 $receive_action: يستلم
 Change Palette: تغيير لوحة
@@ -969,6 +984,7 @@ Easily send your upgraded card to any of your friends.: أرسل بطاقتك ا
 Tradable: قابلة للتداول
 Sell or auction your card on third-party NFT marketplaces.: قم ببيع بطاقتك أو بيعها بالمزاد العلني في أسواق NFT التابعة لجهات خارجية.
 Upgrade for %amount% %currency%: الترقية إلى %amount% %currency%
+"%amount% left": "%amount% متبقية"
 "%amount% sold": تم بيع %amount%
 This card has been sold out: لقد تم بيع هذه البطاقة
 "Mint starts in %time%": "يبدأ السكّ خلال %time%"
@@ -1200,6 +1216,7 @@ No Ledger wallets yet: لا توجد محافظ Ledger حتى الآن
 No view wallets yet: لم يتم عرض المحافظ حتى الآن
 View wallets can receive assets, but you cannot use them to send or sign transactions.: يمكن أن تتلقى محافظ العرض الأصول، لكن لا يمكنك استخدامها لإرسال المعاملات أو التوقيع عليها.
 Add the first one to track balances and activity for any address.: أضف الأول لتتبع الأرصدة والنشاط لأي عنوان.
+Show in public profile: إظهار في الملف الشخصي العام
 Customize Wallet: تخصيص المحفظة
 "Select the card stored in this wallet:": "حدد البطاقة المخزنة في هذه المحفظة:"
 This card will be installed for this wallet and will be displayed on the home screen and in the wallets list.: سيتم تثبيت هذه البطاقة لهذه المحفظة وسيتم عرضها على الشاشة الرئيسية وفي قائمة المحافظ.
@@ -1235,6 +1252,8 @@ Wallet to use on %host%: المحفظة المستخدمة على %host%
 Selected Wallet: المحفظة المختارة
 Connect Wallet: ربط المحفظة
 Connect Anyway: الاتصال على أي حال
+Send Anyway: أرسل على أي حال
+Confirm Anyway: أكّد على أي حال
 Insufficient Fee: رسوم غير كافية
 Waiting for a View deeplink to display a wallet address.: في انتظار عرض الرابط العميق لعرض عنوان المحفظة.
 Adding wallets is not available in explorer mode: إضافة المحافظ غير متاح في وضع المستكشف
@@ -1405,6 +1424,10 @@ $agent_error_transcription_unavailable: "الإدخال الصوتي غير مت
 $agent_dictation_start: "إملاء"
 $agent_dictation_finish: "إنهاء الإملاء"
 $agent_dictation_recognizing: "جارٍ التعرّف…"
+$agent_dictation_downloading: "جارٍ تنزيل نموذج التعرّف على الكلام…"
+$agent_dictation_progress: "جارٍ تنزيل نموذج التعرّف على الكلام — %percent% (%size% م.ب)"
+$agent_dictation_waiting: "بانتظار الاتصال…"
+$agent_dictation_interrupted: "توقف الإملاء. تحقّق من النص قبل الإرسال."
 $agent_dictation_no_speech: "لم يُسمع أي كلام. تحدّث بالقرب من الميكروفون وحاول مرة أخرى."
 $agent_dictation_time_left: "متبقٍ %seconds% ث"
 $agent_dictation_time_left_short: "%seconds% ث"
@@ -1785,7 +1808,6 @@ State init supplied without message body: تم توفير الحالة init بد
 Swap Failed: فشل المبادلة
 The wallet is ready: المحفظة جاهزة
 Unexpected error. Please let the support know.: خطأ غير متوقع. يرجى إعلام الدعم.
-Unlock it and open the TON App: افتحه وافتح تطبيق TON
 Use 4-digit Passcode: استخدم رمز المرور المكون من 4 أرقام
 Use 6-digit Passcode: استخدم رمز المرور المكون من 6 أرقام
 $authorize_token_fee_capitalized: تفويض رسوم %token%
@@ -1867,13 +1889,13 @@ $available_balance: "المتاح: %balance%"
 $dapp_insufficient_network_fee_warning: لا يوجد %token% كافٍ لتغطية رسوم الشبكة
 External Exchange ID Copied: تم نسخ معرّف المنصة الخارجية
 $swap_cex_support: "إذا حدث خطأ ما، تواصل مع %support% وقدّم **معرّف المنصة الخارجية** هذا:"
-$swap_cex_hold_support: "يرجى التواصل مع %support% وتقديم **معرّف المنصة الخارجية** هذا لاجتياز مراجعة المزوّد:"
+$swap_cex_hold_support: "يحتجز المزوّد هذه المبادلة للمراجعة. تواصل مع %support% وقدّم **معرّف المنصة الخارجية** هذا:"
 $swap_cex_provider_support: دعم %provider%
 Email: البريد الإلكتروني
 $swap_cex_support_footer_email: "إذا حدث خطأ ما، تواصل مع %support% عبر %email% وقدّم معرّف المبادلة."
-$swap_cex_hold_support_footer_email: "لاجتياز مراجعة المزوّد، تواصل مع %support% عبر %email% وقدّم معرّف المبادلة."
+$swap_cex_hold_support_footer_email: "يحتجز المزوّد هذه المبادلة للمراجعة. تواصل مع %support% عبر %email% وقدّم معرّف المبادلة."
 $swap_cex_support_footer: "إذا حدث خطأ ما، تواصل مع %support% وقدّم معرّف المبادلة."
-$swap_cex_hold_support_footer: "لاجتياز مراجعة المزوّد، تواصل مع %support% وقدّم معرّف المبادلة."
+$swap_cex_hold_support_footer: "يحتجز المزوّد هذه المبادلة للمراجعة. تواصل مع %support% وقدّم معرّف المبادلة."
 The NFT has been hidden: تم إخفاء NFT
 The NFT is no longer hidden: لم يعد NFT مخفيًا
 Outgoing Transaction ID: معرّف المعاملة الصادرة
@@ -1925,7 +1947,7 @@ My Wallet Cards NFT: My Wallet Cards NFT
 Selling to card is not supported in Testnet.: البيع على البطاقة غير مدعوم في Testnet.
 Selling to card is not supported for this account.: البيع على البطاقة غير مدعوم لهذا الحساب.
 Copy Wallet Link: نسخ رابط المحفظة
-$connect_dapp_no_compatible_wallets_found: يتطلب هذا الاتصال محفظة متعددة السلاسل. محفظتك الحالية تدعم TON فقط، وليس لديك محافظ أخرى متعددة السلاسل. استخدم الزر أدناه لإنشاء محفظة جديدة متعددة السلاسل.
+$connect_dapp_no_compatible_wallets_found: يتطلب هذا الاتصال محفظة متعددة السلاسل. محفظتك الحالية لا تتضمن الشبكات التي يحتاجها هذا التطبيق، وليس لديك محفظة متعددة السلاسل يمكنها الاتصال به. استخدم الزر أدناه لإنشاء محفظة جديدة متعددة السلاسل.
 Create Multichain Wallet: إنشاء محفظة متعددة السلاسل
 push_domain_expired_days_ago_number:
   zeroValue: انتهت صلاحية نطاقك %domain% منذ %days% يوم. يرجى تجديده في أقرب وقت ممكن لتجنب فقدان الوصول
@@ -2008,15 +2030,15 @@ $enclave_migration_damaged_title: بيانات المحفظة تالفة
 $enclave_migration_damaged_message: |
   المشكلة ليست في كلمة المرور. تعذّرت قراءة البيانات المحفوظة لإحدى محافظك، لذلك توقّف التحديث وبقيت محافظك الأخرى بالتنسيق السابق.
 
-  لا تعِد تثبيت التطبيق ولا تمسح بياناته، فهذا سيمحو المحافظ التي ما زالت سليمة. يُرجى التواصل مع %support_link% وسنساعدك في استعادتها.
-$enclave_recovery_required_tooltip: تعذّرت قراءة البيانات المحفوظة لهذه المحفظة. لا تحذف هذه المحفظة ولا تمسح بيانات التطبيق، وتواصل مع الدعم لاستعادتها.
+  لا تعِد تثبيت التطبيق ولا تمسح بياناته، فهذا سيمحو المحافظ التي ما زالت سليمة، وكذلك البيانات التالفة التي ما زال بإمكاننا محاولة قراءتها. تواصل مع %support_link%: سننظر فيما حدث ونخبرك بما يمكن فعله.
+$enclave_recovery_required_tooltip: تعذّرت قراءة البيانات المحفوظة لهذه المحفظة. لا تحذف هذه المحفظة ولا تمسح بيانات التطبيق، وتواصل مع الدعم.
 $logout_recovery_required_warning: تعذّرت قراءة البيانات المحفوظة لهذه المحفظة، لذلك لا يمكن عرض عبارات الاسترداد الخاصة بها. حذف المحفظة يمحو النسخة الوحيدة المتبقية على هذا الجهاز، ولا يمكن استعادتها بدون عبارات الاسترداد.
 $logout_recovery_required_accounts_warning: تعذّرت قراءة البيانات المحفوظة لـ %links%، لذلك لا يمكن عرض عبارات الاسترداد. الحذف يمحو النسخة الوحيدة المتبقية من هذه المحافظ على هذا الجهاز، ولا يمكن استعادتها بدون عبارات الاسترداد.
 $enclave_migration_interrupted_title: توقّف التحديث
 $enclave_migration_interrupted_message: |
   توقّفت محاولة سابقة لتحديث بيانات محفظتك في منتصفها، ولا يمكن استئنافها من هذه الشاشة. إعادة المحاولة هنا لن تفيد.
 
-  لا تعِد تثبيت التطبيق ولا تمسح بياناته، فمحافظك ما زالت مخزّنة على هذا الجهاز. يُرجى التواصل مع %support_link% وسنساعدك في إكمال التحديث.
+  لا تعِد تثبيت التطبيق ولا تمسح بياناته، فمحافظك ما زالت مخزّنة على هذا الجهاز. صدّر السجلات بالزر أدناه وأرسلها إلى %support_link%: سنرى من خلالها ما حدث، ونخبرك بما يمكن فعله.
 $enclave_migration_unexpected_title: تعذّر إكمال التحديث
 $enclave_migration_unexpected_message: |
   توقّف تحديث بيانات محفظتك بسبب خطأ غير متوقّع، ولا يستطيع التطبيق تحديد سببه. لم يُحذف أي شيء: ما زالت جميع محافظك مخزّنة على هذا الجهاز.
@@ -2227,6 +2249,7 @@ $perps_open_interest_hint: "القيمة الإجمالية للعقود الم�
 "Position Opened": "تم فتح المركز"
 "Fees": "الرسوم"
 "Transfer ID": "معرّف التحويل"
+"Operation ID": "معرّف العملية"
 
 "Equity": "قيمة المركز"
 "Profit and Loss": "الربح والخسارة"
@@ -2236,7 +2259,7 @@ $perps_open_interest_hint: "القيمة الإجمالية للعقود الم�
 "Close Position": "إغلاق المركز"
 "PerpsEditPositionAction": "تعديل المركز"
 "PerpsClosePositionAction": "إغلاق المركز"
-"$perps_invested_hint": "مبلغ أموالك الخاصة المستخدم في هذا المركز. على سبيل المثال، إذا استثمرت $100 برافعة مالية 5x، فإن المبلغ المستثمر هو $100 وحجم مركزك هو $500."
+"$perps_invested_hint": "أموالك المستثمرة في هذا المركز، بعد خصم رسوم التحويل والفتح. على سبيل المثال، إذا استثمرت %amount% برافعة مالية 5x، فسيكون حجم المركز %size%."
 "$perps_entry_price_hint": "متوسط السعر الذي فُتح عنده هذا المركز."
 "$perps_funding_payments_hint": "مدفوعات دورية بين المتداولين أصحاب المراكز الطويلة والقصيرة. بحسب معدل التمويل، قد تدفع أو تتلقى التمويل ما دام مركزك مفتوحًا."
 
@@ -2260,10 +2283,15 @@ $perps_open_interest_hint: "القيمة الإجمالية للعقود الم�
 "You Received": "استلمت"
 "Position Increased": "تمت زيادة المركز"
 "Position Reduced": "تم تقليل المركز"
+"Position Partially Closed": "تم إغلاق المركز جزئيًا"
+"Close the Rest": "إغلاق الباقي"
+"$perps_partial_close_rest_open": "لا يزال باقي المركز مفتوحًا"
 "Position Closed": "تم إغلاق المركز"
 "Position Liquidated": "تمت تصفية المركز"
 "Profit": "الربح"
 "Loss": "الخسارة"
+"Est. Profit": "ربح متوقع"
+"Est. Loss": "خسارة متوقعة"
 "$perps_current_value_hint": "القيمة الحالية للمبلغ المستثمر، بما في ذلك ربح مركزك أو خسارته."
 "$perps_price_when_opened": "سعر %asset% عند الفتح"
 "$perps_price_now": "سعر %asset% الآن"
@@ -2302,6 +2330,7 @@ $perps_open_interest_hint: "القيمة الإجمالية للعقود الم�
 "PerpsSwitchesToUnifiedAccount": "يحوّل هذا الأمر أيضًا حساب Hyperliquid الخاص بك إلى Unified، ليغطي رصيد USDC واحد جميع الأسواق."
 "PerpsAmountTooSmall": "هذا المبلغ أقل من الحد الأدنى للسوق."
 "$perps_minimum_amount": "الحد الأدنى للمبلغ: %amount% %symbol%."
+"$perps_minimum_value": "الحد الأدنى للمبلغ: %amount%."
 "$perps_minimum_reduction": "خفّض المبلغ بأكثر من %amount% USDC لتغطية رسوم الجسر."
 "$perps_required_balance": "المطلوب: %required% USDC بما في ذلك الرسوم. المتاح في رصيد العقود الآجلة: %available% USDC."
 "$perps_available_balance": "المتاح في رصيد العقود الآجلة: %available% USDC. قلّل المبلغ لتغطية رسوم التداول."
@@ -2364,6 +2393,7 @@ Could not save the image. Please try again.: تعذر حفظ الصورة. يُ�
 "Unsupported Token": "رمز غير مدعوم"
 "PerpsReviewUpdated": "تم تحديث الأسعار. راجع الأمر مجددًا قبل التأكيد."
 "PerpsOrderTooSmall": "الحد الأدنى لقيمة الأمر هو 10 دولارات أمريكية."
+"$perps_order_too_small": "الحد الأدنى لقيمة الأمر هو %amount%."
 "PerpsOrderNotFilled": "تعذّر تنفيذ الأمر بالسعر الذي تمت مراجعته. حدّث وحاول مجددًا."
 "PerpsInsufficientMargin": "الهامش غير كافٍ لهذا الأمر. حدّث مركزك وعدّل المبلغ."
 "PerpsOrderRejected": "رفضت منصة التداول هذا الأمر. حدّث مركزك وراجع الأمر مجددًا."
@@ -2385,21 +2415,21 @@ Could not save the image. Please try again.: تعذر حفظ الصورة. يُ�
 "PerpsReviewPositionSizeHint": "القيمة الإجمالية لمركزك مع احتساب الرافعة المالية.\n\nعلى سبيل المثال، إذا استثمرت %collateral% برافعة مالية %leverage%x، فإن حجم مركزك هو %position_size%.\n\nقد يختلف الحجم النهائي قليلًا: يقرّب السوق الحجم وينفّذ الأمر بالسعر الحالي."
 "PerpsPositionSizeEstimateHint": "حجم المركز تقديري. يقرّب السوق حجم الأمر، لذا قد يختلف حجم المركز النهائي."
 "PerpsUnallocatedCollateralHint": "قد يؤدي التقريب إلى حجم الصفقة المسموح في السوق إلى بقاء بعض USDC خارج المركز. تبقى هذه الأموال في حساب العقود الآجلة وليست رسومًا."
-"PerpsOnboardingTitle": "العقود الآجلة\nفي %app_name%!"
-"PerpsOnboardingDescription": "افتح مراكز شراء أو بيع ببضع نقرات."
+"PerpsOnboardingTitle": "جديد في العقود الآجلة؟"
+"PerpsOnboardingDescription": "تعرّف على الأساسيات قبل صفقتك الأولى."
 "PerpsOnboardingOpen": "تعرّف على طريقة العمل"
 "PerpsStoryIntroTitle": "تعرّف على العقود الآجلة الدائمة"
-"PerpsStoryIntroBody": "افتح مراكز على ارتفاع أسعار الأصول أو انخفاضها."
+"PerpsStoryIntroBody": "اربح عندما ترتفع الأسعار — أو تنخفض."
 "PerpsStoryLongTitle": "تتوقع ارتفاعًا؟ افتح مركز لونغ"
-"PerpsStoryLongBody": "عندما يرتفع السعر، تربح. وعندما ينخفض، تخسر."
+"PerpsStoryLongBody": "يرتفع السعر — تربح.\nينخفض — تخسر."
 "PerpsStoryShortTitle": "تتوقع انخفاضًا؟ افتح مركز شورت"
-"PerpsStoryShortBody": "عندما ينخفض السعر، تربح. وعندما يرتفع، تخسر."
-"PerpsStoryLeverageTitle": "الرافعة المالية تضاعف النتيجة"
-"PerpsStoryLeverageBody": "الهامش هو أموالك في المركز. برافعة مالية 5×، يتيح لك مبلغ $10 التحكم في مركز بقيمة $50 — وتتضاعف الأرباح والخسائر أيضًا 5 مرات."
-"PerpsStoryLiquidationTitle": "قد يُغلق مركزك تلقائيًا"
-"PerpsStoryLiquidationBody": "هذه هي التصفية: إذا أدت الخسائر إلى بقاء هامش غير كافٍ، فقد يُغلق مركزك. راقب سعر التصفية."
-"PerpsStoryFundingTitle": "التمويل هو دفعة بين المتداولين"
-"PerpsStoryFundingBody": "عندما يكون معدل التمويل موجبًا، يدفع أصحاب مراكز لونغ لأصحاب مراكز شورت. وعندما يكون سالبًا، يدفع أصحاب مراكز شورت لأصحاب مراكز لونغ."
+"PerpsStoryShortBody": "ينخفض السعر — تربح.\nيرتفع — تخسر."
+"PerpsStoryLeverageTitle": "الرافعة تضاعف النتيجة"
+"PerpsStoryLeverageBody": "مع رافعة %leverage%×، تتحكم $10 بمركز قيمته %position%.\nوتتضاعف الأرباح والخسائر %leverage%× أيضًا."
+"PerpsStoryLiquidationTitle": "خطر التصفية"
+"PerpsStoryLiquidationBody": "إذا استنفدت الخسائر أموالك، تتم تصفية المركز. راقب سعر التصفية."
+"PerpsStoryFundingTitle": "معدل التمويل"
+"PerpsStoryFundingBody": "عندما يكون موجبًا، يدفع أصحاب اللونغ لأصحاب الشورت.\nوعندما يكون سالبًا، يدفع أصحاب الشورت لأصحاب اللونغ."
 "PerpsStoryStart": "ابدأ"
 
 "Withdrawal": "سحب"
@@ -2424,7 +2454,7 @@ $enclave_data_missing_message: |
 
   إذا كانت لديك عبارات الاسترداد لمحافظك، يمكنك الخروج من جميع المحافظ واستيرادها من جديد.
 
-Install the TON App on your Ledger and try again.: قم بتثبيت تطبيق TON على Ledger الخاص بك وحاول مرة أخرى.
+Install the %chain% App on your Ledger and try again.: قم بتثبيت تطبيق %chain% على Ledger الخاص بك وحاول مرة أخرى.
 Liked: أعجبك
 Disliked: لم يعجبك
 $agent_feedback_liked_toast: "سيجيب الوكيل بهذا الأسلوب أكثر."
@@ -2437,12 +2467,13 @@ $agent_chats_unavailable: "تعذر تحميل المحادثات"
 "PerpsAvailable": "متاح"
 "PerpsWithdraw": "سحب"
 "PerpsBalanceWithdrawalTitle": "السحب إلى المحفظة"
-"PerpsWithdrawalFromHyperliquid": "من Hyperliquid"
+"PerpsWithdrawalFromHyperliquid": "من رصيد العقود الآجلة"
 "PerpsWithdrawalToWallet": "إلى محفظة Arbitrum"
 "PerpsWithdrawalDestinationWallet": "إلى المحفظة"
 "PerpsWithdrawalComplete": "اكتمل السحب"
 "PerpsWithdrawalInWallet": "%amount% في محفظتك على Arbitrum."
-"PerpsBalanceWithdrawalNote": "يصل USDC إلى محفظتك على Arbitrum خلال بضع دقائق. يبقى 0.03 USDC على Hyperliquid لتغطية رسوم غاز السحب."
+"PerpsBalanceWithdrawalNote": "يصل USDC إلى محفظتك على Arbitrum خلال بضع دقائق. يبقى 0.03 USDC في رصيد العقود الآجلة لتغطية رسوم غاز السحب."
+"PerpsBalanceDepositUpdated": "تغيّر مبلغ الدفع. تحقّق من المبلغ قبل التأكيد."
 "PerpsBalanceWithdrawalUpdated": "تغيّر رصيد العقود الآجلة. تحقّق من المبلغ قبل التأكيد."
 "PerpsWithdrawalStatus": "حالة السحب"
 "PerpsWithdrawalCompleted": "تم إرسال السحب"
@@ -2464,8 +2495,11 @@ $agent_support_waiting: "في انتظار أحد الموظفين"
 $agent_support_label: "الدعم"
 $agent_support_placeholder: "رسالة"
 "PerpsStoryFinaleTitle": "هل أنت مستعد لتجربة العقود الآجلة؟"
-"PerpsStoryFinaleBody": "اختر سوقًا وافتح مراكز وتابعها مباشرةً في %app_name%!"
+"PerpsStoryFinaleBody": "اختر سوقًا وافتح مركزًا\nمباشرةً في %app_name%."
 "PerpsStoryViewMarkets": "عرض الأسواق"
+"Positive Rate": "معدل موجب"
+"Negative Rate": "معدل سالب"
+"Liquidation": "التصفية"
 Unlink Wallet: إلغاء ربط المحفظة
 Confirm Unlinking: تأكيد إلغاء الارتباط
 Domain Unlinked: تم إلغاء ربط المجال
@@ -2484,25 +2518,6 @@ $send_only_chain_and_token: أرسل فقط %symbol%، %tokenSymbol% أو الأ
 $agent_digest_unavailable: "هذا الملخص لم يعد متاحًا"
 $agent_digest_title: "أبرز أخبار اليوم"
 $agent_digest_discussion_title: "أخبار %date%"
-$agent_digest_meta:
-  zeroValue: "لا أخبار"
-  oneValue: "خبر واحد"
-  twoValue: "خبران"
-  fewValue: "%count% أخبار"
-  manyValue: "%count% خبرًا"
-  otherValue: "%count% خبر"
-$agent_digest_more:
-  oneValue: "وخبر آخر — تجده أعلى في الموجز"
-  twoValue: "وخبران آخران — تجدهما أعلى في الموجز"
-  fewValue: "و%count% أخبار أخرى — تجدها أعلى في الموجز"
-  manyValue: "و%count% خبرًا آخر — تجدها أعلى في الموجز"
-  otherValue: "و%count% خبر آخر — تجدها أعلى في الموجز"
-$agent_digest_more_count:
-  oneValue: "وخبر آخر"
-  twoValue: "وخبران آخران"
-  fewValue: "و%count% أخبار أخرى"
-  manyValue: "و%count% خبرًا آخر"
-  otherValue: "و%count% خبر آخر"
 $agent_digest_time: "وقت الملخص"
 $agent_digest_time_hint: "يظهر الملخص في الموجز في هذا الوقت، حتى عند إيقاف الإشعارات."
 $agent_digest_notifications_off: "متوقفة"
@@ -2512,7 +2527,7 @@ $agent_digest_notifications_every: "كل خبر"
 $agent_dictation_microphone_denied_device: "اسمح بالوصول إلى الميكروفون من إعدادات الجهاز لتتمكن من الإملاء."
 "$perps_funding_usdc_fees": "تحتاج إلى ما لا يقل عن %minUSDC% USDC على Arbitrum لفتح مركز: %amount% USDC بالإضافة إلى %fees% USDC رسومًا."
 "$perps_funding_usdc_increase_fees": "تحتاج إلى ما لا يقل عن %minUSDC% USDC على Arbitrum لزيادة هذا المركز: %amount% USDC بالإضافة إلى %fees% USDC رسومًا."
-"PerpsOrderNotPlaced": "لم يتم وضع الأمر. يبقى USDC المحوَّل له في رصيدك على Hyperliquid."
+"PerpsOrderNotPlaced": "لم يتم وضع الأمر. يبقى USDC المحوَّل له في رصيد العقود الآجلة."
 $agent_feedback_support_liked_toast: "شكرًا! سيصل تقييمك إلى فريق الدعم."
 $agent_feedback_support_disliked_toast: "سيراجع فريق الدعم هذا الرد."
 $agent_support_contact: "التواصل مع الدعم"
@@ -2622,12 +2637,6 @@ $search_request_blocked_by_security_policy: "لا يمكن معالجة هذا �
 "Futures Balance": "رصيد العقود الآجلة"
 "$perps_funding_not_enough": "غير كافٍ"
 "PerpsBalanceHint": "رصيد USDC المتاح في حساب العقود الآجلة. لا يُستخدم في أي مركز، ويمكنك استخدامه لفتح صفقات جديدة أو سحبه."
-$agent_digest_more_below:
-  oneValue: "وخبر آخر — تجده أسفل في الموجز"
-  twoValue: "وخبران آخران — تجدهما أسفل في الموجز"
-  fewValue: "و%count% أخبار أخرى — تجدها أسفل في الموجز"
-  manyValue: "و%count% خبرًا آخر — تجدها أسفل في الموجز"
-  otherValue: "و%count% خبر آخر — تجدها أسفل في الموجز"
 $agent_news_all_caught_up: "🎉 لقد قرأت كل الجديد"
 $news_explore: "أخبار العملات المشفرة والملخصات"
 "PerpsAddingAmount": "جارٍ إضافة %amount%"
@@ -2640,6 +2649,8 @@ $news_explore: "أخبار العملات المشفرة والملخصات"
 "$perps_status_restricted": "العقود الآجلة غير متاحة في منطقتك"
 "PerpsRegionCloseOnly": "فتح المراكز والإضافة إليها غير متاح في منطقتك. لا يزال بإمكانك إغلاق المراكز والسحب."
 "PerpsRegionRestricted": "تداول العقود الآجلة غير متاح في منطقتك. لا يزال بإمكانك سحب رصيد العقود الآجلة."
+"PerpsDeposit": "إيداع"
+"PerpsDepositRequiresUnified": "يتطلب الإيداع حسابًا موحدًا على Hyperliquid."
 "PerpsBalance": "رصيد العقود الآجلة"
 "PerpsBalanceHelp": "USDC المتاحة في حساب العقود الآجلة. لا تُستخدم في أي مركز ويمكنك استخدامها لفتح مراكز جديدة أو سحبها."
 "PerpsTooLittleToWithdraw": "الرصيد غير كافٍ للسحب"
@@ -2802,6 +2813,33 @@ $try_again_in_minutes:
   fewValue: "حاول مرة أخرى بعد %count% دقائق"
   manyValue: "حاول مرة أخرى بعد %count% دقيقة"
   otherValue: "حاول مرة أخرى بعد %count% دقيقة"
+
+"Potential Scam Wallet": "محفظة يُحتمل أن تكون احتيالية"
+"Unknown Extension Connected": "تم ربط إضافة غير معروفة"
+"$wallet_extension_warning_text": "يمكنها إرسال الأموال دون تأكيدك. إذا ربطتها بنفسك، فعطّلها في الخدمة التي استخدمتها. وإلا فلا تحتفظ بأموال هنا. %extension_warning_link%"
+"$wallet_extension_signature_disabled_warning_text": "تتحكم إضافة غير معروفة في هذه المحفظة — **لا يمكنك سحب** الأموال عبر %app_name%. لا تودع أموالًا فيها. إذا كانت المحفظة لك، فعطّل الإضافة في الخدمة التي ربطتها بها. %extension_warning_link%"
+"PerpsToFuturesBalance": "إلى رصيد العقود الآجلة"
+"PerpsKeepFundsOnExchange": "إبقاء الأموال في رصيد المنصة"
+"Position Margin": "هامش المركز"
+"PerpsOpenSwapFeesHint": "يشمل رسوم التداول والشبكة. تكاليف التحويل مدرجة بالفعل في سعر المبادلة."
+"PerpsFreeRemainder": "المبلغ المتبقي"
+"PerpsFreeRemainderHint": "الجزء من المبلغ المُدخل الذي سيبقى متاحًا في رصيد العقود الآجلة بعد فتح المركز."
+"$perps_fee_changed_size": "ارتفعت رسوم الشبكة. تغيّر حجم المركز من %previous% إلى %current%."
+$storage_low_space: مساحة القرص المتاحة منخفضة. حرّر بعض المساحة وحاول مرة أخرى.
+$wallet_storage_full: لا توجد مساحة كافية لبيانات المحفظة.
+push_perps_position_liquidated: "تمت تصفية مركز %symbol% الخاص بك"
+push_perps_position_partially_liquidated: "تمت تصفية جزء من مركز %symbol% الخاص بك"
+"Add Margin": "إضافة هامش"
+"Margin Added": "تمت إضافة الهامش"
+"Position": "المركز"
+"Margin": "الهامش"
+"Remove Margin": "تقليل الهامش"
+"Margin Removed": "تم تقليل الهامش"
+"Max Removable": "أقصى مبلغ للسحب"
+"PerpsMarginRemovalWarning": "تقليل الهامش يقرّب سعر التصفية من السعر الحالي."
+"$perps_margin_minimum": "أبقِ %amount% على الأقل كهامش."
+"$perps_margin_removable": "يمكنك سحب ما يصل إلى %amount%."
+"PerpsMarginRemovalUnavailable": "لا يمكن سحب الهامش من هذا المركز."
 $qday_foreign_keys_error: "تسجّل هذه المعاملة مفاتيح احتياطية لم تنشئها محفظتك. لم يتم توقيعها."
 $qday_signing_data: "نشر المفاتيح الاحتياطية"
 $qday_bound_wallet: "المحفظة المرتبطة بهذه المفاتيح"
@@ -2843,16 +2881,23 @@ $qp_added: "تاريخ الإضافة"
 $qp_reason: "السبب"
 $qp_needed_balance: "الرصيد المطلوب"
 Add Funds: "تمويل"
-$wallet_storage_full: لا توجد مساحة كافية لبيانات المحفظة.
 $qp_pending: "بانتظار TON"
 $qp_ml_hash_info: "بصمة المفتاح الاحتياطي الأول. يمكن بها التحقق من صحة المفتاح."
 $qp_slh_hash_info: "بصمة المفتاح الاحتياطي الثاني. لمزيد من الموثوقية أُنشئ هذا المفتاح بخوارزمية مختلفة."
 $qp_history_added: "تمت إضافة السجل"
 $qp_history_not_added: "لم تتم إضافة السجل"
 $qp_history_added_short: "تمت الإضافة"
+push_operation_title: "أكّد لإتمام العملية"
+push_operation_needs_confirmation: "بانتظار تأكيدك: %title%"
+push_operation_completed: "اكتملت العملية: %title%"
+push_operation_stopped: "يحتاج إلى انتباهك في التطبيق: %title%"
+push_operation_cancelled: "أُلغيت العملية: %title%"
+"PerpsNetworkFeeChanged": "ارتفعت رسوم الشبكة"
+$auto_updates_switch_failed: "تعذر تغيير إعداد التحديثات التلقائية. حاول مرة أخرى لاحقًا."
+$wallet_save_unavailable: لم يُحفظ هذا التغيير لأن التطبيق لا يستطيع الآن قراءة النسخة المحفوظة من محفظتك. أعد تشغيل التطبيق وحاول مرة أخرى.
+$wallet_file_unavailable: "لا يستطيع التطبيق الآن قراءة النسخة المحفوظة من محفظتك. أعد تشغيل التطبيق وحاول مرة أخرى."
 $qp_mismatch: "مفاتيح النسخ الاحتياطي على الشبكة لا تتطابق مع عبارة استرداد هذه المحفظة."
 $qp_unsupported_version: "لا تدعم هذه المحفظة تنسيق مفاتيح النسخ الاحتياطي المنشورة على الشبكة."
-"%amount% left": "%amount% متبقية"
 "$mint_countdown_years": " سنة"
 "$mint_countdown_months": " شهر"
 "$mint_countdown_days": " ي"
@@ -2866,3 +2911,97 @@ Black Card: بطاقة سوداء
 "$mint_card_awaiting_previous_fee": "تحويلك السابق برسوم مدفوعة بالرمز لا يزال قيد التنفيذ. حاول مرة أخرى بعد اكتماله."
 "$mint_card_insufficient_for_gasless_fee": "رصيدك يكفي للبطاقة لكنه لا يكفي لرسوم الشبكة البالغة %fee% فوقها."
 $mint_card_top_up_token: لسكّ البطاقة، اشحن رصيد %token% لديك.
+"Withdraw to": "السحب إلى"
+"$perps_direction_leverage": "%direction% برافعة %leverage%×"
+"PerpsBalanceDepositInvalid": "لم تعد تفاصيل الدفع صالحة. راجع الإيداع مرة أخرى."
+"PerpsBalanceDepositRefreshed": "تم تحديث عرض السعر. تحقّق من تفاصيل الدفع قبل التأكيد."
+$swap_route_description: "لا يوجد مزود يبادل هذا الزوج مباشرة، لذا تتم المبادلة عبر %route% على خطوات، وتُوقَّع كل خطوة بهذا التأكيد."
+$swap_route_gas_reserve: "محجوز للغاز"
+$swap_route_finish_description: "ستستمر المبادلة بالخطوة التالية بعد تأكيدك."
+$swap_route_title_in_progress: "جارٍ مبادلة %from% إلى %to%"
+$swap_route_title_completed: "تمت مبادلة %from% إلى %to%"
+$swap_route_title_failed: "توقفت مبادلة %from% إلى %to%"
+$swap_route_needs_confirmation: "أكّد لمتابعة المبادلة"
+$swap_route_hop_in_progress: "الخطوة %from% → %to%"
+$swap_route_funds: "%amount% في محفظتك."
+$swap_route_stopped: "توقفت المبادلة."
+$swap_route_not_sent: "لم تتم مبادلة أي شيء."
+$swap_route_price_moved: "تحرّك السعر خارج حد الانزلاق."
+$swap_route_no_quote: "لم يقدّم أي مزود سعرًا للخطوة التالية."
+$swap_route_hop_not_sent: "لم يتم إرسال الخطوة التالية."
+$swap_route_hop_not_arrived: "العملة اللازمة للخطوة التالية لم تصل أو تم إنفاقها."
+$swap_route_hop_failed: "فشلت خطوة من المبادلة."
+$swap_route_hop_short: "قدّمت خطوة أقل من المتوقع."
+$swap_route_hop_uncertain: "نتيجة إحدى الخطوات غير معروفة بعد. تحقّق من نشاطك."
+$swap_route_hop_expired: "لم يؤكد أحد الخطوة التالية خلال يوم."
+$futures_route_finish_description: "سيُفتح المركز بعد تأكيدك."
+$futures_route_price_moved: "تحرّك السعر كثيرًا منذ تأكيدك."
+$futures_route_open_not_sent: "لم يتم إرسال الأمر."
+$futures_route_open_expired: "لم يؤكد أحد الأمر خلال يوم."
+$futures_route_swap: "التبديل"
+$futures_route_gas_reserve: "محجوز لرسوم الشبكة"
+$futures_route_gas_reserve_hint: "يبقى هذا القدر من %coin% في محفظتك لدفع رسوم الشبكة للإيداع. وما لا تستهلكه الرسوم يبقى في محفظتك."
+$futures_route_notice: "يُبدَّل %from% إلى %to% أولًا، ثم يُفتح المركز. إذا تغيّر سعر %asset% بأكثر من %percent% حتى ذلك الحين، أو كان المركز سيحصل على أقل مما هو معروض هنا، فلن يُرسل الأمر وسيبقى %to% في محفظتك."
+$futures_route_size_hint: "يعتمد الحجم على مقدار %to% الذي يسلّمه التبديل."
+$futures_route_increase_notice: "يُبدَّل %from% إلى %to% أولًا، ثم يُزاد المركز. إذا تغيّر سعر %asset% بأكثر من %percent% حتى ذلك الحين، أو كان المركز سيحصل على أقل مما هو معروض هنا، فلن يُرسل الأمر وسيبقى %to% في محفظتك."
+$futures_route_increase_finish_description: "سيُزاد المركز بعد تأكيدك."
+"PerpsRouteUnavailable": "لا يمكن الدفع بهذا الرمز الآن. اختر رمزًا آخر."
+Open Saved Wallets: افتح المحافظ المحفوظة
+$agent_snow_start: "لتتساقط الثلوج"
+$agent_snow_stop: "أوقف الثلج"
+$swap_safety_check_failed: "تم حظر المبادلة لأسباب أمنية. لم يتم إرسال أي أموال."
+$year_recap_banner_title: "حصادك لعام %year%"
+$year_recap_banner_text: "مبادلاتك وتحويلاتك وأرباح التخزين والمزيد."
+$year_recap_banner_button: "شاهد"
+$year_recap_heading: "حصاد العام"
+$year_recap_cover_title: "12 شهرًا\nفي دقيقة واحدة"
+$year_recap_cover_picture_title: "وأنت، كيف\nكان عامك؟"
+$year_recap_swaps_title_top_volume: "أنت ضمن أعلى %percent%\nفي حجم المبادلات!"
+$year_recap_swaps_title_top_count: "أنت ضمن أعلى %percent%\nفي عدد المبادلات!"
+$year_recap_swaps_title_one: "في التأني السلامة،\nومبادلة واحدة تكفي"
+$year_recap_swaps_title_few: "أنت متداول\nيحسب خطواته"
+$year_recap_swaps_title_many: "دوام الحال\nمن المحال"
+$year_recap_swaps_title_most: "دورة العملات\nفي الطبيعة!"
+$year_recap_transfers_title_received: "هكذا تكون\nالاستراتيجية!"
+$year_recap_transfers_title_sent: "حتى العملات تحتاج\nإلى تغيير جو"
+$year_recap_transfers_title_equal: "انتهى العام\nبتعادل ودّي!"
+$year_recap_transfers_title_only_received: "جاءت في زيارة\nوطاب لها المقام"
+$year_recap_transfers_title_only_sent: "لدى حاتم الطائي\nالأرقام نفسها!"
+$year_recap_favorite_chain: "الشبكة المفضلة"
+$year_recap_favorite_chain_title: "اخترتها أكثر\nمن غيرها"
+$year_recap_staking_income: "أرباح التخزين"
+$year_recap_staking_title_top: "أنت ضمن أعلى %percent%\nفي أرباح التخزين!"
+$year_recap_staking_title_few: "القليل أفضل\nمن لا شيء!"
+$year_recap_staking_title_many: "تكفي وزيادة\nلصينية كنافة!"
+$year_recap_staking_title_most: "ألّا تفعل شيئًا\nفنٌّ بحد ذاته!"
+$year_recap_stars_bought: "النجوم المشتراة"
+$year_recap_stars_title_top: "أنت ضمن أعلى %percent%\nفي شراء النجوم!"
+$year_recap_stars_title_few: "كوكبة صغيرة،\nلكنها ملكك!"
+$year_recap_stars_title_many: "هذا العام اصطفّت\nالنجوم من أجلك!"
+$year_recap_stars_title_most: "أكثر مما ستراه\nفي سماء الليل!"
+$year_recap_gifts_received: "الهدايا المستلمة"
+$year_recap_gifts_title_top: "أنت ضمن أعلى %percent%\nفي الهدايا المستلمة!"
+$year_recap_gifts_title_one: "هدية العام،\nبلا منافس!"
+$year_recap_gifts_title_few: "تعرف كل واحدة\nمنها بالاسم"
+$year_recap_gifts_title_many: "هدايا أكثر؟\nزيادة الخير خيرين!"
+$year_recap_peak_portfolio: "ذروة المحفظة"
+$year_recap_peak_title: "كنت في قمة ثرائك\nيوم %date%"
+$year_recap_finale_heading: "إلى اللقاء\nفي عام %year%!"
+$year_recap_next: "التالي"
+$year_recap_choose_picture: "اختر صورة"
+$year_recap_share_picture: "مشاركة هذه الصورة"
+$year_recap_save_all: "حفظ الكل"
+$year_recap_saved: "تم الحفظ"
+$year_recap_photos_denied: "اسمح بالوصول إلى الصور في الإعدادات لحفظ الصور."
+$year_recap_summary_heading: "حصادي لهذا العام"
+$year_recap_summary_title: "حصادي لهذا العام مع %app_name%"
+$year_recap_swaps: "المبادلات"
+$year_recap_transfers: "التحويلات"
+$year_recap_stars: "النجوم"
+$year_recap_gifts: "الهدايا"
+$import_discovery_incomplete: "لم تستجب هذه الشبكات أثناء الاستيراد: %chains%. إذا كانت لديك أموال هناك ولا تراها الآن، فاستورد المحفظة مرة أخرى."
+"$perps_payment_token_unavailable": "لا يمكن الدفع بواسطة %token% الآن. اختر رمزًا آخر."
+"PerpsOrderSizeRounding": "لا يتوافق هذا المبلغ مع حجم اللوت في السوق. جرّب مبلغًا آخر."
+push_year_recap_title: "حصادك لعام %year%"
+push_year_recap_body: "مبادلاتك وتحويلاتك وأرباح التخزين والمزيد."
+"PerpsOrderNotSigned": "لم يتم توقيع الأمر لأن بياناته لم تجتز التحقق. لم يتم إرسال أي شيء."

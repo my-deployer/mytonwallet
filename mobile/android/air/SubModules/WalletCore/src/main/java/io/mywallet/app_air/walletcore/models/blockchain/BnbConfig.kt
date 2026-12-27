@@ -5,10 +5,17 @@ import io.mywallet.app_air.walletcore.BSC_USDT_MAINNET_TOKEN_ID
 import java.math.BigDecimal
 
 object BnbConfig : MBlockchainConfig {
+    override val pushNotificationNetworks = setOf(MBlockchainNetwork.MAINNET)
+
+    override val isLedgerSupported = true
 
     override val usdtTokenId = mapOf(
         MBlockchainNetwork.MAINNET to BSC_USDT_MAINNET_TOKEN_ID,
         MBlockchainNetwork.TESTNET to BSC_USDT_MAINNET_TOKEN_ID
+    )
+
+    override val additionalStablecoinIds = setOf(
+        "bnb:0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d" // USDC
     )
 
     override val gas = MBlockchain.Gas(

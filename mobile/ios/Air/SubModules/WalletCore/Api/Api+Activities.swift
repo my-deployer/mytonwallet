@@ -10,6 +10,10 @@ extension Api {
         try await bridge.callApi("fetchPastActivities", accountId, limit, tokenId, toTimestamp, decoding: ApiActivitySliceResult.self)
     }
     
+    public static func fetchYearRecap(accountId: String, year: Int) async throws -> ApiYearRecapAnswer {
+        try await bridge.callApi("fetchYearRecap", accountId, year, decoding: ApiYearRecapAnswer.self)
+    }
+
     public static func decryptComment(accountId: String, activity: ApiTransactionActivity, enclaveToken: EnclaveToken?) async throws -> String {
         return try await bridge.callApi("decryptComment", accountId, activity, enclaveToken, decoding: String.self)
     }

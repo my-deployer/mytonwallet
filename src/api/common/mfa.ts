@@ -1,7 +1,10 @@
-import type { ApiMfaUser } from '../types';
+import type { SignedMfaRequest } from '../chains/ton/util/signer';
+import type { ApiChain, ApiMfaUser } from '../types';
 
 import { MFA_API_BASE_URL } from '../../config';
 import { ApiServerError } from '../errors';
+import { fetchStoredAddress } from './accounts';
+import { getStoredBackendAuthToken } from './backendAuth';
 
 type MfaRequestCreated = {
   reqId: string;
@@ -27,6 +30,26 @@ type TelegramAccount = {
   user: ApiMfaUser;
 };
 
+export async function publishSignedMfaRequest(
+  accountId: string,
+  chain: ApiChain,
+  mfaRequest: SignedMfaRequest,
+) {
+  const walletAddress = await fetchStoredAddress(accountId, chain);
+  const { payload, signature, mfaRefillAmount } = mfaRequest;
+  const authToken = mfaRefillAmount === undefined ? undefined : await getStoredBackendAuthToken(accountId);
+
+  const { reqId } = await createMfaRequest({
+    walletAddress,
+    payload: payload.toBoc(),
+    signature,
+    mfaRefillAmount: authToken ? mfaRefillAmount : undefined,
+    authToken,
+  });
+
+  return { mfaRequestHash: reqId };
+}
+
 export async function createMfaRequest(
   opts: { walletAddress: string; payload: Buffer; signature: Buffer; mfaRefillAmount?: bigint; authToken?: string },
 ): Promise<MfaRequestCreated> {
@@ -45,7 +68,10 @@ export async function createMfaRequest(
     },
   });
 
-  return response.json();
+  if (!response.ok) throw new ApiServerError(`MFA request failed with HTTP ${response.status}`, response.status);
+  const result = await response.json() as MfaRequestCreated;
+  if (typeof result?.reqId !== 'string' || !result.reqId.trim()) throw new Error('Missing MFA request ID');
+  return result;
 }
 
 export async function createInstallMfaRequest(opts: { walletAddress: string }): Promise<InstallRequestCreated> {

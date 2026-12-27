@@ -35,6 +35,9 @@ public actor EnclaveManager {
 
     private let storage = EnclaveStorage()
     private let sessionManager = SessionManager()
+    /// Bumped whenever the master key may be replaced; a session keeps the value its key was read under,
+    /// so a secret sealed with a replaced key is not stored.
+    private var keyGeneration = 0
     private lazy var auths: [AuthType: any EnclaveAuth] = [
         .passcode: PasscodeAuth(storage: storage),
         .biometric: BiometricAuth(storage: storage),
@@ -55,6 +58,7 @@ public actor EnclaveManager {
     ) async throws -> SessionResult {
         try ensureStorageCanBeInitialized(replacingOrphanedAuth: replacingOrphanedAuth)
         try await resetForInitialization()
+        let generation = keyGeneration
         let masterKey = SymmetricKey(size: .bits256)
 
         guard let auth = auths[authType] else {
@@ -67,7 +71,8 @@ public actor EnclaveManager {
                 authType: authType,
                 isLong: false,
                 shortSessionLifetimeMs: shortSessionLifetimeMs,
-                masterKey: masterKey
+                masterKey: masterKey,
+                keyGeneration: generation
             )
             try storage.storeCurrentVersion()
             return session
@@ -92,6 +97,7 @@ public actor EnclaveManager {
         }
 
         let revision = await sessionManager.revision
+        let generation = keyGeneration
         do {
             let masterKey = try await auth.authorize(passcode: passcode)
             return try await sessionManager.createSession(
@@ -101,7 +107,8 @@ public actor EnclaveManager {
                 shortSessionLifetimeMs: shortSessionLifetimeMs,
                 remember: remember,
                 expectedRevision: revision,
-                masterKey: masterKey
+                masterKey: masterKey,
+                keyGeneration: generation
             )
         } catch EnclaveError.invalidSessionToken where authType == .passcode {
             return nil
@@ -124,6 +131,7 @@ public actor EnclaveManager {
             token: currentToken,
             invalidateShortSession: false
         )
+        let generation = try await sessionManager.keyGeneration(token: currentToken)
         guard let currentAuthType = AuthType.from(token: currentToken) else {
             throw EnclaveError.invalidCurrentToken
         }
@@ -146,7 +154,8 @@ public actor EnclaveManager {
             usageCount: usageCount,
             shortSessionLifetimeMs: shortSessionLifetimeMs,
             remember: remember,
-            masterKey: masterKey
+            masterKey: masterKey,
+            keyGeneration: generation
         )
     }
 
@@ -209,6 +218,48 @@ public actor EnclaveManager {
         try storage.storeSecret(id: id, encrypted: encrypted)
     }
 
+    /// Taken before the SDK stores accounts, so a grant lapsing or revoked by a lock afterwards cannot leave them
+    /// without a secret. Holds one use until `settleSealedSecret`: a failed SDK call gives it back for a retry.
+    public func sealSecret(_ secret: String, token: EnclaveToken) async throws -> SealedSecret {
+        try requireCurrentStorageVersion()
+
+        let reserved = try await sessionManager.reserveUsage(token: token)
+        do {
+            return SealedSecret(
+                encrypted: try encryptForStorage(Data(secret.utf8), masterKey: reserved.masterKey),
+                keyGeneration: reserved.keyGeneration,
+                token: token
+            )
+        } catch {
+            await sessionManager.settleReservedUsage(token: token, spend: false)
+            throw error
+        }
+    }
+
+    public func storeSealedSecret(id: String, sealed: SealedSecret) throws {
+        try requireCurrentStorageVersion()
+        guard sealed.keyGeneration == keyGeneration else {
+            throw EnclaveError.invalidSessionToken
+        }
+        try storage.storeSecret(id: id, encrypted: sealed.encrypted)
+    }
+
+    /// Removes the secret under `id` only while it is the one `sealed` stored, not one a later account put there.
+    public func removeSealedSecret(id: String, sealed: SealedSecret) {
+        if (try? storage.loadSecret(id: id)) == sealed.encrypted {
+            storage.removeSecret(id: id)
+        }
+    }
+
+    /// Spends the use the sealing held, or gives it back for a retry with the same token.
+    public func settleSealedSecret(_ sealed: SealedSecret, spend: Bool) async {
+        await sessionManager.settleReservedUsage(token: sealed.token, spend: spend)
+    }
+
+    public func isSealedWithCurrentKey(_ sealed: SealedSecret) -> Bool {
+        sealed.keyGeneration == keyGeneration
+    }
+
     public func exportSecret(id: String, token: EnclaveToken) async throws -> String {
         try requireCurrentStorageVersion()
 
@@ -222,6 +273,33 @@ public actor EnclaveManager {
             throw EnclaveError.malformedEncryptedPayload
         }
         return secret
+    }
+
+    /// Reads several secrets for one use of the session: the master key is opened once and every secret is decrypted
+    /// with it. A storage migration reads every account it upgrades this way, so the authorization that hands it a
+    /// token needs no budget sized to the accounts. An id with no secret stored, or with a damaged one, is left out of
+    /// the result.
+    public func exportSecrets(ids: [String], token: EnclaveToken) async throws -> [String: String] {
+        try requireCurrentStorageVersion()
+
+        let masterKey = try await sessionManager.validateSessionAndGetMasterKey(
+            token: token,
+            invalidateShortSession: true
+        )
+        var secrets: [String: String] = [:]
+        for id in ids {
+            guard try storage.containsSecret(id: id) else { continue }
+            let stored = try storage.loadSecret(id: id)
+            // Damaged data never opens, unlike a Keychain failure, which a retry may pass
+            do {
+                secrets[id] = String(data: try decryptFromStorage(stored, masterKey: masterKey), encoding: .utf8)
+            } catch EnclaveError.malformedEncryptedPayload {
+                continue
+            } catch is CryptoKitError {
+                continue
+            }
+        }
+        return secrets
     }
 
     public func duplicateSecret(fromId: String, toId: String) throws {
@@ -262,6 +340,7 @@ public actor EnclaveManager {
     }
 
     public func reset() async {
+        keyGeneration += 1
         await sessionManager.clearAll()
         for auth in auths.values {
             await auth.destroy()
@@ -283,6 +362,7 @@ public actor EnclaveManager {
         }
         try ensureStorageCanBeInitialized()
         try await resetForInitialization()
+        let generation = keyGeneration
 
         do {
             let masterKey = SymmetricKey(size: .bits256)
@@ -303,7 +383,8 @@ public actor EnclaveManager {
             let session = try await sessionManager.createSession(
                 authType: authType,
                 isLong: isLong,
-                masterKey: masterKey
+                masterKey: masterKey,
+                keyGeneration: generation
             )
             try storage.storeCurrentVersion()
             return session
@@ -314,6 +395,7 @@ public actor EnclaveManager {
     }
 
     private func resetForInitialization() async throws {
+        keyGeneration += 1
         await sessionManager.clearAll()
         for auth in auths.values {
             await auth.destroy()
@@ -350,4 +432,11 @@ public actor EnclaveManager {
         let encrypted = try HardwareKeyManager.decrypt(stored)
         return try AesGcm.decrypt(encrypted, key: masterKey)
     }
+}
+
+/// A secret already encrypted with the master key, which storing needs no session for.
+public struct SealedSecret: Sendable {
+    fileprivate let encrypted: String
+    fileprivate let keyGeneration: Int
+    fileprivate let token: EnclaveToken
 }

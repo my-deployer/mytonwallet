@@ -35,6 +35,7 @@ import io.mywallet.app_air.uicomponents.widgets.WImageButton
 import io.mywallet.app_air.uicomponents.widgets.WLabel
 import io.mywallet.app_air.uicomponents.widgets.WProtectedView
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
+import io.mywallet.app_air.uicomponents.widgets.stories.StoriesPresentationSource
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
@@ -59,6 +60,8 @@ class InfoBannerStackView @JvmOverloads constructor(
         // Cards floating over content: glass in front, frosted behind
         FLOATING
     }
+
+    class TestViewIds(val card: Int, val action: Int, val close: Int)
 
     private data class Card(val promotion: ApiPromotion, val view: BannerView)
     private data class Position(
@@ -107,6 +110,9 @@ class InfoBannerStackView @JvmOverloads constructor(
     var onAction: ((ApiPromotion) -> Unit)? = null
     var onDismiss: ((ApiPromotion) -> Unit)? = null
     var onTransitionFinished: (() -> Unit)? = null
+
+    // Only the front card carries them, so a selector never finds a card behind it
+    var testViewIds: (ApiPromotion) -> TestViewIds? = { null }
 
     // What floating cards blur; it must not contain the stack
     var glassRoot: ViewGroup? = null
@@ -190,6 +196,10 @@ class InfoBannerStackView @JvmOverloads constructor(
         alpha = if (isAppearing && animate) 0f else 1f
         pendingAnimation = animate
         cards.forEach { it.view.setActionLoading(it.promotion.id == loadingActionId) }
+        cards.forEachIndexed { index, card ->
+            card.view.setTestViewIds(if (index == 0) testViewIds(card.promotion) else null)
+        }
+        departingCard?.view?.setTestViewIds(null)
         setInteractionEnabled(!animate)
         updateTheme()
         requestLayout()
@@ -631,6 +641,11 @@ class InfoBannerStackView @JvmOverloads constructor(
     private val cardRadius: Float
         get() = if (style == Style.INLINE && ViewConstants.BLOCK_RADIUS == 0f) 0f else 26f.dp
 
+    /** The front card, for the stories its button opens to grow out of and close back into. */
+    fun makeStoriesSource(): StoriesPresentationSource? = cards.firstOrNull()?.view?.let { card ->
+        StoriesPresentationSource(card, cardRadius, isValid = { card.isAttachedToWindow })
+    }
+
     private fun cardBackground() = GradientDrawable().apply {
         cornerRadius = cardRadius
         setColor(WColor.Background.color)
@@ -722,8 +737,10 @@ class InfoBannerStackView @JvmOverloads constructor(
                 backplateGlass?.alpha = 1f - value
             }
 
+        private val ownIds = TestViewIds(generateViewId(), actionButton.id, closeButton.id)
+
         init {
-            id = generateViewId()
+            id = ownIds.card
             minimumHeight = 90.dp
             if (style == Style.FLOATING) {
                 // The glass reaches past the card for its rim and shadow
@@ -777,6 +794,13 @@ class InfoBannerStackView @JvmOverloads constructor(
             }
         }
 
+        fun setTestViewIds(ids: TestViewIds?) {
+            val applied = ids ?: ownIds
+            id = applied.card
+            actionButton.id = applied.action
+            closeButton.id = applied.close
+        }
+
         fun setActionLoading(loading: Boolean) {
             isActionLoading = loading
             isEnabled = isInteractive && !loading
@@ -799,6 +823,8 @@ class InfoBannerStackView @JvmOverloads constructor(
                 MeasureSpec.makeMeasureSpec(bodyWidth, MeasureSpec.AT_MOST),
                 unspecified
             )
+            // A size the label remembers would leave its lines as they were for another width
+            descriptionLabel.forceLayout()
             descriptionLabel.measure(
                 MeasureSpec.makeMeasureSpec(bodyWidth, MeasureSpec.EXACTLY),
                 unspecified

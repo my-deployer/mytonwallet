@@ -3,6 +3,7 @@ package io.mywallet.app_air.uimarket.viewControllers.market.views
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.text.TextUtils
@@ -10,6 +11,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import androidx.core.graphics.ColorUtils
 import io.mywallet.app_air.uicomponents.R as UIComponentsR
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
@@ -20,9 +22,11 @@ import io.mywallet.app_air.uicomponents.widgets.WLabel
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.uimarket.viewControllers.market.MarketToken
+import io.mywallet.app_air.walletbasecontext.theme.ThemeManager
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
+import io.mywallet.app_air.walletcontext.utils.lerpColor
 
 @SuppressLint("ViewConstructor")
 class MarketMoverItemView(context: Context, private val onTap: (MarketToken) -> Unit) :
@@ -61,6 +65,11 @@ class MarketMoverItemView(context: Context, private val onTap: (MarketToken) -> 
         }
         isClickable = true
         setOnClickListener { marketToken?.let(onTap) }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        // RecyclerView can reattach a cached card without rebinding it after a theme change.
         updateTheme()
     }
 
@@ -69,15 +78,15 @@ class MarketMoverItemView(context: Context, private val onTap: (MarketToken) -> 
         iconView.set(Content.of(token.token, showChain = true))
         nameLabel.text = token.name
         subtitleLabel.configure(token)
-        chartView.configure(token.chart)
         contentDescription = "${token.name}, ${token.priceText.orEmpty()}, ${token.changeText}"
-        updateTheme()
+        if (isAttachedToWindow) updateTheme()
     }
 
     override fun updateTheme() {
-        val token = marketToken
+        val chart = marketToken?.chart
+        chartView.configure(chart)
         ripple.backgroundColor =
-            token?.chart?.tint?.colorWithAlpha(15) ?: WColor.TrinaryBackground.color
+            chart?.tint?.colorWithAlpha(15) ?: WColor.TrinaryBackground.color
         ripple.rippleColor = WColor.BackgroundRipple.color
         nameLabel.setTextColor(WColor.PrimaryText.color)
         subtitleLabel.updateTheme()
@@ -104,6 +113,11 @@ private class MarketChartView(context: Context) : View(context) {
 
     fun configure(value: MarketToken.Chart?) {
         chart = value
+        if (value != null) {
+            val color = sparklineColor(value.tint, ThemeManager.isDark)
+            linePaint.color = color
+            fillPaint.color = color.colorWithAlpha(24)
+        }
         invalidate()
     }
 
@@ -112,8 +126,6 @@ private class MarketChartView(context: Context) : View(context) {
         val chart = chart ?: return
         if (chart.points.size < 2 || width == 0 || height == 0) return
 
-        linePaint.color = chart.tint
-        fillPaint.color = chart.tint.colorWithAlpha(24)
         linePath.reset()
         fillPath.reset()
 
@@ -134,4 +146,18 @@ private class MarketChartView(context: Context) : View(context) {
         canvas.drawPath(fillPath, fillPaint)
         canvas.drawPath(linePath, linePaint)
     }
+}
+
+// Match Classic's Lab lightness limits while leaving the card tint unchanged.
+private fun sparklineColor(tint: Int, isDark: Boolean): Int {
+    val target = if (isDark) Color.WHITE else Color.BLACK
+    val lab = DoubleArray(3)
+    var color = tint
+    for (percent in 5..100 step 5) {
+        ColorUtils.colorToLAB(color, lab)
+        val lightness = lab[0]
+        if ((isDark && lightness >= 56) || (!isDark && lightness <= 52)) break
+        color = lerpColor(tint, target, percent / 100f)
+    }
+    return color
 }

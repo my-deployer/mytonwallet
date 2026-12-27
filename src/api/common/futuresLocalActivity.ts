@@ -3,6 +3,7 @@ import type { ApiFuturesActivity, ApiPerpsOperation, ApiPerpsQuote } from '../ty
 import { ARBITRUM_USDC_MAINNET } from '../../config';
 import { Big } from '../../lib/big.js';
 import { buildLocalTxId } from '../../util/activities';
+import { isPerpsSwapFunding } from './perps';
 
 /**
  * The local row of a perps operation that moves the wallet's money: what the wallet feed shows from the moment the
@@ -10,7 +11,7 @@ import { buildLocalTxId } from '../../util/activities';
  * (`reconcileFuturesUpdate`). It is built from the reviewed quote, and reads as the operation the user confirmed.
  *
  * Its amount is what the backend row will carry, so the row does not change when it is replaced: a CCTP deposit and
- * a withdrawal in USDC net of the forwarding fee, a Near Intents deposit in the origin asset of the quote.
+ * a withdrawal in USDC net of the forwarding fee, a swap deposit in the origin asset of the quote.
  */
 
 /** What the build of the operation says about its row */
@@ -18,40 +19,42 @@ type LocalFuturesBuild = {
   /** The journal row the backend created at build. Without it there is no row to be replaced by, and none is built. */
   activityId?: string;
   positionId?: string;
-  /** The live Near Intents quote the wallet sends by, which may ask for less of the origin asset than the review */
-  nearIntents?: { amountIn?: string; amountOut?: string };
+  /** The live swap quote the wallet sends by, which may ask for less of the origin asset than the review */
+  swapDeposit?: { amountIn?: string; amountOut?: string; minAmountOut?: string };
 };
 
 type LocalFuturesQuote = Pick<ApiPerpsQuote,
-  'kind' | 'assetId' | 'side' | 'leverage' | 'paymentAmount' | 'bridgeFee' | 'funding' | 'nearIntents' | 'profitLoss'
+  'kind' | 'assetId' | 'side' | 'leverage' | 'paymentAmount' | 'bridgeFee' | 'funding' | 'swapDeposit' | 'profitLoss'
 >;
 
-/** The deposit the wallet has just sent for an open, an increase or a leverage change */
+/** The deposit the wallet has just sent for an open, an increase, a margin addition or a leverage change */
 export function buildLocalFuturesDeposit(params: {
   build: LocalFuturesBuild;
   quote: LocalFuturesQuote;
-  /** The hash of the transfer the wallet sent: the CCTP burn, or the origin transfer of a Near Intents deposit */
+  /** The hash of the transfer the wallet sent: the CCTP burn, or the origin transfer of a swap deposit */
   hash: string;
-  nearDeposit?: ApiPerpsOperation['nearDeposit'];
+  swapDeposit?: ApiPerpsOperation['swapDeposit'];
   timestamp: number;
 }): ApiFuturesActivity | undefined {
-  const { build, quote, hash, nearDeposit, timestamp } = params;
+  const { build, quote, hash, swapDeposit, timestamp } = params;
   const base = buildBase(build, quote, timestamp);
   if (!base) return undefined;
 
-  if (quote.funding === 'nearIntents') {
-    const origin = quote.nearIntents;
+  if (isPerpsSwapFunding(quote.funding)) {
+    const origin = quote.swapDeposit;
     if (!origin) return undefined;
 
-    const amountIn = isPositive(build.nearIntents?.amountIn) ? build.nearIntents.amountIn : origin.amountIn;
-    const amountOut = isPositive(build.nearIntents?.amountOut) ? build.nearIntents.amountOut : origin.amountOut;
+    const amountIn = isPositive(build.swapDeposit?.amountIn) ? build.swapDeposit.amountIn : origin.amountIn;
+    // Until settlement the pending row can only promise the minimum.
+    const credit = build.swapDeposit?.minAmountOut ?? build.swapDeposit?.amountOut;
+    const amountOut = isPositive(credit) ? credit : origin.amountOut;
     if (!isPositive(amountIn)) return undefined;
 
     return {
       ...base,
       direction: 'deposit',
       stage: 'pending',
-      source: 'nearIntents',
+      source: quote.funding,
       tokenId: origin.tokenId,
       amount: amountIn,
       hashes: [hash],
@@ -61,7 +64,7 @@ export function buildLocalFuturesDeposit(params: {
         creditedAmount: amountOut,
         chain: origin.blockchain,
         txHash: hash,
-        ...nearDeposit,
+        ...swapDeposit,
       },
     };
   }
@@ -159,14 +162,14 @@ export function createLocalFuturesActivityTracker(options: {
   }
 
   return {
-    /** The backend has built the operation: its journal row, and the live quote of a Near Intents deposit */
-    setBuild({ activityId, positionId, nearIntents }: LocalFuturesBuild) {
-      build = { activityId, positionId, nearIntents };
+    /** The backend has built the operation: its journal row, and the live quote of a swap deposit */
+    setBuild({ activityId, positionId, swapDeposit }: LocalFuturesBuild) {
+      build = { activityId, positionId, swapDeposit };
     },
     /** The wallet has sent the deposit */
-    onDeposit(hash: string, nearDeposit?: ApiPerpsOperation['nearDeposit']) {
+    onDeposit(hash: string, swapDeposit?: ApiPerpsOperation['swapDeposit']) {
       show(buildLocalFuturesDeposit({
-        build, quote, hash, nearDeposit, timestamp: getNow(),
+        build, quote, hash, swapDeposit, timestamp: getNow(),
       }));
     },
     /** The order filled, the backend offered to withdraw this much, and the wallet is signing for it */
@@ -193,7 +196,7 @@ export function createLocalFuturesActivityTracker(options: {
 }
 
 function buildBase(build: LocalFuturesBuild, quote: LocalFuturesQuote, timestamp: number, orderId?: number) {
-  if (!build.activityId || quote.kind === 'unchanged') return undefined;
+  if (!build.activityId || quote.kind === 'unchanged' || quote.kind === 'marginRemoval') return undefined;
 
   return {
     kind: 'perps' as const,
@@ -202,7 +205,8 @@ function buildBase(build: LocalFuturesBuild, quote: LocalFuturesQuote, timestamp
     status: 'pending' as const,
     ...(build.positionId && {
       operation: {
-        kind: quote.kind,
+        kind: quote.kind === 'marginTopUp' ? 'leverage' as const : quote.kind,
+        ...(quote.kind === 'marginTopUp' && { isMarginTopUp: true as const }),
         positionId: build.positionId,
         assetId: quote.assetId,
         side: quote.side,

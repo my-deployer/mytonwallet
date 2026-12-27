@@ -15,12 +15,47 @@ export interface ApiSetNewsNotificationsProps {
   digestMinute: number;
   // IANA time zone, used for `digest`
   timeZone: string;
+  installationKey?: string;
+  supportsNewsChannel?: boolean;
 }
+
+export interface ApiEnrollNewsExperimentProps extends Omit<ApiSetNewsNotificationsProps, 'mode'> {
+  platform: 'android';
+  installationKey: string;
+  isNewInstallation: boolean;
+  hasExplicitChoice: boolean;
+  permissionStatus: 'granted' | 'denied';
+  newsChannelEnabled: boolean;
+  previousUserToken?: string;
+}
+
+export type ApiNewsEnrollment =
+  | { ok: true; enrolled: false }
+  | { ok: true; enrolled: true; arm: 'A' | 'B'; mode: ApiNewsNotificationsMode; observeUntil?: number };
+
+export interface ApiNewsExperimentEvents {
+  installationKey: string;
+  userToken: string;
+  events: ({
+    observedAt: number;
+  } & (
+    | { kind: 'app_blocked' | 'channel_blocked' | 'enabled' | 'news_disabled' }
+    | { kind: 'digest_viewed'; digestId: string }
+    | { kind: 'digest_push_opened'; deliveryId: string }
+  ))[];
+}
+
+export type ApiNotificationPreferences = Partial<Record<
+  'incomingTransfers' | 'outgoingTransfers' | 'swaps' | 'nfts' | 'otherActivity'
+  | 'stakingRewards' | 'stakingActivity' | 'domainExpiry' | 'liquidationWarnings' | 'liquidations',
+  boolean
+>>;
 
 export interface ApiNotificationAddress {
   title?: string;
   address: string;
   chain: ApiChain;
+  preferences?: ApiNotificationPreferences;
 }
 
 export interface ApiNotificationsAccountValue {
@@ -31,16 +66,26 @@ export interface ApiSubscribeNotificationsProps {
   userToken: string;
   platform: NativePlatform;
   langCode: string;
-  addresses: ApiNotificationAddress[];
+  accountIds: string[];
+  accountTitles: Record<string, string>;
+  preferencesByAccountId?: Record<string, ApiNotificationPreferences>;
+  /** Applies to the entire device. Only supplied on a full replacement. */
+  isMarketingEnabled?: boolean;
   replaceAll?: boolean;
+}
+
+export interface ApiNotificationRemovalContext {
+  userToken?: string;
+  temporaryAccountIds?: string[];
 }
 
 export interface ApiUnsubscribeNotificationsProps {
   userToken: string;
-  addresses: ApiNotificationAddress[];
+  accountIds: string[];
 }
 
 export interface ApiSubscribeNotificationsResult {
   ok: true;
-  addressKeys: Record<string, ApiNotificationsAccountValue>;
+  accountIds: string[];
+  arePreferencesApplied?: boolean;
 }

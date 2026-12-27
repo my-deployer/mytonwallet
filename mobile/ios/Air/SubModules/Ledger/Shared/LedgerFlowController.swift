@@ -1,4 +1,3 @@
-import CoreBluetooth
 @preconcurrency import BleTransport
 import Foundation
 import OrderedCollections
@@ -20,17 +19,26 @@ final class LedgerFlowController {
     private var stepSubtitles: [StepId: String] = [:]
     private let connection = LedgerConnectionManager.shared
     private var task: Task<Void, Never>?
-    private var appInfo: LedgerAppInfo?
 
     private(set) var connectedIdentifier: LedgerIdentifier?
     let viewModel = LedgerViewModel()
+    /// The chain whose app the device must have open
+    var chain: ApiChain {
+        didSet { updateViewModelSteps() }
+    }
+    /// The network whose app of the chain the device opens, which differs for some chains, such as Bitcoin Test
+    private let network: ApiNetwork
 
     init(
+        chain: ApiChain,
+        network: ApiNetwork,
         steps: OrderedDictionary<StepId, StepStatus>,
         allowsCancellation: @escaping @MainActor () -> Bool,
         onCancel: @escaping @MainActor () -> Void,
         performSteps: @escaping @MainActor () async throws -> Void
     ) {
+        self.chain = chain
+        self.network = network
         self.startSteps = steps
         self.steps = steps
         self.allowsCancellation = allowsCancellation
@@ -64,7 +72,7 @@ final class LedgerFlowController {
         updateStep(.connect, status: .current)
         do {
             try await withRetries(4) {
-                if connection.bleTransport.isConnected {
+                if connection.isConnected {
                     try await connection.disconnect()
                 }
                 let identifier = try await connection.scanAndConnectToFirst(timeout: 3)
@@ -72,7 +80,7 @@ final class LedgerFlowController {
                 connectedIdentifier = identifier
                 updateStep(.connect, status: .done)
             } handleError: { @MainActor error in
-                if CBManager.authorization == .denied {
+                if self.connection.isBluetoothAccessDenied {
                     topViewController()?.showAlert(
                         title: lang("Bluetooth Access Denied"),
                         text: lang("Bluetooth access is needed to connect Ledger."),
@@ -89,6 +97,8 @@ final class LedgerFlowController {
                 }
             }
         } catch {
+            // A restart cancelled this run, and the steps on screen are the next run's
+            if Task.isCancelled { throw error }
             log.error("\(error)")
             let errorString = (error as? LocalizedError)?.errorDescription
             updateStep(.connect, status: .error(errorString))
@@ -96,20 +106,23 @@ final class LedgerFlowController {
         }
     }
 
+    /// Opens the app of the chain on the device and waits until it's open
     func openApp() async throws {
-        let id = try connectedIdentifier.orThrow("logic error")
+        let chain = self.chain
+        let network = self.network
         updateStep(.openApp, status: .current)
         do {
             try await withRetries(4) {
-                appInfo = try await connection.connectToTonApp(peripheralID: id)
+                try await connection.openApp(chain: chain, network: network)
                 try Task.checkCancellation()
                 updateStep(.openApp, status: .done)
             } handleError: { error in
                 try Self.handleAppConnectionError(error)
             }
         } catch {
+            if Task.isCancelled { throw error }
             log.error("\(error)")
-            let errorString = Self.appConnectionErrorMessage(error)
+            let errorString = Self.appConnectionErrorMessage(error, chain: chain)
             updateStep(.openApp, status: .error(errorString))
             throw error
         }
@@ -129,17 +142,18 @@ final class LedgerFlowController {
         }
     }
 
-    static func appConnectionErrorMessage(_ error: Error) -> String {
+    static func appConnectionErrorMessage(_ error: Error, chain: ApiChain) -> String {
+        let openAppMessage = L10n.unlockItAndOpenTheChainApp(chain: chain.ledgerAppName)
         if let status = error as? BleStatusError {
             switch status {
             case .userRejected:
                 return lang("Canceled by the user")
             case .appNotAvailableInDevice:
-                return lang("Install the TON App on your Ledger and try again.")
+                return L10n.installTheChainAppOnYourLedgerAndTryAgain(chain: chain.ledgerAppName)
             case .noStatus:
                 return lang("$ledger_connection_broken")
             default:
-                return lang("Unlock it and open the TON App")
+                return openAppMessage
             }
         }
         if let transportError = error as? BleTransportError {
@@ -152,11 +166,15 @@ final class LedgerFlowController {
                 return lang("$ledger_connection_broken")
             }
         }
-        return lang("Unlock it and open the TON App")
+        if let displayError = (error as? ApiAnyDisplayError) ?? (error as? SdkError)?.displayError {
+            return displayError.toLocalized(ledgerChain: chain)
+        }
+        return openAppMessage
     }
 
     func cancel() {
         task?.cancel()
+        connection.stopConnection()
     }
 
     func updateStep(_ stepId: StepId, status: StepStatus) {
@@ -183,6 +201,7 @@ final class LedgerFlowController {
 
     private func handleRestart() {
         task?.cancel()
+        connection.stopConnection()
         steps = startSteps
         stepSubtitles.removeAll()
         viewModel.backEnabled = allowsCancellation()
@@ -200,6 +219,7 @@ final class LedgerFlowController {
             guard status != .hidden else { return nil }
             return LedgerViewModel.Step(
                 id: stepId,
+                title: stepId.displayTitle(chain: chain),
                 status: status,
                 subtitle: stepSubtitles[stepId]
             )

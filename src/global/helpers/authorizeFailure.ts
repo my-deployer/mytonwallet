@@ -1,5 +1,8 @@
 import type { AuthType, MigrationErrorPresentation } from '../types';
 
+import {
+  checkIsWalletFileFailure, getStorageSpaceFailure, STORAGE_SPACE_MESSAGES, WALLET_FILE_UNAVAILABLE_MESSAGE,
+} from '../../util/storageSpace';
 import { getEnclaveErrorCode } from '../../enclave/errors';
 
 const WRONG_PASSWORD = { kind: 'inline', text: 'Wrong password, please try again.' } as const;
@@ -16,6 +19,15 @@ export function presentAuthorizeFailure(
   /** The other method still holds the key, or that could not be read, so the data is not shown as lost */
   mayOtherAuthUnlock: boolean,
 ): MigrationErrorPresentation {
+  const spaceFailure = getStorageSpaceFailure(err);
+  if (spaceFailure) {
+    return { kind: 'inline', text: STORAGE_SPACE_MESSAGES[spaceFailure] };
+  }
+
+  if (checkIsWalletFileFailure(err)) {
+    return { kind: 'inline', text: WALLET_FILE_UNAVAILABLE_MESSAGE };
+  }
+
   const code = getEnclaveErrorCode(err);
 
   if (code === 'auth_not_configured' && authTypes?.includes(authType) && !mayOtherAuthUnlock) {

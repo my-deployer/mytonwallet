@@ -1,10 +1,12 @@
 import AVFoundation
 import Foundation
 import WalletContext
+import WalletCore
 
 @MainActor
 protocol AgentDictationRecording: AnyObject {
     var onFailure: (() -> Void)? { get set }
+    var stream: AgentDictationStream? { get }
     func averagePower() -> Float
     /// The loudest moment of the latest metering window, in dBFS
     func getPeakPower() -> Float
@@ -12,11 +14,113 @@ protocol AgentDictationRecording: AnyObject {
     func cancel()
 }
 
+extension AgentDictationRecording {
+    var stream: AgentDictationStream? { nil }
+}
+
+@MainActor
+final class AgentDictationStream {
+    nonisolated let isLocal: Bool
+    private nonisolated let input: AsyncThrowingStream<Data, Error>.Continuation
+    private let id: String
+    private var task: Task<String, Error>?
+    private(set) var invalidated = false
+    private(set) var interrupted = false
+    /// What recognition has heard so far, of which the first `stableLength` UTF-16 units are committed
+    var onPreview: ((_ text: String, _ stableLength: Int) -> Void)?
+    var onFailure: (() -> Void)?
+
+    static func open() async throws -> AgentDictationStream {
+        let id = UUID().uuidString
+        let language = LocalizationSupport.shared.langCode
+        return try await withTaskCancellationHandler {
+            do {
+                try Task.checkCancellation()
+                let mode = try await Api.startDictation(id, lang: language)
+                if mode == "pending" { throw DictationError.offline }
+                try Task.checkCancellation()
+                guard mode == "stream" || mode == "file" else { throw AgentDictationRecordingError.couldNotRecord }
+                let model = mode == "stream" ? try DictationModels.model(for: language) : nil
+                return AgentDictationStream(id: id, model: model, language: language)
+            } catch {
+                await Api.cancelDictation(id)
+                throw error
+            }
+        } onCancel: {
+            Task { await Api.cancelDictation(id) }
+        }
+    }
+
+    private init(id: String, model: DictationModel?, language: String) {
+        self.id = id
+        isLocal = model != nil
+        let (blocks, input) = AsyncThrowingStream<Data, Error>.makeStream(bufferingPolicy: .bufferingOldest(64))
+        self.input = input
+        DictationModels.register(id) { [weak self] in
+            guard let self else { return }
+            self.invalidated = true
+            self.cancel()
+            self.onFailure?()
+        }
+        guard let model else { return }
+        task = Task { [weak self] in
+            defer { input.finish() }
+            do {
+                return try await model.recognize(blocks, language: language) { [weak self] text, stableLength in
+                    guard !Task.isCancelled else { return }
+                    self?.onPreview?(text, stableLength)
+                }
+            } catch {
+                if !Task.isCancelled {
+                    self?.interrupted = true
+                    self?.onFailure?()
+                }
+                throw error
+            }
+        }
+    }
+
+    nonisolated func push(_ block: Data) {
+        if case .dropped = input.yield(block) { input.finish(throwing: DictationError.interrupted) }
+    }
+
+    func finish(audio: Data) async throws -> String? {
+        input.finish()
+        defer { DictationModels.unregister(id) }
+        return try await withTaskCancellationHandler {
+            if let task {
+                let text = try await task.value
+                try Task.checkCancellation()
+                _ = try await Api.finishDictation(id)
+                guard !invalidated else { throw CancellationError() }
+                return text
+            }
+            try Task.checkCancellation()
+            guard !audio.isEmpty else { throw AgentDictationRecordingError.couldNotRecord }
+            let result = try await Api.submitDictationFile(id, audio: audio)
+            guard !invalidated else { throw CancellationError() }
+            return result.outcome == .transcribed ? result.text : nil
+        } onCancel: {
+            self.cancel()
+        }
+    }
+
+    nonisolated func cancel() {
+        input.finish()
+        Task { @MainActor in
+            DictationModels.unregister(id)
+            task?.cancel()
+            await Api.cancelDictation(id)
+        }
+    }
+}
+
 @MainActor
 final class AgentDictationRecorder: AgentDictationRecording {
     var onFailure: (() -> Void)?
 
     private let worker: AgentDictationAudioWorker
+    var stream: AgentDictationStream? { worker.stream }
     private var resumeSounds: (@MainActor @Sendable () -> Void)?
     private var power: Float = -160
     private var peak: Float = -160
@@ -50,12 +154,14 @@ final class AgentDictationRecorder: AgentDictationRecording {
     }
 
     static func start(directory: URL = FileManager.default.temporaryDirectory) async throws -> AgentDictationRecorder {
+        let stream = try await AgentDictationStream.open()
         // Block chimes before the audio queue takes ownership of the shared session.
         let resumeSounds = AudioHelpers.suspendSounds()
         do {
-            let worker = try await AgentDictationAudioQueue.shared.start(directory: directory)
+            let worker = try await AgentDictationAudioQueue.shared.start(directory: directory, stream: stream)
             return AgentDictationRecorder(worker: worker, resumeSounds: resumeSounds)
         } catch {
+            stream.cancel()
             resumeSounds()
             throw error
         }
@@ -64,6 +170,7 @@ final class AgentDictationRecorder: AgentDictationRecording {
     private init(worker: AgentDictationAudioWorker, resumeSounds: @escaping @MainActor @Sendable () -> Void) {
         self.worker = worker
         self.resumeSounds = resumeSounds
+        stream?.onFailure = { [weak self] in self?.onFailure?() }
         worker.setCallbacks(
             onPower: { [weak self] power, peak in
                 guard let self, !self.isFinished else { return }
@@ -119,7 +226,7 @@ private final class AgentDictationAudioQueue: @unchecked Sendable {
     let queue = DispatchQueue(label: "io.mywallet.agent-dictation-audio", qos: .userInitiated)
     var activeWorker: AgentDictationAudioWorker?
 
-    func start(directory: URL) async throws -> AgentDictationAudioWorker {
+    func start(directory: URL, stream: AgentDictationStream?) async throws -> AgentDictationAudioWorker {
         let cancellation = AgentDictationStartCancellation()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -128,7 +235,7 @@ private final class AgentDictationAudioQueue: @unchecked Sendable {
                         try cancellation.check()
                         self.activeWorker?.finishWithoutAudio()
                         try cancellation.check()
-                        let worker = try AgentDictationAudioWorker(owner: self, directory: directory)
+                        let worker = try AgentDictationAudioWorker(owner: self, directory: directory, stream: stream)
                         if cancellation.isCancelled {
                             worker.finishWithoutAudio()
                             throw CancellationError()
@@ -171,6 +278,8 @@ private final class AgentDictationAudioWorker: NSObject, @unchecked Sendable, AV
     private let owner: AgentDictationAudioQueue
     private let url: URL
     private var recorder: AVAudioRecorder?
+    let stream: AgentDictationStream?
+    private var microphone: DictationMicrophone?
     private let previousCategory: AVAudioSession.Category
     private let previousMode: AVAudioSession.Mode
     private let previousCategoryOptions: AVAudioSession.CategoryOptions
@@ -180,7 +289,8 @@ private final class AgentDictationAudioWorker: NSObject, @unchecked Sendable, AV
     private var onPower: (@MainActor @Sendable (_ average: Float, _ peak: Float) -> Void)?
     private var onFailure: (@MainActor @Sendable () -> Void)?
 
-    init(owner: AgentDictationAudioQueue, directory: URL) throws {
+    init(owner: AgentDictationAudioQueue, directory: URL, stream: AgentDictationStream?) throws {
+        self.stream = stream
         self.owner = owner
         let url = directory.appendingPathComponent("agent-dictation-\(UUID().uuidString).m4a")
         let session = AVAudioSession.sharedInstance()
@@ -193,6 +303,16 @@ private final class AgentDictationAudioWorker: NSObject, @unchecked Sendable, AV
             try session.setCategory(.record, mode: .default)
             try session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try session.setActive(true)
+            self.url = url
+            self.previousCategory = previousCategory
+            self.previousMode = previousMode
+            self.previousCategoryOptions = previousCategoryOptions
+            self.previousAllowsHapticsDuringRecording = previousAllowsHapticsDuringRecording
+            super.init()
+            if let stream, stream.isLocal {
+                try startEngine(stream)
+                return
+            }
             let recorder = try AVAudioRecorder(url: url, settings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC,
                 AVSampleRateKey: 16_000,
@@ -202,12 +322,6 @@ private final class AgentDictationAudioWorker: NSObject, @unchecked Sendable, AV
             ])
             createdRecorder = recorder
             self.recorder = recorder
-            self.url = url
-            self.previousCategory = previousCategory
-            self.previousMode = previousMode
-            self.previousCategoryOptions = previousCategoryOptions
-            self.previousAllowsHapticsDuringRecording = previousAllowsHapticsDuringRecording
-            super.init()
             recorder.delegate = self
             recorder.isMeteringEnabled = true
             guard recorder.record(forDuration: 60) else { throw AgentDictationRecordingError.couldNotRecord }
@@ -227,6 +341,19 @@ private final class AgentDictationAudioWorker: NSObject, @unchecked Sendable, AV
         }
     }
 
+    private func startEngine(_ stream: AgentDictationStream) throws {
+        microphone = try DictationMicrophone(
+            push: stream.push,
+            meter: { [weak self] power, peakPower in
+                self?.owner.queue.async { [weak self] in
+                    guard let onPower = self?.onPower else { return }
+                    Task { @MainActor in onPower(power, peakPower) }
+                }
+            },
+            fail: { [weak self] in self?.reportFailure() }
+        )
+    }
+
     func setCallbacks(
         onPower: @escaping @MainActor @Sendable (_ average: Float, _ peak: Float) -> Void,
         onFailure: @escaping @MainActor @Sendable () -> Void
@@ -244,7 +371,7 @@ private final class AgentDictationAudioWorker: NSObject, @unchecked Sendable, AV
                 do {
                     guard !self.isFinished else { throw AgentDictationRecordingError.couldNotRecord }
                     self.stopRecorder()
-                    let audio = Result { try Data(contentsOf: self.url) }
+                    let audio = Result { self.stream?.isLocal == true ? Data() : try Data(contentsOf: self.url) }
                     self.release()
                     continuation.resume(with: audio)
                 } catch {
@@ -264,12 +391,15 @@ private final class AgentDictationAudioWorker: NSObject, @unchecked Sendable, AV
     // Only called on the audio queue, including before a newer recorder is created.
     func finishWithoutAudio() {
         guard !isFinished else { return }
+        stream?.cancel()
         stopRecorder()
         release()
     }
 
     private func stopRecorder() {
         isFinished = true
+        microphone?.stop()
+        microphone = nil
         meterTimer?.cancel()
         meterTimer = nil
         recorder?.delegate = nil
@@ -280,7 +410,7 @@ private final class AgentDictationAudioWorker: NSObject, @unchecked Sendable, AV
     }
 
     private func release() {
-        try? FileManager.default.removeItem(at: url)
+        if stream?.isLocal != true { try? FileManager.default.removeItem(at: url) }
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(previousCategory, mode: previousMode, options: previousCategoryOptions)
         try? session.setActive(false, options: .notifyOthersOnDeactivation)

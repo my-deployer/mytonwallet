@@ -20,6 +20,8 @@ $signSizeDiff: 0.375rem;
   --z-card-promo-overlay: 5;
   --z-card-mascot: 4;
   --z-card-content: 6;
+  --z-card-garland: 7;
+  --z-card-promo-layer: 8;
 
   position: relative;
   z-index: var(--z-card);
@@ -61,6 +63,8 @@ $signSizeDiff: 0.375rem;
   pointer-events: none;
 
   position: absolute;
+  // The peeled corner lies over the garland
+  z-index: var(--z-card-promo-layer);
   top: 0;
   bottom: 0;
   inset-inline-start: 0;
@@ -123,7 +127,6 @@ $signSizeDiff: 0.375rem;
   pointer-events: auto;
 
   position: absolute;
-  z-index: var(--z-card-decoration);
   top: 0;
   inset-inline-start: 0;
   inset-inline-end: 0;
@@ -131,8 +134,6 @@ $signSizeDiff: 0.375rem;
   overflow: visible;
 
   width: 100%;
-
-  @include card-depth(0.4);
 }
 
 .seasonalValentine {
@@ -251,7 +252,6 @@ $signSizeDiff: 0.375rem;
   line-height: 1;
   color: var(--main-text);
   letter-spacing: -0.04375rem;
-  // A wrapped caret would not widen the box, and `useFontScale` would not shrink the balance to fit it
   white-space: nowrap;
 
   @include mixins.transition($color-transition);
@@ -910,7 +910,7 @@ $signSizeDiff: 0.375rem;
     mask-composite: exclude;
   }
 
-  &:global(.MwCard__standard) {
+  &:global(.MyWalletCard__standard) {
     background-clip: border-box, content-box;
     background-origin: border-box, content-box;
     background-size: cover, cover;
@@ -975,47 +975,6 @@ $signSizeDiff: 0.375rem;
   transform: translateX(-50%);
 
   width: 14rem;
-}
-
-// One line box tall in the balance font, so the caret centers on the digits at any `--font-size-scale`
-.balanceCaret {
-  display: inline-flex;
-  align-items: center;
-
-  height: 1em;
-  margin-inline-start: 0.1875rem;
-
-  color: var(--second-text);
-  vertical-align: top;
-
-  @include mixins.transition($color-transition);
-}
-
-.balanceGroup {
-  position: relative;
-  display: inline-block;
-}
-
-// The caret is drawn inside `PrivacyDust` to dissolve with the digits, and the amount around it is a button itself.
-// A button cannot be nested in another one, so this empty one lies over the caret.
-.balanceCaretButton {
-  cursor: var(--custom-cursor, pointer);
-
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  inset-inline-end: 0;
-
-  width: 1.25rem;
-  padding: 0;
-  border: none;
-
-  background: transparent;
-}
-
-.balanceCaretIcon {
-  font-size: 0.875rem;
-  line-height: 1;
 }
 
 .change::before, .change::after {

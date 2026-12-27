@@ -109,6 +109,47 @@ final class PagerViewControllerTests: XCTestCase {
         }
     }
 
+    func testPageRemovedDuringPreparationFinishesAttachingBeforeDetaching() {
+        let selected = UIViewController()
+        let first = WPagerViewController.Page(id: "A") { selected }
+        let next = Content()
+        let pager = WPagerViewController(pages: [first, .init(id: "B") { next }], preloadsPages: true)
+        let trigger = WindowAttachmentView()
+        trigger.onAttach = { [weak pager] in pager?.setPages([first]) }
+        next.view.addSubview(trigger)
+        let window = show(pager)
+        defer { window.isHidden = true }
+
+        pager.prepareNextPage()
+
+        XCTAssertEqual(next.containmentEvents, ["added", "removed"])
+        XCTAssertNil(next.view.superview)
+        XCTAssertEqual(pager.children, [selected])
+    }
+
+    func testSelectingAPageDuringPreparationCancelsItsRemovalAfterMemoryPressure() {
+        let next = Content()
+        let pager = WPagerViewController(pages: [
+            .init(id: "A") { UIViewController() },
+            .init(id: "B") { next },
+        ], preloadsPages: true)
+        let trigger = WindowAttachmentView()
+        trigger.onAttach = { [weak pager] in
+            pager?.didReceiveMemoryWarning()
+            pager?.select(index: 1, animated: false)
+        }
+        next.view.addSubview(trigger)
+        let window = show(pager)
+        defer { window.isHidden = true }
+
+        pager.prepareNextPage()
+
+        XCTAssertEqual(next.containmentEvents, ["added"])
+        XCTAssertEqual(pager.children, [next])
+        XCTAssertTrue(next.view.window === window)
+        XCTAssertEqual(next.view.superview?.isHidden, false)
+    }
+
     func testPreparedDirectJumpSkipsMiddleAppearanceAndReusesHosts() async throws {
         for rtl in [false, true] {
             let fixture = Fixture(preloadsPages: true)
@@ -140,7 +181,7 @@ final class PagerViewControllerTests: XCTestCase {
             XCTAssertTrue(last.view.superview === lastHost)
             XCTAssertEqual(first.scrollView.contentOffset.y, 123)
             XCTAssertEqual(fixture.created, [0, 1, 2])
-            XCTAssertTrue(fixture.controllers.values.allSatisfy { $0.mountCount == 1 })
+            XCTAssertTrue(fixture.controllers.values.allSatisfy { $0.containmentEvents == ["added"] })
         }
     }
 
@@ -751,6 +792,14 @@ final class PagerViewControllerTests: XCTestCase {
         }
     }
 
+    private func show(_ pager: WPagerViewController) -> UIWindow {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = pager
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        return window
+    }
+
     private final class Fixture {
         var created: [Int] = []
         var controllers: [Int: Content] = [:]
@@ -788,14 +837,26 @@ final class PagerViewControllerTests: XCTestCase {
         }
     }
 
+    private final class WindowAttachmentView: UIView {
+        var onAttach: (() -> Void)?
+
+        override func willMove(toWindow newWindow: UIWindow?) {
+            super.willMove(toWindow: newWindow)
+            guard newWindow != nil else { return }
+            let callback = onAttach
+            onAttach = nil
+            callback?()
+        }
+    }
+
     private final class Content: UIViewController {
         var events: [String] = []
-        var mountCount = 0
+        var containmentEvents: [String] = []
         var layoutCount = 0
         var onDidAppear: (() -> Void)?
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
-            if parent != nil { mountCount += 1 }
+            containmentEvents.append(parent == nil ? "removed" : "added")
         }
         let scrollView = UIScrollView()
         let marker = UIView()

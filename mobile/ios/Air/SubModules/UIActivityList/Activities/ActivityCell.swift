@@ -73,22 +73,26 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
     private var scamBadgeAmountConstraint: NSLayoutConstraint!
 
     let detailsLabel: UILabel = .init()
-    private var detailsLabelLeadingConstraint: NSLayoutConstraint!
-    private weak var marketIconIfLoaded: IconView?
-    /// The market of a perps operation, before the details that name its position
-    private lazy var marketIcon: IconView = {
-        let icon = IconView(size: ActivityCell.marketIconSize)
-        icon.isHidden = true
-        firstTwoRows.addSubview(icon)
+    /// A Futures action, which shows as Futures lists it
+    private var perpsTrade: PerpsTradeActivity?
+    private weak var perpsBadgeIfLoaded: BadgeView?
+    private var perpsBadgeAmountConstraint: NSLayoutConstraint?
+    /// The direction and leverage of a Futures action's position, after its title
+    private lazy var perpsBadge: BadgeView = {
+        let badge = BadgeView()
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        badge.setContentCompressionResistancePriority(.required, for: .horizontal)
+        badge.configureHidden()
+        firstTwoRows.addSubview(badge)
+        let amountConstraint = amountLabel.leadingAnchor.constraint(greaterThanOrEqualTo: badge.trailingAnchor, constant: 8)
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            icon.centerYAnchor.constraint(equalTo: detailsLabel.centerYAnchor),
+            badge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 4),
+            badge.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
         ])
-        marketIconIfLoaded = icon
-        return icon
+        perpsBadgeAmountConstraint = amountConstraint
+        perpsBadgeIfLoaded = badge
+        return badge
     }()
-    private static let marketIconSize: CGFloat = 14
-    private static let marketIconSpacing: CGFloat = 4
 
     private let rightChevron: UIImageView = {
         let imageView = UIImageView(image: .airBundle("RightArrowIcon"))
@@ -98,7 +102,11 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
     private let amountContainer: WSensitiveData<UILabel> = .init(cols: 12, rows: 2, cellSize: 9, cornerRadius: 5, theme: .adaptive, alignment: .trailing, reservesMaskWidth: true)
     private let amountLabel = WAmountLabel()
     private let amount2Container: WSensitiveData<UILabel> = .init(cols: 9, rows: 2, cellSize: 7, cornerRadius: 4, theme: .adaptive, alignment: .trailing, reservesMaskWidth: true)
-    private let amount2Label = UILabel()
+    private let amount2Label = NumericTransitionLabel()
+    /// The activity whose amounts the row shows, so that only a change of its own amounts rolls, as in another base
+    /// currency, and not another activity's on a reused row
+    private var amountActivityID: String?
+    private var animatesAmounts = false
     private var amountIcons = AmountIcons()
 
     private(set) var nftView: NftPreviewLarge = .init()
@@ -226,10 +234,9 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
         // MARK: type + time
         detailsLabel.translatesAutoresizingMaskIntoConstraints = false
         firstTwoRows.addSubview(detailsLabel)
-        detailsLabelLeadingConstraint = detailsLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor)
         NSLayoutConstraint.activate([
             detailsLabel.heightAnchor.constraint(equalToConstant: 18),
-            detailsLabelLeadingConstraint,
+            detailsLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             detailsLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1)
         ])
         detailsLabel.applyTextStyle(.supporting)
@@ -384,10 +391,12 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
         let viewModel = configureViewModel(accountId: accountContext.accountId, activity: activity, isEmulation: false)
 
         operationStatus = OperationsStore.shared.activityStatus(activity, accountId: accountContext.accountId)
-        iconView.config(with: activity, operationStatus: operationStatus)
+        perpsTrade = makePerpsTrade(activity: activity, accountId: accountContext.accountId)
+        configureIcon(activity: activity)
 
         configureWithoutAnimation {
             configureTitle(activity: activity, accountChains: accountContext.account.supportedChains)
+            configurePerpsHeading()
             configureDetails(.init(
                 activity: activity,
                 accountContext: accountContext,
@@ -413,7 +422,8 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
         configureViewModel(accountId: accountContext.accountId, activity: activity, tokenStore: tokenStore, isEmulation: true)
 
         operationStatus = nil
-        iconView.config(with: activity)
+        perpsTrade = makePerpsTrade(activity: activity, accountId: accountContext.accountId)
+        configureIcon(activity: activity)
 
         configureWithoutAnimation {
             let shouldShowCenteredTitle = activity.shouldShowCenteredTitle
@@ -421,13 +431,11 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
                 configureCenteredLabel(activity: activity)
             }
             configureTitle(activity: activity, isEmulation: true, accountChains: accountContext.account.supportedChains)
+            configurePerpsHeading()
             configureDetails(.init(activity: activity, accountContext: accountContext, isEmulation: true))
             centeredLabelIfLoaded?.isHidden = !shouldShowCenteredTitle
             titleLabel.isHidden = shouldShowCenteredTitle
             detailsLabel.isHidden = shouldShowCenteredTitle
-            if shouldShowCenteredTitle {
-                setMarketToken(nil)
-            }
 
             configureAmount(.init(activity: activity, tokenStore: tokenStore, isEmulation: true))
             configureAmount2(.init(activity: activity, tokenStore: tokenStore, isEmulation: true))
@@ -464,13 +472,25 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
                     isEmulation: viewModel.isEmulation,
                     timestampDisplayMode: timestampDisplayMode
                 )
+                // The trade of a Futures action replaces what the row knows once the Futures history brings it, its icon too
+                let shownIcon = perpsTrade.map { ($0.glyph, $0.operationStatus == .failed) }
+                perpsTrade = makePerpsTrade(activity: activity, accountId: viewModel.$account.accountId)
+                let icon = perpsTrade.map { ($0.glyph, $0.operationStatus == .failed) }
+                if icon?.0 != shownIcon?.0 || icon?.1 != shownIcon?.1 {
+                    configureIcon(activity: activity)
+                }
+                configurePerpsHeading()
                 configureDetails(details)
                 if details.operationStatus != operationStatus {
                     operationStatus = details.operationStatus
                     iconView.configureActivityAccessory(details.operationStatus ?? activityAccessoryStatus(for: activity))
                 }
+                animatesAmounts = amountActivityID == activity.id
+                amountActivityID = activity.id
                 configureAmount(.init(activity: activity, tokenStore: viewModel.tokenStore, isEmulation: viewModel.isEmulation))
                 configureAmount2(.init(activity: activity, tokenStore: viewModel.tokenStore, isEmulation: viewModel.isEmulation))
+                animatesAmounts = false
+                configureSensitiveData(activity: activity)
             }
             return viewModel
         }
@@ -482,8 +502,53 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
             configureAmount(.init(activity: activity, tokenStore: viewModel.tokenStore, isEmulation: viewModel.isEmulation))
         }
         if !amount2Label.isHidden, case .transaction(let tx) = activity, let token = viewModel.tokenStore[tx.tokenId], token.price != self.trackedValue {
+            animatesAmounts = amountActivityID == activity.id
             configureAmount2(.init(activity: activity, tokenStore: viewModel.tokenStore, isEmulation: viewModel.isEmulation))
+            animatesAmounts = false
         }
+    }
+
+    /// The Futures action of a perps row of the wallet feed, from its trade once the Futures history has it. A row whose
+    /// trade the history lacks asks for it.
+    private func makePerpsTrade(activity: ApiActivity, accountId: String) -> PerpsTradeActivity? {
+        guard case .perps(let perps) = activity, let operation = perps.operation else { return nil }
+        let store = PerpsStore.shared
+        let fill = store.fill(accountId: accountId, for: perps)
+        // A leverage change makes no trade, and one under way has none yet
+        if fill == nil, !perps.isPending, operation.kind != "leverage" {
+            store.loadHistoryIfStale(accountId: accountId)
+        }
+        return PerpsTradeActivity.make(walletActivity: perps, fill: fill, asset: store.asset(id: operation.assetId),
+                                       order: OperationsStore.shared.perpsOrder(for: perps, accountId: accountId),
+                                       quote: store.reviewedQuote(accountId: accountId, for: perps),
+                                       withdrawalStop: store.withdrawalStop(accountId: accountId, for: perps))
+    }
+
+    /// A Futures action has the icon Futures lists it with
+    private func configureIcon(activity: ApiActivity) {
+        guard let perpsTrade else {
+            iconView.config(with: activity, operationStatus: operationStatus)
+            return
+        }
+        let icon = perpsTrade.icon
+        iconView.config(activityImage: icon.image, gradientColors: icon.gradientColors)
+        iconView.configureActivityAccessory(operationStatus ?? perpsTrade.operationStatus)
+    }
+
+    /// A Futures action is titled as Futures lists it, with its position's direction and leverage after the title
+    private func configurePerpsHeading() {
+        guard let perpsTrade else {
+            perpsBadgeIfLoaded?.configureHidden()
+            perpsBadgeAmountConstraint?.isActive = false
+            return
+        }
+        titleLabel.text = perpsTrade.title
+        if perpsTrade.badge.isEmpty {
+            perpsBadge.configureHidden()
+        } else {
+            perpsBadge.configureTokenLabel(text: perpsTrade.badge, style: .regular, content: .default)
+        }
+        perpsBadgeAmountConstraint?.isActive = !perpsBadge.isHidden
     }
 
     private func configureCenteredLabel(activity: ApiActivity) {
@@ -591,7 +656,6 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
         let detailsAttributes: [NSAttributedString.Key: Any] = [
             .font: WTypography.uiFont(.supporting)
         ]
-        var marketToken: ApiToken?
 
         switch activity {
         case .transaction(let transaction):
@@ -661,23 +725,23 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
                 attr.append(NSAttributedString(string: status, attributes: detailsAttributes))
             }
         case .perps(let perps):
-            // The market of the trade, then how the operation went and when it was made, as a transfer names its address
-            if let operation = perps.operation {
-                // The catalogue may not be loaded on the wallet screen: the asset id names the market until it is
-                let asset = PerpsStore.shared.asset(id: operation.assetId)
-                marketToken = asset.map { PerpsFormatting.token($0) }
-                attr.append(NSAttributedString(string: operation.positionLabel(symbol: asset?.symbol), attributes: [
-                    .font: WTypography.uiFont(.supportingStrong, content: .technical)
-                ]))
-            }
-            if perps.isError {
-                if !attr.string.isEmpty {
-                    attr.append(NSAttributedString(string: " · ", attributes: detailsAttributes))
+            // A Futures action names how it went before its time, as Futures lists it; its title names the market. A close
+            // whose proceeds didn't reach the wallet tells that in place of its status.
+            if let note = perpsTrade?.note {
+                attr.append(NSAttributedString(string: note, attributes: detailsAttributes))
+            } else if let perpsTrade {
+                switch options.operationStatus ?? perpsTrade.operationStatus {
+                case .pending?, .pendingTrusted?:
+                    attr.append(NSAttributedString(string: lang("In Progress"), attributes: detailsAttributes))
+                case .failed?, .expired?:
+                    attr.append(NSAttributedString(string: lang("Failed"), attributes: detailsAttributes))
+                case .hold?, nil:
+                    break
                 }
+            } else if perps.isError {
                 attr.append(NSAttributedString(string: lang("Failed"), attributes: detailsAttributes))
             }
         }
-        setMarketToken(marketToken)
         if !options.isEmulation {
             if !attr.string.isEmpty {
                 attr.append(NSAttributedString(string: " · ", attributes: detailsAttributes))
@@ -694,18 +758,6 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
         }
         detailsLabel.textColor = UIColor.air.secondaryLabel
         if detailsLabel.attributedText != attr { detailsLabel.attributedText = attr }
-    }
-
-    /// Shows the market of a perps operation before the details, or takes it away
-    private func setMarketToken(_ token: ApiToken?) {
-        guard let token, !detailsLabel.isHidden else {
-            marketIconIfLoaded?.isHidden = true
-            detailsLabelLeadingConstraint.constant = 0
-            return
-        }
-        marketIcon.config(with: token, shouldShowChain: false)
-        marketIcon.isHidden = false
-        detailsLabelLeadingConstraint.constant = ActivityCell.marketIconSize + ActivityCell.marketIconSpacing
     }
 
     struct ConfigureAmountOptions {
@@ -794,7 +846,14 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
 
         case .perps(let perps):
             let parsedAmount = options.transactionToken.map { PerpsFormatting.parseAmount(perps.amount, in: $0) }
-            if displayMode != .hide, var amount = parsedAmount, let magnitude = amount.optionalAmount {
+            if let perpsTrade {
+                // In the base currency, as Futures lists the trade
+                amountLabel.setAttributedText(NSAttributedString(string: perpsTrade.amount.text, attributes: [
+                    .font: WTypography.uiFont(.callout, content: .technical),
+                    .foregroundColor: perpsTrade.amount.tone.uiColor,
+                ]), animated: animatesAmounts)
+                amountIcons.setHideMode()
+            } else if displayMode != .hide, var amount = parsedAmount, let magnitude = amount.optionalAmount {
                 amount.optionalAmount = perps.isIncoming ? abs(magnitude) : -abs(magnitude)
                 let color: UIColor = perps.isIncoming && !perps.isError ? UIColor.air.positiveAmount : UIColor.label
                 amountLabel.attributedText = amount.formatAttributed(
@@ -813,7 +872,7 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
             }
         }
 
-        amountLabel.isHidden = displayMode == .hide && !isPreparedRecord
+        amountLabel.isHidden = perpsTrade.map { $0.amount.text.isEmpty } ?? (displayMode == .hide && !isPreparedRecord)
     }
 
     private func swapAmountText(text: String, swap: ApiSwapActivity, isFrom: Bool) -> NSAttributedString {
@@ -863,7 +922,7 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
                     fractionColor: color,
                     symbolColor: color
                 )
-                amount2Label.attributedText = amountString
+                amount2Label.setAttributedText(amountString, animated: animatesAmounts)
                 self.trackedValue = token.price
             } else {
                 amount2Label.text = nil
@@ -878,29 +937,20 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
                 amount2Label.attributedText = nil
             }
             self.trackedValue = nil
-        case .perps(let perps):
-            // What a reduce or a close realized, named as a profit or a loss: a bare signed amount under the transfer
-            // would read as its value in the base currency
-            let realizedPnl = perps.operation?.realizedPnl
-            let tone = PerpsFormatting.profitLoss(realizedPnl).tone
-            if let realizedPnl, tone != .neutral {
-                let unsignedPnl = realizedPnl.hasPrefix("-") ? String(realizedPnl.dropFirst()) : realizedPnl
-                amount2Label.text = lang(tone == .positive ? "Profit" : "Loss") + " " + PerpsFormatting.money(unsignedPnl)
-                amount2Label.textColor = tone == .positive ? UIColor.air.positiveAmount : UIColor.air.error
-                amount2Label.isHidden = false
-            } else {
-                amount2Label.text = nil
-                amount2Label.isHidden = true
-            }
+        case .perps:
+            // What the value is, as Futures lists the trade: what it put in, or its result after fees
+            let detail = perpsTrade?.detail ?? ""
+            amount2Label.text = detail
+            amount2Label.isHidden = detail.isEmpty
             self.trackedValue = nil
         }
     }
 
 
     func configureSensitiveData(activity: ApiActivity?) {
-        let hasAmount = activity.map { $0.amountDisplayMode != .hide } ?? false
-        // The realized result of a perps operation is shown whether or not money reached the wallet
-        let hasAmount2 = activity?.perps.map { PerpsFormatting.profitLoss($0.operation?.realizedPnl).tone != .neutral } ?? hasAmount
+        // A Futures action shows its value whether or not money reached the wallet, and a bare transfer has no second line
+        let hasAmount = perpsTrade.map { !$0.amount.text.isEmpty } ?? activity.map { $0.amountDisplayMode != .hide } ?? false
+        let hasAmount2 = perpsTrade.map { !$0.detail.isEmpty } ?? (activity?.perps == nil && hasAmount)
         if let activity, hasAmount || hasAmount2 {
             let amountCols = 4 + abs(activity.id.hash % 8)
             let fiatAmountCols = 5 + (amountCols % 6)
@@ -908,7 +958,7 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
             amount2Container.setCols(fiatAmountCols)
             if let tx = activity.transaction, tx.type != .approval, tx.isIncoming, tx.amount > 0, tx.nft == nil {
                 amountContainer.setTheme(.color(UIColor.air.positiveAmount))
-            } else if let perps = activity.perps, perps.isIncoming, !perps.isError {
+            } else if perpsTrade == nil, let perps = activity.perps, perps.isIncoming, !perps.isError {
                 amountContainer.setTheme(.color(UIColor.air.positiveAmount))
             } else {
                 amountContainer.setTheme(.adaptive)

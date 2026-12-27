@@ -1,6 +1,8 @@
 import type { ApiAgentSupportEntryPoint } from '../../api/types';
 import type { GlobalState } from '../types';
 
+import { selectSeasonalTheme } from './settings';
+
 /**
  * The config lets the Agent hand chats to a support operator from one entry point at least. Settings reads it without
  * loading the Agent.
@@ -14,4 +16,9 @@ export function selectIsAgentSupportEnabled(global: GlobalState) {
 export function selectIsAgentSupportEntryPointEnabled(global: GlobalState, entryPoint: ApiAgentSupportEntryPoint) {
   const { agentSupportEntryPoints, isAgentSupportEnabled } = global.restrictions;
   return agentSupportEntryPoints ? agentSupportEntryPoints.includes(entryPoint) : isAgentSupportEnabled === true;
+}
+
+/** The New Year theme is on, so an Agent chat can snow */
+export function selectIsAgentSnowAvailable(global: GlobalState) {
+  return selectSeasonalTheme(global) === 'newYear' && !global.settings.isSeasonalThemingDisabled;
 }

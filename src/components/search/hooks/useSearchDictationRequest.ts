@@ -1,6 +1,5 @@
 import type { ElementRef } from '../../../lib/teact/teact';
 import { useEffect, useRef, useState } from '../../../lib/teact/teact';
-import { getActions } from '../../../global';
 
 import type { MicrophonePress } from '../../../hooks/useMicrophonePress';
 
@@ -17,6 +16,7 @@ import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 import useMicrophonePress from '../../../hooks/useMicrophonePress';
 
+import { showDictationProgress } from '../../ui/DictationProgress';
 import { SEARCH_TRANSITION_DURATION_MS } from '../SearchPanelAsync';
 
 const IS_DICTATION_SUPPORTED = getIsAgentDictationSupported();
@@ -34,12 +34,11 @@ export interface SearchDictationHold {
  * The Agent transcribes only for a user who allowed it, and only the Agent can ask for that, so the microphone is
  * shown after the consent is given there.
  *
- * A click in the closed field opens the search, and `SearchDictation` takes the request once it is mounted in the
- * open search. Closing the search drops the request, so that a later opening does not start a recording by itself.
+ * `SearchDictation` takes the request once it is mounted in the open search. Closing the search drops the request, so
+ * that a later opening does not start a recording by itself.
  */
-export default function useSearchDictationRequest(isSearchOpen: boolean, fieldRef?: ElementRef<HTMLDivElement>) {
+export default function useSearchDictationRequest(isSearchOpen: boolean, fieldRef: ElementRef<HTMLDivElement>) {
   const lang = useLang();
-  const { openSearch } = getActions();
 
   const [isConsentAccepted, setIsConsentAccepted] = useState(false);
   const [isStartRequested, markStartRequested, clearStartRequest] = useFlag();
@@ -58,9 +57,9 @@ export default function useSearchDictationRequest(isSearchOpen: boolean, fieldRe
   ), [isSearchOpen]);
 
   const requestStart = useLastCallback((nextHold?: SearchDictationHold) => {
+    if (!nextHold) showDictationProgress(lang);
     setHold(nextHold);
     markStartRequested();
-    if (!isSearchOpen) openSearch();
   });
 
   const getTravel = useLastCallback((press: MicrophonePress, x: number) => {
@@ -110,7 +109,7 @@ export default function useSearchDictationRequest(isSearchOpen: boolean, fieldRe
     const previousPress = pressRef.current;
     startPress(e);
     const press = pressRef.current;
-    const field = fieldRef?.current;
+    const field = fieldRef.current;
     if (!field || !press || press === previousPress) return;
 
     geometryRef.current = undefined;
@@ -135,7 +134,7 @@ export default function useSearchDictationRequest(isSearchOpen: boolean, fieldRe
   // While the search opens the field can move without resizing, so the hold follows its position once per frame
   // until the opening ends
   useEffect(() => {
-    const field = fieldRef?.current;
+    const field = fieldRef.current;
     if (!field || !hold || hold.controller.signal.aborted) return undefined;
 
     let isActive = true;
@@ -169,7 +168,7 @@ export default function useSearchDictationRequest(isSearchOpen: boolean, fieldRe
       if (!press?.isHolding || hold.controller.signal.aborted) return;
 
       requestMeasure(() => {
-        const field = fieldRef?.current;
+        const field = fieldRef.current;
         const geometry = geometryRef.current;
         if (!field || !geometry) return;
 

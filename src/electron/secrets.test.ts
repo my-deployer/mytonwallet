@@ -25,6 +25,18 @@ jest.mock('./ipcSecurity', () => ({
   validateIpcSender: jest.fn(),
 }));
 
+const mockKeychain = {
+  isAvailable: jest.fn(() => true),
+  store: jest.fn(),
+  read: jest.fn((_account: string, _reason: string) => Promise.resolve({ status: 'ok', data: Buffer.from('key') })),
+  remove: jest.fn(),
+};
+let mockIsKeychainLoaded = true;
+
+jest.mock('./keychain', () => ({
+  getKeychain: () => (mockIsKeychainLoaded ? mockKeychain : undefined),
+}));
+
 import { ElectronAction } from './types';
 
 import { NATIVE_BIOMETRICS_PROMPT_KEY } from '../config';
@@ -40,6 +52,7 @@ describe('secrets', () => {
       delete mockHandlers[key];
     });
     jest.clearAllMocks();
+    mockIsKeychainLoaded = true;
     setupSecrets();
   });
 
@@ -91,5 +104,51 @@ describe('secrets', () => {
 
     expect(mockPromptTouchID).toHaveBeenCalledWith(NATIVE_BIOMETRICS_PROMPT_KEY);
     expect(mockDecryptString).toHaveBeenCalledWith(expect.any(Buffer));
+  });
+  describe('keychain', () => {
+    const ACCOUNT = 'ab'.repeat(16);
+
+    it('stores the decoded key material under a well-formed account', async () => {
+      await mockHandlers[ElectronAction.KEYCHAIN_STORE](event, ACCOUNT, Buffer.from('key').toString('base64'));
+
+      expect(mockKeychain.store).toHaveBeenCalledWith(ACCOUNT, Buffer.from('key'));
+    });
+
+    it.each([
+      ['an account that is not 32 hex characters', 'availability-probe', Buffer.from('key').toString('base64')],
+      ['data that is not base64', 'ab'.repeat(16), 'not base64'],
+      ['oversized data', 'ab'.repeat(16), 'A'.repeat(260)],
+    ])('refuses to store %s', (_name, account, data) => {
+      expect(() => mockHandlers[ElectronAction.KEYCHAIN_STORE](event, account, data))
+        .toThrow('Invalid Electron keychain item');
+      expect(mockKeychain.store).not.toHaveBeenCalled();
+    });
+
+    it('reads with the biometric prompt and returns the key material as base64', async () => {
+      await mockHandlers[ElectronAction.SET_BIOMETRIC_PROMPT](event, 'Unlock My Wallet');
+
+      await expect(mockHandlers[ElectronAction.KEYCHAIN_READ](event, ACCOUNT))
+        .resolves.toEqual({ status: 'ok', data: Buffer.from('key').toString('base64') });
+      expect(mockKeychain.read).toHaveBeenCalledWith(ACCOUNT, 'Unlock My Wallet');
+    });
+
+    it('validates the sender before the keychain prompt', async () => {
+      validateIpcSenderMock.mockImplementationOnce(() => {
+        throw new Error('Blocked Electron IPC sender');
+      });
+
+      await expect(mockHandlers[ElectronAction.KEYCHAIN_READ](event, ACCOUNT)).rejects.toThrow(
+        'Blocked Electron IPC sender',
+      );
+      expect(mockKeychain.read).not.toHaveBeenCalled();
+    });
+
+    it('answers in a shell that could not load the module', async () => {
+      mockIsKeychainLoaded = false;
+
+      expect(mockHandlers[ElectronAction.GET_IS_KEYCHAIN_SUPPORTED](event)).toBe(false);
+      await expect(mockHandlers[ElectronAction.KEYCHAIN_READ](event, ACCOUNT))
+        .resolves.toEqual({ status: 'unavailable' });
+    });
   });
 });

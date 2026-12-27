@@ -1,6 +1,6 @@
 import type { ElementRef } from '../../lib/teact/teact';
 
-import type { Point } from './surfaceMotion';
+import type { Point } from '../spring';
 
 export interface CardMotionFrame {
   press: readonly number[];
@@ -19,6 +19,8 @@ export interface CardController {
   origin?: Point;
   /** Set while the surface is mounted, so motion changes can restart its frame loop */
   wakeSurface?: NoneToVoidFunction;
+  /** Set while a seasonal decoration is mounted, so it redraws over the card in the frame the card moves */
+  wakeDecoration?: NoneToVoidFunction;
   /** The visible card face for the privacy fields to blur, or nothing while no artwork is loaded */
   getBackdrop?: () => HTMLCanvasElement | HTMLImageElement | undefined;
 }

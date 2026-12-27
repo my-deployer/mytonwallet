@@ -4,9 +4,9 @@ import io.mywallet.app_air.walletcore.TON_USDT_TOKEN_ID
 import io.mywallet.app_air.walletcore.models.MCardInfo
 import io.mywallet.app_air.walletcore.models.MintCardPayment
 import io.mywallet.app_air.walletcore.models.MintCardPaymentToken
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType.GOLD
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType.STANDARD
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType.GOLD
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType.STANDARD
 import io.mywallet.app_air.walletcore.moshi.ApiTokenWithPrice
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -18,8 +18,8 @@ class MintCardGaslessCheckTest {
     private val checkedPayment = payment(price = 19.99)
 
     private fun isStandardCheckCurrent(
-        boundType: ApiMwCardType = STANDARD,
-        pageType: ApiMwCardType = STANDARD,
+        boundType: ApiMyWalletCardType = STANDARD,
+        pageType: ApiMyWalletCardType = STANDARD,
         isAccountActive: Boolean = true,
         isScreenShown: Boolean = true,
         currentPayment: MintCardPayment<*>? = payment(price = 19.99)

@@ -3,6 +3,7 @@ import type { WebFirstLaunchEvent } from '../storages/webFunnelState';
 
 import { BRILLIANT_API_BASE_URL } from '../../config';
 import { getBackendHeaders } from '../common/backend';
+import { getBackendHold } from '../common/backendHold';
 import idb from '../storages/idb';
 import { mutateWebFunnelStorage } from '../storages/webFunnel';
 import { readyWebLaunchState, settleWebLaunchState } from '../storages/webFunnelState';
@@ -72,6 +73,7 @@ export function stopWebFirstLaunchReporting() {
 }
 
 async function sendWebFirstLaunch(event: WebFirstLaunchEvent, headers: Record<string, string>) {
+  await getBackendHold();
   const controller = new AbortController();
   let deadline: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<never>((_resolve, reject) => {

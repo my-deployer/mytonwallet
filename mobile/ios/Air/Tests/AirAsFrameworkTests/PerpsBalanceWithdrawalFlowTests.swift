@@ -185,7 +185,8 @@ final class PerpsBalanceWithdrawalFlowTests: XCTestCase {
 
     func testAPendingOperationOpensItsStatusInsteadOfAReview() async throws {
         var pending = ApiPerpsOperation(id: "pending", accountId: Self.accountId, assetId: "hyperliquid:hl:BTC", kind: "open", createdAt: 0)
-        pending.state = "unknown"
+        pending.stage = "trade"
+        pending.activityId = "activity"
         var prepared = 0
         var client = try client()
         client.prepareBalanceWithdrawal = { _ in
@@ -261,6 +262,30 @@ final class PerpsBalanceWithdrawalFlowTests: XCTestCase {
         }
     }
 
+    func testZeroUnifiedBalanceOffersDepositOnlyWhileTheRegionAllowsEntry() async throws {
+        let previous = ConfigStore.shared.config
+        defer { ConfigStore.shared.config = previous }
+        ConfigStore.shared.config = try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: Data(
+            #"{"perpsRegionAccess":"available"}"#.utf8))
+        var client = try client()
+        let positions = client.positions
+        client.positions = { id in
+            var snapshot = try await positions(id)
+            snapshot.abstractionMode = "unifiedAccount"
+            snapshot.balanceWithdrawal = nil
+            return snapshot
+        }
+        try await withCoordinator(client: client) { coordinator, _, _, store in
+            let row = try XCTUnwrap(coordinator.homeDisplayData().balanceWithdrawal)
+            XCTAssertTrue(row.canDeposit)
+            XCTAssertFalse(row.canWithdraw)
+            XCTAssertEqual(row.balance, "$0")
+            ConfigStore.shared.config?.perpsRegionAccess = .closeOnly
+            store.walletCore(event: .configChanged)
+            XCTAssertNil(coordinator.homeDisplayData().balanceWithdrawal)
+        }
+    }
+
     private func withCoordinator(client: PerpsClient, saved: [ApiPerpsOperation] = [], type: AccountType = .mnemonic,
                                  chains: [ApiChain: AccountChain] = [.arbitrum: AccountChain(address: "0x1234567890123456789012345678901234567890")],
                                  _ body: (PerpsCoordinator, UIViewController, UIWindow, PerpsStore) async throws -> Void) async throws {
@@ -319,7 +344,7 @@ final class PerpsBalanceWithdrawalFlowTests: XCTestCase {
 
 /// Stands for an authentication the user cancels
 @MainActor
-private enum CancellingExecutor: ProtectedActionExecuting {
+enum CancellingExecutor: ProtectedActionExecuting {
     static var calls = 0
 
     static func execute<HeaderView: ConfirmationContent, Result: MfaProtectedActionResult>(

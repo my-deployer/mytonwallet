@@ -5,6 +5,8 @@ import {
   TONAPIIO_TESTNET_URL,
   TONCENTER_MAINNET_URL,
   TONCENTER_TESTNET_URL,
+  UTXO_MAINNET_RPC_URL,
+  UTXO_TESTNET_RPC_URL,
 } from '../config';
 import {
   getAbortReason,
@@ -28,12 +30,17 @@ const PROVIDER_FALLBACK_RETRY_AFTER_MS = 5000;
 // too. Without a ceiling one response parks every later request to that origin for as long as
 // the header says - an hour-long Retry-After would take the origin out of service for an hour.
 const MAX_PROVIDER_RETRY_AFTER_MS = 30000;
+// utxoapi allows 50 r/s per IP for every UTXO chain together; a wallet with hundreds of addresses
+// fetched them all at once, drew 429s and with them an edge-wide ban for crawling.
+const UTXO_PROVIDER_MIN_DELAY_MS = 25;
 // Origins throttled per-provider: spaced requests, Retry-After back-pressure on 429.
-const THROTTLED_PROVIDER_ORIGINS = new Set([
-  new URL(TONCENTER_MAINNET_URL).origin,
-  new URL(TONCENTER_TESTNET_URL).origin,
-  new URL(TONAPIIO_MAINNET_URL).origin,
-  new URL(TONAPIIO_TESTNET_URL).origin,
+const THROTTLED_PROVIDER_ORIGINS = new Map([
+  [new URL(TONCENTER_MAINNET_URL).origin, PROVIDER_MIN_DELAY_MS],
+  [new URL(TONCENTER_TESTNET_URL).origin, PROVIDER_MIN_DELAY_MS],
+  [new URL(TONAPIIO_MAINNET_URL).origin, PROVIDER_MIN_DELAY_MS],
+  [new URL(TONAPIIO_TESTNET_URL).origin, PROVIDER_MIN_DELAY_MS],
+  [new URL(UTXO_MAINNET_RPC_URL).origin, UTXO_PROVIDER_MIN_DELAY_MS],
+  [new URL(UTXO_TESTNET_RPC_URL).origin, UTXO_PROVIDER_MIN_DELAY_MS],
 ]);
 const throttledFetchers = new Map<string, ThrottledFetcher>();
 
@@ -219,7 +226,7 @@ function shouldThrottleUrl(url: URL) {
 function getProviderFetcher(origin: string) {
   let fetcher = throttledFetchers.get(origin);
   if (!fetcher) {
-    fetcher = new ThrottledFetcher(PROVIDER_MIN_DELAY_MS);
+    fetcher = new ThrottledFetcher(getProviderMinDelayMs(origin));
     throttledFetchers.set(origin, fetcher);
   }
 
@@ -238,8 +245,12 @@ function adjustProviderDelay(origin: string, response: Response) {
   }
 
   fetcher.delayNextRequest(
-    Math.min(MAX_PROVIDER_RETRY_AFTER_MS, Math.max(PROVIDER_MIN_DELAY_MS, retryAfterMs)),
+    Math.min(MAX_PROVIDER_RETRY_AFTER_MS, Math.max(getProviderMinDelayMs(origin), retryAfterMs)),
   );
+}
+
+function getProviderMinDelayMs(origin: string) {
+  return THROTTLED_PROVIDER_ORIGINS.get(origin) ?? PROVIDER_MIN_DELAY_MS;
 }
 
 function getUrl(input: FetchInput): URL | undefined {

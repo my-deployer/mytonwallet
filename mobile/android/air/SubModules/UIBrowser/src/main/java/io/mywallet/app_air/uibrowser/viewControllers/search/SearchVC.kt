@@ -22,8 +22,12 @@ import io.mywallet.app_air.uiassets.viewControllers.tokens.TokensVC
 import io.mywallet.app_air.uiassets.viewControllers.tokens.cells.TokenCell
 import io.mywallet.app_air.uibrowser.search.AppSearchEntry
 import io.mywallet.app_air.uibrowser.search.FuturesSearch
+import io.mywallet.app_air.uibrowser.search.SearchEntityKind
+import io.mywallet.app_air.uibrowser.search.SearchIntent
+import io.mywallet.app_air.uibrowser.search.SearchSectionKind
+import io.mywallet.app_air.uibrowser.search.SearchSelectionStore
+import io.mywallet.app_air.uibrowser.search.SearchSubmission
 import io.mywallet.app_air.uibrowser.search.SearchTarget
-import io.mywallet.app_air.uibrowser.viewControllers.explore.ExploreVM
 import io.mywallet.app_air.uibrowser.viewControllers.search.cells.GapCell
 import io.mywallet.app_air.uibrowser.viewControllers.search.cells.SearchAppItemCell
 import io.mywallet.app_air.uibrowser.viewControllers.search.cells.SearchBestMatchCell
@@ -32,9 +36,10 @@ import io.mywallet.app_air.uibrowser.viewControllers.search.cells.SearchCollecti
 import io.mywallet.app_air.uibrowser.viewControllers.search.cells.SearchDappCell
 import io.mywallet.app_air.uibrowser.viewControllers.search.cells.SearchHistoryCell
 import io.mywallet.app_air.uibrowser.viewControllers.search.cells.SearchItemCell
+import io.mywallet.app_air.uibrowser.viewControllers.search.cells.SearchLoadingCell
 import io.mywallet.app_air.uibrowser.viewControllers.search.cells.SearchNoteCell
 import io.mywallet.app_air.uibrowser.viewControllers.search.cells.SearchRecentChatCell
-import io.mywallet.app_air.uibrowser.viewControllers.search.cells.SearchResolvingDomainCell
+import io.mywallet.app_air.uibrowser.viewControllers.search.cells.SearchRetryCell
 import io.mywallet.app_air.uibrowser.viewControllers.search.cells.SearchSectionCell
 import io.mywallet.app_air.uibrowser.viewControllers.search.cells.SearchSelectorHeaderCell
 import io.mywallet.app_air.uibrowser.viewControllers.search.cells.SearchWalletCell
@@ -48,6 +53,8 @@ import io.mywallet.app_air.uicomponents.commonViews.cells.HeaderCell
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
+import io.mywallet.app_air.uicomponents.search.SearchResume
+import io.mywallet.app_air.uicomponents.search.SearchResumeHost
 import io.mywallet.app_air.uicomponents.widgets.WCell
 import io.mywallet.app_air.uicomponents.widgets.WImageButton
 import io.mywallet.app_air.uicomponents.widgets.WLabel
@@ -66,9 +73,11 @@ import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.api.activateAccount
 import io.mywallet.app_air.walletcore.helpers.SearchSecret
 import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
+import io.mywallet.app_air.walletcore.models.MCollectionTabToShow
 import io.mywallet.app_air.walletcore.models.MExploreSite
 import io.mywallet.app_air.walletcore.models.MTokenBalance
-import io.mywallet.app_air.walletcore.moshi.IDapp
+import io.mywallet.app_air.walletcore.moshi.ApiDapp
+import io.mywallet.app_air.walletcore.moshi.ApiNft
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2EntryPoint
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ExploreHistoryStore
@@ -85,17 +94,8 @@ data class SearchBestMatchAction(
     val isAgent: Boolean = false
 )
 
-enum class SearchBestMatchOutcome {
-    OPENED,
-    NOT_FOUND,
-    IGNORED
-}
-
-class SearchVC(
-    context: Context,
-    internal val usesGlobalSearchOverlay: Boolean = false,
-    private val onDestroyed: ((SearchVC) -> Unit)? = null
-) : WViewController(context) {
+internal class SearchVC(context: Context, private val onDestroyed: ((SearchVC) -> Unit)? = null) :
+    WViewController(context) {
     @Suppress("PropertyName")
     override val TAG = "Search"
 
@@ -104,7 +104,6 @@ class SearchVC(
     companion object {
         val RECENT_SEARCH_TITLE_CELL = WCell.Type(1)
         val SEARCH_TITLE_CELL = WCell.Type(2)
-        val SEARCH_SEARCHED_CELL = WCell.Type(3)
         val SEARCH_HISTORY_CELL = WCell.Type(4)
         val SEARCH_DAPP_CELL = WCell.Type(5)
         val SEARCH_MATCH_CELL = WCell.Type(6)
@@ -126,32 +125,16 @@ class SearchVC(
         val SEARCH_BEST_APP_ITEM_CELL = WCell.Type(22)
         val SEARCH_BEST_AGENT_CELL = WCell.Type(23)
         val SEARCH_BEST_WEBSITE_CELL = WCell.Type(24)
-        val SEARCH_BEST_RESOLVING_DOMAIN_CELL = WCell.Type(25)
+        val SEARCH_BEST_LOADING_CELL = WCell.Type(25)
         val SEARCH_FUTURES_MARKET_CELL = WCell.Type(26)
         val SEARCH_BEST_FUTURES_MARKET_CELL = WCell.Type(27)
         val SEARCH_ADDON_MATCH_CELL = WCell.Type(28)
         val SEARCH_ALL_ADDON_MATCHES_CELL = WCell.Type(29)
         val SEARCH_NOTE_CELL = WCell.Type(30)
-
-        const val SECTION_CHATS = 0
-
-        const val SECTION_BEST_MATCH = 1
-        const val SECTION_RECENT_QUERIES = 2
-        const val SECTION_TOKENS = 3
-        const val SECTION_COLLECTIBLES = 4
-        const val SECTION_DAPPS = 5
-        const val SECTION_FUTURES = 6
-        const val SECTION_ADDON = 7
-        const val SECTION_MY_WALLETS = 8
-        const val SECTION_ACTIONS = 9
-        const val SECTION_SETTINGS = 10
-        const val SECTION_SITES = 11
-        const val SECTION_SUGGESTIONS = 12
-        const val SECTION_AGENT = 13
-        const val SECTION_GOOGLE = 14
-        const val SECTION_SECRET_NOTE = 15
-
-        const val CLEAR_ALL_BUTTON_TAG = "clearAll"
+        val SEARCH_LOADING_CELL = WCell.Type(31)
+        val SEARCH_RETRY_CELL = WCell.Type(32)
+        val SEARCH_BEST_CHAT_CELL = WCell.Type(33)
+        val SEARCH_BEST_RECENT_SEARCH_CELL = WCell.Type(34)
     }
 
     override var title: String?
@@ -173,7 +156,6 @@ class SearchVC(
             arrayOf(
                 RECENT_SEARCH_TITLE_CELL,
                 SEARCH_TITLE_CELL,
-                SEARCH_SEARCHED_CELL,
                 SEARCH_HISTORY_CELL,
                 SEARCH_DAPP_CELL,
                 SEARCH_MATCH_CELL,
@@ -191,7 +173,11 @@ class SearchVC(
                 SEARCH_BEST_APP_ITEM_CELL,
                 SEARCH_BEST_AGENT_CELL,
                 SEARCH_BEST_WEBSITE_CELL,
-                SEARCH_BEST_RESOLVING_DOMAIN_CELL,
+                SEARCH_BEST_LOADING_CELL,
+                SEARCH_BEST_CHAT_CELL,
+                SEARCH_BEST_RECENT_SEARCH_CELL,
+                SEARCH_LOADING_CELL,
+                SEARCH_RETRY_CELL,
                 SEARCH_BEST_FUTURES_MARKET_CELL,
                 SEARCH_ALL_ADDON_MATCHES_CELL,
                 SEARCH_NOTE_CELL,
@@ -231,7 +217,7 @@ class SearchVC(
             navigationController?.searchOverlayHost?.searchNavigationBarContentMarginTop ?: 0
         )
 
-        if (usesGlobalSearchOverlay && !isRootTopGradientEnabled) {
+        if (!isRootTopGradientEnabled) {
             navigationBar?.addLeadingView(
                 WImageButton(context).apply {
                     setPadding(8.dp)
@@ -266,19 +252,17 @@ class SearchVC(
             (navigationController?.getSystemBars()?.top ?: 0) +
                 if (isRootTopGradientEnabled) 0 else navigationBarHeight.dp,
             ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarEndInset,
-            if (usesGlobalSearchOverlay && shouldDisplayBottomBar) {
+            if (shouldDisplayBottomBar) {
                 // Clears the wide-layout bottom fade.
                 (navigationController?.bottomInset ?: 0) +
                     if (isRootTopGradientEnabled) ViewConstants.GAP.dp else 0
-            } else if (usesGlobalSearchOverlay) {
+            } else {
                 // The overlay stack sits outside the tab container, so its own bottomInset would
                 // miss the keyboard and the floating search field. Ask the host for the same
                 // reserved height the tab stacks get.
                 navigationController?.searchOverlayHost?.getBottomNavigationHeight()
                     ?: navigationController?.getSystemBars()?.bottom
                     ?: 0
-            } else {
-                ((navigationController?.bottomInset ?: 0) - 16.dp).coerceAtLeast(0)
             }
         )
     }
@@ -292,7 +276,6 @@ class SearchVC(
         get() = !keepKeyboardOpenOnDismiss
 
     override fun onDestroy() {
-        pendingBestMatchRequest = null
         super.onDestroy()
         navigationController?.let {
             (it.searchOverlayHost ?: it.tabBarController)?.clearSearchFocus()
@@ -300,45 +283,45 @@ class SearchVC(
         onDestroyed?.invoke(this)
     }
 
-    internal var searchResult: ExploreVM.SearchResult? = null
+    internal var onRetryChecks: ((SearchSectionKind) -> Unit)? = null
+
+    internal var onRecentSearchesCleared: (() -> Unit)? = null
+
+    internal var onScan: (() -> Unit)? = null
+
+    internal var searchResult: SearchResult? = null
     internal var searchQuery = ""
-
-    private data class PendingBestMatchRequest(
-        val query: String,
-        val onResolved: (SearchBestMatchOutcome) -> Unit
-    )
-
-    private var pendingBestMatchRequest: PendingBestMatchRequest? = null
 
     var onBestMatchActionChanged: ((query: String, action: SearchBestMatchAction?) -> Unit)? = null
     private var lastBestMatchAction: Pair<String, SearchBestMatchAction?>? = null
 
     fun updateSearchQuery(query: String) {
-        if (query != searchQuery) pendingBestMatchRequest = null
+        val isSameText = query.trim() == searchQuery.trim()
         applyStateChange {
             searchQuery = query
         }
+        if (!isSameText) recyclerView.scrollToPosition(0)
     }
 
-    fun updateSearchResult(searchResult: ExploreVM.SearchResult?) {
+    fun updateSearchResult(searchResult: SearchResult?) {
         applyStateChange {
             this.searchResult = searchResult
         }
-        resolvePendingBestMatch()
     }
 
     private fun applyStateChange(mutate: () -> Unit) {
-        val previousSectionItemCounts = sectionItemCounts()
-        val previousCellTypes = cellTypes(previousSectionItemCounts)
-        mutate()
-        searchDataSource.onSearchStateChanged()
+        updateRows {
+            mutate()
+            searchDataSource.onSearchStateChanged()
+        }
         notifyBestMatchAction()
-        val currentSectionItemCounts = sectionItemCounts()
-        // updateVisibleCells() rebinds through the adapter's cached section layout, which only
-        // reloadData() rebuilds, so it is safe only while that layout is unchanged.
-        val layoutUnchanged = previousSectionItemCounts.contentEquals(currentSectionItemCounts) &&
-            previousCellTypes.contentEquals(cellTypes(currentSectionItemCounts))
-        if (layoutUnchanged) {
+    }
+
+    /** Rebinds the cells in place while they stand where they did, as the adapter caches where that is */
+    private fun updateRows(mutate: () -> Unit) {
+        val previousLayout = searchDataSource.layoutSignature()
+        mutate()
+        if (searchDataSource.layoutSignature() == previousLayout) {
             rvAdapter.updateVisibleCells()
         } else {
             rvAdapter.reloadData()
@@ -348,21 +331,10 @@ class SearchVC(
     internal var isSwitchingSectionMode = false
         private set
 
-    /** A switch that changes the rows' layout reloads them instead. */
     internal fun switchSectionMode(mutate: () -> Unit) {
-        val previousSectionItemCounts = sectionItemCounts()
-        val previousCellTypes = cellTypes(previousSectionItemCounts)
-        mutate()
-        val currentSectionItemCounts = sectionItemCounts()
-        val layoutUnchanged = previousSectionItemCounts.contentEquals(currentSectionItemCounts) &&
-            previousCellTypes.contentEquals(cellTypes(currentSectionItemCounts))
-        if (!layoutUnchanged) {
-            rvAdapter.reloadData()
-            return
-        }
         isSwitchingSectionMode = true
         try {
-            rvAdapter.updateVisibleCells()
+            updateRows(mutate)
         } finally {
             isSwitchingSectionMode = false
         }
@@ -377,85 +349,128 @@ class SearchVC(
         onBestMatchActionChanged?.invoke(searchQuery, action)
     }
 
-    private fun sectionItemCounts(): IntArray = searchDataSource.sectionItemCounts(recyclerView)
+    private fun clearRecentSearches() {
+        ExploreHistoryStore.clearSearchHistory()
+        AccountStore.activeAccountId?.let {
+            SearchSelectionStore.remove(it, SearchEntityKind.RECENT_SEARCH)
+        }
+        onRecentSearchesCleared?.invoke()
+    }
+
+    /** Follows Enter in the search field. Returns false while there are no results of the text to act on. */
+    fun submit(): Boolean {
+        when (val submission = searchDataSource.submission ?: return false) {
+            is SearchSubmission.Open -> open(submission.row.target)
+            SearchSubmission.SearchInGoogle -> searchInGoogle(searchQuery)
+            SearchSubmission.Stay -> Unit
+        }
+        return true
+    }
+
+    /** The host of the search field, which keeps the search under what it opens */
+    private val searchResume: SearchResume?
+        get() = navigationController?.let { it.searchOverlayHost ?: it.tabBarController }
+            ?.let { it as? SearchResumeHost }?.searchResume
 
     /**
-     * Cell types tagged with the section they belong to. Two sections can use the same cell type
-     * (both selector headers, for example), so an untagged sequence can compare equal while rows
-     * actually moved between sections, and the in-place update path would then rebind a holder of
-     * the wrong type.
+     * Opens what a row stands for and remembers it as a search selection of the wallet, which ranks it higher in the
+     * next searches
      */
-    private fun cellTypes(sectionItemCounts: IntArray): IntArray = buildList {
-        sectionItemCounts.forEachIndexed { section, itemCount ->
-            repeat(itemCount) { row ->
-                add(section)
-                add(
-                    searchDataSource.recyclerViewCellType(
-                        recyclerView,
-                        io.mywallet.app_air.walletcontext.utils.IndexPath(section, row)
-                    ).value
-                )
-            }
+    internal fun open(target: SearchTarget) {
+        // Opening another wallet changes the current one
+        val accountId = AccountStore.activeAccountId
+        val key = searchDataSource.keyOf(target).takeIf {
+            target.isRemembered && searchResult?.layout?.intent !is SearchIntent.Secret
         }
-    }.toIntArray()
-
-    fun openBestMatch(onResolved: (SearchBestMatchOutcome) -> Unit) {
-        pendingBestMatchRequest = null
-        resolveBestMatch(PendingBestMatchRequest(searchQuery, onResolved))
+        val opener = SearchResultOpener(SearchSecret::isIn, ::showResult) {
+            if (accountId != null) SearchSelectionStore.save(accountId, it)
+        }
+        window?.lifecycleScope?.launch { opener.open(target, key) }
     }
 
-    private fun resolvePendingBestMatch() {
-        pendingBestMatchRequest?.let(::resolveBestMatch)
+    private fun showResult(target: SearchTarget, onOpened: () -> Unit): Boolean {
+        searchResume?.onResultOpened()
+        if (target is SearchTarget.OwnWallet) {
+            openOwnWallet(target.account.accountId, onOpened)
+            return true
+        }
+        return showScreen(target).also { if (it) onOpened() }
     }
 
-    private fun resolveBestMatch(request: PendingBestMatchRequest) {
-        if (request.query != searchQuery) {
-            pendingBestMatchRequest = null
-            return
-        }
-        if (searchResult?.keyword == searchQuery &&
-            searchResult?.isWalletInfoLookupPending == true
-        ) {
-            pendingBestMatchRequest = null
-            request.onResolved(SearchBestMatchOutcome.IGNORED)
-            return
-        }
-        when (searchDataSource.openBestMatch()) {
-            SearchDataSource.BestMatchResult.OPENED -> {
-                pendingBestMatchRequest = null
-                request.onResolved(SearchBestMatchOutcome.OPENED)
+    private fun showScreen(target: SearchTarget): Boolean {
+        when (target) {
+            is SearchTarget.OwnWallet -> return false
+
+            is SearchTarget.ExternalWallet -> openExternalWallet(target)
+
+            is SearchTarget.Token -> return openToken(target.tokenBalance)
+
+            is SearchTarget.FuturesMarket -> return openFuturesMarket(target)
+
+            is SearchTarget.Collectible -> return openCollectible(target.nft)
+
+            is SearchTarget.Collection -> return openCollection(target.collection)
+
+            is SearchTarget.Dapp -> return openDapp(target)
+
+            is SearchTarget.Site -> openWebsite(target.site.url)
+
+            is SearchTarget.RecentSearch -> searchInGoogle(target.search.title)
+
+            is SearchTarget.Chat -> openRecentChat(target.chat)
+
+            is SearchTarget.App -> return openAppEntry(target.entry)
+
+            is SearchTarget.AddonMatch -> {
+                val navigation = resultNavigationController ?: return false
+                searchAddonRows.open(target.match, this, navigation)
             }
 
-            SearchDataSource.BestMatchResult.NOT_FOUND -> {
-                pendingBestMatchRequest = null
-                request.onResolved(SearchBestMatchOutcome.NOT_FOUND)
-            }
+            is SearchTarget.Website -> openWebsite(target.website.url)
 
-            SearchDataSource.BestMatchResult.PENDING -> {
-                pendingBestMatchRequest = request
-            }
+            is SearchTarget.Deeplink -> openDeeplink(target.link)
+
+            SearchTarget.AskAgent -> openAgent(searchQuery.trim())
         }
+        return true
     }
 
-    internal fun openAppEntry(entry: AppSearchEntry) {
-        if (!entry.isAvailable()) return
-        WalletContextManager.delegate?.get()
-            ?.handleDeeplink(entry.deeplink, DeeplinkOpenSource.INTERNAL_UI)
+    private fun openAppEntry(entry: AppSearchEntry): Boolean {
+        if (!entry.isAvailable()) return false
+        when (val route = entry.route) {
+            is AppSearchEntry.Route.Deeplink ->
+                return WalletContextManager.delegate?.get()
+                    ?.handleDeeplink(route.link, DeeplinkOpenSource.INTERNAL_UI) == true
+
+            is AppSearchEntry.Route.SettingsScreen ->
+                navigationController?.tabBarController?.switchToSettings(route.make(context))
+
+            AppSearchEntry.Route.Scanner -> onScan?.invoke() ?: return false
+        }
+        return true
     }
 
-    internal fun openDapp(app: IDapp) {
-        val url = app.url
+    /** Returns false when no app of the device opens the link */
+    private fun openDapp(target: SearchTarget.Dapp): Boolean {
+        val app = target.dapp
+        val url = target.page ?: app.url
         val webUrl = url?.takeIf {
             it.startsWith("http://") || it.startsWith("https://")
         }
-        if (webUrl == null || app !is MExploreSite || app.isExternal || app.isTelegram) {
+        // A connection through an outside browser goes on there
+        val isOpenedOutside = when (app) {
+            is MExploreSite -> app.isExternal || app.isTelegram
+            is ApiDapp -> app.sse != null
+            else -> true
+        }
+        if (webUrl == null || isOpenedOutside) {
             val intent = Intent(Intent.ACTION_VIEW)
             intent.setData(url?.toUri())
-            try {
-                window?.startActivity(intent)
+            return try {
+                window?.startActivity(intent) != null
             } catch (_: Exception) {
+                false
             }
-            return
         }
         openInAppBrowser(
             InAppBrowserConfig(
@@ -466,12 +481,14 @@ class SearchVC(
                 saveInVisitedHistory = true
             )
         )
+        return true
     }
 
-    internal fun openOwnWallet(match: ExploreVM.MyWalletMatch) {
-        val accountId = match.account.accountId
-        if (accountId == io.mywallet.app_air.walletcore.stores.AccountStore.activeAccountId) {
-            returnToWalletHome()
+    private fun openOwnWallet(accountId: String, onOpened: () -> Unit) {
+        val returnToWalletHome = makeReturnToWalletHome()
+        if (accountId == AccountStore.activeAccountId) {
+            returnToWalletHome {}
+            onOpened()
             return
         }
         WalletCore.activateAccount(
@@ -480,29 +497,44 @@ class SearchVC(
             willPopTemporaryPushedWallets = true
         ) { res, err ->
             if (res == null || err != null) return@activateAccount
-            WalletCore.notifyEvent(
-                WalletEvent.AccountChangedInApp(persistedAccountsModified = false)
-            )
-            returnToWalletHome()
+            returnToWalletHome {
+                WalletCore.notifyEvent(
+                    WalletEvent.AccountChangedInApp(persistedAccountsModified = false)
+                )
+            }
+            onOpened()
         }
     }
 
-    private fun returnToWalletHome() {
-        val navigationController = navigationController ?: return
-        navigationController.tabBarController?.switchToWallet()
-        if (navigationController.searchOverlayHost?.searchResultNavigationController == null) {
-            navigationController.popToRoot(false)
-            return
+    /**
+     * Closes the search and shows Home of the current wallet. What runs between them hears of no open search. Made
+     * ahead, as closing detaches the search from all of this.
+     */
+    private fun makeReturnToWalletHome(): (onSearchClosed: () -> Unit) -> Unit {
+        val searchResume = searchResume
+        val tabs = navigationController?.tabBarController
+        val window = window
+        val isOverScreen =
+            navigationController?.searchOverlayHost?.searchResultNavigationController != null
+        return { onSearchClosed ->
+            searchResume?.close()
+            onSearchClosed()
+            tabs?.switchToWallet()
+            if (isOverScreen) {
+                window?.dismissToRoot()
+                tabs?.mainNavigationController?.popToRoot(false)
+            }
         }
-        window?.dismissToRoot()
-        navigationController.tabBarController?.mainNavigationController?.popToRoot(false)
     }
 
-    internal fun openWalletInfo(match: ExploreVM.WalletInfoMatch) {
+    private fun openExternalWallet(wallet: SearchTarget.ExternalWallet) {
         navigationController?.popToRoot(false)
         WalletContextManager.delegate?.get()?.openASingleWallet(
-            match.network,
-            mapOf(match.chain.name to match.inputAddressOrDomain),
+            wallet.network,
+            // With its domain the wallet keeps it
+            wallet.addressByChain.entries.associate { (chain, address) ->
+                chain.name to (wallet.domain ?: address)
+            },
             null
         )
     }
@@ -519,82 +551,60 @@ class SearchVC(
         get() = navigationController?.searchOverlayHost?.searchResultNavigationController
             ?.takeIf { window?.isWideLayout != true }
 
-    internal fun openCollectible(match: ExploreVM.CollectibleMatch) {
-        val accountId = AccountStore.activeAccountId ?: return
-        when (match) {
-            is ExploreVM.CollectibleMatch.Nft -> {
-                val visibleNfts = NftStore.nftData
-                    ?.takeIf { it.accountId == accountId }
-                    ?.cachedNfts
-                    ?.filterNot { NftStore.shouldHide(accountId, it) }
-                    ?.takeIf { nfts -> nfts.any { it.address == match.nft.address } }
-                    ?: listOf(match.nft)
-                resultNavigationController?.push(
-                    NftVC(context, accountId, match.nft, visibleNfts)
-                )
-            }
-
-            is ExploreVM.CollectibleMatch.Collection -> {
-                resultNavigationController?.push(
-                    AssetsVC(
-                        context,
-                        accountId,
-                        AssetsVC.ViewMode.COMPLETE,
-                        collectionMode = AssetsVC.CollectionMode.SingleCollection(
-                            match.collection
-                        ),
-                        isShowingSingleCollection = true
-                    )
-                )
-            }
-        }
+    private fun openCollectible(nft: ApiNft): Boolean {
+        val accountId = AccountStore.activeAccountId ?: return false
+        val navigation = resultNavigationController ?: return false
+        val visibleNfts = NftStore.nftData
+            ?.takeIf { it.accountId == accountId }
+            ?.cachedNfts
+            ?.filterNot { NftStore.shouldHide(accountId, it) }
+            ?.takeIf { nfts -> nfts.any { it.address == nft.address } }
+            ?: listOf(nft)
+        navigation.push(NftVC(context, accountId, nft, visibleNfts))
+        return true
     }
 
-    internal fun openToken(tokenBalance: MTokenBalance) {
-        val account = AccountStore.activeAccount ?: return
-        val token = TokenStore.getToken(tokenBalance.token) ?: return
-        searchResult?.takeIf { it.keyword.isEmpty() }?.let { result ->
-            updateSearchResult(
-                result.copy(
-                    recentTokens = (
-                        listOf(tokenBalance) +
-                            result.recentTokens.orEmpty()
-                                .filterNot { it.token == tokenBalance.token }
-                        ).take(ExploreHistoryStore.RECENT_TOKENS_LIMIT)
-                )
+    private fun openCollection(collection: MCollectionTabToShow): Boolean {
+        val accountId = AccountStore.activeAccountId ?: return false
+        val navigation = resultNavigationController ?: return false
+        navigation.push(
+            AssetsVC(
+                context,
+                accountId,
+                AssetsVC.ViewMode.COMPLETE,
+                collectionMode = AssetsVC.CollectionMode.SingleCollection(collection),
+                isShowingSingleCollection = true
             )
-        }
-        resultNavigationController?.push(TokenVC(context, account, token))
+        )
+        return true
     }
 
-    internal fun openFuturesMarket(target: SearchTarget.FuturesMarket): Boolean {
+    private fun openToken(tokenBalance: MTokenBalance): Boolean {
+        val account = AccountStore.activeAccount ?: return false
+        val token = TokenStore.getToken(tokenBalance.token) ?: return false
+        val navigation = resultNavigationController ?: return false
+        navigation.push(TokenVC(context, account, token))
+        return true
+    }
+
+    private fun openFuturesMarket(target: SearchTarget.FuturesMarket): Boolean {
         val account = AccountStore.activeAccount ?: return false
         if (account.accountId != target.accountId || !FuturesSearch.canRead(account)) return false
         val asset = PerpsStore.assetsById[target.assetId] ?: return false
         val navigation = resultNavigationController ?: return false
-        ExploreHistoryStore.saveFuturesMarketVisit(target.accountId, target.assetId)
-        searchResult?.takeIf { it.keyword.isEmpty() }?.let { result ->
-            updateSearchResult(
-                result.copy(
-                    recentFuturesMarkets = (
-                        listOf(target) + result.recentFuturesMarkets.filterNot { it == target }
-                        ).take(ExploreHistoryStore.RECENT_FUTURES_MARKETS_LIMIT)
-                )
-            )
-        }
         navigation.push(FuturesPositionVC(context, asset.name))
         return true
     }
 
     private fun showAllAddonMatches(tabId: String) {
-        navigationController?.tabBarController?.openAddonSearch(tabId, searchQuery)
+        navigationController?.tabBarController?.openAddonSearch(tabId, searchQuery.trim())
     }
 
     // Its cells exist only while an addon has matches to show
     private val searchAddonRows: AddonSearchRows
         get() = UiAddon.searchAddon?.searchRows ?: error("No addon search rows")
 
-    internal fun openAgent(prompt: String) {
+    private fun openAgent(prompt: String) {
         openAgent(prompt, AgentV2EntryPoint())
     }
 
@@ -654,40 +664,22 @@ class SearchVC(
             focused = false,
             targetNavigationController = navigationController
         )
-        if (usesGlobalSearchOverlay) {
-            navigationController.searchOverlayHost?.hideSearchOverlay()
-        }
+        navigationController.searchOverlayHost?.hideSearchOverlay()
     }
 
     /**
      * Runs [open], which takes [text] out of the app, unless the text may hold a secret. The rows of
      * the last result stay while the next one loads, so a tap can come before the text is checked.
-     * A search saved by an older version may hold a secret too.
      */
-    internal fun sendOut(text: String, open: () -> Unit) {
+    private fun sendOut(text: String, open: () -> Unit) {
         window?.lifecycleScope?.launch {
             if (!SearchSecret.isIn(text)) open()
         }
     }
 
-    private fun openSearchedQuery(query: String) {
-        if (WalletContextManager.delegate?.get()
-                ?.handleDeeplink(query, DeeplinkOpenSource.SEARCH) == true
-        ) {
-            return
-        }
-        val (isValidUrl, uri) = InAppBrowserVC.convertToUri(query)
-        openInAppBrowser(
-            InAppBrowserConfig(
-                url = uri.toString(),
-                injectDappConnect = true,
-                saveInVisitedHistory = isValidUrl
-            )
-        )
-        if (!isValidUrl) ExploreHistoryStore.saveSearchHistory(query)
-    }
-
-    private fun searchInGoogle(keyword: String) {
+    /** Opens the Google search of the query, without the spaces around it, and lists it under Recent Searches */
+    fun searchInGoogle(query: String) {
+        val keyword = query.trim()
         val url = InAppBrowserVC.GOOGLE_SEARCH_URL + URLEncoder.encode(keyword, "UTF-8")
         openInAppBrowser(
             InAppBrowserConfig(
@@ -699,11 +691,11 @@ class SearchVC(
         ExploreHistoryStore.saveSearchHistory(keyword)
     }
 
-    internal fun openDeeplink(link: String) {
+    private fun openDeeplink(link: String) {
         WalletContextManager.delegate?.get()?.handleDeeplink(link, DeeplinkOpenSource.SEARCH)
     }
 
-    internal fun openWebsite(url: String) {
+    private fun openWebsite(url: String) {
         openInAppBrowser(
             InAppBrowserConfig(
                 url = url,
@@ -713,20 +705,21 @@ class SearchVC(
         )
     }
 
-    /** A page saved by an older version may have a recovery phrase in its link, which then stays closed */
-    internal fun openInAppBrowser(config: InAppBrowserConfig) {
-        // Opening the best match closes the search, which may happen before the link is checked
+    /** Call with a link known to hold no secret */
+    private fun openInAppBrowser(config: InAppBrowserConfig) {
         val window = window ?: return
-        window.lifecycleScope.launch {
-            if (SearchSecret.isIn(config.url)) return@launch
-            val nav = WNavigationController(window)
-            nav.setRoot(InAppBrowserVC(context, config))
-            window.present(nav)
-        }
+        val nav = WNavigationController(window)
+        nav.setRoot(InAppBrowserVC(context, config))
+        window.present(nav)
     }
 
     internal fun createCell(cellType: WCell.Type): WCell = when (cellType) {
         SEARCH_MATCH_CELL -> SearchBestMatchCell(context, SearchHistoryCell(context))
+
+        SEARCH_BEST_RECENT_SEARCH_CELL ->
+            SearchBestMatchCell(context, SearchHistoryCell(context)).apply {
+                addClearAllButton(titleLabel)
+            }
 
         SEARCH_SECTION_CELL -> SearchSectionCell(context)
 
@@ -734,14 +727,23 @@ class SearchVC(
             SearchChatHintCell(context, onTap = { hint -> openAgent(hint) })
 
         SEARCH_RECENT_CHAT_CELL ->
-            SearchRecentChatCell(context, onTap = ::openRecentChat, onStart = { openAgent("") })
+            SearchRecentChatCell(
+                context,
+                onTap = { open(SearchTarget.Chat(it)) },
+                onStart = { openAgent("") }
+            )
 
-        SEARCH_COLLECTIBLE_CELL -> SearchCollectibleCell(context, onTap = { match ->
-            openCollectible(match)
-        })
+        SEARCH_BEST_CHAT_CELL ->
+            SearchBestMatchCell(context, createCell(SEARCH_RECENT_CHAT_CELL))
+
+        SEARCH_LOADING_CELL -> SearchLoadingCell(context)
+
+        SEARCH_RETRY_CELL -> SearchRetryCell(context)
+
+        SEARCH_COLLECTIBLE_CELL -> SearchCollectibleCell(context, onTap = ::open)
 
         SEARCH_TOKEN_CELL -> TokenCell(context, TokensVC.Mode.HOME, compact = true).apply {
-            onTap = { tokenBalance -> openToken(tokenBalance) }
+            onTap = { tokenBalance -> open(SearchTarget.Token(tokenBalance)) }
         }
 
         SEARCH_FUTURES_MARKET_CELL -> TokenCell(context, TokensVC.Mode.HOME, compact = true)
@@ -752,7 +754,7 @@ class SearchVC(
         )
 
         SEARCH_ADDON_MATCH_CELL -> searchAddonRows.makeCell(context) { match ->
-            resultNavigationController?.let { searchAddonRows.open(match, this, it) }
+            open(SearchTarget.AddonMatch(match))
         }
 
         SEARCH_ALL_ADDON_MATCHES_CELL -> SearchItemCell(
@@ -778,7 +780,7 @@ class SearchVC(
         SEARCH_BEST_TOKEN_CELL -> SearchBestMatchCell(
             context,
             TokenCell(context, TokensVC.Mode.HOME, compact = true).apply {
-                onTap = { tokenBalance -> openToken(tokenBalance) }
+                onTap = { tokenBalance -> open(SearchTarget.Token(tokenBalance)) }
             }
         )
 
@@ -786,31 +788,28 @@ class SearchVC(
             context,
             SearchWalletCell(
                 context,
-                onTapOwnWallet = { match -> openOwnWallet(match) },
-                onTapWalletInfo = { match -> openWalletInfo(match) }
+                onTapOwnWallet = ::open,
+                onTapExternalWallet = ::open
             )
         )
 
-        SEARCH_BEST_RESOLVING_DOMAIN_CELL -> SearchBestMatchCell(
-            context,
-            SearchResolvingDomainCell(context)
-        )
+        SEARCH_BEST_LOADING_CELL -> SearchBestMatchCell(context, SearchLoadingCell(context))
 
         SEARCH_BEST_DAPP_CELL -> SearchBestMatchCell(
             context,
-            SearchDappCell(context, onTap = ::openDapp)
+            SearchDappCell(context, onTap = ::open)
         )
 
         SEARCH_BEST_NFT_CELL -> SearchBestMatchCell(
             context,
-            SearchCollectibleCell(context, onTap = { match -> openCollectible(match) })
+            SearchCollectibleCell(context, onTap = ::open)
         )
 
-        SEARCH_APP_ITEM_CELL -> SearchAppItemCell(context, onTap = ::openAppEntry)
+        SEARCH_APP_ITEM_CELL -> SearchAppItemCell(context, onTap = { open(SearchTarget.App(it)) })
 
         SEARCH_BEST_APP_ITEM_CELL -> SearchBestMatchCell(
             context,
-            SearchAppItemCell(context, onTap = ::openAppEntry)
+            SearchAppItemCell(context, onTap = { open(SearchTarget.App(it)) })
         )
 
         SEARCH_BEST_AGENT_CELL -> SearchBestMatchCell(
@@ -843,58 +842,51 @@ class SearchVC(
 
         SEARCH_WALLET_CELL -> SearchWalletCell(
             context,
-            onTapOwnWallet = { match -> openOwnWallet(match) },
-            onTapWalletInfo = { match -> openWalletInfo(match) }
+            onTapOwnWallet = ::open,
+            onTapExternalWallet = ::open
         )
 
-        RECENT_SEARCH_TITLE_CELL -> {
-            HeaderCell(context).apply {
-                titleLabel.setStyle(14f, WFont.Medium)
-                val clearAllButton = object : WLabel(context) {
-                    private val ripple = WRippleDrawable.create(20f.dp)
-
-                    init {
-                        background = ripple
-                    }
-
-                    override fun updateTheme() {
-                        super.updateTheme()
-                        ripple.rippleColor = WColor.TintRipple.color
-                    }
-                }.apply {
-                    text = LocaleController.getString("Clear All")
-                    setStyle(14f, WFont.Regular)
-                    setTextColor(WColor.Tint)
-                    setPadding(12.dp, 4.dp, 12.dp, 4.dp)
-                    setOnClickListener {
-                        ExploreHistoryStore.clearSearchHistory()
-                        searchResult?.let { result ->
-                            updateSearchResult(result.copy(recentSearches = emptyList()))
-                        }
-                    }
-                    tag = CLEAR_ALL_BUTTON_TAG
-                    updateTheme()
-                }
-                addView(clearAllButton)
-                setConstraints {
-                    toEnd(clearAllButton, 8f)
-                    centerYToCenterY(clearAllButton, titleLabel)
-                }
-            }
+        RECENT_SEARCH_TITLE_CELL -> HeaderCell(context).apply {
+            titleLabel.setStyle(14f, WFont.Medium)
+            addClearAllButton(titleLabel)
         }
 
         SEARCH_TITLE_CELL -> HeaderCell(context)
 
-        SEARCH_SEARCHED_CELL -> SearchItemCell(context, onTap = { history ->
-            sendOut(history) { openSearchedQuery(history) }
-        })
-
-        SEARCH_DAPP_CELL -> SearchDappCell(context, onTap = ::openDapp)
+        SEARCH_DAPP_CELL -> SearchDappCell(context, onTap = ::open)
 
         SEARCH_NOTE_CELL -> SearchNoteCell(context)
 
         SEARCH_HISTORY_CELL -> SearchHistoryCell(context)
 
         else -> throw IllegalStateException("Unexpected search cell type: $cellType")
+    }
+
+    /** Puts "Clear All", which removes every past search, at the end of the header with [titleLabel] */
+    private fun WCell.addClearAllButton(titleLabel: WLabel) {
+        val clearAllButton = object : WLabel(context) {
+            private val ripple = WRippleDrawable.create(20f.dp)
+
+            init {
+                background = ripple
+            }
+
+            override fun updateTheme() {
+                super.updateTheme()
+                ripple.rippleColor = WColor.TintRipple.color
+            }
+        }.apply {
+            text = LocaleController.getString("Clear All")
+            setStyle(14f, WFont.Regular)
+            setTextColor(WColor.Tint)
+            setPadding(12.dp, 4.dp, 12.dp, 4.dp)
+            setOnClickListener { clearRecentSearches() }
+            updateTheme()
+        }
+        addView(clearAllButton)
+        setConstraints {
+            toEnd(clearAllButton, 8f)
+            centerYToCenterY(clearAllButton, titleLabel)
+        }
     }
 }

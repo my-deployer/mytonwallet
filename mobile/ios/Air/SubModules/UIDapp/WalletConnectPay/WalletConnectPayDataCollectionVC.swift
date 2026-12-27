@@ -8,10 +8,10 @@ private let walletConnectPayDataCollectionHandlerName = "payDataCollectionComple
 
 private let walletConnectPayDataCollectionScript = """
 (function() {
-  if (window.__mytonwalletWalletConnectPayDataCollection) {
+  if (window.__mywalletWalletConnectPayDataCollection) {
     return;
   }
-  window.__mytonwalletWalletConnectPayDataCollection = true;
+  window.__mywalletWalletConnectPayDataCollection = true;
 
   function normalize(data) {
     if (typeof data === 'string') {

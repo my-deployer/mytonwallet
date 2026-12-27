@@ -307,16 +307,18 @@ struct PendingCardMintsTests {
     func `a minted card replaces the existing background and accent on its account`() async throws {
         let db = try DatabaseQueue()
         try makeMigrator().migrate(db)
+        // Neither tested account is the current one, whose accent would recolor the app
+        let accounts = ["current", "minting", "other"].map {
+            MAccount(id: $0, title: $0, type: .mnemonic, byChain: ["ton": AccountChain(address: $0)])
+        }
         try await db.write { db in
-            for accountId in ["minting", "other"] {
-                try MAccount(id: accountId, title: accountId, type: .view, byChain: ["ton": AccountChain(address: accountId)]).insert(db)
-            }
+            for account in accounts { try account.insert(db) }
         }
         let settingsStore = AccountSettingsStore()
         await settingsStore.use(db: db)
         await withDependencies {
             $0[AccountSettingsStore.self] = settingsStore
-            $0.accountStore = _AccountStore(db: db)
+            $0.accountStore = _AccountStore.makePreview(accounts: accounts, selectedAccountId: "current")
         } operation: {
             let settings = settingsStore.for(accountId: "minting")
             let other = settingsStore.for(accountId: "other")
@@ -327,11 +329,15 @@ struct PendingCardMintsTests {
             other.setAccentColorNft(oldCard)
 
             let store = _NftStore()
-            store.installMwCardIfNeeded(accountId: "minting", nft: card())
+            store.installMyWalletCardIfNeeded(accountId: "minting", nft: card())
             #expect(settings.backgroundNft == oldCard)
             #expect(settings.accentColorNft == oldCard)
 
-            store.installMwCardIfNeeded(accountId: "minting", nft: card(), replacingCurrent: true)
+            settingsStore.walletCore(event: .updateWalletCard(.init(
+                accountId: "minting", ownerAddress: "minting", revision: 1, isPublic: false, status: .active, effects: [], nft: oldCard
+            )))
+            #expect(settings.walletCard?.revision == 1)
+            store.installMyWalletCardIfNeeded(accountId: "minting", nft: card(), replacingCurrent: true)
             #expect(settings.backgroundNft == card())
             #expect(settings.accentColorNft == card())
             settings.setAccentColorIndex(index: ACCENT_GOLD_INDEX, for: card())
@@ -380,7 +386,7 @@ struct PendingCardMintsTests {
     }
 
     private func card(address: String = "minted-card") -> ApiNft {
-        ApiNft(chain: .ton, address: address, collectionAddress: MW_CARDS_COLLECTION, isOnSale: false)
+        ApiNft(chain: .ton, address: address, collectionAddress: MYWALLET_CARDS_COLLECTION, isOnSale: false)
     }
 
     private func activity(

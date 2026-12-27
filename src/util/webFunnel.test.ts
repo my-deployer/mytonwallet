@@ -16,10 +16,10 @@ it.each([
   expect(getWebFunnelVisitId(search)).toBeNull();
 });
 
-async function loadOriginGate(isGram: boolean, env: string) {
-  const previous = { APP_ENV: process.env.APP_ENV, IS_GRAM_WALLET: process.env.IS_GRAM_WALLET };
+async function loadOriginGate(isGramWallet: boolean, env: string) {
+  const previous = { APP_ENV: process.env.APP_ENV, IS_GRAMWALLET: process.env.IS_GRAMWALLET };
   process.env.APP_ENV = env;
-  process.env.IS_GRAM_WALLET = isGram ? '1' : '0';
+  process.env.IS_GRAMWALLET = isGramWallet ? '1' : '0';
   try {
     let gate!: typeof isWebFunnelOrigin;
     await jest.isolateModulesAsync(async () => {
@@ -52,7 +52,7 @@ it.each([
   ['http://web.mywallet.io', false, 'production', false],
   ['https://web.mywallet.io:1235', false, 'production', false],
   ['http://localhost:1235', false, 'development', false],
-])('gates %s brand=%s env=%s', async (origin, isGram, env, expected) => {
-  const isAllowed = await loadOriginGate(isGram, env);
+])('gates %s brand=%s env=%s', async (origin, isGramWallet, env, expected) => {
+  const isAllowed = await loadOriginGate(isGramWallet, env);
   expect(isAllowed(origin)).toBe(expected);
 });

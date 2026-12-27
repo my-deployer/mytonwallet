@@ -11,7 +11,7 @@ import type {
   AgentThreadSummaryV2,
 } from '../../api/agentV2/protocol/types';
 import type { AgentV2StarterHintEntryPoint } from '../../api/agentV2/types';
-import type { AgentOpenRequest, GlobalState } from '../../global/types';
+import type { AgentOpenRequest, AnimationLevel, GlobalState } from '../../global/types';
 import type { AgentV2Screen, AgentV2ThreadDeletion, ChatSelection } from '../../util/agent/agentV2LocalState';
 import type { AgentConversationSessionStore } from '../agent/AgentConversationShell';
 import type { AgentV2ChatTarget } from '../agent/hooks/useAgentV2Messages';
@@ -21,7 +21,7 @@ import type { AgentListSupportEntryPoint } from './AgentThreadList';
 import { ANIMATION_LEVEL_MIN, IS_EXTENSION, SUPPORT_USERNAME } from '../../config';
 import { requestMeasure } from '../../lib/fasterdom/fasterdom';
 import { getIsAgentV2SupportEntryVisible } from '../../global/agentV2/uiCapabilities';
-import { selectIsAgentSupportEntryPointEnabled } from '../../global/selectors';
+import { selectIsAgentSnowAvailable, selectIsAgentSupportEntryPointEnabled } from '../../global/selectors';
 import { getAgentNewsFeedLocale } from '../../util/agent/agentNewsFeedLocale';
 import {
   announceAgentV2ThreadDeletion,
@@ -70,6 +70,7 @@ import useForceUpdate from '../../hooks/useForceUpdate';
 import useHideHomeToolbar from '../../hooks/useHideHomeToolbar';
 import useHistoryBack from '../../hooks/useHistoryBack';
 import useHomeToolbarLook from '../../hooks/useHomeToolbarLook';
+import useIsMotionDisabled from '../../hooks/useIsMotionDisabled';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useSyncEffect from '../../hooks/useSyncEffect';
@@ -102,6 +103,8 @@ interface StateProps {
   isSupportHeadsetEnabled: boolean;
   newsDiscussionRequest?: GlobalState['agentNewsDiscussionRequest'];
   openRequest?: AgentOpenRequest;
+  isSnowAvailable: boolean;
+  animationLevel: AnimationLevel;
 }
 
 /**
@@ -137,7 +140,7 @@ const KEYBOARD_HIDE_TIMEOUT_MS = 600;
 
 function AgentV2Chats({
   isActive, isNewsTab = false, hasWallet, isSupportConfigured, isSupportHintEnabled, isSupportHeadsetEnabled,
-  newsDiscussionRequest, openRequest, reselectRef, onScroll, onReady,
+  newsDiscussionRequest, openRequest, isSnowAvailable, animationLevel, reselectRef, onScroll, onReady,
 }: OwnProps & StateProps) {
   const screen: AgentV2Screen = isNewsTab ? 'news' : 'agent';
   const localState = useRef(getAgentV2LocalState()).current;
@@ -146,6 +149,7 @@ function AgentV2Chats({
     showError, switchToWallet, clearAgentNewsDiscussionRequest, clearAgentOpenRequest, resumeSearch,
   } = getActions();
   const lang = useLang();
+  const isMotionDisabled = useIsMotionDisabled(animationLevel);
   const stackRef = useRef<HTMLDivElement>();
   const reselectThreadListRef = useRef<NoneToVoidFunction>();
   const scrollNewsToLatestRef = useRef<NoneToVoidFunction>();
@@ -1222,6 +1226,7 @@ function AgentV2Chats({
         canRequestSupport={canRequestSupport}
         isSupportHintHidden={!isSupportHintEnabled}
         isSupportHeadsetHidden={!isSupportHeadsetEnabled}
+        isSnowHintOffered={isSnowAvailable && !isMotionDisabled}
         onLoadMore={loadMore}
         onRetry={retry}
         onRename={setRenamingThread}
@@ -1313,6 +1318,8 @@ export default memo(withGlobal<OwnProps>((global): StateProps => ({
   isSupportHeadsetEnabled: selectIsAgentSupportEntryPointEnabled(global, 'agentChatListHeadset'),
   newsDiscussionRequest: global.agentNewsDiscussionRequest,
   openRequest: global.agentOpenRequest,
+  isSnowAvailable: selectIsAgentSnowAvailable(global),
+  animationLevel: global.settings.animationLevel,
 }))(AgentV2Chats));
 
 /**

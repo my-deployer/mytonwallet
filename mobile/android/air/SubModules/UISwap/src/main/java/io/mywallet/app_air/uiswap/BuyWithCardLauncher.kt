@@ -51,6 +51,7 @@ object BuyWithCardLauncher {
     fun buyWithCardUrl(
         chain: String,
         baseCurrency: MBaseCurrency,
+        buyUsdc: String? = null,
         onReceive: (url: String?, error: MBridgeError?) -> Unit
     ) {
         when (baseCurrency) {
@@ -75,7 +76,8 @@ object BuyWithCardLauncher {
                             addressByChain =
                                 AccountStore.activeAccount?.addressByChain ?: emptyMap(),
                             theme = activeTheme,
-                            currency = baseCurrency.currencyCode
+                            currency = baseCurrency.currencyCode,
+                            buyUsdc = buyUsdc
                         )
                     )
                 ) { result, error ->
@@ -89,12 +91,15 @@ object BuyWithCardLauncher {
 
     /**
      * Asks for the provider terms and opens the widget. The allowed currencies and [canOpen] are
-     * checked again on Continue, since either may change while the dialog is open
+     * checked again on Continue, since either may change while the dialog is open. [buyUsdc] is read
+     * when the checkout is requested and again when it arrives: the checkout sells the amount it was
+     * requested for, so an amount edited meanwhile leaves it closed
      */
     fun open(
         caller: WeakReference<WViewController>,
         chain: String,
         baseCurrency: MBaseCurrency,
+        buyUsdc: () -> String? = { null },
         canOpen: () -> Boolean = { true },
         onLoadingChange: (isLoading: Boolean) -> Unit = {}
     ) {
@@ -109,9 +114,11 @@ object BuyWithCardLauncher {
                 caller.get()?.showError(MBridgeError.Type.SERVER_ERROR)
                 return@requestConsent
             }
+            val requestedUsdc = buyUsdc()
             onLoadingChange(true)
-            buyWithCardUrl(chain, baseCurrency) { url, error ->
+            buyWithCardUrl(chain, baseCurrency, requestedUsdc) { url, error ->
                 onLoadingChange(false)
+                if (buyUsdc() != requestedUsdc) return@buyWithCardUrl
                 val context = caller.get()?.context
                 if (context != null && url != null) {
                     CustomTabsBrowser.open(context, url)

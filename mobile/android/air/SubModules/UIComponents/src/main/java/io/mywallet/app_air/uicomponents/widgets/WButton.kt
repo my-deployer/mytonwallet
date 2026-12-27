@@ -148,6 +148,14 @@ class WButton(context: Context) :
             updateColors()
         }
 
+    // The surface under a floating `Primary` or `Destructive` button. A disabled fill blends the tint with it and stays
+    // opaque, so content scrolled under the button never shows through; without it, the fill is the translucent tint.
+    var surfaceColor: WColor? = null
+        set(value) {
+            field = value
+            updateColors()
+        }
+
     private val animator = ReplaceAnimator<Item>(
         { invalidate() },
         AnimatorUtils.DECELERATE_INTERPOLATOR,
@@ -479,6 +487,13 @@ class WButton(context: Context) :
             tint,
             isEnabledAnimator.floatValue
         )
+        val fillColor = surfaceColor?.let { surface ->
+            fromToArgb(
+                fromToArgb(surface.color, tint, 0.5f),
+                tint,
+                isEnabledAnimator.floatValue
+            )
+        } ?: tintColor
         val type = type
 
         val errorBackgroundColor = when (type) {
@@ -501,7 +516,7 @@ class WButton(context: Context) :
 
         val backgroundColor = fromToArgb(
             when (type) {
-                is Type.Primary, Type.Destructive -> tintColor
+                is Type.Primary, Type.Destructive -> fillColor
 
                 is Type.Secondary -> type.backgroundBaseColor?.let { base ->
                     fromToArgb(base.color, tintColor, 0.1f)

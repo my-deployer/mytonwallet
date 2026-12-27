@@ -1,45 +1,124 @@
+import type { ApiAddressInfo, ApiChain, ApiNetwork } from '../../../api/types';
 import type { Account } from '../../../global/types';
-import type { TokenType } from '../../../util/tokenSearch';
+import type { SearchField } from '../../../util/search/searchEngine';
+import type { SearchResult } from '../types';
 
 import { getSupportedChains } from '../../../util/chain';
-import { isValidAddressOrDomain } from '../../../util/isValidAddress';
+import { isValidDomain, normalizeTypedAddress } from '../../../util/isValidAddress';
 import { getHasSecretPart } from '../../../util/secretPhrase';
+import { getContractTokenId, getWalletId } from './resultIdentity';
 
-/** The networks that accept the text as an address or a domain, in the order that decides the network of an address */
-export function getAddressChains(addressOrDomain: string) {
-  return getSupportedChains().filter((chain) => isValidAddressOrDomain(addressOrDomain, chain));
+type ExternalWallet = Extract<SearchResult, { kind: 'externalWallet' }>;
+type TextByChain = Partial<Record<ApiChain, string>>;
+
+/** A typed address or domain */
+export interface AddressQuery {
+  /** As typed */
+  text: string;
+  /** Absent for an address */
+  domain?: string;
+  /** What to look up on each chain. Empty for an address of the other network. */
+  textByChain: TextByChain;
 }
 
-/**
- * The query to look up as a wallet and as a token contract, or an empty string when the search already knows what the
- * query names: an address or a domain of the user's wallets, or the address of a token in the catalog on a network of
- * the current wallet. The search leaves out tokens of other networks, so their addresses are looked up.
- * The comparison ignores case, as the search itself does.
- *
- * A domain made of a part of a secret phrase, with its words joined by hyphens or dots, is never looked up, so the
- * words never leave the device.
- */
-export function getLookupAddress(
-  query: string,
-  accounts: Array<[string, Account]>,
-  currentAccount?: Account,
-  catalogTokens?: TokenType[],
-) {
-  const address = query.trim();
-  const normalizedAddress = address.toLowerCase();
-  if (!getAddressChains(address).length || getHasSecretPart(address)) return '';
+export type AddressInfoByChain = Partial<Record<ApiChain, ApiAddressInfo>>;
 
-  const isKnown = (currentAccount && getHasIdentifier(currentAccount, normalizedAddress))
-    || accounts.some(([, account]) => getHasIdentifier(account, normalizedAddress))
-    || catalogTokens?.some(({ chain, tokenAddress }) => (
-      Boolean(currentAccount && chain in currentAccount.byChain) && tokenAddress?.toLowerCase() === normalizedAddress
-    ));
-
-  return isKnown ? '' : address;
+/** The wallets and the token contracts at the typed address */
+export interface AddressMatch {
+  /** Lets the search find them by the typed text */
+  field: SearchField;
+  walletIds: Set<string>;
+  tokenIds: Set<string>;
 }
 
-function getHasIdentifier(account: Account, normalizedValue: string) {
-  return Object.values(account.byChain).some(({ address, domain }) => (
-    address.toLowerCase() === normalizedValue || domain?.toLowerCase() === normalizedValue
-  ));
+export function parseAddressQuery(query: string, network: ApiNetwork): AddressQuery | undefined {
+  const text = query.trim();
+  const addressQuery = parseAddress(text, network) ?? parseDomain(text);
+
+  // The typed text is checked, as an address in another spelling can hide a private key
+  return addressQuery && !getHasSecretPart(text) ? addressQuery : undefined;
+}
+
+export function getIsDomain(text: string) {
+  return parseDomain(text) !== undefined;
+}
+
+export function buildAddressMatch(
+  { text, domain, textByChain }: AddressQuery,
+  infoByChain: AddressInfoByChain,
+  accountChains: Account['byChain'] = {},
+): AddressMatch {
+  const walletIds = new Set<string>();
+  const tokenIds = new Set<string>();
+  const typedAddresses = domain ? [] : Object.entries(textByChain) as [ApiChain, string][];
+
+  for (const [chain, address] of [...typedAddresses, ...getResolvedAddresses(infoByChain)]) {
+    walletIds.add(getWalletId(chain, address));
+
+    const tokenId = chain in accountChains ? getContractTokenId(chain, address) : undefined;
+    if (tokenId) tokenIds.add(tokenId);
+  }
+
+  return { field: { kind: domain ? 'domain' : 'address', value: text }, walletIds, tokenIds };
+}
+
+/** The wallets to view: the saved ones are left out, and the chains that share an address share a wallet */
+export function buildExternalWallets(
+  { domain }: AddressQuery, infoByChain: AddressInfoByChain, accounts: Array<[string, Account]>,
+): ExternalWallet[] {
+  const savedWalletIds = new Set(accounts.flatMap(([, account]) => getAccountWalletIds(account)));
+  const walletsById = new Map<string, ExternalWallet>();
+
+  for (const [chain, address, addressName] of getResolvedAddresses(infoByChain)) {
+    const id = getWalletId(chain, address);
+    if (savedWalletIds.has(id)) continue;
+
+    const wallet = walletsById.get(id);
+    if (wallet) {
+      wallet.chains.push(chain);
+      wallet.addressName ??= addressName;
+    } else {
+      walletsById.set(id, { kind: 'externalWallet', chains: [chain], address, addressName, domain });
+    }
+  }
+
+  return [...walletsById.values()];
+}
+
+export function getAccountWalletIds({ byChain }: Account) {
+  return (Object.keys(byChain) as ApiChain[]).map((chain) => getWalletId(chain, byChain[chain]!.address));
+}
+
+function parseAddress(text: string, network: ApiNetwork): AddressQuery | undefined {
+  const textByChain = normalizeByChain(text, network);
+  const isAddress = [textByChain, normalizeByChain(text, network === 'mainnet' ? 'testnet' : 'mainnet')]
+    .some((addressByChain) => Object.keys(addressByChain).length);
+
+  return isAddress ? { text, textByChain } : undefined;
+}
+
+function normalizeByChain(text: string, network: ApiNetwork): TextByChain {
+  const textByChain: TextByChain = {};
+  for (const chain of getSupportedChains()) {
+    const address = normalizeTypedAddress(text, chain, network);
+    if (address) textByChain[chain] = address;
+  }
+
+  return textByChain;
+}
+
+function parseDomain(text: string): AddressQuery | undefined {
+  const domain = text.toLowerCase();
+  const chains = getSupportedChains().filter((chain) => isValidDomain(domain, chain));
+
+  return chains.length ? { text, domain, textByChain: Object.fromEntries(chains.map((chain) => [chain, domain])) }
+    : undefined;
+}
+
+function getResolvedAddresses(infoByChain: AddressInfoByChain) {
+  return getSupportedChains().flatMap((chain): [ApiChain, string, string | undefined][] => {
+    const { resolvedAddress, addressName } = infoByChain[chain] ?? {};
+
+    return resolvedAddress ? [[chain, resolvedAddress, addressName || undefined]] : [];
+  });
 }

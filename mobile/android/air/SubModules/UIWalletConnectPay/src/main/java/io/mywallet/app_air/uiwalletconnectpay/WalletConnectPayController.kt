@@ -4,6 +4,7 @@ import androidx.lifecycle.lifecycleScope
 import io.mywallet.app_air.ledger.screens.ledgerConnect.LedgerConnectVC
 import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WWindow
+import io.mywallet.app_air.uicomponents.base.showAlert
 import io.mywallet.app_air.uipasscode.ProtectedActionAuth
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeConfirmVC
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeViewState
@@ -113,18 +114,21 @@ class WalletConnectPayController(private val window: WWindow) : WalletCore.Updat
             window,
             merchant = update.merchant,
             token = payment?.token,
-            amount = payment?.amount
+            amount = payment?.amount,
+            prefix = LocaleController.getString("Send to")
         )
         var confirmed = false
         val onCancel = { if (!confirmed) cancel(update.promiseId) }
 
         if (account.isHardware) {
-            val tonAddress =
-                checkNotNull(account.tonAddress) { "Hardware account without TON address" }
+            // Pay offers only the chains whose addresses the account has
+            val address = checkNotNull(account.byChain[update.operationChain]?.address) {
+                "Hardware account without ${update.operationChain} address"
+            }
             val ledgerVC = LedgerConnectVC(
                 window,
                 LedgerConnectVC.Mode.ConnectToSubmitTransfer(
-                    tonAddress,
+                    address,
                     signData = LedgerConnectVC.SignData.SignWalletConnectPayTransfers(
                         update.accountId,
                         update
@@ -214,12 +218,19 @@ class WalletConnectPayController(private val window: WWindow) : WalletCore.Updat
         val title = LocaleController.getString("Sign Data")
 
         if (account.isHardware) {
-            val tonAddress =
-                checkNotNull(account.tonAddress) { "Hardware account without TON address" }
+            LedgerConnectVC.messageSigningRefusal(update.operationChain)?.let { refusal ->
+                signDataVC.stopSubmitting()
+                signDataVC.showAlert(LocaleController.getString("Error"), refusal)
+                return
+            }
+            // Pay offers only the chains whose addresses the account has
+            val address = checkNotNull(account.byChain[update.operationChain]?.address) {
+                "Hardware account without ${update.operationChain} address"
+            }
             val ledgerVC = LedgerConnectVC(
                 window,
                 LedgerConnectVC.Mode.ConnectToSubmitTransfer(
-                    tonAddress,
+                    address,
                     signData = LedgerConnectVC.SignData.SignWalletConnectPaySignData(
                         update.accountId,
                         update

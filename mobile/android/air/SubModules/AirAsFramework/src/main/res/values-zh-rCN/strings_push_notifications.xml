@@ -37,4 +37,8 @@
   <string name="push_domain_expires_today">您的域名 %1$s 将于今天过期。请续订以免失去访问权限</string>
   <string name="push_domain_expires_tomorrow">您的域名 %1$s 将于明天过期。请续订以免失去访问权限</string>
   <string name="push_domain_expires_in_days">您的域名 %1$s 将于 %2$s 天后过期。请续订以免失去访问权限</string>
+  <string name="push_perps_position_liquidated">您的 %1$s 仓位已被强平</string>
+  <string name="push_perps_position_partially_liquidated">您的 %1$s 仓位已被部分强平</string>
+  <string name="push_year_recap_title">您的 %1$s 年度回顾</string>
+  <string name="push_year_recap_body">兑换、转账、质押及更多。</string>
 </resources>

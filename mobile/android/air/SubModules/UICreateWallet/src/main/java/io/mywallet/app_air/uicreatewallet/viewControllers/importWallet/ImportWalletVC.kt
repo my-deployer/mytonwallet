@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.View.TEXT_ALIGNMENT_CENTER
 import android.view.ViewGroup
@@ -80,6 +81,8 @@ class ImportWalletVC(
     WEditText.Delegate {
     @Suppress("PropertyName")
     override val TAG = "ImportWallet"
+
+    override val protectFromScreenRecord = true
 
     override val shouldDisplayTopBar = false
     override val ignoreSideGuttering = true
@@ -281,8 +284,20 @@ class ImportWalletVC(
                 WeakReference(wordInputView.textField)
             v.addView(wordInputView, ConstraintLayout.LayoutParams(WRAP_CONTENT, 48.dp))
             wordInputViews.add(wordInputView)
-            wordInputView.textField.setOnEditorActionListener { _, actionId, _ ->
-                when (actionId) {
+            wordInputView.textField.setOnEditorActionListener { _, actionId, event ->
+                // The key up of a hardware Enter goes to whichever field has the focus by then, so the
+                // field acts on the key up alone. `TextView` calls this on the key up only when the key
+                // down was consumed.
+                if (event != null && (event.action == KeyEvent.ACTION_DOWN || event.isCanceled)) {
+                    return@setOnEditorActionListener true
+                }
+                // A hardware Enter can come with `IME_NULL`, depending on the Android version
+                val action = if (event == null) {
+                    actionId
+                } else {
+                    wordInputView.textField.imeOptions and EditorInfo.IME_MASK_ACTION
+                }
+                when (action) {
                     EditorInfo.IME_ACTION_NEXT -> {
                         wordInputViews.getOrNull(wordNumber)?.textField?.requestFocus()
                         true

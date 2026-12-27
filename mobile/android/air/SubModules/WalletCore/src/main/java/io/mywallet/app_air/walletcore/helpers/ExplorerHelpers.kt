@@ -5,7 +5,7 @@ import androidx.core.net.toUri
 import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
-import io.mywallet.app_air.walletcore.MW_CARDS_COLLECTION
+import io.mywallet.app_air.walletcore.MYWALLET_CARDS_COLLECTION
 import io.mywallet.app_air.walletcore.models.IInAppBrowser
 import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
 import io.mywallet.app_air.walletcore.models.MAccount
@@ -85,7 +85,7 @@ class ExplorerHelpers {
             return explorers.filter { it.isMessageHashSupported }.ifEmpty { explorers }
         }
 
-        fun mwScanUrl(network: MBlockchainNetwork, uriBuilder: Uri.Builder): String {
+        fun universalShortUrl(network: MBlockchainNetwork, uriBuilder: Uri.Builder): String {
             uriBuilder
                 .scheme("https")
                 .authority(ApplicationContextHolder.universalShortUrlHost)
@@ -103,13 +103,13 @@ class ExplorerHelpers {
 
         fun getgemsUrl(network: MBlockchainNetwork): String = MMarketplace.Getgems.homeUrl(network)
 
-        fun getMwCardsUrl(network: MBlockchainNetwork): String =
-            "${getgemsUrl(network)}collection/$MW_CARDS_COLLECTION"
+        fun getMyWalletCardsUrl(network: MBlockchainNetwork): String =
+            "${getgemsUrl(network)}collection/$MYWALLET_CARDS_COLLECTION"
 
         fun defaultNftMarketplace(account: MAccount): MMarketplace =
             MMarketplace.defaultForEmptyAssets(
                 account = account,
-                isGramWallet = ApplicationContextHolder.isGramApp
+                isGramWallet = ApplicationContextHolder.isGramWallet
             )
     }
 }

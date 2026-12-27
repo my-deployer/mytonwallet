@@ -6,7 +6,6 @@ import android.text.TextPaint
 import android.text.style.ClickableSpan
 import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.Toast
 import io.mywallet.app_air.icons.R
 import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.commonViews.KeyValueRowView
@@ -16,6 +15,7 @@ import io.mywallet.app_air.uicomponents.helpers.ClipboardHelpers
 import io.mywallet.app_air.uicomponents.helpers.FontManager
 import io.mywallet.app_air.uicomponents.helpers.HapticType
 import io.mywallet.app_air.uicomponents.helpers.Haptics
+import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.uicomponents.widgets.menu.WMenuPopup
 import io.mywallet.app_air.uicomponents.widgets.menu.WMenuPopup.BackgroundStyle
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
@@ -52,7 +52,7 @@ internal fun WViewController.futuresTransferIdRow(
             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
         )
     }
-    val row = KeyValueRowView(context, LocaleController.getString("Transfer ID"), value)
+    val row = KeyValueRowView(context, LocaleController.getString("Operation ID"), value)
     value.setSpan(
         object : ClickableSpan() {
             override fun onClick(widget: View) {
@@ -103,11 +103,7 @@ private fun WViewController.presentTransferIdMenu(
             WMenuPopup.Item(R.drawable.ic_copy_30, LocaleController.getString("Copy")) {
                 if (ClipboardHelpers.copyToClipboard(context, "", transferId)) {
                     Haptics.play(context, HapticType.LIGHT_TAP)
-                    Toast.makeText(
-                        context,
-                        LocaleController.getString("Copied"),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    ToastHelper.showCopied(context, LocaleController.getString("Copied"))
                 }
             }
         ),

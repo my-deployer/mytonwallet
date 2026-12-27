@@ -29,8 +29,8 @@ uniform float materialBevel;
 uniform float materialEmboss;
 uniform float materialDepth;
 uniform float2 materialTilt;
-uniform float gramAngle;
-uniform float gramEnergy;
+uniform float gramwalletAngle;
+uniform float gramwalletEnergy;
 float sat(float v) { return clamp(v,0.0,1.0); }
 float3 sat(float3 v) { return clamp(v,0.0,1.0); }
 float3 linear(float3 c) { return float3(c.r<=.04045?c.r/12.92:pow((c.r+.055)/1.055,2.4),c.g<=.04045?c.g/12.92:pow((c.g+.055)/1.055,2.4),c.b<=.04045?c.b/12.92:pow((c.b+.055)/1.055,2.4)); }
@@ -118,7 +118,7 @@ float cardTelegramLightField(float2 uv) {
     float2 perpendicular = float2(-idleDirection.y, idleDirection.x);
     // CardSurfaceLight already carries normalized and smoothed screen tilt.
     // Convert UIKit's downward Y into the material's upward Y.
-    float angle=gramAngle;
+    float angle=gramwalletAngle;
     float c = cos(angle), s = sin(angle);
     float2 keyDirection = float2(idleDirection.x * c - idleDirection.y * s,
                                 idleDirection.x * s + idleDirection.y * c);
@@ -140,7 +140,7 @@ float cardTelegramLightField(float2 uv) {
     float lobeBalance = mix(0.72, 1.0, 0.5 + 0.5 * dot(radial, keyDirection));
     // Regularize only the subpixel center, avoiding a directional pinprick.
     float centerAA = smoothstep(0.0, 2.0 / max(size.x, 1.0), radius);
-    return mix(0.086, field * lobeBalance, centerAA) * baseWidth / wedgeWidth * gramEnergy;
+    return mix(0.086, field * lobeBalance, centerAA) * baseWidth / wedgeWidth * gramwalletEnergy;
 }
 
 

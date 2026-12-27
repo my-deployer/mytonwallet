@@ -41,8 +41,29 @@ final class ActivityDetailsViewModel {
     let accountContext: AccountContext
     let context: ActivityDetailsContext
 
-    init(activity: ApiActivity, accountSource: AccountSource, detailsExpanded: Bool, scrollingDisabled: Bool, context: ActivityDetailsContext) {
+    /// The activity a success toast kept, when the screen opened on the row that took its place. Repeat follows it, as
+    /// rows of one message share a hash and that row may be another one.
+    private let sentActivity: ApiActivity?
+
+    var activityToRepeat: ApiActivity {
+        guard case .transaction(var sent) = sentActivity else { return sentActivity ?? activity }
+        // Repeat of a stake opens Earn by its token, which only the settled row may name
+        guard !sent.isStaking, let settled = activity.transaction else { return activity }
+        // The whole TON balance arrives short of the fee, and Repeat could not pay that on top
+        sent.amount = settled.amount
+        return .transaction(sent)
+    }
+
+    init(
+        activity: ApiActivity,
+        sentActivity: ApiActivity? = nil,
+        accountSource: AccountSource,
+        detailsExpanded: Bool,
+        scrollingDisabled: Bool,
+        context: ActivityDetailsContext
+    ) {
         self.activity = activity
+        self.sentActivity = sentActivity
         self.accountContext = AccountContext(source: accountSource)
         self.detailsExpanded = detailsExpanded
         self.scrollingDisabled = scrollingDisabled
@@ -160,7 +181,7 @@ final class ActivityDetailsViewModel {
               transaction.isIncoming,
               let activityNft = transaction.nft,
               let nft = NftStore.getNft(accountId: accountContext.accountId, nftId: activityNft.id)?.nft,
-              nft.isMwCard else { return nil }
+              nft.isMyWalletCard else { return nil }
         if let ownerAddress = nft.ownerAddress?.nilIfEmpty,
            let accountAddress = accountContext.account.getAddress(chain: nft.chain)?.nilIfEmpty {
             let isOwned = nft.chain.isEvm

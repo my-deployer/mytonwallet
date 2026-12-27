@@ -84,6 +84,7 @@ function SearchDictation({
             phase={strip.phase}
             elapsedMs={elapsedMs}
             peakLevel={dictation.peakLevel}
+            preview={dictation.preview}
             holdZone={strip.holdZone}
           />
         </div>

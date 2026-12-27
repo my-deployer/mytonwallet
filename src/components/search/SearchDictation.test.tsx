@@ -2,6 +2,7 @@ import React, { useRef } from '../../lib/teact/teact';
 import TeactDOM from '../../lib/teact/teact-dom';
 
 import type { DictationRecorder, DictationRecording } from '../agent/helpers/dictationRecorder';
+import type { SearchDictationHold } from './hooks/useSearchDictationRequest';
 
 import { pause } from '../../util/schedulers';
 import { waitForCondition } from '../../../tests/util/async';
@@ -18,7 +19,7 @@ jest.mock('../agent/AgentVoiceRibbon', () => ({ __esModule: true, default: () =>
 jest.mock('../../api', () => ({ callApi: jest.fn() }));
 jest.mock('../../global', () => ({
   ...jest.requireActual('../../global'),
-  getActions: () => ({ showToast: jest.fn(), openSearch: mockOpenSearch }),
+  getActions: () => ({ showToast: jest.fn() }),
 }));
 jest.mock('../../hooks/useLang', () => ({
   __esModule: true,
@@ -39,10 +40,9 @@ jest.mock('../agent/helpers/dictationRecorder', () => ({
 
 // Teact renders state changes on the next frame, and the effects of that render may change the state for one more
 const FRAME_MS = 60;
-const RECORDING: DictationRecording = { audio: 'GkXfow==', format: 'webm', hasSpeech: true };
+const RECORDING: DictationRecording = { id: 'test', audio: 'GkXfow==', format: 'webm', hasSpeech: true };
 const HIDDEN_CLASS_NAME = 'hiddenWhileDictating';
 
-const mockOpenSearch = jest.fn();
 const callApiMock = jest.mocked(callApi);
 const startRecorderMock = jest.mocked(startDictationRecorder);
 
@@ -65,7 +65,10 @@ function Field({ isSearchOpen, value = '', onChange }: {
   );
 }
 
-function Harness({ onTranscript = jest.fn() }: { onTranscript?: (text: string) => void } = {}) {
+function Harness({ hold, onTranscript = jest.fn() }: {
+  hold?: SearchDictationHold;
+  onTranscript?: (text: string) => void;
+} = {}) {
   const inputRef = useRef<HTMLInputElement>();
   const fieldRef = useRef<HTMLDivElement>();
 
@@ -73,6 +76,7 @@ function Harness({ onTranscript = jest.fn() }: { onTranscript?: (text: string) =
     <div ref={fieldRef}>
       <input ref={inputRef} />
       <SearchDictation
+        hold={hold}
         isStartRequested
         fieldRef={fieldRef}
         isOverCancel={false}
@@ -91,7 +95,6 @@ describe('SearchDictation', () => {
   beforeEach(() => {
     root = document.createElement('div');
     document.body.appendChild(root);
-    mockOpenSearch.mockClear();
     startRecorderMock.mockClear();
     startRecorderMock.mockResolvedValue({
       stop: jest.fn(() => Promise.resolve(RECORDING)), cancel: jest.fn(), pause: jest.fn(), resume: jest.fn(),
@@ -195,17 +198,12 @@ describe('SearchDictation', () => {
     await waitForCondition(() => document.activeElement === root.querySelector('input'));
   });
 
-  it('drops a hold released before the recording controls mount in the open search', async () => {
-    const onChange = jest.fn();
-    callApiMock.mockResolvedValueOnce(true);
-    TeactDOM.render(<Field isSearchOpen={false} onChange={onChange} />, root);
+  it('does not record for a hold released before the recording controls mount', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    TeactDOM.render(<Harness hold={{ controller, shouldFinish: true }} />, root);
     await pause(FRAME_MS * 2);
-    dispatchPointer(root.querySelector('button[aria-label="$agent_dictation_start"]')!, 'pointerdown');
-    await waitForCondition(() => mockOpenSearch.mock.calls.length === 1);
-    dispatchPointer(window, 'pointerup');
 
-    TeactDOM.render(<Field isSearchOpen onChange={onChange} />, root);
-    await pause(FRAME_MS * 2);
     expect(startRecorderMock).not.toHaveBeenCalled();
   });
 

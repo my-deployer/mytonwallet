@@ -15,11 +15,12 @@ jest.mock('../../common/swap', () => ({
 jest.mock('../../common/tokens', () => ({ sendUpdateTokens: jest.fn() }));
 jest.mock('../../common/txCallbacks', () => ({ txCallbacks: { runCallbacks: jest.fn() } }));
 jest.mock('../../common/websocket/balanceStream', () => ({
-  BalanceStream: jest.fn().mockImplementation(() => ({
+  BalanceStream: jest.fn().mockImplementation(({ wsClient, chain, address }) => ({
     onUpdate: jest.fn(),
     onLoadingChange: jest.fn(),
     start: jest.fn(),
-    destroy: jest.fn(),
+    markWalletActiveAndForcePoll: jest.fn(),
+    destroy: wsClient.watchWallets([{ chain, address }]).destroy,
   })),
 }));
 jest.mock('./util/socket', () => ({ getUtxoSocket: jest.fn() }));

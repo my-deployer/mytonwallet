@@ -32,8 +32,8 @@ import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
 import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
 import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 import io.mywallet.app_air.walletcore.WalletCore
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardTextType
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardTextType
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType
 import io.mywallet.app_air.walletcore.moshi.ApiNft
 import java.math.BigInteger
 import kotlin.math.roundToInt
@@ -146,7 +146,7 @@ class WalletCustomizationAvailableCardCell(context: Context, val cellWidth: Int)
         cellContainerView.addRippleEffect(WColor.BackgroundRipple.color, 12f.dp, 12f.dp)
         borderPaint.color = tintColor
         cardNft?.let {
-            val colors = cardNft?.metadata?.mwCardColors ?: return@let
+            val colors = cardNft?.metadata?.mywalletCardColors ?: return@let
             setLabelColors(colors.first, colors.second, drawGradient = true)
             return
         }
@@ -185,7 +185,7 @@ class WalletCustomizationAvailableCardCell(context: Context, val cellWidth: Int)
     fun updateCardImage() {
         artworkView.onArtworkChanged = { rendered ->
             radialGradientView.visibility =
-                if (cardNft?.metadata?.mtwCardType == ApiMwCardType.STANDARD && !rendered) {
+                if (cardNft?.metadata?.mtwCardType == ApiMyWalletCardType.STANDARD && !rendered) {
                     VISIBLE
                 } else {
                     GONE
@@ -195,8 +195,8 @@ class WalletCustomizationAvailableCardCell(context: Context, val cellWidth: Int)
         updateTheme()
 
         if (cardNft == null) {
-            val image = if (ApplicationContextHolder.isGramApp) {
-                R.drawable.img_card_gram_preview
+            val image = if (ApplicationContextHolder.isGramWallet) {
+                R.drawable.img_card_gramwallet_preview
             } else {
                 R.drawable.img_card
             }
@@ -207,9 +207,9 @@ class WalletCustomizationAvailableCardCell(context: Context, val cellWidth: Int)
             radialGradientView.visibility = GONE
             return
         }
-        if (cardNft?.metadata?.mtwCardType == ApiMwCardType.STANDARD) {
+        if (cardNft?.metadata?.mtwCardType == ApiMyWalletCardType.STANDARD) {
             radialGradientView.isTextLight =
-                cardNft?.metadata?.mtwCardTextType == ApiMwCardTextType.LIGHT
+                cardNft?.metadata?.mtwCardTextType == ApiMyWalletCardTextType.LIGHT
             radialGradientView.visibility = if (artworkView.hasArtwork) GONE else VISIBLE
         } else {
             radialGradientView.visibility = GONE

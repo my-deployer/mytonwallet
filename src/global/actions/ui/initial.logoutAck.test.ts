@@ -13,12 +13,18 @@ jest.mock('../../../util/PostMessageConnector', () => ({
   createExtensionConnector: () => ({ init: mockInit, request: mockRequest }),
 }));
 jest.mock('../../../util/windowProvider', () => ({ createWindowProviderForExtension: jest.fn() }));
-jest.mock('../../../util/chunkLoading', () => ({ reportApiChunkLoadError: jest.fn() }));
 jest.mock('../../../util/logs', () => ({
   ...jest.requireActual('../../../util/logs'), logDebugError: jest.fn(), logDebugApi: jest.fn(),
 }));
 jest.mock('../../../enclave', () => ({
-  enclave: { removeSecret: jest.fn(), reset: jest.fn(), importSecret: jest.fn(), duplicateSecret: jest.fn() },
+  enclave: {
+    prepareSecretRemovals: jest.fn(),
+    cancelSecretRemovals: jest.fn(),
+    removeSecret: jest.fn(),
+    reset: jest.fn(),
+    importSecret: jest.fn(),
+    duplicateSecret: jest.fn(),
+  },
 }));
 jest.mock('../../../util/agent/clearLegacyAgentStorage', () => ({ __esModule: true, default: jest.fn() }));
 jest.mock('../../../util/notificationSound', () => ({ initializeSounds: jest.fn() }));
@@ -46,7 +52,6 @@ function makeGlobal(ids: string[] = [MAIN, OTHER, TEST]): GlobalState {
     }])) },
     byAccountId: Object.fromEntries(ids.map((id) => [id, {}])),
     settings: { isTestnet: false, byAccountId: Object.fromEntries(ids.map((id) => [id, { pinnedItemIds: [id] }])) },
-    pushNotifications: { enabledAccounts: ids },
   } as unknown as GlobalState;
 }
 
@@ -67,8 +72,9 @@ beforeEach(() => {
   jest.mocked(setGlobal).mockImplementation((global) => jest.mocked(getGlobal).mockReturnValue(global));
   jest.mocked(getGlobal).mockReturnValue(makeGlobal());
   actions = {
-    showError: jest.fn(), afterSignIn: jest.fn(), afterSignOut: jest.fn(), init: jest.fn(),
-    deleteAllNotificationAccounts: jest.fn(), deleteNotificationAccount: jest.fn(), closeSettings: jest.fn(),
+    showError: (payload: any) => run('showError', payload), showDialog: jest.fn(),
+    afterSignIn: jest.fn(), afterSignOut: jest.fn(), init: jest.fn(),
+    closeSettings: jest.fn(),
     changeNetwork: jest.fn(), resetAuth: jest.fn(),
     switchAccount: jest.fn(({ accountId, newNetwork }) => switchAccount(getGlobal(), accountId, newNetwork)),
   };
@@ -83,27 +89,21 @@ it.each(['account', 'network', 'all'])('preserves UI and secrets after rejected 
   expect(getGlobal()).toBe(before);
   expect(enclave.removeSecret).not.toHaveBeenCalled();
   expect(enclave.reset).not.toHaveBeenCalled();
-  expect(actions.deleteAllNotificationAccounts).not.toHaveBeenCalled();
-  expect(actions.deleteNotificationAccount).not.toHaveBeenCalled();
   expect(actions.afterSignOut).not.toHaveBeenCalled();
   expect(actions.init).not.toHaveBeenCalled();
-  expect(actions.showError).toHaveBeenCalledTimes(1);
+  expect(actions.showDialog).toHaveBeenCalledTimes(1);
 });
 
 it.each(['account', 'network', 'all'])('allows retrying %s removal after an SDK error', async (level) => {
   mockRequest.mockRejectedValueOnce(failure);
   await run('signOut', { level, accountId: MAIN });
   await run('signOut', { level, accountId: MAIN });
-  const removedIds = level === 'account' ? [MAIN] : level === 'network' ? [MAIN, OTHER] : [MAIN, OTHER, TEST];
-  expect(actions.deleteAllNotificationAccounts).toHaveBeenCalledTimes(1);
-  expect(actions.deleteAllNotificationAccounts).toHaveBeenCalledWith({ accountIds: removedIds });
-  expect(actions.deleteNotificationAccount).not.toHaveBeenCalled();
   expect(actions.afterSignOut).toHaveBeenCalledTimes(1);
   if (level === 'account') {
     expect(getGlobal().accounts!.byId[MAIN]).toBeUndefined();
     expect(getGlobal().accounts!.byId[OTHER]).toBeDefined();
     expect(getGlobal().accounts!.byId[TEST]).toBeDefined();
-    expect(enclave.removeSecret).toHaveBeenCalledWith(MAIN);
+    expect(enclave.removeSecret).toHaveBeenCalledWith(MAIN, expect.any(String));
   }
 });
 
@@ -115,7 +115,7 @@ it('settles a failed SDK initialization without reporting logout success', async
   expect(getGlobal()).toBe(before);
   expect(mockRequest).not.toHaveBeenCalled();
   expect(actions.afterSignOut).not.toHaveBeenCalled();
-  expect(actions.showError).toHaveBeenCalledTimes(1);
+  expect(actions.showDialog).toHaveBeenCalledTimes(1);
 });
 
 it('full logout sends one reset and not a partial network deletion before its acknowledgment', async () => {
@@ -128,10 +128,8 @@ it('full logout sends one reset and not a partial network deletion before its ac
   expect(mockRequest).toHaveBeenCalledTimes(1);
   expect(mockRequest).toHaveBeenCalledWith({ name: 'resetAccounts', args: [] });
   expect(actions.afterSignOut).not.toHaveBeenCalled();
-  expect(actions.deleteAllNotificationAccounts).not.toHaveBeenCalled();
   release();
   await signingOut;
-  expect(actions.deleteAllNotificationAccounts).toHaveBeenCalledWith({ accountIds: [MAIN, OTHER, TEST] });
   expect(actions.afterSignOut).toHaveBeenCalledWith({ shouldReset: true });
 });
 

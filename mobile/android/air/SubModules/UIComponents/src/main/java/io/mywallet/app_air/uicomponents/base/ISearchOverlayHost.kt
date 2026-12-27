@@ -1,8 +1,10 @@
 package io.mywallet.app_air.uicomponents.base
 
-interface ISearchOverlayHost {
+interface ISearchOverlayHost : IBottomBarHost {
     fun getBottomNavigationHeight(): Int
     fun clearSearchFocus()
+
+    override val bottomBarTop: Int get() = getBottomNavigationHeight()
 
     /** Matches the header the search screen fades in over. */
     val searchNavigationBarHeight: Int get() = WNavigationBar.DEFAULT_HEIGHT

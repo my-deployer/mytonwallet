@@ -19,12 +19,13 @@ import type {
 } from '../../types/swap';
 import type { EmulationResponse } from './toncenter/emulation';
 import type { TonTransferParams } from './types';
+import { ApiSwapError } from '../../types';
 import { URANUS_PRICE_DRIFT_ERROR } from '../../types/swap';
 
 import { DEFAULT_OUR_SWAP_FEE, DIESEL_ADDRESSES, SWAP_FEE_ADDRESSES } from '../../../config';
 import { Big } from '../../../lib/big.js';
 import { parseAccountId } from '../../../util/account';
-import { assert as originalAssert } from '../../../util/assert';
+import { assert as originalAssert, AssertionError } from '../../../util/assert';
 import { fromDecimal } from '../../../util/decimals';
 import { omitUndefined } from '../../../util/iteratees';
 import { isSlippageValid } from '../../../util/swap/slippage';
@@ -40,7 +41,8 @@ import { callHook } from '../../hooks';
 import { DEFAULT_DECIMALS, OpCode } from './constants';
 import { insertMintlessPayload } from './tokens';
 import { checkMultiTransactionDraft, submitMultiTransferWithMfa } from './transfer';
-import { UranusPriceDriftError, validateUranusBuyEmulation } from './uranusBuyEmulation';
+import { validateUranusBuyEmulation } from './uranusBuyEmulation';
+import { UranusPriceDriftError } from './uranusEmulation';
 import { validateUranusSellEmulation } from './uranusSellEmulation';
 import { getContractInfo } from './wallet';
 
@@ -496,6 +498,16 @@ export async function buildOnchainSwapTransfer(
 
     return { ...result, id: swapId, transfers, chain: 'ton' };
   } catch (err: any) {
+    if (err instanceof AssertionError) {
+      const error = ApiSwapError.SafetyCheckFailed;
+      try {
+        await patchSwapItem({ address, swapId, authToken, error });
+      } catch {
+        // A failed history update cannot change the local refusal
+      }
+      return { error };
+    }
+
     await patchSwapItem({
       address, swapId, authToken, error: errorToString(err),
     });
@@ -519,6 +531,7 @@ export async function submitOnchainSwapTransfer(
     authToken,
     localSwap,
     swapId,
+    isFailureKept,
   } = options;
 
   if (!transfers) {
@@ -559,6 +572,7 @@ export async function submitOnchainSwapTransfer(
     });
 
     if ('error' in result) {
+      if (isFailureKept?.(result.error)) return result;
       if (!hasMfa) {
         // Update local activity to show error state
         onUpdate({
@@ -611,6 +625,7 @@ export async function submitOnchainSwapTransfer(
       submittedHashes: msgHashNormalized ? [result.msgHash, msgHashNormalized] : [result.msgHash],
     };
   } catch (err: any) {
+    if (isFailureKept?.(err)) throw err;
     if (!hasMfa) {
       onUpdate({
         type: 'newLocalActivities',

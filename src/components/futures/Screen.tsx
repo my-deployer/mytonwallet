@@ -14,6 +14,7 @@ interface OwnProps {
   title: TeactNode;
   headerAction?: TeactNode;
   children: TeactNode;
+  className?: string;
   bodyClassName?: string;
   assetId?: string;
   footer?: TeactNode;
@@ -22,12 +23,12 @@ interface OwnProps {
 }
 
 function Screen({
-  title, headerAction, children, bodyClassName, assetId, footer, top, onBackClick,
+  title, headerAction, children, className, bodyClassName, assetId, footer, top, onBackClick,
 }: OwnProps) {
   const { isScrolled, handleScroll } = useScrolledState();
 
   return (
-    <div className={styles.screen}>
+    <div className={buildClassName(styles.screen, className)}>
       <BackHeader
         title={title}
         withNotchOnScroll

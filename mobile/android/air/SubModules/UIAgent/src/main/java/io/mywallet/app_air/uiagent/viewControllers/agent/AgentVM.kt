@@ -357,6 +357,14 @@ class AgentVM internal constructor(
 
     // The messages that are the device's copy of the history, shown until the history loads
     private var cachedMessageIds = emptySet<String>()
+
+    /** The chat shows the device's copy of the history, which may have older messages without a cursor to them */
+    internal val isShowingCachedMessages: Boolean
+        get() = cachedMessageIds.isNotEmpty()
+
+    internal val isShowingPartialCache: Boolean
+        get() = isShowingCachedMessages && unloadedMessageCount > 0
+
     private val seenHistoryCursors = mutableSetOf<String>()
     private var revision = initialThread.revision
     private var clearIntent: ClearIntent? = null
@@ -470,11 +478,13 @@ class AgentVM internal constructor(
 
     val visibleHints: List<AgentHint>
         get() = if (canShowStarterHints) {
-            // Contact Support follows the server's hints once they have loaded or failed to
-            if (hasLoadedHints && isSupportRequestVisible &&
-                isAgentSupportEntryPointVisible(AgentSupportEntryPoint.AGENT_STARTER_HINT)
-            ) {
-                appendAgentSupportHint(availableHints)
+            // The client's hints follow the server's once they have loaded or failed to
+            if (hasLoadedHints) {
+                appendAgentClientHints(
+                    availableHints,
+                    isSupportShown = isSupportRequestVisible &&
+                        isAgentSupportEntryPointVisible(AgentSupportEntryPoint.AGENT_STARTER_HINT)
+                )
             } else {
                 availableHints
             }
@@ -551,12 +561,18 @@ class AgentVM internal constructor(
         get() = isSupportRequestVisible && clearIntent == null &&
             !isLoadingOlderMessages && !isRateLimitWaiting && canSendNow()
 
-    /** Whether Contact Support from the menu or starter hints can go: once the server's chats have loaded */
+    /**
+     * Whether Contact Support from the menu or starter hints can go: once the server's chats have loaded, and not while
+     * a confirmed request reads them again
+     */
     val canRequestSupportInChat: Boolean
-        get() = canRequestSupport && supportThreads != null
+        get() = canRequestSupport && supportThreads != null && supportRequestJob?.isActive != true
 
-    // The server's chats choose which chat Contact Support opens; null until read
+    // The server's chats as the chat became active, which enable Contact Support; null until read
     private var supportThreads: List<AgentV2ThreadListItem>? = null
+
+    // A confirmed Contact Support reading the server's chats again to choose where it goes
+    private var supportRequestJob: Job? = null
 
     // The questions and failures of failed support requests
     private val failedSupportRequestIds = mutableSetOf<String>()
@@ -701,6 +717,8 @@ class AgentVM internal constructor(
             loadSupportThreads()
             loadSupportAttachmentsStatus()
         }
+        // A chat the user has left drops its Contact Support
+        if (wasActive && !isActive) cancelSupportRequestInChat()
         chatActivity.setVisible(isActive)
         if (isActive) notifyHints() else updateStarterHintsVisibility()
         if (!wasVisible && isSupportChatVisible && (isChatWithSupport || hasFailedSupportRefresh)) {
@@ -953,6 +971,7 @@ class AgentVM internal constructor(
 
     internal fun deleteChat(onFailure: (Throwable) -> Unit, onSuccess: () -> Unit) {
         if (isDeletingChat) return
+        cancelSupportRequestInChat()
         holdQueueForDeletion()
         val threadId = thread.id
         val deletionScope = CoroutineScope(scope.coroutineContext + SupervisorJob())
@@ -1651,21 +1670,66 @@ class AgentVM internal constructor(
     }
 
     /**
-     * Contact Support from the menu or starter hints hands [open] the most recently active chat that support
-     * has, from the server's chats, or else calls support here. A list that fails to load drops the request.
+     * Contact Support from the menu or starter hints, once confirmed, reads the server's chats again, as the web and
+     * iOS do: it hands [open] the most recently active chat that support has, does nothing when support already has
+     * this chat, or else calls support here. A question sent meanwhile, leaving or deleting the chat, another wallet or
+     * the config taking the entry point away drops the request, and a list that fails to load drops it with [onFailure].
      */
     fun requestSupportInChat(
         source: AgentV2SupportRequestSource,
+        onFailure: () -> Unit = {},
         open: (AgentV2ThreadSummary) -> Unit
     ) {
         if (!canRequestSupportInChat) return
-        val supportThread = findAgentSupportThread(supportThreads!!)?.takeIf { it.id != thread.id }
-        if (supportThread != null) {
-            open(supportThread)
-        } else {
-            requestSupport(source)
+        val authority = hostContextProvider.captureMessageAuthority() ?: return
+        supportRequestJob = scope.launch {
+            val threads = try {
+                client.listThreads().threads
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            supportRequestJob = null
+            threads?.let { supportThreads = it }
+            notifyDelegates { it.onSupportRequestAvailabilityChanged() }
+            if (threads == null) return@launch onFailure()
+            if (!hostContextProvider.isMessageAuthorityCurrent(authority) ||
+                !canRequestSupportInChat ||
+                !isSupportEntryPointVisible(source)
+            ) {
+                return@launch
+            }
+            val supportThread = findAgentSupportThread(threads)
+            when {
+                supportThread == null -> requestSupport(source)
+
+                supportThread.id != thread.id -> open(supportThread)
+
+                // Support already has this chat, which takes no second request
+                else -> Unit
+            }
         }
+        notifyDelegates { it.onSupportRequestAvailabilityChanged() }
     }
+
+    private fun cancelSupportRequestInChat() {
+        val job = supportRequestJob ?: return
+        supportRequestJob = null
+        job.cancel()
+        notifyDelegates { it.onSupportRequestAvailabilityChanged() }
+    }
+
+    private fun isSupportEntryPointVisible(source: AgentV2SupportRequestSource): Boolean =
+        when (source) {
+            AgentV2SupportRequestSource.MENU ->
+                isAgentSupportEntryPointVisible(AgentSupportEntryPoint.AGENT_CHAT_MENU)
+
+            AgentV2SupportRequestSource.STARTER_HINT ->
+                isAgentSupportEntryPointVisible(AgentSupportEntryPoint.AGENT_STARTER_HINT)
+
+            AgentV2SupportRequestSource.HEADER -> false
+        }
 
     // Reads the server's chats for Contact Support, which stays disabled until they load
     private fun loadSupportThreads() {
@@ -1846,6 +1910,8 @@ class AgentVM internal constructor(
         shouldSendNow: Boolean,
         attachments: List<AgentOutgoingAttachment> = emptyList()
     ) {
+        // A question sent while Contact Support reads the server's chats keeps the chat and drops the request
+        cancelSupportRequestInChat()
         val previousFollowupOwner = _messages.findFollowupOwner()
         val localMessage = AgentMessage(
             id = "local-${UUID.randomUUID()}",
@@ -1882,13 +1948,6 @@ class AgentVM internal constructor(
         sendNow(pendingMessage)
         notifyHints()
     }
-
-    fun hintEntryPoint(hint: AgentHint) = AgentV2EntryPoint(
-        kind = "emptyState",
-        surface = "agentTab",
-        hintId = hint.id,
-        catalogVersion = hint.catalogVersion
-    )
 
     /** Reads the consent again, which the user may have given elsewhere since the chat read it; a failed read is none */
     internal suspend fun readConsent(): Boolean = try {

@@ -8,8 +8,21 @@ public struct MAccountAssetsAndActivityData: Equatable, Hashable, Codable, Senda
     public var importedTokenIds: [String]
     public var pinnedItemIds: [String]?
     public var didAutoPinStaking: Bool
-    public var ownedMtwCardAddresses: [String]
+    public var ownedMyWalletCardAddresses: [String]
+    var hasScannedCardInventory = false
     public var chainDisplayConfiguration: MChainDisplayConfiguration?
+
+    // The database columns. The one of the cards has its name from before the rename of the brand
+    private enum CodingKeys: String, CodingKey {
+        case accountId
+        case alwaysHiddenItemIds
+        case importedTokenIds
+        case pinnedItemIds
+        case didAutoPinStaking
+        case ownedMyWalletCardAddresses = "ownedMtwCardAddresses"
+        case hasScannedCardInventory
+        case chainDisplayConfiguration
+    }
 
     public init(
         accountId: String,
@@ -17,7 +30,7 @@ public struct MAccountAssetsAndActivityData: Equatable, Hashable, Codable, Senda
         importedTokenIds: [String],
         pinnedItemIds: [String]?,
         didAutoPinStaking: Bool,
-        ownedMtwCardAddresses: [String] = [],
+        ownedMyWalletCardAddresses: [String] = [],
         chainDisplayConfiguration: MChainDisplayConfiguration? = nil
     ) {
         self.accountId = accountId
@@ -25,7 +38,7 @@ public struct MAccountAssetsAndActivityData: Equatable, Hashable, Codable, Senda
         self.importedTokenIds = importedTokenIds
         self.pinnedItemIds = pinnedItemIds
         self.didAutoPinStaking = didAutoPinStaking
-        self.ownedMtwCardAddresses = ownedMtwCardAddresses
+        self.ownedMyWalletCardAddresses = ownedMyWalletCardAddresses
         self.chainDisplayConfiguration = chainDisplayConfiguration
     }
 
@@ -33,7 +46,7 @@ public struct MAccountAssetsAndActivityData: Equatable, Hashable, Codable, Senda
         accountId: String,
         data: MAssetsAndActivityData,
         didAutoPinStaking: Bool = false,
-        ownedMtwCardAddresses: [String] = []
+        ownedMyWalletCardAddresses: [String] = []
     ) {
         let dict = data.toDictionary
         self.init(
@@ -42,7 +55,7 @@ public struct MAccountAssetsAndActivityData: Equatable, Hashable, Codable, Senda
             importedTokenIds: dict["importedTokenIds"] as? [String] ?? [],
             pinnedItemIds: dict["pinnedItemIds"] as? [String],
             didAutoPinStaking: didAutoPinStaking,
-            ownedMtwCardAddresses: ownedMtwCardAddresses,
+            ownedMyWalletCardAddresses: ownedMyWalletCardAddresses,
             chainDisplayConfiguration: dict["chainDisplayConfiguration"] as? MChainDisplayConfiguration
         )
     }
@@ -69,7 +82,8 @@ extension MAccountAssetsAndActivityData {
         !alwaysHiddenItemIds.isEmpty
             || !importedTokenIds.isEmpty
             || (pinnedItemIds?.isEmpty == false)
-            || !ownedMtwCardAddresses.isEmpty
+            || hasScannedCardInventory
+            || !ownedMyWalletCardAddresses.isEmpty
             || chainDisplayConfiguration != nil
     }
 }

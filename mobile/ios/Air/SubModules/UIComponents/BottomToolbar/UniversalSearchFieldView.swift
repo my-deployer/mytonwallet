@@ -92,6 +92,8 @@ public final class UniversalSearchFieldView: UIView {
     /// A navigation transition took the toolbar away from under a drag
     public var onHomeEditInterruption: (() -> Void)?
     public var onToolbarActionTap: ((String) -> Void)?
+    /// A tap on a disabled action, with the action's button to explain it over
+    public var onDisabledToolbarActionTap: ((String, UIView) -> Void)?
     public var onCloseTap: (() -> Void)?
     /// A search that is not the home's, as the token pickers', shows its close button only while it is edited, the
     /// field taking the button's room at rest
@@ -486,8 +488,16 @@ public final class UniversalSearchFieldView: UIView {
         let hit = super.hitTest(point, with: event)
         // Folded into its search circle, the toolbar leaves the rest of its row to the screen under it, such as a
         // scroll button standing at the row's other end
-        if isFoldedIntoSearchCircle, hit === self || hit === contentView || hit === glassContainerView { return nil }
+        let leavesTouch = isFoldedIntoSearchCircle || loneCircleTouchFrame.map { !$0.contains(point) } ?? false
+        if leavesTouch, hit === self || hit === contentView || hit === glassContainerView { return nil }
         return hit
+    }
+
+    /// The search circle of a compact toolbar without actions, with the gap around it. The rest of the row belongs to
+    /// the screen under the toolbar. During a transition the toolbar keeps its whole row.
+    public var loneCircleTouchFrame: CGRect? {
+        guard presentation == .compactToolbar, compactActionButtonOrder.isEmpty, presentationTransition == nil else { return nil }
+        return fieldView.convert(fieldView.bounds, to: self).insetBy(dx: -HomeToolbarLayout.fieldGap, dy: 0)
     }
 
     private var isFoldedIntoSearchCircle: Bool {
@@ -1181,23 +1191,38 @@ public final class UniversalSearchFieldView: UIView {
         }
     }
 
-    /// Creates the buttons of `items` that the toolbar has not shown before, where they wait hidden, so that they
-    /// come out of their neighbors when the layout that shows them is applied
+    /// Puts the buttons of `items` that are out of the toolbar in it, creating the ones it has not shown before, where
+    /// they wait hidden, so that they come out of their neighbors when the layout that shows them is applied
     private func prepareHomeItemViews(for items: [HomeToolbarItem]) {
-        var hasNewButton = false
-        for item in items where item.isHideable && item != .accounts && itemButtons[item] == nil {
-            let button = UniversalSearchIconButton(item: item)
-            button.onTap = { [weak self] in self?.onHomeItemTap?(item) }
-            button.setOverlayAppearance(actionsOverlayAppearance)
+        // A pending layout pass finishes the buttons for the configuration in place, which takes out the ones it lacks
+        layoutIfNeeded()
+        var hasAddedButton = false
+        for item in items where item.isHideable && item != .accounts && itemButtons[item]?.superview == nil {
+            let button = itemButtons[item] ?? makeHomeItemButton(for: item)
             button.setHomeAppearance(showsGlass: false, showsContent: false)
             button.isHidden = true
             contentView.insertSubview(button, aboveSubview: trailingGroupGlass)
             itemButtons[item] = button
-            hasNewButton = true
+            hasAddedButton = true
         }
-        layoutIfNeeded()
-        if hasNewButton {
+        if hasAddedButton {
             UIView.performWithoutAnimation { layoutHomeItems() }
+        }
+    }
+
+    private func makeHomeItemButton(for item: HomeToolbarItem) -> UniversalSearchIconButton {
+        let button = UniversalSearchIconButton(item: item)
+        button.onTap = { [weak self] in self?.onHomeItemTap?(item) }
+        button.setOverlayAppearance(actionsOverlayAppearance)
+        return button
+    }
+
+    /// Takes out of the toolbar the hidden buttons of the items that neither the configuration nor a drag has, as the
+    /// accessibility tree that UI tests read lists hidden views too. `prepareHomeItemViews` puts them back.
+    private func removeUnusedHomeItemViews() {
+        for (item, button) in itemButtons
+        where button.isHidden && !homeConfiguration.isShown(item) && homeEdit?.item != item {
+            button.removeFromSuperview()
         }
     }
 
@@ -1391,6 +1416,7 @@ public final class UniversalSearchFieldView: UIView {
             for item in Self.optionalItems {
                 getOptionalItemView(item)?.isHidden = !materialItems.contains(item)
             }
+            removeUnusedHomeItemViews()
             layoutHomeItems()
         }
         noteJoinedGlass()
@@ -1941,8 +1967,13 @@ public final class UniversalSearchFieldView: UIView {
             let button = compactActionButtons[action.id] ?? dequeueCompactActionButton()
             compactActionButtons[action.id] = button
             button.configure(with: action)
-            button.onTap = { [weak self] in
-                self?.onToolbarActionTap?(action.id)
+            button.onTap = { [weak self, weak button] in
+                guard let self, let button else { return }
+                if button.action?.isEnabled == false {
+                    onDisabledToolbarActionTap?(action.id, button)
+                } else {
+                    onToolbarActionTap?(action.id)
+                }
             }
             button.translatesAutoresizingMaskIntoConstraints = false
             contentView.insertSubview(button, aboveSubview: fieldView)
@@ -2106,13 +2137,7 @@ private final class UniversalSearchFieldCapsuleView: UIView, UITextFieldDelegate
     private let microphoneButton = UniversalSearchSymbolButton()
     private let clearButton = UniversalSearchSymbolButton()
     /// The Agent's dictation through the microphone, whose transcript becomes the query
-    private lazy var dictationView = SearchFieldDictationView(
-        field: glassView,
-        content: glassView.contentView,
-        overlayHost: self,
-        microphone: microphoneButton,
-        cornerRadius: SearchFieldDictationView.capsuleCornerRadius
-    )
+    private var dictationView: SearchFieldDictationView?
 
     private static let accessoryCenterInset: CGFloat = 24
     private static let accessorySize: CGFloat = 24
@@ -2323,17 +2348,6 @@ private final class UniversalSearchFieldCapsuleView: UIView, UITextFieldDelegate
         glassView.contentView.addSubview(autocompleteView)
         glassView.contentView.addSubview(microphoneButton)
         glassView.contentView.addSubview(clearButton)
-        dictationView.textField = textField
-        dictationView.onTranscript = { [weak self] text in
-            self?.setDictatedQuery(text)
-        }
-        dictationView.onAppearanceChange = { [weak self] in
-            self?.applyAccessory()
-        }
-        dictationView.onEnd = { [weak self] in
-            guard let self, presentation == .search else { return }
-            focus()
-        }
 
         let focusGesture = UITapGestureRecognizer(target: self, action: #selector(fieldTapped))
         focusGesture.cancelsTouchesInView = false
@@ -2466,19 +2480,45 @@ private final class UniversalSearchFieldCapsuleView: UIView, UITextFieldDelegate
         updatePresentationAccessibility()
     }
 
+    private func installDictation() {
+        let dictationView = SearchFieldDictationView(
+            field: glassView,
+            content: glassView.contentView,
+            overlayHost: self,
+            microphone: microphoneButton,
+            cornerRadius: SearchFieldDictationView.capsuleCornerRadius
+        )
+        self.dictationView = dictationView
+        dictationView.textField = textField
+        dictationView.onTranscript = { [weak self] text in
+            self?.setDictatedQuery(text)
+        }
+        dictationView.onAppearanceChange = { [weak self] in
+            self?.applyAccessory()
+        }
+        dictationView.onEnd = { [weak self] in
+            guard let self, presentation == .search else { return }
+            focus()
+        }
+    }
+
     private func updateAccessory() {
         // Unlike the Agent's field, the search shows its microphone only while it is edited, unless it shows it at rest
         // too, and the clear button takes its place once there is a query, as in the system's search fields
-        dictationView.isMicrophoneAllowed = configuration.showsMicrophone && presentation == .search
+        let allowsMicrophone = configuration.showsMicrophone && presentation == .search
             && (configuration.showsMicrophoneAtRest || textField.isFirstResponder) && (textField.text ?? "").isEmpty
+        if allowsMicrophone, dictationView == nil {
+            installDictation()
+        }
+        dictationView?.isMicrophoneAllowed = allowsMicrophone
         applyAccessory()
     }
 
     /// The microphone, the clear button and the text, which a recording stands over in their place
     private func applyAccessory() {
         let hasText = !(textField.text ?? "").isEmpty
-        let isRecordingShown = dictationView.isRecordingShown
-        let showsMicrophone = dictationView.isMicrophoneShown
+        let isRecordingShown = dictationView?.isRecordingShown == true
+        let showsMicrophone = dictationView?.isMicrophoneShown == true
         let showsClear = hasText && !isRecordingShown
 
         if isRecordingShown != isTextUnderRecording {
@@ -2605,7 +2645,7 @@ private final class UniversalSearchFieldCapsuleView: UIView, UITextFieldDelegate
     /// A tap on the field opens the keyboard, but not one on its buttons, as the microphone, the clear button or the
     /// recording's cross, nor one while the recording shows
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        !dictationView.isRecordingShown && !(touch.view is UIControl)
+        !isTextUnderRecording && !(touch.view is UIControl)
     }
 
     private func updatePresentationAccessibility() {
@@ -2636,7 +2676,7 @@ private final class UniversalSearchFieldCapsuleView: UIView, UITextFieldDelegate
 
     func textFieldDidEndEditing(_ textField: UITextField) {
         // A recording goes with the editing, as when the search closes
-        dictationView.cancel()
+        dictationView?.cancel()
         updateAccessory()
         onEditingChange?(false)
     }
@@ -2651,7 +2691,7 @@ private final class UniversalSearchFieldCapsuleView: UIView, UITextFieldDelegate
         shouldChangeCharactersIn range: NSRange,
         replacementString string: String
     ) -> Bool {
-        guard !dictationView.isRecordingShown else { return false }
+        guard !isTextUnderRecording else { return false }
         let isDeleting = string.isEmpty && range.length > 0
         if isDeleting,
            autocompleteView.isShowingAutocomplete,
@@ -3121,9 +3161,16 @@ private final class UniversalSearchGradientTextView: UIView {
 private final class UniversalSearchToolbarActionButton: UIControl {
     var onTap: (() -> Void)?
 
+    /// Between an action's image and its title, as a trade button's
+    private static let imagePadding: CGFloat = 4
+    /// The glass tint of a disabled action, as a disabled colored button fades its fill
+    private static let disabledTintAlpha: CGFloat = 0.5
+
     private let glassView = UniversalSearchInteractiveGlassView()
+    private let titleStack = UIStackView()
+    private let imageView = UIImageView()
     private let titleLabel = UILabel()
-    private var action: SharedBottomToolbarAction?
+    private(set) var action: SharedBottomToolbarAction?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -3135,12 +3182,21 @@ private final class UniversalSearchToolbarActionButton: UIControl {
         glassView.isAccessibilityElement = false
         addSubview(glassView)
 
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = WButton.capsuleFont
         titleLabel.textAlignment = .center
         titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.isUserInteractionEnabled = false
-        glassView.contentView.addSubview(titleLabel)
+        imageView.contentMode = .center
+        imageView.isHidden = true
+        imageView.setContentHuggingPriority(.required, for: .horizontal)
+        imageView.setContentCompressionResistancePriority(.required, for: .horizontal)
+        titleStack.translatesAutoresizingMaskIntoConstraints = false
+        titleStack.axis = .horizontal
+        titleStack.alignment = .center
+        titleStack.spacing = Self.imagePadding
+        titleStack.isUserInteractionEnabled = false
+        titleStack.addArrangedSubview(imageView)
+        titleStack.addArrangedSubview(titleLabel)
+        glassView.contentView.addSubview(titleStack)
 
         NSLayoutConstraint.activate([
             glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -3148,10 +3204,11 @@ private final class UniversalSearchToolbarActionButton: UIControl {
             glassView.topAnchor.constraint(equalTo: topAnchor),
             glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            titleLabel.leadingAnchor.constraint(equalTo: glassView.contentView.leadingAnchor, constant: 14),
-            titleLabel.trailingAnchor.constraint(equalTo: glassView.contentView.trailingAnchor, constant: -14),
-            titleLabel.topAnchor.constraint(equalTo: glassView.contentView.topAnchor),
-            titleLabel.bottomAnchor.constraint(equalTo: glassView.contentView.bottomAnchor),
+            titleStack.leadingAnchor.constraint(greaterThanOrEqualTo: glassView.contentView.leadingAnchor, constant: 14),
+            titleStack.trailingAnchor.constraint(lessThanOrEqualTo: glassView.contentView.trailingAnchor, constant: -14),
+            titleStack.centerXAnchor.constraint(equalTo: glassView.contentView.centerXAnchor),
+            titleStack.topAnchor.constraint(equalTo: glassView.contentView.topAnchor),
+            titleStack.bottomAnchor.constraint(equalTo: glassView.contentView.bottomAnchor),
         ])
 
         addTarget(self, action: #selector(tapped), for: .touchUpInside)
@@ -3180,19 +3237,28 @@ private final class UniversalSearchToolbarActionButton: UIControl {
         self.action = action
         accessibilityLabel = action.accessibilityLabel
         accessibilityIdentifier = action.accessibilityIdentifier
+        accessibilityHint = action.accessibilityHint
+        // A disabled action still takes taps, which go to the provider to explain it
+        accessibilityTraits = action.isEnabled ? .button : [.button, .notEnabled]
         applyAppearance(for: action)
     }
 
     private func applyAppearance(for action: SharedBottomToolbarAction) {
         titleLabel.text = action.title
+        imageView.image = action.image
+        imageView.isHidden = action.image == nil
         let color: UIColor? = switch action.style {
         case .neutral: nil
         case .accent: tintColor
         case .positive: .air.positiveAmount
         case .negative: .air.negativeAmount
         }
-        titleLabel.textColor = color?.foregroundForTintedBackground ?? .label
-        glassView.setGlassTintColor(color, animator: nil)
+        let foreground = color?.foregroundForTintedBackground ?? .label
+        titleLabel.textColor = foreground
+        imageView.tintColor = foreground
+        let isFaded = !action.isEnabled
+        titleStack.alpha = isFaded && color == nil ? Self.disabledTintAlpha : 1
+        glassView.setGlassTintColor(isFaded ? color?.withAlphaComponent(Self.disabledTintAlpha) : color, animator: nil)
     }
 
     override func accessibilityActivate() -> Bool {

@@ -49,10 +49,14 @@ class WalletConnectDeeplinkTest {
 
     @Test
     fun preservesRawAndWrappedWalletConnectLinks() {
-        val urls = listOf(requestLink) + wrapperSchemes.flatMap {
+        val encodedLink = Uri.encode(requestLink)
+        val urls = listOf(
+            requestLink,
+            "https://walletconnect.com/wc?uri=$encodedLink"
+        ) + wrapperSchemes.flatMap {
             listOf(
-                "$it://wc?uri=${Uri.encode(requestLink)}",
-                "$it:wc?uri=${Uri.encode(requestLink)}"
+                "$it://wc?uri=$encodedLink",
+                "$it:wc?uri=$encodedLink"
             )
         }
         for (url in urls) {

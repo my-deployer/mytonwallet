@@ -2,15 +2,15 @@ import Foundation
 import WalletContext
 
 private var walletConnectInstallFlag: String {
-    IS_GRAM_WALLET ? "__gramWalletSolanaConnectorInstalled" : "__mwSolanaConnectorInstalled"
+    IS_GRAMWALLET ? "__gramwalletSolanaConnectorInstalled" : "__mywalletSolanaConnectorInstalled"
 }
 
 private var walletConnectConsolePrefix: String {
-    IS_GRAM_WALLET ? "gramwallet.solana" : "mw.solana"
+    IS_GRAMWALLET ? "gramwallet.solana" : "mywallet.solana"
 }
 
 var injectedWalletIconSvg: String {
-    if IS_GRAM_WALLET {
+    if IS_GRAMWALLET {
         return ##"`<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg"><rect width="512" height="512" fill="#2196F3"/><rect width="512" height="512" fill="url(#paint0_linear_12_2482)" fill-opacity="0.14" style="mix-blend-mode:plus-lighter"/><path fill-rule="evenodd" clip-rule="evenodd" d="M306.212 125.099C325.272 125.099 334.808 125.1 343.429 127.765C351.058 130.124 358.136 133.99 364.245 139.132C371.148 144.941 376.307 152.953 386.612 168.982L413.029 210.099C420.933 222.394 424.889 228.546 425.962 235.015C426.906 240.719 426.281 246.576 424.145 251.949C421.722 258.041 416.546 263.215 406.212 273.549L284.962 394.799C274.826 404.934 269.755 410.015 263.912 411.915C258.77 413.586 253.22 413.586 248.079 411.915C242.234 410.015 237.165 404.935 227.029 394.799L105.779 273.549C95.445 263.215 90.2684 258.041 87.8452 251.949C85.7094 246.576 85.0842 240.719 86.0285 235.015C87.1013 228.546 91.0577 222.394 98.9619 210.099L125.379 168.982C135.683 152.953 140.843 144.941 147.745 139.132C153.855 133.99 160.932 130.124 168.562 127.765C177.182 125.1 186.719 125.099 205.779 125.099H306.212ZM278.229 210.615L223.745 230.782L278.229 250.932L298.379 305.415L318.529 250.932L373.012 230.782L318.529 210.615L298.379 156.149L278.229 210.615Z" fill="white"/><defs><linearGradient id="paint0_linear_12_2482" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse"><stop stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient></defs></svg>`"##
     }
     return ##"`<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" fill="none"><g clip-path="url(#logoLight_svg__a)"><rect width="512" height="512" fill="url(#logoLight_svg__b)" rx="256"/><path fill="#fff" fill-opacity=".75" d="M151.218 180.762c-7.1 3.282-10.65 4.923-13.18 6.978a26 26 0 0 0-8.782 26.663c.813 3.156 2.693 6.586 6.453 13.445l42.041 76.685 34.449 62.838c2.868 5.231 4.396 8.017 6.083 10.035l.039.046q.157.188.318.366a24 24 0 0 0 22.754 7.495c2.698-.559 5.594-1.898 11.388-4.576 7.101-3.281 10.651-4.922 13.18-6.978a26 26 0 0 0 8.782-26.662c-.813-3.156-2.693-6.586-6.453-13.445l-42.04-76.684-34.45-62.839c-2.865-5.227-4.393-8.005-6.079-10.023l-.029-.035c-.11-.132-.22-.265-.331-.39a24 24 0 0 0-22.754-7.494c-2.698.559-5.595 1.898-11.389 4.575m107.997-49.496c-7.101 3.281-10.651 4.922-13.18 6.978a26 26 0 0 0-8.783 26.662c.813 3.157 2.693 6.586 6.454 13.445l42.04 76.685 34.449 62.838c2.868 5.231 4.396 8.017 6.083 10.035l.039.047q.158.188.318.366a24 24 0 0 0 22.754 7.495c2.698-.559 5.595-1.898 11.389-4.576 7.1-3.282 10.65-4.923 13.18-6.978a26 26 0 0 0 8.782-26.662c-.813-3.157-2.693-6.586-6.454-13.445l-42.04-76.685-34.449-62.838c-2.866-5.228-4.393-8.006-6.079-10.024l-.03-.035c-.109-.131-.22-.265-.331-.389a24 24 0 0 0-22.754-7.495c-2.698.559-5.595 1.898-11.388 4.576"/><g fill="#fff" filter="url(#logoLight_svg__c)"><path fill-rule="evenodd" d="m185.692 184.071-.039-.047zM183 182.532l.01.002z" clip-rule="evenodd"/><path d="M118.25 512h59.5V186.97a4.5 4.5 0 0 1 5.25-4.438l.01.002a4 4 0 0 1 .508.117q.08.023.156.049a4.5 4.5 0 0 1 1.979 1.324q-.145-.176-.292-.343a24 24 0 0 0-22.754-7.494c-2.698.559-5.595 1.898-11.389 4.575l-.002.001-1.656.766-1.223.565-.006.003-.003.002c-6.612 3.055-9.918 4.583-12.697 6.489a40 40 0 0 0-16.817 26.299c-.564 3.322-.564 6.964-.564 14.248z"/></g><g fill="#fff" filter="url(#logoLight_svg__d)"><path fill-rule="evenodd" d="M291.804 133.25a4.5 4.5 0 0 1 1.884 1.324l-.039-.047a4.5 4.5 0 0 0-1.845-1.277" clip-rule="evenodd"/><path d="M285.749 332.365V151.413c0-1.086 0-2.082-.003-2.998v-10.942a4.5 4.5 0 0 1 5.25-4.437l.01.001a6 6 0 0 1 .466.105q.168.048.332.108a4.5 4.5 0 0 1 1.845 1.277c-.097-.116-.194-.233-.292-.342a24 24 0 0 0-22.754-7.495c-2.698.559-5.595 1.898-11.389 4.576l-.69.319q-1.024.471-2.196 1.013l-.001.001c-6.612 3.055-9.918 4.583-12.697 6.489a40 40 0 0 0-16.817 26.299c-.564 3.322-.564 6.964-.564 14.248V374.53a4.5 4.5 0 0 1-4.5 4.5 4.49 4.49 0 0 1-3.429-1.578q.158.188.318.366a24 24 0 0 0 22.754 7.495c2.698-.559 5.595-1.898 11.388-4.576l.006-.002 1.428-.66 1.342-.62.103-.048.013-.006c6.612-3.056 9.918-4.583 12.696-6.489a40 40 0 0 0 16.818-26.299c.563-3.322.563-6.964.563-14.248"/></g><g filter="url(#logoLight_svg__e)"><path fill="#fff" d="M393.749 282.865V0h-59.5v207.478l-.004-.007v117.562a4.5 4.5 0 0 1-4.5 4.5 4.49 4.49 0 0 1-3.429-1.577q.158.188.318.366a24 24 0 0 0 22.754 7.495c2.698-.559 5.595-1.898 11.389-4.576l2.362-1.094.533-.246c6.611-3.055 9.918-4.583 12.696-6.489a40 40 0 0 0 16.818-26.299c.563-3.322.563-6.964.563-14.248"/></g></g><defs><filter id="logoLight_svg__c" width="115.442" height="384.313" x="102.25" y="153.687" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feColorMatrix in="SourceAlpha" result="hardAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0"/><feOffset dx="8" dy="2"/><feGaussianBlur stdDeviation="12"/><feComposite in2="hardAlpha" operator="out"/><feColorMatrix values="0 0 0 0 0 0 0 0 0 0.403922 0 0 0 0 0.976471 0 0 0 0.3 0"/><feBlend in2="BackgroundImageFix" result="effect1_dropShadow_49962_36143"/><feBlend in="SourceGraphic" in2="effect1_dropShadow_49962_36143" result="shape"/></filter><filter id="logoLight_svg__d" width="123.368" height="307.623" x="202.32" y="104.19" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feColorMatrix in="SourceAlpha" result="hardAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0"/><feOffset dx="8" dy="2"/><feGaussianBlur stdDeviation="12"/><feComposite in2="hardAlpha" operator="out"/><feColorMatrix values="0 0 0 0 0 0 0 0 0 0.403922 0 0 0 0 0.976471 0 0 0 0.3 0"/><feBlend in2="BackgroundImageFix" result="effect1_dropShadow_49962_36143"/><feBlend in="SourceGraphic" in2="effect1_dropShadow_49962_36143" result="shape"/></filter><filter id="logoLight_svg__e" width="115.433" height="384.317" x="310.316" y="-22" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feColorMatrix in="SourceAlpha" result="hardAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0"/><feOffset dx="8" dy="2"/><feGaussianBlur stdDeviation="12"/><feComposite in2="hardAlpha" operator="out"/><feColorMatrix values="0 0 0 0 0 0 0 0 0 0.403922 0 0 0 0 0.976471 0 0 0 0.3 0"/><feBlend in2="BackgroundImageFix" result="effect1_dropShadow_49962_36143"/><feBlend in="SourceGraphic" in2="effect1_dropShadow_49962_36143" result="shape"/></filter><linearGradient id="logoLight_svg__b" x1="256" x2="256" y1="0" y2="512" gradientUnits="userSpaceOnUse"><stop stop-color="#00b7ff"/><stop offset="1" stop-color="#0067f9"/></linearGradient><clipPath id="logoLight_svg__a"><rect width="512" height="512" fill="#fff" rx="256"/></clipPath></defs></svg>`"##
@@ -256,7 +256,7 @@ struct WalletConnectInjectionScript {
                             },
                         },
                     };
-                    window._mtwAir_eventListeners.push((event) => {
+                    window._mywalletAir_eventListeners.push((event) => {
                         if (event && event.event === 'disconnect') {
                             this.onDisconnect();
                         }
@@ -348,7 +348,7 @@ struct WalletConnectInjectionScript {
                 }
 
                 request(name, args = []) {
-                    return new Promise((resolve, reject) => window._mtwAir_invokeFunc(`walletConnect:${name}`, args, resolve, reject));
+                    return new Promise((resolve, reject) => window._mywalletAir_invokeFunc(`walletConnect:${name}`, args, resolve, reject));
                 }
             }
 
@@ -373,8 +373,8 @@ struct WalletConnectInjectionScript {
 
             if (!window.solana) {
                 window.solana = {
-                    isMyWallet: \(!IS_GRAM_WALLET),
-                    isGramWallet: \(IS_GRAM_WALLET),
+                    isMyWallet: \(!IS_GRAMWALLET),
+                    isGramWallet: \(IS_GRAMWALLET),
                     publicKey: null,
                     isConnected: false,
                     connect: async (options) => {

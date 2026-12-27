@@ -7,12 +7,29 @@ import java.math.BigDecimal
 
 object SolanaConfig : MBlockchainConfig {
 
+    override val pushNotificationNetworks = setOf(MBlockchainNetwork.MAINNET)
+
+    override val isLedgerSupported = true
+
+    /** The Solana app adds a header to every message it signs, which a dApp doesn't expect */
+    override val isLedgerMessageSigningSupported = false
+
+    override val ledgerAppNames = mapOf(
+        MBlockchainNetwork.MAINNET to "Solana",
+        MBlockchainNetwork.TESTNET to "Solana"
+    )
+
     override val usdtTokenId = mapOf(
         MBlockchainNetwork.MAINNET to SOLANA_USDT_TOKEN_ID
     )
 
     override val usdcTokenId = mapOf(
         MBlockchainNetwork.MAINNET to SOLANA_USDC_TOKEN_ID
+    )
+
+    override val additionalStablecoinIds = setOf(
+        "solana:USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA", // USDS
+        "solana:USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB" // USD1
     )
 
     override val gas = MBlockchain.Gas(

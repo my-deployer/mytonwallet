@@ -290,8 +290,8 @@ $unreadDotSpacing: 0.375rem;
   }
 }
 
-// The newest day goes without a line over the first post, and a post leaves its hairline to the day's line or the line
-// under the new posts that follows it
+// The newest day's line goes without the hairline, as no post stands above it, and a post leaves its hairline to the
+// day's line or the line under the new posts that follows it
 .dayGroup:first-of-type::before,
 .postNoSeparator::after {
   display: none;
@@ -311,12 +311,6 @@ $unreadDotSpacing: 0.375rem;
   height: $dayLineHeight;
 }
 
-// The newest day's line takes no room over the first post, as on iOS and Android, and sticks under the header as the
-// others do once the stream scrolls
-.dayLineNewest {
-  margin-bottom: calc(-1 * #{$dayLineHeight});
-}
-
 // The size, the insets and the bold day of a chat's date capsule, on the glass of the Agent's capsules
 .dayCapsule {
   @include agentBubble.service-line;
@@ -326,20 +320,10 @@ $unreadDotSpacing: 0.375rem;
 
   @include agentSurface.glass-capsule;
 
-  @include mixins.transition("opacity 300ms");
-
   @include mixins.is-not-mobile() {
     padding-inline: 0.5625rem;
     font-size: 0.75rem;
   }
-}
-
-// The newest day's capsule while the stream rests at its top, where it would stand over the newest post. It fades in and
-// out as on iOS.
-.dayCapsuleHidden {
-  opacity: 0;
-
-  @include mixins.transition("opacity 400ms");
 }
 
 // The post takes the pointer and its light across the whole feed, past the column's margins, which the feed's scroll
@@ -554,6 +538,8 @@ $unreadDotSpacing: 0.375rem;
 
   background-color: var(--color-separator);
   box-shadow: inset 0 0 0 0.0625rem var(--color-separator);
+
+  corner-shape: squircle;
 }
 
 .picture {
@@ -802,8 +788,10 @@ $unreadDotSpacing: 0.375rem;
 
 // The posts' outlines with a shimmer until the first page of news loads
 
+// The placeholder posts start where the first post does, under the newest day's line
 .skeleton {
   pointer-events: none;
+  padding-top: $dayLineHeight;
 }
 
 .skeletonPost {
@@ -855,6 +843,8 @@ $unreadDotSpacing: 0.375rem;
   width: 100%;
   margin-top: 0.125rem;
   border-radius: 0.75rem;
+
+  corner-shape: squircle;
 }
 
 .skeletonPill {

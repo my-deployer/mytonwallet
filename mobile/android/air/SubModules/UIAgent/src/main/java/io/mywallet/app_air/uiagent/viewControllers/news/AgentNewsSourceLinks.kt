@@ -4,10 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import io.mywallet.app_air.uiagent.agentV2.AgentTextLinks
 import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WWindow
+import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.uiinappbrowser.CustomTabsBrowser
 import io.mywallet.app_air.uiinappbrowser.InAppBrowserVC
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
@@ -169,10 +169,6 @@ internal object AgentNewsSourceLinks {
     }.getOrDefault(false)
 
     fun showUnsupportedLink(context: Context) {
-        Toast.makeText(
-            context,
-            LocaleController.getString("Unsupported link"),
-            Toast.LENGTH_SHORT
-        ).show()
+        ToastHelper.show(context, LocaleController.getString("Unsupported link"))
     }
 }

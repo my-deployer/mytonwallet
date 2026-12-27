@@ -15,6 +15,7 @@ import { addActionHandler, getActions, getGlobal, getPromiseActions, setGlobal }
 
 jest.mock('../../../api', () => ({
   callApi: jest.fn(),
+  callApiWithThrow: jest.fn(),
 }));
 
 jest.mock('../../../util/schedulers', () => ({

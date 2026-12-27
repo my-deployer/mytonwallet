@@ -628,3 +628,7 @@ extension WalletTokensVC {
         }
     }
 }
+
+extension WalletTokensVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .tokens }
+}

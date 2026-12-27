@@ -109,9 +109,9 @@ export function mergeSortedActivityIdsToMaxTime(
   );
 }
 
-export function areActivitiesSortedAndUnique(activities: readonly ApiActivity[], isAsc?: boolean) {
+export function areActivitiesSortedAndUnique(activities: readonly ApiActivity[]) {
   for (let i = 1; i < activities.length; i++) {
-    if (compareActivities(activities[i - 1], activities[i], isAsc) >= 0) {
+    if (compareActivities(activities[i - 1], activities[i]) >= 0) {
       return false;
     }
   }

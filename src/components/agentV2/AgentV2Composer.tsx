@@ -8,6 +8,7 @@ import { getIsAgentDictationSupported } from '../agent/helpers/dictationSupport'
 
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
+import useLayoutEffectWithPrevDeps from '../../hooks/useLayoutEffectWithPrevDeps';
 import useAgentTranscriptReveal from '../agent/hooks/useAgentTranscriptReveal';
 import useAgentV2Dictation from '../agent/hooks/useAgentV2Dictation';
 
@@ -32,16 +33,20 @@ type OwnProps = AgentConversationComposerProps & {
 const IS_DICTATION_SUPPORTED = getIsAgentDictationSupported();
 
 /**
- * The agent's input bar with dictation: a transcript goes into the draft for the user to send, or goes as the question
- * for a recording sent from the field. The recording's level changes many times a second, so it renders this bar
- * alone rather than the screen around it.
+ * The agent's input bar with dictation: the recording's text comes into the field where the caret is as it is heard,
+ * while the user may type and move the caret, and its transcript goes into the draft for the user to send, or goes as
+ * the question for a recording sent from the field. The recording's level changes many times a second, so it renders this bar alone rather than the screen
+ * around it.
  */
 function AgentV2Composer({
   isActive, inputValue, isDisabled, canSendWithoutConsent, onInput, onKeyDown, onSend, onRequestConsent, onConfirmSend,
   ...props
 }: OwnProps) {
   const lang = useLang();
-  const { reveal, revealTranscript, finishReveal } = useAgentTranscriptReveal({ inputValue, onInput });
+  const {
+    value, selection, reveal, startDictation, showLiveTranscript, revealTranscript, takeTextWith, dropTranscript, edit,
+    select, finishReveal,
+  } = useAgentTranscriptReveal({ inputValue, onInput });
 
   const confirmAndSend = useLastCallback((text: string) => {
     if (onConfirmSend && !isDisabled) {
@@ -61,12 +66,11 @@ function AgentV2Composer({
     confirmAndSend(inputValue);
   });
 
-  // A recording sent from the field goes as the question, after the draft, as on mobile. While sending is blocked, as
-  // by a limit, it comes into the draft as a transcript does.
+  // A recording sent from the field goes as the question, with the field's text around it, as on mobile. While sending
+  // is blocked, as by a limit, it comes into the draft as a transcript does.
   const sendTranscript = useLastCallback((text: string) => {
     if (isDisabled) return false;
-    const draft = finishReveal() ?? inputValue;
-    const question = [draft.trim(), text.trim()].filter(Boolean).join(' ');
+    const question = takeTextWith(text).trim();
     if (question) {
       onInput(question);
       confirmAndSend(question);
@@ -78,15 +82,35 @@ function AgentV2Composer({
     isActive, langCode: lang.code, onTranscript: revealTranscript, onSendTranscript: sendTranscript,
   });
   const {
-    notice, failure, failureCount, dismissNotice,
+    phase, preview, previewStableLength, notice, failure, failureCount, dismissNotice,
   } = dictation;
 
-  // Typing makes a dictation notice about an earlier phrase stale. A transcript still being written comes whole
-  // first, and the keystroke goes.
-  const handleInput = useLastCallback((value: string) => {
+  // The caret in the field, which has none while it is not focused
+  const getInputSelection = useLastCallback(() => {
+    const input = props.inputRef.current;
+    if (!input || document.activeElement !== input) return undefined;
+    return { start: input.selectionStart, end: input.selectionEnd };
+  });
+
+  // A recording puts what it hears where the caret is, and the field keeps what the user typed meanwhile once the
+  // recording ends without a transcript
+  useLayoutEffectWithPrevDeps(([previousPhase]) => {
+    if (phase === 'recording' && previousPhase === 'idle') startDictation(getInputSelection());
+    if (phase === 'idle') {
+      dropTranscript();
+    } else {
+      showLiveTranscript(preview ?? '', previewStableLength);
+    }
+  }, [phase, preview, previewStableLength, dropTranscript, showLiveTranscript, startDictation]);
+
+  // Typing makes a dictation notice about an earlier phrase stale. While the user dictates, what they type goes into
+  // the field beside what the recording hears. A transcript still being written comes whole first, and the keystroke
+  // goes.
+  const handleInput = useLastCallback((newValue: string) => {
     if (notice) dismissNotice();
-    if (finishReveal()) return;
-    onInput(value);
+    const end = newValue.length;
+    if (edit(newValue, getInputSelection() ?? { start: end, end }) || finishReveal()) return;
+    onInput(newValue);
   });
 
   // Enter and Send while a transcript is being written write the rest of it, for the user to send. While the user
@@ -112,7 +136,7 @@ function AgentV2Composer({
   return (
     <AgentInputBar
       {...props}
-      inputValue={inputValue}
+      inputValue={value}
       isDisabled={isDisabled}
       dictation={IS_DICTATION_SUPPORTED ? dictation : undefined}
       dictationNotice={notice ? <AgentDictationNotice notice={notice} /> : undefined}
@@ -120,6 +144,8 @@ function AgentV2Composer({
         ? <AgentDictationAnnouncement key={failureCount} failure={failure} />
         : undefined}
       transcriptReveal={reveal}
+      selection={selection}
+      onSelect={select}
       isDictationHeld={Boolean(onRequestConsent)}
       onHeldDictation={handleHeldDictation}
       onInput={handleInput}

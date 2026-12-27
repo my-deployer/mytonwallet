@@ -26,7 +26,7 @@ jest.mock('../../agent/helpers/dictationRecorder', () => ({
 
 // Teact renders state changes on the next frame, and the effects of that render may change the state for one more
 const FRAME_MS = 60;
-const RECORDING: DictationRecording = { audio: 'GkXfow==', format: 'webm', hasSpeech: true };
+const RECORDING: DictationRecording = { id: 'test', audio: 'GkXfow==', format: 'webm', hasSpeech: true };
 const TRANSCRIPT = 'Toncoin';
 
 const callApiMock = jest.mocked(callApi);
@@ -80,8 +80,8 @@ describe('useSearchDictation', () => {
 
     searchDictation.dictation.finish();
     await waitForCondition(() => callApiMock.mock.calls.length > 0);
-    expect(callApiMock).toHaveBeenCalledWith('transcribeAgentV2Audio', {
-      audio: RECORDING.audio, format: RECORDING.format, lang: 'en',
+    expect(callApiMock).toHaveBeenCalledWith('submitDictationFile', 'test', {
+      audio: RECORDING.audio, format: RECORDING.format,
     });
     resolveTranscription();
     await waitForCondition(() => document.activeElement === root.querySelector('input'));

@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.mywallet.app_air.icons.R as IconsR
 import io.mywallet.app_air.uicomponents.AnimationConstants
 import io.mywallet.app_air.uicomponents.base.WNavigationBar
 import io.mywallet.app_air.uicomponents.base.WRecyclerViewAdapter
@@ -25,6 +26,7 @@ import io.mywallet.app_air.uifutures.FuturesWalletPickerVC
 import io.mywallet.app_air.uifutures.R
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.FuturesActivityCell
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.FuturesBalanceWithdrawalCell
+import io.mywallet.app_air.uifutures.viewControllers.futures.cells.FuturesFootnoteCell
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.FuturesMarketRowCell
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.FuturesOnboardingBannerCell
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.FuturesOperationStatusCell
@@ -40,6 +42,7 @@ import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.FuturesOnbo
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.FuturesWalletRestriction
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.FuturesWithdrawalStatus
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.blocksBalanceWithdrawal
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.dataStatus
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.futuresCoin
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.marketSection
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.regionStatus
@@ -48,12 +51,15 @@ import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.presentAllF
 import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.presentFuturesActivity
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.futuresErrorText
 import io.mywallet.app_air.uifutures.viewControllers.futuresMarkets.FuturesMarketsVC
+import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.FuturesBalanceDepositVC
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.FuturesOperationActions
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.FuturesOrderFeedback
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.isFeedbackFailure
+import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.isShownElsewhere
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.presentFuturesOperation
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.showFuturesOperationAlert
 import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.FuturesPositionVC
+import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.cells.FuturesMarketOnboardingCell
 import io.mywallet.app_air.uifutures.viewControllers.futuresPositions.FuturesPositionsVC
 import io.mywallet.app_air.uifutures.viewControllers.operations.OperationDisplayAdapter
 import io.mywallet.app_air.uifutures.viewControllers.operations.OperationDisplayData
@@ -81,9 +87,8 @@ import io.mywallet.app_air.walletcore.moshi.MApiPerpsNativePosition
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsOperation
 import io.mywallet.app_air.walletcore.moshi.PERPS_LAYOUT_GRID
 import io.mywallet.app_air.walletcore.moshi.PERPS_LAYOUT_LARGE_HORIZONTAL
-import io.mywallet.app_air.walletcore.moshi.PERPS_LAYOUT_ROWS
 import io.mywallet.app_air.walletcore.stores.AccountStore
-import io.mywallet.app_air.walletcore.stores.OperationsStore
+import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.PerpsStore
 import java.lang.ref.WeakReference
 import java.math.BigDecimal
@@ -119,6 +124,7 @@ class FuturesVC(context: Context) :
             ONBOARDING_CELL,
             WALLET_BANNER_CELL,
             REGION_STATUS_CELL,
+            DATA_STATUS_CELL,
             POSITION_CELL,
             SHOW_ALL_POSITIONS_CELL,
             TITLE_CELL,
@@ -128,7 +134,9 @@ class FuturesVC(context: Context) :
             GRID_CELL,
             MOVERS_HEADERLESS_CELL,
             SECTION_HEADER_CELL,
-            ACTIVITY_CELL
+            ACTIVITY_CELL,
+            ONBOARDING_PILL_CELL,
+            FOOTNOTE_CELL
         )
     ).apply {
         setHasStableIds(true)
@@ -235,6 +243,28 @@ class FuturesVC(context: Context) :
         reloadRows()
     }
 
+    /**
+     * Rebinds only the rows that changed, unless the rows themselves changed. A market row compares its own market,
+     * as its section holds the others; a row whose status changes with time, as a withdrawal's does, compares that.
+     */
+    override fun marketPricesUpdated() {
+        val oldRows = rows
+        rows = buildRows()
+        if (rows.map { it.id } != oldRows.map { it.id }) return rvAdapter.reloadData()
+        rows.forEachIndexed { index, row ->
+            val old = oldRows[index]
+            val isChanged = row.markets?.let { it != old.markets } ?: (row != old)
+            if (isChanged) rvAdapter.notifyItemChanged(index, REBIND_PAYLOAD)
+        }
+    }
+
+    private val Row.markets: List<MApiPerpsListedAsset>?
+        get() = when (this) {
+            is Row.Market -> listOf(market)
+            is Row.MarketSectionCard -> group.assets
+            else -> null
+        }
+
     private fun reloadRows() {
         val oldRows = rows
         rows = buildRows()
@@ -242,7 +272,14 @@ class FuturesVC(context: Context) :
             animateOnboardingSwap()
             rvAdapter.notifyItemChanged(0)
             // A payload rebinds without a crossfade
-            rvAdapter.notifyItemRangeChanged(1, rows.size - 1, REBIND_PAYLOAD)
+            rvAdapter.notifyItemRangeChanged(1, minOf(oldRows.size, rows.size) - 1, REBIND_PAYLOAD)
+            // How Futures Work comes and goes under the market with the banner
+            val oldPillIndex = oldRows.indexOf(Row.OnboardingPill)
+            val pillIndex = rows.indexOf(Row.OnboardingPill)
+            when {
+                oldPillIndex < 0 && pillIndex >= 0 -> rvAdapter.notifyItemInserted(pillIndex)
+                oldPillIndex >= 0 && pillIndex < 0 -> rvAdapter.notifyItemRemoved(oldPillIndex)
+            }
         } else {
             rvAdapter.reloadData()
         }
@@ -267,8 +304,11 @@ class FuturesVC(context: Context) :
         val oldFirst = oldRows.firstOrNull() ?: return false
         val newFirst = newRows.firstOrNull() ?: return false
         return (oldFirst == Row.Onboarding) != (newFirst == Row.Onboarding) &&
-            oldRows.drop(1).map { it.id } == newRows.drop(1).map { it.id }
+            oldRows.drop(1).withoutOnboardingPill() == newRows.drop(1).withoutOnboardingPill()
     }
+
+    private fun List<Row>.withoutOnboardingPill() =
+        filter { it != Row.OnboardingPill }.map { it.id }
 
     private val visiblePositions: List<MApiPerpsNativePosition>
         get() = futuresVM.positions.take(VISIBLE_POSITIONS)
@@ -298,6 +338,11 @@ class FuturesVC(context: Context) :
             override val type = REGION_STATUS_CELL
         }
 
+        data class DataStatus(val status: StatusRow) : Row {
+            override val id = "dataStatus"
+            override val type = DATA_STATUS_CELL
+        }
+
         data class Operations(val operations: List<OperationDisplayData>) : Row {
             override val id = "operations"
             override val type = OPERATIONS_CELL
@@ -325,7 +370,8 @@ class FuturesVC(context: Context) :
         /** [withdrawal] is absent when [balance] is too small to withdraw. */
         data class BalanceWithdrawal(
             val balance: String,
-            val withdrawal: MApiPerpsBalanceWithdrawal?
+            val withdrawal: MApiPerpsBalanceWithdrawal?,
+            val canDeposit: Boolean
         ) : Row {
             override val id = "balanceWithdrawal"
             override val type = BALANCE_WITHDRAWAL_CELL
@@ -388,6 +434,16 @@ class FuturesVC(context: Context) :
             override val id = "activity"
             override val type = ACTIVITY_CELL
         }
+
+        data object OnboardingPill : Row {
+            override val id = "onboardingPill"
+            override val type = ONBOARDING_PILL_CELL
+        }
+
+        data class Footnote(val text: String) : Row {
+            override val id = "footnote"
+            override val type = FOOTNOTE_CELL
+        }
     }
 
     private var rows: List<Row> = listOf(Row.Summary)
@@ -403,20 +459,30 @@ class FuturesVC(context: Context) :
                 futuresVM.snapshot?.unavailableDexs?.isNotEmpty() == true ||
                 futuresVM.positions.isNotEmpty() -> add(Row.Summary)
         }
-        futuresVM.regionAccess?.let { add(Row.RegionStatus(regionStatus(it))) }
-        OperationsPresentation.makeCards(
-            AccountStore.activeAccountId,
-            OperationDisplayAdapter::isPerpsOrder
+        // Under My Positions, as on iOS. The row stays without banners, so a banner's room opens and
+        // closes in it.
+        add(
+            Row.Operations(
+                OperationsPresentation.makeBanners(
+                    AccountStore.activeAccountId,
+                    OperationDisplayAdapter::isPerpsOrder
+                )
+            )
         )
-            .takeIf { it.isNotEmpty() }?.let { add(Row.Operations(it)) }
-        // An order the SDK records shows as an operation instead
-        visibleOrderStatus()?.takeUnless(::isRecorded)?.let {
+        val savedAt = futuresVM.savedAt
+        if (savedAt != null) {
+            add(Row.DataStatus(dataStatus(savedAt, futuresVM.isRetrying)))
+        } else {
+            futuresVM.regionAccess?.let { add(Row.RegionStatus(regionStatus(it))) }
+        }
+        // An order the SDK records shows as an operation instead, and one a toast tells of waits for it
+        visibleOrderStatus()?.takeUnless { it.isShownElsewhere }?.let {
             val amount = it.pendingDepositAmount
             add(if (amount == null) Row.OperationStatus(it) else Row.DepositBanner(amount))
         }
         val withdrawal = PerpsStore.visibleWithdrawal(AccountStore.activeAccountId)
         // A recorded withdrawal shows as an operation, but still blocks another one
-        val withdrawalStatus = withdrawal?.takeUnless(::isRecorded)?.withdrawalStatus()
+        val withdrawalStatus = withdrawal?.takeUnless { it.isShownElsewhere }?.withdrawalStatus()
         if (withdrawal != null && withdrawalStatus != null) {
             add(Row.WithdrawalBanner(withdrawal, withdrawalStatus))
         }
@@ -435,10 +501,14 @@ class FuturesVC(context: Context) :
         if (withdrawal?.blocksBalanceWithdrawal != true) {
             val snapshot = futuresVM.snapshot
             val balanceWithdrawal = snapshot?.balanceWithdrawal
-            (balanceWithdrawal?.balance ?: snapshot?.belowMinimumWithdrawalBalance)?.let {
-                add(Row.BalanceWithdrawal(it, balanceWithdrawal))
+            val canDeposit = AccountStore.activeAccountId?.let(PerpsStore::canDeposit) == true
+            val balance = balanceWithdrawal?.balance ?: snapshot?.belowMinimumWithdrawalBalance
+            if (balance != null || canDeposit) {
+                add(Row.BalanceWithdrawal(balance ?: "0", balanceWithdrawal, canDeposit))
             }
         }
+        // The latest trades with Show All Actions, above the market, as Activity on the home screen
+        if (futuresVM.activities.isNotEmpty() || futuresVM.isLoadingActivities) add(Row.Activity)
         val groups = futuresVM.marketGroups
         if (groups.any { it.id != FuturesVM.ALL_MARKETS_GROUP_ID }) add(Row.MarketsTitle)
         for (group in groups) {
@@ -470,7 +540,15 @@ class FuturesVC(context: Context) :
                 }
             }
         }
-        if (futuresVM.activities.isNotEmpty() || futuresVM.isLoadingActivities) add(Row.Activity)
+        // Under the loaded market, so it doesn't jump, once the banner is closed, as on iOS
+        if (groups.isNotEmpty() && !futuresVM.showsOnboarding) {
+            add(Row.OnboardingPill)
+        }
+        if (groups.isNotEmpty()) {
+            ConfigStore.futuresFootnote(LocaleController.activeLanguage.langCode)?.let {
+                add(Row.Footnote(it))
+            }
+        }
     }
 
     /** Every market under a lined title, for a backend without sections. */
@@ -518,13 +596,22 @@ class FuturesVC(context: Context) :
                 id = io.mywallet.app_air.uifutures.R.id.futures_home_region_status
             }
 
+            DATA_STATUS_CELL -> StatusRowCell(context) { futuresVM.retry() }.apply {
+                id = io.mywallet.app_air.uifutures.R.id.futures_home_data_status
+            }
+
             BALANCE_WITHDRAWAL_CELL -> FuturesBalanceWithdrawalCell(
                 context,
                 onWithdraw = {
                     AccountStore.activeAccountId?.let { operationActions(it).withdrawBalance() }
                 },
-                onBalanceHelp = { isWithdrawable ->
-                    if (isWithdrawable) {
+                onDeposit = {
+                    AccountStore.activeAccountId?.takeIf(PerpsStore::canDeposit)?.let {
+                        presentInNavigation(FuturesBalanceDepositVC(context, it))
+                    }
+                },
+                onBalanceHelp = { showsBalanceHint ->
+                    if (showsBalanceHint) {
                         showAlert(
                             LocaleController.getString("Futures Balance"),
                             LocaleController.getString("PerpsBalanceHint")
@@ -538,13 +625,13 @@ class FuturesVC(context: Context) :
                 }
             )
 
-            OPERATIONS_CELL -> OperationsSectionCell(
-                context,
-                onTap = { OperationsRouter.open(this, it) },
-                onAction = { OperationsRouter.performAction(this, it) }
-            )
+            OPERATIONS_CELL -> OperationsSectionCell(context) { this }
 
-            OPERATION_STATUS_CELL -> FuturesOperationStatusCell(context, ::presentVisibleOperation)
+            OPERATION_STATUS_CELL -> FuturesOperationStatusCell(
+                context,
+                R.id.futures_home_operation_banner,
+                ::presentVisibleOperation
+            )
 
             TRANSFER_BANNER_CELL -> FuturesTransferBannerCell(context, ::presentVisibleOperation)
 
@@ -562,12 +649,13 @@ class FuturesVC(context: Context) :
             SHOW_ALL_POSITIONS_CELL -> FuturesShowAllPositionsCell(
                 context,
                 LocaleController.getString("Show All Positions"),
-                ::showAllPositions
+                onShowAll = ::showAllPositions
             )
 
             SHOW_ALL_MARKETS_CELL -> FuturesShowAllPositionsCell(
                 context,
-                LocaleController.getString("Show All")
+                LocaleController.getString("Show All"),
+                IconsR.drawable.ic_show_assets
             ) {}
 
             MARKET_CELL -> FuturesMarketRowCell(context, ::openMarket)
@@ -583,6 +671,10 @@ class FuturesVC(context: Context) :
 
             SECTION_HEADER_CELL -> FuturesSectionHeaderCell(context)
 
+            ONBOARDING_PILL_CELL -> FuturesMarketOnboardingCell(context, ::openOnboarding)
+
+            FOOTNOTE_CELL -> FuturesFootnoteCell(context)
+
             GRID_CELL -> MarketGridSectionCell(context, ::showAllSection, ::openMarketToken)
 
             TITLE_CELL -> LinedCenteredTitleView(context).apply {
@@ -590,8 +682,12 @@ class FuturesVC(context: Context) :
                 lineColor = WColor.SecondaryText
             }
 
-            else -> FuturesActivityCell(context, ::presentFuturesActivity) {
-                presentAllFuturesActivities(null)
+            else -> FuturesActivityCell(
+                context,
+                ::presentFuturesActivity,
+                onOperationTap = { OperationsRouter.open(this, it) }
+            ) {
+                presentAllFuturesActivities()
             }
         }
 
@@ -618,9 +714,18 @@ class FuturesVC(context: Context) :
 
             Row.Onboarding -> (cell as FuturesOnboardingBannerCell).configure()
 
-            is Row.WalletBanner -> (cell as FuturesWalletBannerCell).configure(row.restriction)
+            Row.OnboardingPill -> (cell as FuturesMarketOnboardingCell).configure(bottomSpacing)
+
+            is Row.Footnote -> (cell as FuturesFootnoteCell).configure(row.text, bottomSpacing)
+
+            is Row.WalletBanner -> (cell as FuturesWalletBannerCell).configure(
+                row.restriction.title,
+                row.restriction.message
+            )
 
             is Row.RegionStatus -> (cell as StatusRowCell).configure(row.status)
+
+            is Row.DataStatus -> (cell as StatusRowCell).configure(row.status)
 
             is Row.Operations -> (cell as OperationsSectionCell).configure(row.operations)
 
@@ -634,8 +739,12 @@ class FuturesVC(context: Context) :
             is Row.BalanceWithdrawal -> (cell as FuturesBalanceWithdrawalCell).configure(
                 row.balance,
                 row.withdrawal,
+                canDeposit = row.canDeposit,
+                // Faded while the data couldn't update, and withdrawable all the same, as the withdrawal reads
+                // the balance anew
                 canWithdraw = PerpsStore.canTrade(AccountStore.activeAccount),
-                isPreparing = operationActions?.isBusy == true
+                isPreparing = operationActions?.isBusy == true,
+                isDimmed = futuresVM.savedAt != null
             )
 
             is Row.Position -> (cell as FuturesPositionCell).configure(
@@ -692,14 +801,12 @@ class FuturesVC(context: Context) :
         }
     }
 
-    private fun isRecorded(operation: MApiPerpsOperation) =
-        OperationsStore.operation(operation.id) != null
-
     private fun visibleOrderStatus(): MApiPerpsOperation? {
         val account = AccountStore.activeAccountId
         val feedback = FuturesOrderFeedback.get(window)
-        val operation =
-            PerpsStore.visibleOperationStatus(account) ?: return feedback?.failureFor(account)
+        val operation = PerpsStore.visibleOperationStatus(account)
+        val failure = feedback?.failureFor(account)
+        if (operation == null || (operation.isUnconfirmed && failure != null)) return failure
         return operation.takeUnless { feedback?.hidesBanner(it) == true }
     }
 
@@ -742,7 +849,7 @@ class FuturesVC(context: Context) :
 
     private fun openOnboarding(source: StoriesPresentationSource) {
         val window = window ?: return
-        FuturesOnboarding.makeStoriesView(window, PerpsStore.onboarding)
+        FuturesOnboarding.makeStoriesView(window, ::openMarketScreen)
             .apply {
                 presentationSource = source
                 onPresented = { recyclerView.scrollToPosition(0) }
@@ -758,25 +865,17 @@ class FuturesVC(context: Context) :
         )
     }
 
+    // Positions as last saved open as usual, faded until the data updates, as on iOS
     private fun showAllPositions() {
         presentInNavigation(FuturesPositionsVC(context))
     }
 
     private fun openPosition(position: MApiPerpsNativePosition) {
-        val targetNavigationController =
-            navigationController?.tabBarController?.mainNavigationController
-                ?: navigationController
-        targetNavigationController?.push(FuturesPositionVC(context, position.coin))
+        openMarketScreen(position.coin)
     }
 
     private fun showAllMarkets(group: MApiPerpsMarketSection) {
-        presentInNavigation(
-            FuturesMarketsVC(
-                context,
-                group.id,
-                hasSearch = group.layout == PERPS_LAYOUT_ROWS
-            )
-        )
+        pushOverTabs(FuturesMarketsVC(context, group.id))
     }
 
     private fun showAllSection(section: MarketSection) {
@@ -784,18 +883,22 @@ class FuturesVC(context: Context) :
     }
 
     private fun openMarketToken(token: MarketToken) {
-        val coin = token.futuresCoin ?: return
-        val targetNavigationController =
-            navigationController?.tabBarController?.mainNavigationController
-                ?: navigationController
-        targetNavigationController?.push(FuturesPositionVC(context, coin))
+        openMarketScreen(token.futuresCoin ?: return)
     }
 
     private fun openMarket(market: MApiPerpsListedAsset) {
+        openMarketScreen(market.name)
+    }
+
+    private fun openMarketScreen(coin: String) {
+        pushOverTabs(FuturesPositionVC(context, coin))
+    }
+
+    private fun pushOverTabs(screen: WViewController) {
         val targetNavigationController =
             navigationController?.tabBarController?.mainNavigationController
                 ?: navigationController
-        targetNavigationController?.push(FuturesPositionVC(context, market.name))
+        targetNavigationController?.push(screen)
     }
 
     private companion object {
@@ -818,6 +921,9 @@ class FuturesVC(context: Context) :
         val REGION_STATUS_CELL = WCell.Type(17)
         val WITHDRAWAL_BANNER_CELL = WCell.Type(18)
         val OPERATIONS_CELL = WCell.Type(19)
+        val DATA_STATUS_CELL = WCell.Type(20)
+        val ONBOARDING_PILL_CELL = WCell.Type(21)
+        val FOOTNOTE_CELL = WCell.Type(22)
 
         const val VISIBLE_POSITIONS = 5
         private const val REBIND_PAYLOAD = "rebind"

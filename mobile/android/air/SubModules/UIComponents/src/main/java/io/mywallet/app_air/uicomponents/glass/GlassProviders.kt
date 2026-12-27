@@ -125,6 +125,19 @@ object GlassProviders {
         shadow = false
     )
 
+    /**
+     * iOS's overlay toast: Telegram's undo-overlay tint over the blur, black at 65 % in the light theme and iOS's
+     * dark panel at 90 % in the dark one, opaque where the app's glass doesn't blur, with no rim or shadow
+     */
+    fun overlayToast(): GlassProvider = GlassProvider(
+        panelColor = { if (ThemeManager.isDark) OVERLAY_TOAST_DARK_PANEL else WColor.Black.color },
+        panelAlpha = {
+            if (ThemeManager.isDark) OVERLAY_TOAST_DARK_ALPHA else OVERLAY_TOAST_LIGHT_ALPHA
+        },
+        rim = false,
+        shadow = false
+    )
+
     fun shadowOnly(): BlurredBackgroundColorProvider = ShadowOnlyProvider()
 
     /** The pre-port look: the color at [alpha]/255, no rim, solid when blur is off. */
@@ -137,6 +150,10 @@ object GlassProviders {
         )
 
     private const val LEGACY_ALPHA = 204
+
+    private const val OVERLAY_TOAST_LIGHT_ALPHA = 0.65f
+    private const val OVERLAY_TOAST_DARK_PANEL = 0xFF1D1D1D.toInt()
+    private const val OVERLAY_TOAST_DARK_ALPHA = 0.9f
 
     private const val COMPOSER_LIGHT_ALPHA = 216 / 255f
 }

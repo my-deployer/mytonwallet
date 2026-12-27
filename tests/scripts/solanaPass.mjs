@@ -9,6 +9,7 @@ const SYSTEM_PROGRAM = '11111111111111111111111111111111';
 const COMPUTE_BUDGET_PROGRAM = 'ComputeBudget111111111111111111111111111111';
 const ASSOCIATED_TOKEN_PROGRAM = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
 const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+const TOKEN_2022_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
 const MEMO_PROGRAMS = new Set([
   'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
   'Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo',
@@ -16,6 +17,7 @@ const MEMO_PROGRAMS = new Set([
 
 const SYSTEM_TRANSFER = 2;
 const SYSTEM_TRANSFER_SIZE = 12;
+const SYSTEM_TRANSFER_AMOUNT_OFFSET = 4;
 const COMPUTE_UNIT_LIMIT = 2;
 const COMPUTE_UNIT_LIMIT_SIZE = 5;
 const COMPUTE_UNIT_PRICE = 3;
@@ -36,6 +38,7 @@ const TOKEN_TRANSFER_AUTHORITY_INDEX = 2;
 const TOKEN_TRANSFER_CHECKED = 12;
 const TOKEN_TRANSFER_CHECKED_SIZE = 10;
 const TOKEN_TRANSFER_CHECKED_MINT_INDEX = 1;
+const TOKEN_TRANSFER_CHECKED_DESTINATION_INDEX = 2;
 const TOKEN_TRANSFER_CHECKED_AUTHORITY_INDEX = 3;
 const TOKEN_AMOUNT_OFFSET = 1;
 // A transaction without a limit instruction gets at most this many units per instruction, up to the cap per transaction
@@ -140,7 +143,7 @@ export function readSolanaSpend(bytes, from, mints) {
     if (program === SYSTEM_PROGRAM) {
       if (data.length !== SYSTEM_TRANSFER_SIZE || view.getUint32(0, true) !== SYSTEM_TRANSFER) return undefined;
       if (accountAt(0) !== from) return undefined;
-      lamports += view.getBigUint64(4, true);
+      lamports += view.getBigUint64(SYSTEM_TRANSFER_AMOUNT_OFFSET, true);
       continue;
     }
 
@@ -189,15 +192,119 @@ export function readSolanaSpend(bytes, from, mints) {
   return { lamports, tokenUnits, feeLamports };
 }
 
+/**
+ * Reads the only transfer of a signed transaction as `{ to, amount, mint, memo }`, with `amount` a string of base
+ * units, no `mint` for SOL and no `memo` without one. A token transfer goes `to` the wallet whose token account the
+ * same transaction creates, or else to the token account itself, whose `mint` a plain transfer leaves unnamed.
+ * Returns `undefined` when the fee payer sends no or several transfers, or the transaction does anything else than that
+ * beside memos, compute budget and the creation of the account the tokens go to.
+ */
+export function readSolanaTransfer(bytes) {
+  const message = decodeExactMessage(bytes);
+  const transfer = message && readMessageTransfer(message);
+  return transfer && pickTransferFields(transfer);
+}
+
+/**
+ * Reads the transfer of an unsigned message as `readSolanaTransfer` does, with its sender in `from`. `isPlain` tells a
+ * token transfer whose instruction names no mint.
+ */
+export function readSolanaMessageTransfer(messageBytes) {
+  const message = decodeExactMessageBytes(messageBytes);
+  const transfer = message && readMessageTransfer(message);
+  return transfer && { from: transfer.from, isPlain: transfer.isPlain, ...pickTransferFields(transfer) };
+}
+
+function pickTransferFields({ to, amount, mint, memo }) {
+  return { to, amount, ...(mint && { mint }), ...(memo !== undefined && { memo }) };
+}
+
+function readMessageTransfer(message) {
+  if (message.addressTableLookups?.length) return undefined;
+
+  const accounts = message.staticAccounts;
+  const transfers = [];
+  const createdTokenAccounts = [];
+  const memos = [];
+  for (const { programAddressIndex, accountIndices, data = new Uint8Array() } of message.instructions) {
+    const program = accounts[programAddressIndex];
+    const accountAt = (index) => accounts[accountIndices?.[index]];
+    if (program === COMPUTE_BUDGET_PROGRAM) continue;
+
+    if (MEMO_PROGRAMS.has(program)) {
+      memos.push(Buffer.from(data).toString());
+      continue;
+    }
+
+    if (program === ASSOCIATED_TOKEN_PROGRAM && data.length <= 1 && (data[0] ?? 0) <= ATA_CREATE_IDEMPOTENT) {
+      createdTokenAccounts.push({
+        account: accountAt(ATA_ACCOUNT_INDEX), owner: accountAt(ATA_OWNER_INDEX), mint: accountAt(ATA_MINT_INDEX),
+      });
+      continue;
+    }
+
+    const transfer = readTransferInstruction(program, data, accountAt);
+    if (transfer?.from !== accounts[0]) return undefined;
+    transfers.push(transfer);
+  }
+  if (transfers.length !== 1 || createdTokenAccounts.length > 1) return undefined;
+
+  const transfer = { ...transfers[0], memo: memos.length ? memos.join('\n') : undefined };
+  const [created] = createdTokenAccounts;
+  if (!created) return transfer;
+  if (!created.mint || created.account !== transfer.to) return undefined;
+  if (!transfer.isPlain && created.mint !== transfer.mint) return undefined;
+  return { ...transfer, to: created.owner, mint: created.mint };
+}
+
+function readTransferInstruction(program, data, accountAt) {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  if (program === SYSTEM_PROGRAM) {
+    if (data.length !== SYSTEM_TRANSFER_SIZE || view.getUint32(0, true) !== SYSTEM_TRANSFER) return undefined;
+    return {
+      from: accountAt(0),
+      to: accountAt(1),
+      amount: view.getBigUint64(SYSTEM_TRANSFER_AMOUNT_OFFSET, true).toString(),
+      isPlain: false,
+    };
+  }
+
+  if (program !== TOKEN_PROGRAM && program !== TOKEN_2022_PROGRAM) return undefined;
+  if (data[0] === TOKEN_TRANSFER && data.length === TOKEN_TRANSFER_SIZE) {
+    return {
+      from: accountAt(TOKEN_TRANSFER_AUTHORITY_INDEX),
+      to: accountAt(TOKEN_TRANSFER_DESTINATION_INDEX),
+      amount: view.getBigUint64(TOKEN_AMOUNT_OFFSET, true).toString(),
+      isPlain: true,
+    };
+  }
+  if (data[0] === TOKEN_TRANSFER_CHECKED && data.length === TOKEN_TRANSFER_CHECKED_SIZE) {
+    return {
+      from: accountAt(TOKEN_TRANSFER_CHECKED_AUTHORITY_INDEX),
+      to: accountAt(TOKEN_TRANSFER_CHECKED_DESTINATION_INDEX),
+      amount: view.getBigUint64(TOKEN_AMOUNT_OFFSET, true).toString(),
+      mint: accountAt(TOKEN_TRANSFER_CHECKED_MINT_INDEX),
+      isPlain: false,
+    };
+  }
+  return undefined;
+}
+
 // The message, or `undefined` when the bytes do not read as a transaction or carry bytes past it
 function decodeExactMessage(bytes) {
   try {
     const transaction = getTransactionDecoder().decode(bytes);
-    const message = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
-    const messageBytes = getCompiledTransactionMessageEncoder().encode(message);
-    if (!isEqualBytes(messageBytes, transaction.messageBytes)) return undefined;
     if (!isEqualBytes(getTransactionEncoder().encode(transaction), bytes)) return undefined;
-    return message;
+    return decodeExactMessageBytes(transaction.messageBytes);
+  } catch {
+    return undefined;
+  }
+}
+
+function decodeExactMessageBytes(messageBytes) {
+  try {
+    const message = getCompiledTransactionMessageDecoder().decode(messageBytes);
+    return isEqualBytes(getCompiledTransactionMessageEncoder().encode(message), messageBytes) ? message : undefined;
   } catch {
     return undefined;
   }

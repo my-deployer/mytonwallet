@@ -44,11 +44,13 @@ const ACTIVATION_EVENT_OPTIONS = { capture: true };
 
 interface StateProps {
   isBiometricOnly: boolean;
+  isBiometricAuthEnabled: boolean;
   autolockValue?: AutolockValueType;
   isManualLockActive?: boolean;
   isAppLockEnabled?: boolean;
+  isAuthMigrationPending?: boolean;
+  hasPassword: boolean;
   shouldHideBiometrics?: boolean;
-  canRender: boolean;
 }
 
 const enum SLIDES {
@@ -56,9 +58,11 @@ const enum SLIDES {
   passwordForm,
 }
 
-function useAppLockState(autolockValue: AutolockValueType, isManualLockActive: boolean, canRender: boolean) {
+function useAppLockState(
+  autolockValue: AutolockValueType, isManualLockActive: boolean, isAuthMigrationPending: boolean, canRender: boolean,
+) {
   const isFirstRunRef = useRef(true);
-  const isLockedRef = useRef(autolockValue !== 'never' || isManualLockActive);
+  const isLockedRef = useRef(autolockValue !== 'never' || isManualLockActive || isAuthMigrationPending);
   const lockReasonRef = useRef<'autolock' | 'manual'>();
   const forceUpdate = useForceUpdate();
 
@@ -154,18 +158,32 @@ function useContentSlide(
 
 function AppLocked({
   isBiometricOnly,
+  isBiometricAuthEnabled,
   autolockValue = 'never',
   isManualLockActive,
   isAppLockEnabled,
+  isAuthMigrationPending,
+  hasPassword,
   shouldHideBiometrics,
-  canRender,
 }: StateProps): TeactJsx {
   const {
     clearIsPinAccepted, setIsManualLockActive, setIsAppLockActive,
   } = getActions();
 
-  const [isLocked, lock, unlock, lockReason] = useAppLockState(autolockValue, !!isManualLockActive, canRender);
+  // Decided from the cache alone, so the app neither waits for the SDK nor shows a lock it takes back: a migration
+  // the SDK finishes on its own at start, finding no account to upgrade, keeps the lock up until the password
+  const isMigrationLockRef = useRef(!!isAuthMigrationPending);
+  const canRender = Boolean(hasPassword && (
+    isAppLockEnabled || isAuthMigrationPending || isMigrationLockRef.current || isManualLockActive
+  ));
+
+  const [isLocked, lock, unlock, lockReason] = useAppLockState(
+    autolockValue, !!isManualLockActive, !!isAuthMigrationPending, canRender,
+  );
   const [shouldRenderUi, showUi, hideUi] = useFlag(isLocked);
+  // A lock that falls while the user is in another app keeps the form from asking for biometrics until they are
+  // back. It does not follow focus after that, since the system prompt itself may take the focus away.
+  const [isAwaitingUser, awaitUser, stopAwaitingUser] = useFlag(isLocked && isBackgroundModeActive());
   const lastActivityTime = useRef(Date.now());
 
   const {
@@ -184,7 +202,9 @@ function AppLocked({
   const handleActivityThrottled = useThrottledCallback(handleActivity, [handleActivity], WINDOW_EVENTS_LATENCY);
 
   const afterUnlockCallback = useLastCallback(() => {
+    isMigrationLockRef.current = false;
     hideUi();
+    stopAwaitingUser();
     setSlideForBiometricAuth(getDefaultSlideForBiometricAuth());
     clearIsPinAccepted();
     handleActivity();
@@ -217,6 +237,7 @@ function AppLocked({
   const forceLockApp = useLastCallback(() => {
     lock();
     showUi();
+    if (isBackgroundModeActive()) awaitUser();
     if (document.activeElement) {
       (document.activeElement as HTMLElement).blur();
     }
@@ -269,7 +290,12 @@ function AppLocked({
     return () => clearInterval(interval);
   }, [isLocked, autolockPeriod, handleLock, isAppLockEnabled]);
 
-  useBackgroundMode(undefined, handleChangeSlideForBiometricAuth);
+  const handleForeground = useLastCallback(() => {
+    stopAwaitingUser();
+    handleChangeSlideForBiometricAuth();
+  });
+
+  useBackgroundMode(undefined, handleForeground);
 
   function renderTransitionContent(isActive: boolean) {
     return (
@@ -292,7 +318,7 @@ function AppLocked({
             : (
               <PasswordFormSlide
                 ref={ref}
-                isActive={isActive}
+                isActive={isActive && !isAwaitingUser}
                 innerContentTopPosition={innerContentTopPosition}
                 shouldHideBiometrics={!!shouldHideBiometrics}
                 onSubmit={unlock}
@@ -305,17 +331,26 @@ function AppLocked({
 
   const transitionKey = Number(slideForBiometricAuth === SLIDES.passwordForm) + Number(shouldRenderUi) * 2;
 
-  const handleUnlockIntent = isBiometricOnly
-    ? slideForBiometricAuth === SLIDES.passwordForm
-      ? (!IS_TELEGRAM_APP ? triggerPasswordFormHandleBiometrics : undefined)
-      : handleChangeSlideForBiometricAuth
-    : undefined;
+  // A password field kept next to biometrics has no button of its own to start them, unlike the pin pad
+  const canAskBiometrics = isBiometricOnly || (isBiometricAuthEnabled && !getDoesUsePinPad());
+  const handleUnlockIntent = !canAskBiometrics
+    ? undefined
+    : isBiometricOnly && slideForBiometricAuth === SLIDES.button
+      ? handleChangeSlideForBiometricAuth
+      : (!IS_TELEGRAM_APP ? triggerPasswordFormHandleBiometrics : undefined);
 
-  useHotkeys(useMemo(() => (isAppLockEnabled && isLocked && handleUnlockIntent ? {
-    Space: handleUnlockIntent,
-    Enter: handleUnlockIntent,
-    Escape: handleUnlockIntent,
-  } : undefined), [isAppLockEnabled, isLocked, handleUnlockIntent]));
+  const handleUnlockKey = useLastCallback((e: KeyboardEvent) => {
+    // Enter and Space on a focused button belong to that button, such as Use Password next to biometrics
+    if (e.key !== 'Escape' && e.target instanceof Element && e.target.closest('button, [role="button"]')) return;
+
+    handleUnlockIntent?.(e);
+  });
+
+  useHotkeys(useMemo(() => (isLocked && handleUnlockIntent ? {
+    Space: handleUnlockKey,
+    Enter: handleUnlockKey,
+    Escape: handleUnlockKey,
+  } : undefined), [isLocked, handleUnlockIntent, handleUnlockKey]));
 
   return (
     <Transition
@@ -336,13 +371,15 @@ export default memo(withGlobal((global): StateProps => {
   const hasPassword = selectHasPassword(global);
   // Must follow the same source of truth as `canRender`: a not-yet-migrated user has no `authTypes` yet
   // still unlocks with biometrics, and the password form has nothing to offer them
-  const isBiometricOnly = selectIsBiometricAuthEnabled(global) && !authTypes?.includes('passcode');
+  const isBiometricAuthEnabled = selectIsBiometricAuthEnabled(global);
+  const isBiometricOnly = isBiometricAuthEnabled && !authTypes?.includes('passcode');
 
   return {
     isBiometricOnly,
+    isBiometricAuthEnabled,
     autolockValue,
-    canRender: Boolean(isAppLockEnabled && hasPassword),
     isAppLockEnabled,
+    hasPassword,
     isManualLockActive: global.isManualLockActive,
     shouldHideBiometrics: global.appLockHideBiometrics,
   };

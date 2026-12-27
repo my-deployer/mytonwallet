@@ -1,16 +1,17 @@
 import '../util/bigintPatch';
 
-import type { ApiHistoryList, ApiPerpsOperation, ApiTransactionActivity } from '../api/types';
-import type { GlobalState } from './types';
+import type { ApiHistoryList, ApiNft, ApiPerpsOperation, ApiTransactionActivity } from '../api/types';
+import type { GlobalState, YearRecapEntry } from './types';
 
 import { CURRENCIES, GLOBAL_STATE_CACHE_KEY, TONCOIN } from '../config';
 import { DAY, HOUR, MINUTE, SECOND } from '../util/dateFormat';
 import { buildTokenId } from '../util/tokenId';
 import * as tokenDatabase from '../api/db/dexie';
 import {
-  loadCache, loadLegacyTokenAliasesFor, persistCache, prepareTokenIdMigration, resolveCachedTokenIdentifier,
+  cacheExplorerCard, initCache, loadCache, loadExplorerCard, loadLegacyTokenAliasesFor, persistCache,
+  prepareTokenIdMigration, resolveCachedTokenIdentifier,
 } from './cache';
-import { setGlobal } from './index';
+import { getActions, getGlobal, setGlobal } from './index';
 import { INITIAL_STATE, STATE_VERSION } from './initialState';
 
 const ACCOUNT_ID = '0-mainnet';
@@ -24,6 +25,7 @@ describe('loadCache', () => {
   afterEach(() => {
     jest.restoreAllMocks();
     localStorage.clear();
+    sessionStorage.clear();
     // A journal that reached a prototype would leak into every later test
     delete (Object.prototype as Record<string, unknown>).polluted;
   });
@@ -35,12 +37,41 @@ describe('loadCache', () => {
     }));
   }
 
+  it.each([
+    ['the published card', 'EQwallet', 'EQcard'],
+    ['a different owner', 'EQother', undefined],
+    ['an older local selection', undefined, undefined],
+  ])('restores a view wallet with %s', (_, publicCardOwner, expected) => {
+    const cardBackgroundNft = { address: 'EQcard', ownerAddress: 'EQwallet' } as ApiNft;
+    setGlobal({
+      ...INITIAL_STATE,
+      currentAccountId: ACCOUNT_ID,
+      accounts: { byId: { [ACCOUNT_ID]: { ...ACCOUNT, type: 'view' } } },
+      byAccountId: { [ACCOUNT_ID]: {} },
+      settings: {
+        ...INITIAL_STATE.settings,
+        byAccountId: { [ACCOUNT_ID]: { cardBackgroundNft, publicCardOwner } },
+      },
+    });
+    persistCache();
+    const restored = loadCache(INITIAL_STATE).settings.byAccountId[ACCOUNT_ID];
+    expect(restored.cardBackgroundNft?.address).toBe(expected);
+  });
+
+  it('keeps only the current public explorer card for the matching address in this tab', () => {
+    const card = { address: 'EQcard', ownerAddress: 'EQwallet', metadata: { mtwCardId: 12 } } as ApiNft;
+    cacheExplorerCard(card);
+    expect(loadExplorerCard('EQwallet')).toEqual(card);
+    expect(loadExplorerCard('EQother')).toBeUndefined();
+    cacheExplorerCard();
+    expect(loadExplorerCard('EQwallet')).toBeUndefined();
+  });
+
   it('runs the original single-account migrations before converting token identities', () => {
     cacheGlobal({
       stateVersion: 1,
       addresses: { byAccountId: { '0-ton-mainnet': 'EQlegacy' } },
       currentTransfer: { tokenSlug: 'toncoin' },
-      pushNotifications: { enabledAccounts: {} },
       balances: { byAccountId: { '0-ton-mainnet': { bySlug: { toncoin: '123' } } } },
       currentTokenSlug: 'toncoin',
       currentTokenPeriod: '1D',
@@ -302,6 +333,43 @@ describe('persistCache', () => {
     localStorage.clear();
   });
 
+  it('restores a standalone deposit for status polling before the source transfer confirms', () => {
+    const id = 'payment:0:local';
+    const payment = {
+      source: 'nearIntents' as const, swapId: 'payment', depositAddress: 'vault', depositMemo: 'memo',
+      status: 'pending' as const,
+    };
+    const transfer: ApiTransactionActivity = {
+      id, kind: 'transaction', type: 'perps_deposit', status: 'pendingTrusted', timestamp: 1, isIncoming: false,
+      tokenId: TONCOIN.tokenId, amount: -10n, fromAddress: 'sender', toAddress: 'vault', normalizedAddress: 'vault',
+      fee: 1n,
+      extra: { perpsDeposit: payment },
+    };
+    setGlobal({
+      ...INITIAL_STATE, currentAccountId: ACCOUNT_ID,
+      accounts: { byId: { [ACCOUNT_ID]: { type: 'mnemonic', byChain: {} } } },
+      byAccountId: { [ACCOUNT_ID]: { activities: { byId: { [id]: transfer }, idsMain: [id] } } },
+    });
+
+    persistCache();
+    const restored = loadCache(INITIAL_STATE).byAccountId[ACCOUNT_ID].activities!;
+    expect(restored.localActivityIds).toEqual([id]);
+    expect(restored.byId[id].extra?.perpsDeposit).toEqual(payment);
+  });
+
+  it('forgets the features the backend turned on, and keeps the other restrictions', () => {
+    setGlobal({
+      ...INITIAL_STATE, currentAccountId: ACCOUNT_ID,
+      accounts: { byId: { [ACCOUNT_ID]: { type: 'mnemonic', byChain: {} } } },
+      restrictions: { ...INITIAL_STATE.restrictions, countryCode: 'DE', enabledFeatures: ['mobileStoreLinks'] },
+    });
+
+    persistCache();
+    const { restrictions } = loadCache(INITIAL_STATE);
+    expect(restrictions.countryCode).toBe('DE');
+    expect(restrictions.enabledFeatures).toBeUndefined();
+  });
+
   it('restores pending Perps operations and exact reduction amounts after relaunch', () => {
     const operation: ApiPerpsOperation = {
       id: 'reduce-1', accountId: ACCOUNT_ID, assetId: 'hyperliquid:hl:BTC', kind: 'reduce',
@@ -320,6 +388,34 @@ describe('persistCache', () => {
     expect(loadCache(INITIAL_STATE).byAccountId[ACCOUNT_ID].perpsOperations).toEqual({
       [operation.id]: operation,
     });
+  });
+
+  it.each([
+    ['restores the year recap after a relaunch in its season', new Date(2027, 0, 31), true],
+    ['drops the year recap once its season is over', new Date(2027, 1, 1), false],
+  ])('%s', (_, date, isRestored) => {
+    jest.useFakeTimers({ now: date });
+    const yearRecap: YearRecapEntry = {
+      recap: {
+        year: 2026, swapCount: 1, topSwapTokenIds: ['ton:native'], sentCount: 2, receivedCount: 3, favoriteChain: 'ton',
+        boughtStarCount: 50, giftCount: 1, stakingProfit: '12.43', peakBalance: { timestamp: 1, value: 2 },
+        balanceHistory: [[1, 2]], isPartial: true,
+      },
+      baseCurrency: 'USD',
+      addressByChain: { ton: 'EQwallet' },
+    };
+    setGlobal({
+      ...INITIAL_STATE,
+      currentAccountId: ACCOUNT_ID,
+      accounts: { byId: { [ACCOUNT_ID]: { type: 'mnemonic', byChain: {} } } },
+      byAccountId: { [ACCOUNT_ID]: { yearRecap } },
+    });
+
+    persistCache();
+    const restored = loadCache(INITIAL_STATE).byAccountId[ACCOUNT_ID].yearRecap;
+    jest.useRealTimers();
+
+    expect(restored).toEqual(isRestored ? yearRecap : undefined);
   });
 
   it.each([undefined, { dislike: true }])('keeps agent and support reaction toasts after relaunch (%j)', (
@@ -387,7 +483,9 @@ describe('persistCache', () => {
       browserHistory: ['https://example.com'],
       browserHistoryDatesByUrl: { 'https://example.com': 1 },
       recentTokenIds: [RECENT_TOKEN_ID],
+      recentPerpsAssetIds: ['hyperliquid:hl:BTC'],
       searchHistory: [{ query: 'wallet', date: 2 }],
+      searchSelections: { [`token:${RECENT_TOKEN_ID}`]: [1, 2] },
     };
     // The account neither holds the recent token nor has traded it
     const recentToken = { ...TONCOIN, tokenId: RECENT_TOKEN_ID, percentChange24h: 0 };
@@ -469,3 +567,73 @@ function buildPriceHistory(age: number): ApiHistoryList {
 
   return [[lastTimestamp - DAY / SECOND, 1], [lastTimestamp, 2]];
 }
+
+describe('caching of a changed account list', () => {
+  const ADDED_ID = '1-mainnet';
+  const account = { type: 'mnemonic', byChain: { ton: { address: 'EQwallet' } } } as const;
+
+  function setAccounts(accountIds: string[]) {
+    setGlobal({
+      ...getGlobal(),
+      currentAccountId: ACCOUNT_ID,
+      accounts: { byId: Object.fromEntries(accountIds.map((id) => [id, account])) },
+    });
+  }
+
+  // The type of an action hides the promise that settles with its handlers
+  const dispatch = (name: 'afterSignIn' | 'afterSignOut' | 'cancelCaching') => (
+    getActions()[name]() as unknown as Promise<void>
+  );
+  const readCachedIds = () => Object.keys(JSON.parse(localStorage.getItem(GLOBAL_STATE_CACHE_KEY)!).accounts.byId);
+
+  beforeAll(initCache);
+
+  beforeEach(async () => {
+    jest.useFakeTimers();
+    setGlobal(INITIAL_STATE);
+    setAccounts([ACCOUNT_ID]);
+    await dispatch('afterSignIn');
+    // Uses up the immediate call of the throttled update
+    setAccounts([ACCOUNT_ID]);
+    jest.advanceTimersByTime(100);
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await dispatch('cancelCaching');
+    jest.runOnlyPendingTimers();
+    jest.useRealTimers();
+    localStorage.clear();
+  });
+
+  it('saves an added and a removed account at once', async () => {
+    setAccounts([ACCOUNT_ID, ADDED_ID]);
+    jest.advanceTimersByTime(100);
+    expect(readCachedIds()).toEqual([ACCOUNT_ID]);
+
+    await dispatch('afterSignIn');
+    expect(readCachedIds()).toEqual([ACCOUNT_ID, ADDED_ID]);
+
+    setAccounts([ACCOUNT_ID]);
+    await dispatch('afterSignOut');
+    expect(readCachedIds()).toEqual([ACCOUNT_ID]);
+  });
+
+  it('writes nothing once caching is cancelled', async () => {
+    await dispatch('cancelCaching');
+    localStorage.clear();
+
+    await dispatch('afterSignOut');
+
+    expect(localStorage.getItem(GLOBAL_STATE_CACHE_KEY)).toBeNull();
+  });
+
+  it('goes on when the storage is full', async () => {
+    jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Full', 'QuotaExceededError');
+    });
+
+    await expect(dispatch('afterSignOut')).resolves.toBeUndefined();
+    await expect(dispatch('afterSignIn')).resolves.toBeUndefined();
+  });
+});

@@ -15,7 +15,7 @@ final class MintCardView: UIView {
     private static let countdownFontStep: CGFloat = 0.25
     private static let countdownMinFontSize: CGFloat = 9
 
-    var onUpgrade: (ApiMwCardType, MintCardPayment) -> Void = { _, _ in }
+    var onUpgrade: (ApiMyWalletCardType, MintCardPayment) -> Void = { _, _ in }
     /// Called once per start instant when a visible countdown reaches it
     var onMintStartReached: (Date) -> Void = { _ in }
     /// Whether the config this screen shows is the one the SDK polls. Until it is, the start is not marked as asked
@@ -25,7 +25,7 @@ final class MintCardView: UIView {
         didSet { updateControls(); updatePlayback() }
     }
     /// The tiers whose button waits for the tokens of a top-up swap, see `MintCardMintRequest.isAwaitingSwap`
-    var awaitingSwapTypes: Set<ApiMwCardType> = [] {
+    var awaitingSwapTypes: Set<ApiMyWalletCardType> = [] {
         didSet { if awaitingSwapTypes != oldValue { updateControls() } }
     }
     private(set) var selectedPage = 0
@@ -56,7 +56,7 @@ final class MintCardView: UIView {
     /// The countdown's font for a title width, a largest size and the countdown's longest texts
     private var countdownFontCache: (width: CGFloat, maxSize: CGFloat, texts: [String], font: UIFont)?
     /// The tier whose notice has risen in. A tier's notice rises each time it shows, as a new slide's does on web.
-    private var risenNoticeType: ApiMwCardType?
+    private var risenNoticeType: ApiMyWalletCardType?
     private var noticeCountUp: Timer?
     /// The full notice text, which sizes the notice while its percent counts up
     private var noticeFullText: NSAttributedString?
@@ -130,7 +130,7 @@ final class MintCardView: UIView {
     }
 
     /// Shows `type` without a transition, as the screen opens on it
-    func showInitially(_ type: ApiMwCardType) {
+    func showInitially(_ type: ApiMyWalletCardType) {
         guard let page = MintCardTypeInfo.ordered.firstIndex(where: { $0.type == type }), page != selectedPage else { return }
         selectedPage = page
         updateSelection()

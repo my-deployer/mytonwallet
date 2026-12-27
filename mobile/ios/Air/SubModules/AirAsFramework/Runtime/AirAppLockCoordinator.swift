@@ -6,23 +6,19 @@ import WalletContext
 
 @MainActor
 final class AirAppLockCoordinator: NSObject {
-    private enum LockMode: Equatable {
-        case launch
-        case app
-    }
-
     private let rootStateCoordinator: RootStateCoordinator
-    private weak var unlockViewController: UnlockVC?
-    private var lockMode: LockMode?
+    private var lockWindow: AppLockWindow?
+    private var unlockViewController: AppLockUnlockVC? {
+        lockWindow?.rootViewController as? AppLockUnlockVC
+    }
+    private var lockMode: AppLockUnlockVC.Mode?
     private var canAuthorizeLaunchUnlock = false
     private var canTryBiometrics = false
 
     private var didResolveUnlockPresentationDecision = false
-    private var didPresentLaunchUnlock = false
     private var didRequestLaunchUnlockBiometric = false
     private var didAuthorizeLaunchUnlock = false
     private var isInitialRouteReady = false
-    private var pendingLaunchPresentationCompletions: [() -> Void] = []
 
     var onUnlock: (() -> Void)?
 
@@ -31,6 +27,11 @@ final class AirAppLockCoordinator: NSObject {
     init(rootStateCoordinator: RootStateCoordinator = .shared) {
         self.rootStateCoordinator = rootStateCoordinator
         super.init()
+        rootStateCoordinator.onLockedAccountsReset = { [weak self] in
+            guard let self, AccountStore.accountsById.isEmpty else { return }
+            self.reset()
+            self.isAppUnlocked = true
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
     }
@@ -71,17 +72,6 @@ final class AirAppLockCoordinator: NSObject {
     }
 
     func beginLaunchUnlockIfNeeded() {
-        canAuthorizeLaunchUnlock = false
-        isAppUnlocked = false
-        isInitialRouteReady = false
-        didResolveUnlockPresentationDecision = false
-        didPresentLaunchUnlock = false
-        didRequestLaunchUnlockBiometric = false
-        didAuthorizeLaunchUnlock = false
-        lockMode = nil
-        unlockViewController = nil
-        pendingLaunchPresentationCompletions.removeAll()
-
         if DebugBypassLockscreen.isEnabled {
             resolveUnlockPresentationDecision(mark: "splash.afterUnlock.skipLock", result: "debugBypass")
             isAppUnlocked = true
@@ -90,9 +80,9 @@ final class AirAppLockCoordinator: NSObject {
         }
 
         let supportsAppLock = AuthSupport.accountsSupportAppLock
-        let needsAccountUpgrade = supportsAppLock && AuthSupport.hasPendingMultichainUpgrade
+        let isMigrationPending = supportsAppLock && AuthSupport.isStorageMigrationPending
         guard supportsAppLock,
-              AppStorageHelper.autolockOption != .never || needsAccountUpgrade else {
+              AppStorageHelper.autolockOption != .never else {
             resolveUnlockPresentationDecision(mark: "splash.afterUnlock.skipLock", result: "lockDisabled")
             isAppUnlocked = true
             rootStateCoordinator.hideUnlockState()
@@ -102,36 +92,14 @@ final class AirAppLockCoordinator: NSObject {
         resolveUnlockPresentationDecision(mark: "splash.afterUnlock.presentUnlock", result: "presentUnlock")
         rootStateCoordinator.transition(to: .unlock, animationDuration: nil)
         lockMode = .launch
-        canAuthorizeLaunchUnlock = !needsAccountUpgrade
+        // The unlock hands its token to a pending migration, which runs through the bridge
+        canAuthorizeLaunchUnlock = !isMigrationPending
 
-        let unlockVC = AppLockUnlockVC(
-            mode: .launch,
-            onDone: { [weak self] _ in
-                guard let self else { return }
-                self.didAuthorizeLaunchUnlock = true
-                self.completeLaunchUnlockIfPossible()
-            },
-            onSignOutRequested: { [weak self] in
-                guard let self else { return }
-                try await self.removeAllWalletsFromLockScreen()
-            },
-        )
-        unlockVC.modalPresentationStyle = .overFullScreen
-        unlockVC.modalTransitionStyle = .crossDissolve
-        unlockVC.modalPresentationCapturesStatusBarAppearance = true
-        unlockVC.loadViewIfNeeded()
-        unlockVC.passcodeScreenView.isUserInteractionEnabled = false
-        unlockViewController = unlockVC
-        present(unlockVC, animated: true) {
-            self.didPresentLaunchUnlock = true
-            #if DEBUG
-            StartupTrace.mark("splash.unlock.presented")
-            #endif
-            let pendingLaunchPresentationCompletions = self.pendingLaunchPresentationCompletions
-            self.pendingLaunchPresentationCompletions.removeAll()
-            pendingLaunchPresentationCompletions.forEach { $0() }
-            self.enableLaunchUnlockIfPossible()
-        }
+        showLock(mode: .launch, animated: true)
+        #if DEBUG
+        StartupTrace.mark("splash.unlock.presented")
+        #endif
+        enableLaunchUnlockIfPossible()
     }
 
     func bridgeDidBecomeReady() {
@@ -144,21 +112,10 @@ final class AirAppLockCoordinator: NSObject {
         completeLaunchUnlockIfPossible()
     }
 
-    func performAfterLaunchUnlockPresentation(_ action: @escaping () -> Void) {
-        guard lockMode == .launch, !didPresentLaunchUnlock else {
-            action()
-            return
-        }
-        pendingLaunchPresentationCompletions.append(action)
-    }
-
     func lockApp(animated: Bool) {
         if DebugBypassLockscreen.isEnabled {
-            unlockViewController?.dismiss(animated: false)
-            unlockViewController = nil
-            lockMode = nil
+            reset()
             isAppUnlocked = true
-            rootStateCoordinator.hideUnlockState()
             return
         }
 
@@ -167,72 +124,70 @@ final class AirAppLockCoordinator: NSObject {
 
         isAppUnlocked = false
         lockMode = .app
-        // The window of the toast after a confirmation is above the lock screen, and the banners show the operation after
-        // unlocking
+        // Cover the wallet before awaiting the SDK, even when a sheet is mid-transition.
+        let window = showLock(mode: .app, animated: animated)
         SuccessToastOverlay.dismiss()
         OperationToastController.shared.hide(animated: false)
+        OperationResultToasts.shared.hide()
         rootStateCoordinator.transition(to: .unlock, animationDuration: nil)
 
-        // Separate, so a slow SDK can't hold back the lock screen
         Task { await WalletCoreAddons.appDidLock() }
-        Task { [weak self] in
+        Task { [weak self, weak window] in
             await AuthSupport.invalidateSessions()
-            guard let self, self.lockMode == .app else { return }
-            self.presentAppUnlock(animated: animated)
-        }
-    }
-
-    private func presentAppUnlock(animated: Bool) {
-        let unlockVC = AppLockUnlockVC(
-            mode: .app,
-            onDone: { [weak self] _ in
-                guard let self else { return }
-                self.unlockViewController = nil
-                self.lockMode = nil
-                self.rootStateCoordinator.hideUnlockState()
-                self.isAppUnlocked = true
-                self.dropE2EPasscode()
-                self.onUnlock?()
-            },
-            onSignOutRequested: { [weak self] in
-                guard let self else { return }
-                try await self.removeAllWalletsFromLockScreen()
-            }
-        )
-        unlockVC.modalPresentationStyle = .overFullScreen
-        unlockVC.modalTransitionStyle = .crossDissolve
-        unlockVC.modalPresentationCapturesStatusBarAppearance = true
-        unlockVC.loadViewIfNeeded()
-        unlockViewController = unlockVC
-
-        present(unlockVC, animated: animated) {
+            guard let self, let window, self.lockWindow === window else { return }
+            self.unlockViewController?.passcodeScreenView.isUserInteractionEnabled = true
             self.tryBiometricsIfPossible()
             self.applyE2EPasscode()
         }
     }
 
+    /// The passcode screen shows at once, and takes input when the caller lets it authorize
+    @discardableResult
+    private func showLock(mode: AppLockUnlockVC.Mode, animated: Bool) -> AppLockWindow {
+        let window = AppLockWindow(over: AirLauncher.window)
+        let unlockVC = AppLockUnlockVC(
+            mode: mode,
+            onDone: { [weak self, weak window] enclaveToken in
+                AuthSupport.runSecretMigrationsIfPending(enclaveToken: enclaveToken)
+                guard let self, let window, self.lockWindow === window else { return }
+                if mode == .launch {
+                    self.didAuthorizeLaunchUnlock = true
+                    self.completeLaunchUnlockIfPossible()
+                } else {
+                    self.finishUnlock()
+                }
+            },
+            onSignOutRequested: { [weak self, weak window] in
+                guard let self, let window, self.lockWindow === window else { return }
+                try await AccountStore.resetAccounts()
+            }
+        )
+        unlockVC.loadViewIfNeeded()
+        unlockVC.passcodeScreenView.isUserInteractionEnabled = false
+        lockWindow = window
+        window.show(unlockVC)
+        if animated {
+            // The wallet can install its root during a launch, so the window stays opaque and only its content fades
+            let fadingView: UIView = mode == .launch ? unlockVC.view : window
+            fadingView.alpha = 0
+            UIView.animate(withDuration: 0.2) { fadingView.alpha = 1 }
+        }
+        return window
+    }
+
     func reset() {
-        unlockViewController?.dismiss(animated: false)
-        unlockViewController = nil
+        lockWindow?.hide()
+        lockWindow = nil
         lockMode = nil
         canAuthorizeLaunchUnlock = false
         canTryBiometrics = false
         didResolveUnlockPresentationDecision = false
-        didPresentLaunchUnlock = false
         didRequestLaunchUnlockBiometric = false
         didAuthorizeLaunchUnlock = false
         isInitialRouteReady = false
-        pendingLaunchPresentationCompletions.removeAll()
         isAppUnlocked = false
         dropE2EPasscode()
         rootStateCoordinator.hideUnlockState()
-    }
-
-    private func removeAllWalletsFromLockScreen() async throws {
-        try await AccountStore.resetAccounts()
-        reset()
-        // With no wallets left there is nothing to lock; the next wallet's deeplinks and dapp requests need this to flow
-        isAppUnlocked = true
     }
 
     private func completeLaunchUnlockIfPossible() {
@@ -240,17 +195,22 @@ final class AirAppLockCoordinator: NSObject {
         guard didAuthorizeLaunchUnlock, isInitialRouteReady else { return }
 
         StartupTrace.mark("splash.afterUnlock.completed")
-        isAppUnlocked = true
-        dropE2EPasscode()
-        lockMode = nil
-        didPresentLaunchUnlock = false
-        didRequestLaunchUnlockBiometric = false
         didAuthorizeLaunchUnlock = false
-        rootStateCoordinator.hideUnlockState()
+        finishUnlock()
+    }
 
-        let dismissingUnlockViewController = unlockViewController
-        unlockViewController = nil
-        dismissingUnlockViewController?.dismiss(animated: true) {
+    private func finishUnlock() {
+        guard let window = lockWindow else { return }
+        UIView.animate(withDuration: 0.2) {
+            window.alpha = 0
+        } completion: { [weak self] _ in
+            guard let self, self.lockWindow === window else { return }
+            window.hide()
+            self.lockWindow = nil
+            self.lockMode = nil
+            self.rootStateCoordinator.hideUnlockState()
+            self.isAppUnlocked = true
+            self.dropE2EPasscode()
             self.onUnlock?()
         }
     }
@@ -268,7 +228,6 @@ final class AirAppLockCoordinator: NSObject {
         let checkState = [
             "lockMode=\(String(describing: lockMode))",
             "requested=\(didRequestLaunchUnlockBiometric)",
-            "presented=\(didPresentLaunchUnlock)",
             "canAuthorize=\(canAuthorizeLaunchUnlock)",
             "hasUnlockVC=\(unlockViewController != nil)",
             "unlocked=\(isAppUnlocked)",
@@ -277,40 +236,33 @@ final class AirAppLockCoordinator: NSObject {
         StartupTrace.mark("splash.unlock.enableCheck", details: checkState.joined(separator: " "))
         #endif
         guard lockMode == .launch else { return }
-        guard !didRequestLaunchUnlockBiometric else { return }
-        guard didPresentLaunchUnlock, canAuthorizeLaunchUnlock else { return }
+        guard !didRequestLaunchUnlockBiometric, canAuthorizeLaunchUnlock else { return }
         guard let unlockViewController, !isAppUnlocked else { return }
-        didRequestLaunchUnlockBiometric = true
         unlockViewController.passcodeScreenView.isUserInteractionEnabled = true
         applyE2EPasscode()
+        guard UIApplication.shared.applicationState == .active else { return }
+        didRequestLaunchUnlockBiometric = true
         StartupTrace.markOnce("splash.biometric.begin")
         unlockViewController.tryBiometric()
     }
 
-    private func present(_ unlockViewController: UnlockVC, animated: Bool, completion: @escaping () -> Void) {
-        let presenter = topViewController() ?? rootStateCoordinator.rootHostViewController
-        if presenter is UIActivityViewController, let presentingViewController = presenter.presentingViewController {
-            presentingViewController.dismiss(animated: false) {
-                self.present(unlockViewController, animated: animated, completion: completion)
-            }
-            return
-        }
-
-        presenter.present(unlockViewController, animated: animated, completion: completion)
-    }
-
     private func tryBiometricsIfPossible() {
-        guard lockMode == .app else { return }
+        guard lockMode == .app, UIApplication.shared.applicationState == .active else { return }
         guard canTryBiometrics else { return }
-        guard unlockViewController != nil else { return }
+        // `lockApp` holds input back until the previous sessions have ended
+        guard let unlockViewController, unlockViewController.passcodeScreenView.isUserInteractionEnabled else { return }
 
         canTryBiometrics = false
-        unlockViewController?.tryBiometric()
+        unlockViewController.tryBiometric()
     }
 
     @objc
     private func appDidBecomeActive() {
-        tryBiometricsIfPossible()
+        if lockMode == .launch {
+            enableLaunchUnlockIfPossible()
+        } else {
+            tryBiometricsIfPossible()
+        }
     }
 
     @objc

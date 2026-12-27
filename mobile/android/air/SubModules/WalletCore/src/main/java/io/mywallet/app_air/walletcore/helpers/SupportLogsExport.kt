@@ -124,8 +124,14 @@ object SupportLogsExport {
 
     private fun prepareArchiveFile(context: Context): File {
         val logsDir = File(context.filesDir, "logs").apply { mkdirs() }
-        val archivePrefix = if (ApplicationContextHolder.isGramApp) "gram-logs-" else "mw-logs-"
-        logsDir.listFiles { file -> file.name.startsWith(archivePrefix) }
+        val archivePrefix =
+            if (ApplicationContextHolder.isGramWallet) "gramwallet-logs-" else "mywallet-logs-"
+        // Builds before the product rename left their last archive as `mw-logs-…` or `gram-logs-…`
+        logsDir.listFiles { file ->
+            file.name.startsWith(archivePrefix) ||
+                file.name.startsWith("mw-logs-") ||
+                file.name.startsWith("gram-logs-")
+        }
             ?.forEach { it.delete() }
         return File(logsDir, "$archivePrefix${System.currentTimeMillis()}.zip")
     }

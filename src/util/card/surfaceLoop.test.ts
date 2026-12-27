@@ -63,7 +63,7 @@ function mockRenderer(draw: () => boolean = () => true) {
   return renderer;
 }
 
-async function start(isDisabled = false, isGram = false) {
+async function start(isDisabled = false, isGramWallet = false) {
   const card = document.createElement('div');
   Object.defineProperties(card, { clientWidth: { value: 320 }, clientHeight: { value: 200 } });
 
@@ -76,7 +76,7 @@ async function start(isDisabled = false, isGram = false) {
   const loop = startCardSurface({
     canvas,
     card,
-    profile: getCardSurfaceProfile(undefined, isGram),
+    profile: getCardSurfaceProfile(undefined, isGramWallet),
     layers,
     controller,
     getIsDisabled: () => isDisabled,
@@ -164,7 +164,7 @@ it('stops drawing a default card at rest and wakes up on a press', async () => {
   expect(renderer.draw.mock.calls.length).toBeGreaterThan(drawCount);
 });
 
-it('pauses a moving Gram card while the app is in the background', async () => {
+it('pauses a moving Gram Wallet card while the app is in the background', async () => {
   const renderer = mockRenderer();
   await start(false, true);
   for (let i = 0; i < 10; i++) frame();

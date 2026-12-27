@@ -1,11 +1,14 @@
+@use "sass:math";
+
 // Their sum is `TOAST_FADE_END` in `SuccessToast.tsx`
 $fadeStart: 600ms;
 $fadeDuration: 300ms;
 
-$pictureSize: 1.625rem;
+$pictureSize: 2rem;
 // Between the left edges of overlapping pictures
-$pictureStep: 0.875rem;
+$pictureStep: 1.0625rem;
 $pictureRing: 0.125rem;
+$imageRadius: 0.5rem;
 
 .layer {
   pointer-events: none;
@@ -144,7 +147,7 @@ $pictureRing: 0.125rem;
 
 .summary {
   display: flex;
-  gap: 1rem;
+  gap: 0.75rem;
   align-items: center;
   text-align: start;
 }
@@ -154,10 +157,11 @@ $pictureRing: 0.125rem;
   flex-shrink: 0;
 }
 
-// Each slot but the last is narrower than its picture, so the next picture with its ring covers part of it
+// Each slot but the last is narrower than its picture, so the next picture covers part of it
 .pictureSlot {
   position: relative;
   flex: 0 0 $pictureStep;
+  min-width: 0;
 
   &:last-child {
     flex: none;
@@ -173,13 +177,68 @@ $pictureRing: 0.125rem;
 .image {
   width: $pictureSize;
   height: $pictureSize;
-  border-radius: 0.5rem;
+  border-radius: $imageRadius;
 }
 
-// `--color-background-drop-down` is the toast background
+// The ring around each asset after the first is cut out of the asset under it, so the glass shows through, as on iOS.
+// The ring itself is not drawn: its width stays in the shadow for the flight, which cuts the landing assets the same way.
 .ringed {
   /* stylelint-disable-next-line plugin/whole-pixel */
-  box-shadow: 0 0 0 $pictureRing var(--color-background-drop-down);
+  box-shadow: 0 0 0 $pictureRing transparent;
+}
+
+@function units($length) {
+  @return math.div($length, $pictureSize) * 32;
+}
+
+@function cut-mask($hole) {
+  @return url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path fill-rule='evenodd' d='M0 0H32V32H0Z#{$hole}'/></svg>");
+}
+
+// The cut-outs in units of 1/32 of the picture, as the masks draw it
+$cutLeft: units($pictureStep - $pictureRing);
+$cutSize: units($pictureSize + $pictureRing * 2);
+$cutRadius: math.div($cutSize, 2);
+$cutImageRadius: units($imageRadius + $pictureRing);
+// A stock's tile, as `TokenIcon` rounds it: by 30% of its size
+$stockRadius: $pictureSize * 0.3;
+$cutStockRadius: units($stockRadius + $pictureRing);
+
+.cutForToken,
+.cutForStock,
+.cutForImage {
+  mask-size: 100% 100%;
+}
+
+// Under a token, a circle around it
+.cutForToken {
+  mask-image: cut-mask(
+    "M#{$cutLeft} 16a#{$cutRadius} #{$cutRadius} 0 1 0 #{$cutSize} 0a#{$cutRadius} #{$cutRadius} 0 1 0 #{-$cutSize} 0Z"
+  );
+}
+
+@function rounded-cut($r) {
+  $top: 16 - $cutRadius;
+  $bottom: 16 + $cutRadius;
+  $right: $cutLeft + $cutSize;
+
+  $corner: "A#{$r} #{$r} 0 0 1";
+  $topRight: "M#{$cutLeft + $r} #{$top}H#{$right - $r}#{$corner} #{$right} #{$top + $r}";
+  $bottomRight: "V#{$bottom - $r}#{$corner} #{$right - $r} #{$bottom}";
+  $bottomLeft: "H#{$cutLeft + $r}#{$corner} #{$cutLeft} #{$bottom - $r}";
+  $topLeft: "V#{$top + $r}#{$corner} #{$cutLeft + $r} #{$top}Z";
+
+  @return "#{$topRight}#{$bottomRight}#{$bottomLeft}#{$topLeft}";
+}
+
+// Under an image, its rounded square
+.cutForImage {
+  mask-image: cut-mask(rounded-cut($cutImageRadius));
+}
+
+// Under a stock, its tile
+.cutForStock {
+  mask-image: cut-mask(rounded-cut($cutStockRadius));
 }
 
 .text {
@@ -199,6 +258,7 @@ $pictureRing: 0.125rem;
 }
 
 .title {
+  font-weight: 700;
   line-height: 1.25rem;
 }
 

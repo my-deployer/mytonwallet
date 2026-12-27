@@ -7,6 +7,65 @@
 
 import UIKit
 
+/// Wallet navigation stays in its own window, including when a sheet finishes under the lock.
+@MainActor
+public final class AppLockWindow: UIWindow {
+    weak var walletWindow: UIWindow?
+    private let wasAccessibilityHidden: Bool
+    private let wasInteractionEnabled: Bool
+
+    public init(over walletWindow: UIWindow) {
+        self.walletWindow = walletWindow
+        wasAccessibilityHidden = walletWindow.accessibilityElementsHidden
+        wasInteractionEnabled = walletWindow.isUserInteractionEnabled
+        if let scene = walletWindow.windowScene {
+            super.init(windowScene: scene)
+        } else {
+            super.init(frame: walletWindow.bounds)
+        }
+        windowLevel = .alert
+        // The launch screen's color, which the passcode screen fades in from
+        backgroundColor = .systemBackground
+        overrideUserInterfaceStyle = walletWindow.overrideUserInterfaceStyle
+        tintColor = walletWindow.tintColor
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(walletDidBecomeKey),
+            name: UIWindow.didBecomeKeyNotification,
+            object: walletWindow
+        )
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public func show(_ root: UIViewController) {
+        walletWindow?.endEditing(true)
+        walletWindow?.isUserInteractionEnabled = false
+        walletWindow?.accessibilityElementsHidden = true
+        rootViewController = root
+        makeKeyAndVisible()
+    }
+
+    public func hide() {
+        let restoreKey = isKeyWindow
+        isHidden = true
+        rootViewController = nil
+        walletWindow?.isUserInteractionEnabled = wasInteractionEnabled
+        walletWindow?.accessibilityElementsHidden = wasAccessibilityHidden
+        if restoreKey { walletWindow?.makeKey() }
+    }
+
+    /// A sheet that closes under the lock gives focus back to the field it covered. UIKit then makes the wallet's window
+    /// key and opens its keyboard over the passcode keypad.
+    @objc private func walletDidBecomeKey() {
+        guard !isHidden else { return }
+        walletWindow?.endEditing(true)
+        makeKey()
+    }
+}
+
 public final class WWindow: UIWindow, WSensitiveDataProtocol {
 
     /// Runs when the phone is shaken and no responder in front of the window has taken the shake

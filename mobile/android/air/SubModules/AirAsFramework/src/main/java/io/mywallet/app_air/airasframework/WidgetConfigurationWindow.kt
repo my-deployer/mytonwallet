@@ -14,6 +14,7 @@ import io.mywallet.app_air.walletbasecontext.logger.Logger
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.helpers.AutoLockHelper
 import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.stores.AuthStore
 
 class WidgetConfigurationWindow : WWindow() {
     private var isBridgeUser = false
@@ -82,7 +83,10 @@ class WidgetConfigurationWindow : WWindow() {
                 Logger.LogTag.AIR_APPLICATION,
                 "Widget restartBridge: setup completed forced=$forcedRecreation isReady=$isReady"
             )
-            if (isReady) setAppFocusedState()
+            if (isReady) {
+                setAppFocusedState()
+                AuthStore.skipSecretMigrationsIfPending()
+            }
         }
     }
 

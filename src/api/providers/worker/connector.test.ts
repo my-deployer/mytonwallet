@@ -1,7 +1,10 @@
-import { isAgentV2Method, isSilenceConclusive } from './connector';
+import { isSilenceConclusive, shouldRedactApiCall } from './connector';
 
-describe('Agent V2 worker policy', () => {
+describe('worker log redaction', () => {
   it.each([
+    'recordWalletCardHomeVisit',
+    'pushDictationAudio',
+    'submitDictationFile',
     'getAgentV2Messages',
     'clearAgentV2Thread',
     'startAgentV2Run',
@@ -9,11 +12,11 @@ describe('Agent V2 worker policy', () => {
     'getAgentV2ActionPresentation',
     'resolveAgentV2Action',
   ])('redacts %s arguments and results from debug logs', (method) => {
-    expect(isAgentV2Method(method)).toBe(true);
+    expect(shouldRedactApiCall(method)).toBe(true);
   });
 
   it('does not redact unrelated API methods', () => {
-    expect(isAgentV2Method('getWallet')).toBe(false);
+    expect(shouldRedactApiCall('getWallet')).toBe(false);
   });
 });
 

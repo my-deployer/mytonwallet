@@ -35,7 +35,10 @@ jest.mock('../../../enclave', () => ({
     reset: jest.fn(),
     importSecret: jest.fn(),
     duplicateSecret: jest.fn(),
+    prepareSecretRemovals: jest.fn().mockResolvedValue([]),
+    removeSecret: jest.fn(),
     migrateAuth: jest.fn(),
+    removeAuth: jest.fn(),
   },
   legacyAuth: {
     migrateFromLegacy: jest.fn(),
@@ -52,6 +55,8 @@ function getHandler(name: string): ActionHandler {
 }
 
 const ACCOUNT_ID = '0-ton-mainnet';
+const REUSED_ACCOUNT_ID = '2-mainnet';
+const REUSED_ACCOUNT_ADDRESS = 'new-address';
 const PASSWORD = '123456';
 const PIN = '1234';
 const WRONG_PASSCODE_ERROR = new EnclaveError('wrong_passcode', 'PasscodeAuth: Invalid passcode');
@@ -60,7 +65,8 @@ const MNEMONIC = 'plastic burst injury easily panther auto snack call volume hum
 function makeGlobal(overrides: Partial<GlobalState>): GlobalState {
   return {
     auth: {},
-    settings: { isTestnet: false },
+    byAccountId: {},
+    settings: { isTestnet: false, byAccountId: {} },
     accounts: {
       byId: {
         [ACCOUNT_ID]: { title: 'Wallet', type: 'mnemonic', byChain: { ton: { address: 'ton-address' } } },
@@ -88,7 +94,7 @@ describe('add-account routing', () => {
   }
 
   it('removes an imported preview when the user switches accounts during import', async () => {
-    (callApi as jest.Mock).mockImplementationOnce(() => {
+    (callApiWithThrow as jest.Mock).mockImplementationOnce(() => {
       store = { ...store, isTemporaryViewAccountOpening: undefined };
       return Promise.resolve({ accountId: 'preview', byChain: {} });
     });
@@ -104,8 +110,8 @@ describe('add-account routing', () => {
   it('returns to search and restores the wallet if the preview activation reply is lost', async () => {
     const actions = { showError: jest.fn(), resumeSearch: jest.fn() };
     let workerAccount = ACCOUNT_ID;
-    (callApi as jest.Mock).mockResolvedValueOnce({ accountId: 'preview', byChain: {} });
     (callApiWithThrow as jest.Mock).mockImplementation((method, accountId, _, __, expectedId) => {
+      if (method === 'importViewAccount') return Promise.resolve({ accountId: 'preview', byChain: {} });
       if (method === 'activateAccount' && accountId === 'preview') {
         workerAccount = accountId;
         return Promise.reject(new Error('Lost reply'));
@@ -123,6 +129,27 @@ describe('add-account routing', () => {
     expect(store.isTemporaryViewAccountOpening).toBeUndefined();
     expect(actions.resumeSearch).toHaveBeenCalled();
     (callApiWithThrow as jest.Mock).mockReset();
+  });
+
+  // The account selector can unmount before it ends its own loading, and the next "Add Wallet" would show it
+  it.each([
+    ['with a backup', undefined, AppState.Auth],
+    ['for a dapp', { isCreatingAccount: true }, undefined],
+  ])('ends the loading of the account selector once a wallet %s is created', async (
+    _, dappConnectRequest, appState,
+  ) => {
+    (callApiWithThrow as jest.Mock).mockResolvedValueOnce([{ accountId: '1-mainnet', byChain: {} }]);
+
+    const global = await run('createAccount', makeGlobal({
+      auth: { method: 'createAccount', mnemonic: MNEMONIC },
+      accounts: { ...makeGlobal({}).accounts!, isLoading: true },
+      enclaveSession: { token: 'passcode:aa' },
+      dappConnectRequest,
+    } as unknown as Partial<GlobalState>), { skipCheckMnemonic: jest.fn() });
+
+    expect(global.appState).toBe(appState);
+    expect(global.auth.isLoading).toBeUndefined();
+    expect(global.accounts!.isLoading).toBeUndefined();
   });
 
   // A password entered in the "Add Wallet" modal yields a usage-counted session, which global state
@@ -323,7 +350,7 @@ describe('auth setup over existing storage', () => {
 
   it('authorizes against a biometric auth the storage already holds', async () => {
     stubStorage({ authType: 'biometric', hasSecrets: true });
-    (enclave.authorize as jest.Mock).mockResolvedValue({ token: 'biometric:resumed' });
+    (enclave.authorizeOrThrow as jest.Mock).mockResolvedValue({ token: 'biometric:resumed' });
 
     const result = await setupBiometricAuth();
 
@@ -336,7 +363,8 @@ describe('auth setup over existing storage', () => {
   // wrong place for what is a declined or failed confirmation
   it('reports a refused confirmation rather than a failed setup', async () => {
     stubStorage({ authType: 'biometric', hasSecrets: true });
-    (enclave.authorize as jest.Mock).mockResolvedValue(undefined);
+    (enclave.authorizeOrThrow as jest.Mock)
+      .mockRejectedValue(new Error('ElectronAuth: user presence was not confirmed'));
 
     const result = await setupBiometricAuth();
 
@@ -482,62 +510,70 @@ describe('a migration handler always answers', () => {
   });
 });
 
-describe('multichain upgrade', () => {
+describe('secret migrations after the unlock', () => {
   const TOKEN = 'passcode:stub';
-  const upgrade = getHandler('upgradeMultichainAccounts');
+  const run = getHandler('runSecretMigrations');
   const resetAuth = getHandler('resetAuth');
   let store: GlobalState;
 
   beforeEach(() => {
     jest.clearAllMocks();
+    (callApiWithThrow as jest.Mock).mockReset().mockResolvedValue(undefined);
     (getGlobal as jest.Mock).mockImplementation(() => store);
     (setGlobal as jest.Mock).mockImplementation((next: GlobalState) => {
       store = next;
     });
   });
 
-  // The session holds reads only for the accounts `PasswordForm` budgeted before the passcode check,
-  // so an account that joined the global list meanwhile must not spend the operation's own read
-  it('upgrades exactly the budgeted accounts and keeps the rest pending', async () => {
-    store = makeGlobal({ multichainUpgradeAccountIds: ['1-mainnet', '2-mainnet'] });
-    (callApi as jest.Mock)
-      .mockResolvedValueOnce(undefined)
-      .mockResolvedValueOnce(['2-mainnet']);
+  it('hands the token to the SDK and releases it when the run ends', async () => {
+    const releaseEnclaveSession = jest.fn();
+    store = makeGlobal({ apiStateVersion: 23 });
 
-    await upgrade(store, { releaseEnclaveSession: jest.fn() }, { enclaveToken: TOKEN, accountIds: ['1-mainnet'] });
+    await run(store, { releaseEnclaveSession }, { enclaveToken: TOKEN });
 
-    expect(callApi).toHaveBeenCalledWith('upgradeMultichainAccounts', TOKEN, ['1-mainnet']);
-    expect(callApi).toHaveBeenLastCalledWith('getMultichainUpgradeCandidateIds', [ACCOUNT_ID]);
-    expect(store.multichainUpgradeAccountIds).toEqual(['2-mainnet']);
+    expect(callApiWithThrow).toHaveBeenCalledWith('runSecretMigrations', TOKEN);
+    expect(releaseEnclaveSession).toHaveBeenCalledWith({ enclaveToken: TOKEN });
   });
 
-  it('keeps the whole pending list when the candidates cannot be read', async () => {
-    store = makeGlobal({ multichainUpgradeAccountIds: ['1-mainnet', '2-mainnet'] });
-    (callApi as jest.Mock)
-      .mockResolvedValueOnce({ error: 'InvalidPassword' })
-      .mockResolvedValueOnce(undefined);
+  it('runs when the cache has no storage version yet', async () => {
+    store = makeGlobal({ apiStateVersion: undefined });
 
-    await upgrade(store, { releaseEnclaveSession: jest.fn() }, { enclaveToken: TOKEN, accountIds: ['1-mainnet'] });
+    await run(store, { releaseEnclaveSession: jest.fn() }, { enclaveToken: TOKEN });
 
-    expect(store.multichainUpgradeAccountIds).toEqual(['1-mainnet', '2-mainnet']);
+    expect(callApiWithThrow).toHaveBeenCalledWith('runSecretMigrations', TOKEN);
   });
 
-  it('does not start while another upgrade is running', async () => {
-    store = makeGlobal({});
+  it('does nothing once the storage migration is finished', async () => {
+    store = makeGlobal({ apiStateVersion: 24 });
 
-    await upgrade(store, {}, { enclaveToken: TOKEN, accountIds: ['1-mainnet'] });
+    await run(store, {}, { enclaveToken: TOKEN });
 
-    expect(callApi).not.toHaveBeenCalled();
+    expect(callApiWithThrow).not.toHaveBeenCalled();
   });
 
-  // Adding a wallet stores the secret only after the user enters the phrase, long after the upgrade ends
+  it('does not start while another run is going', async () => {
+    store = makeGlobal({ apiStateVersion: 23 });
+    let finishFirst!: NoneToVoidFunction;
+    (callApiWithThrow as jest.Mock).mockReturnValueOnce(new Promise<void>((resolve) => {
+      finishFirst = resolve;
+    }));
+
+    const first = run(store, { releaseEnclaveSession: jest.fn() }, { enclaveToken: TOKEN });
+    await run(store, { releaseEnclaveSession: jest.fn() }, { enclaveToken: 'passcode:other' });
+    finishFirst();
+    await first;
+
+    expect(callApiWithThrow).toHaveBeenCalledTimes(1);
+  });
+
+  // Adding a wallet stores the secret only after the user enters the phrase, long after the run ends
   it('leaves the session to a wallet addition until the auth flow is reset', async () => {
     const releaseEnclaveSession = jest.fn();
     (getActions as jest.Mock).mockReturnValueOnce({ releaseEnclaveSession });
-    store = makeGlobal({ multichainUpgradeAccountIds: ['1-mainnet'] });
+    store = makeGlobal({ apiStateVersion: 23 });
 
     holdAccountCreationSession(TOKEN);
-    await upgrade(store, { releaseEnclaveSession }, { enclaveToken: TOKEN, accountIds: ['1-mainnet'] });
+    await run(store, { releaseEnclaveSession }, { enclaveToken: TOKEN });
 
     expect(releaseEnclaveSession).not.toHaveBeenCalled();
 
@@ -555,7 +591,8 @@ describe('replacing biometrics with a passcode', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    store = makeGlobal({ enclaveSession: { token: TOKEN } } as Partial<GlobalState>);
+    // The app may hold a newer session by now, such as one from unlocking the app again
+    store = makeGlobal({ enclaveSession: { token: 'biometric:later' } } as Partial<GlobalState>);
     (getGlobal as jest.Mock).mockImplementation(() => store);
     (setGlobal as jest.Mock).mockImplementation((next: GlobalState) => {
       store = next;
@@ -569,7 +606,7 @@ describe('replacing biometrics with a passcode', () => {
     mockMigration();
     const onError = jest.fn();
 
-    await disableBiometrics(store, {}, { newPassword: PASSWORD, onError });
+    await disableBiometrics(store, {}, { enclaveToken: TOKEN, newPassword: PASSWORD, onError });
 
     expect(onError).toHaveBeenCalledTimes(1);
     expect(store.biometrics.error).toBe('Failed to create password');
@@ -579,8 +616,11 @@ describe('replacing biometrics with a passcode', () => {
     (enclave.migrateAuth as jest.Mock).mockResolvedValue({ token: 'passcode:stub' });
     const onError = jest.fn();
 
-    await disableBiometrics(store, { releaseEnclaveSession: jest.fn() }, { newPassword: PASSWORD, onError });
+    await disableBiometrics(
+      store, { releaseEnclaveSession: jest.fn() }, { enclaveToken: TOKEN, newPassword: PASSWORD, onError },
+    );
 
+    expect(enclave.migrateAuth).toHaveBeenCalledWith(TOKEN, 'passcode', PASSWORD, true);
     expect(onError).not.toHaveBeenCalled();
     expect(store.authTypes).toEqual(['passcode']);
   });
@@ -609,7 +649,7 @@ it('keeps the account of the switch that started last', async () => {
   (setGlobal as jest.Mock).mockImplementation((next: GlobalState) => {
     store = next;
   });
-  (callApi as jest.Mock).mockImplementationOnce(() => new Promise<void>((resolve) => {
+  (callApiWithThrow as jest.Mock).mockImplementationOnce(() => new Promise<void>((resolve) => {
     finishFirstActivation = resolve;
   }));
 
@@ -631,13 +671,13 @@ it('keeps the previous switch current when a request for the same account arrive
     store = next;
   });
   const switchId = await switchAccount(store, '1-ton-mainnet');
-  (callApi as jest.Mock).mockClear();
+  (callApiWithThrow as jest.Mock).mockClear();
 
   const sameAccountSwitchId = await switchAccount(store, '1-ton-mainnet', selectCurrentNetwork(store));
 
   expect(getIsAccountSwitchCurrent(switchId)).toBe(true);
   expect(getIsAccountSwitchCurrent(sameAccountSwitchId)).toBe(true);
-  expect(callApi).not.toHaveBeenCalled();
+  expect(callApiWithThrow).not.toHaveBeenCalled();
 });
 
 it('returns to the current account when its request arrives during another switch', async () => {
@@ -648,8 +688,8 @@ it('returns to the current account when its request arrives during another switc
   (setGlobal as jest.Mock).mockImplementation((next: GlobalState) => {
     store = next;
   });
-  (callApi as jest.Mock).mockClear();
-  (callApi as jest.Mock).mockImplementationOnce(() => new Promise<void>((resolve) => {
+  (callApiWithThrow as jest.Mock).mockClear();
+  (callApiWithThrow as jest.Mock).mockImplementationOnce(() => new Promise<void>((resolve) => {
     finishFirstActivation = resolve;
   }));
 
@@ -658,7 +698,7 @@ it('returns to the current account when its request arrives during another switc
   finishFirstActivation();
   await firstSwitch;
 
-  expect(callApi).toHaveBeenLastCalledWith('activateAccount', ACCOUNT_ID, expect.anything());
+  expect(callApiWithThrow).toHaveBeenLastCalledWith('activateAccount', ACCOUNT_ID, expect.anything());
   expect(store.currentAccountId).toBe(ACCOUNT_ID);
 });
 
@@ -687,7 +727,7 @@ describe('account of the card carousel', () => {
   function deferActivation() {
     let finishActivation!: NoneToVoidFunction;
 
-    (callApi as jest.Mock).mockImplementationOnce(() => new Promise<void>((resolve) => {
+    (callApiWithThrow as jest.Mock).mockImplementationOnce(() => new Promise<void>((resolve) => {
       finishActivation = resolve;
     }));
 
@@ -701,13 +741,13 @@ describe('account of the card carousel', () => {
   }
 
   function getActivatedAccountIds() {
-    return (callApi as jest.Mock).mock.calls
+    return (callApiWithThrow as jest.Mock).mock.calls
       .filter(([method]) => method === 'activateAccount')
       .map(([, accountId]) => accountId);
   }
 
   beforeEach(() => {
-    (callApi as jest.Mock).mockReset();
+    (callApiWithThrow as jest.Mock).mockReset();
     (getActions as jest.Mock).mockReturnValue({ closeSettings: jest.fn() });
     store = makeGlobal({
       currentAccountId: ACCOUNT_ID,
@@ -839,7 +879,7 @@ describe('saving a view wallet', () => {
       byAccountId: {},
       search: { isOpen: false, query: 'wallet', suspendedAt: 1 },
     } as Partial<GlobalState>);
-    const actions = { tryAddNotificationAccount: jest.fn(), showToast: jest.fn() };
+    const actions = { showToast: jest.fn() };
 
     saveTemporaryAccount(store, actions);
 
@@ -871,7 +911,7 @@ describe('importing another version of a wallet', () => {
     });
     const showError = jest.fn();
     (getActions as jest.Mock).mockReturnValue({ showError });
-    (callApi as jest.Mock).mockResolvedValueOnce({
+    (callApiWithThrow as jest.Mock).mockResolvedValueOnce({
       isNew: true,
       accountId: VERSION_ID,
       byChain: { ton: { address: 'v4-address' } },
@@ -879,7 +919,7 @@ describe('importing another version of a wallet', () => {
     // Like the real enclave, which holds no secret for a view or Ledger wallet
     (enclave.duplicateSecret as jest.Mock).mockRejectedValueOnce(new Error('Enclave: no secret'));
 
-    await importAccountByVersion(store, { showError, tryAddNotificationAccount: jest.fn() }, {
+    await importAccountByVersion(store, { showError }, {
       version: 'v4R2',
     });
 
@@ -899,5 +939,479 @@ describe('importing another version of a wallet', () => {
 
     expect(showError).toHaveBeenCalled();
     expect(store.accounts!.byId[VERSION_ID]).toBeUndefined();
+  });
+});
+
+describe('a wallet without a secret under a reused ID', () => {
+  const importViewAccount = getHandler('importViewAccount');
+  const createHardwareAccounts = getHandler('createHardwareAccounts');
+  const addHardwareAccounts = getHandler('addHardwareAccounts');
+  const importAccountByVersion = getHandler('importAccountByVersion');
+  const saveTemporaryAccount = getHandler('saveTemporaryAccount');
+  let store: GlobalState;
+  let storedSecretIds: Set<string>;
+  let hasAppearedWithSecret: boolean;
+
+  beforeEach(() => {
+    storedSecretIds = new Set([ACCOUNT_ID, REUSED_ACCOUNT_ID]);
+    jest.mocked(enclave.prepareSecretRemovals).mockResolvedValueOnce([REUSED_ACCOUNT_ID]);
+    (callApi as jest.Mock).mockImplementation((name: string) => {
+      if (name !== 'fetchStoredAccountIds') return Promise.resolve(true);
+
+      return Promise.resolve({ accountIds: [ACCOUNT_ID, REUSED_ACCOUNT_ID], withoutSecretIds: [REUSED_ACCOUNT_ID] });
+    });
+    hasAppearedWithSecret = false;
+    (enclave.removeSecret as jest.Mock).mockReset().mockImplementation((id: string) => {
+      storedSecretIds.delete(id);
+      return Promise.resolve();
+    });
+    (getGlobal as jest.Mock).mockImplementation(() => store);
+    (setGlobal as jest.Mock).mockImplementation((next: GlobalState) => {
+      if (next.accounts?.byId[REUSED_ACCOUNT_ID] && storedSecretIds.has(REUSED_ACCOUNT_ID)) {
+        hasAppearedWithSecret = true;
+      }
+
+      store = next;
+    });
+  });
+
+  function makeActions() {
+    const actions: AnyLiteral = {
+      showError: jest.fn(),
+      afterSignIn: jest.fn(),
+      closeAddAccountModal: jest.fn(),
+      showToast: jest.fn(),
+      closeSettings: jest.fn(),
+    };
+    actions.addHardwareAccounts = (payload: AnyLiteral) => addHardwareAccounts(store, actions, payload);
+    return actions;
+  }
+
+  it('removes the secret before a view wallet is added', async () => {
+    store = makeGlobal({ currentAccountId: ACCOUNT_ID, byAccountId: {} });
+    (callApiWithThrow as jest.Mock).mockResolvedValueOnce({
+      accountId: REUSED_ACCOUNT_ID, byChain: { ton: { address: REUSED_ACCOUNT_ADDRESS } },
+    });
+
+    await importViewAccount(store, makeActions(), { addressByChain: { ton: REUSED_ACCOUNT_ADDRESS } });
+
+    expect(callApiWithThrow).toHaveBeenCalledWith(
+      'importViewAccount', 'mainnet', { ton: REUSED_ACCOUNT_ADDRESS }, undefined, undefined, [ACCOUNT_ID],
+    );
+    expect(store.accounts!.byId[REUSED_ACCOUNT_ID]).toMatchObject({ type: 'view' });
+    expect([...storedSecretIds]).toEqual([ACCOUNT_ID]);
+    expect(hasAppearedWithSecret).toBe(false);
+  });
+
+  it('removes the secret before a Ledger wallet is added', async () => {
+    store = makeGlobal({
+      currentAccountId: ACCOUNT_ID,
+      byAccountId: {},
+      auth: { hardwareSelectedIndices: [0] },
+      hardware: { chain: 'ton', hardwareWallets: [{ wallet: { address: REUSED_ACCOUNT_ADDRESS, index: 0 } }] },
+    } as Partial<GlobalState>);
+    (callApiWithThrow as jest.Mock).mockResolvedValueOnce({
+      accountId: REUSED_ACCOUNT_ID, byChain: { ton: { address: REUSED_ACCOUNT_ADDRESS } },
+    });
+
+    await createHardwareAccounts(store, makeActions());
+
+    expect(store.accounts!.byId[REUSED_ACCOUNT_ID]).toMatchObject({ type: 'hardware' });
+    expect([...storedSecretIds]).toEqual([ACCOUNT_ID]);
+    expect(hasAppearedWithSecret).toBe(false);
+  });
+
+  it('removes the secret before another version of a view wallet is added', async () => {
+    store = makeGlobal({
+      currentAccountId: ACCOUNT_ID,
+      accounts: { byId: { [ACCOUNT_ID]: { title: 'Wallet', type: 'view', byChain: { ton: { address: 'v5' } } } } },
+      byAccountId: {},
+    } as Partial<GlobalState>);
+    (callApiWithThrow as jest.Mock).mockResolvedValueOnce({
+      isNew: true, accountId: REUSED_ACCOUNT_ID, byChain: { ton: { address: REUSED_ACCOUNT_ADDRESS } },
+    });
+
+    await importAccountByVersion(store, makeActions(), { version: 'v4R2' });
+
+    expect(store.accounts!.byId[REUSED_ACCOUNT_ID]).toMatchObject({ type: 'view' });
+    expect([...storedSecretIds]).toEqual([ACCOUNT_ID]);
+    expect(hasAppearedWithSecret).toBe(false);
+  });
+
+  it('removes the secret of a view wallet opened from search once the wallet is saved', async () => {
+    store = makeGlobal({
+      currentAccountId: ACCOUNT_ID,
+      currentTemporaryViewAccountId: REUSED_ACCOUNT_ID,
+      accounts: { byId: { [REUSED_ACCOUNT_ID]: { title: 'View', type: 'view', byChain: {}, isTemporary: true } } },
+      byAccountId: {},
+    } as Partial<GlobalState>);
+
+    await saveTemporaryAccount(store, makeActions());
+
+    expect(store.accounts!.byId[REUSED_ACCOUNT_ID].isTemporary).toBeUndefined();
+    expect([...storedSecretIds]).toEqual([ACCOUNT_ID]);
+  });
+});
+
+describe('an ID of a removed wallet', () => {
+  const createAccount = getHandler('createAccount');
+
+  it('takes nothing from it when the SDK gives it to an imported wallet', async () => {
+    let store = makeGlobal({
+      auth: { method: 'importMnemonic', mnemonic: MNEMONIC },
+      enclaveSession: { token: 'passcode:aa' },
+      currentAccountId: REUSED_ACCOUNT_ID,
+      byAccountId: { [ACCOUNT_ID]: {}, [REUSED_ACCOUNT_ID]: { currentTokenId: 'old' } },
+      settings: { isTestnet: false, byAccountId: { [REUSED_ACCOUNT_ID]: { alwaysHiddenItemIds: ['old'] } } },
+    } as unknown as Partial<GlobalState>);
+    store.accounts!.byId[REUSED_ACCOUNT_ID] = { type: 'mnemonic', byChain: { ton: { address: 'removed-address' } } };
+    (getGlobal as jest.Mock).mockImplementation(() => store);
+    (setGlobal as jest.Mock).mockImplementation((next: GlobalState) => {
+      store = next;
+    });
+    (callApiWithThrow as jest.Mock).mockResolvedValueOnce([
+      { accountId: REUSED_ACCOUNT_ID, byChain: { ton: { address: REUSED_ACCOUNT_ADDRESS } } },
+    ]);
+
+    await createAccount(store, { showError: jest.fn() });
+
+    expect(Object.keys(store.accounts!.byId)).toEqual([ACCOUNT_ID]);
+    expect(store.byAccountId).toEqual({ [ACCOUNT_ID]: {} });
+    expect(store.settings.byAccountId).toEqual({});
+    expect(store.currentAccountId).toBe(ACCOUNT_ID);
+    expect(store.auth.accounts![0].byChain.ton!.address).toBe(REUSED_ACCOUNT_ADDRESS);
+  });
+});
+
+describe('wallet changes on a full disk', () => {
+  const FULL_DISK_ERROR = Object.assign(new Error('The quota has been exceeded.'), { name: 'QuotaExceededError' });
+  const WALLET_FILE_ERROR = new Error(
+    'Error invoking remote method \'write-wallet-storage\': Error: WalletStorage: damaged',
+  );
+  const PRIVATE_KEY = 'a'.repeat(64);
+  const SUBWALLET_GROUP = { byChain: { ton: { wallet: { address: 'subwallet-address' } } } };
+  const createAccount = getHandler('createAccount');
+  const createHardwareAccounts = getHandler('createHardwareAccounts');
+  const importViewAccount = getHandler('importViewAccount');
+  const openTemporaryViewAccount = getHandler('openTemporaryViewAccount');
+  const runSecretMigrations = getHandler('runSecretMigrations');
+  const derivedWalletHandlers = Object.fromEntries(
+    ['importAccountByVersion', 'createSubWallet', 'addSubWallet', 'addAllFoundSubwallets']
+      .map((name) => [name, getHandler(name)]),
+  );
+  const authSetupHandlers = Object.fromEntries(
+    ['createPassword', 'setupBiometricAuth'].map((name) => [name, getHandler(name)]),
+  );
+  const enableBiometrics = getHandler('enableBiometrics');
+  const disableBiometrics = getHandler('disableBiometrics');
+  let store: GlobalState;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (callApiWithThrow as jest.Mock).mockReset().mockResolvedValue(undefined);
+    store = makeGlobal({});
+    (getGlobal as jest.Mock).mockImplementation(() => store);
+    (setGlobal as jest.Mock).mockImplementation((next: GlobalState) => {
+      store = next;
+    });
+  });
+
+  it('keeps the current account and names the full disk when the next one cannot be activated', async () => {
+    const showError = jest.fn();
+    (getActions as jest.Mock).mockReturnValue({ showError, closeSettings: jest.fn() });
+    store = makeGlobal({ currentAccountId: ACCOUNT_ID, byAccountId: {} });
+    (callApiWithThrow as jest.Mock).mockRejectedValueOnce(FULL_DISK_ERROR);
+
+    const switchId = await switchAccount(store, '1-ton-mainnet');
+
+    expect(store.currentAccountId).toBe(ACCOUNT_ID);
+    expect(getIsAccountSwitchCurrent(switchId)).toBe(false);
+    expect(showError).toHaveBeenCalledWith({ error: '$wallet_storage_full' });
+  });
+
+  it('names the full disk when the secret of an imported wallet cannot be saved', async () => {
+    store = makeGlobal({
+      auth: { method: 'importMnemonic', mnemonic: MNEMONIC },
+      enclaveSession: { token: 'passcode:aa' },
+    } as unknown as Partial<GlobalState>);
+    (callApiWithThrow as jest.Mock).mockResolvedValueOnce([{ accountId: '1-ton-mainnet', byChain: {} }]);
+    (enclave.importSecret as jest.Mock).mockRejectedValueOnce(FULL_DISK_ERROR);
+    const actions = { showError: jest.fn() };
+
+    await createAccount(store, actions);
+
+    expect(actions.showError).toHaveBeenCalledWith({ error: '$wallet_storage_full' });
+    expect(store.auth.isLoading).toBeUndefined();
+  });
+
+  it.each([
+    ['secret words', MNEMONIC, 'importMnemonic'],
+    ['private key', [PRIVATE_KEY], 'importPrivateKey'],
+  ])('keeps the import screen and names the full disk when a wallet from %s cannot be saved', async (
+    _, mnemonic, method,
+  ) => {
+    store = makeGlobal({
+      auth: { method: 'importMnemonic', mnemonic, state: AuthState.importWallet, isLoading: true },
+      accounts: { ...makeGlobal({}).accounts!, isLoading: true },
+      enclaveSession: { token: 'passcode:aa' },
+    } as unknown as Partial<GlobalState>);
+    (callApiWithThrow as jest.Mock).mockRejectedValueOnce(FULL_DISK_ERROR);
+    const actions = { showError: jest.fn() };
+
+    await createAccount(store, actions);
+
+    expect((callApiWithThrow as jest.Mock).mock.calls[0][0]).toBe(method);
+    expect(actions.showError).toHaveBeenCalledWith({ error: '$wallet_storage_full' });
+    expect(enclave.importSecret).not.toHaveBeenCalled();
+    expect(store.auth.state).toBe(AuthState.importWallet);
+    expect(store.auth.isLoading).toBeUndefined();
+    expect(store.accounts!.isLoading).toBeUndefined();
+    expect(Object.keys(store.accounts!.byId)).toEqual([ACCOUNT_ID]);
+  });
+
+  it.each([
+    ['importAccountByVersion', { version: 'v4R2' }],
+    ['createSubWallet', { enclaveToken: 'passcode:aa' }],
+    ['addSubWallet', { group: SUBWALLET_GROUP }],
+    ['addAllFoundSubwallets', { foundSubwallets: [SUBWALLET_GROUP] }],
+  ])('keeps the current wallet and names the full disk when %s cannot save a wallet', async (name, payload) => {
+    store = makeGlobal({ currentAccountId: ACCOUNT_ID, byAccountId: {} });
+    (callApiWithThrow as jest.Mock).mockRejectedValueOnce(FULL_DISK_ERROR);
+    const actions = { showError: jest.fn(), switchAccount: jest.fn(), releaseEnclaveSession: jest.fn() };
+    (getActions as jest.Mock).mockReturnValue(actions);
+
+    await derivedWalletHandlers[name](store, actions, payload);
+
+    expect(actions.showError).toHaveBeenCalledWith({ error: '$wallet_storage_full' });
+    expect(enclave.duplicateSecret).not.toHaveBeenCalled();
+    expect(actions.switchAccount).not.toHaveBeenCalled();
+    expect(store.currentAccountId).toBe(ACCOUNT_ID);
+    expect(Object.keys(store.accounts!.byId)).toEqual([ACCOUNT_ID]);
+  });
+
+  it('asks for a restart when the wallet file fails while a wallet from secret words is saved', async () => {
+    store = makeGlobal({
+      auth: { method: 'importMnemonic', mnemonic: MNEMONIC, state: AuthState.importWallet, isLoading: true },
+      enclaveSession: { token: 'passcode:aa' },
+    } as unknown as Partial<GlobalState>);
+    (callApiWithThrow as jest.Mock).mockRejectedValueOnce(WALLET_FILE_ERROR);
+    const actions = { showError: jest.fn() };
+
+    await createAccount(store, actions);
+
+    expect(actions.showError).toHaveBeenCalledWith({ error: '$wallet_save_unavailable' });
+    expect(store.auth.state).toBe(AuthState.importWallet);
+  });
+
+  it.each([
+    ['importAccountByVersion', { version: 'v4R2' }],
+    ['createSubWallet', { enclaveToken: 'passcode:aa' }],
+    ['addSubWallet', { group: SUBWALLET_GROUP }],
+    ['addAllFoundSubwallets', { foundSubwallets: [SUBWALLET_GROUP] }],
+  ])('asks for a restart when the wallet file fails while %s saves a wallet', async (name, payload) => {
+    store = makeGlobal({ currentAccountId: ACCOUNT_ID, byAccountId: {} });
+    (callApiWithThrow as jest.Mock).mockRejectedValueOnce(WALLET_FILE_ERROR);
+    const actions = { showError: jest.fn(), switchAccount: jest.fn(), releaseEnclaveSession: jest.fn() };
+    (getActions as jest.Mock).mockReturnValue(actions);
+
+    await derivedWalletHandlers[name](store, actions, payload);
+
+    expect(actions.showError).toHaveBeenCalledWith({ error: '$wallet_save_unavailable' });
+    expect(Object.keys(store.accounts!.byId)).toEqual([ACCOUNT_ID]);
+  });
+
+  it('names the full disk when a view wallet cannot be saved', async () => {
+    store = makeGlobal({ currentAccountId: ACCOUNT_ID });
+    (callApiWithThrow as jest.Mock).mockRejectedValueOnce(FULL_DISK_ERROR);
+    const actions = { showError: jest.fn(), closeSettings: jest.fn() };
+
+    await importViewAccount(store, actions, { addressByChain: { ton: 'view-address' } });
+
+    expect(actions.showError).toHaveBeenCalledWith({ error: '$wallet_storage_full' });
+    expect(store.accounts!.isLoading).toBeUndefined();
+    expect(store.currentAccountId).toBe(ACCOUNT_ID);
+    expect(Object.keys(store.accounts!.byId)).toEqual([ACCOUNT_ID]);
+  });
+
+  it('returns to search and names the full disk when a wallet from it cannot be opened', async () => {
+    store = makeGlobal({ currentAccountId: ACCOUNT_ID });
+    (callApiWithThrow as jest.Mock).mockRejectedValueOnce(FULL_DISK_ERROR);
+    const actions = { showError: jest.fn(), resumeSearch: jest.fn() };
+
+    await openTemporaryViewAccount(store, actions, { addressByChain: { ton: 'preview-address' } });
+
+    expect(callApiWithThrow).toHaveBeenCalledWith(
+      'importViewAccount', 'mainnet', { ton: 'preview-address' }, true, true, [ACCOUNT_ID],
+    );
+    expect(actions.showError).toHaveBeenCalledWith({ error: '$wallet_storage_full' });
+    expect(actions.resumeSearch).toHaveBeenCalled();
+    expect(store.currentTemporaryViewAccountId).toBeUndefined();
+    expect(Object.keys(store.accounts!.byId)).toEqual([ACCOUNT_ID]);
+  });
+
+  it.each([
+    [FULL_DISK_ERROR, { error: '$wallet_storage_full' }],
+    [new Error('Lost reply'), undefined],
+  ])('reports only a full disk when the secret migration fails: %s', async (error, shownError) => {
+    store = makeGlobal({ apiStateVersion: 23 });
+    (callApiWithThrow as jest.Mock).mockRejectedValueOnce(error);
+    const actions = { showError: jest.fn(), releaseEnclaveSession: jest.fn() };
+
+    await runSecretMigrations(store, actions, { enclaveToken: 'passcode:aa' });
+
+    expect(actions.showError.mock.calls).toEqual(shownError ? [[shownError]] : []);
+    expect(actions.releaseEnclaveSession).toHaveBeenCalledWith({ enclaveToken: 'passcode:aa' });
+  });
+
+  it.each([
+    ['createPassword', { password: PASSWORD }],
+    ['setupBiometricAuth', undefined],
+  ])('names the full disk when %s cannot save the protection of a new wallet', async (name, payload) => {
+    (enclave.hasProvisionedAuth as jest.Mock).mockResolvedValue(false);
+    (enclave.isAuthProvisioned as jest.Mock).mockResolvedValue(false);
+    (enclave.setupAuth as jest.Mock).mockRejectedValueOnce(FULL_DISK_ERROR);
+    const actions = { createAccount: jest.fn() };
+
+    await authSetupHandlers[name](store, actions, payload);
+
+    expect(actions.createAccount).not.toHaveBeenCalled();
+    expect(store.auth.error).toBe('$wallet_storage_full');
+    expect(store.auth.isLoading).toBe(false);
+  });
+
+  it.each([
+    ['createPassword', { password: PASSWORD }],
+    ['setupBiometricAuth', undefined],
+  ])('names the full disk when %s cannot check the protection of the existing wallets', async (name, payload) => {
+    (enclave.hasProvisionedAuth as jest.Mock).mockResolvedValueOnce(true);
+    (enclave.hasStoredSecrets as jest.Mock).mockResolvedValueOnce(true);
+    (enclave.isAuthProvisioned as jest.Mock).mockResolvedValueOnce(true);
+    (enclave.authorizeOrThrow as jest.Mock).mockRejectedValueOnce(FULL_DISK_ERROR);
+    const actions = { createAccount: jest.fn() };
+
+    await authSetupHandlers[name](store, actions, payload);
+
+    expect(actions.createAccount).not.toHaveBeenCalled();
+    expect(store.auth.error).toBe('$wallet_storage_full');
+  });
+
+  it.each([
+    ['createPassword', 'unavailable', { password: PASSWORD }],
+    ['setupBiometricAuth', 'unavailable', undefined],
+    ['createPassword', 'damaged', { password: PASSWORD }],
+    ['setupBiometricAuth', 'damaged', undefined],
+  ])('asks for a restart when %s finds the wallet file %s while it checks the existing protection', async (
+    name, failure, payload,
+  ) => {
+    (enclave.hasProvisionedAuth as jest.Mock).mockResolvedValueOnce(true);
+    (enclave.hasStoredSecrets as jest.Mock).mockResolvedValueOnce(true);
+    (enclave.isAuthProvisioned as jest.Mock).mockResolvedValueOnce(true);
+    (enclave.authorizeOrThrow as jest.Mock).mockRejectedValueOnce(
+      new Error(`Error invoking remote method 'read-wallet-storage': Error: WalletStorage: ${failure}`),
+    );
+    const actions = { createAccount: jest.fn() };
+
+    await authSetupHandlers[name](store, actions, payload);
+
+    expect(actions.createAccount).not.toHaveBeenCalled();
+    expect(store.auth.error).toBe('$wallet_save_unavailable');
+  });
+
+  it('keeps biometrics off and names the full disk when they cannot be turned on', async () => {
+    store = makeGlobal({ authTypes: ['passcode'], enclaveSession: { token: 'passcode:aa' } } as Partial<GlobalState>);
+    (enclave.migrateAuth as jest.Mock).mockRejectedValueOnce(FULL_DISK_ERROR);
+
+    await enableBiometrics(store, { releaseEnclaveSession: jest.fn() });
+
+    expect(store.biometrics.error).toBe('$wallet_storage_full');
+    expect(store.authTypes).toEqual(['passcode']);
+  });
+
+  it.each([
+    [FULL_DISK_ERROR, '$wallet_storage_full'],
+    [new Error('Keychain is locked'), 'Failed to disable biometrics.'],
+  ])('keeps biometrics on and reports why they cannot be turned off: %s', async (error, shownError) => {
+    store = makeGlobal({
+      authTypes: ['passcode', 'biometric'], enclaveSession: { token: 'biometric:aa' },
+    } as Partial<GlobalState>);
+    (enclave.removeAuth as jest.Mock).mockRejectedValueOnce(error);
+    const actions = { showError: jest.fn() };
+
+    await disableBiometrics(store, actions, { enclaveToken: 'passcode:aa' });
+
+    expect(actions.showError).toHaveBeenCalledWith({ error: shownError });
+    expect(store.authTypes).toEqual(['passcode', 'biometric']);
+  });
+
+  it.each([
+    [FULL_DISK_ERROR, '$wallet_storage_full'],
+    [new Error('Keychain is locked'), 'Failed to create password'],
+  ])('keeps biometrics on and says why the password replacing them was not saved: %s', async (error, shownError) => {
+    store = makeGlobal({ authTypes: ['biometric'], enclaveSession: { token: 'biometric:aa' } } as Partial<GlobalState>);
+    (enclave.migrateAuth as jest.Mock).mockRejectedValueOnce(error);
+    const onError = jest.fn();
+
+    await disableBiometrics(
+      store, { releaseEnclaveSession: jest.fn() }, { enclaveToken: 'biometric:aa', newPassword: PASSWORD, onError },
+    );
+
+    expect(store.biometrics.error).toBe(shownError);
+    expect(store.authTypes).toEqual(['biometric']);
+    expect(onError).toHaveBeenCalled();
+  });
+
+  it('reports a Ledger import that the SDK did not complete instead of a success', async () => {
+    store = makeGlobal({
+      auth: { hardwareSelectedIndices: [0] },
+      hardware: { chain: 'ton', hardwareWallets: [{ wallet: { index: 0, address: 'ledger-address' }, driver: 'HID' }] },
+    } as unknown as Partial<GlobalState>);
+    (callApi as jest.Mock).mockResolvedValue(undefined);
+    (callApiWithThrow as jest.Mock).mockRejectedValue(new Error('database or disk is full'));
+    const actions = { showError: jest.fn(), addHardwareAccounts: jest.fn() };
+
+    await createHardwareAccounts(store, actions);
+
+    expect(actions.addHardwareAccounts).not.toHaveBeenCalled();
+    expect(actions.showError).toHaveBeenCalledWith({ error: '$wallet_storage_full' });
+  });
+
+  it.each(['damaged', 'unavailable'])('asks for a restart when the wallet file turns out %s', async (reason) => {
+    store = makeGlobal({
+      auth: { hardwareSelectedIndices: [0] },
+      hardware: { chain: 'ton', hardwareWallets: [{ wallet: { index: 0, address: 'ledger-address' }, driver: 'HID' }] },
+    } as unknown as Partial<GlobalState>);
+    (callApi as jest.Mock).mockResolvedValue(undefined);
+    (callApiWithThrow as jest.Mock).mockRejectedValue(
+      new Error(`Error invoking remote method 'write-wallet-storage': Error: WalletStorage: ${reason}`),
+    );
+    const actions = { showError: jest.fn(), addHardwareAccounts: jest.fn() };
+
+    await createHardwareAccounts(store, actions);
+
+    expect(actions.addHardwareAccounts).not.toHaveBeenCalled();
+    expect(actions.showError).toHaveBeenCalledWith({ error: '$wallet_save_unavailable' });
+  });
+
+  it('shows the Ledger account that was saved before the next one failed', async () => {
+    const first = { index: 0, address: 'first-address' };
+    store = makeGlobal({
+      auth: { hardwareSelectedIndices: [0, 1] },
+      hardware: {
+        chain: 'ton',
+        hardwareWallets: [{ wallet: first, driver: 'HID' }, { wallet: { index: 1, address: 'second' }, driver: 'HID' }],
+      },
+    } as unknown as Partial<GlobalState>);
+    (callApi as jest.Mock).mockResolvedValue(undefined);
+    (callApiWithThrow as jest.Mock)
+      .mockResolvedValueOnce({ accountId: '0-mainnet', byChain: { ton: first } })
+      .mockRejectedValueOnce(new Error('database or disk is full'));
+    const actions = { showError: jest.fn(), addHardwareAccounts: jest.fn() };
+
+    await createHardwareAccounts(store, actions);
+
+    expect(actions.addHardwareAccounts).toHaveBeenCalledWith({
+      accounts: [{ accountId: '0-mainnet', byChain: { ton: first } }],
+    });
+    expect(actions.showError).toHaveBeenCalledWith({ error: '$wallet_storage_full' });
   });
 });

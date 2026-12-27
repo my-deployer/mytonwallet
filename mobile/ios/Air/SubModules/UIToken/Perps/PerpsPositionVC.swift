@@ -7,12 +7,13 @@ import WalletContext
 import WalletCore
 
 @MainActor
-public final class PerpsPositionVC: WViewController, UIScrollViewDelegate {
+public final class PerpsPositionVC: WViewController {
     @Dependency(\.sensitiveData) private var sensitiveData
     public let accountId: String?
-    public var onLoadMoreActivity: (() -> Void)?
     public var tokenId: String { data.market.token.tokenId }
     public var onVisibilityChanged: ((Bool) -> Void)?
+    /// Replays the onboarding stories from the pill at the bottom, as on the market
+    public var onOpenOnboarding: ((StoriesPresentationSource) -> Void)?
     public var isPreparingClose = false {
         didSet { if isViewLoaded { updateActionButtons() } }
     }
@@ -24,12 +25,14 @@ public final class PerpsPositionVC: WViewController, UIScrollViewDelegate {
     private lazy var infoModel = TokenInfoModel(state: .summary(data.market.infoSummary), hasBalance: true)
     private let infoCard = TokenInfoCardView(sizesItself: true)
     private let banners = OperationBannerStackView()
+    private let onboardingPill = PerpsOnboardingPill()
     private var detailsView: AssetDetailsView?
     private var titleKey: String?
-    private lazy var activitySection = PerpsPositionActivitySectionView { [weak self] id in
-        self?.onAction(.activity(id))
-    }
-    private lazy var chartView = TokenExpandableChartView(usesStoredPresentation: false) { [weak self] in
+    private lazy var activitySection = PerpsPositionActivitySectionView(
+        onSelect: { [weak self] id in self?.onAction(.activity(id)) },
+        onLoadMore: { [weak self] in self?.onAction(.loadMoreActivity) }
+    )
+    private lazy var chartView = TokenExpandableChartView { [weak self] in
         self?.view.layoutIfNeeded()
     }
     private lazy var editButton = makeButton(title: lang("PerpsEditPositionAction"), style: .secondary, action: .edit)
@@ -60,8 +63,9 @@ public final class PerpsPositionVC: WViewController, UIScrollViewDelegate {
         let details = addHostingController(PerpsPositionView(data: data, part: .details))
         details.sizingOptions = .intrinsicContentSize
         detailsController = details
+        onboardingPill.onTap = { [weak self] source in self?.onOpenOnboarding?(source) }
         // The banners of the position's operations go under its hero, as under the summary of Futures home
-        let layout = AssetDetailsView(sections: [hero.view, banners, details.view, chartView, infoCard, activitySection],
+        let layout = AssetDetailsView(sections: [hero.view, banners, details.view, chartView, infoCard, onboardingPill, activitySection],
                                       buttons: [editButton, closeButton])
         // The app's toasts rest above the buttons at the bottom, as above the toolbar of the main screens
         toastController.keepAbove(layout.actionsTopGuide, spacing: ToastController.spacingAboveBar)
@@ -69,19 +73,12 @@ public final class PerpsPositionVC: WViewController, UIScrollViewDelegate {
         layout.content.setCustomSpacing(24, after: hero.view)
         layout.content.setCustomSpacing(24, after: banners)
         layout.content.setCustomSpacing(24, after: details.view)
-        layout.scrollView.delegate = self
         layout.scrollView.accessibilityIdentifier = "futures_position_content"
         infoCard.configure(model: infoModel, onHeightChange: { [weak layout] in layout?.layoutKeepingScrollPosition() })
         layout.install(in: view)
         addCustomNavigationBarBackground(color: .air.groupedBackground)
         applyData()
         observe { [weak self] in self?.updateChartAnnotations() }
-    }
-
-    public func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if scrollView.contentOffset.y + scrollView.bounds.height > scrollView.contentSize.height - 300 {
-            onLoadMoreActivity?()
-        }
     }
 
     public override func viewDidAppear(_ animated: Bool) {
@@ -108,7 +105,7 @@ public final class PerpsPositionVC: WViewController, UIScrollViewDelegate {
         banners.configure(data.market.operations)
         infoModel.configure(state: .summary(data.market.infoSummary))
         infoCard.modelStateDidChange()
-        activitySection.configure(activities: data.activities, title: data.activityTitle, isStale: data.isActivityStale)
+        activitySection.configure(activities: data.activities, isStale: data.isActivityStale)
         activitySection.isHidden = data.activities.isEmpty
         chartView.configure(token: data.market.token, price: data.market.price, percentChange24h: data.market.percentChange24h,
                             baseCurrency: data.market.baseCurrency, period: data.market.period, showsTokenIcon: false,
@@ -203,4 +200,8 @@ public final class PerpsPositionVC: WViewController, UIScrollViewDelegate {
         }
         return levels
     }
+}
+
+extension PerpsPositionVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .futures }
 }

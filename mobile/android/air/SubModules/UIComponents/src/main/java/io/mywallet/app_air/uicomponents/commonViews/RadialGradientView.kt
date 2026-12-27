@@ -11,8 +11,8 @@ import android.util.AttributeSet
 import android.view.View
 import androidx.core.graphics.withClip
 import androidx.core.view.isGone
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardTextType
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardTextType
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType
 import io.mywallet.app_air.walletcore.moshi.ApiNft
 
 class RadialGradientView @JvmOverloads constructor(
@@ -107,9 +107,9 @@ class RadialGradientView @JvmOverloads constructor(
 
     fun configure(nft: ApiNft?) {
         isTextLight =
-            nft?.metadata?.mtwCardTextType == ApiMwCardTextType.LIGHT
+            nft?.metadata?.mtwCardTextType == ApiMyWalletCardTextType.LIGHT
         isGone = when (nft?.metadata?.mtwCardType) {
-            ApiMwCardType.STANDARD -> {
+            ApiMyWalletCardType.STANDARD -> {
                 false
             }
 

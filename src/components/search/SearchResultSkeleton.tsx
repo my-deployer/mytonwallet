@@ -6,10 +6,14 @@ import Skeleton from '../ui/Skeleton';
 
 import styles from './SearchResultItem.module.scss';
 
-/** A row of the best match while its result is loading. It is not a result, so the keyboard selection skips it. */
-function SearchResultSkeleton() {
+interface OwnProps {
+  isBestMatch?: boolean;
+}
+
+/** A row that a pending request may bring. It is not a result, so the keyboard selection skips it. */
+function SearchResultSkeleton({ isBestMatch }: OwnProps) {
   return (
-    <div className={buildClassName(styles.skeleton, styles.bestMatch)}>
+    <div className={buildClassName(styles.skeleton, isBestMatch && styles.bestMatch)}>
       <Skeleton className={styles.skeletonIcon} />
       <div className={styles.skeletonLines}>
         <Skeleton className={styles.skeletonTitle} />

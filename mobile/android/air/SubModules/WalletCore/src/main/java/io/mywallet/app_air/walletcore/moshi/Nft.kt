@@ -7,17 +7,19 @@ import com.squareup.moshi.JsonClass
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import io.mywallet.app_air.walletcontext.utils.WEquatable
+import io.mywallet.app_air.walletcore.MYWALLET_CARDS_COLLECTION
 import io.mywallet.app_air.walletcore.TELEGRAM_USERNAMES_COLLECTION
 import io.mywallet.app_air.walletcore.TON_DNS_COLLECTION
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.helpers.ExplorerHelpers
 import io.mywallet.app_air.walletcore.helpers.shouldHideNft
+import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.models.MMarketplace
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType.BLACK
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType.GOLD
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType.PLATINUM
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType.SILVER
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType.BLACK
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType.GOLD
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType.PLATINUM
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType.SILVER
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.NftStore
 import org.json.JSONObject
@@ -32,7 +34,7 @@ data class MApiCheckNftDraftOptions(
 )
 
 @JsonClass(generateAdapter = false)
-enum class ApiMwCardType {
+enum class ApiMyWalletCardType {
     @Json(name = "black")
     BLACK,
 
@@ -50,7 +52,7 @@ enum class ApiMwCardType {
 }
 
 @JsonClass(generateAdapter = false)
-enum class ApiMwCardTextType {
+enum class ApiMyWalletCardTextType {
     @Json(name = "light")
     LIGHT,
 
@@ -59,7 +61,7 @@ enum class ApiMwCardTextType {
 }
 
 @JsonClass(generateAdapter = false)
-enum class ApiMwCardBorderShineType {
+enum class ApiMyWalletCardBorderShineType {
     @Json(name = "up")
     UP,
 
@@ -82,16 +84,16 @@ data class ApiNftMetadata(
     @Json(name = "imageUrl") val imageUrl: String? = null,
     @Json(name = "fragmentUrl") val fragmentUrl: String? = null,
     @Json(name = "mtwCardId") val mtwCardId: Int? = null,
-    @Json(name = "mtwCardType") val mtwCardType: ApiMwCardType? = null,
-    @Json(name = "mtwCardTextType") val mtwCardTextType: ApiMwCardTextType? = null,
+    @Json(name = "mtwCardType") val mtwCardType: ApiMyWalletCardType? = null,
+    @Json(name = "mtwCardTextType") val mtwCardTextType: ApiMyWalletCardTextType? = null,
     @Json(
         name = "mtwCardBorderShineType"
-    ) val mtwCardBorderShineType: ApiMwCardBorderShineType? = null,
+    ) val mtwCardBorderShineType: ApiMyWalletCardBorderShineType? = null,
     @Json(name = "attributes") val attributes: List<Attribute?>? = null
 ) {
     companion object {
-        const val MW_CARD_BASE_URL = "https://static.mytonwallet.org/cards/"
-        const val MW_CARD_V2_BASE_URL = "https://static.mytonwallet.org/cards/v2/cards/"
+        const val MYWALLET_CARD_BASE_URL = "https://static.mytonwallet.org/cards/"
+        const val MYWALLET_CARD_V2_BASE_URL = "https://static.mytonwallet.org/cards/v2/cards/"
     }
 
     data class Attribute(
@@ -100,12 +102,12 @@ data class ApiNftMetadata(
     )
 
     fun cardImageUrl(mini: Boolean): String = if (mini) {
-        "${MW_CARD_BASE_URL}mini@3x/$mtwCardId.webp"
+        "${MYWALLET_CARD_BASE_URL}mini@3x/$mtwCardId.webp"
     } else {
-        "${MW_CARD_V2_BASE_URL}$mtwCardId.webp"
+        "${MYWALLET_CARD_V2_BASE_URL}$mtwCardId.webp"
     }
 
-    val mwCardColors: Pair<Int, Int>
+    val mywalletCardColors: Pair<Int, Int>
         get() {
             return when (mtwCardType) {
                 SILVER -> {
@@ -137,7 +139,7 @@ data class ApiNftMetadata(
                 }
 
                 else -> {
-                    return if (mtwCardTextType == ApiMwCardTextType.LIGHT) {
+                    return if (mtwCardTextType == ApiMyWalletCardTextType.LIGHT) {
                         Pair(Color.WHITE, Color.WHITE)
                     } else {
                         Pair(Color.BLACK, Color.BLACK)
@@ -207,7 +209,8 @@ data class ApiNftSpamInfo(
 
 @JsonClass(generateAdapter = true)
 data class ApiNft(
-    // val index: Int?,
+    // A non-card NFT can have an index too large for a Kotlin Int.
+    val index: Double? = null,
     val chain: MBlockchain? = null,
     val ownerAddress: String? = null,
     val name: String? = null,
@@ -245,11 +248,30 @@ data class ApiNft(
 
     fun isStandalone() = collectionName.isNullOrBlank()
 
-    val isMwCard: Boolean
+    val isMyWalletCard: Boolean
         get() {
             return metadata?.mtwCardId != null
         }
-    val isInstalledMwCard: Boolean
+
+    internal fun canReturnTestCard(account: MAccount, grant: JSONObject?, now: Long): Boolean {
+        if (chain != MBlockchain.ton || collectionAddress != MYWALLET_CARDS_COLLECTION ||
+            isOnSale
+        ) {
+            return false
+        }
+        if (!account.isMainnet || !account.supportsSend || ownerAddress.isNullOrBlank() ||
+            ownerAddress != account.tonAddress || grant == null ||
+            grant.opt("ownerAddress") != ownerAddress
+        ) {
+            return false
+        }
+        val expiresAt = grant.opt("expiresAt") as? Number ?: return false
+        val addresses = grant.optJSONArray("nftAddresses") ?: return false
+        return now < expiresAt.toLong() && address.isNotBlank() &&
+            (0 until addresses.length()).any { addresses.opt(it) == address }
+    }
+
+    val isInstalledMyWalletCard: Boolean
         get() {
             val accountId = AccountStore.activeAccountId ?: return false
             val installedCard = WGlobalStorage.getCardBackgroundNft(accountId)
@@ -259,7 +281,7 @@ data class ApiNft(
             }
             return false
         }
-    val isInstalledMwCardPalette: Boolean
+    val isInstalledMyWalletCardPalette: Boolean
         get() {
             val accountId = AccountStore.activeAccountId ?: return false
             val installedPaletteNft = WGlobalStorage.getAccentColorNft(accountId)
@@ -305,7 +327,7 @@ data class ApiNft(
         val urlBuilder = Uri.Builder()
             .appendPath("nft")
             .appendPath(address)
-        return ExplorerHelpers.mwScanUrl(network, urlBuilder)
+        return ExplorerHelpers.universalShortUrl(network, urlBuilder)
     }
 
     val collectionUrl: String?

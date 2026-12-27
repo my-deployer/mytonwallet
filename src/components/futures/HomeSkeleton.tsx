@@ -24,7 +24,7 @@ function HomeSkeleton() {
         <div className={buildClassName(marketStyles.slide, 'custom-scroll')}>
           {positions}
           {divider}
-          <div className={styles.panel}>
+          <div className={styles.catalogue}>
             <ShowcaseSkeleton />
           </div>
         </div>

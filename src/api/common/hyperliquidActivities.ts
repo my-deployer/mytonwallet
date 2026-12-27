@@ -11,6 +11,7 @@ import { getPerpsAssets } from './perpsAssets';
 const POSITION_EPS = 1e-12;
 const DEFAULT_ACTIVITY_LIMIT = 50;
 const MAX_ACTIVITY_LIMIT = 100;
+const MAX_WINDOW_FILLS = 2000;
 /** A deposit is attached only when it was booked within the bridge wait before the fill. */
 const DEPOSIT_LEDGER_WINDOW_MS = 180_000;
 /** A withdraw is booked after the fill. Five minutes covers the flat wait plus the withdraw read. */
@@ -108,10 +109,11 @@ export async function fetchHyperliquidActivities(
   source?: 'public',
 ): Promise<{ address: string; activities: ApiPerpsAssetActivity[]; nextCursor?: string }> {
   const fillsBody = buildFillsBody(address, query);
+  const read = { source, caller: 'fetchHyperliquidActivities' };
 
   const [fillsPayload, ledgerPayload, assets] = await Promise.all([
-    postHyperliquidInfo(fillsBody, source),
-    postHyperliquidInfo(buildLedgerBody(address, query), source),
+    postHyperliquidInfo(fillsBody, read),
+    postHyperliquidInfo(buildLedgerBody(address, query), read),
     getPerpsAssets(),
   ]);
 
@@ -126,6 +128,28 @@ export async function fetchHyperliquidActivities(
   const page = paginateHyperliquidActivities(built, query.cursor, query.limit);
 
   return { address, ...page };
+}
+
+/** A complete window for loss ranking. Display history rounds amounts and breaks ties by id. */
+export async function fetchHyperliquidTradeWindow(address: string, startTime: number, endTime: number) {
+  const body = buildFillsBody(address, { startTime, endTime });
+  const [payload, assets] = await Promise.all([
+    postHyperliquidInfo(body, { caller: 'fetchHyperliquidTradeWindow' }),
+    getPerpsAssets(),
+  ]);
+  const fills = readHyperliquidRecords(payload);
+  // userFillsByTime caps raw fills, including several fills from one order.
+  if (fills.length >= MAX_WINDOW_FILLS) throw new Error('PerpsIncompleteData');
+  // The same endpoint returns spot buys and sells. They count against the limit, but never close a Perps position.
+  const trades = fills.filter((fill) => fill.dir !== 'Buy' && fill.dir !== 'Sell');
+  for (const fill of trades) {
+    const time = readFillTime(fill);
+    if (!readFillCoin(fill) || !Number.isSafeInteger(time) || time < startTime || time > endTime
+      || (fill.side !== 'A' && fill.side !== 'B') || !readDecimal(fill.startPosition) || !readDecimal(fill.sz)?.gt(0)
+    ) throw new Error('PerpsIncompleteData');
+  }
+  const listedAssetIds = new Set((assets.assetsByChain.hyperliquid ?? []).map((asset) => asset.id));
+  return buildTrades(orderFillsOldestFirst(body, trades), listedAssetIds, address, 'execution');
 }
 
 function buildFillsBody(address: string, query: ApiPerpsActivityPageRequest): Record<string, unknown> {
@@ -165,6 +189,7 @@ function buildTrades(
   fills: Array<Record<string, unknown>>,
   listedAssetIds: ReadonlySet<string>,
   address: string,
+  mode: 'history' | 'execution' = 'history',
 ): ApiPerpsAssetActivity[] {
   const groups = groupFillsByOrder(fills);
   const positions = new Map<string, PositionState>();
@@ -174,7 +199,7 @@ function buildTrades(
   for (const group of groups) {
     const coin = readFillCoin(group[0]);
 
-    const built = buildTradeFromFills(group, positions.get(coin), listedAssetIds, address);
+    const built = buildTradeFromFills(group, positions.get(coin), listedAssetIds, address, mode);
     built.trade.id = buildUniqueTradeId(built.trade, usedIds);
     usedIds.add(built.trade.id);
     trades.push(built.trade);
@@ -479,11 +504,29 @@ function groupFillsByOrder(fills: Array<Record<string, unknown>>): Array<Array<R
   });
 }
 
+function readRealizedPnl(fills: Array<Record<string, unknown>>, kind: ActivityKind, mode: 'history' | 'execution') {
+  const realizes = kind === 'close' || kind === 'reduce' || kind === 'liquidation';
+  if (mode === 'execution') {
+    if (!realizes) return undefined;
+    let total = Big(0);
+    for (const fill of fills) {
+      const amount = readDecimal(fill.closedPnl);
+      if (!amount) throw new Error('PerpsIncompleteData');
+      total = total.plus(amount);
+    }
+    return total.toFixed();
+  }
+
+  const total = fills.reduce((sum, fill) => sum + (readOptionalNumber(fill.closedPnl) ?? 0), 0);
+  return realizes || total !== 0 ? formatHyperliquidDecimal(total) : undefined;
+}
+
 function buildTradeFromFills(
   fills: Array<Record<string, unknown>>,
   position: PositionState | undefined,
   listedAssetIds: ReadonlySet<string>,
   address: string,
+  mode: 'history' | 'execution',
 ): { trade: BuiltTrade; position: PositionState | undefined } {
   const first = fills[0];
   const last = fills[fills.length - 1];
@@ -507,7 +550,7 @@ function buildTradeFromFills(
   const orderId = readFillOrderId(first);
   const timestamp = readFillTime(last);
 
-  const realizedPnl = fills.reduce((sum, fill) => sum + (readOptionalNumber(fill.closedPnl) ?? 0), 0);
+  const realizedPnl = readRealizedPnl(fills, kind, mode);
   // A fee of zero is a known fee, which the net result of the trade needs
   const hasTradingFee = fills.some((fill) => readOptionalNumber(fill.fee) !== undefined);
   const tradingFee = fills.reduce((sum, fill) => sum + (readOptionalNumber(fill.fee) ?? 0), 0);
@@ -562,9 +605,7 @@ function buildTradeFromFills(
     ...(exitPrice !== undefined ? { exitPrice: formatHyperliquidDecimal(exitPrice) } : {}),
     ...(size > 0 ? { size: formatHyperliquidDecimal(size) } : {}),
     ...(notional !== undefined ? { notional: formatHyperliquidDecimal(notional) } : {}),
-    ...(realizedPnl !== 0 || kind === 'close' || kind === 'reduce' || kind === 'liquidation'
-      ? { realizedPnl: formatHyperliquidDecimal(realizedPnl) }
-      : {}),
+    ...(realizedPnl !== undefined ? { realizedPnl } : {}),
     ...(Object.keys(fees).length > 0 ? { fees } : {}),
     ...(positionOpenedAt !== undefined ? { positionOpenedAt } : {}),
     ...((kind === 'increase' || kind === 'reduce')

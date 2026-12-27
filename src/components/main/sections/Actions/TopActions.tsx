@@ -165,7 +165,7 @@ function TopActions({
   });
 
   // Home shares its action ids with the portrait header, a token screen has its own
-  function getActionTestId(homeId?: string, tokenScreenId?: string) {
+  function getActionTestId(tokenScreenId: string, homeId?: string) {
     const id = tokenId ? tokenScreenId : homeId;
 
     return isActive && id ? getTestId(id) : undefined;
@@ -177,7 +177,7 @@ function TopActions({
       tgsUrl={stickerPaths.iconAdd}
       previewUrl={stickerPaths.preview.iconAdd}
       accentColor={accentColor}
-      testId={getActionTestId('header_action_fund', 'token_receive')}
+      testId={getActionTestId('token_receive', 'header_action_fund')}
       onClick={handleDepositClick}
     />
   );
@@ -201,7 +201,7 @@ function TopActions({
           tgsUrl={stickerPaths.iconBuy}
           previewUrl={stickerPaths.preview.iconBuy}
           accentColor={accentColor}
-          testId={getActionTestId(undefined, 'token_buy')}
+          testId={getActionTestId('token_buy')}
           onClick={handleBuyClick}
         />
       )}
@@ -220,7 +220,7 @@ function TopActions({
         tgsUrl={stickerPaths.iconSend}
         previewUrl={stickerPaths.preview.iconSend}
         accentColor={accentColor}
-        testId={getActionTestId('header_action_send', 'token_send')}
+        testId={getActionTestId('token_send', 'header_action_send')}
         onClick={handleSendClick}
       />
       {!isSwapDisabled && (
@@ -229,7 +229,7 @@ function TopActions({
           tgsUrl={stickerPaths.iconSwap}
           previewUrl={stickerPaths.preview.iconSwap}
           accentColor={accentColor}
-          testId={getActionTestId('header_action_swap', 'token_swap')}
+          testId={getActionTestId('token_swap', 'header_action_swap')}
           onClick={handleTradeClick}
         />
       )}
@@ -240,7 +240,7 @@ function TopActions({
           tgsUrl={stickerPaths[stakingStatus !== 'inactive' ? 'iconEarnPurple' : 'iconEarn']}
           previewUrl={stickerPaths.preview[stakingStatus !== 'inactive' ? 'iconEarnPurple' : 'iconEarn']}
           accentColor={stakingStatus === 'inactive' ? accentColor : undefined}
-          testId={getActionTestId('header_action_earn', 'token_earn')}
+          testId={getActionTestId('token_earn', 'header_action_earn')}
           onClick={handleEarnClick}
         />
       )}

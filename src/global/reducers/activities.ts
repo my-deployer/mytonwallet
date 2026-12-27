@@ -8,6 +8,7 @@ import {
   getIsActivitySuitableForFetchingTimestamp,
   getIsHiddenUnderFutures,
   getIsTxIdLocal,
+  getPendingBalanceDeposit,
 } from '../../util/activities';
 import { mergeSortedActivityIds } from '../../util/activities/order';
 import { getOrderedAccountChains } from '../../util/chain';
@@ -565,7 +566,8 @@ export function dropActivitiesBeyondPage(
     global,
     accountId,
     Object.values(activities.byId)
-      .filter(({ id }) => !pageIds.has(id) && !getIsTxIdLocal(id))
+      .filter((activity) => !pageIds.has(activity.id) && !getIsTxIdLocal(activity.id)
+        && !getPendingBalanceDeposit(activity))
       .filter((activity) => !pageChains || getIsActivityOfChains(activity, pageChains))
       .map(({ id }) => id),
   );

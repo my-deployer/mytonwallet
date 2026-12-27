@@ -3,6 +3,7 @@ import type { OrbPointerTarget } from './quantumOrbPointer';
 
 import { requestMutation } from '../../../../lib/fasterdom/fasterdom';
 import { clamp, lerp, smoothStep } from '../../../../util/math';
+import { getCappedPixelRatio, watchPixelRatio } from '../../../../util/pixelRatio';
 import linkWebGlProgram from '../../../agent/helpers/linkWebGlProgram';
 import {
   AMBIENT_SCALE, GLOW_BIRTH_END, LONG_AGO, MAX_FRAME_SECONDS, PALETTE, PALETTE_UNIFORMS, SQUEEZE, TRAIL,
@@ -95,7 +96,7 @@ export function startQuantumOrb({
     width: 1, height: 1, ambientWidth: 1, ambientHeight: 1, scale: 1,
   };
   const adaptiveQuality = createOrbQuality();
-  let pixelRatio = getPixelRatio();
+  let pixelRatio = getCappedPixelRatio(MAX_PIXEL_RATIO);
   // A still orb is one frame, so it is drawn at the full resolution
   let quality = isStill ? 1 : adaptiveQuality.value;
   let hasFrame = false;
@@ -107,7 +108,6 @@ export function startQuantumOrb({
   let isTooSlow = false;
   let isSized = false;
   let isStopped = false;
-  let pixelRatioQuery: MediaQueryList | undefined;
 
   // Resizing clears the canvas, so a frame drawn before is drawn again
   function resizeCanvas() {
@@ -134,15 +134,8 @@ export function startQuantumOrb({
     });
   }
 
-  // Zooming the page or moving the window to another screen changes the pixel ratio, and the query stops matching
-  function watchPixelRatio() {
-    pixelRatioQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
-    pixelRatioQuery.addEventListener('change', handlePixelRatioChange, { once: true });
-  }
-
   function handlePixelRatioChange() {
-    watchPixelRatio();
-    const nextPixelRatio = getPixelRatio();
+    const nextPixelRatio = getCappedPixelRatio(MAX_PIXEL_RATIO);
     if (nextPixelRatio === pixelRatio) return;
 
     pixelRatio = nextPixelRatio;
@@ -318,7 +311,7 @@ export function startQuantumOrb({
   });
 
   canvas.addEventListener('webglcontextlost', handleContextLost);
-  watchPixelRatio();
+  const stopWatchingPixelRatio = watchPixelRatio(handlePixelRatioChange);
   visibilityObserver.observe(canvas);
   const stopListening = isStill ? undefined : listenToOrbPointer({
     surface, canvas, size, center,
@@ -350,7 +343,7 @@ export function startQuantumOrb({
       pause();
       stopListening?.();
       visibilityObserver.disconnect();
-      pixelRatioQuery?.removeEventListener('change', handlePixelRatioChange);
+      stopWatchingPixelRatio();
       canvas.removeEventListener('webglcontextlost', handleContextLost);
       if (gl.isContextLost()) return;
 
@@ -420,8 +413,4 @@ function createProgram<T extends string>(
   });
 
   return { program, uniforms };
-}
-
-function getPixelRatio() {
-  return Math.min(MAX_PIXEL_RATIO, window.devicePixelRatio || 1);
 }

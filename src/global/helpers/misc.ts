@@ -1,5 +1,6 @@
 import type { GlobalState } from '../types';
 
+import { getIsPageHidden } from '../../util/backgroundMode';
 import { getChainFromAddress } from '../../util/isValidAddress';
 import { getChainByTokenId, getNativeToken } from '../../util/tokens';
 import { getActions } from '../index';
@@ -24,6 +25,11 @@ export function parsePlainAddressQr(global: GlobalState, qrData: string) {
     toAddress: qrData,
     tokenId: newTokenId,
   };
+}
+
+/** Whether the wallet is unlocked and its page in sight, the only time a result that comes on its own gets a toast */
+export function getIsAppShown(global: GlobalState) {
+  return !global.isAppLockActive && !getIsPageHidden();
 }
 
 export function closeAllOverlays() {

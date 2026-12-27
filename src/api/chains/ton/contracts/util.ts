@@ -1,26 +1,21 @@
 import { Address } from '@ton/core';
-import { Cell, type TupleReader } from '@ton/core';
+import { Cell, Dictionary } from '@ton/core';
 
 import type { FetchDemand } from '../../../../util/fetchDemand';
+import type { ApiTonExtensionState } from '../../../types';
 import type { ApiNetwork } from '../../../types/misc';
 
 import { MFA_EXTENSION_CODE_HASH, MFA_MASTER_ADDRESS } from '../../../../config';
-import { raceWithAbortSignal } from '../../../../util/abortSignal';
-import safeExec from '../../../../util/safeExec';
+import { raceWithAbortSignal, throwIfAborted } from '../../../../util/abortSignal';
 import { getTonClient } from '../util/tonCore';
 import { ApiServerError } from '../../../errors';
 import { isBackendTransportEnabled } from '../../../transport/config';
+import { KnownContracts } from '../constants';
 import { getW5WalletExtensionAddresses } from '../wallet';
 
 import { getBackendTransportSdk } from '../../../transport/BackendTransportSdk';
 import { getContractCode } from './MfaExtension';
 import { MfaMaster } from './MfaMaster';
-
-export function readCellOpt(stack: TupleReader): Cell | undefined {
-  return safeExec(() => stack.readCellOpt(), {
-    shouldIgnoreError: true,
-  }) ?? undefined;
-}
 
 export async function resolveMfaExtensionAddress(
   network: ApiNetwork,
@@ -39,29 +34,70 @@ export async function resolveMfaExtensionAddress(
 
   const extensions = await getW5WalletExtensionAddresses(network, walletAddress.toString(), signal);
 
-  const extensionCodeHashLibraryRef = getContractCode().hash();
-  const extensionCodeHashFull = MFA_EXTENSION_CODE_HASH
-    ? Buffer.from(MFA_EXTENSION_CODE_HASH, 'hex')
-    : undefined;
-
+  let readError: Error | undefined;
   for (const extension of extensions) {
-    const { code } = await raceWithAbortSignal(
-      () => getTonClient(network).getAddressInfo(extension),
-      signal,
-    );
-    // Inactive addresses return `code: ""`.
-    if (!code) continue;
-
-    const codeHash = Cell.fromBase64(code).hash();
-
-    const isAcceptedMfaCode = (
-      codeHash.equals(extensionCodeHashLibraryRef)
-      || (extensionCodeHashFull && codeHash.equals(extensionCodeHashFull))
-    );
-    if (!isAcceptedMfaCode) continue;
-
-    return extension;
+    try {
+      const isMfa = await isMfaExtension(network, extension, signal);
+      if (isMfa) return extension;
+      if (isMfa === undefined) readError ??= new Error('Extension code is unavailable');
+    } catch (err) {
+      throwIfAborted(signal);
+      readError = err instanceof Error ? err : new Error(String(err));
+    }
   }
+  if (readError) throw readError;
+  return undefined;
+}
+
+export async function fetchWalletExtensionState(
+  network: ApiNetwork,
+  walletAddress: string,
+  signal?: AbortSignal,
+): Promise<ApiTonExtensionState> {
+  const info = await raceWithAbortSignal(() => getTonClient(network).getAddressInfo(walletAddress), signal);
+  if (info.state === 'uninitialized') {
+    return { hasUnknownExtension: false, isSignatureAllowed: true };
+  }
+  if (info.state !== 'active') throw new Error('Wallet state is unavailable');
+  const isOtherWallet = info.code && Cell.fromBase64(info.code).hash().toString('hex') !== KnownContracts.W5.hash;
+  if (isOtherWallet) return { hasUnknownExtension: false, isSignatureAllowed: true };
+  if (!info.code || !info.data) throw new Error('Wallet code or data is unavailable');
+
+  // W5R1 stores the global signature flag and the extension dictionary in the same state
+  const data = Cell.fromBase64(info.data).beginParse();
+  const isSignatureAllowed = data.loadBoolean();
+  data.skip(32 + 32 + 256);
+  const extensions = data.loadDict(Dictionary.Keys.BigUint(256), Dictionary.Values.BigInt(1));
+  data.endParse();
+  const workchain = Address.parse(walletAddress).workChain;
+  const addresses = extensions.keys().map((key) => `${workchain}:${key.toString(16).padStart(64, '0')}`);
+  let hasUnreadExtension = false;
+  for (const extension of addresses) {
+    try {
+      const isMfa = await isMfaExtension(network, extension, signal);
+      if (isMfa === false) {
+        return { hasUnknownExtension: true, isSignatureAllowed };
+      }
+      hasUnreadExtension ||= isMfa === undefined;
+    } catch (err) {
+      throwIfAborted(signal);
+      hasUnreadExtension = true;
+    }
+  }
+  if (hasUnreadExtension) throw new Error('Extension code is unavailable');
+  return { hasUnknownExtension: false, isSignatureAllowed };
+}
+
+async function isMfaExtension(network: ApiNetwork, extension: string, signal?: AbortSignal) {
+  const { code, state } = await raceWithAbortSignal(
+    () => getTonClient(network).getAddressInfo(extension), signal,
+  );
+  // An undeployed extension remains authorized and can later deploy arbitrary code
+  if (state === 'uninitialized') return false;
+  if (state !== 'active' || !code) return undefined;
+  const codeHash = Cell.fromBase64(code).hash();
+  return codeHash.equals(getContractCode().hash())
+    || codeHash.equals(Buffer.from(MFA_EXTENSION_CODE_HASH, 'hex'));
 }
 
 export async function getMfaExtensionSeqno(

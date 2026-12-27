@@ -15,6 +15,13 @@ public class LaunchConfig {
     private static final String LAUNCHER_PREF_FIRST_LAUNCH_VERSION_KEY = "firstLaunchVersion";
     private static final String LAUNCHER_PREF_LAST_LAUNCH_VERSION_KEY = "lastLaunchVersion";
 
+    private static final String NEWS_EXPERIMENT_INSTALL = "newsExperimentInstall";
+
+    public static boolean isNewsExperimentInstall(Context context) {
+        return context.getSharedPreferences(LAUNCHER_PREF_NAME, Context.MODE_PRIVATE)
+            .getBoolean(NEWS_EXPERIMENT_INSTALL, false);
+    }
+
     public static void recordAppOpened(Context context) {
         long currentTime = System.currentTimeMillis();
         String versionString = getVersionString(context);
@@ -27,6 +34,11 @@ public class LaunchConfig {
 
         boolean isFirstLaunch = !prefs.contains(LAUNCHER_PREF_FIRST_LAUNCH_DATE_KEY);
         if (isFirstLaunch) {
+            // Leave upgrades and restored launch preferences out of the first-install pilot.
+            PackageInfo info = getPackageInfo(context);
+            if (info != null && info.firstInstallTime > 0 && info.firstInstallTime == info.lastUpdateTime) {
+                editor.putBoolean(NEWS_EXPERIMENT_INSTALL, true);
+            }
             editor.putLong(LAUNCHER_PREF_FIRST_LAUNCH_DATE_KEY, currentTime);
             editor.putString(LAUNCHER_PREF_FIRST_LAUNCH_VERSION_KEY, versionString);
         }

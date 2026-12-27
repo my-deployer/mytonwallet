@@ -13,35 +13,41 @@ import DropdownMenu from './DropdownMenu';
 
 import styles from './Tab.module.scss';
 
-type OwnProps = {
+type OwnProps<T> = {
   isActive?: boolean;
+  isReorderable?: boolean;
+  isFocusable?: boolean;
   icon?: string;
   title: string;
   menuItems?: DropdownItem[];
   menuClassName?: string;
   menuPositionX?: 'left' | 'right';
   className?: string;
+  style?: string;
   testId?: string;
-  onClick: (arg: number) => void;
-  clickArg: number;
+  clickArg: T;
+  onClick: (arg: T) => void;
   onMenuItemClick?: (value: string) => void;
   onActiveClick?: NoneToVoidFunction;
 };
 
-function Tab({
+function Tab<T>({
   isActive,
+  isReorderable,
+  isFocusable = isReorderable,
   icon,
   title,
   menuItems,
   menuClassName,
   menuPositionX,
   className,
+  style,
   testId,
-  onClick,
   clickArg,
+  onClick,
   onMenuItemClick,
   onActiveClick,
-}: OwnProps) {
+}: OwnProps<T>) {
   const lang = useLang();
   const menuRef = useRef<HTMLDivElement>();
   const contentRef = useRef<HTMLDivElement>();
@@ -82,6 +88,11 @@ function Tab({
   return (
     <div
       className={buildClassName(styles.Tab, isActive && styles.Tab_active, className, hasMenu && styles.interactive)}
+      style={style}
+      role={isFocusable ? 'tab' : undefined}
+      aria-selected={isFocusable ? isActive : undefined}
+      aria-keyshortcuts={isReorderable ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined}
+      tabIndex={isFocusable ? (isActive ? 0 : -1) : undefined}
       data-testid={testId}
       onClick={handleClick}
     >

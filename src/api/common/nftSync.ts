@@ -3,7 +3,7 @@ import * as idb from 'idb-keyval';
 import type { Storage } from '../storages/types';
 import type { ApiChain, ApiNetwork, ApiNft } from '../types';
 
-import { INDEXED_DB_NAME } from '../../config';
+import { INDEXED_DB_NAME, IS_HEADLESS } from '../../config';
 import { mergeAbortSignalsWithTimeout, raceWithAbortSignal, throwIfAborted } from '../../util/abortSignal';
 import { parseAccountId } from '../../util/account';
 import { classifyFetchFailure } from '../../util/fetch';
@@ -314,20 +314,19 @@ function buildTransportNftListKey(accountId: string, chain: ApiChain) {
 }
 
 export function removeNftSyncSnapshots(accountId?: string, network?: ApiNetwork) {
+  // The headless SDK has no IndexedDB snapshots. Retrying this step would block every subsequent import.
+  if (IS_HEADLESS) return Promise.resolve();
+
   const storage = getCurrentStorage();
   return getState(storage).queue.run(async () => {
-    try {
-      const keys = await idb.keys<string>(snapshotStore);
-      const removed = keys.filter((key) => {
-        const id = key.slice(0, key.lastIndexOf(':'));
-        return accountId !== undefined
-          ? id === accountId
-          : network === undefined || parseAccountId(id).network === network;
-      });
-      if (removed.length) await idb.delMany(removed, snapshotStore);
-    } catch (err) {
-      logDebugError('nftSync remove', err);
-    }
+    const keys = await idb.keys<string>(snapshotStore);
+    const removed = keys.filter((key) => {
+      const id = key.slice(0, key.lastIndexOf(':'));
+      return accountId !== undefined
+        ? id === accountId
+        : network === undefined || parseAccountId(id).network === network;
+    });
+    if (removed.length) await idb.delMany(removed, snapshotStore);
   });
 }
 

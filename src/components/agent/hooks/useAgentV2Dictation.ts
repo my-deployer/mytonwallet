@@ -30,6 +30,9 @@ export type AgentDictationNotice = { kind: 'microphoneDenied' };
 
 export interface AgentDictation {
   phase: AgentDictationPhase;
+  preview?: string;
+  /** How much of `preview`, from its start, recognition has committed: it may still revise the rest */
+  previewStableLength?: number;
   /** The latest input level, 0…1 */
   level: number;
   /** The input's peak amplitude in the latest reading, 0…1, which the hands-free thread of light spins with */
@@ -69,6 +72,7 @@ export default function useAgentV2Dictation({
   onTranscript: (text: string) => void;
   onSendTranscript?: (text: string) => boolean;
 }): AgentDictation {
+  const [preview, setPreview] = useState({ text: '', stableLength: 0 });
   const [phase, setPhase] = useState<AgentDictationPhase>('idle');
   const [isSending, setIsSending] = useState(false);
   const [level, setLevel] = useState(0);
@@ -82,6 +86,8 @@ export default function useAgentV2Dictation({
   const recordingStartedAtRef = useRef(0);
   // The browser is asking for the microphone or opening it
   const isStartingRef = useRef(false);
+  const openingRef = useRef<AbortController>();
+  const isStoppingRef = useRef(false);
   const limitTimerRef = useRef<number>();
   // A cancelled start or recognition can still resolve; only the latest one may change the state
   const attemptRef = useRef(0);
@@ -100,18 +106,25 @@ export default function useAgentV2Dictation({
 
   useEffect(() => () => {
     attemptRef.current += 1;
+    openingRef.current?.abort();
+    openingRef.current = undefined;
     window.clearTimeout(limitTimerRef.current);
     recorderRef.current?.cancel();
   }, []);
 
+  const deliver = useLastCallback((text: string, shouldSend: boolean) => {
+    if (shouldSend && onSendTranscript?.(text)) return;
+    onTranscript(text);
+    setTranscriptCount((count) => count + 1);
+  });
+
   const transcribe = useLastCallback(async (recording: DictationRecording, isSendingTranscript: boolean) => {
-    const attempt = ++attemptRef.current;
+    const attempt = attemptRef.current;
     setIsSending(isSendingTranscript);
     setPhase('recognizing');
-    const result = await callApi('transcribeAgentV2Audio', {
+    const result = await callApi('submitDictationFile', recording.id, {
       audio: recording.audio,
       format: recording.format,
-      ...(langCode && { lang: langCode }),
     });
     if (attempt !== attemptRef.current) return;
 
@@ -129,44 +142,54 @@ export default function useAgentV2Dictation({
       fail({ kind: 'noSpeech' });
       return;
     }
-    if (isSendingTranscript && onSendTranscript?.(result.value.text)) return;
-    // The draft changes first, so whatever reacts to the count already sees the text in it
-    onTranscript(result.value.text);
-    setTranscriptCount((count) => count + 1);
+    deliver(result.value.text, isSendingTranscript);
   });
 
   const stopRecording = useLastCallback(async (isSendingTranscript = false) => {
     const recorder = recorderRef.current;
-    if (!recorder) return;
+    if (!recorder || isStoppingRef.current) return;
+    isStoppingRef.current = true;
     const attempt = attemptRef.current;
     const recordedMs = getRecordedMs();
-    recorderRef.current = undefined;
     window.clearTimeout(limitTimerRef.current);
 
     if (recordedMs < DICTATION_MIN_DURATION_MS) {
       recorder.cancel();
+      recorderRef.current = undefined;
       setPhase('idle');
       fail({ kind: 'tooShort' });
       return;
     }
 
+    setPhase('recognizing');
+    setIsSending(isSendingTranscript);
     let recording: DictationRecording;
     try {
       recording = await recorder.stop();
     } catch {
       if (attempt !== attemptRef.current) return;
+      recorderRef.current = undefined;
       setPhase('idle');
       fail({ kind: 'error', code: 'audio_unreadable' });
       return;
     }
     if (attempt !== attemptRef.current) return;
+    if (recording.transcript !== undefined) {
+      recorderRef.current = undefined;
+      setPhase('idle');
+      if (recording.transcript.trim()) deliver(recording.transcript, isSendingTranscript);
+      else fail({ kind: 'noSpeech' });
+      return;
+    }
     if (!recording.hasSpeech || !recording.audio) {
+      recorderRef.current = undefined;
       setPhase('idle');
       fail({ kind: 'noSpeech' });
       return;
     }
 
-    void transcribe(recording, isSendingTranscript);
+    await transcribe(recording, isSendingTranscript);
+    if (attempt === attemptRef.current) recorderRef.current = undefined;
   });
 
   const start = useLastCallback(() => {
@@ -179,12 +202,16 @@ export default function useAgentV2Dictation({
   const openRecorder = useLastCallback(async () => {
     const attempt = ++attemptRef.current;
     setNotice(undefined);
+    setPreview({ text: '', stableLength: 0 });
     setLevel(0);
     setPeakLevel(0);
     setHasSpeech(false);
     setIsSending(false);
     setPhase('recording');
     isStartingRef.current = true;
+    isStoppingRef.current = false;
+    const opening = new AbortController();
+    openingRef.current = opening;
 
     let recorder: DictationRecorder;
     try {
@@ -199,7 +226,13 @@ export default function useAgentV2Dictation({
         setLevel(inputLevel);
         setPeakLevel(peak);
         if (hasHeardSpeech) setHasSpeech(true);
-      });
+      }, langCode || 'en', (text, stableLength) => {
+        if (attempt === attemptRef.current) setPreview({ text, stableLength });
+      }, () => {
+        if (attempt !== attemptRef.current) return;
+        cancel();
+        fail({ kind: 'error', code: 'audio_unreadable' });
+      }, opening.signal);
     } catch (err) {
       if (attempt !== attemptRef.current) return;
       isStartingRef.current = false;
@@ -218,6 +251,7 @@ export default function useAgentV2Dictation({
     }
 
     isStartingRef.current = false;
+    openingRef.current = undefined;
     recorderRef.current = recorder;
     // The clock starts once the microphone is open, not while the browser asks for it
     recordingStartedAtRef.current = Date.now();
@@ -227,6 +261,8 @@ export default function useAgentV2Dictation({
 
   const cancel = useLastCallback(() => {
     attemptRef.current += 1;
+    openingRef.current?.abort();
+    openingRef.current = undefined;
     isStartingRef.current = false;
     window.clearTimeout(limitTimerRef.current);
     recorderRef.current?.cancel();
@@ -248,6 +284,10 @@ export default function useAgentV2Dictation({
 
   const cancelRecognition = useLastCallback(() => {
     attemptRef.current += 1;
+    openingRef.current?.abort();
+    openingRef.current = undefined;
+    recorderRef.current?.cancel();
+    recorderRef.current = undefined;
     setPhase('idle');
   });
 
@@ -277,6 +317,8 @@ export default function useAgentV2Dictation({
 
   return {
     phase,
+    preview: preview.text,
+    previewStableLength: preview.stableLength,
     level,
     peakLevel,
     isSending,

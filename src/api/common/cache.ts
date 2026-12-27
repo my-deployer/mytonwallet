@@ -1,6 +1,6 @@
 import type { ApiBackendConfig, ApiChain, ApiStakingCommonData } from '../types';
 
-import { getIsFuturesEnabled } from '../../config';
+import { getIsFuturesEnabled, IS_AIR_APP, IS_TINY_ASR_SUPPORTED } from '../../config';
 import Deferred from '../../util/Deferred';
 import { getApiAddon } from '../addons';
 
@@ -17,6 +17,7 @@ const accountCache: Record<string, AccountCache> = {};
 
 let isFuturesAvailable = false;
 let isAddonAvailable = false;
+let isTinyAsrEnabled: boolean | undefined;
 let backendConfig: ApiBackendConfig | undefined;
 const configDeferred = new Deferred();
 
@@ -49,6 +50,9 @@ export function setBackendConfigCache(config: ApiBackendConfig) {
   backendConfig = config;
   isFuturesAvailable = getIsFuturesEnabled(config.enabledFeatures);
   isAddonAvailable = getApiAddon()?.isEnabled(config) ?? false;
+  if (!IS_AIR_APP || typeof config.isTinyAsrEnabled === 'boolean') {
+    isTinyAsrEnabled = IS_TINY_ASR_SUPPORTED && config.isTinyAsrEnabled === true;
+  }
   configDeferred.resolve();
 }
 
@@ -60,10 +64,15 @@ export function getIsAddonAvailable() {
   return isAddonAvailable;
 }
 
+export function getIsTinyAsrEnabled() {
+  return isTinyAsrEnabled;
+}
+
 /** Features the backend enables stay off until its next config */
 export function resetFeatureAvailability() {
   isFuturesAvailable = false;
   isAddonAvailable = false;
+  isTinyAsrEnabled = undefined;
 }
 
 /** Returns the config provided by the backend */

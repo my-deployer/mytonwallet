@@ -74,20 +74,20 @@ extension ApiCardInfo {
 }
 
 public struct ApiCardsInfo: Equatable, Hashable, Codable, Sendable {
-    public var byType: [ApiMwCardType: ApiCardInfo]
+    public var byType: [ApiMyWalletCardType: ApiCardInfo]
 
-    public init(byType: [ApiMwCardType: ApiCardInfo] = [:]) {
+    public init(byType: [ApiMyWalletCardType: ApiCardInfo] = [:]) {
         self.byType = byType
     }
 
-    public subscript(_ type: ApiMwCardType) -> ApiCardInfo? {
+    public subscript(_ type: ApiMyWalletCardType) -> ApiCardInfo? {
         byType[type]
     }
 
     public init(from decoder: Decoder) throws {
         let rawValues = try [String: ApiCardInfo](from: decoder)
         self.byType = rawValues.reduce(into: [:]) { result, item in
-            guard let type = ApiMwCardType(rawValue: item.key) else { return }
+            guard let type = ApiMyWalletCardType(rawValue: item.key) else { return }
             result[type] = item.value
         }
     }
@@ -100,8 +100,15 @@ public struct ApiCardsInfo: Equatable, Hashable, Codable, Sendable {
     }
 }
 
+public struct ApiTestCardReturns: Equatable, Hashable, Codable, Sendable {
+    public let ownerAddress: String
+    public let nftAddresses: [String]
+    public let expiresAt: Int64
+}
+
 public struct ApiAccountConfig: Equatable, Hashable, Codable, Sendable {
     public var cardsInfo: ApiCardsInfo?
+    public var testCardReturns: ApiTestCardReturns?
     public var activePromotion: ApiPromotion?
     public var isMfaEnabled: Bool?
     /// Whether a wallet short of TON may pay for a card gaslessly, with the network fee taken in the payment token.
@@ -110,6 +117,7 @@ public struct ApiAccountConfig: Equatable, Hashable, Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case cardsInfo
+        case testCardReturns
         case activePromotion
         case isMfaEnabled
         case isMintGaslessEnabled
@@ -117,11 +125,13 @@ public struct ApiAccountConfig: Equatable, Hashable, Codable, Sendable {
 
     public init(
         cardsInfo: ApiCardsInfo? = nil,
+        testCardReturns: ApiTestCardReturns? = nil,
         activePromotion: ApiPromotion? = nil,
         isMfaEnabled: Bool? = nil,
         isMintGaslessEnabled: Bool? = nil
     ) {
         self.cardsInfo = cardsInfo
+        self.testCardReturns = testCardReturns
         self.activePromotion = activePromotion
         self.isMfaEnabled = isMfaEnabled
         self.isMintGaslessEnabled = isMintGaslessEnabled
@@ -130,6 +140,7 @@ public struct ApiAccountConfig: Equatable, Hashable, Codable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.cardsInfo = try? container.decodeIfPresent(ApiCardsInfo.self, forKey: .cardsInfo)
+        self.testCardReturns = try? container.decodeIfPresent(ApiTestCardReturns.self, forKey: .testCardReturns)
         self.activePromotion = try? container.decodeIfPresent(ApiPromotion.self, forKey: .activePromotion)
         self.isMfaEnabled = try? container.decodeIfPresent(Bool.self, forKey: .isMfaEnabled)
         // Anything but `true` keeps gasless off, without failing the config
@@ -190,6 +201,7 @@ public struct ApiPromotion: Equatable, Hashable, Codable, Sendable {
                 case unstakeForeign
                 case openSystemUpdate
                 case quantumProtection
+                case yearRecap
             }
 
             public var title: String

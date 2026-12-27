@@ -2,6 +2,7 @@ import type { ApiToken } from '../../../api/types';
 import type { SuccessToastType, UserSwapToken } from '../../../global/types';
 import type { LangFn } from '../../../util/langProvider';
 
+import { formatLtrPath } from '../../../util/stringFormat';
 import formatSuccessToastAmount from '../../successToast/helpers/formatSuccessToastAmount';
 
 interface Options {
@@ -23,7 +24,7 @@ export default function buildSwapSuccessToast(lang: LangFn, {
   return {
     tone: 'blue',
     title: lang(isOnChain ? 'Swapped' : 'Swap Placed'),
-    detail: `${from} → ${to}`,
+    detail: formatLtrPath(lang, [from, to]),
     assets: [{ type: 'token', token: tokenIn }, { type: 'token', token: tokenOut }],
     target: activityId ? { type: 'activity', id: activityId } : undefined,
   };

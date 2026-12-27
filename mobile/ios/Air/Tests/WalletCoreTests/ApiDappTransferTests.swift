@@ -68,7 +68,29 @@ struct ApiDappTransferTests {
         let info = makeRequest([makeTransfer(), makeTransfer(stateInit: "te6cckEBAQEAAgAAAEysuc0=")]).combinedInfo
 
         #expect(info.hasStateInit)
+        #expect(!info.isUnknown)
         #expect(!info.isDangerous)
+    }
+
+    @Test
+    func `transfer decodes the danger the SDK found`() throws {
+        let json = #"{"toAddress":"auction","amount":"bigint:0","isUnknown":false,"isDangerous":true,"dangerTitle":"$auction_third_party_proceeds","normalizedAddress":"auction","displayedToAddress":"auction","networkFee":"bigint:0"}"#
+        let transfer = try JSONDecoder().decode(ApiDappTransfer.self, from: Data(json.utf8))
+        let info = makeRequest([makeTransfer(), transfer]).combinedInfo
+
+        #expect(info.isDangerous)
+        #expect(!info.isUnknown)
+        #expect(info.dangerTitle == "$auction_third_party_proceeds")
+    }
+
+    @Test
+    func `transfer without the danger fields decodes as neither unknown nor dangerous`() throws {
+        let json = #"{"toAddress":"message-address","amount":"bigint:0","normalizedAddress":"message-address","displayedToAddress":"message-address","networkFee":"bigint:0"}"#
+        let transfer = try JSONDecoder().decode(ApiDappTransfer.self, from: Data(json.utf8))
+
+        #expect(!transfer.isUnknown)
+        #expect(!transfer.isDangerous)
+        #expect(transfer.dangerTitle == nil)
     }
 
     @Test
@@ -78,7 +100,7 @@ struct ApiDappTransferTests {
 
     @Test
     func `transfer decodes the state init summary the SDK attaches`() throws {
-        let json = #"{"toAddress":"message-address","amount":"bigint:0","stateInit":"te6cckEBAQEAAgAAAEysuc0=","parsedStateInit":{"walletName":"W5","isDeployable":true},"isDangerous":false,"normalizedAddress":"message-address","displayedToAddress":"message-address","networkFee":"bigint:0"}"#
+        let json = #"{"toAddress":"message-address","amount":"bigint:0","stateInit":"te6cckEBAQEAAgAAAEysuc0=","parsedStateInit":{"walletName":"W5","isDeployable":true},"isUnknown":false,"isDangerous":false,"normalizedAddress":"message-address","displayedToAddress":"message-address","networkFee":"bigint:0"}"#
         let transfer = try JSONDecoder().decode(ApiDappTransfer.self, from: Data(json.utf8))
 
         #expect(transfer.parsedStateInit == ApiParsedStateInit(walletName: "W5", isDeployable: true))

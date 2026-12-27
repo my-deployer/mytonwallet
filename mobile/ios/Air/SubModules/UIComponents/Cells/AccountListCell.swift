@@ -175,9 +175,9 @@ private struct ListAddressLine: View {
     var suffix: String?
     
     var body: some View {
-        let style = MwCardAddressLine.Style.list
+        let style = WalletCardAddressLine.Style.list
         HStack(spacing: 4) {
-            MwCardAddressLine(addressLine: addressLine, style: style, gradient: nil)
+            WalletCardAddressLine(addressLine: addressLine, style: style, gradient: nil)
             if let suffix {
                 Text("·")
                 Text(suffix)

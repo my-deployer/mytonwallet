@@ -9,8 +9,7 @@ struct JSBridgeUpdateDeliveryTests {
     @Test @MainActor
     func nftChangesDecodeAndReachObservers() async throws {
         let source = WKWebView()
-        let bridge = JSWebViewBridge()
-        bridge.replaceWebView(source)
+        let bridge = JSWebViewBridge(testWebView: source)
         let observer = UpdateObserver()
         WalletCoreData.addImmediately(eventObserver: observer)
         defer { WalletCoreData.remove(observer: observer) }
@@ -32,8 +31,7 @@ struct JSBridgeUpdateDeliveryTests {
     @Test @MainActor
     func accountSnapshotWithAFuturesRowDecodesAndReachesObservers() async throws {
         let source = WKWebView()
-        let bridge = JSWebViewBridge()
-        bridge.replaceWebView(source)
+        let bridge = JSWebViewBridge(testWebView: source)
         let observer = UpdateObserver()
         WalletCoreData.addImmediately(eventObserver: observer)
         defer { WalletCoreData.remove(observer: observer) }
@@ -70,8 +68,7 @@ struct JSBridgeUpdateDeliveryTests {
     @Test @MainActor
     func accountSnapshotWithAnActivityThatDoesNotDecodeKeepsTheOthers() async throws {
         let source = WKWebView()
-        let bridge = JSWebViewBridge()
-        bridge.replaceWebView(source)
+        let bridge = JSWebViewBridge(testWebView: source)
         let observer = UpdateObserver()
         WalletCoreData.addImmediately(eventObserver: observer)
         defer { WalletCoreData.remove(observer: observer) }
@@ -95,8 +92,7 @@ struct JSBridgeUpdateDeliveryTests {
     @Test(arguments: ["perpsPositionBuildComplete", "perpsDepositSubmitted", "perpsExecuteComplete", "perpsExecuteFailed"])
     @MainActor func perpsProgressEventsDoNotCrashOrBlockSubsequentUpdates(type: String) async {
         let source = WKWebView()
-        let bridge = JSWebViewBridge()
-        bridge.replaceWebView(source)
+        let bridge = JSWebViewBridge(testWebView: source)
         let observer = UpdateObserver()
         WalletCoreData.addImmediately(eventObserver: observer)
         defer { WalletCoreData.remove(observer: observer) }
@@ -110,8 +106,7 @@ struct JSBridgeUpdateDeliveryTests {
     @Test @MainActor
     func pendingUpdatesReachObserversBeforeCompletion() async {
         let source = WKWebView()
-        let bridge = JSWebViewBridge()
-        bridge.replaceWebView(source)
+        let bridge = JSWebViewBridge(testWebView: source)
         let observer = UpdateObserver()
         WalletCoreData.addImmediately(eventObserver: observer)
         defer { WalletCoreData.remove(observer: observer) }
@@ -131,8 +126,7 @@ struct JSBridgeUpdateDeliveryTests {
     func updatesFromAReplacedWebViewDoNotReachObservers() async {
         let stale = WKWebView()
         let current = WKWebView()
-        let bridge = JSWebViewBridge()
-        bridge.replaceWebView(current)
+        let bridge = JSWebViewBridge(testWebView: current)
         let observer = UpdateObserver()
         WalletCoreData.addImmediately(eventObserver: observer)
         defer { WalletCoreData.remove(observer: observer) }
@@ -173,6 +167,7 @@ private let accountSnapshotUpdate = """
     }
     override var name: String { "onUpdate" }
     override var webView: WKWebView? { source }
+    override var frameInfo: WKFrameInfo { TestFrameInfo() }
     override var body: Any {
         ["update": "{\"type\":\"\(type)\",\"accountId\":\"account\",\"flow\":\"open\",\"assetId\":\"hyperliquid:hl:BTC\"}"]
     }
@@ -212,6 +207,7 @@ private let accountSnapshotUpdate = """
 
     override var name: String { "onUpdate" }
     override var webView: WKWebView? { source }
+    override var frameInfo: WKFrameInfo { TestFrameInfo() }
 
     override var body: Any {
         ["update": update]

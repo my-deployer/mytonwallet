@@ -17,7 +17,7 @@ struct NftOrderTests {
             DisplayNft(nft: ApiNft(chain: .ton, address: address, isOnSale: false), isHiddenByUser: isHiddenByUser)
         }
         store._nfts.withLock {
-            $0[accountId] = OrderedDictionary(uniqueKeysWithValues: gallery.map { ($0.id, $0) })
+            $0[accountId] = .init(OrderedDictionary(uniqueKeysWithValues: gallery.map { ($0.id, $0) }))
         }
 
         // The repair runs under the store lock, which is not recursive

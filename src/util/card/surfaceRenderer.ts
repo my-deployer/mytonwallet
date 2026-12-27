@@ -8,14 +8,14 @@ import { getCardTouchGlowTexture } from './touchGlowTexture';
 
 export interface CardSurfaceProfile {
   isCustom: boolean;
-  isGram: boolean;
+  isGramWallet: boolean;
   /** Shader material: 0 for standard cards, 1 for silver, gold and platinum, 2 for black */
   material: number;
   intensity: number;
   seed: number;
   shineOpacity: number;
-  gramWidth: number;
-  gramBlur: number;
+  gramwalletWidth: number;
+  gramwalletBlur: number;
 }
 
 export type { SurfaceFrame } from './surfaceLight';
@@ -121,26 +121,26 @@ export function surfaceRenderer(
   const touch = getCardTouchGlowTexture(touchWidth)!;
   let touchExtent = touch.extent;
   upload(touch.canvas, 4);
-  upload(profile.isGram ? getCardBrushTexture() : new ImageData(1, 1), 5);
+  upload(profile.isGramWallet ? getCardBrushTexture() : new ImageData(1, 1), 5);
 
   ['u_artwork', 'u_spot0', 'u_spot1', 'u_spot2', 'u_touch', 'u_brush'].forEach((name, i) =>
     gl.uniform1i(location(name), i),
   );
 
   gl.uniform1i(location('customSurface'), Number(profile.isCustom));
-  gl.uniform1i(location('gram'), Number(profile.isGram));
+  gl.uniform1i(location('gramwallet'), Number(profile.isGramWallet));
   gl.uniform1i(location('spotCount'), layers.spots.length);
   gl.uniform1i(location('materialPreset'), profile.material);
   gl.uniform1f(location('intensity'), profile.intensity);
   gl.uniform1f(location('seed'), profile.seed);
   gl.uniform1f(location('shine'), profile.shineOpacity);
-  gl.uniform2f(location('gramShape'), profile.gramWidth, profile.gramBlur);
+  gl.uniform2f(location('gramwalletShape'), profile.gramwalletWidth, profile.gramwalletBlur);
   gl.uniform1f(location('contrastColor'), layers.contrastColor);
   gl.uniform1f(location('contrastOpacity'), contrastOpacity);
   gl.uniform1f(location('touchExtent'), touch.extent);
 
-  const backdrop = profile.isGram ? gl.createTexture() : undefined;
-  const framebuffer = profile.isGram ? gl.createFramebuffer() : undefined;
+  const backdrop = profile.isGramWallet ? gl.createTexture() : undefined;
+  const framebuffer = profile.isGramWallet ? gl.createFramebuffer() : undefined;
 
   if (backdrop) {
     gl.activeTexture(gl.TEXTURE6);
@@ -226,7 +226,7 @@ export function surfaceRenderer(
       gl.uniform2f(location('touchPosition'), frame.touch[0], frame.touch[1]);
       gl.uniform1f(location('touchOpacity'), frame.touch[2]);
       gl.uniform1f(location('touchExtent'), frame.touchExtent ?? touchExtent);
-      gl.uniform1f(location('gramRotation'), frame.gramRotation);
+      gl.uniform1f(location('gramwalletRotation'), frame.gramwalletRotation);
       gl.uniform1f(location('activity'), frame.activity);
 
       if (backdrop && framebuffer) {

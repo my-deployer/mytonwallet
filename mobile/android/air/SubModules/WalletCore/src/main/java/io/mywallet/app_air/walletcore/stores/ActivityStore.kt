@@ -166,6 +166,15 @@ internal fun keepStableIdsOfReportedActivities(
     }
 }
 
+/** The row that settled a pending [activity], which whoever holds it may have missed: the event comes only once. */
+internal fun selectSettledVersion(
+    activity: MApiTransaction,
+    held: Collection<MApiTransaction>
+): MApiTransaction {
+    if (!activity.isPending()) return activity
+    return held.firstOrNull { !it.isPending() && it.isSame(activity) } ?: activity
+}
+
 /** Applies the SDK by-ID patch verbatim; presentation indexes are updated separately. */
 internal fun <T> applyAuthoritativePatchById(
     byId: MutableMap<String, T>,
@@ -183,6 +192,20 @@ internal fun <T> applyAuthoritativePatchById(
         byId[id] = activity
     }
     return changedIds.toList()
+}
+
+internal fun selectConfirmedActivities(
+    reconciliation: MApiReconcileActivityUpdateResult?,
+    received: List<MApiTransaction>,
+    held: Map<String, MApiTransaction>
+): List<MApiTransaction> = reconciliation?.confirmedActivities ?: received.map { activity ->
+    // A raw confirmation can replace the pending transfer before the cache sees it again.
+    val previous = held[activity.id]
+    if (previous?.extra?.perpsDeposit == null) {
+        activity
+    } else {
+        ActivityHelpers.selectActivityForCache(previous, activity)
+    }
 }
 
 /** Implements pending snapshot semantics: omitted keeps, empty clears, and non-empty replaces one chain. */
@@ -225,6 +248,14 @@ internal fun <K, T> applyPatchToPendingBuckets(
             ?.let { key to it }
     }.toMap()
 }
+
+/**
+ * Stored rows to restore at launch. The local list and the pending buckets start empty, and an update replaces only
+ * the rows they hold, so a stored local or chain-pending row would stay beside the row that settles it. The SDK gives
+ * a standalone Futures deposit again from its receipt.
+ */
+internal fun isRestorableActivity(activity: MApiTransaction): Boolean =
+    !activity.isLocal() && !ActivityHelpers.isChainPending(activity)
 
 /** The activities that enter the main history and the history of each token */
 internal data class HistoryEntries<T>(val main: List<T>, val byTokenId: Map<String, List<T>>)
@@ -724,13 +755,15 @@ object ActivityStore : IStore, WalletCore.EventObserver {
 
     private fun loadAccountFromCache(accountId: String) {
         val existingDict = WGlobalStorage.getActivitiesDict(accountId) ?: JSONObject()
-        val transactions = ArrayList<MApiTransaction>()
+        val storedTransactions = ArrayList<MApiTransaction>()
 
         for (key in existingDict.keys().asSequence().toList()) {
             MApiTransaction.fromJson(existingDict.getJSONObject(key))?.let {
-                transactions.add(it)
+                storedTransactions.add(it)
             }
         }
+        val (transactions, dropped) = storedTransactions.partition(::isRestorableActivity)
+        val droppedIds = dropped.mapTo(HashSet()) { it.id }
 
         addCachedTransactions(accountId, transactions.toTypedArray())
         clearPendingTransactions(accountId)
@@ -741,8 +774,21 @@ object ActivityStore : IStore, WalletCore.EventObserver {
 
         // Load IDs from storage into memory
         accountState.idsMain =
-            WGlobalStorage.getActivityIds(accountId, null)?.toList() ?: emptyList()
-        // Load per-tokenId IDs (we'll load them lazily when needed)
+            WGlobalStorage.getActivityIds(accountId, null)?.filterNot(droppedIds::contains)
+                ?: emptyList()
+        if (droppedIds.isEmpty()) return
+
+        // Stored lists that kept a dropped id would bring it back each launch and give it a slot on the first page
+        for (tokenId in WGlobalStorage.getActivityIdsTokenIds(accountId)) {
+            val ids = WGlobalStorage.getActivityIds(accountId, tokenId) ?: continue
+            accountState.idsByTokenId[tokenId] = ids.filterNot(droppedIds::contains)
+        }
+        beginTransaction()
+        try {
+            persistIdsToStorage(accountId)
+        } finally {
+            endTransaction()
+        }
     }
 
     private fun listedActivityIds(
@@ -846,11 +892,28 @@ object ActivityStore : IStore, WalletCore.EventObserver {
             .filter { ActivityHelpers.activityBelongsToTokenId(it, tokenId) }.distinctBy { it.id }
     }
 
+    /** The perps rows of the account loaded so far, pending and local ones included */
+    fun getPerpsActivities(accountId: String): List<MApiTransaction.Perps> {
+        val accountState = accountStates[accountId] ?: return emptyList()
+        return (
+            accountState.cachedTransactions.values + accountState.pendingTransactions +
+                accountState.localTransactions
+            )
+            .filterIsInstance<MApiTransaction.Perps>()
+            .distinctBy { it.id }
+    }
+
     /**
      * Get a cached transaction by ID.
      */
     fun getTransaction(accountId: String, transactionId: String): MApiTransaction? =
         accountStates[accountId]?.cachedTransactions?.get(transactionId)
+
+    fun getSettledVersion(accountId: String, activity: MApiTransaction): MApiTransaction =
+        selectSettledVersion(
+            activity,
+            accountStates[accountId]?.cachedTransactions?.values.orEmpty()
+        )
 
     /**
      * Get the count of cached activity IDs for an account/tokenId.
@@ -1321,6 +1384,7 @@ object ActivityStore : IStore, WalletCore.EventObserver {
                 applyNftsFromActivities(accountId, effects.newActivities, heldPageActivities)
                 removeFuturesActivitiesIfTransportOff(accountId, page + patch?.upsert.orEmpty())
 
+                scheduleCexSwapRefreshIfNeeded()
                 if (plan.heldIds.isNotEmpty()) refreshHeldActivities(accountId, plan.heldIds)
                 if (effects.isListKept) {
                     notifyActivityEventOnQueue(
@@ -1492,7 +1556,6 @@ object ActivityStore : IStore, WalletCore.EventObserver {
                 ),
                 chain = chain
             )
-            val confirmedActivities = reconciliation?.confirmedActivities ?: newActivities
             val reconciledPendingActivities = reconciliation?.pendingActivities ?: pendingActivities
 
             beginTransaction()
@@ -1500,6 +1563,11 @@ object ActivityStore : IStore, WalletCore.EventObserver {
                 val accountCache = accountStates[accountId]?.cachedTransactions.orEmpty()
                 val heldActivities = newActivities.mapNotNull { accountCache[it.id] }
                     .associateBy { it.id }
+                val confirmedActivities = selectConfirmedActivities(
+                    reconciliation,
+                    newActivities,
+                    heldActivities
+                )
                 processReceivedActivitiesOnQueue(
                     context = context,
                     accountId = accountId,
@@ -1871,7 +1939,7 @@ object ActivityStore : IStore, WalletCore.EventObserver {
     private fun applyMintedCards(accountId: String, activities: Collection<MApiTransaction>) {
         when (val result = pendingCardMints.consume(accountId, activities)) {
             is PendingCardMints.Resolution.Minted -> ensureMainThread {
-                NftStore.applyMintedMwCard(accountId, result.nft)
+                NftStore.applyMintedMyWalletCard(accountId, result.nft)
                 NftStore.setCardMinting(accountId, false)
             }
 
@@ -1901,13 +1969,15 @@ object ActivityStore : IStore, WalletCore.EventObserver {
             for (move in moves) {
                 when (move) {
                     is NftMove.Received -> {
-                        NftStore.applyIncomingMwCard(accountId, move.nft)
+                        if (MBlockchain.ton in NftStore.getFullyLoadedChains(accountId)) {
+                            NftStore.applyIncomingMyWalletCard(accountId, move.nft)
+                        }
                         NftStore.add(accountId, move.nft)
                         if (move.isBought) NftStore.showNft(accountId, move.nft)
                     }
 
                     is NftMove.Sent -> {
-                        NftStore.pruneOwnedMwCardAddress(accountId, move.nft.address)
+                        NftStore.pruneOwnedMyWalletCardAddress(accountId, move.nft.address)
                         NftStore.removeByAddress(accountId, move.nft.address)
                     }
 
@@ -2240,11 +2310,14 @@ object ActivityStore : IStore, WalletCore.EventObserver {
      */
     private fun scheduleCexSwapRefreshIfNeeded(immediate: Boolean = false) {
         if (hasPendingCexSwapTick) return
-        // The backend transport follows the swaps itself and pushes every change of their rows
-        if (ConfigStore.isTransportEnabled) return
-
-        val accountId = AccountStore.activeAccountId
-        if (accountId == null || pendingCexSwapIds(accountId).isEmpty()) return
+        val accountId = AccountStore.activeAccountId ?: return
+        val activities = accountStates[accountId]?.cachedTransactions?.values ?: return
+        // The transport follows backend swaps. Standalone deposits settle on their transfer row.
+        if (activities.none(ActivityHelpers::isPendingBalanceDeposit) &&
+            (ConfigStore.isTransportEnabled || pendingCexSwapIds(accountId).isEmpty())
+        ) {
+            return
+        }
 
         val delay = when {
             immediate -> 0L
@@ -2265,13 +2338,16 @@ object ActivityStore : IStore, WalletCore.EventObserver {
 
     /** Snapshot pending ids on backgroundQueue, then fire fetchSwaps; apply result on backgroundQueue. */
     private fun refreshPendingCexSwaps() {
-        if (ConfigStore.isTransportEnabled) return
         val accountId = AccountStore.activeAccountId ?: return
-        val pendingCexSwaps = pendingCexSwapActivities(accountId)
-        val items = pendingCexSwapIds(accountId)
-            .map { MApiFetchSwapItem(id = it, chain = MBlockchain.ton) }
-        if (items.isEmpty()) return
-        val existingActivities = selectCexSwapRefreshContextActivities(accountId, pendingCexSwaps)
+        val ids = if (ConfigStore.isTransportEnabled) emptyList() else pendingCexSwapIds(accountId)
+        val items = ids.map { MApiFetchSwapItem(id = it, chain = MBlockchain.ton) }
+        val existingActivities = if (items.isEmpty()) {
+            accountStates[accountId]?.cachedTransactions?.values.orEmpty()
+                .filter(ActivityHelpers::isPendingBalanceDeposit)
+        } else {
+            selectCexSwapRefreshContextActivities(accountId, pendingCexSwapActivities(accountId))
+        }
+        if (items.isEmpty() && existingActivities.isEmpty()) return
 
         mainHandler.post {
             WalletCore.call(
@@ -2341,9 +2417,12 @@ object ActivityStore : IStore, WalletCore.EventObserver {
             return
         }
 
-        val updatedIds = applyActivitiesPatch(accountId, patch)
+        val accountState = accountStates[accountId] ?: return
+        val upsert = patch.upsert.mapNotNull {
+            ActivityHelpers.applyBalanceDepositOutcome(accountState.cachedTransactions[it.id], it)
+        }
+        val updatedIds = applyActivitiesPatch(accountId, patch.copy(upsert = upsert))
         if (updatedIds.isNotEmpty()) {
-            val accountState = accountStates[accountId] ?: return
             val updatedActivities = selectUpdatedVisibleActivities(
                 updatedIds = updatedIds,
                 byId = accountState.cachedTransactions,

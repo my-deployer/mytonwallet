@@ -166,7 +166,7 @@ export function useIntersectionObserver({
 }
 
 export function useOnIntersect(
-  targetRef: ElementRef<HTMLElement>, observe?: ObserveFn, callback?: TargetCallback,
+  targetRef: ElementRef<HTMLElement>, callback: TargetCallback, observe?: ObserveFn,
 ) {
   const lastCallback = useLastCallback(callback);
 
@@ -180,13 +180,13 @@ export function useGetIsIntersecting(
 ) {
   const [getIsIntersecting, setIsIntersecting] = useSignal(!observe);
 
-  useOnIntersect(targetRef, observe, (entry) => {
+  useOnIntersect(targetRef, (entry) => {
     setIsIntersecting(entry.isIntersecting);
 
     if (callback) {
       callback(entry);
     }
-  });
+  }, observe);
 
   return getIsIntersecting;
 }

@@ -310,7 +310,10 @@ final class AgentNewsFeedModel {
         isAllLoading = true
         let schedule = currentDigestSchedule
         resetDigestsIfNeeded(for: schedule)
-        onChange?()
+        // A refresh of a loaded feed has no loading indicator. A retry disables its button immediately.
+        if !hasAllLoaded || allError != nil || isDigestResetPending {
+            onChange?()
+        }
         defer {
             if requestGeneration == generation {
                 isAllLoading = false
@@ -783,18 +786,14 @@ final class AgentNewsFeedModel {
     }
 
     static func merged(_ items: [ApiAgentV2NewsFeedItem]) -> [ApiAgentV2NewsFeedItem] {
-        var byId: [Int: ApiAgentV2NewsFeedItem] = [:]
+        var byId: [Int: (item: ApiAgentV2NewsFeedItem, date: Date)] = [:]
         for item in items {
-            if let previous = byId[item.eventId],
-               AgentV2DateParser.date(previous.deliveredAt) > AgentV2DateParser.date(item.deliveredAt) {
-                continue
-            }
-            byId[item.eventId] = item
+            let date = AgentV2DateParser.date(item.deliveredAt)
+            if let previous = byId[item.eventId], previous.date > date { continue }
+            byId[item.eventId] = (item, date)
         }
         return byId.values.sorted {
-            let lhs = AgentV2DateParser.date($0.deliveredAt)
-            let rhs = AgentV2DateParser.date($1.deliveredAt)
-            return lhs == rhs ? $0.eventId < $1.eventId : lhs < rhs
-        }
+            $0.date == $1.date ? $0.item.eventId < $1.item.eventId : $0.date < $1.date
+        }.map(\.item)
     }
 }

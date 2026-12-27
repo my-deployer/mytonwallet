@@ -1,12 +1,12 @@
-import type { ApiCardsInfo, ApiInfoBannerPromotion, ApiMwCardType } from '../api/types';
+import type { ApiCardsInfo, ApiInfoBannerPromotion, ApiMyWalletCardType } from '../api/types';
 
-import { IFRAME_WHITELIST, IS_GRAM_WALLET } from '../config';
+import { IFRAME_WHITELIST, IS_GRAMWALLET } from '../config';
 import { safeParseUrl } from './url';
 
 const OFFICE_ID = /^office-[a-z0-9][a-z0-9_-]{0,63}$/;
 const INVALID_TEXT = /[<>[\]{}*`\p{Cc}\p{Cs}]|https?:\/\/|www\.|%\w+%/iu;
 const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-const CARD_TIERS: ApiMwCardType[] = ['standard', 'silver', 'gold', 'platinum', 'black'];
+const CARD_TIERS: ApiMyWalletCardType[] = ['standard', 'silver', 'gold', 'platinum', 'black'];
 
 export function isSupportedHomeBanner(
   banner: ApiInfoBannerPromotion,
@@ -19,7 +19,7 @@ export function isSupportedHomeBanner(
     return false;
   }
   if (actionButton.onClickAction === 'openEarn') return !banner.id.startsWith('office-');
-  if (IS_GRAM_WALLET || !OFFICE_ID.test(banner.id) || textValues !== undefined
+  if (IS_GRAMWALLET || !OFFICE_ID.test(banner.id) || textValues !== undefined
     || !isPlainText(title, 80) || !isPlainText(description, 220) || !isPlainText(actionButton.title, 40)) {
     return false;
   }

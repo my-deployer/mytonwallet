@@ -114,6 +114,26 @@ it('toggles privacy from the keyboard', () => {
   expect(onToggle).toHaveBeenCalledTimes(2);
 });
 
+it('opens the menu with Alt+Down only while the balance is revealed', () => {
+  const revealed = setup();
+  const altDown = new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, cancelable: true });
+  revealed.handlers.onKeyDown(altDown as unknown as React.KeyboardEvent<HTMLElement>);
+  expect(revealed.onMenu).toHaveBeenCalledTimes(1);
+  expect(revealed.onToggle).not.toHaveBeenCalled();
+  expect(altDown.defaultPrevented).toBe(true);
+
+  revealed.handlers.onKeyDown(
+    new KeyboardEvent('keydown', { key: 'ArrowDown' }) as unknown as React.KeyboardEvent<HTMLElement>,
+  );
+  expect(revealed.onMenu).toHaveBeenCalledTimes(1);
+
+  const hidden = setup(true);
+  const hiddenAltDown = new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, cancelable: true });
+  hidden.handlers.onKeyDown(hiddenAltDown as unknown as React.KeyboardEvent<HTMLElement>);
+  expect(hidden.onMenu).not.toHaveBeenCalled();
+  expect(hiddenAltDown.defaultPrevented).toBe(false);
+});
+
 it('cancels only the release of the touch that opened the menu, so its emulated mousedown cannot close it', () => {
   const { handlers, onMenu } = setup();
   down(handlers, 10, 'touch');

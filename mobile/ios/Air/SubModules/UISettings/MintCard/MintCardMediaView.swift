@@ -1,6 +1,7 @@
 import AVFoundation
 import Kingfisher
 import UIKit
+import WalletContext
 
 final class MintCardMediaView: UIView {
     static let imageOptions: KingfisherOptionsInfo = [
@@ -51,12 +52,20 @@ final class MintCardMediaView: UIView {
             player?.pause()
             return
         }
-        if let player { player.play(); return }
+        if let player {
+            guard AudioHelpers.prepareForMutedVideo() else {
+                stop()
+                return
+            }
+            player.play()
+            return
+        }
         guard loadingTask == nil else { return }
         loadingTask = Task { @MainActor [weak self] in
             let cachedURL = await MintCardVideoCache.shared.fileURL(for: info.type)
             guard !Task.isCancelled, let self, wantsPlayback, window != nil, self.info?.type == info.type else { return }
             loadingTask = nil
+            guard AudioHelpers.prepareForMutedVideo() else { return }
             let player = AVQueuePlayer()
             player.isMuted = true
             self.player = player

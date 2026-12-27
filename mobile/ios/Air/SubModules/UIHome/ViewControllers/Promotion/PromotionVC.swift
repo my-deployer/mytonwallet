@@ -99,7 +99,7 @@ private struct PromotionView: View {
     @State private var surfaceHeight: CGFloat = 0
     @State private var actionButtonHeight: CGFloat = 0
 
-    var body: some View {
+    private var scrollView: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 24) {
                 if let heroURL {
@@ -144,10 +144,15 @@ private struct PromotionView: View {
                 reportHeight()
             }
         }
-        .ignoresSafeArea(edges: .top)
         .backportScrollBounceBehaviorBasedOnSize()
         .backportScrollEdgeEffectHidden()
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .clipped()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            scrollView
+
             if let action = modal?.actionButton,
                let url = URL(string: action.url),
                !action.title.isEmpty
@@ -172,6 +177,8 @@ private struct PromotionView: View {
                     }
             }
         }
+        .ignoresSafeArea(edges: .top)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .background {
             ZStack {
                 backgroundFallbackView

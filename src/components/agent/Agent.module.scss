@@ -138,7 +138,8 @@ $searchCircleLineHeight: agentField.$barInset + v.$homeToolbarHeight + 0.5rem;
   }
 }
 
-.messagesOverPlaceholder {
+.messagesOverPlaceholder,
+.messagesOverSnow {
   background-color: transparent;
 }
 

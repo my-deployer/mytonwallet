@@ -9,6 +9,7 @@
     <item name="tab_explore" type="id" />
     <item name="tab_agent" type="id" />
     <item name="tab_portfolio" type="id" />
+    <item name="tab_settings" type="id" />
     <item name="tab_settings_button" type="id" />
 
     <!-- Home header buttons -->
@@ -67,6 +68,16 @@
 
     <!-- Ledger connection (LedgerConnectVC) -->
     <item name="ledger_connect_steps" type="id" />
+    <item name="ledger_connect_chain" type="id" />
+    <item name="ledger_connect_try_again" type="id" />
+
+    <!-- Ledger wallets to add (LedgerWalletsVC) -->
+    <item name="ledger_wallets_row" type="id" />
+    <item name="ledger_wallets_continue" type="id" />
+
+    <!-- Other networks of a Ledger to add (LedgerAddNetworksVC) -->
+    <item name="ledger_add_networks_row" type="id" />
+    <item name="ledger_add_networks_continue" type="id" />
 
     <!-- Import by secret words (ImportWalletVC) -->
     <item name="import_paste" type="id" />
@@ -152,6 +163,8 @@
     <item name="swap_provider" type="id" />
     <item name="swap_price_impact_warning" type="id" />
     <item name="swap_reverse_button" type="id" />
+    <item name="swap_deposit_memo" type="id" />
+    <item name="swap_deposit_qr" type="id" />
 
     <!-- Token trade (TokenTradeVC) -->
     <item name="token_trade_continue" type="id" />
@@ -225,6 +238,9 @@
     <item name="transaction_swap_from_amount" type="id" />
     <item name="transaction_swap_to_amount" type="id" />
 
+    <!-- The toast after a confirmed action (SuccessToastView); a tap opens its activity -->
+    <item name="success_toast" type="id" />
+
     <!-- Shared alert dialog (WDialog) -->
     <item name="dialog_title" type="id" />
     <item name="dialog_message" type="id" />
@@ -292,6 +308,11 @@
     <item name="home_portfolio_pill" type="id" />
     <item name="home_card_seasonal_new_year" type="id" />
     <item name="home_card_seasonal_valentine" type="id" />
+
+    <!-- Quantum Readiness banner on Home (only the front card carries them, see `InfoBannerStackView`) -->
+    <item name="home_quantum_banner" type="id" />
+    <item name="home_quantum_banner_action" type="id" />
+    <item name="home_quantum_banner_close" type="id" />
 
     <!-- Address popover on the Home card -->
     <item name="address_share" type="id" />
@@ -391,6 +412,7 @@
     <item name="market_mover" type="id" />
     <item name="market_grid_item" type="id" />
     <item name="market_row" type="id" />
+    <item name="market_list_search_input" type="id" />
     <item name="explore_trending_item" type="id" />
     <item name="explore_connected_item" type="id" />
     <item name="explore_site_row" type="id" />

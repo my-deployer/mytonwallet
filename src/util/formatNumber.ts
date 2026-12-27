@@ -139,7 +139,7 @@ export function getShortCurrencySymbol(currency?: ApiBaseCurrency) {
   return CURRENCIES[currency].shortSymbol ?? currency;
 }
 
-function applyThousandsGrouping(str: string) {
+export function applyThousandsGrouping(str: string) {
   const [wholePart, fractionPart = ''] = str.split('.');
   const groupedWhole = (wholePart || '0').replace(/\B(?=(\d{3})+(?!\d))/g, `$&${WHOLE_PART_DELIMITER}`);
 

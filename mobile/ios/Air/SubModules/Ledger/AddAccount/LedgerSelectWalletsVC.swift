@@ -1,6 +1,7 @@
 
 import UIComponents
 import WalletContext
+import WalletCore
 import UIKit
 import SwiftUI
 import Perception
@@ -51,11 +52,20 @@ private struct LedgerSelectWalletsNavigationHeader: View {
 
     var body: some View {
         WithPerceptionTracking {
-            NavigationHeader {
-                Text(lang("Select Ledger Wallets"))
-            } subtitle: {
-                if model.canContinue {
-                    Text(L10n.nWalletsSelected(count: model.selectedCount))
+            switch model.mode {
+            case .addAccount:
+                NavigationHeader {
+                    Text(lang("Select Ledger Wallets"))
+                } subtitle: {
+                    if model.canContinue {
+                        Text(L10n.nWalletsSelected(count: model.selectedCount))
+                    }
+                }
+            case .addChain(let accountId, let chain):
+                NavigationHeader {
+                    Text(lang("Choose Wallet"))
+                } subtitle: {
+                    Text("\(chain.title) · \(AccountStore.get(accountId: accountId).displayName)")
                 }
             }
         }

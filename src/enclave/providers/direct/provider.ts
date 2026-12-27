@@ -1,16 +1,30 @@
+import type { SimpleStorage } from '../../types';
+
 import { IS_TELEGRAM_APP } from '../../../config';
 import { CHANNEL_NAME } from '../../config';
 import { createPostMessageInterface } from '../../../util/createPostMessageInterface';
+import { getWalletStorageApi } from '../../../util/electronWalletStorage';
 import { IS_ELECTRON } from '../../../util/windowEnvironment';
 import * as enclaveApi from '../../enclave';
 import * as legacyMigrationApi from '../../legacyMigration';
+import * as secretRemoval from '../../secretRemoval';
 import idbStorage from '../../storage/idb';
 
-const enclaveRpcApi = { ...enclaveApi, ...legacyMigrationApi };
+const enclaveRpcApi = {
+  ...enclaveApi,
+  ...legacyMigrationApi,
+  duplicateSecret: secretRemoval.duplicateSecret,
+  removeSecret: secretRemoval.removeSecret,
+  prepareSecretRemovals: secretRemoval.prepareSecretRemovals,
+  cancelSecretRemovals: secretRemoval.cancelSecretRemovals,
+  settleSecretRemovals: secretRemoval.settleSecretRemovals,
+};
 
-createPostMessageInterface(enclaveRpcApi, CHANNEL_NAME, window, true, window.location.origin);
+createPostMessageInterface(enclaveRpcApi, CHANNEL_NAME, window, true, true);
 
-void enclaveApi.setupStorage(idbStorage);
+if (!getWalletStorageApi()) {
+  void setupEnclaveStorage(idbStorage);
+}
 
 void (async () => {
   const { default: BiometricAuthClass } = IS_TELEGRAM_APP
@@ -22,3 +36,8 @@ void (async () => {
 
   void enclaveApi.setupBiometricAuthClass(BiometricAuthClass);
 })();
+
+export async function setupEnclaveStorage(storage: SimpleStorage) {
+  await enclaveApi.setupStorage(storage);
+  await secretRemoval.removePendingSecrets();
+}

@@ -1,5 +1,7 @@
 import type { AccountType } from '../global/types';
 
+import { IDB_ENGINE_STORAGE_KEY } from '../config';
+
 const mockLogDebugError = jest.fn();
 
 jest.mock('./logs', () => ({
@@ -26,10 +28,14 @@ function mockStorageManager() {
   });
 }
 
-// The probe keeps what it saw at boot in module scope, so every test boots its own module instance
-async function boot(restoreStorage?: () => Promise<unknown>) {
+function loadProbe() {
   jest.resetModules();
-  const module = await import('./indexedDbLoss');
+
+  return import('./indexedDbLoss');
+}
+
+async function boot(restoreStorage?: () => Promise<unknown>) {
+  const module = await loadProbe();
   await module.probeIndexedDb(restoreStorage);
 
   return module;
@@ -45,6 +51,54 @@ describe('indexedDbLoss', () => {
 
   afterEach(() => {
     mockLogDebugError.mockReset();
+  });
+
+  it('lets a legacy shell restore into empty storage and reports the resulting database state', async () => {
+    mockDatabases([], ['keyval-store']);
+    localStorage.setItem(IDB_ENGINE_STORAGE_KEY, '156');
+    const restore = jest.fn(() => Promise.resolve());
+    const { probeIndexedDb } = await loadProbe();
+
+    expect(await probeIndexedDb(restore))
+      .toEqual({ keyvalStore: 'absent', keyvalStoreAfterRestore: 'present', enclave: 'absent' });
+    expect(restore).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves existing local wallet data intact when the legacy profile has no databases', async () => {
+    mockDatabases([]);
+    localStorage.setItem('saved-wallet-data', 'original');
+    const restore = jest.fn(() => Promise.resolve());
+    const { probeIndexedDb } = await loadProbe();
+
+    await probeIndexedDb(restore);
+
+    expect(restore).not.toHaveBeenCalled();
+  });
+
+  it('continues startup without restoring when local storage cannot be read', async () => {
+    mockDatabases([]);
+    const restore = jest.fn(() => Promise.resolve());
+    const { probeIndexedDb } = await loadProbe();
+    const storage = jest.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new DOMException('Storage access denied', 'SecurityError');
+    });
+
+    try {
+      await expect(probeIndexedDb(restore)).resolves.toEqual({ keyvalStore: 'absent', enclave: 'absent' });
+      expect(restore).not.toHaveBeenCalled();
+    } finally {
+      storage.mockRestore();
+    }
+  });
+
+  it.each(['keyval-store', 'enclave'])('protects an existing %s from a legacy restore', async (name) => {
+    mockDatabases([name]);
+    const restore = jest.fn(() => Promise.resolve());
+    const { probeIndexedDb } = await loadProbe();
+
+    await probeIndexedDb(restore);
+
+    expect(restore).not.toHaveBeenCalled();
   });
 
   it('reports both stores absent at boot with what the frontend still holds', async () => {
@@ -78,22 +132,22 @@ describe('indexedDbLoss', () => {
   });
 
   it('does not count a store the shell restored as lost', async () => {
-    mockDatabases(['enclave'], ['enclave', 'keyval-store']);
+    mockDatabases([], ['keyval-store']);
     const { reportIndexedDbLoss } = await boot(() => Promise.resolve());
 
-    await reportIndexedDbLoss(MNEMONIC_AND_VIEW, ['passcode']);
+    await reportIndexedDbLoss(MNEMONIC_AND_VIEW, undefined);
 
     expect(mockLogDebugError).not.toHaveBeenCalled();
   });
 
   it('does not count a store as lost when the listing after the restore cannot be read', async () => {
     const databases = jest.fn()
-      .mockResolvedValueOnce([{ name: 'enclave', version: 1 }])
+      .mockResolvedValueOnce([])
       .mockRejectedValueOnce(new Error('UnknownError'));
     Object.defineProperty(globalThis, 'indexedDB', { value: { databases }, configurable: true });
     const { reportIndexedDbLoss, getIndexedDbLossEvidence } = await boot(() => Promise.resolve());
 
-    await reportIndexedDbLoss(MNEMONIC_AND_VIEW, ['passcode']);
+    await reportIndexedDbLoss(MNEMONIC_AND_VIEW, undefined);
 
     expect(mockLogDebugError).not.toHaveBeenCalled();
     expect(getIndexedDbLossEvidence()).toBeUndefined();
@@ -120,6 +174,17 @@ describe('indexedDbLoss', () => {
     await (await boot()).reportIndexedDbLoss(MNEMONIC_AND_VIEW, ['passcode']);
 
     expect(mockLogDebugError).not.toHaveBeenCalled();
+  });
+
+  it('reads and forgets a finding recorded under the key from before the rename of the brand', async () => {
+    const evidence = { at: '2026-11-05T08:00:00.000Z', keyvalStore: 'absent', enclave: 'present' };
+    localStorage.setItem('mtw-idb-loss-evidence', JSON.stringify(evidence));
+    mockDatabases(['keyval-store', 'enclave']);
+    const { getIndexedDbLossEvidence, clearIndexedDbLossEvidence } = await boot();
+
+    expect(getIndexedDbLossEvidence()).toEqual(evidence);
+    clearIndexedDbLossEvidence();
+    expect(getIndexedDbLossEvidence()).toBeUndefined();
   });
 
   it('keeps the first finding readable apart from the log buffer', async () => {

@@ -22,8 +22,8 @@ on:
         options:
           - both
           - none
-          - mytonwallet
-          - gram
+          - mywallet
+          - gramwallet
       ios_variant:
         description: iOS app variant to release
         required: true
@@ -32,8 +32,8 @@ on:
         options:
           - both
           - none
-          - mytonwallet
-          - gram
+          - mywallet
+          - gramwallet
       android_rollout:
         description: "Android rollout: a fraction between 0 and 1, or `full` for everyone at once"
         required: false
@@ -134,14 +134,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           IOS_CADENCE_WORKFLOW: ${{ vars.IOS_CADENCE_WORKFLOW }}
         run: |
-          # With the cadence split, ios-cadence-build.yml builds Preview from master, and a second
+          # With the cadence split, ios-cadence-build.yml builds both apps from master, and a second
           # build from here would reach testers under a lower number than the one already there.
           emit_ios_variants() {
             local variants=$1
             if [ "$IOS_CADENCE_WORKFLOW" = "split" ] && [ "$GITHUB_REF" = "refs/heads/master" ] && [ -z "$PUBLISH_REPO" ] \
-              && [[ "$variants" == *'"mytonwallet"'* ]]; then
-              variants=$(jq -c 'map(select(. != "mytonwallet"))' <<< "$variants")
-              echo "::notice::iOS Preview from master is built by ios-cadence-build.yml, so this run leaves it out"
+              && [ "$variants" != '[]' ]; then
+              variants='[]'
+              echo "::notice::iOS from master is built by ios-cadence-build.yml, so this run leaves it out"
             fi
             echo "ios-variants=$variants" >> "$GITHUB_OUTPUT"
           }
@@ -175,14 +175,14 @@ jobs:
                 ANDROID_SELECTED=false
                 echo 'android-variants=[]' >> "$GITHUB_OUTPUT"
                 ;;
-              mytonwallet)
-                echo 'android-variants=["mytonwallet"]' >> "$GITHUB_OUTPUT"
+              mywallet)
+                echo 'android-variants=["mywallet"]' >> "$GITHUB_OUTPUT"
                 ;;
-              gram)
-                echo 'android-variants=["gram"]' >> "$GITHUB_OUTPUT"
+              gramwallet)
+                echo 'android-variants=["gramwallet"]' >> "$GITHUB_OUTPUT"
                 ;;
               *)
-                echo 'android-variants=["mytonwallet","gram"]' >> "$GITHUB_OUTPUT"
+                echo 'android-variants=["mywallet","gramwallet"]' >> "$GITHUB_OUTPUT"
                 ;;
             esac
             case "${{ inputs.ios_variant }}" in
@@ -190,14 +190,14 @@ jobs:
                 IOS_SELECTED=false
                 emit_ios_variants '[]'
                 ;;
-              mytonwallet)
-                emit_ios_variants '["mytonwallet"]'
+              mywallet)
+                emit_ios_variants '["mywallet"]'
                 ;;
-              gram)
-                emit_ios_variants '["gram"]'
+              gramwallet)
+                emit_ios_variants '["gramwallet"]'
                 ;;
               *)
-                emit_ios_variants '["mytonwallet","gram"]'
+                emit_ios_variants '["mywallet","gramwallet"]'
                 ;;
             esac
 
@@ -253,8 +253,8 @@ jobs:
             echo "android-only=false" >> "$GITHUB_OUTPUT"
             echo "ios-only=false" >> "$GITHUB_OUTPUT"
             echo "electron-changed=true" >> "$GITHUB_OUTPUT"
-            echo 'android-variants=["mytonwallet","gram"]' >> "$GITHUB_OUTPUT"
-            emit_ios_variants '["mytonwallet","gram"]'
+            echo 'android-variants=["mywallet","gramwallet"]' >> "$GITHUB_OUTPUT"
+            emit_ios_variants '["mywallet","gramwallet"]'
             echo "Production release — building automatic platform variants"
             exit 0
           fi
@@ -274,8 +274,8 @@ jobs:
           echo "android-only=$ANDROID_ONLY" >> "$GITHUB_OUTPUT"
           echo "ios-only=$IOS_ONLY" >> "$GITHUB_OUTPUT"
           echo "electron-changed=$ELECTRON_CHANGED" >> "$GITHUB_OUTPUT"
-          echo 'android-variants=["mytonwallet","gram"]' >> "$GITHUB_OUTPUT"
-          emit_ios_variants '["mytonwallet","gram"]'
+          echo 'android-variants=["mywallet","gramwallet"]' >> "$GITHUB_OUTPUT"
+          emit_ios_variants '["mywallet","gramwallet"]'
           echo "Changed files:"
           echo "$CHANGED"
           echo "android-only=$ANDROID_ONLY, ios-only=$IOS_ONLY, electron-changed=$ELECTRON_CHANGED"
@@ -290,7 +290,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.PUBLISH_REPO == '' && format('window {0}', vars.IOS_BUILD_WINDOW_MINUTES) != 'window 0'
         env:
           CADENCE_URL: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/ios-cadence.yml
-          PREVIEW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/ios-cadence-build.yml
+          IOS_BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/ios-cadence-build.yml
           IOS_CADENCE_WORKFLOW: ${{ vars.IOS_CADENCE_WORKFLOW }}
         run: |
           {
@@ -299,7 +299,7 @@ jobs:
             echo "They are batched: the first commit after a quiet window starts a build and the rest fold into it, so the mobile jobs here are skipped by design rather than turned off. The Build cadence gate asks for that build, and it runs as a separate dispatch of this same workflow."
             echo
             if [ "$IOS_CADENCE_WORKFLOW" = "split" ]; then
-              echo "iOS Preview is the exception: it is built by [its own workflow, ios-cadence-build.yml](${PREVIEW_URL})."
+              echo "iOS is the exception: it is built by [its own workflow, ios-cadence-build.yml](${IOS_BUILD_URL})."
               echo
             fi
             echo "[The Build cadence workflow](${CADENCE_URL}) records each decision it makes, including which apps still owe this commit a build and where their windows stand. Its runs supersede one another, so read the newest one at or after this push."
@@ -315,6 +315,9 @@ jobs:
     env:
       # The signing hook reads WIN_SIGN, so this job names its flag apart and never signs
       WIN_INSTALLER_SIGNED: ${{ (vars.PUBLISH_REPO != '' || inputs.sign_windows) && '1' || '' }}
+      # Read by the build and by the choice of the electron-builder config. The `afterPack` hook of that
+      # config stops a shell that opens DevTools from being packaged under the production identity.
+      ENV: ${{ vars.PUBLISH_REPO == '' && 'staging' || 'production' }}
     # The workflow lane is per ref, so two refs at one version could each find no draft and create one.
     # Serialized by version, the later run finds the earlier run's draft and uploads into it.
     concurrency:
@@ -332,7 +335,7 @@ jobs:
         run: bash dev/stripPublicTree.sh
 
       - name: Prepare the Node environment
-        uses: mytonwallet-org/shared-actions/prepare_node@master
+        uses: mywallet-org/shared-actions/prepare_node@master
         with:
           node-version: ${{ vars.NODE_VERSION }}
 
@@ -360,9 +363,9 @@ jobs:
         id: branch-name
         uses: tj-actions/branch-names@6c999acf206f5561e19f46301bb310e9e70d8815 # v7.0.7
 
-      # Staging has no publish block in config.yml. Mutate the single canonical config in place (rather
-      # than a second file that would duplicate the funds-critical appId/productName) so the generic
-      # provider bakes the feed URL into app-update.yml. This URL must equal BETA_UPDATE_URL in config.ts.
+      # Staging has no publish block of its own. `config.staging.yml` extends `config.yml` and overrides
+      # the identity alone, so the mutation goes into the parent and the generic provider bakes the
+      # feed URL into app-update.yml. This URL must equal BETA_UPDATE_URL in config.ts.
       - name: Point staging electron-builder at the beta feed
         if: env.PUBLISH_REPO == ''
         run: |
@@ -444,7 +447,7 @@ jobs:
           ELECTRON_TONCENTER_TESTNET_KEY: ${{ secrets.ELECTRON_TONCENTER_TESTNET_KEY }}
           BASE_URL: ${{ vars.BASE_URL }}
           IS_PREVIEW: ${{ steps.branch-name.outputs.current_branch != 'master' }}
-        run: ENV=${{ env.PUBLISH_REPO == '' && 'staging' || 'production' }} npm run electron:build
+        run: npm run electron:build
 
       - name: Package and publish
         env:
@@ -466,11 +469,16 @@ jobs:
           # This job runs every npm package of the app, so it never sees the signing key and publishes no
           # Windows file. The nsis target still runs, being what writes resources/app-update.yml into
           # win-unpacked; electron-package-windows signs that directory and builds the installer again.
+          CONFIG=$(node dev/electronIdentity.cjs)
           rm -rf dist-electron
-          npx --no-install electron-builder build --win --config src/electron/config.yml -p never
-          npx --no-install electron-builder build --mac --linux --config src/electron/config.yml -p "$PUBLISH"
+          npx --no-install electron-builder build --win --config "$CONFIG" -p never
+          npx --no-install electron-builder build --mac --linux --config "$CONFIG" -p "$PUBLISH"
           # The installer build adds a signed one back, and the signing job refuses any exe but the app's
           rm -f dist-electron/win-unpacked/resources/elevate.exe
+
+      # Notarization passes an app that macOS then kills at launch for entitlements its profile does not cover
+      - name: Check the macOS apps against their provisioning profile
+        run: node dev/electronCheckMacSigning.cjs dist-electron/mac/*.app dist-electron/mac-arm64/*.app
 
       # electron-builder puts a mac feed with no oldest macOS into the draft, and can still fail on a later
       # upload. Taken out either way, it cannot be published; a failure to take it out stays a warning.
@@ -593,6 +601,8 @@ jobs:
       actions: read
     env:
       WIN_SIGN: '1'
+      # Names the config the installer is built from and the one executable this job agrees to sign
+      ENV: ${{ vars.PUBLISH_REPO == '' && 'staging' || 'production' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -612,11 +622,12 @@ jobs:
       - name: Install electron-builder
         run: npm ci --prefix dev/electron-win-package --ignore-scripts --no-audit --no-fund
 
+      # The image's JDK, as `setup-java` does not find it on arm64 Macs and downloads one
       - name: Set up Java for Windows signing
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
-        with:
-          java-version: "21"
-          distribution: "temurin"
+        run: |
+          "$JAVA_HOME_21_arm64/bin/java" -version
+          echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_arm64/bin" >> "$GITHUB_PATH"
 
       - name: Download unpacked Windows app
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -665,10 +676,12 @@ jobs:
           SM_HOST: ${{ secrets.SM_HOST }}
           SM_API_KEY: ${{ secrets.SM_API_KEY }}
           SM_CLIENT_CERT_PASSWORD: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
-        run: >-
-          node dev/electron-win-package/node_modules/electron-builder/cli.js build
-          --projectDir . --config src/electron/config.yml
-          --win nsis --x64 --prepackaged dist-electron/win-unpacked -p never
+        run: |
+          set -euo pipefail
+          CONFIG=$(node dev/electronIdentity.cjs)
+          node dev/electron-win-package/node_modules/electron-builder/cli.js build \
+            --projectDir . --config "$CONFIG" \
+            --win nsis --x64 --prepackaged dist-electron/win-unpacked -p never
 
       - name: Upload signed Windows x64 artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -738,7 +751,7 @@ jobs:
     if: github.ref == 'refs/heads/master' && vars.PUBLISH_REPO == ''
     runs-on: ubuntu-latest
     # `environment: production` is load-bearing rather than cautious. The role assumed below trusts a
-    # token whose `sub` claim is `repo:mytonwallet-org/mytonwallet-dev:environment:production`, so the
+    # token whose `sub` claim is `repo:mytonwallet-org@173468653/mywallet-dev@504130045:environment:production`, so the
     # environment is what mints the subject the trust policy names; without this key the assume-role
     # call is refused outright. The policy also pins `ref` to refs/heads/master, which together with
     # the `if` above means this job cannot be rehearsed on a branch - it runs on master or nowhere.
@@ -957,7 +970,7 @@ jobs:
         run: bash dev/stripPublicTree.sh
 
       - name: Prepare the Node environment
-        uses: mytonwallet-org/shared-actions/prepare_node@master
+        uses: mywallet-org/shared-actions/prepare_node@master
         with:
           node-version: ${{ vars.NODE_VERSION }}
 
@@ -966,7 +979,7 @@ jobs:
         uses: ./.github/actions/store-listings
         with:
           platform: chromium
-          variant: mytonwallet
+          variant: mywallet
           ssh-key: ${{ secrets.STORE_LISTINGS_READ_KEY }}
 
       - name: Build and package
@@ -1042,7 +1055,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Prepare the Node environment
-        uses: mytonwallet-org/shared-actions/prepare_node@master
+        uses: mywallet-org/shared-actions/prepare_node@master
         with:
           dont-install-npm-packages: true
           node-version: ${{ vars.NODE_VERSION }}
@@ -1084,7 +1097,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Prepare the Node environment
-        uses: mytonwallet-org/shared-actions/prepare_node@master
+        uses: mywallet-org/shared-actions/prepare_node@master
         with:
           dont-install-npm-packages: true
           node-version: ${{ vars.NODE_VERSION }}
@@ -1137,7 +1150,7 @@ jobs:
     environment: production
     timeout-minutes: 15
     concurrency:
-      group: firefox-release-store-mytonwallet
+      group: firefox-release-store-mywallet
       queue: max
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -1146,7 +1159,7 @@ jobs:
       - uses: ./.github/actions/store-listings
         with:
           platform: firefox
-          variant: mytonwallet
+          variant: mywallet
           ssh-key: ${{ secrets.STORE_LISTINGS_READ_KEY }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -1172,7 +1185,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Prepare the Node environment
-        uses: mytonwallet-org/shared-actions/prepare_node@master
+        uses: mywallet-org/shared-actions/prepare_node@master
         with:
           dont-install-npm-packages: true
           node-version: ${{ vars.NODE_VERSION }}
@@ -1192,7 +1205,7 @@ jobs:
         uses: ./.github/actions/store-listings
         with:
           platform: chromium
-          variant: mytonwallet
+          variant: mywallet
           ssh-key: ${{ secrets.STORE_LISTINGS_READ_KEY }}
 
       - name: Publish to Edge store
@@ -1243,7 +1256,7 @@ jobs:
     concurrency:
       group: android-release-${{ vars.PUBLISH_REPO != '' && 'store' || github.run_id }}-${{ matrix.app_variant }}
       queue: ${{ vars.PUBLISH_REPO != '' && 'max' || 'single' }}
-    # A cold Gradle cache pushes the gram variant past 30 minutes, and the cache is only written by
+    # A cold Gradle cache pushes the `gramwallet` variant past 30 minutes, and the cache is only written by
     # setup-gradle's Post step, which a job killed by the cap never reaches - so the cap kept feeding
     # the cold build that made the job slow. The warm variant finishes the same work in 25.
     timeout-minutes: 45
@@ -1270,12 +1283,12 @@ jobs:
       - name: Configure Android variant
         run: |
           case "$APP_VARIANT" in
-            mytonwallet)
-              echo "ANDROID_APP_NAME=MyTonWallet" >> "$GITHUB_ENV"
+            mywallet)
+              echo "ANDROID_APP_NAME=My Wallet" >> "$GITHUB_ENV"
               echo "ANDROID_PACKAGE_NAME=org.mytonwallet.app" >> "$GITHUB_ENV"
               echo "ANDROID_ARTIFACT_NAME=${{ env.ARTIFACT_NAME_BASE }}.apk" >> "$GITHUB_ENV"
               ;;
-            gram)
+            gramwallet)
               echo "ANDROID_APP_NAME=Gram Wallet" >> "$GITHUB_ENV"
               echo "ANDROID_PACKAGE_NAME=io.gramwallet.app" >> "$GITHUB_ENV"
               echo "ANDROID_ARTIFACT_NAME=GramWallet.apk" >> "$GITHUB_ENV"
@@ -1287,7 +1300,7 @@ jobs:
           esac
 
       - name: Prepare the Node environment
-        uses: mytonwallet-org/shared-actions/prepare_node@master
+        uses: mywallet-org/shared-actions/prepare_node@master
         with:
           node-version: ${{ vars.NODE_VERSION }}
 
@@ -1308,18 +1321,22 @@ jobs:
 
       - name: Set up JDK 21 (release)
         if: env.PUBLISH_REPO != ''
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: "21"
           distribution: "temurin"
+          verify-signature: true
           cache: gradle
+          # A JDK restored from the cache skips the signature check
+          cache-jdk: false
 
       - name: Set up JDK 21 (staging)
         if: env.PUBLISH_REPO == ''
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: "21"
           distribution: "temurin"
+          verify-signature: true
 
       - name: Set up Gradle with build cache (staging only)
         if: env.PUBLISH_REPO == ''
@@ -1397,7 +1414,7 @@ jobs:
 
       # Fastlane leaves the Gradle and Kotlin daemons resident with their heaps, and the next step
       # runs two more unminified web builds on the same 7 GB runner. That overlap is what killed the
-      # gram job on every run since 2026-08-29: the runner is shot down mid-build, so setup-gradle's
+      # `gramwallet` job on every run since 2026-08-29: the runner is shot down mid-build, so setup-gradle's
       # Post step never runs, so the Gradle cache is never refreshed, so the next run compiles cold, holds
       # even more heap and dies the same way. Reclaiming the JVM memory here breaks that loop; the
       # following step starts a fresh daemon in a few seconds and reads the same on-disk build cache.
@@ -1450,7 +1467,7 @@ jobs:
     # xcode-27-xlarge does not finish this job fast enough to pay for a minute priced 1.65x higher.
     runs-on: xcode-27
     environment: production
-    # The mytonwallet variant takes 30+ minutes on slow runners; v26.7.1 needed 3 attempts against a 30-minute cap
+    # The `mywallet` variant takes 30+ minutes on slow runners; v26.7.1 needed 3 attempts against a 30-minute cap
     timeout-minutes: ${{ vars.PUBLISH_REPO != '' && 120 || 45 }}
     # A master push arrives here as the dispatch `ios-cadence.yml` sends once its window closes, and
     # a window of zero hands the push path back. Read as text: an unset variable equals any number.
@@ -1503,7 +1520,7 @@ jobs:
         env:
           IOS_TESTFLIGHT_GROUP: ${{ vars.IOS_TESTFLIGHT_GROUP }}
           IOS_PREVIEW_TESTFLIGHT_GROUP: ${{ vars.IOS_PREVIEW_TESTFLIGHT_GROUP }}
-          IOS_GRAM_TESTFLIGHT_GROUP: ${{ vars.IOS_GRAM_TESTFLIGHT_GROUP }}
+          IOS_GRAMWALLET_TESTFLIGHT_GROUP: ${{ vars.IOS_GRAMWALLET_TESTFLIGHT_GROUP || vars.IOS_GRAM_TESTFLIGHT_GROUP }} # legacy fallback
         run: bash deploy/configure_ios_variant.sh >> "$GITHUB_ENV"
 
       - name: Install Preview Firebase configuration
@@ -1516,7 +1533,7 @@ jobs:
             echo "::error::Missing IOS_PREVIEW_GOOGLE_SERVICE_INFO_BASE64 for org.mytonwallet.app.preview"
             exit 1
           fi
-          config=mobile/ios/App/App/Resources/MyTonWalletPreview/GoogleService-Info.plist
+          config=mobile/ios/App/App/Resources/MyWalletPreview/GoogleService-Info.plist
           mkdir -p "$(dirname "$config")"
           printf '%s' "$IOS_PREVIEW_GOOGLE_SERVICE_INFO_BASE64" | base64 --decode > "$config"
           if [ "$(/usr/libexec/PlistBuddy -c 'Print :BUNDLE_ID' "$config")" != "$IOS_APP_IDENTIFIER" ]; then
@@ -1525,7 +1542,7 @@ jobs:
           fi
 
       - name: Prepare the Node environment
-        uses: mytonwallet-org/shared-actions/prepare_node@master
+        uses: mywallet-org/shared-actions/prepare_node@master
         with:
           node-version: ${{ vars.NODE_VERSION }}
 
@@ -1533,7 +1550,7 @@ jobs:
         run: |
           defaults write com.apple.dt.Xcode IDESkipMacroFingerprintValidation -bool YES
 
-          if [ "$APP_VARIANT" = "gram" ]; then
+          if [ "$APP_VARIANT" = "gramwallet" ]; then
             if [ -z "$PUBLISH_REPO" ]; then
               APP_ENV=staging npm run mobile:build:sdk
             else
@@ -1608,11 +1625,11 @@ jobs:
           IOS_PREVIEW_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PREVIEW_PROVISION_PROFILE_BASE64 }}
           IOS_PREVIEW_PROVISION_PROFILE_WIDGET_BASE64: ${{ secrets.IOS_PREVIEW_PROVISION_PROFILE_WIDGET_BASE64 }}
           IOS_PREVIEW_PROVISION_PROFILE_NOTIFICATION_BASE64: ${{ secrets.IOS_PREVIEW_PROVISION_PROFILE_NOTIFICATION_BASE64 }}
-          IOS_GRAM_CERTIFICATE_BASE64: ${{ secrets.IOS_GRAM_CERTIFICATE_BASE64 }}
-          IOS_GRAM_CERTIFICATE_PASSWORD: ${{ secrets.IOS_GRAM_CERTIFICATE_PASSWORD }}
-          IOS_GRAM_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_GRAM_PROVISION_PROFILE_BASE64 }}
-          IOS_GRAM_PROVISION_PROFILE_WIDGET_BASE64: ${{ secrets.IOS_GRAM_PROVISION_PROFILE_WIDGET_BASE64 }}
-          IOS_GRAM_PROVISION_PROFILE_NOTIFICATION_BASE64: ${{ secrets.IOS_GRAM_PROVISION_PROFILE_NOTIFICATION_BASE64 }}
+          IOS_GRAMWALLET_CERTIFICATE_BASE64: ${{ secrets.IOS_GRAMWALLET_CERTIFICATE_BASE64 || secrets.IOS_GRAM_CERTIFICATE_BASE64 }} # legacy fallback
+          IOS_GRAMWALLET_CERTIFICATE_PASSWORD: ${{ secrets.IOS_GRAMWALLET_CERTIFICATE_PASSWORD || secrets.IOS_GRAM_CERTIFICATE_PASSWORD }} # legacy fallback
+          IOS_GRAMWALLET_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_GRAMWALLET_PROVISION_PROFILE_BASE64 || secrets.IOS_GRAM_PROVISION_PROFILE_BASE64 }} # legacy fallback
+          IOS_GRAMWALLET_PROVISION_PROFILE_WIDGET_BASE64: ${{ secrets.IOS_GRAMWALLET_PROVISION_PROFILE_WIDGET_BASE64 || secrets.IOS_GRAM_PROVISION_PROFILE_WIDGET_BASE64 }} # legacy fallback
+          IOS_GRAMWALLET_PROVISION_PROFILE_NOTIFICATION_BASE64: ${{ secrets.IOS_GRAMWALLET_PROVISION_PROFILE_NOTIFICATION_BASE64 || secrets.IOS_GRAM_PROVISION_PROFILE_NOTIFICATION_BASE64 }} # legacy fallback
           IOS_KEYCHAIN_PASSWORD: ${{ secrets.IOS_KEYCHAIN_PASSWORD }}
         run: |
           set -euo pipefail
@@ -1629,12 +1646,12 @@ jobs:
             PROVISION_PROFILE_NOTIFICATION_BASE64="$IOS_PREVIEW_PROVISION_PROFILE_NOTIFICATION_BASE64"
           fi
 
-          if [ "$APP_VARIANT" = "gram" ]; then
-            CERTIFICATE_BASE64="${IOS_GRAM_CERTIFICATE_BASE64:-$IOS_CERTIFICATE_BASE64}"
-            CERTIFICATE_PASSWORD="${IOS_GRAM_CERTIFICATE_PASSWORD:-$IOS_CERTIFICATE_PASSWORD}"
-            PROVISION_PROFILE_BASE64="$IOS_GRAM_PROVISION_PROFILE_BASE64"
-            PROVISION_PROFILE_WIDGET_BASE64="$IOS_GRAM_PROVISION_PROFILE_WIDGET_BASE64"
-            PROVISION_PROFILE_NOTIFICATION_BASE64="$IOS_GRAM_PROVISION_PROFILE_NOTIFICATION_BASE64"
+          if [ "$APP_VARIANT" = "gramwallet" ]; then
+            CERTIFICATE_BASE64="${IOS_GRAMWALLET_CERTIFICATE_BASE64:-$IOS_CERTIFICATE_BASE64}"
+            CERTIFICATE_PASSWORD="${IOS_GRAMWALLET_CERTIFICATE_PASSWORD:-$IOS_CERTIFICATE_PASSWORD}"
+            PROVISION_PROFILE_BASE64="$IOS_GRAMWALLET_PROVISION_PROFILE_BASE64"
+            PROVISION_PROFILE_WIDGET_BASE64="$IOS_GRAMWALLET_PROVISION_PROFILE_WIDGET_BASE64"
+            PROVISION_PROFILE_NOTIFICATION_BASE64="$IOS_GRAMWALLET_PROVISION_PROFILE_NOTIFICATION_BASE64"
           fi
 
           if [ -z "$CERTIFICATE_BASE64" ]; then
@@ -1718,15 +1735,15 @@ jobs:
         env:
           IOS_DSYM_ZIP: ${{ runner.temp }}/crashlytics/dSYMs.zip
           IOS_AUTH_KEY_BASE64: ${{ secrets.IOS_AUTH_KEY_BASE64 }}
-          IOS_GRAM_AUTH_KEY_BASE64: ${{ secrets.IOS_GRAM_AUTH_KEY_BASE64 }}
+          IOS_GRAMWALLET_AUTH_KEY_BASE64: ${{ secrets.IOS_GRAMWALLET_AUTH_KEY_BASE64 || secrets.IOS_GRAM_AUTH_KEY_BASE64 }} # legacy fallback
           IOS_AUTH_KEY_ID: ${{ vars.IOS_AUTH_KEY_ID }}
           IOS_AUTH_KEY_ISSUER_ID: ${{ vars.IOS_AUTH_KEY_ISSUER_ID }}
-          IOS_GRAM_AUTH_KEY_ID: ${{ vars.IOS_GRAM_AUTH_KEY_ID }}
-          IOS_GRAM_AUTH_KEY_ISSUER_ID: ${{ vars.IOS_GRAM_AUTH_KEY_ISSUER_ID }}
+          IOS_GRAMWALLET_AUTH_KEY_ID: ${{ vars.IOS_GRAMWALLET_AUTH_KEY_ID || vars.IOS_GRAM_AUTH_KEY_ID }} # legacy fallback
+          IOS_GRAMWALLET_AUTH_KEY_ISSUER_ID: ${{ vars.IOS_GRAMWALLET_AUTH_KEY_ISSUER_ID || vars.IOS_GRAM_AUTH_KEY_ISSUER_ID }} # legacy fallback
           IOS_METADATA_PATH: ${{ vars.IOS_METADATA_PATH }}
-          IOS_GRAM_METADATA_PATH: ${{ vars.IOS_GRAM_METADATA_PATH }}
-          GRAM_REVIEW_NOTES: ${{ secrets.GRAM_REVIEW_NOTES }}
-          GRAM_REVIEW_ATTACHMENT_BASE64: ${{ secrets.GRAM_REVIEW_ATTACHMENT_BASE64 }}
+          IOS_GRAMWALLET_METADATA_PATH: ${{ vars.IOS_GRAMWALLET_METADATA_PATH || vars.IOS_GRAM_METADATA_PATH }} # legacy fallback
+          GRAMWALLET_REVIEW_NOTES: ${{ secrets.GRAMWALLET_REVIEW_NOTES || secrets.GRAM_REVIEW_NOTES }} # legacy fallback
+          GRAMWALLET_REVIEW_ATTACHMENT_BASE64: ${{ secrets.GRAMWALLET_REVIEW_ATTACHMENT_BASE64 || secrets.GRAM_REVIEW_ATTACHMENT_BASE64 }} # legacy fallback
           FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: 300
           IOS_UPLOAD_ON_LINUX: ${{ vars.IOS_UPLOAD_ON_LINUX }}
         run: |
@@ -1748,21 +1765,21 @@ jobs:
           ASC_ISSUER_ID="${IOS_AUTH_KEY_ISSUER_ID:-}"
           METADATA_PATH="${IOS_METADATA_PATH:-}"
 
-          if [ "$APP_VARIANT" = "gram" ]; then
-            AUTH_KEY_BASE64="${IOS_GRAM_AUTH_KEY_BASE64:-$IOS_AUTH_KEY_BASE64}"
-            ASC_KEY_ID="${IOS_GRAM_AUTH_KEY_ID:-$ASC_KEY_ID}"
-            ASC_ISSUER_ID="${IOS_GRAM_AUTH_KEY_ISSUER_ID:-$ASC_ISSUER_ID}"
-            METADATA_PATH="${IOS_GRAM_METADATA_PATH:-$METADATA_PATH}"
+          if [ "$APP_VARIANT" = "gramwallet" ]; then
+            AUTH_KEY_BASE64="${IOS_GRAMWALLET_AUTH_KEY_BASE64:-$IOS_AUTH_KEY_BASE64}"
+            ASC_KEY_ID="${IOS_GRAMWALLET_AUTH_KEY_ID:-$ASC_KEY_ID}"
+            ASC_ISSUER_ID="${IOS_GRAMWALLET_AUTH_KEY_ISSUER_ID:-$ASC_ISSUER_ID}"
+            METADATA_PATH="${IOS_GRAMWALLET_METADATA_PATH:-$METADATA_PATH}"
             if [ -n "$PUBLISH_REPO" ]; then
-              export IOS_REVIEW_NOTES_APPENDIX="${GRAM_REVIEW_NOTES:-}"
+              export IOS_REVIEW_NOTES_APPENDIX="${GRAMWALLET_REVIEW_NOTES:-}"
               export IOS_REVIEW_CATALOG_INDEX_URL="https://gramwallet.io/~explore-catalog-index.html"
-              if [ -n "${GRAM_REVIEW_ATTACHMENT_BASE64//[[:space:]]/}" ]; then
+              if [ -n "${GRAMWALLET_REVIEW_ATTACHMENT_BASE64//[[:space:]]/}" ]; then
                 mkdir -p "$RUNNER_TEMP/app-review"
-                echo -n "$GRAM_REVIEW_ATTACHMENT_BASE64" | base64 --decode -o "$RUNNER_TEMP/app-review/supplementary-3.1.5.pdf"
+                echo -n "$GRAMWALLET_REVIEW_ATTACHMENT_BASE64" | base64 --decode -o "$RUNNER_TEMP/app-review/supplementary-3.1.5.pdf"
                 export IOS_REVIEW_ATTACHMENT_PATH="$RUNNER_TEMP/app-review/supplementary-3.1.5.pdf"
               fi
               if [ -z "${IOS_REVIEW_NOTES_APPENDIX//[[:space:]]/}" ] || [ ! -s "${IOS_REVIEW_ATTACHMENT_PATH:-}" ]; then
-                echo "::error::Gram Wallet App Review needs both GRAM_REVIEW_NOTES and GRAM_REVIEW_ATTACHMENT_BASE64"
+                echo "::error::Gram Wallet App Review needs both GRAMWALLET_REVIEW_NOTES and GRAMWALLET_REVIEW_ATTACHMENT_BASE64"
                 exit 1
               fi
             fi
@@ -1859,9 +1876,6 @@ jobs:
           ANDROID_ONLY: ${{ needs.detect-changes.outputs.android-only }}
         with:
           script: |
-            // The stores hold this app under the identifier the former brand gave it, and moving
-            // that would orphan installed data, so only the anchor takes the name we use now.
-            const named = (variant) => (variant === 'mytonwallet' ? 'mywallet' : variant);
             const parse = (value) => JSON.parse(value || '[]');
             const keys = new Set();
             const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
@@ -1871,17 +1885,17 @@ jobs:
             });
             for (const job of jobs) {
               const android = /^Release Android app \((.+)\)$/.exec(job.name);
-              if (android && job.conclusion === 'success') keys.add(`android-${named(android[1])}`);
+              if (android && job.conclusion === 'success') keys.add(`android-${android[1]}`);
               const ios = /^Distribute iOS build \((.+)\)$/.exec(job.name);
-              if (ios && job.conclusion === 'success') keys.add(`ios-${named(ios[1])}`);
+              if (ios && job.conclusion === 'success') keys.add(`ios-${ios[1]}`);
             }
             // A range holding nothing for a platform leaves it nothing to build, and that accounts
             // for those commits as surely as a build would, so its anchor moves with them.
             if (process.env.ANDROID_ONLY === 'true') {
-              for (const variant of parse(process.env.IOS_ASKED)) keys.add(`ios-${named(variant)}`);
+              for (const variant of parse(process.env.IOS_ASKED)) keys.add(`ios-${variant}`);
             }
             if (process.env.IOS_ONLY === 'true') {
-              for (const variant of parse(process.env.ANDROID_ASKED)) keys.add(`android-${named(variant)}`);
+              for (const variant of parse(process.env.ANDROID_ASKED)) keys.add(`android-${variant}`);
             }
             core.setOutput('keys', JSON.stringify([...keys]));
             core.info(`anchoring ${[...keys].join(', ') || 'nothing'}`);
@@ -1985,7 +1999,7 @@ jobs:
         env:
           IOS_TESTFLIGHT_GROUP: ${{ vars.IOS_TESTFLIGHT_GROUP }}
           IOS_PREVIEW_TESTFLIGHT_GROUP: ${{ vars.IOS_PREVIEW_TESTFLIGHT_GROUP }}
-          IOS_GRAM_TESTFLIGHT_GROUP: ${{ vars.IOS_GRAM_TESTFLIGHT_GROUP }}
+          IOS_GRAMWALLET_TESTFLIGHT_GROUP: ${{ vars.IOS_GRAMWALLET_TESTFLIGHT_GROUP || vars.IOS_GRAM_TESTFLIGHT_GROUP }} # legacy fallback
         run: bash deploy/configure_ios_variant.sh >> "$GITHUB_ENV"
 
       - name: Use Ruby and install dependencies
@@ -2000,11 +2014,11 @@ jobs:
         with:
           lane: upload_ipa
           auth-key-base64: ${{ secrets.IOS_AUTH_KEY_BASE64 }}
-          gram-auth-key-base64: ${{ secrets.IOS_GRAM_AUTH_KEY_BASE64 }}
+          gramwallet-auth-key-base64: ${{ secrets.IOS_GRAMWALLET_AUTH_KEY_BASE64 || secrets.IOS_GRAM_AUTH_KEY_BASE64 }} # legacy fallback
           key-id: ${{ vars.IOS_AUTH_KEY_ID }}
           issuer-id: ${{ vars.IOS_AUTH_KEY_ISSUER_ID }}
-          gram-key-id: ${{ vars.IOS_GRAM_AUTH_KEY_ID }}
-          gram-issuer-id: ${{ vars.IOS_GRAM_AUTH_KEY_ISSUER_ID }}
+          gramwallet-key-id: ${{ vars.IOS_GRAMWALLET_AUTH_KEY_ID || vars.IOS_GRAM_AUTH_KEY_ID }} # legacy fallback
+          gramwallet-issuer-id: ${{ vars.IOS_GRAMWALLET_AUTH_KEY_ISSUER_ID || vars.IOS_GRAM_AUTH_KEY_ISSUER_ID }} # legacy fallback
 
       - name: Upload the TestFlight distribution handoff
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -2096,7 +2110,7 @@ jobs:
         env:
           IOS_TESTFLIGHT_GROUP: ${{ vars.IOS_TESTFLIGHT_GROUP }}
           IOS_PREVIEW_TESTFLIGHT_GROUP: ${{ vars.IOS_PREVIEW_TESTFLIGHT_GROUP }}
-          IOS_GRAM_TESTFLIGHT_GROUP: ${{ vars.IOS_GRAM_TESTFLIGHT_GROUP }}
+          IOS_GRAMWALLET_TESTFLIGHT_GROUP: ${{ vars.IOS_GRAMWALLET_TESTFLIGHT_GROUP || vars.IOS_GRAM_TESTFLIGHT_GROUP }} # legacy fallback
         run: bash deploy/configure_ios_variant.sh >> "$GITHUB_ENV"
 
       - name: Use Ruby and install dependencies
@@ -2111,11 +2125,11 @@ jobs:
         with:
           lane: distribute
           auth-key-base64: ${{ secrets.IOS_AUTH_KEY_BASE64 }}
-          gram-auth-key-base64: ${{ secrets.IOS_GRAM_AUTH_KEY_BASE64 }}
+          gramwallet-auth-key-base64: ${{ secrets.IOS_GRAMWALLET_AUTH_KEY_BASE64 || secrets.IOS_GRAM_AUTH_KEY_BASE64 }} # legacy fallback
           key-id: ${{ vars.IOS_AUTH_KEY_ID }}
           issuer-id: ${{ vars.IOS_AUTH_KEY_ISSUER_ID }}
-          gram-key-id: ${{ vars.IOS_GRAM_AUTH_KEY_ID }}
-          gram-issuer-id: ${{ vars.IOS_GRAM_AUTH_KEY_ISSUER_ID }}
+          gramwallet-key-id: ${{ vars.IOS_GRAMWALLET_AUTH_KEY_ID || vars.IOS_GRAM_AUTH_KEY_ID }} # legacy fallback
+          gramwallet-issuer-id: ${{ vars.IOS_GRAMWALLET_AUTH_KEY_ISSUER_ID || vars.IOS_GRAM_AUTH_KEY_ISSUER_ID }} # legacy fallback
 
   publish-release:
     name: Publish GitHub release
@@ -2145,7 +2159,7 @@ jobs:
 
       - name: Replace Android assets
         run: |
-          set -e
+          set -eo pipefail
           shopt -s nullglob
 
           APK_FILES=(android-release/*.apk)
@@ -2163,16 +2177,16 @@ jobs:
             local FILE_PATH="$1"
             local PUBLISH_FILE_NAME="$2"
 
-            ASSET_ID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
-              "https://api.github.com/repos/$PUBLISH_REPO/releases/$RELEASE_ID/assets" \
+            ASSET_ID=$(curl -sSf -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/$PUBLISH_REPO/releases/$RELEASE_ID/assets?per_page=100" \
               | jq -r --arg PUBLISH_FILE_NAME "$PUBLISH_FILE_NAME" '.[] | select(.name == $PUBLISH_FILE_NAME) | .id')
 
             if [ "$ASSET_ID" != "null" ] && [ -n "$ASSET_ID" ]; then
-              curl -X DELETE -H "Authorization: Bearer $GH_TOKEN" \
+              curl -sSf -X DELETE -H "Authorization: Bearer $GH_TOKEN" \
                 "https://api.github.com/repos/$PUBLISH_REPO/releases/assets/$ASSET_ID"
             fi
 
-            curl -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            curl -sSf -o /dev/null -X POST -H "Authorization: Bearer $GH_TOKEN" \
               -H "Content-Type: application/octet-stream" \
               --data-binary "@$FILE_PATH" \
               "https://uploads.github.com/repos/$PUBLISH_REPO/releases/$RELEASE_ID/assets?name=$PUBLISH_FILE_NAME"
@@ -2184,13 +2198,30 @@ jobs:
             FILE_NAME=$(basename "$FILE_PATH")
             upload_apk "$FILE_PATH" "${FILE_NAME// /-}"
 
-            # Installed sideload clients fetch the APK by a name baked into the app
-            # (app_direct_apk_version_url_template), so every release must also carry
-            # the pre-rename filename until those clients rotate out.
+            # Installed sideload clients fetch the APK by a name baked into the app, so every release
+            # must also carry the pre-rename filename until those clients rotate out.
             if [ "$FILE_NAME" = "${{ env.ARTIFACT_NAME_BASE }}.apk" ]; then
               upload_apk "$FILE_PATH" "MyTonWallet.apk"
             fi
           done
+
+      # The upload names files after the build artifacts, so the names the apps link to are read back
+      - name: Check that the release carries every direct APK
+        run: |
+          set -euo pipefail
+          RELEASE="repos/$PUBLISH_REPO/releases/$RELEASE_ID"
+          MISSING=$(gh api "$RELEASE" \
+            --jq '["MyWallet.apk", "GramWallet.apk", "MyTonWallet.apk"] - [.assets[] | select(.state == "uploaded") | .name] | join(", ")')
+          if [ -n "$MISSING" ]; then
+            echo "::error::The release has no $MISSING. Upload them and rerun this job before the release is published."
+            exit 1
+          fi
+          TAG=$(gh api "$RELEASE" --jq .tag_name)
+          if [ "$TAG" = "${TAG#v}" ]; then
+            echo "::error::The release is tagged $TAG, and the apps download from v$TAG. Retag it and rerun this job."
+            exit 1
+          fi
+          echo "OK       $TAG carries every direct APK"
 
       # Published without the limit, the feed offers the build to Macs that cannot start it, and
       # published without the feed, it offers Macs nothing
@@ -2208,7 +2239,7 @@ jobs:
 
       - name: Publish release
         run: |
-          curl -X PATCH -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$PUBLISH_REPO/releases/$RELEASE_ID" -d '{"draft": false}'
+          curl -sSf -o /dev/null -X PATCH -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$PUBLISH_REPO/releases/$RELEASE_ID" -d '{"draft": false}'
 
   # Release assets are mutated after electron-builder publishes the feeds that describe them
   # (the Windows exe is swapped for a signed one), so feed and asset can silently diverge and
@@ -2347,3 +2378,22 @@ jobs:
           curl -sfL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
             "https://api.github.com/repos/$PUBLISH_REPO/releases/assets/$ASSET_ID" -o latest-mac.yml
           grep -Eq '^minimumSystemVersion: [0-9]+\.0\.0$' latest-mac.yml
+
+      # Only `publish-release` uploads the APKs, so a draft from any other path has none until someone adds
+      # them, and published like that it has no file behind the link sideloaded apps open to update
+      - name: Check that the release carries every direct APK
+        run: |
+          set -euo pipefail
+          RELEASE="repos/$PUBLISH_REPO/releases/$RELEASE_ID"
+          MISSING=$(gh api "$RELEASE" \
+            --jq '["MyWallet.apk", "GramWallet.apk", "MyTonWallet.apk"] - [.assets[] | select(.state == "uploaded") | .name] | join(", ")')
+          if [ -n "$MISSING" ]; then
+            echo "::error::The release has no $MISSING. Upload them and rerun this job before the release is published."
+            exit 1
+          fi
+          TAG=$(gh api "$RELEASE" --jq .tag_name)
+          if [ "$TAG" = "${TAG#v}" ]; then
+            echo "::error::The release is tagged $TAG, and the apps download from v$TAG. Retag it and rerun this job."
+            exit 1
+          fi
+          echo "OK       $TAG carries every direct APK"

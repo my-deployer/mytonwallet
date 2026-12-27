@@ -68,6 +68,14 @@ class ReversedCornerViewUpsideDown(
             if (isGradientMode) rebuildGradientDrawable()
         }
 
+    // Hides what scrolls under the solid region completely, for a button there that is half-transparent while disabled
+    var isGradientOpaque = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (isGradientMode) rebuildGradientDrawable()
+        }
+
     val extraTopHeight: Int
         get() = if (isGradientMode) ViewConstants.ADDITIONAL_GRADIENT_HEIGHT.dp.toInt() else 0
 
@@ -181,12 +189,9 @@ class ReversedCornerViewUpsideDown(
 
     private fun rebuildGradientDrawable() {
         val bgColor = overlayColor ?: WColor.SecondaryBackground.color
+        val solidColor = bgColor.colorWithAlpha(if (isGradientOpaque) 255 else GRADIENT_ALPHA)
         val drawable = StickyBottomGradientDrawable(
-            intArrayOf(
-                bgColor.colorWithAlpha(0),
-                bgColor.colorWithAlpha(GRADIENT_ALPHA),
-                bgColor.colorWithAlpha(GRADIENT_ALPHA)
-            )
+            intArrayOf(bgColor.colorWithAlpha(0), solidColor, solidColor)
         )
         drawable.setStops(gradientStops())
         gradientDrawable = drawable

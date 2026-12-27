@@ -4,13 +4,21 @@ import { fromDecimal, toDecimal } from '../../../util/decimals';
 import { getChainByTokenId } from '../../../util/tokens';
 import { cancelInvalidTestCardReturn } from '../../helpers/transfer';
 import { addActionHandler, setGlobal } from '../../index';
-import { clearCurrentTransfer, resetHardware, setCurrentTransferAddress, updateCurrentTransfer } from '../../reducers';
+import {
+  clearCurrentTransfer, resetHardware, setCurrentTransferAddress, updateCurrentTransfer,
+} from '../../reducers';
 import { selectEnclaveToken, selectIsEnclaveSessionValid, selectIsHardwareAccount } from '../../selectors';
+
+let lastStartId = 0;
 
 addActionHandler('startTransfer', (global, actions, payload) => {
   const { isOfframp, shouldRequireFreshAuth, ...rest } = payload ?? {};
+  const isOpen = global.currentTransfer.state !== TransferState.None;
 
-  if (payload?.testCardReturnAddress || global.currentTransfer.testCardReturnAddress) {
+  // A sale or card return must not share draft fields with another transfer. Scan closes the form before
+  // it hands over the code, so a scanned link can still fill an ordinary form.
+  if (isOfframp || payload?.testCardReturnAddress || global.currentTransfer.testCardReturnAddress
+    || (shouldRequireFreshAuth && isOpen)) {
     global = clearCurrentTransfer(global);
   }
 
@@ -21,6 +29,7 @@ addActionHandler('startTransfer', (global, actions, payload) => {
 
   setGlobal(updateCurrentTransfer(global, {
     state: TransferState.Initial,
+    startId: ++lastStartId,
     error: undefined,
     toAddressError: undefined,
     ...(shouldClearFee ? { explainedFee: undefined, diesel: undefined } : {}),

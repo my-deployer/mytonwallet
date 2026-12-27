@@ -66,6 +66,15 @@ public class WButton: WBaseButton {
         }
     }
 
+    /// The opaque surface under a floating tinted `.primary` button. A disabled one stays opaque over it,
+    /// so content scrolled under the button never shows through.
+    public var surfaceColor: UIColor? {
+        didSet {
+            updateTheme()
+            setNeedsLayout()
+        }
+    }
+
     public var customTitleFont: UIFont? {
         didSet {
             updateTitleAppearance()
@@ -155,6 +164,16 @@ public class WButton: WBaseButton {
             return .air.background
         } else {
             return UIColor.white
+        }
+    }
+
+    /// The half-transparent tint, or over `surfaceColor` the opaque color it shows there
+    private var disabledPrimaryFill: UIColor {
+        let accentColor = accentColor
+        guard let surfaceColor else { return accentColor.withAlphaComponent(0.5) }
+        return UIColor { traits in
+            surfaceColor.resolvedColor(with: traits)
+                .interpolate(to: accentColor.resolvedColor(with: traits), progress: 0.5)
         }
     }
 
@@ -340,6 +359,8 @@ public class WButton: WBaseButton {
                 case .primary:
                     config.baseBackgroundColor = isNeutral ? nil : customTintColor
                     config.baseForegroundColor = isNeutral ? .label : customTintColor == nil ? nil : .white
+                    // Disabled glass shows what is under it, so the surface goes under the glass
+                    backgroundColor = isEnabled || isNeutral ? nil : surfaceColor
                 case .destructive:
                     config.baseBackgroundColor = customTintColor ?? destructiveColor
                     config.baseForegroundColor = .white
@@ -353,7 +374,7 @@ public class WButton: WBaseButton {
             switch style {
             case .primary:
                 // A neutral fill is translucent already, so a disabled one keeps it and only its title fades
-                backgroundColor = isNeutral ? .tertiarySystemFill : isEnabled ? accentColor : accentColor.withAlphaComponent(0.5)
+                backgroundColor = isNeutral ? .tertiarySystemFill : isEnabled ? accentColor : disabledPrimaryFill
                 tintColor = isNeutral ? .label : isEnabled ? primaryButtonTint : UIColor.white
 
             case .destructive:
@@ -442,7 +463,10 @@ public class WButton: WBaseButton {
         updateLoadingPresentation()
 
         if IOS_26_MODE_ENABLED, #available(iOS 26, iOSApplicationExtension 26, *) {
-            //
+            if surfaceColor != nil {
+                // The surface under the glass takes the glass's capsule shape
+                layer.cornerRadius = bounds.height / 2
+            }
         } else {
             if style == .compactCapsule || style == .thickCapsule || style == .thickDestructiveCapsule {
                 layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: bounds.height / 2).cgPath
@@ -579,6 +603,8 @@ public class WButton: WBaseButton {
         case .primary:
             if usesGlassButtonStyling && !isEnabled {
                 .air.secondaryLabel
+            } else if isNeutral {
+                .label
             } else {
                 (usesGlassButtonStyling ? tintColor.resolvedColor(with: traitCollection) : accentColor)
                     .foregroundForTintedBackground

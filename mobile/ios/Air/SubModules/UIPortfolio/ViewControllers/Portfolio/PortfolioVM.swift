@@ -1,6 +1,7 @@
 import Dependencies
 import Foundation
 import Perception
+import SwiftNavigation
 import WalletCore
 import WalletContext
 
@@ -226,6 +227,8 @@ final class PortfolioVM: Sendable {
     private(set) var chartDataToken = 0
 
     @PerceptionIgnored
+    private var accountObservation: ObserveToken?
+    @PerceptionIgnored
     private var loadTask: Task<Void, Never>?
     @PerceptionIgnored
     private var historyRefreshTask: Task<Void, Never>?
@@ -241,6 +244,20 @@ final class PortfolioVM: Sendable {
         self._account = accountContext
         selectedRange = savedRange()
         WalletCoreData.add(eventObserver: self)
+
+        var accountId = account.id
+        accountObservation = observe { [weak self] in
+            guard let self, self.account.id != accountId else { return }
+            accountId = self.account.id
+            responses = nil
+            isRefreshing = false
+            chartDataToken &+= 1
+            cachedResponses.removeAll()
+            selectedRange = savedRange()
+            if hasLoaded {
+                loadInitialHistory()
+            }
+        }
     }
 
     isolated deinit {
@@ -275,7 +292,10 @@ final class PortfolioVM: Sendable {
 
     func loadIfNeeded() {
         guard !hasLoaded else { return }
-        hasLoaded = true
+        loadInitialHistory()
+    }
+
+    private func loadInitialHistory() {
         load(
             range: selectedRange,
             resetHistoryRefreshAttempts: true,
@@ -306,7 +326,6 @@ final class PortfolioVM: Sendable {
 
     private func reloadAfterDataChange() {
         cachedResponses.removeAll()
-        hasLoaded = true
         selectedRange = savedRange()
         reload(resetHistoryRefreshAttempts: true)
     }
@@ -319,6 +338,7 @@ final class PortfolioVM: Sendable {
         fadesCurrentResponsesWhileLoading: Bool = false,
         fallbackRangeOnError: PortfolioTimeRange? = nil
     ) {
+        hasLoaded = true
         loadTask?.cancel()
         historyRefreshTask?.cancel()
 
@@ -637,7 +657,7 @@ final class PortfolioVM: Sendable {
         let baseCurrency = MBaseCurrency(rawValue: response.base.uppercased()) ?? TokenStore.baseCurrency
         let netChange = latest.value - start.value
         let netChangePercent = start.value > 0 ? netChange / start.value : nil
-        let formatter = MwChartDateFormatter(
+        let formatter = ChartDateFormatter(
             rangeAlwaysShowsYear: true,
             omitsCurrentYearInSingleDate: false
         )
@@ -814,10 +834,6 @@ final class PortfolioVM: Sendable {
 extension PortfolioVM: WalletCoreData.EventsObserver {
     func walletCore(event: WalletCoreData.Event) {
         switch event {
-        case .accountChanged:
-            if $account.source == .current {
-                reloadAfterDataChange()
-            }
         case .rawBalancesChanged(let accountId):
             if accountId == $account.accountId {
                 reloadAfterDataChange()

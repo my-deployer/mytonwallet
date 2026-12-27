@@ -1,6 +1,7 @@
 package io.mywallet.app_air.walletcore.moshi
 
 import io.mywallet.app_air.walletcore.helpers.ActivityHelpers
+import io.mywallet.app_air.walletcore.stores.selectConfirmedActivities
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,7 +35,38 @@ class PerpsDepositActivityTest {
     }
 
     @Test
-    fun depositTheBackendKeepsNoSwapForEndsWithItsTransfer() {
+    fun standaloneDepositKeepsProviderStatusAcrossChainSnapshots() {
+        val deposit = decodeDeposit(""""status": "pending",""")
+        val transfer = deposit.copy(extra = null, confirmations = 12, type = null)
+        val pending = selectConfirmedActivities(
+            reconciliation = null,
+            received = listOf(transfer),
+            held = mapOf(deposit.id to deposit.copy(status = ApiTransactionStatus.PENDING))
+        ).single()
+
+        assertFalse(pending.isPending())
+        assertTrue(ActivityHelpers.isPendingBalanceDeposit(pending))
+        assertTrue(ActivityHelpers.polledBackendSwapIds(listOf(pending)).isEmpty())
+
+        val refund = decodeDeposit(
+            """"status": "refunded","""
+        ).copy(status = ApiTransactionStatus.FAILED)
+        val updated = ActivityHelpers.applyBalanceDepositOutcome(
+            pending,
+            refund
+        ) as MApiTransaction.Transaction
+        assertEquals(12, updated.confirmations)
+        val reloaded = ActivityHelpers.selectActivityForCache(
+            updated,
+            transfer
+        ) as MApiTransaction.Transaction
+        assertFalse(ActivityHelpers.isPendingBalanceDeposit(reloaded))
+        assertEquals(ApiTransactionStatus.FAILED, reloaded.statusForUser)
+        assertEquals(null, ActivityHelpers.applyBalanceDepositOutcome(null, refund))
+    }
+
+    @Test
+    fun legacyDepositWithoutStatusEndsWithItsTransfer() {
         val deposit = decodeDeposit("")
 
         assertEquals("a16d2003", deposit.extra?.perpsDeposit?.swapId)

@@ -38,6 +38,7 @@ function PasswordSlide({
         error={error}
         containerClassName={childClassName}
         submitLabel={lang('Confirm')}
+        hasSticker
         noAutoConfirm
         onAuthorize={onAuthorize}
         onCancel={onCancel}

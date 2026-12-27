@@ -4,22 +4,25 @@ import type {
   ApiPerpsBalanceWithdrawalQuote,
   ApiPerpsFees,
   ApiPerpsFill,
+  ApiPerpsMarginTopUpActivity,
   ApiPerpsMarketAsset,
   ApiPerpsOperation,
   ApiPerpsOperationKind,
   ApiPerpsPositionSide,
   ApiPerpsQuote,
   ApiPerpsReceiptDetails,
+  ApiPerpsSwapDepositSource,
   ApiSwapHistoryItem,
 } from '../../../api/types';
 
 import { ARBITRUM_USDC_MAINNET } from '../../../config';
 import { Big } from '../../../lib/big.js';
 import {
-  getPerpsChargedAmount, isPerpsAmountEqual, isPerpsNumber, isPerpsWithdrawalRejected,
+  getPerpsAssetIdSymbol, getPerpsChargedAmount, isPerpsAmountEqual, isPerpsNumber, isPerpsWithdrawalRejected,
 } from '../../../global/helpers/perps';
 import { getIsSupportedChain } from '../../../util/chain';
-import { getCexTrackingUrl } from '../../../util/swap/cex';
+import { getCexTrackingUrl, getPerpsDepositCexLabel } from '../../../util/swap/cex';
+import { isPerpsMarginChange } from '../../../api/common/perps';
 import { getPerpsAssetName, getPerpsPnlCaptionKey } from './formatPerps';
 
 export type PerpsReceiptEvent =
@@ -29,6 +32,8 @@ export type PerpsReceiptEvent =
   | 'closed'
   | 'liquidated'
   | 'leverage'
+  | 'marginTopUp'
+  | 'marginRemoval'
   | 'balanceWithdrawal';
 
 /**
@@ -42,7 +47,7 @@ export type PerpsReceiptData = {
   event: PerpsReceiptEvent;
   /** A reduction that a liquidation forced, which leaves the rest of the position open */
   isPartialLiquidation?: boolean;
-  /** The state of a local operation. A trade from the history has none, since it has executed. */
+  /** An executed trade without a local operation has no state */
   state?: ApiPerpsOperation['state'];
   stage?: ApiPerpsOperation['stage'];
   error?: string;
@@ -82,10 +87,10 @@ export type PerpsReceiptData = {
   transferId?: string;
   /** Chain of `transferId`. Absent until a hash is known. */
   transferChain?: ApiChain;
-  /** 1Click swap id of a Near Intents deposit, shown next to the transfer. */
-  nearSwapId?: string;
-  /** Near Intents explorer page of that swap. A deposit memo has no documented link. */
-  nearSwapUrl?: string;
+  /** The swap id of a swap deposit, 1Click's or Relay's, shown next to the transfer */
+  depositSwapId?: string;
+  /** Explorer page of that swap. A Near Intents deposit memo has no documented link. */
+  depositSwapUrl?: string;
   /** The Hyperliquid transaction of the trade, which arrives with the trade in the history */
   txHash?: string;
   filledSize?: string;
@@ -105,6 +110,8 @@ const EVENT_BY_KIND: Record<ApiPerpsOperationKind, PerpsReceiptEvent> = {
   reduce: 'reduced',
   close: 'closed',
   leverage: 'leverage',
+  marginTopUp: 'marginTopUp',
+  marginRemoval: 'marginRemoval',
 };
 
 /**
@@ -130,7 +137,7 @@ export function buildFillReceipt(
   return {
     event,
     isPartialLiquidation: fill.isPartialLiquidation,
-    state: operation?.state ?? (isPending ? 'running' : undefined),
+    state: fill.status === 'failed' ? 'failed' : operation?.state ?? (isPending ? 'running' : undefined),
     error: operation?.error,
     symbol: asset?.symbol ?? fill.coin,
     name: asset ? getPerpsAssetName(asset) : fill.coin,
@@ -157,7 +164,7 @@ export function buildFillReceipt(
     fee: fill.fee,
     feeToken: fill.feeToken,
     ...readTransferLink(fill.deposit, withdrawal),
-    ...readNearSwapLink(fill.deposit),
+    ...readSwapDepositLink(fill.deposit),
     txHash: fill.txHash,
     filledSize: operation?.error === 'PerpsPartialFill' ? operation.filledSize : undefined,
   };
@@ -178,6 +185,7 @@ export function buildOperationReceipt(
   if (operation.kind === 'withdraw') return undefined;
 
   const event = EVENT_BY_KIND[operation.kind];
+  const symbol = asset?.symbol ?? fill?.coin ?? getPerpsAssetIdSymbol(quote.assetId);
   const isClose = event === 'closed';
   const isReceiving = isClose || event === 'reduced';
   // The estimates describe a trade that went as reviewed, which a partial fill or a refused withdrawal did not
@@ -189,34 +197,38 @@ export function buildOperationReceipt(
   }
 
   const withdrawal = fill?.withdrawal;
-  const received = withdrawal
-    ? (withdrawal.status === 'completed' ? withdrawal.receivedAmount : undefined)
-    : details?.receiveAmount;
+  const received = withdrawal?.status === 'completed' ? withdrawal.receivedAmount : undefined;
   const price = fill?.px ?? operation.averagePrice;
   const profitLoss = isClose ? getValue(fill?.netPnl, quote.profitLoss) : fill?.netPnl;
+  // Local and journal margin receipts show equity, including unrealized P&L
+  const marginEquity = isPerpsMarginChange(event) ? quote.equity : undefined;
+  const equityAfter = marginEquity !== undefined && operation.state === 'completed'
+    ? (event === 'marginRemoval' ? Big(marginEquity).minus(quote.paymentAmount)
+      : Big(marginEquity).plus(quote.marginTopUp?.amount ?? quote.paymentAmount)).toFixed()
+    : marginEquity;
   const collateral = isClose
     ? undefined
     : getValue(fill?.collateralAfter ?? position?.collateral, quote.estimatedCollateral ?? quote.collateral);
 
   return {
     event,
-    state: operation.state,
+    state: fill?.status === 'failed' ? 'failed' : operation.state,
     stage: operation.stage,
     error: operation.error,
-    symbol: asset?.symbol ?? quote.assetId,
-    name: asset ? getPerpsAssetName(asset) : quote.assetId,
+    symbol,
+    name: asset ? getPerpsAssetName(asset) : symbol,
     side: fill?.positionSide ?? quote.side,
     leverage: fill?.leverage ?? quote.leverage,
     time: fill?.time ?? operation.createdAt,
     openedAt: fill?.positionOpenedAt,
-    amount: isClose ? profitLoss : collateral,
+    amount: equityAfter ?? (isClose ? profitLoss : collateral),
     amountBefore: event === 'increased' || event === 'reduced'
       ? (fill?.collateralBefore ?? quote.previousCollateral)
-      : undefined,
+      : marginEquity,
     isAmountSigned: isClose,
     invested: isClose ? (fill?.collateralBefore ?? quote.previousCollateral) : undefined,
     profit: isReceiving ? profitLoss : undefined,
-    sizeBefore: event === 'opened' ? undefined : (fill?.notionalBefore ?? quote.notional),
+    sizeBefore: event === 'opened' ? undefined : (fill?.notionalBefore ?? quote.previousNotional),
     sizeAfter: isClose
       ? undefined
       : getValue(fill?.notionalAfter ?? position?.raw.positionValue, quote.notional),
@@ -225,14 +237,32 @@ export function buildOperationReceipt(
     exitPrice: isReceiving ? price : undefined,
     slippage: details?.slippage,
     reviewedPrice: details?.reviewedPrice,
-    paid: isReceiving ? undefined : getValue(fill?.deposit?.grossAmount, getPerpsChargedAmount(quote)),
-    received: isReceiving ? received : undefined,
+    paid: isReceiving || event === 'marginRemoval' ? undefined
+      : quote.marginTopUp?.amount ?? getValue(fill?.deposit?.grossAmount, getPerpsChargedAmount(quote)),
+    received: event === 'marginRemoval' ? quote.paymentAmount : isReceiving ? received : undefined,
     ...getOperationFees(quote, { fill, details }, canUseEstimate),
     remainingCollateral: getValue(details?.remainingCollateral, quote.estimatedRemainingCollateral),
     ...readTransferLink(fill?.deposit, withdrawal, operation),
-    ...readNearSwapLink(fill?.deposit?.depositAddress ? fill.deposit : operation.nearDeposit),
+    ...readSwapDepositLink(fill?.deposit?.depositAddress ? fill.deposit : operation.swapDeposit),
     txHash: fill?.txHash,
     filledSize: operation.error === 'PerpsPartialFill' ? operation.filledSize : undefined,
+  };
+}
+
+export function buildMarginTopUpReceipt(
+  entry: ApiPerpsMarginTopUpActivity, asset?: ApiPerpsMarketAsset,
+): PerpsReceiptData {
+  return {
+    event: entry.kind,
+    state: entry.status === 'pending' ? 'running' : entry.status,
+    symbol: asset?.symbol ?? entry.assetId,
+    name: asset ? getPerpsAssetName(asset) : entry.assetId,
+    side: entry.side,
+    leverage: entry.leverage,
+    time: entry.timestamp,
+    amountBefore: entry.collateralBefore,
+    amount: entry.status === 'completed' ? entry.collateralAfter : entry.collateralBefore,
+    ...(entry.kind === 'marginRemoval' ? { received: entry.marginAmount } : { paid: entry.marginAmount }),
   };
 }
 
@@ -272,8 +302,10 @@ function readTransferLink(
 
 type SwapCex = NonNullable<ApiSwapHistoryItem['cex']>;
 
-/** The Near Intents explorer link of a perps deposit, built the same way as a swap's tracking link. */
-function readNearSwapLink(deposit?: { correlationId?: string; depositAddress?: string; depositMemo?: string }) {
+/** The Near Intents or Relay explorer link of a perps deposit, built the same way as a swap's tracking link */
+function readSwapDepositLink(deposit?: {
+  correlationId?: string; depositAddress?: string; depositMemo?: string; source?: ApiPerpsSwapDepositSource;
+}) {
   if (!deposit?.depositAddress) return {};
 
   const cex: SwapCex = {
@@ -283,9 +315,9 @@ function readNearSwapLink(deposit?: { correlationId?: string; depositAddress?: s
     transactionId: deposit.correlationId ?? deposit.depositAddress,
     payinExtraId: deposit.depositMemo,
   };
-  const nearSwapUrl = getCexTrackingUrl('near-intents', cex);
+  const depositSwapUrl = getCexTrackingUrl(getPerpsDepositCexLabel(deposit.source), cex);
 
-  return { nearSwapId: cex.transactionId, ...(nearSwapUrl ? { nearSwapUrl } : {}) };
+  return { depositSwapId: cex.transactionId, ...(depositSwapUrl ? { depositSwapUrl } : {}) };
 }
 
 function getOperationFees(
@@ -304,7 +336,7 @@ function getOperationFees(
     return { fees: isBridgeMissing ? { ...settled, bridge: reconciled.bridge, total: reconciled.total } : settled };
   }
 
-  if (fill) return { fee: fill.fee, feeToken: fill.feeToken };
+  if (fill?.fee !== undefined) return { fee: fill.fee, feeToken: fill.feeToken };
 
   if (canUseEstimate && quote.estimatedFees) return { fees: quote.estimatedFees, areFeesEstimated: true };
 
@@ -350,7 +382,7 @@ export function getPerpsReceiptStatus({
     case 'running':
       if (isPartialFill) return { status: 'attention', messageKey: 'PerpsPartialFill' };
 
-      return { status: stage === 'preparing' ? 'pending' : 'submitted' };
+      return { status: stage === 'preparing' || isPerpsMarginChange(event) ? 'pending' : 'submitted' };
     case 'failed':
       return { status: 'failed', errorCode: error };
     case 'partial':
@@ -361,7 +393,9 @@ export function getPerpsReceiptStatus({
 
       return { status: 'completed' };
     default:
-      return { status: 'attention', messageKey: 'PerpsExecutionUnknown' };
+      return {
+        status: 'attention', messageKey: stage === 'withdrawal' ? 'PerpsWithdrawalUnknown' : 'PerpsExecutionUnknown',
+      };
   }
 }
 
@@ -384,6 +418,7 @@ function getBalanceWithdrawalStatus(
 }
 
 function getSummaryCaptionKey({ event, isAmountTradeSize }: PerpsReceiptData, amount: string) {
+  if (isPerpsMarginChange(event)) return 'Equity';
   if (event === 'closed' || event === 'liquidated') return getPerpsPnlCaptionKey(amount);
   if (isAmountTradeSize) return 'Trade Size';
 

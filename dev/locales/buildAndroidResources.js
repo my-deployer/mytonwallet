@@ -74,7 +74,7 @@ function writeLocalesConfig(locales) {
   fs.writeFileSync(filePath, xmlContent, 'utf8');
 }
 
-function writeI18nJsonAssets(locales) {
+function writeI18nJsonAssets(locales, perLocale) {
   ensureDir(APP_I18N_ASSETS_DIR);
 
   for (const fileName of fs.readdirSync(APP_I18N_ASSETS_DIR)) {
@@ -87,6 +87,13 @@ function writeI18nJsonAssets(locales) {
     const jsonContent = convertI18nYamlToJson(readLangPackYaml(I18N_DIR, locale));
     fs.writeFileSync(path.resolve(APP_I18N_ASSETS_DIR, `${locale}.json`), jsonContent, 'utf8');
   }
+
+  // The Agent recognizes these phrases in every language, regardless of the app's current language.
+  const snowPhrases = {};
+  for (const key of ['$agent_snow_start', '$agent_snow_stop']) {
+    snowPhrases[key] = locales.map((locale) => perLocale[locale][key]).filter(Boolean);
+  }
+  fs.writeFileSync(path.resolve(APP_I18N_ASSETS_DIR, 'agent-snow.json'), JSON.stringify(snowPhrases), 'utf8');
 }
 
 function escapeXml(value) {
@@ -150,7 +157,7 @@ function main() {
   const { locales, perLocale } = loadLocales();
 
   writeLocalesConfig(locales);
-  writeI18nJsonAssets(locales);
+  writeI18nJsonAssets(locales, perLocale);
   writeEnclaveStrings(locales, perLocale);
 
   console.log(`Generated Android locales_config.xml, i18n JSON assets and Enclave strings for ${locales.length} locales.`);

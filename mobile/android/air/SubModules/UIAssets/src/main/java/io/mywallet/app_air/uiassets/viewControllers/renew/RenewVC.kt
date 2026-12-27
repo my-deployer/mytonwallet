@@ -7,18 +7,23 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.MATCH_CONSTRAINT
 import io.mywallet.app_air.ledger.screens.ledgerConnect.LedgerConnectVC
 import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WViewController
+import io.mywallet.app_air.uicomponents.base.showAlert
 import io.mywallet.app_air.uicomponents.commonViews.cells.activity.ActivitySingleTagView
+import io.mywallet.app_air.uicomponents.commonViews.confirmation.ConfirmationAsset
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.image.Content
 import io.mywallet.app_air.uicomponents.widgets.WButton
 import io.mywallet.app_air.uicomponents.widgets.WLabel
+import io.mywallet.app_air.uicomponents.widgets.WScrollView
 import io.mywallet.app_air.uicomponents.widgets.fadeIn
 import io.mywallet.app_air.uicomponents.widgets.lockView
 import io.mywallet.app_air.uicomponents.widgets.passcode.headers.PasscodeHeaderSendView
@@ -49,7 +54,10 @@ import java.math.RoundingMode
 import java.util.Date
 import kotlin.math.roundToInt
 
-class RenewVC(context: Context, val nft: ApiNft) : WViewController(context) {
+/** Renews [nfts] for a year in one draft, as the expired-domains banner offers all of them at once */
+class RenewVC(context: Context, private val nfts: List<ApiNft>) : WViewController(context) {
+    constructor(context: Context, nft: ApiNft) : this(context, listOf(nft))
+
     @Suppress("PropertyName")
     override val TAG = "Renew"
 
@@ -62,8 +70,30 @@ class RenewVC(context: Context, val nft: ApiNft) : WViewController(context) {
 
     private var realFee = BigInteger.ZERO
 
-    private val nftTagView = ActivitySingleTagView(context).apply {
-        configure(nft)
+    private val nftTagViews = nfts.map { nft ->
+        ActivitySingleTagView(context).apply { configure(nft) }
+    }
+
+    private val nftTagsView = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        nftTagViews.forEachIndexed { index, tagView ->
+            addView(
+                tagView,
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                    if (index > 0) topMargin = 8.dp
+                }
+            )
+        }
+    }
+
+    // Many expired domains would push the button off the sheet, so past three and a half tags they scroll
+    private val nftTagsScrollView = WScrollView(WeakReference(this)).apply {
+        // The sheet drags only when the list is at its top, and the list clips itself because dragging the sheet
+        // stops the screen from clipping its children
+        isNestedScrollingEnabled = true
+        outlineProvider = ViewOutlineProvider.BOUNDS
+        clipToOutline = true
+        addView(nftTagsView, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
     private val feeLabel = WLabel(context).apply {
@@ -74,7 +104,7 @@ class RenewVC(context: Context, val nft: ApiNft) : WViewController(context) {
 
     private val renewButton = WButton(context).apply {
         text =
-            LocaleController.getString("Renew")
+            LocaleController.getString(if (nfts.size > 1) "Renew All" else "Renew")
         isLoading = true
         setOnClickListener {
             onRenewPressed()
@@ -84,7 +114,8 @@ class RenewVC(context: Context, val nft: ApiNft) : WViewController(context) {
     override fun setupViews() {
         super.setupViews()
 
-        setNavTitle(LocaleController.getString("Renew Domain"))
+        val title = if (nfts.size > 1) "Renew Domains" else "Renew Domain"
+        setNavTitle(LocaleController.getString(title))
         setNavSubtitle(
             LocaleController.getStringWithKeyValues(
                 "\$until_date_capitalized",
@@ -99,13 +130,15 @@ class RenewVC(context: Context, val nft: ApiNft) : WViewController(context) {
 
         navigationBar?.addCloseButton()
 
-        view.addView(nftTagView, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        view.addView(nftTagsScrollView, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         view.addView(feeLabel, FrameLayout.LayoutParams(WRAP_CONTENT, 21.dp))
         view.addView(renewButton, ConstraintLayout.LayoutParams(MATCH_CONSTRAINT, WRAP_CONTENT))
         view.setConstraints {
-            navigationBar?.let { topToBottom(nftTagView, it, 16f) }
-            toCenterX(nftTagView, 16f)
-            topToBottom(feeLabel, nftTagView, 16f)
+            navigationBar?.let { topToBottom(nftTagsScrollView, it, 16f) }
+            toCenterX(nftTagsScrollView, 16f)
+            constrainMaxHeight(nftTagsScrollView.id, (3.5f * 56 + 3 * 8).dp.toInt())
+            constrainedHeight(nftTagsScrollView.id, true)
+            topToBottom(feeLabel, nftTagsScrollView, 16f)
             toCenterX(feeLabel)
             topToBottom(renewButton, feeLabel, 16f)
             toCenterX(renewButton, 16f)
@@ -121,8 +154,8 @@ class RenewVC(context: Context, val nft: ApiNft) : WViewController(context) {
         super.insetsUpdated()
         view.setPadding(0, 0, 0, navigationController?.getSystemBars()?.bottom ?: 0)
         view.setConstraints {
-            toStartPx(nftTagView, 16.dp + systemBarStartInset)
-            toEndPx(nftTagView, 16.dp + systemBarEndInset)
+            toStartPx(nftTagsScrollView, 16.dp + systemBarStartInset)
+            toEndPx(nftTagsScrollView, 16.dp + systemBarEndInset)
             toStartPx(renewButton, 16.dp + systemBarStartInset)
             toEndPx(renewButton, 16.dp + systemBarEndInset)
         }
@@ -132,10 +165,12 @@ class RenewVC(context: Context, val nft: ApiNft) : WViewController(context) {
         super.updateTheme()
 
         view.setBackgroundColor(WColor.SecondaryBackground.color, ViewConstants.BLOCK_RADIUS.dp, 0f)
-        nftTagView.setBackgroundColor(
-            WColor.Background.color,
-            12f.dp
-        )
+        nftTagViews.forEach {
+            it.setBackgroundColor(
+                WColor.Background.color,
+                12f.dp
+            )
+        }
     }
 
     @SuppressLint("SetTextI18n")
@@ -144,7 +179,7 @@ class RenewVC(context: Context, val nft: ApiNft) : WViewController(context) {
         WalletCore.call(
             ApiMethod.Domains.CheckDnsRenewalDraft(
                 accountId,
-                listOf(nft)
+                nfts
             ),
             callback = { res, err ->
                 if (isDestroyed) return@call
@@ -202,14 +237,18 @@ class RenewVC(context: Context, val nft: ApiNft) : WViewController(context) {
                 (availableHeight * PasscodeScreenView.TOP_HEADER_MAX_HEIGHT_RATIO).roundToInt()
             return PasscodeHeaderSendView(
                 WeakReference(this),
-                headerHeight
+                headerHeight,
+                PasscodeHeaderSendView.TEXT_TITLE_SIZE_SP
             ).apply {
-                config(
-                    Content.ofUrl(nft.image ?: ""),
-                    LocaleController.getString("Confirm Renewing"),
-                    nft.name ?: "",
-                    Content.Rounding.Radius(12f.dp)
-                )
+                val title = if (nfts.size > 1) {
+                    PasscodeHeaderSendView.nftCountTitle(nfts.size)
+                } else {
+                    val name = nfts.first().name?.takeIf { it.isNotEmpty() }
+                    PasscodeHeaderSendView.nftNameTitle(
+                        name ?: LocaleController.getString("Domain")
+                    )
+                }
+                config(nfts.map(ConfirmationAsset::Nft), title, "")
             }
         }
 
@@ -224,7 +263,7 @@ class RenewVC(context: Context, val nft: ApiNft) : WViewController(context) {
                 tonAddress,
                 signData = LedgerConnectVC.SignData.RenewNfts(
                     accountId = account.accountId,
-                    nfts = listOf(nft),
+                    nfts = nfts,
                     realFee = realFee
                 ),
                 onDone = {
@@ -282,7 +321,7 @@ class RenewVC(context: Context, val nft: ApiNft) : WViewController(context) {
             ApiMethod.Domains.SubmitDnsRenewal(
                 accountId,
                 token,
-                listOf(nft),
+                nfts,
                 realFee
             ),
             callback = { res, err ->
@@ -291,17 +330,25 @@ class RenewVC(context: Context, val nft: ApiNft) : WViewController(context) {
                     showSubmissionError(err.parsed, passcodeNav)
                     return@call
                 }
-                val result = res?.firstOrNull()
+                // One result per batch of domains; the first failed one, if any, is reported
+                val result = res?.firstOrNull { it.error != null } ?: res?.firstOrNull()
                 if (result == null) {
                     showSubmissionError(MBridgeError.Type.UNEXPECTED_ERROR, passcodeNav)
                     return@call
                 }
                 if (result.error != null) {
-                    showSubmissionError(
-                        MBridgeError.fromErrorName(result.error)
-                            ?: MBridgeError.Type.UNEXPECTED_ERROR,
-                        passcodeNav
-                    )
+                    // Each renewed domain has its activity. Once some are renewed the flow ends, as a retry of the
+                    // whole list would pay for them again
+                    val renewedCount = res.orEmpty().sumOf { it.activityIds?.size ?: 0 }
+                    if (renewedCount > 0) {
+                        showPartialFailure(renewedCount, passcodeNav)
+                    } else {
+                        showSubmissionError(
+                            MBridgeError.fromErrorName(result.error)
+                                ?: MBridgeError.Type.UNEXPECTED_ERROR,
+                            passcodeNav
+                        )
+                    }
                     return@call
                 }
                 val mfaHash = result.mfaRequestHash
@@ -339,6 +386,23 @@ class RenewVC(context: Context, val nft: ApiNft) : WViewController(context) {
                 }
             }
         )
+    }
+
+    private fun showPartialFailure(renewedCount: Int, passcodeNav: WNavigationController?) {
+        val window = window ?: return
+        val showFeedback: () -> Unit = {
+            window.topNavigationController?.viewControllers?.lastOrNull()?.showAlert(
+                LocaleController.getString("Action Partially Completed"),
+                LocaleController.getString("\$action_partially_completed_description")
+                    .replace("%completed%", renewedCount.toString())
+                    .replace("%total%", nfts.size.toString())
+            )
+        }
+        if (passcodeNav != null) {
+            window.dismissLastNav { window.dismissLastNav(onCompletion = showFeedback) }
+        } else {
+            window.dismissLastNav(onCompletion = showFeedback)
+        }
     }
 
     private fun showSubmissionError(error: MBridgeError, passcodeNav: WNavigationController?) {

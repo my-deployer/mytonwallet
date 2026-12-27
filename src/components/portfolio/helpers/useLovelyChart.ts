@@ -24,7 +24,9 @@ interface ChartLayer {
  * Draws `params` in the container, cross-fading each new chart over the one before. Params of the same `updateKey`
  * as the chart on screen update it in place instead, keeping the lines the reader hid.
  */
-export default function useLovelyChart(params?: LovelyChartParams, isZoomable = false, updateKey?: string) {
+export default function useLovelyChart(
+  isZoomable: boolean, params?: LovelyChartParams, updateKey?: string,
+) {
   const containerRef = useRef<HTMLDivElement>();
   const currentLayerRef = useRef<ChartLayer>();
   const pendingLayerRef = useRef<ChartLayer>();

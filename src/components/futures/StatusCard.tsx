@@ -4,11 +4,14 @@ import React, {
 } from '../../lib/teact/teact';
 import { getActions } from '../../global';
 
+import type { OperationStep, OperationTone } from '../../global/helpers/operationDisplay';
+
 import buildClassName from '../../util/buildClassName';
 
 import useLang from '../../hooks/useLang';
 import useUniqueId from '../../hooks/useUniqueId';
 
+import { OperationStepRail } from '../common/OperationSteps';
 import Spinner from '../ui/Spinner';
 
 import styles from './StatusCard.module.scss';
@@ -22,6 +25,10 @@ interface OwnProps {
   phase?: OperationPhase;
   /** From 0 to 1; without it a spinner shows */
   progress?: number;
+  /** The color of an operation's status line, grey without it */
+  descriptionTone?: Exclude<OperationTone, 'secondary'>;
+  /** An operation's plan, a rail of dots under its status from two steps on */
+  steps?: OperationStep[];
   icon?: string;
   action?: CardAction;
   className?: string;
@@ -34,6 +41,13 @@ const OPERATION_TEXTS_INSET = 68;
 const BESIDE_ACTION_SHARE = 0.4;
 const RING_RADIUS = 9.5;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
+const RAIL_MIN_STEPS = 2;
+
+const DESCRIPTION_TONES = {
+  accent: styles.description_accent,
+  positive: styles.description_positive,
+  negative: styles.description_negative,
+};
 
 const PHASE_SYMBOLS = {
   needsAction: buildClassName(styles.phaseNeedsAction, 'icon-exclamation-mark'),
@@ -42,7 +56,7 @@ const PHASE_SYMBOLS = {
 };
 
 function StatusCard({
-  title, description, phase, progress, icon, action, className, onClose, onDetails,
+  title, description, phase, progress, descriptionTone, steps, icon, action, className, onClose, onDetails,
 }: OwnProps) {
   const lang = useLang();
   const descriptionId = useUniqueId('status-description-');
@@ -66,6 +80,8 @@ function StatusCard({
     return () => observer.disconnect();
   }, [hasOperationAction, action?.label]);
   const isActionBeside = hasOperationAction && !isActionStacked;
+  const isActionBelow = hasOperationAction && isActionStacked;
+  const hasSteps = isOperation && steps !== undefined && steps.length >= RAIL_MIN_STEPS;
   const headingClassName = buildClassName(
     styles.heading,
     isOperation && styles.heading_operation,
@@ -88,9 +104,12 @@ function StatusCard({
         !isOperation && action && styles.withAction,
         !isOperation && onClose && (action ? styles.withActionAndClose : styles.withClose),
         isOperation && action && styles.operationWithAction,
-        hasOperationAction && isActionStacked && styles.operationWithStackedAction,
+        isActionBelow && styles.operationWithStackedAction,
         isOperation && onClose && styles.operationWithClose,
         hasChevron && styles.operationWithChevron,
+        hasSteps && styles.operationWithSteps,
+        hasSteps && isActionBeside && styles.operationWithStepsBesideAction,
+        hasSteps && isActionBelow && styles.operationWithStepsAboveAction,
         className,
       )}
     >
@@ -111,10 +130,21 @@ function StatusCard({
           styles.description,
           isOperation && styles.description_operation,
           isActionBeside && styles.description_withAction,
+          descriptionTone && DESCRIPTION_TONES[descriptionTone],
         )}
       >
         {description}
       </span>
+      {hasSteps && (
+        <OperationStepRail
+          steps={steps}
+          className={buildClassName(
+            styles.steps,
+            hasOperationAction && styles.steps_withAction,
+            isActionBelow && styles.steps_aboveAction,
+          )}
+        />
+      )}
       {isActionBeside && <span className={styles.actionSpacer} aria-hidden>{action.label}</span>}
       {action && (
         <button
@@ -123,7 +153,9 @@ function StatusCard({
           className={buildClassName(
             styles.action,
             isOperation && styles.action_operation,
-            hasOperationAction && isActionStacked && styles.action_stacked,
+            isActionBelow && styles.action_stacked,
+            hasSteps && isActionBeside && styles.action_aboveSteps,
+            hasSteps && isActionBelow && styles.action_belowSteps,
           )}
           onClick={action.onClick}
         >

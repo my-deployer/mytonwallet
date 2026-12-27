@@ -6,8 +6,12 @@ import android.text.SpannableStringBuilder
 import android.text.TextUtils
 import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
+import android.view.View
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.appcompat.widget.AppCompatTextView
+import io.mywallet.app_air.uicomponents.commonViews.confirmation.ConfirmationAsset
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToast
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastSpinningAssets
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingDp
 import io.mywallet.app_air.uicomponents.helpers.WFont
@@ -31,7 +35,8 @@ import java.math.RoundingMode
 
 class SwapConfirmView(context: Context) :
     WCell(context, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)),
-    WThemedView {
+    WThemedView,
+    SuccessToastSpinningAssets {
     private val sizeSpan = RelativeSizeSpan(28f / 36f)
     private val colorSpan = WForegroundColorSpan()
 
@@ -46,6 +51,10 @@ class SwapConfirmView(context: Context) :
         chainSize = 30.dp
         chainSizeGap = 2f.dp
     }
+
+    // Both coins turn three times, the one received a step after the one sent
+    override val spinningAssets: List<Pair<View, Int>>
+        get() = listOf(tokenToSendIconView to COIN_TURNS, tokenToReceiveIconView to COIN_TURNS)
 
     private val iconView = AppCompatImageView(context).apply {
         id = generateViewId()
@@ -139,15 +148,22 @@ class SwapConfirmView(context: Context) :
         batchNoticeTextView.visibility = VISIBLE
     }
 
+    /** With [areAmountsHidden], each amount reads as a mask and its token's symbol, such as "*** GRAM" */
     fun config(
         fromToken: IApiToken,
         toToken: IApiToken,
         fromAmount: BigInteger?,
-        toAmount: BigInteger?
+        toAmount: BigInteger?,
+        areAmountsHidden: Boolean = false
     ) {
         tokenToSendIconView.set(Content.of(fromToken, showChain = true))
         tokenToReceiveIconView.set(Content.of(toToken, showChain = true))
 
+        if (areAmountsHidden) {
+            tokenToSendTextView.text = fromAmount?.let { hiddenAmount(fromToken) }
+            tokenToReceiveTextView.text = toAmount?.let { hiddenAmount(toToken) }
+            return
+        }
         val sendAmount =
             fromAmount?.negate()?.toString(
                 decimals = fromToken.decimals,
@@ -186,6 +202,58 @@ class SwapConfirmView(context: Context) :
             WColor.SecondaryBackground.color.colorWithAlpha(255),
             12f.dp,
             true
+        )
+    }
+
+    companion object {
+        private const val COIN_TURNS = 3
+
+        // What an amount reads as while amounts are hidden, as on iOS and Classic
+        private const val HIDDEN_AMOUNT = "***"
+
+        private fun hiddenAmount(token: IApiToken) =
+            "$HIDDEN_AMOUNT ${token.symbol.orEmpty()}".trimEnd()
+
+        /** What a swap's toast says: what went and what came, such as "10 GRAM → 3.2 USDT" */
+        fun successToast(
+            fromToken: IApiToken,
+            toToken: IApiToken,
+            fromAmount: BigInteger?,
+            toAmount: BigInteger?,
+            isOnchain: Boolean
+        ) = successToast(
+            SuccessToast.Tint.BLUE,
+            LocaleController.getString(if (isOnchain) "Swapped" else "Swap Placed"),
+            fromToken,
+            toToken,
+            fromAmount,
+            toAmount
+        )
+
+        /** The toast of an exchange this header shows, with a tint and title of its own */
+        fun successToast(
+            tint: SuccessToast.Tint,
+            title: String?,
+            fromToken: IApiToken,
+            toToken: IApiToken,
+            fromAmount: BigInteger?,
+            toAmount: BigInteger?
+        ) = SuccessToast(
+            tint,
+            title,
+            listOfNotNull(
+                fromAmount?.let { format(it, fromToken) },
+                toAmount?.let { format(it, toToken) }
+            ).joinToString(" → "),
+            listOf(ConfirmationAsset.Token(fromToken), ConfirmationAsset.Token(toToken))
+        )
+
+        private fun format(amount: BigInteger, token: IApiToken) = amount.toString(
+            decimals = token.decimals,
+            currency = token.symbol ?: "",
+            currencyDecimals = amount.balanceDecimalsCount(token),
+            showPositiveSign = false,
+            rounding = RoundingMode.DOWN
         )
     }
 }

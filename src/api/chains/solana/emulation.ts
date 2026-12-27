@@ -36,13 +36,14 @@ const SIMPLE_PROGRAMS = new Set([
 
 // In Solana we don't have separated transfers and payload-driven operations,
 // so show only activity and use transfer only to deliver raw tx
-function getFakeTransfer(rawTx: string, isDangerous: boolean): ApiDappTransfer {
+function getFakeTransfer(rawTx: string, isUnknown: boolean): ApiDappTransfer {
   return {
     chain: 'solana',
     toAddress: '',
     amount: 0n,
     rawPayload: rawTx,
-    isDangerous,
+    isUnknown,
+    isDangerous: false,
     normalizedAddress: '',
     displayedToAddress: '',
     networkFee: 0n,

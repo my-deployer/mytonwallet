@@ -110,6 +110,7 @@ public final class SearchFieldDictationView: UIView {
         press.allowableMovement = .greatestFiniteMagnitude
         press.addTarget(self, action: #selector(handlePress(_:)))
         microphone.addGestureRecognizer(press)
+        DictationProgressView.attach(to: microphone)
         (microphone as? UIControl)?.addTarget(self, action: #selector(microphoneActivated), for: .touchUpInside)
 
         controller.onStateChanged = { [weak self] state in

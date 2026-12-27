@@ -23,8 +23,8 @@ internal data class CardSurfaceFrame(
         val touchY: Float,
         val touchOpacity: Float,
         val touchExtent: Float,
-        val gramAngle: Float,
-        val gramEnergy: Float
+        val gramwalletAngle: Float,
+        val gramwalletEnergy: Float
     )
 
     fun backgroundKey(movingArtwork: Boolean, blobs: Boolean): BackgroundKey = BackgroundKey(
@@ -37,7 +37,7 @@ internal data class CardSurfaceFrame(
         light.touch?.position?.y?.toFloat() ?: 0f,
         light.touch?.opacity?.toFloat() ?: 0f,
         touchExtent,
-        light.gram?.rotation?.toFloat() ?: 0f,
-        light.gram?.energy?.toFloat() ?: 1f
+        light.gramwallet?.rotation?.toFloat() ?: 0f,
+        light.gramwallet?.energy?.toFloat() ?: 1f
     )
 }

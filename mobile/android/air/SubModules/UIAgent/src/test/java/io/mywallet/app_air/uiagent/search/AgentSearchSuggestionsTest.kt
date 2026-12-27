@@ -171,7 +171,7 @@ class AgentSearchSuggestionsTest {
     }
 
     @Test
-    fun firstPageSearchUsesChatListOrderAndKeepsUpToNineRecentThreads() = runBlocking {
+    fun recentThreadsUseChatListOrderAndSearchKeepsTheAgentOrder() = runBlocking {
         val requests = mutableListOf<Pair<String?, String?>>()
         val older = thread("pinned", "2026-10-18T10:00:00.250Z").copy(isPinned = true)
         val latest = thread("latest", "2026-10-18T10:00:00.750Z")
@@ -206,8 +206,10 @@ class AgentSearchSuggestionsTest {
             ),
             recentResults.map { it.thread.id }
         )
-        assertEquals(listOf("latest", "pinned"), searchResults.take(2).map { it.thread.id })
-        assertEquals(12, searchResults.size)
+        assertEquals(
+            listOf("pinned", "latest") + (1..10).map { "older-$it" },
+            searchResults.map { it.thread.id }
+        )
         assertEquals("Latest reply", recentResults[1].subtitle)
     }
 

@@ -10,7 +10,7 @@ import http from 'node:http';
 import { after, before, beforeEach, describe, it } from 'node:test';
 
 import { startBroadcastGuard } from './broadcastGuard.mjs';
-import { getPassSolanaPolicy, readSolanaSpend } from './solanaPass.mjs';
+import { getPassSolanaPolicy, readSolanaSpend, readSolanaTransfer } from './solanaPass.mjs';
 
 const WALLET = 'AJJZr7dFxUx71jdL7iNLAfcnKNZjgFtCq1sitXq13Bd';
 const OTHER = 'Vote111111111111111111111111111111111111111';
@@ -205,6 +205,48 @@ describe('readSolanaSpend', () => {
 
   it('refuses bytes that do not read', () => {
     assert.equal(readSolanaSpend(new Uint8Array([1, 2, 3]), WALLET, MINTS), undefined);
+  });
+});
+
+describe('readSolanaTransfer', () => {
+  it('reads a SOL transfer beside a memo and compute budget', () => {
+    assert.deepEqual(readSolanaTransfer(buildTransaction(WALLET, [
+      { programAddress: MEMO_PROGRAM, accounts: [], data: new TextEncoder().encode('e2e') },
+      computeUnitLimit(10_000),
+      computeUnitPrice(1_000_000n),
+      solTransfer(WALLET, OTHER, 25n),
+    ])), { to: OTHER, amount: '25', memo: 'e2e' });
+  });
+
+  it('reads the wallet and mint of a plain token transfer from the account the transaction creates', () => {
+    assert.deepEqual(readSolanaTransfer(buildTransaction(WALLET, [
+      createOwnTokenAccount(OTHER),
+      tokenTransfer(OTHER_TOKEN_ACCOUNT, TOKEN_ACCOUNT, WALLET, 7n),
+    ])), { to: OTHER, amount: '7', mint: MINT });
+  });
+
+  it('reads a token transfer to an existing token account, with the mint a checked one names', () => {
+    const plain = buildTransaction(WALLET, [tokenTransfer(TOKEN_ACCOUNT, OTHER_TOKEN_ACCOUNT, WALLET, 7n)]);
+    const checked = buildTransaction(WALLET, [
+      tokenTransferChecked(TOKEN_ACCOUNT, MINT, OTHER_TOKEN_ACCOUNT, 3n, TOKEN_2022_PROGRAM),
+    ]);
+    assert.deepEqual(readSolanaTransfer(plain), { to: OTHER_TOKEN_ACCOUNT, amount: '7' });
+    assert.deepEqual(readSolanaTransfer(checked), { to: OTHER_TOKEN_ACCOUNT, amount: '3', mint: MINT });
+  });
+
+  it('reads nothing from a transaction that does more or less than one transfer of its fee payer', () => {
+    const transactions = [
+      [computeUnitLimit(10_000)],
+      [solTransfer(WALLET, OTHER, 1n), solTransfer(WALLET, OTHER, 1n)],
+      [solTransfer(OTHER, WALLET, 1n)],
+      [solTransfer(WALLET, OTHER, 1n), { programAddress: STAKE_PROGRAM, accounts: [], data: new Uint8Array([1]) }],
+      [createOwnTokenAccount(WALLET), solTransfer(WALLET, TOKEN_ACCOUNT, 1n)],
+      [createOwnTokenAccount(WALLET), tokenTransfer(TOKEN_ACCOUNT, OTHER_TOKEN_ACCOUNT, WALLET, 7n)],
+      [createOwnTokenAccount(WALLET), tokenTransferChecked(TOKEN_ACCOUNT, OTHER_MINT, TOKEN_ACCOUNT, 7n)],
+    ].map((instructions) => buildTransaction(WALLET, instructions));
+    for (const bytes of [...transactions, new Uint8Array([1, 2, 3])]) {
+      assert.equal(readSolanaTransfer(bytes), undefined);
+    }
   });
 });
 
@@ -428,6 +470,18 @@ describe('broadcastGuard Solana pass', () => {
 
     assert.ok(answer.error);
     assert.equal(upstreamCalls.length, 0);
+  });
+
+  it('names the recipient and amount of a transfer in its broadcast and finds it by the recipient', async () => {
+    await sendSolanaTransaction(guard, buildTransaction(OTHER, [solTransfer(OTHER, WALLET, 1_000_000_000n)]));
+
+    const readBroadcasts = async (to) => (
+      await fetch(`http://127.0.0.1:${guard.controlPort}/broadcasts?chain=solana&to=${to}`)
+    ).json();
+    assert.deepEqual((await readBroadcasts(WALLET)).map(({ details }) => details), [
+      { from: OTHER, to: WALLET, amount: '1000000000' },
+    ]);
+    assert.deepEqual(await readBroadcasts(OTHER), []);
   });
 
   it('answers another wallet\'s transfer locally', async () => {

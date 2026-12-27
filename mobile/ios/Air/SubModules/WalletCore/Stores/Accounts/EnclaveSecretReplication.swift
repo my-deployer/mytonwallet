@@ -1,15 +1,35 @@
 import NativeEnclave
 
 enum EnclaveSecretReplication {
-    /// The SDK keeps an account as soon as it is added, so a grant that is already dead (revoked by
-    /// an app lock, or a lapsed one-shot) is refused before that write, not by the secret import after it.
-    /// Reading the grant here also restarts its deadline, so it cannot lapse between the two.
-    static func addAccounts<Result>(
-        ensureGrant: () async throws -> Void,
-        add: () async throws -> Result
+    /// The secret is encrypted before the SDK keeps accounts, so a grant lapsing or revoked by a lock meanwhile
+    /// cannot leave them without it; a store that fails anyway takes the accounts back out before rethrowing.
+    static func addAccounts<Sealed, Result>(
+        seal: () async throws -> Sealed,
+        add: () async throws -> Result,
+        accountIds: (Result) -> [String],
+        store: ([String], Sealed) async throws -> Void,
+        settle: (Sealed, _ spend: Bool) async -> Void,
+        rollback: ([String], Sealed) async -> Bool
     ) async throws -> Result {
-        try await ensureGrant()
-        return try await add()
+        let sealed = try await seal()
+        let result: Result
+        do {
+            result = try await add()
+        } catch {
+            await settle(sealed, false)
+            throw error
+        }
+        let ids = accountIds(result)
+        do {
+            try await store(ids, sealed)
+        } catch {
+            // A rollback the SDK did not confirm keeps the use spent, or a retry would add a second set.
+            let cleared = await rollback(ids, sealed)
+            await settle(sealed, !cleared)
+            throw error
+        }
+        await settle(sealed, true)
+        return result
     }
 
     static func importSecret(

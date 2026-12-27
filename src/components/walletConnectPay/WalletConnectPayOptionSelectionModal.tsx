@@ -23,7 +23,9 @@ import {
 import buildClassName from '../../util/buildClassName';
 import { calculateTokenPrice } from '../../util/calculatePrice';
 import { toDecimal } from '../../util/decimals';
-import { formatCurrency, formatNumber, getShortCurrencySymbol } from '../../util/formatNumber';
+import {
+  formatCurrency, formatNumber, getIsCurrencySymbolAtStart, getShortCurrencySymbol,
+} from '../../util/formatNumber';
 import { isKeyCountGreater } from '../../util/isEmptyObject';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
 import { doesAccountSupportWalletConnectPay } from '../../util/walletConnectPay';
@@ -236,12 +238,15 @@ function WalletConnectPayOptionSelectionModal({
 
       if (fiatAmount) {
         const value = toDecimal(BigInt(fiatAmount.value), fiatAmount.decimals);
+        const fiatSymbol = getShortCurrencySymbol(fiatAmount.tokenId);
+        const isSymbolAtStart = getIsCurrencySymbolAtStart(fiatSymbol);
 
         return (
           <HeroAmount
             value={value}
             decimals={fiatAmount.decimals}
-            prefix={getShortCurrencySymbol(fiatAmount.tokenId)}
+            prefix={isSymbolAtStart ? fiatSymbol : undefined}
+            suffix={isSymbolAtStart ? undefined : fiatSymbol}
             baseCurrencyValue={formatInBaseCurrency(value, fiatAmount.tokenId, baseCurrency, currencyRates)}
           />
         );

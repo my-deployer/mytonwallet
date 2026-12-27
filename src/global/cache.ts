@@ -1,7 +1,7 @@
 import { getIsHeavyAnimating, onFullyIdle } from '../lib/teact/teact';
 import { addCallback, removeCallback } from '../lib/teact/teactn';
 
-import type { ApiActivity, ApiChain, ApiPriceHistoryPeriod } from '../api/types';
+import type { ApiActivity, ApiChain, ApiNft, ApiPriceHistoryPeriod } from '../api/types';
 import type {
   Account,
   AccountState,
@@ -22,10 +22,15 @@ import {
   GLOBAL_STATE_CACHE_DISABLED,
   GLOBAL_STATE_CACHE_KEY,
   MAIN_ACCOUNT_ID,
+  TOKEN_MIGRATION_JOURNAL_KEY,
   TONCOIN,
 } from '../config';
 import { buildAccountId, parseAccountId } from '../util/account';
-import { getActivityTokenIds, getIsActivityPending, getIsTxIdLocal } from '../util/activities';
+import { migrateAccountChains, migrateAccountTypes } from '../util/accountChains';
+import { getIsTabReplaced } from '../util/activeTabMonitor';
+import {
+  getActivityTokenIds, getIsActivityPending, getIsTxIdLocal, getPendingBalanceDeposit,
+} from '../util/activities';
 import { bigintReviver } from '../util/bigint';
 import { getTokenInfo } from '../util/chain';
 import { sanitizeCurrencyRates } from '../util/currencyRates';
@@ -33,6 +38,7 @@ import isEmptyObject from '../util/isEmptyObject';
 import {
   cloneDeep, filterValues, mapValues, omit, pick, pickTruthy, unique,
 } from '../util/iteratees';
+import { logDebugError } from '../util/logs';
 import { normalizeNftAddress } from '../util/nft';
 import {
   clearPoisoningCache,
@@ -48,6 +54,7 @@ import {
   restoreDeferredTokenReferences,
 } from '../util/tokenIdMigration';
 import { IS_ELECTRON } from '../util/windowEnvironment';
+import { getYearRecapYear } from '../util/yearRecap';
 import { getUiAddon } from '../addons';
 import { getIsCardMintPending } from './helpers/mintCard';
 import { getIsTokenDetailsFresh } from './helpers/tokenDetails';
@@ -63,6 +70,29 @@ const STAKING_HISTORY_LIMIT = 30;
 
 const updateCacheThrottled = throttle(() => onFullyIdle(() => updateCache()), UPDATE_THROTTLE, false);
 export const persistCache = () => updateCache(true);
+
+// my.tt discards the temporary account. Keep only the last public card in this tab across a reload.
+const EXPLORER_CARD_KEY = 'explorerPublicCard';
+
+export function cacheExplorerCard(card?: ApiNft) {
+  try {
+    if (card) sessionStorage.setItem(EXPLORER_CARD_KEY, JSON.stringify(card));
+    else sessionStorage.removeItem(EXPLORER_CARD_KEY);
+  } catch {
+    // The browser may have disabled storage.
+  }
+}
+
+export function loadExplorerCard(ownerAddress: string) {
+  try {
+    const value = sessionStorage.getItem(EXPLORER_CARD_KEY);
+    if (!value) return undefined;
+    const card = JSON.parse(value) as ApiNft;
+    return card.ownerAddress === ownerAddress && Number.isSafeInteger(card.metadata?.mtwCardId) ? card : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 let isCaching = false;
 let unsubscribeFromBeforeUnload: NoneToVoidFunction | undefined;
@@ -83,20 +113,41 @@ export function initCache() {
       clearCaching();
       localStorage.removeItem(GLOBAL_STATE_CACHE_KEY);
       localStorage.removeItem(TOKEN_MIGRATION_JOURNAL_KEY);
+    } else if (isCaching) {
+      persistAccountList();
     }
   });
 
   addActionHandler('cancelCaching', clearCaching);
 }
 
+/** The SDK has already saved its own list, and the app may close before the throttled update */
+function persistAccountList() {
+  try {
+    persistCache();
+  } catch (err) {
+    logDebugError('persistAccountList', err);
+  }
+}
+
 function setupCaching() {
-  if (isCaching) return;
+  if (isCaching) {
+    persistAccountList();
+    return;
+  }
 
   isCaching = true;
 
   addCallback(updateCacheThrottled);
-  unsubscribeFromBeforeUnload = onBeforeUnload(persistCache, true);
+  unsubscribeFromBeforeUnload = onBeforeUnload(persistCacheOnUnload, true);
   window.addEventListener('blur', persistCache);
+
+  persistCache();
+}
+
+function persistCacheOnUnload() {
+  // The state of a replaced tab is older than the one the later tab has saved
+  if (getIsTabReplaced()) return;
 
   persistCache();
 }
@@ -113,7 +164,6 @@ function clearCaching() {
 
 // The aliases read for the launch, or undefined when it goes without them
 let legacyAliases: Record<string, string> | undefined;
-const TOKEN_MIGRATION_JOURNAL_KEY = `${GLOBAL_STATE_CACHE_KEY}:token-id-migration`;
 // The token ID migration takes the cache to this version
 const TOKEN_ID_MIGRATION_STATE_VERSION = 68;
 const STATE_VERSION_REGEX = /"stateVersion":(\d+)/;
@@ -253,7 +303,7 @@ export function loadCache(initialState: GlobalState): GlobalState {
         restoredByTokenId: reduceTokenPriceHistory([cached.tokenPriceHistory?.byTokenId ?? {}], TIME_RANGES),
       };
       cached.tokenDetails = reduceTokenDetails(cached.tokenDetails?.byTokenId ?? {}, cached.settings.langCode);
-      loadMemoryCache(cached);
+      updatePoisoningCacheFromGlobalState(cached);
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error(err);
@@ -267,6 +317,19 @@ export function loadCache(initialState: GlobalState): GlobalState {
     ...preloadedData,
     ...cached,
   };
+
+  // Only a matching public profile can supply the background of a view wallet
+  for (const [id, account] of Object.entries(merged.accounts?.byId ?? {})) {
+    const settings = merged.settings.byAccountId[id];
+    if (!settings?.cardBackgroundNft) continue;
+    if (account.type === 'view'
+      ? !settings.publicCardOwner || account.byChain.ton?.address !== settings.publicCardOwner
+      || parseAccountId(id).network !== 'mainnet'
+      : settings.publicCardOwner) {
+      delete settings.cardBackgroundNft;
+      delete settings.publicCardOwner;
+    }
+  }
 
   // The token screen is restored from the cache while the transfer form is not
   return clearCurrentTransfer(merged);
@@ -602,10 +665,8 @@ function migrateCache(cached: any, initialState: GlobalState) {
   }
 
   if (cached.stateVersion === 36) {
-    for (const account of Object.values<any>(cached.accounts?.byId ?? {})) {
-      account.type = (account as { isHardware?: boolean }).isHardware ? 'hardware' : 'mnemonic';
-      delete (account as { isHardware?: boolean }).isHardware;
-    }
+    if (cached.accounts) migrateAccountTypes(cached.accounts.byId);
+
     cached.stateVersion = 37;
   }
 
@@ -643,27 +704,7 @@ function migrateCache(cached: any, initialState: GlobalState) {
   if (cached.stateVersion === 45) {
     clearActivities();
 
-    if (cached.accounts) {
-      for (const _account of Object.values<any>(cached.accounts.byId)) {
-        const account = _account as Account & {
-          addressByChain?: Partial<Record<ApiChain, string>>;
-          domainByChain?: Partial<Record<ApiChain, string>>;
-          isMultisigByChain?: Partial<Record<ApiChain, boolean>>;
-        };
-
-        if (account.byChain) continue; // The migration has passed already
-
-        account.byChain = mapValues(account.addressByChain ?? {}, (address, chain) => ({
-          address,
-          domain: account.domainByChain?.[chain as ApiChain],
-          isMultisig: account.isMultisigByChain?.[chain as ApiChain] || undefined,
-        }));
-
-        delete account.addressByChain;
-        delete account.domainByChain;
-        delete account.isMultisigByChain;
-      }
-    }
+    if (cached.accounts) migrateAccountChains(cached.accounts.byId);
 
     cached.stateVersion = 46;
   }
@@ -688,11 +729,6 @@ function migrateCache(cached: any, initialState: GlobalState) {
     }
 
     cached.stateVersion = 47;
-  }
-
-  if (cached.stateVersion === 47) {
-    cached.pushNotifications.enabledAccounts = Object.keys(cached.pushNotifications.enabledAccounts ?? {});
-    cached.stateVersion = 48;
   }
 
   if (cached.stateVersion <= 49) {
@@ -885,10 +921,6 @@ function migrateCache(cached: any, initialState: GlobalState) {
   // When adding migration here, increase `STATE_VERSION`
 }
 
-function loadMemoryCache(cached: GlobalState) {
-  updatePoisoningCacheFromGlobalState(cached);
-}
-
 const getUsedTokenIds = (reducedGlobal: GlobalState): string[] => {
   const usedTokenIds = new Set<string>(Object.keys(getTokenInfo()));
 
@@ -981,8 +1013,6 @@ function updateCache(force?: boolean) {
       // The temporary account is correctly removed from the state during the initialization phase
       'currentTemporaryViewAccountId',
       'stateVersion',
-      'restrictions',
-      'pushNotifications',
       'isFullscreen',
       'isManualLockActive',
       'stakingDefault',
@@ -992,7 +1022,10 @@ function updateCache(force?: boolean) {
       // The SDK starts before the backend config comes, and starts with what the config said last
       'isTransportEnabled',
       'isLegacyCoreMigrationCompleted',
+      'apiStateVersion',
     ]),
+    // A feature stays hidden until the backend names it in this launch
+    restrictions: omit(global.restrictions, ['enabledFeatures']),
     accounts: {
       byId: accountsById,
     },
@@ -1116,12 +1149,19 @@ function reduceByAccountId(global: GlobalState) {
       'perpsReceipts',
       'mfaRecovery',
       'recentTokenIds',
+      'recentPerpsAssetIds',
       'searchHistory',
+      'searchSelections',
     ]);
 
     if (state.cardMintSubmittedAt !== undefined && getIsCardMintPending(state.cardMintSubmittedAt)) {
       acc[accountId].cardMintSubmittedAt = state.cardMintSubmittedAt;
       acc[accountId].cardMintPriorResultIds = state.cardMintPriorResultIds;
+    }
+
+    // The recap of a season that is over never shows again
+    if (state.yearRecap?.recap.year === getYearRecapYear()) {
+      acc[accountId].yearRecap = state.yearRecap;
     }
 
     if (state.perps?.snapshot || state.perps?.hasActivityHistory !== undefined) {
@@ -1172,8 +1212,8 @@ function reducePortfolio(portfolio: PortfolioState, accountIds: string[]): Portf
   };
 }
 
-function reduceAccountBalances(balances?: AccountState['balances'], tokenIds?: string[]) {
-  if (!balances?.byTokenId || !tokenIds) return balances;
+function reduceAccountBalances(balances: AccountState['balances'], tokenIds: string[]) {
+  if (!balances?.byTokenId) return balances;
 
   return {
     ...balances,
@@ -1181,24 +1221,28 @@ function reduceAccountBalances(balances?: AccountState['balances'], tokenIds?: s
   };
 }
 
-function reduceAccountActivities(activities?: AccountState['activities'], tokenIds?: string[]) {
+function reduceAccountActivities(activities: AccountState['activities'], tokenIds: string[]) {
   const {
     idsByTokenId, newestActivitiesByTokenId, byId, idsMain,
   } = activities || {};
-  if (!tokenIds || !idsByTokenId || !byId || !idsMain) return undefined;
+  if (!byId) return undefined;
+  const waitingIds = Object.values(byId).filter(getPendingBalanceDeposit).map(({ id }) => id);
+  if ((!idsByTokenId || !idsMain) && !waitingIds.length) return undefined;
 
-  const reducedIdsMain = pickVisibleActivities(idsMain, byId);
-  const reducedIdsByTokenId = mapValues(pickTruthy(idsByTokenId, tokenIds), (ids) => pickVisibleActivities(ids, byId));
+  const reducedIdsMain = pickVisibleActivities(idsMain ?? [], byId);
+  const reducedIdsByTokenId = mapValues(pickTruthy(idsByTokenId ?? {}, tokenIds),
+    (ids) => pickVisibleActivities(ids, byId));
 
   const reducedNewestActivitiesByTokenId = newestActivitiesByTokenId
     ? pick(newestActivitiesByTokenId, tokenIds)
     : undefined;
 
   const reducedIds = Object.values(reducedIdsByTokenId).concat(reducedIdsMain).flat();
-  const reducedById = pick(byId, reducedIds);
+  const reducedById = pick(byId, [...reducedIds, ...waitingIds]);
 
   return {
     byId: reducedById,
+    ...(waitingIds.length > 0 && { localActivityIds: waitingIds.filter(getIsTxIdLocal) }),
     idsMain: reducedIdsMain,
     idsByTokenId: reducedIdsByTokenId,
     newestActivitiesByTokenId: reducedNewestActivitiesByTokenId,
@@ -1231,7 +1275,7 @@ function pickVisibleActivities(ids: string[], byId: Record<string, ApiActivity>)
   ids
     .filter((id) => shouldCacheActivity(id, byId))
     .forEach((id) => {
-      if (visibleIdCount === ACTIVITIES_LIMIT) return;
+      if (visibleIdCount >= ACTIVITIES_LIMIT && !getPendingBalanceDeposit(byId[id])) return;
 
       if (!byId[id].shouldHide) {
         visibleIdCount += 1;
@@ -1245,7 +1289,5 @@ function pickVisibleActivities(ids: string[], byId: Record<string, ApiActivity>)
 
 function shouldCacheActivity(id: string, byId: Record<string, ApiActivity>) {
   const activity = byId[id];
-  return activity
-    && !getIsTxIdLocal(id)
-    && !getIsActivityPending(activity);
+  return activity && (getPendingBalanceDeposit(activity) || (!getIsTxIdLocal(id) && !getIsActivityPending(activity)));
 }

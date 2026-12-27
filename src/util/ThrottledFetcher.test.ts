@@ -1,4 +1,4 @@
-import { TONAPIIO_MAINNET_URL } from '../config';
+import { TONAPIIO_MAINNET_URL, UTXO_MAINNET_RPC_URL } from '../config';
 import { createUrgentFetchDemand, FetchDemand } from './fetchDemand';
 import { withFetchDemandCacheAsync } from './withCacheAsync';
 
@@ -152,6 +152,35 @@ describe('ThrottledFetcher', () => {
       retries: 6,
       fallbackRetryAfterMs: 5000,
     });
+  });
+
+  it('should apply the provider retry policy to utxoapi origins', () => {
+    expect(getProviderFetchRetryPolicy(`${UTXO_MAINNET_RPC_URL}/bitcoin/v2/api/v2/utxo/bc1qaddress`)).toEqual({
+      retries: 6,
+      fallbackRetryAfterMs: 5000,
+    });
+  });
+
+  it('spaces the requests of every UTXO chain on one utxoapi queue', async () => {
+    const fetchMock = global.fetch as jest.Mock;
+    fetchMock.mockResolvedValue({ status: 200, ok: true, headers: { get: () => undefined } } as unknown as Response);
+
+    const requests = ['bitcoin', 'dogecoin', 'zcash'].map((chain) => (
+      fetchWithThrottledProvider(`${UTXO_MAINNET_RPC_URL}/${chain}/v2/api/v2/utxo/address`)
+    ));
+
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(24);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await jest.advanceTimersByTimeAsync(25);
+    await Promise.all(requests);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('removes a cancelled request from the queue without poisoning later requests', async () => {

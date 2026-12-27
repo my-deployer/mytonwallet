@@ -1,12 +1,18 @@
 package io.mywallet.app_air.uisend.send
 
 import io.mywallet.app_air.walletbasecontext.models.MBaseCurrency
+import io.mywallet.app_air.walletcore.TONCOIN_TOKEN_ID
+import io.mywallet.app_air.walletcore.models.AccountMfa
 import io.mywallet.app_air.walletcore.models.MAccount
+import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
+import io.mywallet.app_air.walletcore.moshi.ApiTokenWithPrice
 import io.mywallet.app_air.walletcore.moshi.IApiToken
 import java.math.BigDecimal
 import java.math.BigInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SendViewModelInputTest {
@@ -214,6 +220,99 @@ class SendViewModelInputTest {
         assertEquals("ton-address", destination)
     }
 
+    // With the check off, Max of 3 TON is broadcast once 1 nanoton arrives after review: the SDK then adds the fee of
+    // 0.00105 TON to the amount, which the balance no longer covers. No E2E case can change the balance during review.
+    @Test
+    fun tonMaxKeepsTheFeeCheckAtSubmission() {
+        val preparation = SendViewModel.transferPreparation(
+            tonDraft(isMax = true),
+            enclaveToken = ""
+        )
+
+        val options = (preparation as SendViewModel.TransferPreparation.Ready).options
+        assertEquals(BigInteger("3000000000"), options.amount)
+        assertEquals(false, options.isAmountExact)
+        assertEquals(false, options.noFeeCheck)
+    }
+
+    // Without the SDK's refill fee a typed whole balance of a two-factor wallet keeps Continue disabled, and no E2E
+    // wallet has two-factor protection to catch it
+    @Test
+    fun typedWholeBalanceOfTwoFactorTonWalletIsPricedAsNotExact() {
+        val balance = BigInteger("1001464057")
+        val twoFactorWallet = account(mapOf("ton" to "ton-address"), mfaAddress = "mfa-extension")
+        fun isDraftExact(
+            input: SendViewModel.InputStateRaw,
+            account: MAccount = twoFactorWallet,
+            chain: String = "ton",
+            isNativeToken: Boolean = true,
+            amount: BigInteger = balance
+        ) = SendViewModel.isDraftAmountExact(
+            input = input,
+            chain = chain,
+            isNativeToken = isNativeToken,
+            amount = amount,
+            balance = balance,
+            account = account
+        )
+        val typed = SendViewModel.InputStateRaw(amount = "1.001464057")
+
+        assertFalse(isDraftExact(typed))
+        assertTrue(isDraftExact(typed, account = account(mapOf("ton" to "ton-address"))))
+        assertTrue(isDraftExact(typed.copy(comment = "note")))
+        assertTrue(isDraftExact(typed.copy(stateInit = "te6cckEBAQEAAgAAAEysuc0=")))
+        assertTrue(isDraftExact(typed, chain = "bitcoin"))
+        assertTrue(isDraftExact(typed, isNativeToken = false))
+        assertTrue(isDraftExact(typed, amount = balance - BigInteger.ONE))
+        assertTrue(isDraftExact(typed.copy(isAmountExact = true)))
+        assertFalse(
+            isDraftExact(typed.copy(isMax = true), account = account(mapOf("ton" to "ton-address")))
+        )
+    }
+
+    private fun tonDraft(isMax: Boolean): SendViewModel.DraftResult.Result {
+        val ton = ApiTokenWithPrice(
+            name = "Toncoin",
+            symbol = "TON",
+            tokenId = TONCOIN_TOKEN_ID,
+            decimals = 9,
+            chain = "ton",
+            priceUsd = null,
+            percentChange24h = null
+        )
+        val request = SendViewModel.InputStateFull.Complete(
+            wallet = SendViewModel.CurrentWalletState(
+                accountId = "account-id",
+                balances = mapOf(TONCOIN_TOKEN_ID to BigInteger("3000000000"))
+            ),
+            input = SendViewModel.InputStateRaw(
+                destination = "recipient-address",
+                amount = "3",
+                isMax = isMax
+            ),
+            token = ton,
+            chain = MBlockchain.ton,
+            tokenNative = ton,
+            baseCurrency = MBaseCurrency.USD
+        )
+        return SendViewModel.DraftResult.Result(
+            request = request,
+            fee = BigInteger("1050000"),
+            addressName = null,
+            isScam = null,
+            resolvedAddress = "recipient-address",
+            isToAddressNew = null,
+            isBounceable = null,
+            isMemoRequired = null,
+            diesel = null,
+            dieselAmount = null,
+            explainedFee = null,
+            showingFee = null,
+            maxToSend = null,
+            dieselStatus = null
+        )
+    }
+
     private fun token() = object : IApiToken {
         override val tokenId = "test"
         override val decimals = 9
@@ -229,10 +328,16 @@ class SendViewModelInputTest {
     private fun account(
         addresses: Map<String, String>,
         accountId: String = "account-id",
-        name: String = "Wallet"
+        name: String = "Wallet",
+        mfaAddress: String? = null
     ) = MAccount(
         accountId = accountId,
-        byChain = addresses.mapValues { MAccount.AccountChain(address = it.value) },
+        byChain = addresses.mapValues { (chain, address) ->
+            MAccount.AccountChain(
+                address = address,
+                mfa = mfaAddress?.takeIf { chain == "ton" }?.let { AccountMfa(it) }
+            )
+        },
         name = name,
         accountType = MAccount.AccountType.MNEMONIC,
         importedAt = null,

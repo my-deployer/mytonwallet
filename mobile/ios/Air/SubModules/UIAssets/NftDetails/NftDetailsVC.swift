@@ -1,6 +1,5 @@
 import ContextMenuKit
 import Kingfisher
-import Photos
 import SwiftUI
 import UIKit
 import UIComponents
@@ -138,10 +137,10 @@ public class NftDetailsVC: NftDetailsBaseVC {
     }
 
     override func nftDetailsDidSetActiveModel(_ model: NftDetailsItemModel) {
-        guard let nft = resolveNft(for: model), nft.isMwCard, isOwnedByAccount(nft) else {
+        guard let nft = resolveNft(for: model), nft.isMyWalletCard, isOwnedByAccount(nft) else {
             return
         }
-        MwCardImagePreloader.preload(nft)
+        MyWalletCardImagePreloader.preload(nft)
     }
         
     override func ntfDetailsOnConfigureAction(forModel model: NftDetailsItemModel, action: NftDetailsItemModel.Action) -> NftDetailsActionConfig? {
@@ -149,10 +148,10 @@ public class NftDetailsVC: NftDetailsBaseVC {
         
         switch action {
         case .wear:
-            guard nft.isMwCard, isOwnedByAccount(nft) else { return nil }
+            guard nft.isMyWalletCard, isOwnedByAccount(nft) else { return nil }
             return .init(
                 onMenuConfiguration: { [accountId] in
-                    MwCardWearMenu.makeConfiguration(accountId: accountId, nft: nft, source: "nftDetails")
+                    MyWalletCardWearMenu.makeConfiguration(accountId: accountId, nft: nft, source: "nftDetails")
                 }
             )
         case .send:
@@ -206,6 +205,18 @@ public class NftDetailsVC: NftDetailsBaseVC {
                         )
                     }
                     
+                    if let returnCard = makeTestCardReturnAction(accountContext: accountContext, nftId: nft.id) {
+                        items.append(
+                            .action(
+                                ContextMenuAction(
+                                    title: lang("Return Test Card"),
+                                    icon: .system("arrow.uturn.backward"),
+                                    handler: returnCard
+                                )
+                            )
+                        )
+                    }
+
                     if isOwned, nft.isLinkableDns, !nft.isOnSale, accountType != .view {
                         let linkedAddress = accountContext.domains.linkedAddressByAddress[nft.address]?.nilIfEmpty
                         let title = linkedAddress == nil ? lang("Link to Wallet") : lang("Change Linked Wallet")
@@ -395,35 +406,10 @@ public class NftDetailsVC: NftDetailsBaseVC {
             guard let self else { return }
             defer { isSavingToPhotos = false }
 
-            let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-            guard status == .authorized || status == .limited else {
-                showAlert(
-                    title: lang("Permission Denied"),
-                    text: lang("Allow access to Photos in Settings to save NFT images."),
-                    button: lang("Settings"),
-                    buttonPressed: {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    },
-                    secondaryButton: lang("Cancel")
-                )
-                return
+            let isSaved = await saveToPhotos(deniedText: lang("Allow access to Photos in Settings to save NFT images.")) {
+                [try await KingfisherManager.shared.retrieveImage(with: imageUrl).image]
             }
-
-            do {
-                let result = try await KingfisherManager.shared.retrieveImage(with: imageUrl)
-                try await PHPhotoLibrary.shared().performChanges {
-                    PHAssetChangeRequest.creationRequestForAsset(from: result.image)
-                }
-                AppActions.showToast(icon: .symbolImage("checkmark"), message: lang("Image Saved"))
-            } catch {
-                showAlert(
-                    title: lang("Error"),
-                    text: lang("Could not save the image. Please try again."),
-                    button: lang("OK")
-                )
-            }
+            if isSaved { AppActions.showToast(icon: .symbolImage("checkmark"), message: lang("Image Saved")) }
         }
     }
 

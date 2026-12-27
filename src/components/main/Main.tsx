@@ -43,6 +43,7 @@ import useLastCallback from '../../hooks/useLastCallback';
 import usePreventPinchZoomGesture from '../../hooks/usePreventPinchZoomGesture';
 import useShowTransition from '../../hooks/useShowTransition';
 import useTimeout from '../../hooks/useTimeout';
+import useYearRecapStories from '../yearRecap/hooks/useYearRecapStories';
 
 import LinkingDomainModal from '../domain/LinkingDomainModal';
 import RenewDomainModal from '../domain/RenewDomainModal';
@@ -77,6 +78,8 @@ import styles from './Main.module.scss';
 
 interface OwnProps {
   accountId?: string;
+  /** Whether this is the screen in front, not one that stays rendered under another screen or beside an open section */
+  isActive?: boolean;
 }
 
 type StateProps = {
@@ -109,6 +112,7 @@ const TOKEN_DETAILS_PRELOAD_INTERVAL = 60000; // 1 min
 
 function Main({
   accountId,
+  isActive,
   stakingState,
   isTestnet,
   isViewMode,
@@ -139,7 +143,6 @@ function Main({
   const lang = useLang();
   const portraitContainerRef = useRef<HTMLDivElement>();
   const landscapeContainerRef = useRef<HTMLDivElement>();
-  const navBarAndWalletListRef = useRef<HTMLDivElement>();
   const sidebarRef = useRef<HTMLDivElement>();
   const agentReselectRef = useRef<NoneToVoidFunction>();
   const newsReselectRef = useRef<NoneToVoidFunction>();
@@ -162,15 +165,20 @@ function Main({
 
   // After the scroll reset above, so that each region measures where it ends up for the new account.
   // Every region takes the same key, as the crossfade starts once all of them are ready.
-  const contentKey = getAccountContentKey(accountId, isWalletLoading);
+  const contentKey = getAccountContentKey(isWalletLoading, accountId);
   const accountContentRef = useAccountContentFade(contentKey);
   const accountHeaderRef = useAccountContentFade(contentKey);
-  const accountListRef = useAccountContentFade(contentKey);
-  const accountNavRef = useAccountContentFade(contentKey);
+  const navBarAndWalletListRef = useAccountContentFade(contentKey);
   const accountActionsRef = useAccountContentFade(contentKey);
   const accountNoticesRef = useAccountContentFade(contentKey);
   const portraitContentRef = useAccountContentFade(contentKey);
   const homeBannersRef = useAccountContentFade(contentKey);
+
+  // Stands over both layouts, so that turning the device leaves the stories open
+  const {
+    bannerRef: yearRecapBannerRef, isOpening: isYearRecapOpening, shownYear: shownYearRecapYear,
+    openStories: openYearRecap, renderStories,
+  } = useYearRecapStories(accountId, isActive);
 
   usePreventPinchZoomGesture(isMediaViewerOpen);
 
@@ -217,7 +225,7 @@ function Main({
 
     animateContentShift(
       isPortrait ? portraitContentRef.current! : navBarAndWalletListRef.current!,
-      getScrollContainerClosestSelector(true, isPortrait)!,
+      getScrollContainerClosestSelector(isPortrait),
       prevHeight - nextHeight,
     );
   });
@@ -227,7 +235,7 @@ function Main({
 
     animateContentShift(
       homeBannersRef.current!,
-      getScrollContainerClosestSelector(true, isPortrait)!,
+      getScrollContainerClosestSelector(isPortrait),
       prevHeight - nextHeight,
     );
     handleBannersHeightChange(prevHeight, nextHeight);
@@ -278,7 +286,14 @@ function Main({
         </div>
 
         <div ref={homeBannersRef} className={styles.accountRegion} inert={isAccountInert}>
-          <HomeBanners onHeightChange={handleBannersHeightChange} />
+          <HomeBanners
+            isActive={isActive}
+            yearRecapBannerRef={yearRecapBannerRef}
+            isYearRecapOpening={isYearRecapOpening}
+            shownYearRecapYear={shownYearRecapYear}
+            onYearRecapOpen={openYearRecap}
+            onHeightChange={handleBannersHeightChange}
+          />
         </div>
       </>
     );
@@ -343,10 +358,10 @@ function Main({
           {renderNoticesAndBanners()}
 
           <div ref={navBarAndWalletListRef} inert={isAccountInert}>
-            <div ref={accountNavRef} className={styles.accountRegion}>
+            <div className={styles.accountRegion}>
               <LandscapeNavBar onTabReselect={handleTabReselect} />
             </div>
-            <div ref={accountListRef} className={styles.accountRegion}>
+            <div className={styles.accountRegion}>
               <WalletList />
             </div>
           </div>
@@ -408,6 +423,7 @@ function Main({
       <LinkingDomainModal key={accountId} />
       <PromotionModal key={accountId} />
       <AccountSelectorModal key={accountId} />
+      {renderStories()}
     </>
   );
 }

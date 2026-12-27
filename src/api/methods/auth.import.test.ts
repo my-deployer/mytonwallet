@@ -8,8 +8,10 @@ import { ApiCommonError, ApiTransactionError } from '../types';
 
 import Deferred from '../../util/Deferred';
 import { logDebugError } from '../../util/logs';
+import { pause } from '../../util/schedulers';
+import { isBackendAuthTokenValid } from '../chains/ton/backendAuth';
 import {
-  fetchStoredAccounts, getCurrentAccountId, removeAccountValue, removeNetworkAccountsValue,
+  fetchMaybeStoredAccount, fetchStoredAccounts, getCurrentAccountId, removeAccountValue, removeNetworkAccountsValue,
 } from '../common/accounts';
 import { getEnvironment } from '../environment';
 import { ApiServerError } from '../errors';
@@ -17,17 +19,30 @@ import { storage } from '../storages';
 import { activateAccount, deactivateAllAccounts } from './accounts';
 import { resetAgentV2 } from './agentV2Lifecycle';
 import {
-  clearStorageForExplorerMode, importMnemonic, removeAccount, removeNetworkAccounts, resetAccounts,
+  clearStorageForExplorerMode, importMnemonic, importViewAccount, removeAccount, removeNetworkAccounts, resetAccounts,
 } from './auth';
 import { removeAccountDapps, removeAllDapps, removeNetworkDapps } from './dapps';
-import { isBackendAuthTokenValid } from './other';
 import { removeAllPollingAccounts, removePollingAccount } from './polling';
+import { runPendingWalletCleanups } from './walletCleanup';
 
 const ADDON_STORAGE_KEY = 'extraOrders' as StorageKey;
+const mockOnAccountRemoved = jest.fn();
 
+jest.mock('../../config', () => ({ ...jest.requireActual('../../config'), IS_AIR_APP: false, IS_HEADLESS: false }));
+// Discovery repeats after a pause, which the tests skip
+jest.mock('../../util/schedulers', () => ({
+  ...jest.requireActual('../../util/schedulers'),
+  pause: jest.fn(() => Promise.resolve()),
+}));
 jest.mock('../common/operations', () => ({ removeOperations: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('../common/longOperations', () => ({
+  clearLongOperations: jest.fn().mockResolvedValue(undefined),
+  removeLongOperations: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock('../addons', () => ({
-  getApiAddon: () => ({ storageKeys: ['extraOrders'], storageNetwork: 'mainnet' }),
+  getApiAddon: () => ({
+    storageKeys: ['extraOrders'], storageNetwork: 'mainnet', onAccountRemoved: mockOnAccountRemoved,
+  }),
 }));
 jest.mock('idb-keyval', () => {
   const items = new Map();
@@ -54,10 +69,10 @@ jest.mock('../chains', () => ({
   __esModule: true,
   default: {
     solana: {
-      getWalletFromBip39Mnemonic: jest.fn(),
+      getWalletFromBip39Seed: jest.fn(),
     },
     ton: {
-      getWalletFromBip39Mnemonic: jest.fn(),
+      getWalletFromBip39Seed: jest.fn(),
       dns: {
         clearCache: jest.fn(() => jest.requireActual('../chains/ton/domains').clearDnsCache()),
       },
@@ -68,7 +83,7 @@ jest.mock('../chains', () => ({
     },
     arc: {
       getDefaultDerivation: jest.fn().mockReturnValue({ path: 'arc-path', index: 0 }),
-      getWalletFromBip39Mnemonic: jest.fn(),
+      getWalletFromBip39Seed: jest.fn(),
     },
   },
 }));
@@ -94,6 +109,7 @@ jest.mock('../chains/ton', () => ({
 
 jest.mock('../common/mnemonic', () => ({
   validateBip39Mnemonic: jest.fn(),
+  mnemonicToBip39Seed: jest.fn(() => new Uint8Array(64)),
   encryptMnemonic: jest.fn().mockResolvedValue('encrypted'),
   decryptMnemonic: jest.fn().mockResolvedValue(['word']),
   generateBip39Mnemonic: jest.fn(),
@@ -103,13 +119,14 @@ jest.mock('../common/mnemonic', () => ({
 jest.mock('../common/accounts', () => ({
   getNewAccountId: jest.fn(),
   setAccountValue: jest.fn(),
-  getAccountChains: jest.fn().mockReturnValue({}),
+  getAccountIds: jest.fn().mockResolvedValue([]),
   fetchStoredAccount: jest.fn(),
   fetchMaybeStoredAccount: jest.fn(),
   fetchStoredAccounts: jest.fn().mockResolvedValue({}),
   fetchStoredChainAccount: jest.fn(),
   getCurrentAccountId: jest.fn(),
   removeAccountValue: jest.fn().mockResolvedValue(undefined),
+  removeAllAccounts: jest.requireActual('../common/accounts').removeAllAccounts,
   removeNetworkAccountsValue: jest.fn().mockResolvedValue(undefined),
   updateStoredAccount: jest.fn(),
   updateStoredWallet: jest.fn(),
@@ -171,12 +188,17 @@ const ton = require('../chains/ton') as {
 };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const chains = require('../chains').default as {
-  ton: { getWalletFromBip39Mnemonic: jest.Mock; dns: { clearCache: jest.Mock } };
-  arc: { getWalletFromBip39Mnemonic: jest.Mock };
-  solana: { getWalletFromBip39Mnemonic: jest.Mock };
+  ton: { getWalletFromBip39Seed: jest.Mock; dns: { clearCache: jest.Mock } };
+  arc: { getWalletFromBip39Seed: jest.Mock };
+  solana: { getWalletFromBip39Seed: jest.Mock };
 };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { validateBip39Mnemonic } = require('../common/mnemonic') as { validateBip39Mnemonic: jest.Mock };
+const { reportWalletAdded } = require('../common/walletEvents') as { reportWalletAdded: jest.Mock };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { validateBip39Mnemonic, mnemonicToBip39Seed } = require('../common/mnemonic') as {
+  validateBip39Mnemonic: jest.Mock;
+  mnemonicToBip39Seed: jest.Mock;
+};
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { setAccountValue, getNewAccountId } = require('../common/accounts') as {
   setAccountValue: jest.Mock;
@@ -218,11 +240,11 @@ describe('importMnemonic', () => {
       derivation: { path: 'ton-path', index: 0 },
     });
     ton.getKeyPairFromStoredMnemonic.mockResolvedValue(ROTATION_SIGNING_KEY_PAIR);
-    chains.ton.getWalletFromBip39Mnemonic.mockResolvedValue([
+    chains.ton.getWalletFromBip39Seed.mockResolvedValue([
       { address: 'EQ-bip39', publicKey: 'pk', version: 'W5', index: 0 },
     ]);
-    chains.arc.getWalletFromBip39Mnemonic.mockResolvedValue([]);
-    chains.solana.getWalletFromBip39Mnemonic.mockResolvedValue([
+    chains.arc.getWalletFromBip39Seed.mockResolvedValue([]);
+    chains.solana.getWalletFromBip39Seed.mockResolvedValue([
       { address: 'solana-address', publicKey: 'solana-pk', index: 0 },
     ]);
     getNewAccountId.mockImplementation((network: string) => Promise.resolve(`0-${network}`));
@@ -258,6 +280,35 @@ describe('importMnemonic', () => {
     expect(setAccountValue).not.toHaveBeenCalled();
   });
 
+  it('reports a mnemonic the app generated as a created wallet and any other as an imported one', async () => {
+    ton.getWalletFromMnemonic.mockResolvedValue({
+      address: 'EQ-ton', publicKey: 'pk', version: 'W5', index: 0, lastTxId: 'tx1',
+    });
+
+    const getDefaultDerivation = jest.fn().mockReturnValue({ path: 'path', index: 0 });
+    Object.assign(chains.ton, { getDefaultDerivation });
+    Object.assign(chains.solana, { getDefaultDerivation });
+
+    await importMnemonic(['mainnet'], DUAL_VALID, true);
+    await importMnemonic(['mainnet'], DUAL_VALID);
+
+    expect(reportWalletAdded.mock.calls.map(([network, , origin]) => [network, origin])).toEqual([
+      ['mainnet', 'created'], ['mainnet', 'imported'],
+    ]);
+    expect(reportWalletAdded.mock.calls[0][1]).toBe(setAccountValue.mock.calls[0][2]);
+  });
+
+  it('reports no wallet for an address the user only views', async () => {
+    Object.assign(chains.ton, {
+      getWalletFromAddress: jest.fn().mockResolvedValue({ wallet: { address: 'EQ-viewed' } }),
+    });
+
+    const result = await importViewAccount('mainnet', { ton: 'EQ-viewed' }, undefined, true);
+
+    expect(result).toEqual(expect.objectContaining({ accountId: '0-mainnet' }));
+    expect(reportWalletAdded).not.toHaveBeenCalled();
+  });
+
   it('imports the TON derivation when its address has on-chain history', async () => {
     ton.getWalletFromMnemonic.mockResolvedValue({
       address: 'EQ-ton', publicKey: 'pk', version: 'W5', index: 0, lastTxId: 'tx1',
@@ -268,6 +319,97 @@ describe('importMnemonic', () => {
     expect(setAccountValue).toHaveBeenCalledWith('0-mainnet', 'accounts', expect.objectContaining({ type: 'ton' }));
     // The client activates the account once it can receive the polling updates
     expect(activateAccount).not.toHaveBeenCalled();
+  });
+
+  it('imports a chain\'s default wallet when its discovery fails, and the other chains as discovered', async () => {
+    ton.validateMnemonic.mockResolvedValue(false);
+    const solanaDefault = { address: 'solana-default', publicKey: 'solana-pk', index: 0 };
+    // A node answering a balance read with a JSON-RPC error, which no chain's transport check knows
+    chains.solana.getWalletFromBip39Seed.mockImplementation((
+      _network: string, _seed: Uint8Array, _derivation: unknown, shouldSkipDiscovery?: boolean,
+    ) => (
+      shouldSkipDiscovery
+        ? Promise.resolve([solanaDefault])
+        : Promise.reject(Object.assign(new Error('Block requested not found'), { code: -32602 }))
+    ));
+
+    const result = await importMnemonic(['mainnet'], ['bip39', 'phrase']);
+
+    // The app warns about the chain, whose funds on another path this import may have missed
+    expect(result).toEqual([expect.objectContaining({ undiscoveredChains: ['solana'] })]);
+    expect(setAccountValue).toHaveBeenCalledWith('0-mainnet', 'accounts', expect.objectContaining({
+      byChain: expect.objectContaining({
+        ton: expect.objectContaining({ address: 'EQ-bip39' }),
+        solana: { ...solanaDefault, chain: 'solana' },
+      }),
+    }));
+    expect(setAccountValue.mock.calls[0][2]).not.toHaveProperty('undiscoveredChains');
+  });
+
+  it('repeats a failed discovery and imports what the repeat finds, with no warning', async () => {
+    ton.validateMnemonic.mockResolvedValue(false);
+    const solanaWallet = { address: 'solana-phantom', publicKey: 'solana-pk', index: 0 };
+    chains.solana.getWalletFromBip39Seed
+      .mockRejectedValueOnce(new Error('Block requested not found'))
+      .mockResolvedValueOnce([solanaWallet]);
+
+    const result = await importMnemonic(['mainnet'], ['bip39', 'phrase']);
+
+    expect(chains.solana.getWalletFromBip39Seed).toHaveBeenCalledTimes(2);
+    expect(pause).toHaveBeenCalledWith(1000);
+    expect(result).toEqual([expect.not.objectContaining({ undiscoveredChains: expect.anything() })]);
+    expect(setAccountValue).toHaveBeenCalledWith('0-mainnet', 'accounts', expect.objectContaining({
+      byChain: expect.objectContaining({ solana: { ...solanaWallet, chain: 'solana' } }),
+    }));
+  });
+
+  it('imports the default wallet of a chain whose node never answers, once its time is up', async () => {
+    jest.useFakeTimers();
+    ton.validateMnemonic.mockResolvedValue(false);
+    const solanaDefault = { address: 'solana-default', publicKey: 'solana-pk', index: 0 };
+    const hungDiscovery = new Deferred<never>();
+    chains.solana.getWalletFromBip39Seed.mockImplementation((
+      _network: string, _seed: Uint8Array, _derivation: unknown, shouldSkipDiscovery?: boolean,
+    ) => (
+      shouldSkipDiscovery ? Promise.resolve([solanaDefault]) : hungDiscovery.promise
+    ));
+
+    try {
+      const importing = importMnemonic(['mainnet'], ['bip39', 'phrase']);
+      await jest.advanceTimersByTimeAsync(59_999);
+      expect(setAccountValue).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(1);
+      expect(await importing).toEqual([expect.objectContaining({ undiscoveredChains: ['solana'] })]);
+
+      hungDiscovery.reject(new Error('Too late'));
+      await jest.runAllTimersAsync();
+      expect(chains.solana.getWalletFromBip39Seed).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('reports no chain when every discovery succeeds', async () => {
+    ton.validateMnemonic.mockResolvedValue(false);
+
+    const result = await importMnemonic(['mainnet'], ['bip39', 'phrase']);
+
+    expect(result).toEqual([expect.not.objectContaining({ undiscoveredChains: expect.anything() })]);
+  });
+
+  it('aborts the import when TON discovery fails, rather than hand over a default TON address', async () => {
+    ton.validateMnemonic.mockResolvedValue(false);
+    chains.ton.getWalletFromBip39Seed.mockRejectedValue(new Error('Unexpected node answer'));
+
+    const result = await importMnemonic(['mainnet'], ['bip39', 'phrase']);
+
+    expect(result).toEqual({ error: ApiCommonError.Unexpected });
+    expect(setAccountValue).not.toHaveBeenCalled();
+    expect(chains.ton.getWalletFromBip39Seed).toHaveBeenCalledTimes(3);
+    expect(chains.ton.getWalletFromBip39Seed).not.toHaveBeenCalledWith(
+      expect.anything(), expect.anything(), expect.anything(), true,
+    );
   });
 
   it('keeps a discovered Telegram Wallet import TON-only instead of grouping other chains with it', async () => {
@@ -285,8 +427,8 @@ describe('importMnemonic', () => {
       index: 0,
       derivation: { path: 'arc-path', index: 0 },
     };
-    chains.ton.getWalletFromBip39Mnemonic.mockResolvedValue([telegramWallet]);
-    chains.arc.getWalletFromBip39Mnemonic.mockResolvedValue([arcWallet]);
+    chains.ton.getWalletFromBip39Seed.mockResolvedValue([telegramWallet]);
+    chains.arc.getWalletFromBip39Seed.mockResolvedValue([arcWallet]);
 
     await importMnemonic(['mainnet'], ['bip39', 'phrase']);
 
@@ -306,9 +448,9 @@ describe('importMnemonic', () => {
     await importMnemonic(['mainnet'], mnemonic);
 
     expect(ton.getWalletFromTelegramRotationMnemonic).toHaveBeenCalledWith('mainnet', mnemonic);
-    expect(chains.ton.getWalletFromBip39Mnemonic).not.toHaveBeenCalled();
-    expect(chains.arc.getWalletFromBip39Mnemonic).not.toHaveBeenCalled();
-    expect(chains.solana.getWalletFromBip39Mnemonic).not.toHaveBeenCalled();
+    expect(chains.ton.getWalletFromBip39Seed).not.toHaveBeenCalled();
+    expect(chains.arc.getWalletFromBip39Seed).not.toHaveBeenCalled();
+    expect(chains.solana.getWalletFromBip39Seed).not.toHaveBeenCalled();
     expect(setAccountValue).toHaveBeenCalledWith('0-mainnet', 'accounts', {
       type: 'bip39',
       byChain: {
@@ -361,7 +503,7 @@ describe('importMnemonic', () => {
     expect(result).toEqual({ error: ApiTransactionError.TelegramWalletPublicKeyMismatch });
     expect(setAccountValue).not.toHaveBeenCalled();
     expect(activateAccount).not.toHaveBeenCalled();
-    expect(chains.ton.getWalletFromBip39Mnemonic).not.toHaveBeenCalled();
+    expect(chains.ton.getWalletFromBip39Seed).not.toHaveBeenCalled();
   });
 
   it('falls back to ordinary BIP39 import when a 24-word mnemonic only looks like Telegram rotation', async () => {
@@ -382,8 +524,9 @@ describe('importMnemonic', () => {
 
     expect(ton.getWalletFromTelegramRotationMnemonic)
       .toHaveBeenCalledWith('mainnet', BIP39_TELEGRAM_ROTATION_COLLISION);
-    expect(chains.ton.getWalletFromBip39Mnemonic)
-      .toHaveBeenCalledWith('mainnet', BIP39_TELEGRAM_ROTATION_COLLISION, undefined);
+    expect(mnemonicToBip39Seed).toHaveBeenCalledWith(BIP39_TELEGRAM_ROTATION_COLLISION);
+    expect(chains.ton.getWalletFromBip39Seed)
+      .toHaveBeenCalledWith('mainnet', expect.any(Uint8Array), undefined, undefined);
     expect(setAccountValue).toHaveBeenCalledWith('0-mainnet', 'accounts', {
       type: 'bip39',
       byChain: {
@@ -432,7 +575,7 @@ describe('importMnemonic', () => {
       .toHaveBeenCalledWith('mainnet', TON_NATIVE_TELEGRAM_ROTATION_COLLISION);
     expect(ton.getWalletFromMnemonic)
       .toHaveBeenCalledWith('mainnet', TON_NATIVE_TELEGRAM_ROTATION_COLLISION);
-    expect(chains.ton.getWalletFromBip39Mnemonic).not.toHaveBeenCalled();
+    expect(chains.ton.getWalletFromBip39Seed).not.toHaveBeenCalled();
     expect(setAccountValue).toHaveBeenCalledWith('0-mainnet', 'accounts', {
       type: 'ton',
       byChain: {
@@ -446,6 +589,34 @@ describe('importMnemonic', () => {
     });
   });
 
+  it('passes a full disk on to Classic, which can name it', async () => {
+    ton.validateMnemonic.mockResolvedValue(false);
+    setAccountValue.mockRejectedValue(new DOMException('The quota has been exceeded.', 'QuotaExceededError'));
+
+    await expect(importMnemonic(['mainnet'], DUAL_VALID)).rejects.toThrow('The quota has been exceeded.');
+  });
+
+  it('passes on to Classic a wallet file that the desktop app cannot use until it restarts', async () => {
+    ton.validateMnemonic.mockResolvedValue(false);
+    setAccountValue.mockRejectedValue(
+      new Error('Error invoking remote method \'write-wallet-storage\': Error: WalletStorage: damaged'),
+    );
+
+    await expect(importMnemonic(['mainnet'], DUAL_VALID)).rejects.toThrow('WalletStorage: damaged');
+  });
+
+  it.each(['IS_AIR_APP', 'IS_HEADLESS'])('answers a full disk with an error object when %s is set', async (flag) => {
+    const buildFlag = jest.replaceProperty(jest.requireMock('../../config'), flag, true);
+    ton.validateMnemonic.mockResolvedValue(false);
+    setAccountValue.mockRejectedValue(new DOMException('The quota has been exceeded.', 'QuotaExceededError'));
+
+    try {
+      await expect(importMnemonic(['mainnet'], DUAL_VALID)).resolves.toEqual({ error: ApiCommonError.Unexpected });
+    } finally {
+      buildFlag.restore();
+    }
+  });
+
   it.each([
     {
       name: 'Solana diagnostic',
@@ -455,7 +626,7 @@ describe('importMnemonic', () => {
     { name: 'non-Error exception', error: 'Unexpected provider response' },
   ])('hides $name without importing partial accounts', async ({ error }) => {
     ton.validateMnemonic.mockResolvedValue(false);
-    chains.solana.getWalletFromBip39Mnemonic.mockImplementation((network: string) => (
+    chains.solana.getWalletFromBip39Seed.mockImplementation((network: string) => (
       network === 'testnet'
         ? Promise.reject(error)
         : Promise.resolve([{ address: 'solana-address', publicKey: 'solana-pk', index: 0 }])
@@ -474,6 +645,7 @@ describe('resetAccounts', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     await idb.clear();
+    await storage.removeItem('pendingWalletCleanups');
   });
 
   it('clears Agent V2 state even when the runtime is disabled', async () => {
@@ -544,6 +716,20 @@ describe('resetAccounts', () => {
     expect(removeAllPollingAccounts).toHaveBeenCalledTimes(hasCurrent ? 0 : 1);
   });
 
+  it('clears the storage for Explorer although its NFT snapshots cannot be removed', async () => {
+    const removedId = '0-ton-mainnet';
+    const currentId = '1-ton-mainnet';
+    const currentAccount = { type: 'view', byChain: {} };
+    await storage.setItem('accounts', { [removedId]: { type: 'view', byChain: {} }, [currentId]: currentAccount });
+    await storage.setItem('currentAccountId', currentId);
+    await idb.set(`${removedId}:ton`, { syncToken: 'removed' });
+    jest.mocked(idb.delMany).mockRejectedValueOnce(new Error('IndexedDB write failed'));
+
+    await expect(clearStorageForExplorerMode()).resolves.toBeUndefined();
+
+    await expect(storage.getItem('accounts')).resolves.toEqual({ [currentId]: currentAccount });
+  });
+
   it('clears DNS caches only after the last account of a network is removed individually', async () => {
     const snapshotKeys = [
       '0-ton-mainnet:ton', '1-ton-mainnet:ton', '2-ton-testnet:ton',
@@ -602,15 +788,49 @@ describe('resetAccounts', () => {
     }
   });
 
-  it('activates the next account when reading remaining accounts fails', async () => {
+  it('keeps the cleanup of a removed account for a retry when the addon cannot remove its data', async () => {
+    jest.mocked(fetchMaybeStoredAccount).mockResolvedValueOnce({ type: 'view', byChain: {} });
+    mockOnAccountRemoved.mockRejectedValueOnce(new Error('Addon storage failed'));
+
+    await expect(removeAccount('0-ton-testnet', '1-ton-mainnet')).resolves.toBeUndefined();
+    expect(await storage.getItem('pendingWalletCleanups'))
+      .toEqual([expect.objectContaining({ scope: 'account', accountId: '0-ton-testnet' })]);
+
+    await runPendingWalletCleanups();
+
+    expect(mockOnAccountRemoved).toHaveBeenCalledTimes(2);
+    expect(await storage.getItem('pendingWalletCleanups')).toBeUndefined();
+  });
+
+  it.each([
+    ['account removal', () => removeAccount('0-ton-testnet', '1-ton-mainnet')],
+    ['network sign-out', () => removeNetworkAccounts('testnet')],
+    ['account reset', resetAccounts],
+  ])('keeps the cleanup of the %s for a retry when its NFT snapshots cannot be removed', async (_name, remove) => {
+    const snapshotKey = '0-ton-testnet:ton';
+    await idb.set(snapshotKey, { syncToken: 'removed' });
+    jest.mocked(idb.delMany).mockRejectedValueOnce(new Error('IndexedDB write failed'));
+
+    await expect(remove()).resolves.toBeUndefined();
+    await expect(idb.get(snapshotKey)).resolves.toEqual({ syncToken: 'removed' });
+    expect(await storage.getItem('pendingWalletCleanups')).toHaveLength(1);
+
+    await runPendingWalletCleanups();
+
+    await expect(idb.get(snapshotKey)).resolves.toBeUndefined();
+    expect(await storage.getItem('pendingWalletCleanups')).toBeUndefined();
+  });
+
+  it('keeps the cleanup for a retry when reading the remaining accounts fails', async () => {
     const error = new Error('Account storage read failed');
     jest.mocked(fetchStoredAccounts).mockRejectedValueOnce(error);
 
     await expect(removeAccount('0-ton-testnet', '1-ton-mainnet')).resolves.toBeUndefined();
 
-    expect(activateAccount).toHaveBeenCalledWith('1-ton-mainnet', undefined, undefined, undefined);
-    expect(chains.ton.dns.clearCache).not.toHaveBeenCalled();
-    expect(logDebugError).toHaveBeenCalledWith('removeAccount: check remaining accounts', error);
+    expect(logDebugError).toHaveBeenCalledWith('cleanRemovedWallets', error);
+    expect(removeAccountDapps).not.toHaveBeenCalled();
+    expect(await storage.getItem('pendingWalletCleanups'))
+      .toEqual([expect.objectContaining({ scope: 'account', accountId: '0-ton-testnet' })]);
   });
 
   it.each([

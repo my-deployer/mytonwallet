@@ -15,7 +15,7 @@ public final class PerpsOperationVC: WViewController, UISheetPresentationControl
     private let operationId: String
     public var followedOperationId: String? { operationId }
     private let onWithdraw: () -> Void
-    private let onReceipt: () -> Void
+    private let onReceipt: (String) -> Void
     private let presentation: PerpsOperationStatusPresentation
     private var compactContentHeight: CGFloat = 264
     private var presentationMode: SheetPresentationMode?
@@ -25,14 +25,14 @@ public final class PerpsOperationVC: WViewController, UISheetPresentationControl
     private lazy var actionButton = makeActionButton()
 
     public init(store: PerpsStore, accountId: String, operationId: String,
-                onWithdraw: @escaping () -> Void, onReceipt: @escaping () -> Void) {
+                onWithdraw: @escaping () -> Void, onReceipt: @escaping (String) -> Void) {
         self.store = store
         self.accountId = accountId
         self.operationId = operationId
         self.onWithdraw = onWithdraw
         self.onReceipt = onReceipt
         presentation = PerpsOperationStatusPresentation(data: PerpsOperationStatusDisplayData(
-            operation: nil, symbol: "", summary: .glyph("questionmark"), recordedStatus: nil, isAwaitingConfirmation: false,
+            operation: nil, symbol: "", summary: .glyph(nil, side: nil), recordedStatus: nil, isAwaitingConfirmation: false,
             isStopped: false, hasReceipt: false))
         super.init(nibName: nil, bundle: nil)
     }
@@ -129,11 +129,16 @@ public final class PerpsOperationVC: WViewController, UISheetPresentationControl
     }
 
     /// The SDK's record of the order, or the long operation that records it where the SDK has none or fails it as one it
-    /// doesn't know while that operation still runs
+    /// doesn't know while that operation still runs. That one keeps what the user reviewed from the app's record, so a close
+    /// under way shows the result it expects, as its receipt does.
     private var operation: ApiPerpsOperation? {
         let saved = store.operations[operationId].flatMap { $0.accountId == accountId ? $0 : nil }
         guard let recorded, saved == nil || (recorded.canContinueUnattended && saved?.state != "running") else { return saved }
-        return ApiPerpsOperation(mirroring: recorded) ?? saved
+        guard var mirror = ApiPerpsOperation(mirroring: recorded) else { return saved }
+        mirror.reviewedQuote = saved?.reviewedQuote
+        mirror.receiptPosition = saved?.receiptPosition
+        mirror.receiptDetails = saved?.receiptDetails
+        return mirror
     }
 
     private var recorded: ApiOperation? {
@@ -145,11 +150,16 @@ public final class PerpsOperationVC: WViewController, UISheetPresentationControl
             ?? operation?.assetId.components(separatedBy: ":").last ?? ""
     }
 
-    /// The order's trade in the history, whose receipt Details opens
+    /// The order's trade in the history, whose receipt Details opens. An order paid from the wallet can carry the backend
+    /// activity that placed it and no order ID, and its trade then carries that activity.
     private var fill: ApiPerpsFill? {
-        guard let operation, let orderId = operation.orderId else { return nil }
+        guard let operation else { return nil }
         let coin = store.asset(id: operation.assetId)?.name ?? operation.assetId
-        return store.fills[accountId]?.first { $0.oid == orderId && $0.coin == coin }
+        let activityId = recorded?.order?.activityId
+        return store.fills[accountId]?.first { fill in
+            (activityId != nil && fill.activityId == activityId)
+                || (operation.orderId != nil && fill.oid == operation.orderId && fill.coin == coin)
+        }
     }
 
     /// A long operation that waits for the user to authorize the withdrawal of a close's or a reduce's proceeds
@@ -167,7 +177,9 @@ public final class PerpsOperationVC: WViewController, UISheetPresentationControl
                                                    summary: makeSummary(operation, recorded: recorded, fill: fill),
                                                    recordedStatus: display?.phase == .completed ? nil : display?.status,
                                                    isAwaitingConfirmation: isAwaitingConfirmation,
-                                                   isStopped: display?.phase == .failed, hasReceipt: fill != nil)
+                                                   isStopped: display?.phase == .failed, hasReceipt: fill != nil,
+                                                   isOutcomeUnknown: recorded.map { OperationDisplayAdapter.isOutcomeUnknown($0) } == true,
+                                                   isPartialFill: recorded?.order?.result?.isPartialFill == true)
         let animated = isVisible && AppStorageHelper.animations && UIView.areAnimationsEnabled && !UIAccessibility.isReduceMotionEnabled
         withAnimation(animated ? .default : nil) {
             presentation.data = data
@@ -188,7 +200,7 @@ public final class PerpsOperationVC: WViewController, UISheetPresentationControl
     /// What heads the status: the summary the order's receipt has, or else the order its long operation records
     private func makeSummary(_ operation: ApiPerpsOperation?, recorded: ApiOperation?,
                              fill: ApiPerpsFill?) -> PerpsOperationStatusDisplayData.Summary {
-        guard let operation else { return .glyph("questionmark") }
+        guard let operation else { return .glyph(nil, side: nil) }
         let asset = store.asset(id: operation.assetId)
         let receipt = operation.isBalanceWithdrawal ? PerpsSDKAdapter.balanceWithdrawalReceipt(operation)
             : asset.flatMap { PerpsSDKAdapter.receipt(operation: operation, asset: $0, fill: fill) }
@@ -203,13 +215,27 @@ public final class PerpsOperationVC: WViewController, UISheetPresentationControl
             guard let order = recorded?.order else { return .asset(token) }
             return .withdrawal(PerpsFormatting.parseAmount(order.withdrawalAmount ?? order.amount, in: token))
         }
-        guard let asset else { return .glyph(["open", "increase"].contains(operation.kind) ? "arrow.up" : "arrow.down") }
+        guard let asset else {
+            return .glyph(Self.glyph(kind: operation.kind), side: recorded?.order?.side.flatMap(ApiPerpsPositionSide.init(rawValue:)))
+        }
         let token = PerpsFormatting.token(asset)
         guard let order = recorded?.order, let direction = order.side.flatMap(PerpsTradeDirection.init(rawValue:)) else {
             return .asset(token)
         }
         return .position(token: token, direction: direction, leverage: order.leverage ?? 0,
-                         amount: PerpsFormatting.roundedUsd(order.amount), previousAmount: nil, tone: .neutral, showsPlus: false)
+                         amount: PerpsFormatting.centsBaseCurrency(order.amount), previousAmount: nil, tone: .neutral, showsPlus: false)
+    }
+
+    /// As the row of the order lists it
+    private static func glyph(kind: String) -> PerpsActivityGlyph {
+        switch kind {
+        case "open": .open
+        case "increase": .increase
+        case "close": .close
+        case "leverage": .leverage
+        case "withdraw": .withdrawal
+        default: .reduce
+        }
     }
 
     /// Does what the order waits on the user for, as `PerpsOperationStatusDisplayData.actionTitle` names it
@@ -219,7 +245,6 @@ public final class PerpsOperationVC: WViewController, UISheetPresentationControl
     }
 
     func close() {
-        store.dismissOperationStatus(id: operationId, accountId: accountId)
         if let navigationController, navigationController.presentingViewController != nil {
             navigationController.dismiss(animated: true)
         } else if let navigationController, navigationController.viewControllers.first !== self {
@@ -291,8 +316,11 @@ public final class PerpsOperationVC: WViewController, UISheetPresentationControl
 
     /// Details opens the receipt of the order's trade once there is one, as the receipt's Details opens this status
     private func showDetails() {
-        if presentation.data.canOpenReceipt { onReceipt() }
-        else { toggleDetails() }
+        if presentation.data.canOpenReceipt, let fill {
+            onReceipt(fill.id)
+        } else {
+            toggleDetails()
+        }
     }
 
     private func toggleDetails() {
@@ -333,8 +361,8 @@ struct PerpsOperationStatusDisplayData {
         case withdrawal(TokenAmount)
         /// The market of an order without the figures it was placed with
         case asset(ApiToken)
-        /// The arrow of an order whose market isn't read yet
-        case glyph(String)
+        /// The icon of an order whose market isn't read yet, as its row lists it. Nil for an order that isn't read yet.
+        case glyph(PerpsActivityGlyph?, side: ApiPerpsPositionSide?)
     }
 
     enum MessageStyle {
@@ -364,9 +392,31 @@ struct PerpsOperationStatusDisplayData {
 
     var hasAmount: Bool { Self.isAmountKnown(summary) }
 
-    /// `recordedStatus` is what the banner of the order's long operation says, and `isStopped` that this operation stopped
+    var averagePrice: String? {
+        guard let price = operation?.averagePrice else { return nil }
+        let sizeDecimals: Int? = switch summary {
+        case .position(let token, _, _, _, _, _, _), .asset(let token): token.decimals
+        case .withdrawal, .glyph: nil
+        }
+        return PerpsFormatting.price(price, sizeDecimals: sizeDecimals)
+    }
+
+    /// The size the order filled, with the digits of a coin of its price
+    var filledSize: String? {
+        guard let size = operation?.filledSize else { return nil }
+        let priceUsd: Double? = switch summary {
+        case .position(let token, _, _, _, _, _, _), .asset(let token): token.priceUsd
+        case .withdrawal, .glyph: nil
+        }
+        return PerpsFormatting.positionQuantity(size, symbol: symbol, priceUsd: priceUsd)
+    }
+
+    /// `recordedStatus` is what the banner of the order's long operation says, `isStopped` that this operation stopped,
+    /// `isOutcomeUnknown` that it stopped where what it did may have gone through, so it reads as under way and tells where
+    /// to look rather than failing, as its row in Activity does, and `isPartialFill` that the long operation's order filled
+    /// in part, which the SDK's record also marks once it ends
     init(operation: ApiPerpsOperation?, symbol: String, summary: Summary, recordedStatus: String?, isAwaitingConfirmation: Bool,
-         isStopped: Bool, hasReceipt: Bool) {
+         isStopped: Bool, hasReceipt: Bool, isOutcomeUnknown: Bool = false, isPartialFill: Bool = false) {
         self.operation = operation
         self.symbol = symbol
         self.summary = summary
@@ -382,12 +432,17 @@ struct PerpsOperationStatusDisplayData {
             actionTitle = nil
             return
         }
-        title = Self.makeTitle(operation, symbol: symbol)
+        title = Self.makeTitle(operation, symbol: symbol,
+                               isUnderWay: isAwaitingConfirmation || operation.state == "running" || operation.state == "unknown"
+                                   || isOutcomeUnknown,
+                               isStopped: isStopped, isPartialFill: isPartialFill || operation.error == "PerpsPartialFill")
         let statusMessage = PerpsFormatting.operationMessage(operation)
         // A stopped order tells where its funds stayed, as its banner does, and never that Futures is unavailable
         let stopReason = recordedStatus ?? statusMessage
         let stopMessage = stopReason == lang("PerpsUnavailable") ? nil : stopReason
-        caption = operation.state == "failed" ? Self.makeFailedTitle(operation)
+        caption = operation.state == "failed" && !isOutcomeUnknown ? Self.makeFailedTitle(operation)
+            // The order traded and its long operation stopped after it, so sending its proceeds is what failed
+            : operation.state == "completed" && isStopped && !isOutcomeUnknown ? Self.makeWithdrawalFailedTitle(operation)
             : Self.isAmountKnown(summary) ? nil : PerpsFormatting.operationTitle(operation, symbol: symbol)
         actionTitle = operation.state == "partial" ? lang("PerpsWithdrawReleased")
             : isAwaitingConfirmation ? lang("$perps_operation_finish") : nil
@@ -404,6 +459,10 @@ struct PerpsOperationStatusDisplayData {
         case "unknown":
             badge = .inProgress
             message = statusMessage
+            messageStyle = .caution
+        case "failed" where isOutcomeUnknown, "completed" where isStopped && isOutcomeUnknown:
+            badge = nil
+            message = stopMessage
             messageStyle = .caution
         case "failed":
             badge = .failed
@@ -439,19 +498,32 @@ struct PerpsOperationStatusDisplayData {
         }
     }
 
-    /// The title of the order's row in Activity
-    private static func makeTitle(_ operation: ApiPerpsOperation, symbol: String) -> String {
-        if operation.isBalanceWithdrawal { return lang("Futures Withdrawal") }
-        return switch operation.kind {
-        case "open": L10n.perpsActivityOpened(asset: symbol)
-        case "increase": L10n.perpsActivityIncreased(asset: symbol)
-        case "close": L10n.perpsActivityClosed(asset: symbol)
-        default: L10n.perpsActivityReduced(asset: symbol)
+    /// The title of the order's row in Activity, and the withdrawal once a filled close or reduce stopped
+    private static func makeTitle(_ operation: ApiPerpsOperation, symbol: String, isUnderWay: Bool, isStopped: Bool,
+                                  isPartialFill: Bool) -> String {
+        let isWithdrawalStopped = (operation.state == "completed" && isStopped) || (operation.state == "failed" && operation.isExitFilled)
+        if operation.isBalanceWithdrawal || isWithdrawalStopped { return lang("Futures Withdrawal") }
+        if operation.kind == "marginRemoval" {
+            return lang(operation.state == "completed" ? "Margin Removed" : "Remove Margin") + " · " + symbol
         }
+        if operation.kind == "marginTopUp" {
+            return lang(operation.state == "completed" ? "Margin Added" : "Add Margin") + " · " + symbol
+        }
+        let event: ApiPerpsFillEvent = switch operation.kind {
+        case "open": .opened
+        case "increase": .increased
+        // A close filled in part left the position open, as a reduce does, as Activity reads it
+        case "close" where !isPartialFill: .closed
+        default: .reduced
+        }
+        let phase: OperationDisplayData.Phase = isUnderWay ? .inProgress : operation.state == "failed" ? .failed : .completed
+        return PerpsTradeActivity.orderTitle(event: event, phase: phase, asset: symbol)
     }
 
     private static func makeFailedTitle(_ operation: ApiPerpsOperation) -> String? {
         if operation.isBalanceWithdrawal { return lang("PerpsWithdrawalFailedTitle") }
+        // A filled close or reduce stopped at sending its proceeds, so the withdrawal failed
+        if operation.isExitFilled { return makeWithdrawalFailedTitle(operation) }
         return switch operation.kind {
         case "open": lang("Position Didn't Open")
         case "close": lang("Position Didn't Close")
@@ -459,6 +531,13 @@ struct PerpsOperationStatusDisplayData {
         case "increase": lang("Position Didn't Increase")
         default: nil
         }
+    }
+
+    private static func makeWithdrawalFailedTitle(_ operation: ApiPerpsOperation) -> String {
+        guard let amount = operation.withdrawalAmount, !AppStorageHelper.isSensitiveDataHidden else {
+            return lang("PerpsWithdrawalFailedTitle")
+        }
+        return L10n.operationWithdrawalFailedTitle(amount: PerpsFormatting.payment(amount, symbol: "USDC"))
     }
 }
 
@@ -496,7 +575,8 @@ struct PerpsOperationStatusView: View {
                 .padding(.bottom, presentation.detailsExpanded ? 0 : 8)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: onHeightChange)
                 if presentation.detailsExpanded, let operation = data.operation {
-                    PerpsOperationDetailsView(operation: operation, symbol: data.symbol)
+                    PerpsOperationDetailsView(operation: operation, symbol: data.symbol, filledSize: data.filledSize,
+                                              averagePrice: data.averagePrice)
                         .padding(.bottom, 16)
                 }
             }
@@ -520,8 +600,8 @@ struct PerpsOperationStatusView: View {
             TokenHeroView(token: token, size: OPERATION_ICON_SIZE, shouldShowChain: false)
                 .accessibilityHidden(true)
                 .padding(.bottom, 20)
-        case .glyph(let glyph):
-            PerpsOperationGlyphView(glyph: glyph, isFailed: data.badge == .failed)
+        case .glyph(let glyph, let side):
+            PerpsOperationGlyphView(glyph: glyph, side: side, isFailed: data.badge == .failed)
                 .frame(width: OPERATION_ICON_SIZE, height: OPERATION_ICON_SIZE)
                 .accessibilityHidden(true)
                 .padding(.bottom, 20)
@@ -573,7 +653,9 @@ private let OPERATION_ICON_SIZE: CGFloat = 80
 
 /// The arrow of an order whose market isn't read yet, on the gradient of its row in Activity
 private struct PerpsOperationGlyphView: UIViewRepresentable {
-    let glyph: String
+    /// Nil for an order that isn't read yet
+    let glyph: PerpsActivityGlyph?
+    let side: ApiPerpsPositionSide?
     let isFailed: Bool
 
     func makeUIView(context: Context) -> IconView {
@@ -581,8 +663,15 @@ private struct PerpsOperationGlyphView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: IconView, context: Context) {
-        let image = UIImage(systemName: glyph, withConfiguration: UIImage.SymbolConfiguration(pointSize: 34, weight: .semibold))
-        view.config(activityImage: image ?? UIImage(), gradientColors: isFailed ? UIColor.air.redGradient : UIColor.air.blueGradient)
+        guard let glyph else {
+            let image = UIImage(systemName: "questionmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 34, weight: .semibold))
+            view.config(activityImage: image ?? UIImage(), gradientColors: isFailed ? UIColor.air.redGradient : UIColor.air.blueGradient)
+            return
+        }
+        let icon = PerpsTradeActivity.icon(glyph, isFailed: isFailed, side: side)
+        // The glyph keeps its share of the circle at the size of the header
+        view.config(activityImage: icon.image.resized(to: CGSize(width: OPERATION_ICON_SIZE, height: OPERATION_ICON_SIZE)),
+                    gradientColors: icon.gradientColors)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: IconView, context: Context) -> CGSize? {
@@ -593,6 +682,8 @@ private struct PerpsOperationGlyphView: UIViewRepresentable {
 private struct PerpsOperationDetailsView: View {
     let operation: ApiPerpsOperation
     let symbol: String
+    let filledSize: String?
+    let averagePrice: String?
 
     var body: some View {
         VStack(spacing: 20) {
@@ -614,11 +705,11 @@ private struct PerpsOperationDetailsView: View {
                     }
                 }
             }
-            if let size = operation.filledSize {
+            if let filledSize {
                 InsetSection(dividersTrailingInset: 16, horizontalPadding: 0) {
-                    AssetInfoMetricRow(title: lang("Position Size"), value: PerpsFormatting.quantity(size, symbol: symbol))
-                    if let price = operation.averagePrice {
-                        AssetInfoMetricRow(title: lang("Price"), value: PerpsFormatting.money(price))
+                    AssetInfoMetricRow(title: lang("Position Size"), value: filledSize)
+                    if let averagePrice {
+                        AssetInfoMetricRow(title: lang("Price"), value: averagePrice)
                     }
                 }
             }

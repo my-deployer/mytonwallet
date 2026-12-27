@@ -5,34 +5,70 @@ import type {
   ApiNft,
   ApiSwapActivity,
 } from '../../types';
-import type { SolanaParsedTransaction } from './types';
+import type { SolanaParsedEvent, SolanaParsedTransaction } from './types';
 
 import { SOLANA } from '../../../config';
-import { Big } from '../../../lib/big.js';
 import { throwIfAborted } from '../../../util/abortSignal';
 import { parseAccountId } from '../../../util/account';
 import { mergeSortedActivities, sortActivities } from '../../../util/activities/order';
-import { fromDecimal, toDecimal } from '../../../util/decimals';
-import { fetchJson } from '../../../util/fetch';
+import { toDecimal } from '../../../util/decimals';
+import { classifyFetchFailure, fetchJson } from '../../../util/fetch';
 import isEmptyObject from '../../../util/isEmptyObject';
 import { logDebug, logDebugError } from '../../../util/logs';
 import { getRelayableCexDepositHash } from '../../../util/swap/cexDepositFee';
 import { buildTokenId, parseTokenId } from '../../../util/tokenId';
 import { getChainByTokenId } from '../../../util/tokens';
 import { updateTokensMetadataByAddress } from './util/metadata';
+import { getIsNftTransfer, getNftMoves } from './util/nftMoves';
 import { parseTxComment } from './util/programParsers';
 import { fetchStoredWallet } from '../../common/accounts';
 import { updateActivityMetadata } from '../../common/helpers';
 import { getTokenById } from '../../common/tokens';
 import { SEC } from '../../constants';
 import { getEnvironment } from '../../environment';
+import { ApiServerError } from '../../errors';
 import { NETWORK_CONFIG, SOLANA_PROGRAM_IDS, WSOL_MINT } from './constants';
 import { fetchNftsByAddresses } from './nfts';
 
-enum MplCoreInstructionType {
-  NFT_TRANSFER_V1 = '24o',
-  BURN_V1 = 'uy',
-}
+type TokenChange = {
+  amount: bigint;
+  decimals: number;
+};
+
+type HistoryFilter = {
+  fromTimestamp?: number;
+  toTimestamp?: number;
+  limit?: number;
+};
+
+type HistoryRequest = {
+  limit: number;
+  commitment: string;
+  tokenAccounts: string;
+  time?: { gte?: number; lte?: number };
+  /** Where the previous page ended, in a form both history methods take */
+  paginationToken?: string;
+};
+
+type HistoryPage = {
+  data: SolanaParsedEvent[];
+  paginationToken?: string;
+};
+
+// Both history methods refuse a request for a larger page
+const HISTORY_PAGE_LIMIT = 100;
+const UNDECODABLE_HISTORY_STATUS = 500;
+const LIGHTHOUSE_PROGRAM_ID = 'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95';
+// Top-level programs of a plain transfer: moving coins, tokens and NFTs, and guarding the transaction
+const TRANSFER_PROGRAM_IDS = new Set([
+  ...SOLANA_PROGRAM_IDS.system,
+  ...SOLANA_PROGRAM_IDS.token,
+  ...SOLANA_PROGRAM_IDS.ata,
+  ...SOLANA_PROGRAM_IDS.memo,
+  ...SOLANA_PROGRAM_IDS.computeBudget,
+  ...SOLANA_PROGRAM_IDS.nft,
+  LIGHTHOUSE_PROGRAM_ID,
+]);
 
 export async function fetchActivitySlice({
   accountId,
@@ -64,46 +100,32 @@ export async function getTokenActivitySlice(
   limit?: number,
   signal?: AbortSignal,
 ): Promise<{ activities: ApiActivity[]; hasMore: boolean }> {
-  let activities: ApiActivity[] = [];
-
-  let rawTransactions: SolanaParsedTransaction[] = [];
-
-  const options = {
-    min_timestamp: fromTimestamp ? fromTimestamp + SEC : undefined,
-    max_timestamp: toTimestamp ? toTimestamp - SEC : undefined,
-    limit,
-    search_internal: false,
-  };
+  const filter = { fromTimestamp, toTimestamp, limit };
+  let history: { transactions: SolanaParsedTransaction[]; hasMore: boolean } = { transactions: [], hasMore: false };
 
   if (!tokenId) {
-    rawTransactions = await fetchSolTxs(network, address, true, options, signal);
+    history = await fetchSolTxs(network, address, true, filter, signal);
   }
 
   if (tokenId === SOLANA.tokenId) {
-    rawTransactions = await fetchSolTxs(network, address, false, options, signal);
+    history = await fetchSolTxs(network, address, false, filter, signal);
   }
 
   if (tokenId && tokenId !== SOLANA.tokenId) {
     const token = getTokenById(tokenId);
 
     if (token?.tokenWalletAddress && token.tokenAddress) {
-      rawTransactions = await fetchSolTxs(network, token.tokenWalletAddress, false, options, signal);
+      history = await fetchSolTxs(network, token.tokenWalletAddress, false, filter, signal);
     }
   }
 
-  // hasMore is computed from the raw API response length, not the post-transform `activities`.
-  // `transformSolanaTxToUnified` returns undefined for unsupported tx shapes, and `.filter(Boolean)`
-  // drops those - so a length check on the returned activities would underreport remaining pages.
-  const hasMore = limit !== undefined && rawTransactions.length >= limit;
-
+  const { transactions, hasMore } = history;
   const [, nfts] = await Promise.all([
-    collectTokensFromTransactions(network, address, rawTransactions, signal),
-    collectNftsFromTransactions(network, address, rawTransactions, signal),
+    collectTokensFromTransactions(network, address, transactions, signal),
+    collectNftsFromTransactions(network, address, transactions, signal),
   ]);
 
-  activities = rawTransactions
-    .map((e) => transformSolanaTxToUnified(address, e, nfts))
-    .filter(Boolean);
+  const activities = transactions.map((e) => transformSolanaTxToUnified(address, e, nfts));
 
   return { activities: sortActivities(activities), hasMore };
 }
@@ -138,50 +160,114 @@ async function getAllActivitySlice(
   return mergeSortedActivities(...Object.values(txsByTokenId));
 }
 
+/**
+ * Reads the newest succeeded transactions of an address, page by page when `limit` is over the largest page.
+ * A transaction that cannot be read is left out and older ones take its place, as a slice shorter than its limit ends
+ * the history.
+ */
 async function fetchSolTxs(
   network: ApiNetwork,
   address: string,
-  withTokens?: boolean,
-  queryParams: {
-    only_confirmed?: boolean;
-    only_unconfirmed?: boolean;
-    only_to?: boolean;
-    only_from?: boolean;
-    limit?: number;
-    fingerprint?: string;
-    order_by?: 'block_timestamp,asc' | 'block_timestamp,desc';
-    min_timestamp?: number;
-    max_timestamp?: number;
-    search_internal?: boolean;
-  } = {},
+  withTokens: boolean,
+  { fromTimestamp, toTimestamp, limit }: HistoryFilter,
   signal?: AbortSignal,
 ) {
-  const params = {
-    'sort-order': queryParams.order_by === 'block_timestamp,asc'
-      ? 'asc'
-      : queryParams.order_by === 'block_timestamp,desc'
-        ? 'desc'
-        : undefined,
-    limit: queryParams.limit,
+  const gte = fromTimestamp ? Math.floor((fromTimestamp + SEC) / 1000) : undefined;
+  const lte = toTimestamp ? Math.ceil((toTimestamp - SEC) / 1000) : undefined;
+  const maxCount = limit ?? HISTORY_PAGE_LIMIT;
+  const request: HistoryRequest = {
+    limit: Math.min(maxCount, HISTORY_PAGE_LIMIT),
     commitment: 'confirmed',
-    'token-accounts': withTokens ? 'balanceChanged' : undefined,
-    'gte-time': queryParams.min_timestamp ? Math.floor(queryParams.min_timestamp / 1000) : undefined,
-    'lte-time': queryParams.max_timestamp ? Math.ceil(queryParams.max_timestamp / 1000) : undefined,
+    tokenAccounts: withTokens ? 'balanceChanged' : 'none',
+    time: gte || lte ? { gte, lte } : undefined,
   };
 
-  // Use non-standard Helius API to retrieve parsed txs by 1 call and with timestamp filtering
-  const response = await fetchJson<SolanaParsedTransaction[]>(
-    NETWORK_CONFIG[network].getApiUrl(`/v0/addresses/${address}/transactions`),
-    params,
-    {
-      headers: {
-        ...getEnvironment().apiHeaders,
+  const transactions: SolanaParsedTransaction[] = [];
+  let paginationToken: string | undefined;
+  let isPageFull: boolean;
+
+  do {
+    const page = await fetchHistoryPage(network, address, { ...request, paginationToken }, signal);
+    transactions.push(...await buildParsedTransactions(page.data));
+    ({ paginationToken } = page);
+    isPageFull = page.data.length >= request.limit;
+  } while (isPageFull && paginationToken && transactions.length < maxCount);
+
+  return {
+    transactions: transactions.slice(0, maxCount),
+    hasMore: limit !== undefined && (transactions.length > maxCount || (isPageFull && Boolean(paginationToken))),
+  };
+}
+
+/**
+ * Reads a page of history. A transaction the API cannot decode fails the whole page, while parsing by signature fails
+ * only that transaction, so such a page is read as signatures and parsed by them.
+ */
+async function fetchHistoryPage(
+  network: ApiNetwork,
+  address: string,
+  request: HistoryRequest,
+  signal?: AbortSignal,
+): Promise<HistoryPage> {
+  try {
+    return await fetchJson<HistoryPage>(
+      NETWORK_CONFIG[network].getApiUrl('/v1/parsed-events/transaction-history'),
+      undefined,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getEnvironment().apiHeaders },
+        body: JSON.stringify({ address, ...request }),
+        signal,
       },
+      { shouldSkipRetryFn: shouldSkipHistoryRetry },
+    );
+  } catch (err) {
+    if (!(err instanceof ApiServerError) || err.statusCode !== UNDECODABLE_HISTORY_STATUS) {
+      throw err;
+    }
+
+    logDebugError('fetchHistoryPage', 'solana', err);
+    const { signatures, paginationToken } = await fetchSignatures(network, address, request, signal);
+
+    return {
+      data: signatures.length ? await fetchParsedEvents(network, signatures, signal) : [],
+      paginationToken,
+    };
+  }
+}
+
+function shouldSkipHistoryRetry(_message?: string, statusCode?: number) {
+  return statusCode === UNDECODABLE_HISTORY_STATUS || classifyFetchFailure(statusCode) === 'terminal';
+}
+
+async function fetchSignatures(
+  network: ApiNetwork,
+  address: string,
+  { time, tokenAccounts, ...options }: HistoryRequest,
+  signal?: AbortSignal,
+) {
+  const { result } = await fetchJson<{ result: { data: { signature: string }[]; paginationToken?: string } }>(
+    NETWORK_CONFIG[network].rpcUrl,
+    undefined,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: '1',
+        method: 'getTransactionsForAddress',
+        params: [address, {
+          ...options,
+          transactionDetails: 'signatures',
+          sortOrder: 'desc',
+          filters: { blockTime: time, status: 'succeeded', tokenAccounts },
+        }],
+      }),
       signal,
     },
   );
 
-  return response;
+  return { signatures: result.data.map(({ signature }) => signature), paginationToken: result.paginationToken };
 }
 
 export async function parseSolTx(
@@ -189,23 +275,31 @@ export async function parseSolTx(
   signature: string,
   signal?: AbortSignal,
 ): Promise<SolanaParsedTransaction | undefined> {
-  const url = NETWORK_CONFIG[network].getApiUrl('/v0/transactions');
+  const [transaction] = await buildParsedTransactions(await fetchParsedEvents(network, [signature], signal));
 
-  const options = {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...getEnvironment().apiHeaders,
+  return transaction;
+}
+
+function fetchParsedEvents(network: ApiNetwork, signatures: string[], signal?: AbortSignal) {
+  return fetchJson<SolanaParsedEvent[]>(
+    NETWORK_CONFIG[network].getApiUrl('/v1/parsed-events/transactions'),
+    undefined,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getEnvironment().apiHeaders },
+      body: JSON.stringify({ transactions: signatures }),
+      signal,
     },
-    body: JSON.stringify({
-      transactions: [signature],
-    }),
-    signal,
-  };
+  );
+}
 
-  const response = await fetchJson<SolanaParsedTransaction[]>(url, undefined, options);
-
-  return response[0];
+function buildParsedTransactions(events: SolanaParsedEvent[]): Promise<SolanaParsedTransaction[]> {
+  return Promise.all(events
+    .filter(({ parserStatus }) => parserStatus === 'OK')
+    .map(async ({ signature, parsed }) => {
+      const transaction = { ...parsed!, signature };
+      return { ...transaction, nftMoves: await getNftMoves(transaction) };
+    }));
 }
 
 export async function collectTokensFromTransactions(
@@ -217,11 +311,9 @@ export async function collectTokensFromTransactions(
   const addresses = new Set<string>();
 
   for (const tx of rawTxs) {
-    if (tx.tokenTransfers && tx.tokenTransfers.length) {
-      for (const transfer of tx.tokenTransfers) {
-        if ([transfer.fromUserAccount, transfer.toUserAccount].includes(address)) {
-          addresses.add(transfer.mint);
-        }
+    for (const transfer of tx.tokenTransfers) {
+      if ([transfer.fromUserAccount, transfer.toUserAccount].includes(address)) {
+        addresses.add(transfer.mint);
       }
     }
   }
@@ -238,354 +330,19 @@ export async function collectNftsFromTransactions(
   const addresses = new Set<string>();
 
   for (const tx of rawTxs) {
-    if (tx.events.compressed) {
-      for (const event of tx.events.compressed) {
-        if ([event.oldLeafOwner, event.newLeafOwner].includes(address)) {
-          addresses.add(event.assetId);
-        }
+    for (const move of tx.nftMoves) {
+      if ([move.fromAddress, move.toAddress].includes(address)) {
+        addresses.add(move.address);
       }
-    }
-    if (tx.events.nft?.nfts.length) {
-      for (const nft of tx.events.nft.nfts) {
-        addresses.add(nft.mint);
-      }
-    }
-    if (tx.tokenTransfers.length) {
-      for (const transfer of tx.tokenTransfers) {
-        if (transfer.tokenStandard !== 'Fungible'
-          && [transfer.fromUserAccount, transfer.toUserAccount].includes(address)
-        ) {
-          addresses.add(transfer.mint);
-        }
-      }
-    }
-
-    // Find most common MPLCore NFT TransferV1 or BurnV1 instruction and get asset from accounts list
-    const mplCoreInstruction = tx.instructions.find((e) => e.programId === SOLANA_PROGRAM_IDS.nft[1]);
-    if (mplCoreInstruction
-      && Object.values(MplCoreInstructionType).includes(mplCoreInstruction.data as any)
-    ) {
-      addresses.add(mplCoreInstruction.accounts[0]);
     }
   }
+
   if (addresses.size) {
     const nfts = await fetchNftsByAddresses(network, [...addresses], signal);
     throwIfAborted(signal);
     return nfts;
   }
   return [];
-}
-
-function transformParsedSwap(
-  address: string,
-  tx: SolanaParsedTransaction,
-  comment: string | undefined,
-) {
-  const { tokenInputs, nativeInput, tokenOutputs, nativeOutput } = tx.events.swap!;
-
-  const canonicalTokenInput = tokenInputs[0];
-  const canonicalTokenOutput = tokenOutputs[0];
-
-  const fromAsset = tokenInputs.length
-    ? {
-      asset: buildTokenId('solana', canonicalTokenInput.mint),
-      amount: toDecimal(
-        tokenInputs
-          .filter((e) => e.mint === canonicalTokenInput.mint)
-          .reduce((acc, e) => acc + BigInt(e.rawTokenAmount.tokenAmount), 0n),
-        canonicalTokenInput.rawTokenAmount.decimals,
-      ),
-    }
-    : {
-      asset: SOLANA.tokenId,
-      amount: toDecimal(BigInt(nativeInput?.amount || 0), SOLANA.decimals),
-    };
-
-  const toAsset = tokenOutputs.length
-    ? {
-      asset: buildTokenId('solana', canonicalTokenOutput.mint),
-      amount: toDecimal(
-        tokenOutputs
-          .filter((e) => e.mint === canonicalTokenOutput.mint)
-          .reduce((acc, e) => acc + BigInt(e.rawTokenAmount.tokenAmount), 0n),
-        canonicalTokenOutput.rawTokenAmount.decimals,
-      ),
-    }
-    : {
-      asset: SOLANA.tokenId,
-      amount: toDecimal(BigInt(nativeOutput?.amount || 0), SOLANA.decimals),
-    };
-
-  return updateActivityMetadata({
-    id: tx.signature,
-    kind: 'swap',
-    comment,
-    fromAddress: address,
-    timestamp: Number(tx.timestamp ?? 0) * 1000,
-    from: fromAsset.asset,
-    fromAmount: fromAsset.amount,
-    to: toAsset.asset,
-    toAmount: toAsset.amount,
-    networkFee: toDecimal(BigInt(tx.fee), SOLANA.decimals),
-    swapFee: '0',
-    status: 'completed',
-    hashes: [],
-    transactionIds: {},
-    externalMsgHashNorm: tx.signature,
-  });
-}
-
-function transformParsedCNFTOperation(
-  address: string,
-  tx: SolanaParsedTransaction,
-  nfts: ApiNft[],
-  comment: string | undefined,
-) {
-  const { newLeafOwner, oldLeafOwner, assetId } = tx.events.compressed![0];
-
-  const nft: ApiNft | undefined = nfts.find((e) => e.address === assetId);
-
-  return updateActivityMetadata({
-    id: tx.signature,
-    kind: 'transaction',
-    timestamp: Number(tx.timestamp ?? 0) * 1000,
-    comment,
-    // These fields are nullish in case of NFT burn
-    fromAddress: oldLeafOwner || '',
-    toAddress: newLeafOwner || '',
-    amount: 0n,
-    tokenId: SOLANA.tokenId,
-    isIncoming: newLeafOwner === address,
-    normalizedAddress: address,
-    fee: BigInt(tx.fee),
-    nft,
-    type: tx.type === 'COMPRESSED_NFT_BURN' ? 'burn' : undefined,
-    shouldHide: false,
-    status: 'completed',
-    externalMsgHashNorm: tx.signature,
-  });
-}
-
-function transformUnparsedSwap(
-  address: string,
-  tx: SolanaParsedTransaction,
-  comment: string | undefined,
-) {
-  const resultAssets = new Map<string, number>();
-
-  tx.tokenTransfers
-    .filter((e) => e.toUserAccount === address)
-    .forEach((e) => {
-      e.mint = e.mint === WSOL_MINT ? SOLANA.tokenId : buildTokenId('solana', e.mint);
-      if (!resultAssets.has(e.mint)) {
-        resultAssets.set(e.mint, 0);
-      }
-      const current = resultAssets.get(e.mint)!;
-      resultAssets.set(e.mint, current + e.tokenAmount);
-    });
-
-  tx.tokenTransfers
-    .filter((e) => e.fromUserAccount === address)
-    .forEach((e) => {
-      e.mint = e.mint === WSOL_MINT ? SOLANA.tokenId : buildTokenId('solana', e.mint);
-      if (!resultAssets.has(e.mint)) {
-        resultAssets.set(e.mint, 0);
-      }
-      const current = resultAssets.get(e.mint)!;
-      resultAssets.set(e.mint, current - e.tokenAmount);
-    });
-
-  const sent = [...resultAssets].find((e) => e[1] < 0)!;
-  const received = [...resultAssets].find((e) => e[1] > 0)!;
-
-  return updateActivityMetadata({
-    id: tx.signature,
-    kind: 'swap',
-    comment,
-    fromAddress: address,
-    timestamp: Number(tx.timestamp ?? 0) * 1000,
-    from: sent[0],
-    fromAmount: String(-sent[1]),
-    to: received[0],
-    toAmount: String(received[1]),
-    networkFee: toDecimal(BigInt(tx.fee), SOLANA.decimals),
-    swapFee: '0',
-    status: 'completed',
-    hashes: [],
-    transactionIds: {},
-    externalMsgHashNorm: tx.signature,
-  });
-}
-
-function transformSimpleTransfer(
-  address: string,
-  tx: SolanaParsedTransaction,
-  comment: string | undefined,
-) {
-  const inTransfer = tx.nativeTransfers.find((e) => e.toUserAccount === address);
-  const outTransfer = tx.nativeTransfers.find((e) => e.fromUserAccount === address);
-
-  const fromAddress = inTransfer ? inTransfer.fromUserAccount : outTransfer!.fromUserAccount;
-  const toAddress = inTransfer ? inTransfer.toUserAccount : outTransfer!.toUserAccount;
-
-  const isIncoming = toAddress === address;
-  const amount = BigInt(inTransfer?.amount || outTransfer?.amount || 0);
-
-  return updateActivityMetadata({
-    id: tx.signature,
-    kind: 'transaction',
-    timestamp: Number(tx.timestamp ?? 0) * 1000,
-    comment,
-    fromAddress,
-    toAddress,
-    amount: isIncoming ? amount : -amount,
-    tokenId: SOLANA.tokenId,
-    isIncoming,
-    normalizedAddress: address,
-    fee: BigInt(tx.fee),
-    nft: undefined,
-    type: undefined,
-    shouldHide: false,
-    status: 'completed',
-    externalMsgHashNorm: tx.signature,
-  });
-}
-
-function transformTokenTransfer(
-  address: string,
-  tx: SolanaParsedTransaction,
-  comment: string | undefined,
-) {
-  const inTransfer = tx.tokenTransfers.find((e) => e.toUserAccount === address);
-  const outTransfer = tx.tokenTransfers.find((e) => e.fromUserAccount === address);
-
-  const fromAddress = inTransfer ? inTransfer.fromUserAccount : outTransfer!.fromUserAccount;
-  const toAddress = inTransfer ? inTransfer.toUserAccount : outTransfer!.toUserAccount;
-
-  const asset = getTokenById(buildTokenId('solana', inTransfer?.mint || outTransfer?.mint || '')) || SOLANA;
-
-  const isIncoming = toAddress === address;
-  const amount = fromDecimal(inTransfer?.tokenAmount || outTransfer?.tokenAmount || 0, asset.decimals);
-
-  return updateActivityMetadata({
-    id: tx.signature,
-    kind: 'transaction',
-    timestamp: Number(tx.timestamp ?? 0) * 1000,
-    comment,
-    fromAddress,
-    toAddress,
-    amount: isIncoming ? amount : -amount,
-    tokenId: asset.tokenId,
-    isIncoming,
-    normalizedAddress: address,
-    fee: BigInt(tx.fee),
-    nft: undefined,
-    type: undefined,
-    shouldHide: false,
-    status: 'completed',
-    externalMsgHashNorm: tx.signature,
-  });
-}
-
-function transformUnparsedNFTTransfer(
-  address: string,
-  tx: SolanaParsedTransaction,
-  nfts: ApiNft[],
-  comment: string | undefined,
-) {
-  const inTransfer = tx.tokenTransfers.find((e) => e.toUserAccount === address);
-  const outTransfer = tx.tokenTransfers.find((e) => e.fromUserAccount === address);
-
-  const fromAddress = inTransfer ? inTransfer.fromUserAccount : outTransfer!.fromUserAccount;
-  const toAddress = inTransfer ? inTransfer.toUserAccount : outTransfer!.toUserAccount;
-
-  const nft: ApiNft | undefined = nfts.find((e) => e.address === (inTransfer?.mint || outTransfer?.mint || ''));
-
-  return updateActivityMetadata({
-    id: tx.signature,
-    kind: 'transaction',
-    timestamp: Number(tx.timestamp ?? 0) * 1000,
-    comment,
-    fromAddress,
-    toAddress,
-    amount: 0n,
-    tokenId: SOLANA.tokenId,
-    isIncoming: toAddress === address,
-    normalizedAddress: address,
-    fee: BigInt(tx.fee),
-    nft,
-    type: !toAddress ? 'burn' : undefined,
-    shouldHide: false,
-    status: 'completed',
-    externalMsgHashNorm: tx.signature,
-  });
-}
-
-function transformUnparsedMPLCoreNFTTransfer(
-  address: string,
-  tx: SolanaParsedTransaction,
-  nfts: ApiNft[],
-  comment: string | undefined,
-) {
-  const targetInstrcution = tx.instructions.find((e) => e.programId === SOLANA_PROGRAM_IDS.nft[1]);
-
-  const fromAddress = targetInstrcution?.accounts[2] || '';
-  const toAddress = targetInstrcution?.accounts[4] || '';
-
-  const nft: ApiNft | undefined = nfts.find((e) => e.address === (targetInstrcution?.accounts[0] || ''));
-
-  return updateActivityMetadata({
-    id: tx.signature,
-    kind: 'transaction',
-    timestamp: Number(tx.timestamp ?? 0) * 1000,
-    comment,
-    fromAddress,
-    toAddress,
-    amount: 0n,
-    tokenId: SOLANA.tokenId,
-    isIncoming: toAddress === address,
-    normalizedAddress: address,
-    fee: BigInt(tx.fee),
-    nft,
-    type: targetInstrcution?.data === MplCoreInstructionType.BURN_V1 ? 'burn' : undefined,
-    shouldHide: false,
-    status: 'completed',
-    externalMsgHashNorm: tx.signature,
-  });
-}
-
-export function transformParsedNFTSale(
-  address: string,
-  tx: SolanaParsedTransaction,
-  nfts: ApiNft[],
-  comment: string | undefined,
-) {
-  const { buyer, seller, nfts: eventNfts } = tx.events.nft!;
-
-  const fromAddress = seller;
-  const toAddress = buyer;
-
-  const nft: ApiNft | undefined = nfts.find((e) => e.address === (eventNfts[0].mint));
-
-  return updateActivityMetadata({
-    id: tx.signature,
-    kind: 'transaction',
-    timestamp: Number(tx.timestamp ?? 0) * 1000,
-    comment,
-    fromAddress,
-    toAddress,
-    amount: 0n,
-    tokenId: SOLANA.tokenId,
-    // For some reason in TON direction is swapped to opposite, so i just stay in this logic
-    isIncoming: toAddress !== address,
-    normalizedAddress: address,
-    fee: BigInt(tx.fee),
-    nft,
-    type: 'nftTrade',
-    shouldHide: false,
-    status: 'completed',
-    externalMsgHashNorm: tx.signature,
-  });
 }
 
 export function transformSolanaTxToUnified(
@@ -595,97 +352,261 @@ export function transformSolanaTxToUnified(
 ): ApiActivity {
   const comment = parseTxComment(tx);
 
-  if (tx.events.swap) {
-    try {
-      return transformParsedSwap(address, tx, comment);
-    } catch (error) {
-      // Fallback
+  if (tx.summary?.type === 'swap') {
+    const swap = transformSwap(address, tx, comment) ?? transformTokenExchange(address, tx, comment);
+    if (swap) {
+      return swap;
     }
   }
 
-  if (tx.events.compressed) {
-    try {
-      return transformParsedCNFTOperation(address, tx, nfts, comment);
-    } catch (error) {
-      // Fallback
+  const nftActivity = transformNftMove(address, tx, nfts, comment);
+  if (nftActivity) {
+    return nftActivity;
+  }
+
+  const isPlainTransfer = tx.instructions.every(({ innerInstructionIndex, programId }) => {
+    // eslint-disable-next-line no-null/no-null
+    return innerInstructionIndex !== null || TRANSFER_PROGRAM_IDS.has(programId);
+  });
+  const activity = isPlainTransfer
+    ? transformTransfer(address, tx, comment)
+    : transformTokenExchange(address, tx, comment)
+      ?? (tx.summary?.type === 'transfer' ? transformTransfer(address, tx, comment) : undefined);
+
+  return activity ?? transformContractCall(address, tx, comment);
+}
+
+function transformSwap(address: string, tx: SolanaParsedTransaction, comment: string | undefined) {
+  const {
+    input_mint: inputMint, output_mint: outputMint, in_amount: inAmount, actual_out_amount: outAmount,
+  } = tx.summary?.parsedData ?? {};
+  if (!inputMint || !outputMint || !inAmount || !outAmount || !getHasSentSwapInput(address, tx, inputMint, inAmount)) {
+    return undefined;
+  }
+
+  const inputDecimals = getMintDecimals(tx, inputMint);
+  const outputDecimals = getMintDecimals(tx, outputMint);
+  if (inputDecimals === undefined || outputDecimals === undefined) {
+    return undefined;
+  }
+
+  // The amounts of the swap leave out the fees of the platforms that route it, so the wallet's own transfers decide
+  // them. These are summed, not netted, as a later step of the transaction may spend what the swap paid out. Native
+  // coins a pool takes or pays out without wrapping them show in no token transfer.
+  const sent = sumTokenTransfers(address, tx, inputMint, 'fromUserAccount');
+  const received = sumTokenTransfers(address, tx, outputMint, 'toUserAccount');
+
+  return buildSwap(address, tx, comment, {
+    from: getSwapTokenId(inputMint),
+    fromAmount: toDecimal(sent > 0n ? sent : BigInt(inAmount), inputDecimals),
+    to: getSwapTokenId(outputMint),
+    toAmount: toDecimal(received > 0n ? received : BigInt(outAmount), outputDecimals),
+  });
+}
+
+/** Whether the wallet sent the input of a swap, rather than only paying for or relaying the swap of another account */
+function getHasSentSwapInput(address: string, tx: SolanaParsedTransaction, mint: string, amount: string) {
+  if (sumTokenTransfers(address, tx, mint, 'fromUserAccount') >= BigInt(amount)) {
+    return true;
+  }
+
+  // A pool may take native coins without their being wrapped
+  return mint === WSOL_MINT && tx.nativeTransfers
+    .reduce((sum, e) => sum + (e.fromUserAccount === address ? BigInt(e.amount) : 0n), 0n) >= BigInt(amount);
+}
+
+/** A swap from what the wallet sent and received in tokens, when exactly that can be told apart */
+function transformTokenExchange(address: string, tx: SolanaParsedTransaction, comment: string | undefined) {
+  const changes = [...getTokenChanges(address, tx)];
+  const sent = changes.find(([, { amount }]) => amount < 0n);
+  const received = changes.find(([, { amount }]) => amount > 0n);
+  if (!sent || !received) {
+    return undefined;
+  }
+
+  return buildSwap(address, tx, comment, {
+    from: getSwapTokenId(sent[0]),
+    fromAmount: toDecimal(-sent[1].amount, sent[1].decimals),
+    to: getSwapTokenId(received[0]),
+    toAmount: toDecimal(received[1].amount, received[1].decimals),
+  });
+}
+
+function sumTokenTransfers(
+  address: string,
+  tx: SolanaParsedTransaction,
+  mint: string,
+  side: 'fromUserAccount' | 'toUserAccount',
+) {
+  return tx.tokenTransfers
+    .filter((e) => e.mint === mint && e[side] === address)
+    .reduce((sum, e) => sum + BigInt(e.rawTokenAmount), 0n);
+}
+
+/** The net change of each token of the wallet, by mint */
+function getTokenChanges(address: string, tx: SolanaParsedTransaction) {
+  const changes = new Map<string, TokenChange>();
+
+  for (const { mint, rawTokenAmount, decimals, fromUserAccount, toUserAccount } of tx.tokenTransfers) {
+    const sign = (toUserAccount === address ? 1n : 0n) - (fromUserAccount === address ? 1n : 0n);
+    if (sign) {
+      changes.set(mint, { amount: (changes.get(mint)?.amount ?? 0n) + sign * BigInt(rawTokenAmount), decimals });
     }
   }
 
-  if (tx.type === 'NFT_SALE') {
-    try {
-      return transformParsedNFTSale(address, tx, nfts, comment);
-    } catch (error) {
-      // Fallback
-    }
+  return changes;
+}
+
+function buildSwap(
+  address: string,
+  tx: SolanaParsedTransaction,
+  comment: string | undefined,
+  assets: Pick<ApiSwapActivity, 'from' | 'fromAmount' | 'to' | 'toAmount'>,
+) {
+  return updateActivityMetadata({
+    id: tx.signature,
+    kind: 'swap',
+    comment,
+    fromAddress: address,
+    timestamp: tx.blockTime * 1000,
+    ...assets,
+    networkFee: toDecimal(BigInt(tx.fee), SOLANA.decimals),
+    swapFee: '0',
+    status: getStatus(tx),
+    hashes: [],
+    transactionIds: {},
+    externalMsgHashNorm: tx.signature,
+  });
+}
+
+function transformNftMove(address: string, tx: SolanaParsedTransaction, nfts: ApiNft[], comment: string | undefined) {
+  const move = tx.nftMoves.find(({ fromAddress, toAddress }) => fromAddress === address || toAddress === address);
+  if (!move) {
+    return undefined;
   }
 
-  if (['UNKNOWN', 'SWAP'].includes(tx.type) && tx.tokenTransfers.length) {
-    try {
-      return transformUnparsedSwap(address, tx, comment);
-    } catch (error) {
-      // Fallback
-    }
+  const { fromAddress = '', toAddress = '' } = move;
+  const nft = nfts.find((e) => e.address === move.address);
+  const isTrade = Boolean(fromAddress && toAddress) && fromAddress !== toAddress
+    && getHasNftPayment(address, tx, toAddress === address);
+
+  return buildTransaction(address, tx, comment, {
+    fromAddress,
+    toAddress,
+    amount: 0n,
+    tokenId: SOLANA.tokenId,
+    // A trade is incoming when the wallet is paid for the NFT
+    isIncoming: isTrade ? toAddress !== address : toAddress === address,
+    nft,
+    type: isTrade ? 'nftTrade' : toAddress ? undefined : 'burn',
+  });
+}
+
+/** Whether the wallet paid for the NFT it received, or was paid for the NFT it sent */
+function getHasNftPayment(address: string, tx: SolanaParsedTransaction, isBuyer: boolean) {
+  const lamports = tx.nativeTransfers.reduce((sum, { fromUserAccount, toUserAccount, amount }) => {
+    const sign = (toUserAccount === address ? 1n : 0n) - (fromUserAccount === address ? 1n : 0n);
+    return sum + sign * BigInt(amount);
+  }, 0n);
+  const hasTokenPayment = tx.tokenTransfers.some((transfer) => {
+    return !getIsNftTransfer(transfer) && (isBuyer ? transfer.fromUserAccount : transfer.toUserAccount) === address;
+  });
+
+  return hasTokenPayment || (isBuyer ? lamports < 0n : lamports > 0n);
+}
+
+function transformTransfer(address: string, tx: SolanaParsedTransaction, comment: string | undefined) {
+  if (!tx.tokenTransfers.length) {
+    const transfer = tx.nativeTransfers.find((e) => e.toUserAccount === address)
+      ?? tx.nativeTransfers.find((e) => e.fromUserAccount === address);
+
+    return transfer && buildTransaction(address, tx, comment, {
+      fromAddress: transfer.fromUserAccount,
+      toAddress: transfer.toUserAccount,
+      amount: BigInt(transfer.amount),
+      tokenId: SOLANA.tokenId,
+    });
   }
 
-  if (tx.type === 'UNKNOWN'
-    && !tx.tokenTransfers.length
-    && !tx.nativeTransfers.length
-    && tx.accountData.some((e) => e.account === SOLANA_PROGRAM_IDS.nft[1])
-  ) {
-    try {
-      return transformUnparsedMPLCoreNFTTransfer(address, tx, nfts, comment);
-    } catch (error) {
-      // Fallback
-    }
-  }
+  const transfer = tx.tokenTransfers.find((e) => e.toUserAccount === address)
+    ?? tx.tokenTransfers.find((e) => e.fromUserAccount === address);
 
-  if (tx.type === 'TRANSFER') {
-    if (tx.nativeTransfers.length && !tx.tokenTransfers.length) {
-      try {
-        return transformSimpleTransfer(address, tx, comment);
-      } catch (error) {
-        // Fallback
-      }
-    }
+  return transfer && buildTransaction(address, tx, comment, {
+    fromAddress: transfer.fromUserAccount ?? '',
+    toAddress: transfer.toUserAccount ?? '',
+    amount: BigInt(transfer.rawTokenAmount),
+    tokenId: buildTokenId('solana', transfer.mint),
+  });
+}
 
-    if (tx.tokenTransfers.length && tx.tokenTransfers.find((e) => e.tokenStandard !== 'Fungible')) {
-      try {
-        return transformUnparsedNFTTransfer(address, tx, nfts, comment);
-      } catch (error) {
-        // Fallback
-      }
-    }
-
-    if (tx.tokenTransfers.length) {
-      try {
-        return transformTokenTransfer(address, tx, comment);
-      } catch (error) {
-        // Fallback
-      }
-    }
-  }
-
+function transformContractCall(address: string, tx: SolanaParsedTransaction, comment: string | undefined) {
   const fromAddress = tx.feePayer;
+  // eslint-disable-next-line no-null/no-null
+  const topLevelInstructions = tx.instructions.filter(({ innerInstructionIndex }) => innerInstructionIndex === null);
+  // A transaction may have no instructions and only pay its fee
+  const lastProgramId = topLevelInstructions.at(-1)?.programId ?? address;
 
   logDebug('Unknown transaction type', tx.signature);
 
-  return updateActivityMetadata({
-    id: tx.signature,
-    kind: 'transaction',
-    timestamp: Number(tx.timestamp ?? 0) * 1000,
-    comment,
+  return buildTransaction(address, tx, comment, {
     fromAddress,
-    toAddress: fromAddress !== address ? address : tx.instructions.at(-1)!.programId,
+    toAddress: fromAddress !== address ? address : lastProgramId,
     amount: 0n,
     tokenId: SOLANA.tokenId,
     isIncoming: fromAddress !== address,
+    type: 'callContract',
+  });
+}
+
+/** Builds a transaction row; the amount is signed by `isIncoming`, which defaults to the wallet being the receiver */
+function buildTransaction(
+  address: string,
+  tx: SolanaParsedTransaction,
+  comment: string | undefined,
+  {
+    fromAddress, toAddress, amount, tokenId, isIncoming = toAddress === address, nft, type,
+  }: {
+    fromAddress: string;
+    toAddress: string;
+    amount: bigint;
+    tokenId: string;
+    isIncoming?: boolean;
+    nft?: ApiNft;
+    type?: 'burn' | 'nftTrade' | 'callContract';
+  },
+) {
+  return updateActivityMetadata({
+    id: tx.signature,
+    kind: 'transaction',
+    timestamp: tx.blockTime * 1000,
+    comment,
+    fromAddress,
+    toAddress,
+    amount: isIncoming ? amount : -amount,
+    tokenId,
+    isIncoming,
     normalizedAddress: address,
     fee: BigInt(tx.fee),
-    type: 'callContract',
+    nft,
+    type,
     shouldHide: false,
-    status: 'completed',
+    status: getStatus(tx),
     externalMsgHashNorm: tx.signature,
   });
+}
+
+function getStatus(tx: SolanaParsedTransaction): 'completed' | 'failed' {
+  return tx.transactionStatus === 'ERROR' ? 'failed' : 'completed';
+}
+
+function getSwapTokenId(mint: string) {
+  return mint === WSOL_MINT ? SOLANA.tokenId : buildTokenId('solana', mint);
+}
+
+function getMintDecimals(tx: SolanaParsedTransaction, mint: string) {
+  return mint === WSOL_MINT
+    ? SOLANA.decimals
+    : tx.tokenTransfers.find((e) => e.mint === mint)?.decimals ?? getTokenById(buildTokenId('solana', mint))?.decimals;
 }
 
 export async function fetchActivityDetails(
@@ -751,10 +672,10 @@ function getRelayerTokenFee(tx: SolanaParsedTransaction, address: string, swap: 
 
   const mint = parseTokenId(swap.from)?.address;
   const payinAddress = swap.cex?.payinAddress;
-  const fee = tx.tokenTransfers
+  const transfers = tx.tokenTransfers
     .filter((transfer) => transfer.fromUserAccount === address && transfer.mint === mint)
-    .filter(({ toUserAccount, toTokenAccount }) => toUserAccount !== payinAddress && toTokenAccount !== payinAddress)
-    .reduce((sum, { tokenAmount }) => sum.plus(tokenAmount), Big(0));
+    .filter(({ toUserAccount, toTokenAccount }) => toUserAccount !== payinAddress && toTokenAccount !== payinAddress);
+  const fee = transfers.reduce((sum, { rawTokenAmount }) => sum + BigInt(rawTokenAmount), 0n);
 
-  return fee.gt(0) ? fee.toString() : undefined;
+  return fee > 0n ? toDecimal(fee, transfers[0].decimals) : undefined;
 }

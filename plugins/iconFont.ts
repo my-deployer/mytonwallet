@@ -34,7 +34,7 @@ export function iconFont(iconsDir: string): Plugin {
   }
 
   return {
-    name: 'mw:icon-font',
+    name: 'mywallet:icon-font',
     apply: 'serve',
 
     configureServer(server) {

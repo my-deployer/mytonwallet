@@ -1,329 +1,316 @@
 package io.mywallet.app_air.uibrowser.search
 
-import kotlin.math.abs
-import kotlin.math.min
+/** How strong the match is before anything else about the result counts, the strongest last */
+enum class SearchRelevanceGroup {
+    KEYWORD,
+    PARTIAL,
+    WORD,
+    PHRASE_PREFIX,
+    EXACT_NAME,
+    EXACT_IDENTIFIER
+}
 
-/** How strongly a field matched, from a recovered typo up to an exact identifier. */
-enum class SearchMatchKind(val weight: Int) {
-    FUZZY(100),
-    SUBSTRING(200),
-    WORD_PREFIX(300),
-    EXACT_WORD(400),
-    PHRASE_PREFIX(500),
-    EXACT_PHRASE(600),
-    EXACT_IDENTIFIER(700)
+/** How a field matched, the strongest last */
+enum class SearchMatchKind {
+    ONE_EDIT,
+    SUBSTRING,
+    WORD_PREFIX,
+    EXACT_WORD,
+    PHRASE_PREFIX,
+    EXACT_PHRASE,
+    EXACT_IDENTIFIER
 }
 
 data class SearchMatch(
+    val group: SearchRelevanceGroup,
     val kind: SearchMatchKind,
-    val fieldKind: SearchFieldKind,
+    /** The field of the strongest match */
+    val field: SearchField,
+    /** The words of the query that match a whole word or its beginning in any field */
+    val wordTermCount: Int,
+    /** The words of the query that match in any way */
     val matchedTermCount: Int,
-    /** The query terms matched by a whole word or its start, not inside a word or by a typo. */
-    val wordMatchedTermCount: Int,
-    val totalTermCount: Int,
-    val usedTransliteration: Boolean,
-    val matchedValue: String
+    val totalTermCount: Int
 )
 
-data class UniversalSearchMatchingPolicy(
-    val minimumPrefixLength: Int = 1,
-    val minimumSubstringLength: Int = 2,
-    val minimumFuzzyLength: Int = 4,
-    val maximumEditDistance: Int = 1
+/** A field with its normalized forms, so the next queries don't build them again */
+internal class PreparedSearchField(val field: SearchField) {
+    val text: NormalizedSearchText? =
+        if (field.matchesText) SearchTextNormalizer.normalize(field.value) else null
+    val identifier: String? =
+        if (field.isExact) SearchTextNormalizer.normalizeIdentifier(field.value) else null
+}
+
+/** A document whose fields are ready to match, built only once they do */
+class IndexedSearchDocument internal constructor(
+    val kind: SearchEntityKind,
+    internal val fields: List<PreparedSearchField>,
+    buildDocument: () -> SearchDocument
 ) {
-    companion object {
-        val DEFAULT = UniversalSearchMatchingPolicy()
+    val document: SearchDocument by lazy(LazyThreadSafetyMode.NONE, buildDocument)
+
+    constructor(document: SearchDocument) :
+        this(document.kind, document.fields.map(::PreparedSearchField), { document })
+}
+
+/**
+ * Keeps the prepared fields of the documents between two searches of one text field, as most documents stay the same
+ * from one keystroke to the next
+ */
+internal class SearchFieldCache {
+    private class Entry(val source: List<SearchField>, val fields: List<PreparedSearchField>)
+
+    @Volatile
+    private var entries: Map<String, Entry> = emptyMap()
+
+    /** Documents left out of this call are forgotten */
+    fun index(documents: List<SearchDocument>): List<IndexedSearchDocument> {
+        val previous = entries
+        val current = HashMap<String, Entry>(documents.size * 2)
+        val indexed = documents.map { document ->
+            val entry = previous[document.key]?.takeIf { it.source == document.fields }
+                ?: Entry(document.fields, document.fields.map(::PreparedSearchField))
+            current[document.key] = entry
+            IndexedSearchDocument(document.kind, entry.fields) { document }
+        }
+        entries = current
+        return indexed
     }
 }
 
-/** A field with its normalized forms precomputed, so repeated queries do not re-fold it. */
-class PreparedSearchField(val field: SearchField) {
-    val normalizedText: NormalizedSearchText = SearchTextNormalizer.normalize(field.value)
-    val normalizedIdentifier: String = SearchTextNormalizer.normalizeIdentifier(field.value)
-}
+internal object UniversalSearchMatcher {
+    private const val MIN_SUBSTRING_LENGTH = 2
+    private const val MIN_EDITED_LENGTH = 4
 
-class IndexedSearchDocument(val document: SearchDocument) {
-    val fields: List<PreparedSearchField> = document.fields.map { PreparedSearchField(it) }
-}
+    fun match(document: IndexedSearchDocument, query: UniversalSearchQuery): SearchMatch? {
+        val fields = document.fields
+        exactIdentifier(fields, query)?.let { return wholeQueryMatch(it, query) }
 
-class UniversalSearchMatcher(
-    private val policy: UniversalSearchMatchingPolicy = UniversalSearchMatchingPolicy.DEFAULT
-) {
+        val phrase = strongestPhrase(fields, query)
+        if (query.isLongIdentifier) {
+            val isWalletName = document.kind == SearchEntityKind.WALLET &&
+                phrase?.field?.kind == SearchFieldKind.TITLE &&
+                phrase.kind >= SearchMatchKind.PHRASE_PREFIX
+            return if (isWalletName) wholeQueryMatch(phrase, query) else null
+        }
+        if (phrase != null && phrase.group >= SearchRelevanceGroup.PHRASE_PREFIX) {
+            return wholeQueryMatch(phrase, query)
+        }
 
-    fun match(document: SearchDocument, query: UniversalSearchQuery): SearchMatch? =
-        match(IndexedSearchDocument(document), query)
+        val words = matchWords(fields, query)
+        return when {
+            phrase != null && (words == null || phrase > words.strongest) ->
+                wholeQueryMatch(phrase, query)
 
-    /**
-     * Whether [match] would find any hit. Candidate admission only needs this boolean, and
-     * stopping at the first hit skips the candidate building and comparing that dominate a
-     * catalog-wide scan.
-     */
-    fun matches(indexedDocument: IndexedSearchDocument, query: UniversalSearchQuery): Boolean {
-        if (query.isEmpty) return false
+            words != null -> searchMatch(
+                words.strongest,
+                words.wordTermCount,
+                words.matchedTermCount,
+                query
+            )
 
-        val preparedFields = indexedDocument.fields
-        if (hasExactIdentifier(preparedFields, query)) return true
-        if (query.requiresExactIdentifierMatch) return false
-        if (indexedDocument.document.matchRequirement ==
-            SearchDocumentMatchRequirement.EXACT_IDENTIFIER
+            else -> null
+        }
+    }
+
+    private fun exactIdentifier(
+        fields: List<PreparedSearchField>,
+        query: UniversalSearchQuery
+    ): FieldMatch? = fields
+        .filter { field ->
+            if (query.addresses != null && field.field.kind == SearchFieldKind.ADDRESS) {
+                field.field.value in query.addresses
+            } else {
+                field.identifier == query.identifier
+            }
+        }
+        .maxByOrNull { it.field.kind.priority }
+        ?.let { FieldMatch(SearchMatchKind.EXACT_IDENTIFIER, it.field) }
+
+    /** The strongest match of the query as a whole, or of the query as a part of an identifier */
+    private fun strongestPhrase(
+        fields: List<PreparedSearchField>,
+        query: UniversalSearchQuery
+    ): FieldMatch? {
+        var strongest: FieldMatch? = null
+        for (field in fields) {
+            val kind = phraseMatchKind(field, query) ?: continue
+            strongest = stronger(strongest, FieldMatch(kind, field.field))
+        }
+        return strongest
+    }
+
+    private fun phraseMatchKind(
+        field: PreparedSearchField,
+        query: UniversalSearchQuery
+    ): SearchMatchKind? {
+        val fieldPhrases = field.text?.phrases.orEmpty()
+        val queryPhrases = query.normalizedText.phrases
+        return when {
+            queryPhrases.any { it in fieldPhrases } -> SearchMatchKind.EXACT_PHRASE
+
+            queryPhrases.any { phrase -> fieldPhrases.any { it.startsWith(phrase) } } ->
+                SearchMatchKind.PHRASE_PREFIX
+
+            isIdentifierFragment(field, query) -> SearchMatchKind.SUBSTRING
+
+            else -> null
+        }
+    }
+
+    private fun isIdentifierFragment(
+        field: PreparedSearchField,
+        query: UniversalSearchQuery
+    ): Boolean {
+        val minLength = field.field.minFragmentLength ?: return false
+        val fragment = query.identifier
+        return codePointLength(fragment) >= minLength &&
+            field.identifier?.contains(fragment) == true
+    }
+
+    private class WordsMatch(
+        val strongest: FieldMatch,
+        val wordTermCount: Int,
+        val matchedTermCount: Int
+    )
+
+    /** Null without a word that means something on its own */
+    private fun matchWords(
+        fields: List<PreparedSearchField>,
+        query: UniversalSearchQuery
+    ): WordsMatch? {
+        var strongest: FieldMatch? = null
+        var wordTermCount = 0
+        var matchedTermCount = 0
+        var hasMeaningfulTerm = false
+        for (term in query.normalizedText.terms) {
+            val isStopWord = query.isStopWord(term)
+            var termMatch: FieldMatch? = null
+            var isWordMatched = false
+            for (field in fields) {
+                val kind = termMatchKind(term, field.text ?: continue, isStopWord) ?: continue
+                isWordMatched = isWordMatched || kind >= SearchMatchKind.WORD_PREFIX
+                termMatch = stronger(termMatch, FieldMatch(kind, field.field))
+            }
+            if (termMatch == null) continue
+
+            matchedTermCount++
+            if (isWordMatched) wordTermCount++
+            hasMeaningfulTerm = hasMeaningfulTerm || !isStopWord
+            strongest = stronger(strongest, termMatch)
+        }
+        return strongest?.takeIf { hasMeaningfulTerm }
+            ?.let { WordsMatch(it, wordTermCount, matchedTermCount) }
+    }
+
+    private fun termMatchKind(
+        term: List<String>,
+        text: NormalizedSearchText,
+        isStopWord: Boolean
+    ): SearchMatchKind? {
+        var strongest: SearchMatchKind? = null
+        for (spelling in term) {
+            for (word in text.terms) {
+                for (wordSpelling in word) {
+                    val kind = wordMatchKind(spelling, wordSpelling, isStopWord) ?: continue
+                    if (kind == SearchMatchKind.EXACT_WORD) return kind
+                    if (strongest == null || kind > strongest) strongest = kind
+                }
+            }
+        }
+        return strongest
+    }
+
+    private fun wordMatchKind(
+        term: String,
+        word: String,
+        isWholeWordRequired: Boolean
+    ): SearchMatchKind? = when {
+        word == term -> SearchMatchKind.EXACT_WORD
+        isWholeWordRequired -> null
+        word.startsWith(term) -> SearchMatchKind.WORD_PREFIX
+        codePointLength(term) < MIN_SUBSTRING_LENGTH -> null
+        word.contains(term) -> SearchMatchKind.SUBSTRING
+        isOneEditAway(term, word) -> SearchMatchKind.ONE_EDIT
+        else -> null
+    }
+
+    /** Whether one insertion, deletion or substitution turns one word into the other */
+    private fun isOneEditAway(first: String, second: String): Boolean {
+        // An edited character takes one or two chars
+        if (first.length < MIN_EDITED_LENGTH || second.length < MIN_EDITED_LENGTH ||
+            first.length - second.length !in -2..2
         ) {
             return false
         }
-        if (hasPhraseMatch(preparedFields, query)) return true
-        return query.normalizedText.terms.any { term -> hasTermMatch(term, preparedFields) }
-    }
-
-    private fun hasExactIdentifier(
-        fields: List<PreparedSearchField>,
-        query: UniversalSearchQuery
-    ): Boolean = fields.any { prepared ->
-        (
-            prepared.field.matchPolicy == SearchFieldMatchPolicy.EXACT ||
-                prepared.field.kind in IDENTIFIER_FIELD_KINDS
-            ) &&
-            prepared.normalizedIdentifier == query.normalizedIdentifier
-    }
-
-    private fun hasPhraseMatch(
-        fields: List<PreparedSearchField>,
-        query: UniversalSearchQuery
-    ): Boolean {
-        for (prepared in fields) {
-            if (prepared.field.matchPolicy != SearchFieldMatchPolicy.TEXT) continue
-            for (queryPhrase in query.normalizedText.phraseAlternatives) {
-                for (fieldPhrase in prepared.normalizedText.phraseAlternatives) {
-                    if (fieldPhrase == queryPhrase) return true
-                    if (queryPhrase.length >= policy.minimumPrefixLength &&
-                        fieldPhrase.startsWith(queryPhrase)
-                    ) {
-                        return true
-                    }
-                }
-            }
-        }
-        return false
-    }
-
-    private fun hasTermMatch(
-        queryTerm: NormalizedSearchTerm,
-        fields: List<PreparedSearchField>
-    ): Boolean {
-        for (prepared in fields) {
-            if (prepared.field.matchPolicy != SearchFieldMatchPolicy.TEXT) continue
-            for (queryAlternative in queryTerm.alternatives) {
-                for (fieldTerm in prepared.normalizedText.terms) {
-                    for (fieldAlternative in fieldTerm.alternatives) {
-                        if (matchKind(queryAlternative, fieldAlternative) != null) return true
-                    }
-                }
-            }
-        }
-        return false
-    }
-
-    fun match(indexedDocument: IndexedSearchDocument, query: UniversalSearchQuery): SearchMatch? {
-        if (query.isEmpty) return null
-
-        val document = indexedDocument.document
-        val preparedFields = indexedDocument.fields
-
-        bestExactIdentifier(preparedFields, query)?.let {
-            return it.toSearchMatch(query.termCount, query.termCount, query.termCount)
-        }
-
-        if (query.requiresExactIdentifierMatch) return null
-        if (document.matchRequirement ==
-            SearchDocumentMatchRequirement.EXACT_IDENTIFIER
+        val shorterLength = minOf(first.length, second.length)
+        var start = 0
+        while (start < shorterLength && first[start] == second[start]) start++
+        if (start > 0 && first[start - 1].isHighSurrogate()) start--
+        var end = 0
+        while (end < shorterLength - start &&
+            first[first.length - 1 - end] == second[second.length - 1 - end]
         ) {
-            return null
+            end++
         }
-
-        bestPhraseMatch(preparedFields, query)?.let {
-            return it.toSearchMatch(query.termCount, query.termCount, query.termCount)
-        }
-
-        val termMatches = query.normalizedText.terms.mapNotNull { term ->
-            bestMatch(term, preparedFields)
-        }
-        val strongest = termMatches.maxWithOrNull(MatchCandidate.COMPARATOR) ?: return null
-
-        val wordMatchedTermCount =
-            termMatches.count { it.kind.weight >= SearchMatchKind.WORD_PREFIX.weight }
-        return strongest.toSearchMatch(termMatches.size, wordMatchedTermCount, query.termCount)
+        if (end > 0 && first[first.length - end].isLowSurrogate()) end--
+        return first.codePointCount(start, first.length - end) <= 1 &&
+            second.codePointCount(start, second.length - end) <= 1 &&
+            codePointLength(first) >= MIN_EDITED_LENGTH &&
+            codePointLength(second) >= MIN_EDITED_LENGTH
     }
 
-    private fun bestExactIdentifier(
-        fields: List<PreparedSearchField>,
+    private fun codePointLength(text: String): Int = text.codePointCount(0, text.length)
+
+    private fun wholeQueryMatch(match: FieldMatch, query: UniversalSearchQuery) = searchMatch(
+        match,
+        wordTermCount = if (match.kind >= SearchMatchKind.WORD_PREFIX) query.termCount else 0,
+        matchedTermCount = query.termCount,
+        query
+    )
+
+    private fun searchMatch(
+        match: FieldMatch,
+        wordTermCount: Int,
+        matchedTermCount: Int,
         query: UniversalSearchQuery
-    ): MatchCandidate? = fields
-        .asSequence()
-        .filter { prepared ->
-            prepared.field.matchPolicy == SearchFieldMatchPolicy.EXACT ||
-                prepared.field.kind in IDENTIFIER_FIELD_KINDS
-        }
-        .filter { it.normalizedIdentifier == query.normalizedIdentifier }
-        .map {
-            MatchCandidate(
-                kind = SearchMatchKind.EXACT_IDENTIFIER,
-                fieldKind = it.field.kind,
-                usedTransliteration = false,
-                matchedValue = it.field.value
-            )
-        }
-        .maxWithOrNull(MatchCandidate.COMPARATOR)
+    ) = SearchMatch(
+        group = match.group,
+        kind = match.kind,
+        field = match.field,
+        wordTermCount = wordTermCount,
+        matchedTermCount = matchedTermCount,
+        totalTermCount = query.termCount
+    )
 
-    private fun bestPhraseMatch(
-        fields: List<PreparedSearchField>,
-        query: UniversalSearchQuery
-    ): MatchCandidate? {
-        var best: MatchCandidate? = null
-        for (prepared in fields) {
-            if (prepared.field.matchPolicy != SearchFieldMatchPolicy.TEXT) continue
-            query.normalizedText.phraseAlternatives.forEachIndexed { queryIndex, queryPhrase ->
-                prepared.normalizedText.phraseAlternatives
-                    .forEachIndexed { fieldIndex, fieldPhrase ->
-                        val kind = when {
-                            fieldPhrase == queryPhrase -> SearchMatchKind.EXACT_PHRASE
-
-                            queryPhrase.length >= policy.minimumPrefixLength &&
-                                fieldPhrase.startsWith(queryPhrase) -> SearchMatchKind.PHRASE_PREFIX
-
-                            else -> null
-                        }
-                        if (kind != null) {
-                            val candidate = MatchCandidate(
-                                kind = kind,
-                                fieldKind = prepared.field.kind,
-                                usedTransliteration = queryIndex > 0 || fieldIndex > 0,
-                                matchedValue = prepared.field.value
-                            )
-                            if (best == null ||
-                                MatchCandidate.COMPARATOR.compare(candidate, best) > 0
-                            ) {
-                                best = candidate
-                            }
-                        }
-                    }
-            }
-        }
-        return best
-    }
-
-    private fun bestMatch(
-        queryTerm: NormalizedSearchTerm,
-        fields: List<PreparedSearchField>
-    ): MatchCandidate? {
-        var best: MatchCandidate? = null
-        for (prepared in fields) {
-            if (prepared.field.matchPolicy != SearchFieldMatchPolicy.TEXT) continue
-            queryTerm.alternatives.forEachIndexed { queryIndex, queryAlternative ->
-                for (fieldTerm in prepared.normalizedText.terms) {
-                    fieldTerm.alternatives.forEachIndexed { fieldIndex, fieldAlternative ->
-                        val kind = matchKind(queryAlternative, fieldAlternative)
-                        if (kind != null) {
-                            val candidate = MatchCandidate(
-                                kind = kind,
-                                fieldKind = prepared.field.kind,
-                                usedTransliteration = queryIndex > 0 || fieldIndex > 0,
-                                matchedValue = prepared.field.value
-                            )
-                            if (best == null ||
-                                MatchCandidate.COMPARATOR.compare(candidate, best) > 0
-                            ) {
-                                best = candidate
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return best
-    }
-
-    private fun matchKind(query: String, candidate: String): SearchMatchKind? {
-        if (candidate == query) return SearchMatchKind.EXACT_WORD
-        if (query.length >= policy.minimumPrefixLength && candidate.startsWith(query)) {
-            return SearchMatchKind.WORD_PREFIX
-        }
-        if (query.length >= policy.minimumSubstringLength && candidate.contains(query)) {
-            return SearchMatchKind.SUBSTRING
-        }
-        if (query.length >= policy.minimumFuzzyLength &&
-            candidate.length >= policy.minimumFuzzyLength &&
-            editDistance(query, candidate, policy.maximumEditDistance) <= policy.maximumEditDistance
-        ) {
-            return SearchMatchKind.FUZZY
-        }
-        return null
-    }
-
-    /** Levenshtein distance, abandoned as soon as every path already exceeds [limit]. */
-    private fun editDistance(lhs: String, rhs: String, limit: Int): Int {
-        if (abs(lhs.length - rhs.length) > limit) return limit + 1
-        if (lhs.isEmpty()) return rhs.length
-        if (rhs.isEmpty()) return lhs.length
-
-        var previous = IntArray(rhs.length + 1) { it }
-        val current = IntArray(rhs.length + 1)
-
-        for (leftIndex in lhs.indices) {
-            current[0] = leftIndex + 1
-            var rowMinimum = current[0]
-            for (rightIndex in rhs.indices) {
-                val substitutionCost = if (lhs[leftIndex] == rhs[rightIndex]) 0 else 1
-                current[rightIndex + 1] = min(
-                    min(current[rightIndex] + 1, previous[rightIndex + 1] + 1),
-                    previous[rightIndex] + substitutionCost
-                )
-                rowMinimum = min(rowMinimum, current[rightIndex + 1])
-            }
-            if (rowMinimum > limit) return limit + 1
-            val swap = previous
-            previous = current.copyInto(swap)
-        }
-        return previous[rhs.length]
-    }
-
-    private companion object {
-        val IDENTIFIER_FIELD_KINDS = setOf(
-            SearchFieldKind.ADDRESS,
-            SearchFieldKind.DOMAIN
-        )
-    }
+    private fun stronger(current: FieldMatch?, other: FieldMatch): FieldMatch =
+        if (current == null || other > current) other else current
 }
 
-private class MatchCandidate(
-    val kind: SearchMatchKind,
-    val fieldKind: SearchFieldKind,
-    val usedTransliteration: Boolean,
-    val matchedValue: String
-) {
-    fun toSearchMatch(matchedTermCount: Int, wordMatchedTermCount: Int, totalTermCount: Int) =
-        SearchMatch(
-            kind = kind,
-            fieldKind = fieldKind,
-            matchedTermCount = matchedTermCount,
-            wordMatchedTermCount = wordMatchedTermCount,
-            totalTermCount = totalTermCount,
-            usedTransliteration = usedTransliteration,
-            matchedValue = matchedValue
-        )
+private class FieldMatch(val kind: SearchMatchKind, val field: SearchField) :
+    Comparable<FieldMatch> {
+    /** A keyword or a description describes a result rather than names it, so its match stays weak */
+    val group: SearchRelevanceGroup = when {
+        kind == SearchMatchKind.EXACT_IDENTIFIER -> SearchRelevanceGroup.EXACT_IDENTIFIER
 
-    companion object {
-        // A direct spelling outranks a transliterated one; the value comparison only keeps the
-        // ordering stable for otherwise identical candidates.
-        val COMPARATOR: Comparator<MatchCandidate> = Comparator { lhs, rhs ->
-            when {
-                lhs.kind != rhs.kind -> lhs.kind.weight.compareTo(rhs.kind.weight)
+        field.kind == SearchFieldKind.KEYWORD || field.kind == SearchFieldKind.DESCRIPTION ->
+            SearchRelevanceGroup.KEYWORD
 
-                lhs.fieldKind.rankingPriority != rhs.fieldKind.rankingPriority ->
-                    lhs.fieldKind.rankingPriority.compareTo(rhs.fieldKind.rankingPriority)
+        kind == SearchMatchKind.EXACT_PHRASE -> SearchRelevanceGroup.EXACT_NAME
 
-                lhs.usedTransliteration != rhs.usedTransliteration ->
-                    if (lhs.usedTransliteration) -1 else 1
+        kind == SearchMatchKind.PHRASE_PREFIX -> SearchRelevanceGroup.PHRASE_PREFIX
 
-                else -> rhs.matchedValue.compareTo(lhs.matchedValue)
-            }
-        }
+        kind >= SearchMatchKind.WORD_PREFIX -> SearchRelevanceGroup.WORD
+
+        else -> SearchRelevanceGroup.PARTIAL
     }
+
+    override fun compareTo(other: FieldMatch): Int = compareValuesBy(
+        this,
+        other,
+        FieldMatch::group,
+        FieldMatch::kind,
+        { it.field.kind.priority },
+        { it.field.isOwnName }
+    )
 }

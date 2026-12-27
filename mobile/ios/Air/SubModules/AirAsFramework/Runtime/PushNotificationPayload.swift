@@ -11,6 +11,14 @@ struct PushNotificationPayload {
         case staking
         case expiringDns
         case mfaRecovery
+        case perpsLiquidation
+        case perpsLiquidationWarning
+        /// The recap of the wallet's year, asked for before the backend had counted it, is counted now
+        case yearRecap
+
+        var isFutures: Bool {
+            self == .perpsLiquidation || self == .perpsLiquidationWarning
+        }
     }
 
     let action: Action?
@@ -23,13 +31,17 @@ struct PushNotificationPayload {
     let tokenId: String?
     let stakingId: String?
     let domainAddress: String?
+    /// The venue coin of a Futures position, as Hyperliquid names it
+    let coin: String?
     /// The chat a push of support's reply opens
     let agentSupportThreadId: String?
 
     init(userInfo: [AnyHashable: Any]) {
         action = userInfo.string(for: "action").flatMap(Action.init(rawValue:))
         address = userInfo.string(for: "address")
-        chain = userInfo.string(for: "chain").flatMap(ApiChain.init(rawValue:)) ?? .ton
+        // A Futures push names a Hyperliquid address, other pushes a TON one when they name no chain
+        chain = userInfo.string(for: "chain").flatMap(ApiChain.init(rawValue:))
+            ?? (action?.isFutures == true ? .hyperliquid : .ton)
         url = userInfo.string(for: "url").flatMap(URL.init(string:))
         isExternal = userInfo.bool(for: "isExternal") ?? false
         title = userInfo.string(for: "title")
@@ -37,6 +49,7 @@ struct PushNotificationPayload {
         tokenId = userInfo.string(for: "tokenId")
         stakingId = userInfo.string(for: "stakingId")
         domainAddress = userInfo.string(for: "domainAddress")
+        coin = userInfo.string(for: "coin")
         agentSupportThreadId = userInfo.string(for: "type") == "agentSupportReply" ? userInfo.string(for: "threadId") : nil
     }
 }

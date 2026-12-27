@@ -9,10 +9,12 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import io.mywallet.app_air.uicomponents.base.WNavigationBar
 import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.base.showAlert
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastHeaderSource
 import io.mywallet.app_air.uicomponents.drawable.MotionBackgroundDrawable
 import io.mywallet.app_air.uicomponents.drawable.TabletEdgeFadeDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
+import io.mywallet.app_air.uicomponents.helpers.AccountDialogHelpers
 import io.mywallet.app_air.uipasscode.ProtectedActionAuth
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.views.PasscodeScreenView
 import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
@@ -22,12 +24,8 @@ import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.toProcessedSpannableStringBuilder
-import io.mywallet.app_air.walletcontext.WalletContextManager
-import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
-import io.mywallet.app_air.walletcontext.secureStorage.WSecureStorage
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
-import io.mywallet.app_air.walletcore.api.resetAccounts
 import io.mywallet.app_air.walletcore.stores.AuthCooldownError
 import io.mywallet.app_air.walletcore.stores.AuthSessionLifetime
 import io.mywallet.app_air.walletcore.stores.AuthStore
@@ -58,9 +56,13 @@ open class PasscodeConfirmVC(
     override val authSessionLifetime: AuthSessionLifetime = AuthSessionLifetime.OPERATION
 ) : WViewController(context),
     PasscodeScreenView.Delegate,
-    WalletCore.EventObserver {
+    WalletCore.EventObserver,
+    SuccessToastHeaderSource {
     @Suppress("PropertyName")
     override val TAG = "PasscodeConfirm"
+
+    override val successToastHeader: View?
+        get() = (passcodeViewState as? PasscodeViewState.CustomHeader)?.headerView
 
     override val protectFromScreenRecord = true
     override val isTinted = true
@@ -256,13 +258,29 @@ open class PasscodeConfirmVC(
         return super.onBackPressed()
     }
 
+    // Closed by the user, though its close animation may still run. A screen only covered by another one is not closing:
+    // dropping its confirmed passcode would leave it locked.
+    private val isClosing: Boolean
+        get() = isDestroyed ||
+            navigationController?.isDismissed == true ||
+            swipeTouchListener?.isPopInProgress == true
+
     private fun onAuthSuccess(result: String) {
+        // The passcode is checked asynchronously, so the user may have closed the screen by now
+        if (isClosing) {
+            Logger.d(Logger.LogTag.PASSCODE_CONFIRM, "onAuthSuccess: Skipping task, screen closed")
+            // Nothing will spend this session now, and one made for a user-paced flow has no deadline to end it
+            if (customPasscodeVerifier == null) {
+                AuthStore.releaseAuthUsages(result, 1 + extraAuthUsages)
+            }
+            return
+        }
         view.lockView()
         isDoingTask = true
         Logger.d(Logger.LogTag.PASSCODE_CONFIRM, "onAuthSuccess: Running task")
         task(result)
         if (isTaskAsync) {
-            navigationBar?.fadeOutActions()
+            navigationBar?.fadeOutActions(shouldFadeClose = true)
             passcodeScreenView.showIndicator()
         }
     }
@@ -379,19 +397,7 @@ open class PasscodeConfirmVC(
             }"
                 .toProcessedSpannableStringBuilder(),
             LocaleController.getString("Remove"),
-            buttonPressed = {
-                view.lockView()
-                WalletCore.resetAccounts { ok, err ->
-                    if (ok != true || err != null) {
-                        view.unlockView()
-                        showError(err)
-                    }
-                    Logger.d(Logger.LogTag.ACCOUNT, "signOutPressed: Resetting accounts")
-                    WGlobalStorage.deleteAllWallets()
-                    WSecureStorage.deleteAllWalletValues()
-                    WalletContextManager.delegate?.get()?.restartApp()
-                }
-            },
+            buttonPressed = { AccountDialogHelpers.removeAllWallets(this) },
             LocaleController.getString("Cancel"),
             primaryIsDanger = true
         )
@@ -401,6 +407,6 @@ open class PasscodeConfirmVC(
         isDoingTask = false
         view.unlockView()
         passcodeScreenView.clearPasscode()
-        if (isTaskAsync) navigationBar?.fadeInActions()
+        if (isTaskAsync) navigationBar?.fadeInActions(shouldFadeClose = true)
     }
 }

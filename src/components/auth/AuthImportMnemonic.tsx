@@ -376,7 +376,7 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
   };
 })(AuthImportMnemonic));
 
-function parsePastedText(str = '') {
+function parsePastedText(str: string) {
   return str
     .replace(/(?:\r\n)+|[\r\n\s;,\t]+/g, ' ')
     .trim()

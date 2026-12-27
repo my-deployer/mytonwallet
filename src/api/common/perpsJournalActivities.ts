@@ -1,7 +1,7 @@
 import type { ApiPerpsActivityContext, ApiPerpsAssetActivity } from '../types';
 
 import { formatHyperliquidUsdcAmount } from './hyperliquidInfo';
-import { PERPS_CCTP_FORWARD_FEE_USDC } from './perps';
+import { isPerpsSwapFunding, PERPS_CCTP_FORWARD_FEE_USDC } from './perps';
 
 const CCTP_DEPOSIT_CHAIN = 'arbitrum';
 
@@ -37,9 +37,9 @@ function mergeFees(
   return Object.keys(merged).length > 0 ? merged : existing;
 }
 
-/** Near Intents credits the quoted amount in full. The 0.2 USDC figure is only the CCTP forward fee. */
-function journalBridgeFeeUsdc(context: ApiPerpsActivityContext): number {
-  return context.fundingSource === 'nearIntents' ? 0 : PERPS_CCTP_FORWARD_FEE_USDC;
+/** A swap deposit credits the quoted amount in full. The 0.2 USDC figure is only the CCTP forward fee. */
+function journalBridgeFeeUsdc({ fundingSource }: ApiPerpsActivityContext): number {
+  return isPerpsSwapFunding(fundingSource) ? 0 : PERPS_CCTP_FORWARD_FEE_USDC;
 }
 
 function enrichDeposit(

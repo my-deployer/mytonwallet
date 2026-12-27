@@ -55,31 +55,15 @@ final class AirStartupCoordinator {
     private func resolveInitialRouteIfPossible() {
         guard walletCoreDataReady, !didResolveInitialRoute else { return }
         didResolveInitialRoute = true
-        let initialRootState: AppRootState
-        let animationDuration: Double
+        // The lock has its own window, so the wallet can install its root immediately.
         if preferredStartupAccountId() == nil {
-            initialRootState = .intro
-            animationDuration = 0.5
+            StartupTrace.mark("splash.navigateToIntro")
+            AppActions.transitionToRootState(.intro, animationDuration: 0.5)
         } else {
-            initialRootState = .active
-            animationDuration = 0.2
+            StartupTrace.mark("splash.navigateToHome")
+            AppActions.transitionToRootState(.active, animationDuration: 0.2)
         }
-
-        lockCoordinator.performAfterLaunchUnlockPresentation { [weak self] in
-            guard let self else { return }
-            switch initialRootState {
-            case .intro:
-                StartupTrace.mark("splash.navigateToIntro")
-            case .active:
-                StartupTrace.mark("splash.navigateToHome")
-            case .unlock:
-                return
-            case .startupFailure:
-                return
-            }
-            AppActions.transitionToRootState(initialRootState, animationDuration: animationDuration)
-            self.lockCoordinator.markInitialRouteReady()
-        }
+        lockCoordinator.markInitialRouteReady()
     }
 
     private func activateCurrentAccountIfPossible() {

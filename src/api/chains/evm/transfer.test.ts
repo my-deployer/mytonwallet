@@ -419,12 +419,12 @@ describe('gasless transfer', () => {
     jest.mocked(getWalletBalance).mockResolvedValue(0n);
     // The diesel quote is cached per sender, so each quote here gets a sender of its own
     jest.mocked(fetchEvmWallet).mockResolvedValue({ address: `0x${'a1'.repeat(20)}` } as never);
-    jest.mocked(estimateBatchUserOpFee).mockResolvedValue({ maxCost: 50_000n });
+    jest.mocked(estimateBatchUserOpFee).mockResolvedValue({ maxCost: 500_000n });
     await expect(estimateEvmSwapDiesel(ARBITRUM, ACCOUNT_ID, ARBITRUM_USDC, FEE))
-      .resolves.toMatchObject({ status: 'available', amount: 100_000n });
+      .resolves.toMatchObject({ status: 'available', amount: 1_000_000n });
 
     jest.mocked(fetchEvmWallet).mockResolvedValue({ address: `0x${'a2'.repeat(20)}` } as never);
-    jest.mocked(estimateBatchUserOpFee).mockResolvedValue({ maxCost: 50_001n });
+    jest.mocked(estimateBatchUserOpFee).mockResolvedValue({ maxCost: 500_001n });
     await expect(estimateEvmSwapDiesel(ARBITRUM, ACCOUNT_ID, ARBITRUM_USDC, FEE))
       .resolves.toMatchObject({ status: 'not-available' });
   });

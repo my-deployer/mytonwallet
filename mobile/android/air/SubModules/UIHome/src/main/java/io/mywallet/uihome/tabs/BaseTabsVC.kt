@@ -6,7 +6,6 @@ import android.view.ViewGroup
 import androidx.core.net.toUri
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
-import androidx.lifecycle.lifecycleScope
 import io.mywallet.app_air.uiagent.viewControllers.agent.AgentVC
 import io.mywallet.app_air.uiagent.viewControllers.news.AgentNewsFeedVC
 import io.mywallet.app_air.uiagent.viewControllers.threadList.AgentThreadListVC
@@ -15,8 +14,8 @@ import io.mywallet.app_air.uiassets.viewControllers.assets.AssetsVC
 import io.mywallet.app_air.uiassets.viewControllers.assets.AssetsVC.CollectionMode
 import io.mywallet.app_air.uiassets.viewControllers.nft.NftVC
 import io.mywallet.app_air.uiassets.viewControllers.token.TokenVC
+import io.mywallet.app_air.uibrowser.search.SearchSectionKind
 import io.mywallet.app_air.uibrowser.viewControllers.explore.ExploreVC
-import io.mywallet.app_air.uibrowser.viewControllers.search.SearchBestMatchOutcome
 import io.mywallet.app_air.uicomponents.addons.AddonSearchController
 import io.mywallet.app_air.uicomponents.addons.AddonTab
 import io.mywallet.app_air.uicomponents.addons.UiAddon
@@ -26,6 +25,10 @@ import io.mywallet.app_air.uicomponents.base.WNavigationController.PresentationC
 import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.extensions.startActivityCatching
 import io.mywallet.app_air.uicomponents.helpers.AppTabsArrangement
+import io.mywallet.app_air.uicomponents.helpers.HomeToolbarActions
+import io.mywallet.app_air.uicomponents.search.ScreenSearch
+import io.mywallet.app_air.uicomponents.search.SearchResume
+import io.mywallet.app_air.uicomponents.search.SearchResumeHost
 import io.mywallet.app_air.uicomponents.widgets.WSearchEditText
 import io.mywallet.app_air.uicomponents.widgets.hideKeyboard
 import io.mywallet.app_air.uifutures.FuturesScreen
@@ -33,6 +36,7 @@ import io.mywallet.app_air.uifutures.openAgentFuturesTrade
 import io.mywallet.app_air.uifutures.viewControllers.futures.FuturesVC
 import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.presentWalletFuturesActivity
 import io.mywallet.app_air.uiinappbrowser.InAppBrowserVC
+import io.mywallet.app_air.uimarket.viewControllers.market.MarketTokenListVC
 import io.mywallet.app_air.uimarket.viewControllers.market.MarketVC
 import io.mywallet.app_air.uiportfolio.viewControllers.portfolio.PortfolioVC
 import io.mywallet.app_air.uireceive.ReceiveBackgroundCache
@@ -43,9 +47,9 @@ import io.mywallet.app_air.walletbasecontext.utils.toUriOrNull
 import io.mywallet.app_air.walletcontext.DeeplinkOpenSource
 import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
+import io.mywallet.app_air.walletcontext.models.MToolbarItem
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
-import io.mywallet.app_air.walletcore.helpers.SearchSecret
 import io.mywallet.app_air.walletcore.helpers.SubprojectHelpers
 import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
 import io.mywallet.app_air.walletcore.models.MScreenMode
@@ -56,13 +60,11 @@ import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadSummary
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ActivityStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
-import io.mywallet.app_air.walletcore.stores.ExploreHistoryStore
 import io.mywallet.app_air.walletcore.stores.NftStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import io.mywallet.uihome.home.HomeVC
 import io.mywallet.uihome.home.promotion.PromotionVC
 import io.mywallet.uihome.tabs.views.HomeSearchField
-import kotlinx.coroutines.launch
 
 internal fun routeOpenUrlDeeplink(
     event: WalletEvent.OpenUrl,
@@ -78,7 +80,8 @@ internal fun routeOpenUrlDeeplink(
  */
 abstract class BaseTabsVC(context: Context) :
     WViewController(context),
-    ITabsVC {
+    ITabsVC,
+    SearchResumeHost {
 
     init {
         // The appearance settings show and arrange the tabs through the tabs' menu, in either container
@@ -147,6 +150,7 @@ abstract class BaseTabsVC(context: Context) :
 
                 AppTabsManager.ID_EXPLORE -> ExploreVC(context).also {
                     cachedExploreVC = it
+                    it.onScan = ::openScanner
                     onExploreCreated(it)
                 }
 
@@ -159,6 +163,11 @@ abstract class BaseTabsVC(context: Context) :
         )
         stackNavigationControllers[id] = nav
         return nav
+    }
+
+    private fun openScanner() {
+        (getNavigationStack(AppTabsManager.ID_HOME).viewControllers.firstOrNull() as? HomeVC)
+            ?.onHeaderAction(HomeToolbarActions.getIdentifier(MToolbarItem.SCAN))
     }
 
     // A screen of a feature the backend has turned off
@@ -197,8 +206,25 @@ abstract class BaseTabsVC(context: Context) :
 
     protected fun navForOrNull(id: Int): WNavigationController? = stackNavigationControllers[id]
 
+    override fun showWalletHome() {
+        // The search stands over Home in a stack of its own, with its keyboard
+        searchResume.close()
+        mainNavigationController?.popToRoot(animated = false)
+        navForOrNull(AppTabsManager.ID_HOME)?.popToRoot(animated = false)
+        switchToWallet()
+    }
+
     /** Hosts the open search above the tab chrome but below the search field. */
     protected var searchOverlayNav: WNavigationController? = null
+
+    /**
+     * Whether the search stands over the tabs: its screen is up, or its field has the focus that brings it. The screen
+     * is a layer of this container and no screen of the window, so the tabs under it are not told. Reading it changes
+     * nothing.
+     */
+    internal val isSearchOverTabs: Boolean
+        get() = !searchOverlayNav?.viewControllers.isNullOrEmpty() ||
+            toolbarSearchField.editText.hasFocus()
 
     /**
      * Attaches the layer on first use. It stays transparent until [revealSearchOverlay], so a caller
@@ -242,43 +268,52 @@ abstract class BaseTabsVC(context: Context) :
         toolbarSearchField.scopeHintKey = searchedAddonTab?.search?.hintKey
     }
 
+    /** Follows the toolbar's field. A field that lost its focus to a result of the search leaves the search open. */
+    protected fun onSearchFieldChanged(query: String?, focused: Boolean) {
+        if (query.isNullOrEmpty() && !focused && searchResume.isCovered) return
+        updateSearch(query, focused)
+    }
+
     /** Searches by the toolbar's field, or closes the search once it is neither focused nor filled */
     protected fun updateSearch(query: String?, focused: Boolean) {
         val addonTab = searchedAddonTab
-        if (addonTab == null) {
-            searchExplore(query, focused, searchOverlayNavigationController ?: return)
-        } else if (!query.isNullOrEmpty() || focused) {
-            searchAddon(addonTab, query.orEmpty())
-        } else if (!isSearchCovered) {
+        if (query.isNullOrEmpty() && !focused) {
             closeAddonSearch()
+            searchOverlayNav?.let { searchExplore(null, focused = false, it) }
+        } else if (addonTab == null) {
+            searchExplore(query, focused, searchOverlayNavigationController ?: return)
+        } else {
+            searchAddon(addonTab, query.orEmpty())
         }
     }
 
-    /**
-     * Whether another screen covers the toolbar, such as one opened from a search. An addon tab's search stays open
-     * under it, though the field loses its focus, to show the same matches once that screen closes.
-     */
-    protected open val isSearchCovered: Boolean
-        get() = isDisappearing || isDisappeared
+    override val searchResume: SearchResume = SearchResume(
+        this,
+        field = { toolbarSearchField.editText },
+        isSearchOpen = { isSearchOpen },
+        closeSearch = {
+            toolbarSearchField.restoreText("")
+            closeSearch()
+        },
+        isCoveredInside = { isSearchPanelCovered }
+    )
 
-    // The field loses its focus before this counts as disappeared
-    private var isDisappearing = false
-
-    override fun viewWillDisappear() {
-        isDisappearing = true
-        super.viewWillDisappear()
-        isDisappearing = false
-    }
+    /** Whether a screen covers the search alone, and not the whole container */
+    protected open val isSearchPanelCovered: Boolean get() = false
 
     override fun viewWillAppear() {
         super.viewWillAppear()
-        if (!isAddonSearchOpen) return
-        // The view is back in the window by then, where the field can take the focus the search had
-        view.post {
-            if (isAddonSearchOpen && !isSearchCovered) {
-                toolbarSearchField.editText.requestFocus()
-            }
-        }
+        searchResume.onShown()
+    }
+
+    override fun viewWillDisappear() {
+        searchResume.onHidden()
+        super.viewWillDisappear()
+    }
+
+    override fun viewDidEnterForeground() {
+        super.viewDidEnterForeground()
+        searchResume.onShown()
     }
 
     protected val isAddonSearchOpen: Boolean
@@ -346,70 +381,41 @@ abstract class BaseTabsVC(context: Context) :
         targetNavigationController: WNavigationController
     ) {
         if (cachedExploreVC == null) getNavigationStack(AppTabsManager.ID_EXPLORE)
-        cachedExploreVC?.search(query, focused, targetNavigationController, isGlobalSearch = true)
+        cachedExploreVC?.search(query, focused, targetNavigationController) {
+            searchOrigin(targetNavigationController)
+        }
+    }
+
+    /** The results that the screen under the search field shows, which come first in its search */
+    private fun searchOrigin(searchNavigation: WNavigationController): SearchSectionKind? {
+        val host = searchNavigation.searchOverlayHost
+        val screen = if (host === this) {
+            activeNavigationController?.viewControllers?.lastOrNull()
+        } else {
+            (host as? ScreenSearch)?.screen
+        }
+        return when (screen) {
+            is TokenVC, is MarketVC, is MarketTokenListVC -> SearchSectionKind.TOKENS
+            is FuturesScreen -> SearchSectionKind.FUTURES
+            is AssetsVC, is NftVC -> SearchSectionKind.COLLECTIBLES
+            is ExploreVC -> SearchSectionKind.APPS
+            is SettingsVC -> SearchSectionKind.SETTINGS
+            is AgentThreadListVC, is AgentVC -> SearchSectionKind.CHATS
+            is HomeVC -> SearchSectionKind.COLLECTIBLES.takeIf { screen.isShowingCollectibles }
+            else -> null
+        }
     }
 
     override fun submitExploreSearch(field: WSearchEditText) {
-        val submittedText = field.typedText()
-        if (submittedText.isBlank()) {
+        if (field.typedText().isBlank()) {
             field.clearFocus()
             field.hideKeyboard()
             return
         }
-        window?.lifecycleScope?.launch {
-            val hasSecret = SearchSecret.isIn(submittedText)
-            if (field.typedText() != submittedText) return@launch
-            if (hasSecret) {
-                field.hideKeyboard(clearFocus = false)
-            } else {
-                openSubmittedSearch(field, submittedText)
-            }
-        }
-    }
-
-    private fun openSubmittedSearch(field: WSearchEditText, submittedText: String) {
-        if (WalletContextManager.delegate?.get()
-                ?.handleDeeplink(submittedText, DeeplinkOpenSource.SEARCH) == true
-        ) {
-            field.setText("")
-            field.clearFocus()
-            field.hideKeyboard()
-            return
-        }
-        val onBestMatchResolved: (SearchBestMatchOutcome) -> Unit = { outcome ->
-            if (outcome == SearchBestMatchOutcome.IGNORED) {
-                field.hideKeyboard(clearFocus = false)
-            } else if (outcome == SearchBestMatchOutcome.OPENED) {
-                field.setText("")
-                field.clearFocus()
-                field.hideKeyboard()
-            } else {
-                val (isValidUrl, uri) = InAppBrowserVC.convertToUri(submittedText)
-                if (!isValidUrl) {
-                    ExploreHistoryStore.saveSearchHistory(submittedText)
-                }
-                val config = InAppBrowserConfig(
-                    url = uri.toString(),
-                    injectDappConnect = true,
-                    saveInVisitedHistory = isValidUrl
-                )
-                val inAppBrowserVC = InAppBrowserVC(
-                    context,
-                    config
-                )
-                window?.let { window ->
-                    val nav = WNavigationController(window)
-                    nav.setRoot(inAppBrowserVC)
-                    window.present(nav, onCompletion = {
-                        field.setText("")
-                    })
-                }
-                field.clearFocus()
-                field.hideKeyboard()
-            }
-        }
-        if (cachedExploreVC?.openBestSearchMatch(onBestMatchResolved) == true) return
-        onBestMatchResolved(SearchBestMatchOutcome.NOT_FOUND)
+        if (cachedExploreVC?.submitSearch() != true) return
+        field.hideKeyboard(clearFocus = false)
+        // The result took the user elsewhere, so there is no search to come back to
+        if (!isSearchOpen) field.setText("")
     }
 
     /** Creates the Home stack ahead of its first layout; it stays detached until the tabs show it. */
@@ -585,7 +591,7 @@ abstract class BaseTabsVC(context: Context) :
     }
 
     /** Adopt stacks built by the other container before this VC's views are set up (resize swap). */
-    fun adoptStacksBeforeSetup(transfer: TabStacksTransfer) {
+    open fun adoptStacksBeforeSetup(transfer: TabStacksTransfer) {
         destroyStacks()
         stackNavigationControllers.putAll(transfer.stacks)
         cachedExploreVC = transfer.exploreVC
@@ -614,17 +620,22 @@ abstract class BaseTabsVC(context: Context) :
             revealSearchOverlay()
             updateSearchScope()
         }
-        val text = pendingSearchText
-        pendingSearchText = ""
-        restoreSearchText(text)
+        restoreSearchText(takePendingSearchText())
     }
 
-    /** Re-host the pushed-over-main VCs once this container's views/main nav exist. */
-    protected fun adoptPendingPushedOverMain() {
+    protected fun takePendingSearchText(): String {
+        val text = pendingSearchText
+        pendingSearchText = ""
+        return text
+    }
+
+    // While locked, a result can arrive before the new container's first appearance or draw.
+    // Rebind transferred screens as soon as the root has its navigation controller.
+    fun adoptPendingStacks() {
         adoptPushedOverMain(takePendingPushedOverMain())
     }
 
-    protected fun takePendingPushedOverMain(): List<WViewController> {
+    private fun takePendingPushedOverMain(): List<WViewController> {
         val pushed = pendingPushedOverMain
         pendingPushedOverMain = emptyList()
         val firstDisabled = pushed.indexOfFirst(::isDisabledScreen)
@@ -644,6 +655,7 @@ abstract class BaseTabsVC(context: Context) :
     }
 
     override fun onDestroy() {
+        searchResume.reset()
         super.onDestroy()
         if (ownsStacks) destroyStacks()
         cachedExploreVC = null

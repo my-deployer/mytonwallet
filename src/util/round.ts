@@ -2,7 +2,7 @@ import type { RoundingMode } from '../lib/big.js';
 
 import { Big } from '../lib/big.js';
 
-export function round(value: number | string, precision = 0, roundingMode: RoundingMode = Big.roundHalfUp) {
+export function round(value: number | string, precision: number, roundingMode: RoundingMode = Big.roundHalfUp) {
   const bn = new Big(value);
 
   return bn.round(precision, roundingMode).toNumber();

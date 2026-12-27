@@ -101,13 +101,13 @@ describe('useCardArtwork', () => {
     expect(revokeObjectURL).not.toHaveBeenCalledWith('blob:2.svg');
   });
 
-  it('never shows an artwork replaced before it was decoded', async () => {
+  it('starts on the selected card without flashing the default or a superseded image', async () => {
     await render(nft(3));
-    expect(shown()).toEqual(['default', DEFAULT_URL]);
+    expect(shown()).toEqual(['card3', '']);
 
     await render(nft(4));
     await finishDecode('blob:3.svg');
-    expect(shown()).toEqual(['default', DEFAULT_URL]);
+    expect(shown()).toEqual(['card3', '']);
 
     await finishDecode('blob:4.svg');
     expect(shown()).toEqual(['card4', 'blob:4.svg']);
@@ -155,6 +155,20 @@ describe('useCardArtwork', () => {
     TeactDOM.render(undefined, root);
     await jest.advanceTimersByTimeAsync(2000);
     expect(revokeObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('drops the picture of the previous card while the next one loads', async () => {
+    const [first, second] = [nft(71), nft(72)];
+    TeactDOM.render(<Picture cardNft={first} />, root);
+    await jest.advanceTimersByTimeAsync(50);
+    const url = [...decodes.keys()].find((key) => key.includes('71'))!;
+    await finishDecode(url);
+    expect(root.querySelector('img')!.getAttribute('src')).toBe(url);
+
+    TeactDOM.render(<Picture cardNft={second} />, root);
+    await jest.advanceTimersByTimeAsync(50);
+
+    expect(root.querySelector('img')!.getAttribute('src') ?? '').toBe('');
   });
 
   it('shares one image between a card and its picture and releases it once both are gone', async () => {

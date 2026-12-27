@@ -22,6 +22,12 @@ import Portal from './Portal';
 
 import styles from './Toast.module.scss';
 
+// The toast comes in as it leaves, in reverse, and settles by the time its shine starts
+const ENTER_DURATION = 300;
+const ENTER_KEYFRAMES: Keyframe[] = [
+  { opacity: 0, transform: 'translateY(-0.5rem) scale(0.96)' },
+  { opacity: 1, transform: 'none' },
+];
 const LEAVE_DURATION = 220;
 const LEAVE_KEYFRAMES: Keyframe[] = [
   { opacity: 1, transform: 'none' },
@@ -33,8 +39,14 @@ type OwnProps = {
   ref?: ElementRef<HTMLDivElement>;
   isOpen: boolean;
   canOpenDetails?: boolean;
+  /** Tells of something that went wrong, so a chevron leads to its details */
+  isProblem?: boolean;
   /** Keeps the toast open until `isOpen` is false, instead of closing it after `DURATION_MS` */
   isPersistent?: boolean;
+  /** The owner animates the toast's entrance itself */
+  hasOwnEntrance?: boolean;
+  /** Shows without the fade, as when the owner's animations are off */
+  shouldShowAtOnce?: boolean;
   message: TeactNode;
   description?: string;
   icon?: string;
@@ -59,7 +71,10 @@ function Toast({
   ref: toastRef,
   isOpen,
   canOpenDetails,
+  isProblem,
   isPersistent,
+  hasOwnEntrance,
+  shouldShowAtOnce,
   message,
   description,
   icon,
@@ -84,26 +99,37 @@ function Toast({
   const { ref, shouldRender } = useShowTransition({
     ref: toastRef,
     isOpen: isShown,
+    noOpenTransition: shouldShowAtOnce,
     withShouldRender: true,
     onCloseAnimationEnd: isPersistent ? undefined : onDismiss,
   });
 
   useTimeout(markClosed, isShown && !isPersistent && !isHovered ? DURATION_MS : undefined);
 
-  // It starts after the entrance animations, so it overrides them
-  const leaveRef = useRef<Animation>();
+  // The leave starts after any entrance animation, so it overrides it
+  const moveRef = useRef<Animation>();
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
 
     requestMutation(() => {
-      leaveRef.current?.cancel();
-      leaveRef.current = isShown ? undefined : element.animate(
-        getIsMotionReduced() ? REDUCED_LEAVE_KEYFRAMES : LEAVE_KEYFRAMES,
-        { duration: LEAVE_DURATION, easing: 'ease-in', fill: 'forwards' },
-      );
+      moveRef.current?.cancel();
+
+      if (!isShown) {
+        moveRef.current = element.animate(
+          getIsMotionReduced() ? REDUCED_LEAVE_KEYFRAMES : LEAVE_KEYFRAMES,
+          { duration: LEAVE_DURATION, easing: 'ease-in', fill: 'forwards' },
+        );
+      } else if (!hasOwnEntrance && !getIsMotionReduced()) {
+        // Reduced motion keeps the fade of the show transition alone
+        moveRef.current = element.animate(ENTER_KEYFRAMES, {
+          duration: ENTER_DURATION, easing: 'cubic-bezier(0.2, 0, 0, 1)',
+        });
+      } else {
+        moveRef.current = undefined;
+      }
     });
-  }, [isShown, ref]);
+  }, [hasOwnEntrance, isShown, ref]);
 
   useEffect(() => (isShown && dismiss ? captureEscKeyListener(dismiss) : undefined), [isShown, dismiss]);
 
@@ -148,7 +174,9 @@ function Toast({
         onMouseLeave={unmarkHovered}
       >
         <div
-          className={buildClassName(styles.content, hasAction && styles.content_withAction)}
+          className={buildClassName(
+            styles.content, hasAction && styles.content_withAction, description && styles.content_twoLines,
+          )}
           role="alert"
         >
           {icon && <i className={buildClassName(styles.icon, icon)} aria-hidden />}
@@ -167,24 +195,29 @@ function Toast({
               </span>
             </span>
           )}
-          {message}
-          {description && <span className={styles.description}>{description}</span>}
+          {description ? (
+            <span className={styles.lines}>
+              <span className={styles.message}>{message}</span>
+              <span className={styles.description}>{description}</span>
+            </span>
+          ) : message}
         </div>
         {hasAction && (
           <button type="button" className={styles.action} onClick={handleActionClick}>
             {actionText}
           </button>
         )}
+        {canOpenDetails && isProblem && (
+          <i className={buildClassName(styles.chevron, 'icon-chevron-right')} aria-hidden />
+        )}
         {canOpenDetails && (
           <button
             type="button"
-            className={styles.chevron}
+            className={styles.details}
             aria-label={lang('Details')}
             disabled={!isShown || !onClick}
             onClick={handleDetailsClick}
-          >
-            <i className="icon-chevron-right" aria-hidden />
-          </button>
+          />
         )}
         {canOpenDetails && <span className={styles.shine} aria-hidden />}
       </div>

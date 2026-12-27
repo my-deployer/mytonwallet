@@ -1,7 +1,9 @@
 package io.mywallet.app_air.walletcore.deeplink
 
 import android.content.Intent
+import io.mywallet.app_air.walletcore.TON_USDT_TOKEN_ID
 import io.mywallet.app_air.walletcore.helpers.ExplorerHelpers
+import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -95,6 +97,69 @@ class DeeplinkParserTest {
     }
 
     @Test
+    fun readsTheActionAndTheTokenInBothOrders() {
+        fun parse(command: String, vararg parts: String) =
+            DeeplinkParser.parseTokenActionLink(command, parts.toList())
+
+        for ((command, action) in listOf(
+            "send" to TokenLinkAction.SEND,
+            "receive" to TokenLinkAction.RECEIVE,
+            "fund" to TokenLinkAction.RECEIVE,
+            "buy" to TokenLinkAction.BUY,
+            "sell" to TokenLinkAction.SELL,
+            "swap" to TokenLinkAction.SWAP,
+            "stake" to TokenLinkAction.STAKE,
+            "long" to TokenLinkAction.LONG,
+            "short" to TokenLinkAction.SHORT
+        )) {
+            val expected = Deeplink.TokenAction(null, action, "ton:usdt")
+            assertEquals(expected, parse(command, "ton:usdt"))
+            assertEquals(expected, parse("token", "ton:usdt", command))
+        }
+
+        assertNull(parse("receive"))
+        assertNull(parse("token", "ton:native"))
+        assertNull(parse("token", "ton", TON_USDT_TOKEN_ID.substringAfter(':')))
+        assertNull(parse("transfer", "usdt"))
+        assertNull(parse("token", "usdt", "transfer"))
+    }
+
+    @Test
+    fun tellsTheRecipientOfASendLinkFromAToken() {
+        val address = "UQAzNQFFJClTGi0KWNd1KMU1ro0vlNh6vGq3_BFuo3F6_h0l"
+        fun parse(target: String) = DeeplinkParser.parseSendRecipient(target)
+
+        assertEquals(MBlockchain.ton to address, parse("ton:$address"))
+        assertEquals(MBlockchain.ton to address, parse("TON:$address"))
+        assertEquals(MBlockchain.ton to "wallet.ton", parse("ton:wallet.ton"))
+        for (target in listOf("usdt", "ton:usdt", "ton:native", "tron:$address", "cosmos:atom")) {
+            assertNull(target, parse(target))
+        }
+    }
+
+    @Test
+    fun onlyABareSendLinkCanNameATokenByItsContract() {
+        fun send(amount: String? = null, hasUnsupportedParams: Boolean = false) = Deeplink.Send(
+            accountAddress = null,
+            chain = "ton",
+            address = TON_USDT_TOKEN_ID.substringAfter(':'),
+            amount = amount,
+            comment = null,
+            binary = null,
+            tokenId = null,
+            init = null,
+            expiry = null,
+            hasUnsupportedParams = hasUnsupportedParams
+        )
+
+        assertEquals(TON_USDT_TOKEN_ID, send().possibleTokenId)
+        assertNull(send(amount = "5").possibleTokenId)
+        assertNull(send(hasUnsupportedParams = true).possibleTokenId)
+        assertNull(send().copy(address = "wallet.ton").possibleTokenId)
+        assertNull(send().copy(chain = null, address = null).possibleTokenId)
+    }
+
+    @Test
     fun recognizesMintCardCommands() {
         assertTrue(DeeplinkParser.mintCardDeeplink("nft-card") is Deeplink.MintCard)
         assertTrue(DeeplinkParser.mintCardDeeplink("mint") is Deeplink.MintCard)
@@ -123,6 +188,38 @@ class DeeplinkParserTest {
         assertEquals(
             "https://evil.example",
             (deeplink as? Deeplink.NotificationUrl)?.config?.url
+        )
+    }
+
+    @Test
+    fun opensTheWarnedWalletAndMarketWithoutATransaction() {
+        val extras = mapOf(
+            "action" to "perpsLiquidationWarning",
+            "address" to "0x89b585df208c727829232d892a50806c3a20a4e6",
+            "coin" to "xyz:TSLA"
+        )
+        assertEquals(
+            Deeplink.FuturesPosition(accountAddress = extras["address"], coin = "xyz:TSLA"),
+            DeeplinkParser.parseLaunch(
+                null,
+                allowExtras = true,
+                sdkInt = 30,
+                getExtra = extras::get
+            )
+        )
+    }
+
+    @Test
+    fun opensTheWalletOfAPushAboutACountedYearRecap() {
+        val extras = mapOf("action" to "yearRecap", "address" to "UQ-wallet", "year" to "2026")
+        assertEquals(
+            Deeplink.YearRecap(accountAddress = "UQ-wallet"),
+            DeeplinkParser.parseLaunch(
+                null,
+                allowExtras = true,
+                sdkInt = 30,
+                getExtra = extras::get
+            )
         )
     }
 

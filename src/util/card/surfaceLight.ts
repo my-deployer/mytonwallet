@@ -5,8 +5,8 @@ import { smooth } from './surfaceMotion';
 interface SurfaceLight {
   tilt: readonly number[];
   touch: readonly number[];
-  /** Rotation of the Gram light in radians */
-  gramRotation: number;
+  /** Rotation of the Gram Wallet light in radians */
+  gramwalletRotation: number;
   activity: number;
   press?: number;
   isTouchActive?: boolean;
@@ -37,7 +37,7 @@ export function restingSurfaceFrame(): SurfaceFrame {
     tilt: [0, 0],
     touch: [0, 0, 0],
     isTouchActive: false,
-    gramRotation: 0,
+    gramwalletRotation: 0,
     activity: 0,
     press: 0,
   };
@@ -55,7 +55,7 @@ export function visuallyMatches(a: SurfaceLight, b: SurfaceLight) {
     && isClose(a.activity, b.activity, 0.0005)
     && isClose(a.press, b.press, 0.0005)
     && isClose(a.touchExtent, b.touchExtent, 0.00015)
-    && Math.abs(shortAngle(a.gramRotation - b.gramRotation)) <= 0.0002
+    && Math.abs(shortAngle(a.gramwalletRotation - b.gramwalletRotation)) <= 0.0002
   );
 }
 
@@ -71,18 +71,18 @@ export function blendLight<T extends SurfaceLight>(from: T, to: T, elapsed: numb
   }
 
   const vector = (a: readonly number[], b: readonly number[]) => b.map((v, i) => lerp(a[i] ?? v, v, t));
-  const scalar = (a: number | undefined, b: number | undefined, fallback: number) =>
-    a === undefined && b === undefined ? undefined : lerp(a ?? fallback, b ?? fallback, t);
+  const scalar = (a: number | undefined, b: number | undefined) =>
+    a === undefined && b === undefined ? undefined : lerp(a ?? 0, b ?? 0, t);
 
   return {
     ...to,
     tilt: vector(from.tilt, to.tilt),
     touch: vector(from.touch, to.touch),
-    gramRotation: from.gramRotation + shortAngle(to.gramRotation - from.gramRotation) * t,
+    gramwalletRotation: from.gramwalletRotation + shortAngle(to.gramwalletRotation - from.gramwalletRotation) * t,
     activity: lerp(from.activity, to.activity, t),
-    press: scalar(from.press, to.press, 0),
+    press: scalar(from.press, to.press),
     isTouchActive: from.isTouchActive || to.isTouchActive,
-    touchExtent: scalar(from.touchExtent, to.touchExtent, 0),
+    touchExtent: scalar(from.touchExtent, to.touchExtent),
   };
 }
 

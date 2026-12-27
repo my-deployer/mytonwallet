@@ -95,15 +95,15 @@ extension UIColor {
     }
     
     public var isLightColor: Bool {
-        guard let colorLum = getRelativeLuminance(self) else { return false }
+        guard let colorLum = relativeLuminance else { return false }
         // Threshold derived from WCAG contrast formula: √(1.05 × 0.05) − 0.05 ≈ 0.179.
         // We use own approximation - just by experience
         return colorLum > 0.3
     }
     
-    private func getRelativeLuminance(_ color: UIColor) -> CGFloat? {
+    package var relativeLuminance: CGFloat? {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+        guard getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
         
         // sRGB → linear RGB → relative luminance (WCAG 2.1 formula)
         func linear(_ c: CGFloat) -> CGFloat {

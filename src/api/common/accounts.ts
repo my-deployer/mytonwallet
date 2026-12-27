@@ -1,4 +1,3 @@
-import type { AccountChain } from '../../global/types';
 import type { StorageKey } from '../storages/types';
 import type {
   ApiAccountAny,
@@ -11,15 +10,14 @@ import type {
 
 import { buildAccountId, parseAccountId } from '../../util/account';
 import { findChainConfig } from '../../util/chain';
-import { mapValues } from '../../util/iteratees';
-import { createTaskQueue } from '../../util/schedulers';
 import { storage } from '../storages';
+import { createStorageTaskQueue } from './storageTaskQueue';
 
 const MIN_ACCOUNT_NUMBER = 0;
 
 // Serializes all read-modify-write operations on the same `StorageKey` to prevent
 // concurrent writes from restoring deleted accounts (e.g. polling races with removal)
-const storageWriteQueues = new Map<StorageKey, ReturnType<typeof createTaskQueue>>();
+const storageWriteQueues = new Map<StorageKey, ReturnType<typeof createStorageTaskQueue>>();
 
 export let loginResolve: AnyFunction;
 const loginPromise = new Promise<void>((resolve) => {
@@ -29,7 +27,7 @@ const loginPromise = new Promise<void>((resolve) => {
 function getWriteQueue(key: StorageKey) {
   let queue = storageWriteQueues.get(key);
   if (!queue) {
-    queue = createTaskQueue(1);
+    queue = createStorageTaskQueue();
     storageWriteQueues.set(key, queue);
   }
   return queue;
@@ -46,11 +44,9 @@ export async function getAccountWithMnemonic() {
     .find(([, { type }]) => type !== 'ledger' && type !== 'view') as [string, ApiAccountWithMnemonic] | undefined;
 }
 
-export async function getNewAccountId(network: ApiNetwork, preferredId?: number) {
-  const ids = (await getAccountIds()).map((accountId) => parseAccountId(accountId).id);
-  const id = preferredId !== undefined && !ids.includes(preferredId)
-    ? preferredId
-    : ids.length === 0 ? MIN_ACCOUNT_NUMBER : Math.max(...ids) + 1;
+export async function getNewAccountId(network: ApiNetwork, reservedAccountIds: string[]) {
+  const ids = [...await getAccountIds(), ...reservedAccountIds].map((accountId) => parseAccountId(accountId).id);
+  const id = ids.length === 0 ? MIN_ACCOUNT_NUMBER : Math.max(...ids) + 1;
   return buildAccountId({ id, network });
 }
 
@@ -72,6 +68,12 @@ export async function fetchStoredAccount<T extends ApiAccountAny>(accountId: str
   throw new Error(`Account ${accountId} doesn't exist`);
 }
 
+/** The wallet of the chain when the account is a Ledger one, whose device signs instead of a stored key */
+export async function fetchMaybeLedgerWallet<T extends ApiChain>(accountId: string, chain: T) {
+  const account = await fetchMaybeStoredAccount(accountId);
+  return account?.type === 'ledger' ? account.byChain[chain] as ApiWalletByChain[T] | undefined : undefined;
+}
+
 export async function fetchStoredChainAccount<T extends ApiChain>(accountId: string, chain: T) {
   const account = await fetchStoredAccount(accountId);
   if (account.byChain[chain]) return account as ApiAccountWithChain<T>;
@@ -91,36 +93,49 @@ export async function fetchStoredAccounts(): Promise<Record<string, ApiAccountAn
   return (await storage.getItem('accounts')) ?? {};
 }
 
-export async function updateStoredAccount<T extends ApiAccountAny>(
-  accountId: string,
-  partial: Partial<T>,
-): Promise<void> {
-  const account = await fetchStoredAccount<T>(accountId);
-  return setAccountValue(accountId, 'accounts', {
-    ...account,
-    ...partial,
-  });
+export function updateStoredAccount<T extends ApiAccountAny>(accountId: string, partial: Partial<T>) {
+  return mutateStoredAccount(accountId, (account) => ({ ...account, ...partial }));
 }
 
-export async function updateStoredWallet<T extends ApiChain>(
+export function updateStoredWallet<T extends ApiChain>(
   accountId: string,
   chain: T,
   partial: Partial<ApiWalletByChain[T]>,
-): Promise<void> {
-  const account = await fetchStoredChainAccount(accountId, chain);
-  return updateStoredAccount(accountId, {
-    byChain: {
-      ...account.byChain,
-      [chain]: {
-        ...account.byChain[chain],
-        ...partial,
+) {
+  return mutateStoredAccount(accountId, (account) => {
+    if (!account.byChain[chain]) throw new Error(`${chain} wallet missing in account ${accountId}`);
+
+    return {
+      ...account,
+      byChain: {
+        ...account.byChain,
+        [chain]: { ...account.byChain[chain], ...partial },
       },
-    },
+    };
+  });
+}
+
+/**
+ * The read and the write of the account go in one step of the `accounts` write queue. So an update never brings back
+ * a removed account.
+ */
+function mutateStoredAccount(accountId: string, mutate: (account: ApiAccountAny) => ApiAccountAny) {
+  return getWriteQueue('accounts').run(async () => {
+    await storage.mutateItem!('accounts', (accounts: Record<string, ApiAccountAny> | undefined) => {
+      const account = accounts?.[accountId];
+      if (!account) throw new Error(`Account ${accountId} doesn't exist`);
+
+      return { ...accounts, [accountId]: mutate(account) };
+    });
   });
 }
 
 export async function getAccountValue(accountId: string, key: StorageKey) {
   return (await storage.getItem(key))?.[accountId];
+}
+
+export function removeAllAccounts() {
+  return getWriteQueue('accounts').run(() => storage.removeItem('accounts'));
 }
 
 export async function removeAccountValue(accountId: string, key: StorageKey) {
@@ -178,16 +193,6 @@ export function getCurrentAccountId(): Promise<string | undefined> {
 
 export function waitLogin() {
   return loginPromise;
-}
-
-export function getAccountChains(account: ApiAccountAny): Partial<Record<ApiChain, AccountChain>> {
-  return mapValues(account.byChain, (wallet) => ({
-    address: wallet.address,
-    derivation: wallet.derivation,
-    ledgerIndex: account.type === 'ledger' ? wallet.index : undefined,
-    version: (wallet as { version?: AccountChain['version'] }).version,
-    mfa: (wallet as { mfa?: AccountChain['mfa'] }).mfa,
-  }));
 }
 
 export function doesAccountHaveChain<T extends ApiChain>(

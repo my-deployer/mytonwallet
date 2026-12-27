@@ -16,7 +16,9 @@
 
   @include mixins.respond-above(xs) {
     // The header caps the content card, so it repeats its top corners
-    border-radius: var(--border-radius-default) var(--border-radius-default) 0 0;
+    border-radius: var(--border-radius-block) var(--border-radius-block) 0 0;
+
+    corner-shape: squircle;
   }
 
   &:global(.is-scrolled) {

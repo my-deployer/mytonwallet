@@ -7,14 +7,18 @@ import type {
   ApiMarketAssetsResponse,
   ApiNetwork,
   ApiNft,
+  ApiOperationView,
+  ApiPerpsActivitiesSnapshot,
+  ApiPerpsActivityPageRequest,
+  ApiPerpsAssetDetail,
   ApiStakingCommonData,
   ApiTokenPriceDetails,
+  ApiTonExtensionState,
   ApiUpdateBalances,
   ApiUpdateNewActivities,
   ApiUpdateStaking,
   ApiVestingInfo,
   ApiWalletInfo,
-  OnApiUpdate,
 } from '../types';
 
 /**
@@ -111,6 +115,21 @@ export type TransportRefreshHeldActivitiesParams = {
   activityIds: string[];
 };
 
+/** An operation the backend follows, and the secret that authorizes reading it */
+export type TransportOperationItem = {
+  id: string;
+  secret: string;
+};
+
+/**
+ * The operations of a subscribed account the app watches. Each call replaces what the account's subscription
+ * watches, empty `items` stop it, and items the backend does not know are ignored.
+ */
+export type TransportWatchOperationsParams = {
+  accountId: string;
+  items: TransportOperationItem[];
+};
+
 export type TransportRefreshHeldActivitiesResult = {
   /**
    * The swaps among the activities the subscribed wallets have no row of. The backend deletes a swap nobody paid once
@@ -190,7 +209,6 @@ export type AccountInitData = {
 };
 
 export type TransportSubscriptionHandlers = {
-  onUpdate: OnApiUpdate;
   /**
    * Called with the subscribe ack snapshot on first subscribe and after every reconnect resubscribe. It is applied in
    * the same queue as the pushes, so a push never lands before the snapshot it follows. The pushes wait for the
@@ -203,11 +221,9 @@ export type TransportSubscriptionHandlers = {
    * after the snapshot of the subscribe before it.
    */
   onSubscribe?: NoneToVoidFunction;
-  /**
-   * Called with an `activities` push when its turn in the queue comes. The push, and so everything that came after
-   * it, is applied once the returned promise settles.
-   */
-  onBeforeActivitiesPush?: (update: BackendTransportPushEventMap['activities']) => MaybePromise<void>;
+  /** Pushes wait for the preceding snapshot or push to finish, including any token metadata it carries. */
+  onBalancesPush?: (update: BackendTransportPushEventMap['balances']) => MaybePromise<void>;
+  onActivitiesPush?: (update: BackendTransportPushEventMap['activities']) => MaybePromise<void>;
   /**
    * Applies an `nfts` push when its turn in the queue comes: it names what changed in the NFTs the snapshot and the
    * pushes before it gave, which only the loading of the NFTs knows how to apply. The pushes after it wait for the
@@ -231,6 +247,8 @@ export type ChainPrefixed<C extends string, M> = {
 /** The wallet of a TON account as the chain knows it */
 export type TransportTonAccountEvent = {
   accountId: string;
+  /** Last confirmed snapshot; absence leaves the cached state untouched. */
+  extensionState?: ApiTonExtensionState;
   /** The domain the wallet is known by; `false` when it has none */
   domain: string | false;
   /** Whether the contract of the wallet is deployed */
@@ -330,6 +348,12 @@ export type TransportNftsPush = {
  * and the NFT payloads of activities that keep only `nftAddress`.
  */
 export type BackendTransportPushEventMap = {
+  perpsHistory: { accountId: string; snapshot: ApiPerpsActivitiesSnapshot };
+  /**
+   * The first push after each watch carries every watched operation the backend knows, and the later ones those that
+   * changed
+   */
+  operations: { accountId: string; operations: ApiOperationView[] };
   balances: ApiUpdateBalances & { tokens?: Record<string, TransportToken> };
   nfts: TransportNftsPush;
   activities: ApiUpdateNewActivities & {
@@ -357,6 +381,28 @@ export type BackendTransportChainRpcMaps = {
 };
 
 type BackendTransportCommonRpcMap = {
+  watchPerpsHistory: {
+    params: { accountId: string; isWatching: boolean; includeMarginRemovals: boolean };
+    result: void;
+  };
+  watchOperations: {
+    params: TransportWatchOperationsParams;
+    result: unknown;
+  };
+  getPerpsHistory: {
+    params: { accountId: string; page: ApiPerpsActivityPageRequest & { marginTopUpAsset?: string } };
+    result: ApiPerpsActivitiesSnapshot;
+  };
+  getPerpsAsset: {
+    params: {
+      accountId: string;
+      asset: string;
+      page: ApiPerpsActivityPageRequest;
+      langCode?: string;
+      includePosition?: boolean;
+    };
+    result: ApiPerpsAssetDetail;
+  };
   getWalletBalance: {
     params: TransportGetWalletBalanceParams;
     result: bigint;

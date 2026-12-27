@@ -13,7 +13,16 @@ interface OwnProps {
   isActive: boolean;
   isLoading?: boolean;
   needsBatch?: boolean;
+  hasSticker?: boolean;
   error?: string;
+  /**
+   * The secret reads the swap may take besides the first. An EVM batch whose backend auth token is not cached reads the
+   * secret three times: to build the token, to sign the batch, and to submit. A swap route takes that for each hop.
+   */
+  extraAuthUsages?: number;
+  /** The lang key of the title, for what is confirmed here besides a swap */
+  titleKey?: string;
+  submitLabel?: string;
   children?: TeactNode;
   onAuthorize: (enclaveToken: string) => void;
   onBack: NoneToVoidFunction;
@@ -23,7 +32,11 @@ function SwapPassword({
   isActive,
   isLoading,
   needsBatch,
+  hasSticker,
   error,
+  extraAuthUsages = 2,
+  titleKey,
+  submitLabel,
   children,
   onAuthorize,
   onBack,
@@ -39,19 +52,19 @@ function SwapPassword({
 
   return (
     <>
-      {!getDoesUsePinPad() && <ModalHeader title={lang('Confirm Swap')} onClose={cancelSwap} />}
+      {!getDoesUsePinPad() && <ModalHeader title={lang(titleKey ?? 'Confirm Swap')} onClose={cancelSwap} />}
       <PasswordForm
         isActive={isActive}
         isLoading={isLoading}
         error={error}
         operationType="swap"
-        submitLabel={lang('Swap')}
+        operationTitle={titleKey}
+        submitLabel={submitLabel ?? lang('Swap')}
         cancelLabel={lang('Back')}
+        hasSticker={hasSticker}
         footerNotice={needsBatch ? lang('$swap_batch_tx_duration_hint') : undefined}
-        // An EVM batch whose backend auth token is not cached reads the secret three times: to build
-        // the token, to sign the batch, and to submit. Fewer reads are used otherwise, and the
-        // session is released when the flow ends.
-        extraAuthUsages={2}
+        // Fewer reads are used than asked for, and the session is released when the flow ends
+        extraAuthUsages={extraAuthUsages}
         onAuthorize={onAuthorize}
         onCancel={onBack}
         onUpdate={clearSwapError}

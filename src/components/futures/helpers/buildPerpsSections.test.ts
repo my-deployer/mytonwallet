@@ -24,15 +24,26 @@ describe('buildPerpsSections', () => {
     expect(sections[0].tokens.map(({ tokenId }) => tokenId)).toEqual([ETH.id]);
   });
 
-  it('titles the movers itself and gives sparklines to the large cards only', () => {
+  it('keeps mover cards until their sparkline changes and omits the chart from the grid', () => {
+    const section = buildSection({ id: MOVERS_SECTION_ID, title: '', layout: 'largeHorizontal', assets: [BTC] });
     const [movers, popular] = buildPerpsSections(lang, [
-      buildSection({ id: MOVERS_SECTION_ID, title: '', layout: 'largeHorizontal', assets: [BTC] }),
+      section,
       buildSection({ id: 'popular', layout: 'grid', assets: [BTC] }),
     ], USD);
 
     expect(movers.title).toBe('Today\'s Movers');
     expect(movers.tokens[0].sparkline).toBe(BTC.sparkline);
     expect(popular.tokens[0].sparkline).toBeUndefined();
+
+    const [unchanged] = buildPerpsSections(lang, [section], USD, {
+      [BTC.id]: { ...BTC.context, sparkline: [1, 2, 3] },
+    });
+    expect(unchanged.tokens[0]).toBe(movers.tokens[0]);
+
+    const [updated] = buildPerpsSections(lang, [section], USD, {
+      [BTC.id]: { ...BTC.context, sparkline: [2, 3, 4] },
+    });
+    expect(updated.tokens[0].sparkline).toEqual([2, 3, 4]);
   });
 
   it('takes the preview size of the layout and offers See All when markets do not fit', () => {
@@ -40,8 +51,8 @@ describe('buildPerpsSections', () => {
       id: 'popular', layout: 'grid', assets: [BTC, ETH], mobileLimit: 1, desktopLimit: 2,
     });
 
-    const [portrait] = buildPerpsSections(lang, [section], USD, true);
-    const [landscape] = buildPerpsSections(lang, [section], USD, false);
+    const [portrait] = buildPerpsSections(lang, [section], USD, undefined, true);
+    const [landscape] = buildPerpsSections(lang, [section], USD, undefined, false);
 
     expect(portrait).toMatchObject({ visibleLimit: 1, hasMore: true });
     expect(landscape).toMatchObject({ visibleLimit: 2, hasMore: false });
@@ -60,12 +71,17 @@ describe('buildPerpsSections', () => {
     expect(section.tokens[0].change).toBe(-1.5);
   });
 
-  it('prices the markets in the base currency', () => {
-    const [section] = buildPerpsSections(lang, [
-      buildSection({ id: 'all', layout: 'rows', assets: [BTC] }),
-    ], { code: 'RUB', rate: '80' });
+  it('keeps unchanged cards when another market ticks and updates prices when the currency changes', () => {
+    const sections = [buildSection({ id: 'popular', layout: 'grid', assets: [BTC, ETH] })];
+    const [before] = buildPerpsSections(lang, sections, USD);
+    const [after] = buildPerpsSections(lang, sections, USD, {
+      [ETH.id]: { ...ETH.context, markPx: '120', percentChange24h: 20 },
+    });
 
-    expect(section.tokens[0].priceText).toBe('₽7\u202F880');
+    expect(after.tokens[0]).toBe(before.tokens[0]);
+    expect(after.tokens[1].change).toBe(20);
+    const [converted] = buildPerpsSections(lang, sections, { code: 'RUB', rate: '80' });
+    expect(converted.tokens[0].priceText).toBe('7\u202F880 ₽');
   });
 });
 

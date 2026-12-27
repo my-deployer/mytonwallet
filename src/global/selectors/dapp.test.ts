@@ -145,6 +145,7 @@ describe('selectCurrentDappTransferTotals', () => {
       displayedToAddress: 'EQ-recipient',
       amount: ONE_TON,
       networkFee: 0n,
+      isUnknown: false,
       isDangerous: false,
       ...overrides,
     };
@@ -156,16 +157,30 @@ describe('selectCurrentDappTransferTotals', () => {
   }
 
   it('flags a request where any message carries a state init', () => {
-    const { hasStateInit, isDangerous } = selectTotals([
+    const { hasStateInit, isUnknown } = selectTotals([
       makeTransfer(),
       makeTransfer({ stateInit: 'te6cckEBAQEAAgAAAEysuc0=' }),
     ]);
 
     expect(hasStateInit).toBe(true);
-    expect(isDangerous).toBe(false);
+    expect(isUnknown).toBe(false);
   });
 
   it('does not flag a request without a state init', () => {
     expect(selectTotals([makeTransfer(), makeTransfer()]).hasStateInit).toBe(false);
+  });
+
+  it('tells a request with a dangerous message, with the first heading the SDK gave', () => {
+    const totals = selectTotals([
+      makeTransfer({ isUnknown: true }),
+      makeTransfer({ isDangerous: true, dangerTitle: '$auction_third_party_proceeds' }),
+      makeTransfer({ isDangerous: true }),
+    ]);
+
+    expect(totals).toMatchObject({ isUnknown: true, isDangerous: true, dangerTitle: '$auction_third_party_proceeds' });
+  });
+
+  it('does not take an unknown message for a dangerous one', () => {
+    expect(selectTotals([makeTransfer({ isUnknown: true })])).toMatchObject({ isUnknown: true, isDangerous: false });
   });
 });

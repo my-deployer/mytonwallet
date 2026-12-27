@@ -7,11 +7,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.net.toUri
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import io.mywallet.app_air.uicomponents.base.WNavigationBar
 import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.extensions.dp
@@ -35,11 +38,24 @@ class WalletConnectPayDataCollectionVC(
     override val shouldDisplayBottomBar = true
     override val forceBlurBottomView = true
 
+    // The bars blur nothing: a blur redraws the WebView into its capture every frame, and the page flickers
+    override val topBarConfiguration = super.topBarConfiguration.copy(blurRootView = null)
+
     private var finished = false
 
-    private val expectedOrigin: String? = runCatching {
-        java.net.URI(url).let { "${it.scheme}://${it.authority}" }
-    }.getOrNull()
+    // The form's origin as a WebView origin rule: scheme, host and a port only when the URL names one
+    private val expectedOriginRule: String? = url.toUri().let { uri ->
+        val scheme = uri.scheme?.lowercase()?.takeIf { it == "https" || it == "http" }
+            ?: return@let null
+        val host = uri.host?.lowercase()?.takeIf { it.isNotEmpty() } ?: return@let null
+        val port = if (uri.port == -1) "" else ":${uri.port}"
+        "$scheme://$host$port"
+    }
+
+    // The SDK, and this screen with it, runs only where the WebView supports message listeners
+    private val usesWebMessageListener =
+        expectedOriginRule != null &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
 
     private val webView: WebView by lazy {
         WebView(context).apply {
@@ -64,22 +80,30 @@ class WalletConnectPayDataCollectionVC(
                     return openExternally(request.url.toString())
                 }
             })
-            addJavascriptInterface(messageBridge, JS_INTERFACE)
+            val originRule = expectedOriginRule
+            if (usesWebMessageListener && originRule != null) {
+                // Only frames of the form's origin get the bridge, and only its top frame can finish
+                WebViewCompat.addWebMessageListener(
+                    this,
+                    JS_INTERFACE,
+                    setOf(originRule),
+                    messageListener
+                )
+            }
         }
     }
 
-    private val messageBridge = object {
-        @JavascriptInterface
-        fun onMessage(origin: String, data: String) {
-            if (expectedOrigin != null && origin != expectedOrigin) return
+    private val messageListener =
+        WebViewCompat.WebMessageListener { _, message, _, isMainFrame, _ ->
+            if (!isMainFrame ||
+                message.type != WebMessageCompat.TYPE_STRING
+            ) {
+                return@WebMessageListener
+            }
+            val data = message.data ?: return@WebMessageListener
+            // Finishing destroys the WebView, which must not happen inside its own callback
             webView.post { handleMessage(data) }
         }
-
-        @JavascriptInterface
-        fun postMessage(data: String) {
-            webView.post { handleMessage(data) }
-        }
-    }
 
     override fun setupViews() {
         super.setupViews()
@@ -204,7 +228,7 @@ class WalletConnectPayDataCollectionVC(
 
     override fun onDestroy() {
         super.onDestroy()
-        webView.removeJavascriptInterface(JS_INTERFACE)
+        if (usesWebMessageListener) WebViewCompat.removeWebMessageListener(webView, JS_INTERFACE)
         webView.destroy()
         if (!finished) onClosed()
     }
@@ -231,8 +255,10 @@ class WalletConnectPayDataCollectionVC(
                 }
               };
 
+              // A message the page posts to itself; frames of other origins are not the form
               window.addEventListener('message', function(event) {
-                try { $JS_INTERFACE.onMessage(event.origin || '', toPayload(event.data)); } catch (e) {}
+                if (event.origin !== location.origin) return;
+                try { $JS_INTERFACE.postMessage(toPayload(event.data)); } catch (e) {}
               });
             })();
         """.trimIndent()

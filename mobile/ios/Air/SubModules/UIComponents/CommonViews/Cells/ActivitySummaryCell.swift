@@ -8,9 +8,12 @@ open class ActivitySummaryCell: WHighlightCollectionViewCell {
     public let titleLabel = UILabel()
     public let badge = BadgeView()
     public let dateLabel = UILabel()
-    public let amountLabel = UILabel()
+    public let amountLabel = NumericTransitionLabel()
     public let detailLabel = UILabel()
-    private let amounts = WSensitiveData<TradeShineView>(cols: 8, rows: 2, cellSize: 7, cornerRadius: 4,
+    // Each line hides behind a mask of its own, as on a row of the wallet feed
+    private let amountMask = WSensitiveData<UILabel>(cols: 12, rows: 2, cellSize: 9, cornerRadius: 5,
+                                                     theme: .adaptive, alignment: .trailing, reservesMaskWidth: true)
+    private let detailMask = WSensitiveData<UILabel>(cols: 9, rows: 2, cellSize: 7, cornerRadius: 4,
                                                      theme: .adaptive, alignment: .trailing, reservesMaskWidth: true)
     private var amountShine: TradeShineView?
     private var isAmountMasked = false
@@ -36,15 +39,20 @@ open class ActivitySummaryCell: WHighlightCollectionViewCell {
             label.textAlignment = .right
             label.adjustsFontSizeToFitWidth = true
             label.minimumScaleFactor = 0.75
+            label.translatesAutoresizingMaskIntoConstraints = false
         }
-        let values = UIStackView(arrangedSubviews: [amountLabel, detailLabel])
+        amountMask.addContent(amountLabel)
+        detailMask.addContent(detailLabel)
+        // A tap opens the row, as on the wallet feed
+        amountMask.isTapToRevealEnabled = false
+        detailMask.isTapToRevealEnabled = false
+        let values = UIStackView(arrangedSubviews: [amountMask, detailMask])
         values.axis = .vertical
         values.alignment = .trailing
         values.translatesAutoresizingMaskIntoConstraints = false
-        let shine = TradeShineView(content: values, usesAutoLayout: true)
-        shine.translatesAutoresizingMaskIntoConstraints = false
-        amountShine = shine
-        amounts.addContent(shine)
+        let amounts = TradeShineView(content: values, usesAutoLayout: true)
+        amounts.translatesAutoresizingMaskIntoConstraints = false
+        amountShine = amounts
         let heading = UIStackView(arrangedSubviews: [titleLabel, badge])
         heading.alignment = .center
         heading.spacing = 4
@@ -68,7 +76,7 @@ open class ActivitySummaryCell: WHighlightCollectionViewCell {
             amounts.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             amounts.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.42),
         ])
-        amounts.onMaskStateChanged = { [weak self] hidden in
+        amountMask.onMaskStateChanged = { [weak self] hidden in
             guard let self else { return }
             isAmountMasked = hidden
             updateAccessibilityValue()
@@ -81,17 +89,24 @@ open class ActivitySummaryCell: WHighlightCollectionViewCell {
     public func configure(title: String, badge badgeText: String = "", date: String,
                           amount: NSAttributedString, detail: String? = nil,
                           image: UIImage, gradientColors: [UIColor],
-                          accessibilityIdentifier: String, canSelect: Bool, isStale: Bool = false) {
+                          accessibilityIdentifier: String, canSelect: Bool, isStale: Bool = false, animatesAmount: Bool = false) {
         self.canSelect = canSelect
         titleLabel.applyTextStyle(.calloutEmphasized)
         titleLabel.text = title
         dateLabel.applyTextStyle(.supporting)
         dateLabel.text = date
         amountLabel.applyTextStyle(.callout, content: .technical)
-        amountLabel.attributedText = amount
+        // Rolls as the balance on Home does when the row's own amount changes, as in another base currency
+        amountLabel.setAttributedText(amount, animated: animatesAmount)
         detailLabel.applyTextStyle(.supporting)
         detailLabel.text = detail
-        detailLabel.isHidden = detail?.isEmpty != false
+        let hasDetail = detail?.isEmpty == false
+        detailMask.isHidden = !hasDetail
+        let amountCols = 4 + abs(accessibilityIdentifier.hash % 8)
+        amountMask.setCols(amountCols)
+        detailMask.setCols(5 + (amountCols % 6))
+        amountMask.isDisabled = amount.length == 0
+        detailMask.isDisabled = !hasDetail
         if badgeText.isEmpty { badge.configureHidden() }
         else {
             badge.configureTokenLabel(text: badgeText, style: .regular, content: .default)
@@ -122,7 +137,8 @@ open class ActivitySummaryCell: WHighlightCollectionViewCell {
 
     public override func prepareForReuse() {
         super.prepareForReuse()
-        amounts.resetReveal()
+        amountMask.resetReveal()
+        detailMask.resetReveal()
         amountShine?.setActive(false, animated: false)
     }
 

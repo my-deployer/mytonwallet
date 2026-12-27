@@ -337,8 +337,16 @@ public struct TokenAmountEntry: View {
     public var body: some View {
         HStack(spacing: 0) {
             HStack(spacing: 0) {
-                symbol
-                textField
+                if isSignAfterAmount {
+                    // The field hugs the typed amount so the sign follows it, as in "985 ₽"
+                    textField
+                        .fixedSize(horizontal: true, vertical: false)
+                    symbol
+                        .padding(.leading, 4)
+                } else {
+                    symbol
+                    textField
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .opacity(isValueStale ? 0.55 : 1)
@@ -362,6 +370,10 @@ public struct TokenAmountEntry: View {
         }
     }
 
+    private var isSignAfterAmount: Bool {
+        inBaseCurrency && TokenStore.baseCurrency.isSignAfterAmount
+    }
+
     @ViewBuilder
     var symbol: some View {
         if inBaseCurrency {
@@ -383,6 +395,7 @@ public struct TokenAmountEntry: View {
                 isFocused: $triggerFocused,
                 error: insufficientFunds,
                 muted: isValueStale,
+                hugsText: isSignAfterAmount,
                 onUserChange: onAmountChanged
             )
             .frame(height: style == .large ? 42 : nil)

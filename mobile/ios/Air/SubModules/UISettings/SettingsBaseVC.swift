@@ -13,3 +13,7 @@ open class SettingsBaseVC: WViewController {
         }
     }
 }
+
+extension SettingsBaseVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .settings }
+}

@@ -76,7 +76,7 @@ function Header({
 
   const handleSelect = useLastCallback((value: string) => {
     if (value === SHARE_ITEM.value) {
-      void shareUrl(getViewTokenUrl({ chain: token.chain, tokenId: token.tokenId, tokenAddress }, isTestnet));
+      void shareUrl(getViewTokenUrl(token.tokenId, isTestnet));
       return;
     }
 
@@ -142,7 +142,7 @@ function buildMenuItems(details?: ApiTokenDetails, explorerUrl?: string): Dropdo
       docsUrl && isValidUrl(docsUrl) && { name: 'Documentation', value: docsUrl },
       sourceCodeUrl && isValidUrl(sourceCodeUrl) && { name: 'Source Code', value: sourceCodeUrl },
     ]),
-    compact([explorerUrl && { name: 'Open in Explorer', fontIcon: 'menu-globe', value: explorerUrl }, SHARE_ITEM]),
+    compact([explorerUrl && { name: 'View on Explorer', fontIcon: 'menu-globe', value: explorerUrl }, SHARE_ITEM]),
   ];
 
   // `DropdownMenu` draws the delimiter above an item, so it goes on the first item of every group

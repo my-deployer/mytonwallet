@@ -225,6 +225,7 @@ final class AgentThreadListUITests: XCTestCase {
     }
 
     func testContactSupportHintShowsBeforeTheSuggestionsLoad() async throws {
+        try setSeasonalTheme(nil)
         _ = WalletResourcesBundle.bundle.load()
         let supportClient = FakeAgentV2Client()
         supportClient.isAgentSupportEnabled = true
@@ -272,6 +273,7 @@ final class AgentThreadListUITests: XCTestCase {
     }
 
     func testSupportEntryFollowsConfigWhileSuggestionsStayOnScreen() async throws {
+        try setSeasonalTheme(nil)
         _ = WalletResourcesBundle.bundle.load()
         let hint = AgentHint(id: "hint:0", title: "Suggestion", subtitle: "Learn", prompt: "Tell me the news")
         for hints in [[], [hint]] {
@@ -304,7 +306,8 @@ final class AgentThreadListUITests: XCTestCase {
 
             supportClient.isAgentSupportEnabled = true
             controller.walletCore(event: .configChanged)
-            XCTAssertEqual(titles(), hints.map(\.title) + [lang("$agent_support_contact")])
+            // The entry shows once the server allows support
+            try await waitUntil { titles() == hints.map(\.title) + [lang("$agent_support_contact")] }
             XCTAssertFalse(suggestions.isHidden)
 
             supportClient.isAgentSupportEnabled = false
@@ -1005,6 +1008,7 @@ final class AgentThreadListUITests: XCTestCase {
     /// Contact Support uses the server's chats without consent and opens the most recently active support chat.
     /// With consent and no active support chat, it opens a new request and explains that addresses will be sent.
     func testContactSupportHintWaitsForTheServersChatsAndOpensTheChatSupportHas() async throws {
+        try setSeasonalTheme(nil)
         let presentation = AgentTestConsentSheetPresentation.install(in: self)
         _ = WalletResourcesBundle.bundle.load()
         let supportClient = FakeAgentV2Client()
@@ -1134,8 +1138,8 @@ final class AgentThreadListUITests: XCTestCase {
         await freshModel.refresh()
         try await waitUntil { freshModel.supportThread == nil }
         freshController.bottomBar.focus()
-        let consentedSupport = try XCTUnwrap(descendants(freshSuggestions).compactMap { $0 as? AgentSuggestionButton }.last)
-        try await waitUntil { consentedSupport.isEnabled }
+        try await waitUntil { freshSuggestions.getButton(for: .supportRequest)?.isEnabled == true }
+        let consentedSupport = try XCTUnwrap(freshSuggestions.getButton(for: .supportRequest))
         consentedSupport.sendActions(for: .touchUpInside)
         let withAddresses = try XCTUnwrap(sheets.last)
         XCTAssertEqual(withAddresses.message, lang("$agent_support_confirm_separate_chat_text"))
@@ -1958,6 +1962,7 @@ final class AgentThreadListUITests: XCTestCase {
     }
 
     func testFocusedQuestionFieldShowsSuggestionsThatStartANewChat() async throws {
+        try setSeasonalTheme(nil)
         _ = WalletResourcesBundle.bundle.load()
         let supportClient = FakeAgentV2Client()
         supportClient.isAgentSupportEnabled = true
@@ -2056,6 +2061,36 @@ final class AgentThreadListUITests: XCTestCase {
         supportClient.isAgentSupportEnabled = false
         controller.walletCore(event: .configChanged)
         XCTAssertFalse(controller.bottomBar.composerView.isSupportOffered)
+    }
+
+    func testSnowSuggestionStartsAChatWithATypedQuestion() async throws {
+        let newChat = UIViewController()
+        var newQuestion: String?
+        var newEntryPoint: ApiAgentV2EntryPoint?
+        let (navigation, suggestions) = try await showSnowSuggestions { question, entryPoint in
+            newQuestion = question
+            newEntryPoint = entryPoint
+            return newChat
+        }
+
+        try XCTUnwrap(suggestions.getButton(for: .snowRequest)).sendActions(for: .touchUpInside)
+        XCTAssertEqual(newQuestion, AgentHint.snowRequest.prompt)
+        XCTAssertNil(newEntryPoint, "The server doesn't know the suggestion, so the question goes as a typed one")
+        XCTAssertTrue(navigation.topViewController === newChat)
+    }
+
+    func testSnowSuggestionGoesAndComesBackAsTheAppsAnimationsTurnOffAndOn() async throws {
+        try useSettingsDatabase()
+        let wereAnimationsEnabled = AppStorageHelper.animations
+        addTeardownBlock { AppStorageHelper.animations = wereAnimationsEnabled }
+        let (_, suggestions) = try await showSnowSuggestions { _, _ in UIViewController() }
+
+        AppStorageHelper.animations = false
+        try await waitUntil { suggestions.getButton(for: .snowRequest) == nil }
+        XCTAssertNotNil(suggestions.getButton(for: Self.snowSuggestionsServerHint), "The server's suggestion stays")
+
+        AppStorageHelper.animations = true
+        try await waitUntil { suggestions.getButton(for: .snowRequest) != nil }
     }
 
     func testAnswerBroughtByALoadUnderWayEndsTheRowsStatusAsTheRowMoves() async throws {
@@ -2799,6 +2834,38 @@ final class AgentThreadListUITests: XCTestCase {
             window.isHidden = true
             throw error
         }
+    }
+
+    private static let snowSuggestionsServerHint = AgentHint(
+        id: "hint", title: "Suggestion", subtitle: "Learn", prompt: "Tell me the news", catalogVersion: "agent-starter-hints-v2"
+    )
+
+    /// The loaded chat list in the New Year theme until the test ends, its composer in use so that it suggests the
+    /// server's `snowSuggestionsServerHint` and the snow
+    private func showSnowSuggestions(
+        makeNewChat: @escaping (String?, ApiAgentV2EntryPoint?) -> UIViewController
+    ) async throws -> (UINavigationController, AgentHintsSectionView) {
+        _ = WalletResourcesBundle.bundle.load()
+        try XCTSkipUnless(AgentSnowfallView.canFall, "No snow is offered while the snow can't fall")
+        try setSeasonalTheme("newYear")
+        let client = try ThreadListUIClient()
+        let model = AgentThreadListModel(client: client, newsClient: ThreadListNewsClient())
+        let controller = AgentThreadListVC(
+            model: model,
+            preloader: AgentPreloader(client: FakeAgentV2Client()),
+            loadConsent: { true },
+            acceptConsent: {},
+            makeNewChat: makeNewChat,
+            loadSuggestions: { [Self.snowSuggestionsServerHint] }
+        )
+        let navigation = ThreadListTestNavigationController(rootViewController: controller)
+        let window = makeKeyWindow(showing: navigation)
+        addTeardownBlock { @MainActor in window.isHidden = true }
+        let suggestions = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? AgentHintsSectionView }.first)
+        try await waitUntil { !model.isLoading && !model.items.isEmpty }
+        controller.bottomBar.onEditingChange?(true)
+        try await waitUntil { suggestions.getButton(for: .snowRequest) != nil }
+        return (navigation, suggestions)
     }
 
     private func waitUntil(

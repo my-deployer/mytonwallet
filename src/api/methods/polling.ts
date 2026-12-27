@@ -15,16 +15,19 @@ import type {
   ApiMfa,
   ApiNetwork,
   ApiSwapAsset,
+  ApiTonExtensionState,
   ApiUpdate,
   ApiUpdateAccountBanners,
   ApiUpdateAccountConfig,
   ApiUpdateBalances,
   ApiUpdateConfig,
   ApiUpdatingStatus,
+  ApiWalletCardChange,
+  ApiWalletCardVisit,
   OnApiUpdate,
 } from '../types';
 
-import { IS_AIR_APP, IS_GRAM_WALLET, MINT_START_POLL_JITTER_MS, NO_EXTRA_FEATURES } from '../../config';
+import { IS_AIR_APP, IS_GRAMWALLET, MINT_START_POLL_JITTER_MS, NO_EXTRA_FEATURES } from '../../config';
 import { parseAccountId } from '../../util/account';
 import { getActivityTokenIds, getIsActivitySuitableForFetchingTimestamp } from '../../util/activities';
 import { parseAgentProtocolVersion } from '../../util/agent/agentOverride';
@@ -57,11 +60,13 @@ import {
   getBackendConfigCacheSync,
   getIsAddonAvailable,
   getIsFuturesAvailable,
+  getIsTinyAsrEnabled,
   getStakingCommonCache,
   getStakingCommonCacheSync,
   resetFeatureAvailability,
   setBackendConfigCache,
 } from '../common/cache';
+import { startCardEdit } from '../common/cardEdits';
 import {
   forgetAllHeldTokens,
   forgetHeldTokens,
@@ -69,6 +74,7 @@ import {
   forgetOtherNetworksHeldTokens,
   recordHeldTokens,
 } from '../common/heldTokens';
+import { getAccountConfigPreferences, prepareTinyAsr, saveAirDictationMode } from '../common/other';
 import {
   applyPendingBalances,
   clearAllPendingBalances,
@@ -108,6 +114,7 @@ import {
   requireSwapMethods,
 } from './optional';
 import { resolveDataPreloadPromise } from './preload';
+import { followDepositReceipts } from './transfer';
 
 const CURRENCY_RATES_INTERVAL = { focused: MINUTE, notFocused: 5 * MINUTE };
 const CURRENCY_RATES_FALLBACK_DELAY = 5 * SEC;
@@ -155,6 +162,7 @@ let mintStartPolling: {
 } | undefined;
 const foreignPromotionsByAccount = new Map<string, ApiForeignStakingPromotion>();
 let configUpdateGeneration = 0;
+let appliedConfigGeneration = 0;
 let updatePerpsPositionsPolling: NoneToVoidFunction | undefined;
 let updateAddonPolling: NoneToVoidFunction | undefined;
 let activeAccountPollingGeneration = 0;
@@ -205,7 +213,9 @@ export function initPolling(_onUpdate: OnApiUpdate) {
     !NO_EXTRA_FEATURES && requireStakingMethods().tryUpdateStakingCommonData(),
   ]).then(() => resolveDataPreloadPromise());
 
+  const shouldStopDictation = getIsTinyAsrEnabled();
   resetFeatureAvailability();
+  if (IS_AIR_APP || shouldStopDictation) void prepareTinyAsr().catch(() => undefined);
   updatePerpsPositionsPolling?.();
   updateAddonPolling?.();
   void tryUpdateConfig();
@@ -216,8 +226,10 @@ export function initPolling(_onUpdate: OnApiUpdate) {
 }
 
 export async function destroyPolling() {
-  configUpdateGeneration += 1;
+  appliedConfigGeneration = ++configUpdateGeneration;
+  const shouldStopDictation = getIsTinyAsrEnabled();
   resetFeatureAvailability();
+  if (!IS_AIR_APP && shouldStopDictation) void prepareTinyAsr().catch(() => undefined);
   stopCommonBackendPolling?.();
   stopCommonBackendPolling = undefined;
   activeCurrencyRatesPolling = undefined;
@@ -496,19 +508,30 @@ async function tryUpdateSwapTokens(
   }
 }
 
+function parseEnabledFeatures(value: unknown) {
+  return Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string') : undefined;
+}
+
 export async function tryUpdateConfig() {
   const generation = ++configUpdateGeneration;
   try {
     const rawConfig = await callBackendGet<ApiBackendConfig>('/utils/get-config');
-    if (generation !== configUpdateGeneration) return;
+    if (generation <= appliedConfigGeneration) return;
+    appliedConfigGeneration = generation;
 
     const config = {
       ...rawConfig,
       agentProtocolVersion: parseAgentProtocolVersion(rawConfig.agentProtocolVersion),
+      enabledFeatures: parseEnabledFeatures(rawConfig.enabledFeatures),
     };
     const wasFuturesEnabled = getIsFuturesAvailable();
     const wasAddonEnabled = getIsAddonAvailable();
+    const wasTinyAsrEnabled = getIsTinyAsrEnabled();
     setBackendConfigCache(config);
+    const enabled = getIsTinyAsrEnabled();
+    if (IS_AIR_APP ? enabled !== wasTinyAsrEnabled : Boolean(wasTinyAsrEnabled) !== Boolean(enabled)) {
+      void prepareTinyAsr().catch(() => undefined);
+    }
 
     const {
       isLimited,
@@ -527,7 +550,9 @@ export async function tryUpdateConfig() {
       allowedOnOffRampCurrencies,
       restrictedFeatures,
       perpsRegionAccess,
+      futuresFootnote,
       isTransportEnabled,
+      enabledFeatures,
     } = config;
 
     const isFuturesEnabled = getIsFuturesAvailable();
@@ -542,6 +567,7 @@ export async function tryUpdateConfig() {
       type: 'updateConfig',
       isFuturesEnabled,
       perpsRegionAccess,
+      futuresFootnote,
       isAddonEnabled,
       isLimited,
       isSwapAndOnRampLimited,
@@ -558,6 +584,7 @@ export async function tryUpdateConfig() {
       agentSupportEntryPoints: resolveAgentSupportEntryPoints(config),
       allowedOnOffRampCurrencies,
       restrictedFeatures,
+      enabledFeatures,
       // A backend that predates the transport sends no field, and its clients read the chains
       isTransportEnabled: isTransportEnabled === true,
       ...getApiAddon()?.getConfigFields?.(isAddonEnabled),
@@ -568,7 +595,7 @@ export async function tryUpdateConfig() {
       const reconciliation = lifecycle.reconcileAgentV2ProtocolVersion(agentProtocolVersion);
       updateConfig.agentProtocolVersion = lifecycle.resolveAgentV2ProtocolVersionForRouting(agentProtocolVersion);
       void reconciliation.then(() => {
-        if (generation !== configUpdateGeneration) return;
+        if (generation !== appliedConfigGeneration) return;
 
         const reconciledVersion = lifecycle.resolveAgentV2ProtocolVersionForRouting(agentProtocolVersion);
         if (reconciledVersion === updateConfig.agentProtocolVersion) return;
@@ -587,6 +614,8 @@ export async function tryUpdateConfig() {
         type: 'incorrectTime',
       });
     }
+
+    if (IS_AIR_APP && enabled !== undefined) await saveAirDictationMode(enabled);
   } catch (err) {
     logDebugError('tryUpdateConfig', err);
   }
@@ -693,6 +722,7 @@ function setupActivePolling(
 ) {
   activeAccountTimestamps = { ...newestActivityTimestamps };
   const accountChains = getOrderedAccountChains(account.byChain);
+  followDepositReceipts(accountId, account);
   let isStopped = false;
   let serverInfoBanners: ApiInfoBannerPromotion[] = [];
   let foreignPromotion = foreignPromotionsByAccount.get(accountId);
@@ -826,6 +856,17 @@ export function addPollingAccount(accountId: string, account: ApiAccountAny) {
   void inactiveAccountPolling?.addAccount(accountId, account);
 }
 
+/** Call it every time a chain is added to an account */
+export async function restartPollingAccount(accountId: string, account: ApiAccountAny) {
+  if (accountId === activePollingAccountId) {
+    await setActivePollingAccount(accountId, activeAccountTimestamps);
+    return;
+  }
+
+  await inactiveAccountPolling?.removeAccount(accountId);
+  addPollingAccount(accountId, account);
+}
+
 /** Call it every time an account is removed (except for cases in the other remove...account functions) */
 export async function removePollingAccount(accountId: string) {
   await inactiveAccountPolling.removeAccount(accountId);
@@ -867,6 +908,45 @@ function canPollAccountConfig(account: ApiAccountAny) {
  */
 export function pollAccountConfig() {
   return activeAccountConfigPolling?.poll();
+}
+
+function getCardSyncFactory(account: ApiAccountAny) {
+  return getOrderedAccountChains(account.byChain).map((chain) => chains[chain]?.createCardSync).find(Boolean);
+}
+
+const cardSyncLookups = createTaskQueue();
+
+/** Only the active account has an ownership refresh and an expiry timer. */
+export function getWalletCardEffects(accountId: string) {
+  if (accountId !== activePollingAccountId) return [];
+  return activeAccountConfigPolling?.cardSync?.getEffects() ?? [];
+}
+
+/** Call once on entering Home. Renders, price updates and config refreshes are not visits. */
+export function recordWalletCardHomeVisit(accountId: string): ApiWalletCardVisit {
+  if (accountId !== activePollingAccountId) return {};
+  return activeAccountConfigPolling?.cardSync?.recordHomeVisit() ?? {};
+}
+
+/** Customize Wallet can edit another wallet without activating it */
+export async function changeWalletCard(accountId: string, change: ApiWalletCardChange) {
+  // A refresh or automatic receipt waits its turn without cancelling a mint waiting for its issuer.
+  const isAutomatic = change.action === 'refresh' || change.action === 'receive';
+  const endEdit = isAutomatic ? undefined : startCardEdit(accountId);
+  let cardSync: ReturnType<NonNullable<ReturnType<typeof getCardSyncFactory>>> | undefined;
+
+  try {
+    // One at a time, so the edits reach their session in the order the user made them
+    cardSync = await cardSyncLookups.run(async () => {
+      const account = await fetchMaybeStoredAccount(accountId);
+      return account && getCardSyncFactory(account)?.(accountId, account, onUpdate);
+    });
+    return cardSync?.authToken ? await cardSync.change(change) : false;
+  } finally {
+    // The session is still open here, so it can report the result of the edit
+    endEdit?.();
+    cardSync?.stop();
+  }
 }
 
 export async function refreshMintCards(accountId: string, isGasless = false) {
@@ -1096,10 +1176,14 @@ function setupAccountConfigPolling(
   let resultListeners: ((accountConfig: AccountConfig | undefined) => void)[] = [];
   const stopped = new Deferred<void>();
 
+  const cardWatcher = getCardSyncFactory(account)?.(accountId, account, onUpdate, pollForResult);
+  const cardSync = cardWatcher?.authToken ? cardWatcher : undefined;
+
   // Built field by field: the stored record also carries secrets (the legacy encrypted mnemonic, `authToken`),
   // and the endpoint reads only the account type and the chain addresses.
   const accountConfigBody = {
     ...buildAccountConfigBody(account),
+    ...(cardSync && { supportsCardSync: true, supportsCardWatch: true }),
     supportsGramCardMint: supportsGramCardMint(parseAccountId(accountId).network),
   };
 
@@ -1127,13 +1211,16 @@ function setupAccountConfigPolling(
       let result: AccountConfig | undefined;
 
       try {
-        const langCode = await storage.getItem('langCode');
-        const response = await callBackendPost<ApiAccountConfig>('/account-config', {
+        const body = {
           ...accountConfigBody,
-          supportsHomeBanners: !IS_GRAM_WALLET,
-          langCode,
-        });
+          supportsHomeBanners: !IS_GRAMWALLET,
+          ...getAccountConfigPreferences(),
+        };
+        const response: ApiAccountConfig & { equippedCard?: unknown } = cardSync
+          ? await callBackendPost('/account-config', body, { authToken: cardSync.authToken })
+          : await callBackendPost('/account-config', body);
         const {
+          equippedCard,
           infoBanners,
           mintStartPollJitterMs: newMintStartPollJitterMs,
           accountConfigPollIntervalMs,
@@ -1144,6 +1231,7 @@ function setupAccountConfigPolling(
           return;
         }
 
+        void cardSync?.receive(equippedCard);
         if (!canReturnTestCards(accountId, account, accountConfig.testCardReturns)) {
           delete accountConfig.testCardReturns;
         }
@@ -1185,26 +1273,30 @@ function setupAccountConfigPolling(
   });
 
   const unsubscribeResume = onAppResume(() => {
-    if (shouldRefreshMint()) polling.poll();
+    if (cardSync || shouldRefreshMint()) polling.poll();
   });
+
+  function pollForResult() {
+    return new Promise<AccountConfig | undefined>((resolve) => {
+      resultListeners.push(resolve);
+      void stopped.promise.then(() => resolve(undefined));
+      polling.poll();
+    });
+  }
 
   return {
     ...polling,
+    cardSync,
     /** Resolves when the polling stops */
     stopped: stopped.promise,
     /**
      * Polls as `poll` does: right away, or after the poll in flight. Resolves with the config of the first poll that
      * starts after this call, or with `undefined` if that poll fails or the polling stops first.
      */
-    pollForResult() {
-      return new Promise<AccountConfig | undefined>((resolve) => {
-        resultListeners.push(resolve);
-        void stopped.promise.then(() => resolve(undefined));
-        polling.poll();
-      });
-    },
+    pollForResult,
     stop() {
       isStopped = true;
+      cardWatcher?.stop();
       unsubscribeResume();
       polling.stop();
       resultListeners = [];
@@ -1216,17 +1308,30 @@ function setupAccountConfigPolling(
 
 function setupMfaPolling(accountId: string) {
   let reportedMfa: ApiMfa | false | undefined;
+  let reportedExtensionState: ApiTonExtensionState | undefined;
+  const controller = new AbortController();
 
-  return pollingLoop({
+  const polling = pollingLoop({
     period: MFA_INTERVAL,
     async poll() {
       try {
-        reportedMfa = await requireMfaMethods().refreshMfaStateAndNotify(accountId, reportedMfa);
+        const reported = await requireMfaMethods().refreshMfaStateAndNotify(
+          accountId, reportedMfa, reportedExtensionState, controller.signal,
+        );
+        reportedMfa = reported.mfa;
+        reportedExtensionState = reported.extensionState;
       } catch (err) {
-        logDebugError('setupMfaPolling', err);
+        if (!controller.signal.aborted) logDebugError('setupMfaPolling', err);
       }
     },
   });
+  return {
+    ...polling,
+    stop() {
+      controller.abort();
+      polling.stop();
+    },
+  };
 }
 
 /**

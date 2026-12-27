@@ -12,6 +12,8 @@ struct SwapEstimateInput: Equatable, Sendable {
     let previousDieselFee: MDouble?
     let previousNetworkFee: MDouble?
     let cexLabel: ApiSwapCexLabel?
+    /// The pair was last quoted as a route of hops, as no provider quotes it
+    let isQuotedAsRoute: Bool
 
     init(
         accountId: String,
@@ -23,7 +25,8 @@ struct SwapEstimateInput: Equatable, Sendable {
         slippage: Double,
         previousNetworkFee: MDouble? = nil,
         previousDieselFee: MDouble? = nil,
-        cexLabel: ApiSwapCexLabel? = nil
+        cexLabel: ApiSwapCexLabel? = nil,
+        isQuotedAsRoute: Bool = false
     ) {
         self.accountId = accountId
         self.selling = selling
@@ -35,6 +38,7 @@ struct SwapEstimateInput: Equatable, Sendable {
         self.previousNetworkFee = previousNetworkFee
         self.previousDieselFee = previousDieselFee
         self.cexLabel = cexLabel
+        self.isQuotedAsRoute = isQuotedAsRoute
     }
 
     var inputAmount: BigInt {

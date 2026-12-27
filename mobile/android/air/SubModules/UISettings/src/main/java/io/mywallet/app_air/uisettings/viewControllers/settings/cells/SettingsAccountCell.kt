@@ -37,6 +37,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -48,6 +49,7 @@ class SettingsAccountCell(context: Context) :
     private var accountAvatarUrl: String? = null
     private var isFirst = false
     private var isLast = false
+    private var balanceJob: Job? = null
 
     companion object {
         private const val BADGE_WIDTH = 12
@@ -270,21 +272,19 @@ class SettingsAccountCell(context: Context) :
     }
 
     fun notifyBalanceChange() {
+        // A read still running is for the account this row showed before, or older than this one
+        balanceJob?.cancel()
         val accountId = account?.accountId ?: return
         val baseCurrency = WalletCore.baseCurrency
-        CoroutineScope(Dispatchers.Main).launch {
-            val balanceDouble = withContext(Dispatchers.Default) {
+        balanceJob = CoroutineScope(Dispatchers.Main).launch {
+            val newValue = withContext(Dispatchers.Default) {
                 BalanceStore.totalBalanceInBaseCurrency(accountId)
-            } ?: run {
-                if (valueLabel.contentView.text != "") valueLabel.contentView.text = ""
-                return@launch
-            }
-            val newValue = balanceDouble.toString(
+            }?.toString(
                 baseCurrency.decimalsCount,
                 baseCurrency.sign,
                 baseCurrency.decimalsCount,
                 true
-            )
+            ) ?: ""
             if (valueLabel.contentView.text != newValue) valueLabel.contentView.text = newValue
         }
     }

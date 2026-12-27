@@ -45,14 +45,20 @@ private struct SendCommentInputSection: View {
     var isFocused: FocusState<Bool>.Binding
     var commentIdentifier: String?
 
+    // A focused `TextField` keeps a rejected edit until the binding changes
+    @State private var rejectedEdit: String?
+
     var body: some View {
         InsetSection {
             InsetCell {
                 TextField(
                     isCommentRequired ? lang("Required") : lang("Optional"),
-                    text: $comment,
+                    text: fieldText,
                     axis: .vertical
                 )
+                .onChange(of: rejectedEdit) { _ in
+                    rejectedEdit = nil
+                }
                 .writingToolsDisabled()
                 .focused(isFocused)
                 .accessibilityIdentifier(ifPresent: commentIdentifier)
@@ -68,6 +74,16 @@ private struct SendCommentInputSection: View {
                 isMessageEncrypted: $isMessageEncrypted
             )
         } footer: {}
+    }
+
+    private var fieldText: Binding<String> {
+        Binding(
+            get: { rejectedEdit ?? comment },
+            set: { text in
+                comment = text
+                rejectedEdit = text == comment ? nil : text
+            }
+        )
     }
 }
 

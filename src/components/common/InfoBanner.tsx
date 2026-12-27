@@ -1,3 +1,4 @@
+import type { ElementRef } from '../../lib/teact/teact';
 import React, { memo } from '../../lib/teact/teact';
 
 import type { ApiInfoBannerPromotion } from '../../api/types';
@@ -13,6 +14,7 @@ import Button from '../ui/Button';
 import styles from './InfoBanner.module.scss';
 
 interface OwnProps {
+  ref?: ElementRef<HTMLDivElement>;
   banner: {
     id: string;
     infoBanner: Pick<ApiInfoBannerPromotion['infoBanner'], 'title' | 'description' | 'textValues'> & {
@@ -23,6 +25,9 @@ interface OwnProps {
   isLoading?: boolean;
   isSensitiveDataHidden?: boolean;
   className?: string;
+  testId?: string;
+  actionButtonTestId?: string;
+  closeButtonTestId?: string;
   onActionClick: (id: string) => void;
   onClose: (id: string) => void;
 }
@@ -32,11 +37,15 @@ const PLACEHOLDER_SIGN_REGEX = /^%|%$/g;
 const BALANCE_PLACEHOLDER = 'amount';
 
 function InfoBanner({
+  ref,
   banner,
   isPlainText,
   isLoading,
   isSensitiveDataHidden,
   className,
+  testId,
+  actionButtonTestId,
+  closeButtonTestId,
   onActionClick,
   onClose,
 }: OwnProps) {
@@ -55,15 +64,17 @@ function InfoBanner({
 
   return (
     <div
+      ref={ref}
       className={buildClassName(styles.root, !isLoading && styles.rootActive, className)}
       aria-busy={isLoading || undefined}
+      data-testid={testId}
       onClick={!isLoading ? handleActionClick : undefined}
     >
       <p className={styles.title}>{isPlainText ? title : lang(title, values)}</p>
       <div className={styles.body}>
         <p className={styles.description}>{isPlainText ? description : lang(description, values)}</p>
         {/* The click bubbles up to the card */}
-        <Button isSimple isLoading={isLoading} className={styles.button}>
+        <Button isSimple isLoading={isLoading} className={styles.button} testId={actionButtonTestId}>
           {isPlainText ? actionButton.title : lang(actionButton.title)}
         </Button>
       </div>
@@ -73,6 +84,7 @@ function InfoBanner({
         isDisabled={isLoading}
         shouldStopPropagation
         className={styles.close}
+        testId={closeButtonTestId}
         ariaLabel={lang('Close')}
         onClick={handleClose}
       >

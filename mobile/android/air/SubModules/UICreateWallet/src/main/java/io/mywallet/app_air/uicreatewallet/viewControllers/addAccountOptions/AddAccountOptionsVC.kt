@@ -19,9 +19,9 @@ import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.uicomponents.widgets.lockView
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uicomponents.widgets.unlockView
+import io.mywallet.app_air.uicreatewallet.helpers.createWalletVC
 import io.mywallet.app_air.uicreatewallet.viewControllers.importViewWallet.ImportViewWalletVC
 import io.mywallet.app_air.uicreatewallet.viewControllers.importWallet.ImportWalletVC
-import io.mywallet.app_air.uicreatewallet.viewControllers.wordDisplay.WordDisplayVC
 import io.mywallet.app_air.uipasscode.ProtectedActionAuth
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeConfirmVC
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeViewState
@@ -360,51 +360,14 @@ class AddAccountOptionsVC(
 
     private fun mnemonicGenerated(words: Array<String>) {
         view.unlockView()
-        val isFirstPasscodeProtectedWallet = !WGlobalStorage.isPasscodeSet()
-        if (isFirstPasscodeProtectedWallet) {
-            handlePush(
-                WordDisplayVC(
-                    context,
-                    network = network,
-                    words = words,
-                    isFirstWalletToAdd = false,
-                    isFirstPasscodeProtectedWallet = true,
-                    passedEnclaveToken = null
-                )
-            )
-        } else {
-            lateinit var passcodeConfirmVC: PasscodeConfirmVC
-            passcodeConfirmVC = PasscodeConfirmVC(
+        handlePush(
+            createWalletVC(
                 context,
-                PasscodeViewState.Default(
-                    LocaleController.getString("Enter Passcode"),
-                    "",
-                    LocaleController.getString("Create New Wallet"),
-                    showNavigationSeparator = false,
-                    startWithBiometrics = true
-                ),
-                // The token is spent only once the user has copied the words down and passed the
-                // check on them.
-                authSessionLifetime = AuthSessionLifetime.USER_PACED_FLOW,
-                task = { enclaveToken ->
-                    val vc = WordDisplayVC(
-                        context,
-                        network = network,
-                        words = words,
-                        isFirstWalletToAdd = false,
-                        isFirstPasscodeProtectedWallet = false,
-                        passedEnclaveToken = enclaveToken
-                    )
-                    passcodeConfirmVC.push(
-                        vc,
-                        onCompletion = {
-                            vc.navigationController?.removePrevViewControllers()
-                        }
-                    )
-                }
+                network,
+                words,
+                LocaleController.getString("Create New Wallet")
             )
-            handlePush(passcodeConfirmVC)
-        }
+        )
     }
 
     private fun promptAndCreateSubwallet() {

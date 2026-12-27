@@ -361,3 +361,7 @@ extension ExploreVC: WPagingBackgroundTinting {
         pagingTint.color = color
     }
 }
+
+extension ExploreVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .apps }
+}

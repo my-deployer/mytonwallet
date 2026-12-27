@@ -19,6 +19,7 @@ import com.facebook.drawee.interfaces.DraweeController
 import com.facebook.imagepipeline.request.ImageRequest
 import io.mywallet.app_air.uicomponents.AnimationConstants
 import io.mywallet.app_air.uicomponents.drawable.ContentGradientDrawable
+import io.mywallet.app_air.uicomponents.drawable.DappIconDrawable
 import io.mywallet.app_air.uicomponents.drawable.InitialsDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setRounding
@@ -248,6 +249,8 @@ open class WZoomableImageView @JvmOverloads constructor(
 
             is Content.Placeholder.Initials ->
                 InitialsDrawable(placeholder.text, getRoundingMode(content))
+
+            is Content.Placeholder.Dapp -> DappIconDrawable(context, getRoundingMode(content))
         }
     }
 }

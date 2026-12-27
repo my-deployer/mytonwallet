@@ -15,10 +15,18 @@ import type {
   AgentV2RunCommandInput,
 } from './types';
 
+import * as configModule from '../../config';
 import { pauseWithAbortSignal } from '../../util/abortSignal';
+import Deferred from '../../util/Deferred';
+import * as windowProvider from '../../util/windowProvider/connector';
 import compatibilityFixture from '../../../tests/fixtures/agentV2/client-wire-compatibility.v1.json';
 import navigationActionFixture from '../../../tests/fixtures/agentV2/navigation-action-projection.v1.json';
 import terminalStructuredOutputFixture from '../../../tests/fixtures/agentV2/terminal-structured-output-stream.v1.json';
+import { resetFeatureAvailability, setBackendConfigCache } from '../common/cache';
+import {
+  cancelActiveDictation, cancelDictation, canTranscribeDirectly, finishDictation, pushDictationAudio, startSession,
+  submitFile,
+} from '../dictation/session';
 import * as environment from '../environment';
 import { resetAgentV2 } from '../methods/agentV2Lifecycle';
 import contractManifest from './generated/manifest.json';
@@ -1881,14 +1889,58 @@ describe('AgentV2Runtime transport', () => {
     },
   );
 
+  it('pins offline Air dictation to the saved flag and rejects uploads during a local session', async () => {
+    const air = jest.replaceProperty(configModule, 'IS_AIR_APP', true);
+    const { storage } = await import('../storages');
+    const saved = jest.spyOn(storage, 'getItem').mockResolvedValue(true);
+    const runtime = createConsentRuntime(createMemoryStorage());
+    const config = { country: 'DE' as const, isLimited: false, isUpdateRequired: false, now: 0 };
+    resetFeatureAvailability();
+    try {
+      await runtime.acceptConsent();
+      await expect(startSession('native', 'ru', runtime)).resolves.toBe('stream');
+      expect(saved).toHaveBeenCalledWith(
+        `tinyAsrEnabled:${configModule.APP_ENV}:${encodeURIComponent(configModule.BRILLIANT_API_BASE_URL)}`,
+      );
+      setBackendConfigCache({ ...config, isTinyAsrEnabled: false });
+      await expect(canTranscribeDirectly()).resolves.toBe(false);
+      await expect(submitFile('native', { audio: 'AAAA', format: 'm4a' })).rejects.toThrow('Unexpected');
+      await expect(finishDictation('native')).resolves.toEqual({ text: '', needsFile: false });
+      await expect(canTranscribeDirectly()).resolves.toBe(true);
+      await expect(startSession('cloud', 'de', runtime)).resolves.toBe('file');
+      cancelDictation('cloud');
+
+      resetFeatureAvailability();
+      saved.mockResolvedValue(undefined);
+      setBackendConfigCache(config);
+      await expect(canTranscribeDirectly()).resolves.toBe(false);
+      await expect(startSession('unknown', 'en', runtime)).resolves.toBe('pending');
+    } finally {
+      cancelDictation('native');
+      cancelDictation('cloud');
+      resetFeatureAvailability();
+      saved.mockRestore();
+      air.restore();
+    }
+  });
+
   // A recording goes to the Agent's speech providers, which the consent names, so a chat with support that needs no
   // consent still asks for it before dictating
-  it('refuses a transcription before consent, sending nothing, and transcribes once allowed', async () => {
+  it('pins the dictation mode and permits a single upload after local failure or a cloud start', async () => {
     const storage = createMemoryStorage();
     await storeIdentity(storage);
-    const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(
+    const config = { country: 'DE' as const, isLimited: false, isUpdateRequired: false, now: 0 };
+    setBackendConfigCache(config);
+    const fetchMock = jest.fn((_input: string | URL | Request) => Promise.resolve(
       jsonResponse({ protocolVersion: 4, outcome: 'transcribed', text: 'Help with my transfer' }),
     ));
+    let ready = false;
+    let failed = false;
+    const bridge = jest.spyOn(windowProvider, 'callWindow').mockImplementation((...[method]) => {
+      if (method === 'startLocalDictation') return Promise.resolve(ready);
+      if (method === 'cancelLocalDictation') return Promise.resolve();
+      return Promise.resolve({ needsFile: failed, text: failed ? '' : 'Local transcript' });
+    });
     const runtime = new AgentV2Runtime({
       storage,
       baseUrl: 'https://agent.test/api/v2',
@@ -1896,17 +1948,55 @@ describe('AgentV2Runtime transport', () => {
       onUpdate: jest.fn(),
     });
     try {
-      const recording = { audio: 'GkXfow==', format: 'webm' as const, lang: 'en' };
-      await expect(runtime.transcribe(recording)).rejects.toMatchObject({ code: 'consent_required' });
-      expect(fetchMock.mock.calls.map(([input]) => getRequestUrl(input)))
-        .not.toContain('https://agent.test/api/v2/transcriptions');
-
+      const file = { audio: 'GkXfow==', format: 'webm' as const };
+      await expect(startSession('denied', 'en', runtime)).rejects.toMatchObject({ code: 'consent_required' });
       await runtime.acceptConsent();
-      await expect(runtime.transcribe(recording))
-        .resolves.toEqual({ protocolVersion: 4, outcome: 'transcribed', text: 'Help with my transfer' });
-      expect(fetchMock.mock.calls.map(([input]) => getRequestUrl(input))
-        .filter((url) => url === 'https://agent.test/api/v2/transcriptions')).toHaveLength(1);
+      await expect(startSession('disabled', 'en', runtime)).resolves.toBe('file');
+      cancelDictation('disabled');
+      await expect(submitFile('disabled', file)).rejects.toThrow('Inactive');
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      setBackendConfigCache({ ...config, isTinyAsrEnabled: true });
+      const pending = new Deferred<boolean>();
+      const started = new Deferred();
+      bridge.mockImplementationOnce(() => {
+        started.resolve();
+        return pending.promise;
+      });
+      const stale = startSession('stale', 'ru', runtime);
+      await started.promise;
+      cancelDictation('stale');
+      await expect(startSession('first', 'en', runtime)).resolves.toBe('file');
+      pending.resolve(true);
+      await expect(stale).rejects.toThrow('Cancelled');
+      ready = true;
+      await expect(finishDictation('first')).resolves.toMatchObject({ needsFile: true });
+      await expect(submitFile('first', file)).resolves.toMatchObject({ text: 'Help with my transfer' });
+
+      await expect(startSession('second', 'ru', runtime)).resolves.toBe('stream');
+      await expect(submitFile('second', file)).rejects.toThrow('Unexpected');
+      await expect(finishDictation('second')).resolves.toEqual({ text: 'Local transcript', needsFile: false });
+      await expect(finishDictation('second')).rejects.toThrow('Inactive');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      await startSession('third', 'en', runtime);
+      failed = true;
+      await expect(pushDictationAudio('third', 'AAAA')).resolves.toMatchObject({ needsFile: true });
+      await expect(pushDictationAudio('third', 'AAAA')).rejects.toThrow('Invalid');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const upload = submitFile('third', file);
+      await expect(submitFile('third', file)).rejects.toThrow();
+      await expect(upload).resolves.toMatchObject({ text: 'Help with my transfer' });
+
+      await startSession('fourth', 'en', runtime);
+      await expect(finishDictation('fourth')).resolves.toMatchObject({ needsFile: true });
+      cancelDictation('fourth');
+      await expect(submitFile('fourth', file)).rejects.toThrow('Inactive');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally {
+      cancelActiveDictation();
+      bridge.mockRestore();
+      resetFeatureAvailability();
       await runtime.destroy();
     }
   });
@@ -2034,7 +2124,7 @@ describe('AgentV2Runtime transport', () => {
 
     await expect(runtime.getSupportAttachmentsStatus()).resolves.toBe('available');
     await expect(runtime.uploadSupportAttachment({
-      threadId: THREAD_ID, kind: 'logs', mime: 'application/zip', fileName: 'mw logs.zip', dataBase64: 'AQID',
+      threadId: THREAD_ID, kind: 'logs', mime: 'application/zip', fileName: 'mywallet logs.zip', dataBase64: 'AQID',
     })).resolves.toEqual({ attachmentId });
     const [uploadUrl, uploadInit] = fetchMock.mock.calls.find(([url]) => getRequestUrl(url).endsWith('/attachments'))!;
     expect(getRequestUrl(uploadUrl)).toBe(`https://agent.test/api/v2/threads/${THREAD_ID}/support/attachments`);
@@ -2043,7 +2133,7 @@ describe('AgentV2Runtime transport', () => {
     const uploadHeaders = new Headers(uploadInit!.headers);
     expect(uploadHeaders.get('Content-Type')).toBe('application/zip');
     expect(uploadHeaders.get('X-Agent-Attachment-Kind')).toBe('logs');
-    expect(uploadHeaders.get('X-Agent-Attachment-Name')).toBe('mw%20logs.zip');
+    expect(uploadHeaders.get('X-Agent-Attachment-Name')).toBe('mywallet%20logs.zip');
 
     // The host's context has not come yet, as on a page just loaded
     const { messages } = await runtime.getMessages(THREAD_ID);
@@ -9279,6 +9369,32 @@ describe('AgentV2Runtime thread cache', () => {
     });
     return { fetchMock, pushRequests };
   }
+
+  it('retries a failed support opt-out on launch without reopening support or registering the old token', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const statuses = [204, 503, 204];
+    const { fetchMock, pushRequests } = createPushServer(
+      () => Promise.resolve(jsonResponse(undefined, statuses.shift() ?? 204)),
+    );
+    const createRuntime = () => new AgentV2Runtime({
+      storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock, onUpdate: jest.fn(),
+      wait: () => new Promise(() => {}),
+    });
+    const first = createRuntime();
+    first.setSupportPushToken({ platform: 'ios', token: 'token-1' });
+    await first.listThreads();
+    await flushMicrotasks();
+    first.setSupportPushToken(undefined);
+    await flushMicrotasks();
+    await first.destroy();
+    const next = createRuntime();
+    await flushMicrotasks();
+    await next.listThreads();
+    await flushMicrotasks();
+    expect(pushRequests).toEqual(['PUT token-1', 'DELETE', 'DELETE']);
+    await next.destroy();
+  });
 
   it('replaces a token an earlier run registered once the device has a new one, before support opens', async () => {
     const storage = createMemoryStorage();

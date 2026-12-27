@@ -20,9 +20,10 @@ import com.airbnb.lottie.LottieDrawable
 import io.mywallet.app_air.blur3.drawable.color.BlurredBackgroundProvider
 import io.mywallet.app_air.icons.R
 import io.mywallet.app_air.uiagent.viewControllers.agent.cells.AgentBulletinDurations
+import io.mywallet.app_air.uicomponents.commonViews.toast.ToastView
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.glass.GlassFlavor
-import io.mywallet.app_air.uicomponents.glass.GlassProvider
+import io.mywallet.app_air.uicomponents.glass.GlassProviders
 import io.mywallet.app_air.uicomponents.glass.WGlassView
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.widgets.WLabel
@@ -215,7 +216,8 @@ internal class AgentBulletin {
                     marginStart = HORIZONTAL_INSET.dp
                     marginEnd = HORIZONTAL_INSET.dp
                     topMargin = VERTICAL_INSET.dp
-                    bottomMargin = VERTICAL_INSET.dp
+                    // As high above the field as the app's toasts rest above the toolbar
+                    bottomMargin = ToastView.SPACING_ABOVE_BAR_DP.dp
                 }
             )
         }
@@ -268,17 +270,9 @@ internal class AgentBulletin {
     private val contentColor: Int
         get() = if (ThemeManager.isDark) WColor.PrimaryText.color else WColor.White.color
 
-    /**
-     * iOS's overlay toast: Telegram's undo-overlay tint over the blur, opaque where the app's glass doesn't blur, as
-     * that glass is, with no rim and a soft black shadow
-     */
+    /** iOS's overlay toast with a soft black shadow */
     private class AgentBulletinGlass : BlurredBackgroundProvider {
-        private val panel = GlassProvider(
-            panelColor = { if (ThemeManager.isDark) DARK_PANEL else WColor.Black.color },
-            panelAlpha = { if (ThemeManager.isDark) DARK_PANEL_ALPHA else LIGHT_PANEL_ALPHA },
-            rim = false,
-            shadow = false
-        )
+        private val panel = GlassProviders.overlayToast()
 
         override fun getBackgroundColor(): Int = panel.getBackgroundColor()
 
@@ -309,11 +303,6 @@ internal class AgentBulletin {
         const val ICON_BOX_WIDTH = 56
         const val TEXT_END = 16
         const val TEXT_SIZE = 15f
-
-        // iOS's toast background in the light theme, black at 65 %, and Telegram's undo overlay, iOS's in the dark one
-        const val LIGHT_PANEL_ALPHA = 0.65f
-        const val DARK_PANEL = 0xFF1D1D1D.toInt()
-        const val DARK_PANEL_ALPHA = 0.9f
 
         // iOS's toast shadow, black at 20 % and 1 dp down, as wide as the room around the glass allows
         const val SHADOW_COLOR = 0x33000000

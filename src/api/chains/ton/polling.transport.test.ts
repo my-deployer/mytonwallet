@@ -112,6 +112,64 @@ describe('TON polling under the backend transport', () => {
     ]);
   });
 
+  it.each([
+    { hasUnknownExtension: true, isSignatureAllowed: true },
+    { hasUnknownExtension: true, isSignatureAllowed: false },
+    { hasUnknownExtension: false, isSignatureAllowed: true },
+  ])('forwards the confirmed extension snapshot %j', (extensionState) => {
+    start();
+    pushFromBackend('ton:account', { accountId: ACCOUNT_ID, domain: false, isInitialized: false, extensionState });
+    expect(onUpdate.mock.calls).toEqual([[{
+      type: 'updateAccount', accountId: ACCOUNT_ID, chain: 'ton', domain: false, extensionState,
+    }]]);
+  });
+
+  it('does not apply extension warnings from transport to a view-only account', async () => {
+    stop = setupActivePolling(ACCOUNT_ID, { ...ACCOUNT, type: 'view' }, onUpdate, jest.fn(), {});
+    pushFromBackend('ton:account', {
+      accountId: ACCOUNT_ID, domain: 'wallet.ton', isInitialized: false,
+      extensionState: { hasUnknownExtension: true, isSignatureAllowed: false },
+    });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(onUpdate.mock.calls).toEqual([[{
+      type: 'updateAccount', accountId: ACCOUNT_ID, chain: 'ton', domain: 'wallet.ton',
+    }]]);
+    expect(onUpdate.mock.calls[0][0]).not.toHaveProperty('extensionState');
+  });
+
+  it('leaves the extension cache untouched when the next account event has no snapshot', () => {
+    start();
+    const extensionState = { hasUnknownExtension: true, isSignatureAllowed: false };
+    pushFromBackend('ton:account', { accountId: ACCOUNT_ID, domain: false, isInitialized: false, extensionState });
+    pushFromBackend('ton:account', { accountId: ACCOUNT_ID, domain: 'wallet.ton', isInitialized: false });
+    expect(onUpdate.mock.calls).toEqual([
+      [{ type: 'updateAccount', accountId: ACCOUNT_ID, chain: 'ton', domain: false, extensionState }],
+      [{ type: 'updateAccount', accountId: ACCOUNT_ID, chain: 'ton', domain: 'wallet.ton' }],
+    ]);
+    expect(onUpdate.mock.calls[1][0]).not.toHaveProperty('extensionState');
+  });
+
+  it('routes snapshots only to the subscribed account and preserves inactive accounts on a switch', () => {
+    start();
+    const otherAccountId = '1-ton-mainnet';
+    const extensionState = { hasUnknownExtension: true, isSignatureAllowed: false };
+    pushFromBackend('ton:account', { accountId: otherAccountId, domain: false, isInitialized: false, extensionState });
+    expect(onUpdate).not.toHaveBeenCalled();
+    pushFromBackend('ton:account', { accountId: ACCOUNT_ID, domain: false, isInitialized: false, extensionState });
+    stop!();
+    stop = setupActivePolling(otherAccountId, ACCOUNT, onUpdate, jest.fn(), {});
+    // A late event for the inactive account cannot change either account's warning.
+    pushFromBackend('ton:account', {
+      accountId: ACCOUNT_ID, domain: false, isInitialized: false,
+      extensionState: { hasUnknownExtension: false, isSignatureAllowed: true },
+    });
+    pushFromBackend('ton:account', { accountId: otherAccountId, domain: false, isInitialized: false });
+    expect(onUpdate.mock.calls).toEqual([
+      [{ type: 'updateAccount', accountId: ACCOUNT_ID, chain: 'ton', domain: false, extensionState }],
+      [{ type: 'updateAccount', accountId: otherAccountId, chain: 'ton', domain: false }],
+    ]);
+  });
+
   it('stores that the wallet is initialized once the backend sees its contract deployed', async () => {
     mockFetchStoredWallet.mockResolvedValue({ address: ADDRESS, publicKey: 'key' } as ApiTonWallet);
     start();
@@ -253,7 +311,6 @@ describe('TON polling under the backend transport', () => {
     // The backend knows the wallet of the account from its subscription
     const subscription = getBackendTransportSdk('mainnet').subscribe(
       { accountId: ACCOUNT_ID, wallets: [{ chain: 'ton', address: ADDRESS }], isActive: true },
-      { onUpdate },
     );
     start();
     await jest.advanceTimersByTimeAsync(0);
@@ -314,7 +371,7 @@ describe('TON polling under the backend transport', () => {
       const keyedAccount = { ...keylessAccount, byChain: { ton: keyedWallet } };
       const { versionAddresses } = getTransportSubscription(ACCOUNT_ID, keyedAccount)!;
       const scope = { accountId: ACCOUNT_ID, wallets: [{ chain: 'ton' as const, address: ADDRESS }], isActive: true };
-      const subscription = getBackendTransportSdk('mainnet').subscribe({ ...scope, chains: {} }, { onUpdate });
+      const subscription = getBackendTransportSdk('mainnet').subscribe({ ...scope, chains: {} });
       mockFetchStoredWallet.mockResolvedValueOnce({ address: ADDRESS, isInitialized: false } as ApiTonWallet);
       jest.mocked(getWalletFromAddress).mockResolvedValueOnce({ wallet: keyedWallet });
       stop = setupActivePolling(ACCOUNT_ID, keylessAccount, onUpdate, jest.fn(), {});

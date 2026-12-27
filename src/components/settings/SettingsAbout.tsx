@@ -8,7 +8,7 @@ import {
   APP_VERSION,
   APP_WEBSITE_HOST,
   IS_EXTENSION,
-  IS_GRAM_WALLET,
+  IS_GRAMWALLET,
 } from '../../config';
 import { getHelpCenterUrl } from '../../global/helpers/getHelpCenterUrl';
 import renderText from '../../global/helpers/renderText';
@@ -62,7 +62,7 @@ function SettingsAbout({
   });
 
   useEffect(() => {
-    if (IS_GRAM_WALLET) return undefined;
+    if (IS_GRAMWALLET) return undefined;
     const logo = logoRef.current!;
     function handlePress(event: PointerEvent) {
       if (event.isPrimary && event.button === 0) vibrate(true);
@@ -89,7 +89,7 @@ function SettingsAbout({
       >
         <div ref={logoRef} className={styles.aboutLogo}>
           <WelcomeParticles isActive={isActive} interactionRef={logoRef} className={styles.aboutParticles} />
-          {IS_GRAM_WALLET ? (
+          {IS_GRAMWALLET ? (
             <GramDiamond
               isOpen={isActive}
               size={DIAMOND_SIZE}

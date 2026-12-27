@@ -2,7 +2,7 @@ import type { ApiActivity, ApiTransaction } from '../api/types';
 import type { GlobalState } from '../global/types';
 
 import { TRANSACTION_ADDRESS_SHIFT } from '../config';
-import { getIsActivityPending } from './activities';
+import { getIsActivityPending } from './activities/status';
 import { shortenAddress } from './shortenAddress';
 
 const cache = new Map<string, {

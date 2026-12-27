@@ -5,7 +5,7 @@ import io.mywallet.app_air.walletcore.MINT_CARD_ADDRESS
 import io.mywallet.app_air.walletcore.MINT_CARD_COMMENT
 import io.mywallet.app_air.walletcore.TONCOIN_TOKEN_ID
 import io.mywallet.app_air.walletcore.TON_USDT_TOKEN_ID
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType
 import io.mywallet.app_air.walletcore.moshi.ApiTransferPayload
 import io.mywallet.app_air.walletcore.moshi.IApiToken
 import io.mywallet.app_air.walletcore.moshi.MApiAnyDisplayError
@@ -77,22 +77,22 @@ data class MCardInfo(
     }
 }
 
-class MCardsInfo(private val byType: Map<ApiMwCardType, MCardInfo>) {
+class MCardsInfo(private val byType: Map<ApiMyWalletCardType, MCardInfo>) {
 
-    operator fun get(type: ApiMwCardType): MCardInfo? = byType[type]
+    operator fun get(type: ApiMyWalletCardType): MCardInfo? = byType[type]
 
     companion object {
         private val typeByKey = mapOf(
-            "black" to ApiMwCardType.BLACK,
-            "platinum" to ApiMwCardType.PLATINUM,
-            "gold" to ApiMwCardType.GOLD,
-            "silver" to ApiMwCardType.SILVER,
-            "standard" to ApiMwCardType.STANDARD
+            "black" to ApiMyWalletCardType.BLACK,
+            "platinum" to ApiMyWalletCardType.PLATINUM,
+            "gold" to ApiMyWalletCardType.GOLD,
+            "silver" to ApiMyWalletCardType.SILVER,
+            "standard" to ApiMyWalletCardType.STANDARD
         )
 
         fun fromJson(json: JSONObject?): MCardsInfo? {
             if (json == null) return null
-            val byType = HashMap<ApiMwCardType, MCardInfo>()
+            val byType = HashMap<ApiMyWalletCardType, MCardInfo>()
             for ((key, type) in typeByKey) {
                 val cardJson = json.optJSONObject(key) ?: continue
                 byType[type] = MCardInfo(
@@ -128,7 +128,7 @@ class MintCardPayment<out T : IApiToken> private constructor(
 
     fun transferOptions(
         accountId: String,
-        type: ApiMwCardType,
+        type: ApiMyWalletCardType,
         enclaveToken: String,
         gasless: MintCardGaslessStep.SubmitGasless? = null
     ): MApiSubmitTransferOptions {

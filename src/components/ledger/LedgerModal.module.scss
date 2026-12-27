@@ -219,8 +219,8 @@
 
   @include mixins.card-image("../../assets/", "account_button_bg", v.$defaultCardGradient);
 
-  &:global(.gram) {
-    @include mixins.card-image("../../assets/", "account_button_gram_bg", v.$gramCardGradient);
+  &:global(.gramwallet) {
+    @include mixins.card-image("../../assets/", "account_button_gramwallet_bg", v.$gramwalletCardGradient);
   }
 
   &_connected {

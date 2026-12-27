@@ -5308,7 +5308,7 @@ class AgentVMTest {
             withTimeout(1_000) { while (!model.canRequestSupportInChat) yield() }
             val opened = mutableListOf<String>()
             model.requestSupportInChat(AgentV2SupportRequestSource.MENU) { opened += it.id }
-            yield()
+            withTimeout(1_000) { while (opened.isEmpty()) yield() }
             assertEquals(listOf("support"), opened)
             assertTrue(client.startedEntryPoints.isEmpty())
         } finally {
@@ -6661,6 +6661,55 @@ class AgentVMTest {
         }
     }
 
+    /** Let it snow comes after the server's hints, before Contact Support, and goes as a question typed in the field */
+    @Test
+    fun letItSnowFollowsTheServersHintsWhileTheNewYearThemeIsOn() = runBlocking {
+        ConfigStore.init(
+            ApiUpdate.ApiUpdateConfig(isAgentSupportEnabled = true, seasonalTheme = "newYear")
+        )
+        val dictionary = LocaleController::class.java.getDeclaredField("dictionary").apply {
+            isAccessible = true
+        }
+        val previousDictionary = dictionary.get(null)
+        @Suppress("UNCHECKED_CAST")
+        dictionary.set(
+            null,
+            previousDictionary as Map<String, String> + ("\$agent_snow_start" to "Let it snow")
+        )
+        val client = FakeClient(emptyList()).apply {
+            onStarterHints = {
+                AgentV2HintsResponse(
+                    "agent-starter-hints-v2",
+                    listOf(AgentV2StarterHint("learn.staking", "learn"))
+                )
+            }
+            onStartRun = { clientRunId ->
+                AgentV2RunResult(clientRunId, "run", state = "completed")
+            }
+        }
+        val model = newModel(client)
+        val delegate = createPollingDelegate()
+        model.attach(delegate)
+        model.setActive(delegate, true)
+        try {
+            awaitReady(model)
+            withTimeout(1_000) { while (model.visibleHints.isEmpty()) yield() }
+            assertEquals(
+                listOf("learn.staking", AGENT_SNOW_HINT_ID, AGENT_SUPPORT_HINT_ID),
+                model.visibleHints.map { it.id }
+            )
+            val hint = model.visibleHints[1]
+            assertEquals("Let it snow ❄️", hint.title)
+            assertTrue(model.sendMessage(hint.prompt, hint.entryPoint))
+            withTimeout(1_000) { while (client.startedTexts.isEmpty()) yield() }
+            assertEquals(listOf("Let it snow ❄️"), client.startedTexts)
+            assertEquals(listOf<AgentV2EntryPoint?>(AgentV2EntryPoint()), client.startedEntryPoints)
+        } finally {
+            model.onDestroy()
+            dictionary.set(null, previousDictionary)
+        }
+    }
+
     @Test
     fun starterHintsStayForTheVisibleEmptyChatAndRefreshOnReopening() = runBlocking {
         ConfigStore.init(ApiUpdate.ApiUpdateConfig(isAgentSupportEnabled = true))
@@ -6723,7 +6772,7 @@ class AgentVMTest {
             assertEquals(2, client.hintRequests.size)
             val hint = model.visibleHints.first()
             assertEquals("agent-starter-hints-v2", hint.catalogVersion)
-            assertTrue(model.sendMessage(hint.title, model.hintEntryPoint(hint)))
+            assertTrue(model.sendMessage(hint.title, hint.entryPoint))
             withTimeout(1_000) { while (client.startedTexts.isEmpty()) yield() }
             assertEquals(listOf(hint.title), client.startedTexts)
             assertEquals(
@@ -6871,9 +6920,15 @@ class AgentVMTest {
                 assertTrue(opened.isEmpty())
                 assertTrue(client.startedEntryPoints.isEmpty())
 
-                model.requestSupportInChat(source) { opened += it.id }
+                // A confirmed tap reads the server's chats again before it chooses
+                var failures = 0
+                model.requestSupportInChat(source, onFailure = { failures++ }) { opened += it.id }
+                val expectedListRequests = if (threads == null) 1 else 2
+                withTimeout(1_000) { while (listRequests < expectedListRequests) yield() }
+                repeat(3) { yield() }
                 awaitReady(model)
-                assertEquals(1, listRequests)
+                assertEquals(expectedListRequests, listRequests)
+                assertEquals(0, failures)
 
                 when {
                     threads == null -> {
@@ -6881,12 +6936,7 @@ class AgentVMTest {
                         assertTrue(client.startedEntryPoints.isEmpty())
                     }
 
-                    threads.isNotEmpty() && threads.single().thread.id != client.thread.id -> {
-                        assertEquals(listOf("support"), opened)
-                        assertTrue(client.startedEntryPoints.isEmpty())
-                    }
-
-                    else -> {
+                    threads.isEmpty() -> {
                         assertTrue(opened.isEmpty())
                         assertEquals(
                             listOf<AgentV2EntryPoint?>(
@@ -6894,21 +6944,140 @@ class AgentVMTest {
                             ),
                             client.startedEntryPoints
                         )
-                        if (threads.isNotEmpty()) {
-                            client.thread = threads.single().thread
-                            model.onBridgeUpdate(
-                                ApiUpdate.ApiUpdateAgentV2(
-                                    AgentV2Update.ThreadChanged(client.thread.id, client.thread)
-                                )
+                        // The chat support now has takes no further request
+                        client.thread =
+                            client.thread.copy(support = AgentV2ThreadSupport("waiting"))
+                        model.onBridgeUpdate(
+                            ApiUpdate.ApiUpdateAgentV2(
+                                AgentV2Update.ThreadChanged(client.thread.id, client.thread)
                             )
-                            assertFalse(model.canRequestSupportInChat)
-                            model.requestSupportInChat(source) { opened += it.id }
-                            repeat(3) { yield() }
-                            assertTrue(opened.isEmpty())
-                            assertEquals(1, client.startedEntryPoints.size)
-                        }
+                        )
+                        assertFalse(model.canRequestSupportInChat)
+                        model.requestSupportInChat(source) { opened += it.id }
+                        repeat(3) { yield() }
+                        assertEquals(2, listRequests)
+                        assertTrue(opened.isEmpty())
+                        assertEquals(1, client.startedEntryPoints.size)
+                    }
+
+                    // Support that already has this chat takes no second request, as on the web and iOS
+                    threads.single().thread.id == client.thread.id -> {
+                        assertTrue(opened.isEmpty())
+                        assertTrue(client.startedEntryPoints.isEmpty())
+                    }
+
+                    else -> {
+                        assertEquals(listOf("support"), opened)
+                        assertTrue(client.startedEntryPoints.isEmpty())
                     }
                 }
+            } finally {
+                model.onDestroy()
+            }
+        }
+    }
+
+    @Test
+    fun confirmedChatSupportFollowsTheServersChatsAsTheyAreNow() = runBlocking {
+        ConfigStore.init(ApiUpdate.ApiUpdateConfig(isAgentSupportEnabled = true))
+        val waiting = AgentV2ThreadSummary(
+            "support",
+            1,
+            lastActivityAt = "2026-10-20T00:00:00Z",
+            support = AgentV2ThreadSupport("waiting")
+        )
+        val closed = waiting.copy(support = AgentV2ThreadSupport("closed"))
+        // The server's chats as the chat became active, then as the user confirms; null fails to load
+        val cases = listOf(
+            "support called in another chat since" to
+                (emptyList<AgentV2ThreadSummary>() to listOf(waiting)),
+            "support closed since" to (listOf(waiting) to listOf(closed)),
+            "a failed read" to (listOf(waiting) to null),
+            "a question sent meanwhile" to (emptyList<AgentV2ThreadSummary>() to emptyList()),
+            "the chat left meanwhile" to (emptyList<AgentV2ThreadSummary>() to emptyList())
+        )
+        for ((case, lists) in cases) {
+            val (activeList, confirmedList) = lists
+            val freshList = CompletableDeferred<AgentV2ThreadListResponse>()
+            var listRequests = 0
+            val client = FakeClient(history()).apply {
+                onListThreads = {
+                    if (++listRequests == 1) {
+                        AgentV2ThreadListResponse(activeList.map(::AgentV2ThreadListItem))
+                    } else {
+                        freshList.await()
+                    }
+                }
+                onStartRun =
+                    { clientRunId -> AgentV2RunResult(clientRunId, "run", state = "completed") }
+            }
+            val model = newModel(client)
+            val delegate = createPollingDelegate()
+            model.setActive(delegate, true)
+            val opened = mutableListOf<String>()
+            var failures = 0
+            try {
+                awaitReady(model)
+                withTimeout(1_000) { while (!model.canRequestSupportInChat) yield() }
+                model.requestSupportInChat(
+                    AgentV2SupportRequestSource.MENU,
+                    onFailure = { failures++ }
+                ) { opened += it.id }
+                withTimeout(1_000) { while (listRequests < 2) yield() }
+                // Another tap waits for the chats the first one reads
+                assertFalse(case, model.canRequestSupportInChat)
+                when (case) {
+                    "a question sent meanwhile" -> assertTrue(case, model.sendMessage("Question"))
+                    "the chat left meanwhile" -> model.setActive(delegate, false)
+                }
+                if (confirmedList == null) {
+                    freshList.completeExceptionally(IllegalStateException("Unavailable"))
+                } else {
+                    freshList.complete(
+                        AgentV2ThreadListResponse(confirmedList.map(::AgentV2ThreadListItem))
+                    )
+                }
+                repeat(3) { yield() }
+                awaitReady(model)
+
+                val supportRequest = AgentV2EntryPoint.supportRequest(
+                    AgentV2SupportRequestSource.MENU
+                )
+                when (case) {
+                    "support called in another chat since" -> {
+                        assertEquals(case, listOf("support"), opened)
+                        assertTrue(case, client.startedEntryPoints.isEmpty())
+                    }
+
+                    "support closed since" -> {
+                        assertTrue(case, opened.isEmpty())
+                        assertEquals(
+                            case,
+                            listOf<AgentV2EntryPoint?>(supportRequest),
+                            client.startedEntryPoints
+                        )
+                    }
+
+                    "a failed read" -> {
+                        assertEquals(case, 1, failures)
+                        assertTrue(case, opened.isEmpty())
+                        assertTrue(case, client.startedEntryPoints.isEmpty())
+                        // The chats read as the chat became active still let the user try again
+                        assertTrue(case, model.canRequestSupportInChat)
+                    }
+
+                    "a question sent meanwhile" -> {
+                        assertTrue(case, opened.isEmpty())
+                        assertEquals(case, listOf("Question"), client.startedTexts)
+                        assertFalse(case, supportRequest in client.startedEntryPoints)
+                    }
+
+                    "the chat left meanwhile" -> {
+                        assertTrue(case, opened.isEmpty())
+                        assertTrue(case, client.startedEntryPoints.isEmpty())
+                    }
+                }
+                if (case != "a failed read") assertEquals(case, 0, failures)
             } finally {
                 model.onDestroy()
             }

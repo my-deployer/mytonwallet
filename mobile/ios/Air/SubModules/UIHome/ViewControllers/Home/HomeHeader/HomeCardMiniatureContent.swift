@@ -4,7 +4,7 @@ import UIComponents
 import WalletCore
 
 final class HomeCardMiniatureContent: UIView {
-    private let content = MwCardMiniatureContentView()
+    private let content = WalletCardMiniatureContentView()
     private var appearanceObservation: ObserveToken?
     private var opacityObservation: ObserveToken?
 

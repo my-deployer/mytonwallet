@@ -4,6 +4,7 @@ import io.mywallet.app_air.walletcore.moshi.ApiTransactionStatus
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import java.math.BigInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class ActivityReconciliationContextTest {
@@ -116,6 +117,31 @@ class ActivityReconciliationContextTest {
             listOf("local", "local"),
             listOf(confirmed.getStableId(), authoritativeUpsert.getStableId())
         )
+    }
+
+    @Test
+    fun opensSettledRowInPlaceOfPendingOneHeldSinceSubmit() {
+        val submitted = transaction("local")
+        val confirmed = transaction("trace:1-action", ApiTransactionStatus.COMPLETED).also {
+            it.replacedStableId = submitted.id
+        }
+        val failed = transaction("trace:2-action", ApiTransactionStatus.FAILED).also {
+            it.replacedStableId = submitted.id
+        }
+        val other = transaction("trace:3-action", ApiTransactionStatus.COMPLETED)
+
+        assertSame(confirmed, selectSettledVersion(submitted, listOf(other, confirmed)))
+        assertSame(failed, selectSettledVersion(submitted, listOf(other, failed)))
+    }
+
+    @Test
+    fun opensGivenRowWhileNothingHasSettledIt() {
+        val submitted = transaction("local")
+        val pending = transaction("trace:1-action").also { it.replacedStableId = submitted.id }
+        val other = transaction("trace:3-action", ApiTransactionStatus.COMPLETED)
+
+        assertSame(submitted, selectSettledVersion(submitted, listOf(pending, other)))
+        assertSame(other, selectSettledVersion(other, listOf(pending)))
     }
 
     private fun transaction(

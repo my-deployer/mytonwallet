@@ -15,4 +15,6 @@ export * from './banners';
 export * from './perps';
 export * from './search';
 export * from './agent';
+export * from './features';
 export * from './operations';
+export * from './yearRecap';

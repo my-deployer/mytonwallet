@@ -3,9 +3,7 @@ import Foundation
 
 @MainActor
 public protocol ReorderableCollectionViewControllerDelegate: UIScrollViewDelegate {
-    /// Notifies the delegate that an item was moved. Return `true` if the delegate updated the collection view itself
-    /// (e.g. applied a diffable data source snapshot); the controller will not call `moveItem`. Return `false` to have
-    /// the controller perform `moveItem` (for direct data source management).
+    /// Return `true` after updating the data source and collection view, or `false` to decline the move
     func reorderController(_ controller: ReorderableCollectionViewController, moveItemAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) -> Bool
     func reorderController(_ controller: ReorderableCollectionViewController, canMoveItemAt indexPath: IndexPath) -> Bool
     func reorderController(_ controller: ReorderableCollectionViewController, canStartSystemDragForItemAt indexPath: IndexPath) -> Bool
@@ -337,24 +335,15 @@ public final class ReorderableCollectionViewController: NSObject {
         return .init(view: snapshot, centerOffset: centerOffset, cornerRadius: cornerRadius)
     }
 
-    private func moveItem(source: IndexPath, destination: IndexPath, silent: Bool = false ) {
-        guard source.section == destination.section else {
-            assertionFailure("Cross section dragging is not supported yet")
-            return
-        }
+    private func moveDraggedItem(from source: IndexPath, at location: CGPoint) {
+        guard let destination = indexPathForPoint(location), destination.section == source.section, destination != source,
+              reorderThrottle.canMove(from: source, to: destination, at: location),
+              delegate?.reorderController(self, moveItemAt: source, to: destination) == true else { return }
 
-        if !silent {
-            Haptics.play(.drag)
-        }
-
-        if let delegate, source != destination {
-            let delegateUpdatedUI = delegate.reorderController(self, moveItemAt: source, to: destination)
-            if !delegateUpdatedUI {
-                collectionView.performBatchUpdates {
-                    collectionView.moveItem(at: source, to: destination)
-                }
-            }
-        }
+        Haptics.play(.drag)
+        currentSourceIndexPath = destination
+        currentDraggedIndexPath = destination
+        reorderThrottle.acceptMove(from: source, to: destination, at: location)
     }
 
     // MARK: - Gesture
@@ -461,14 +450,7 @@ public final class ReorderableCollectionViewController: NSObject {
                 }
             }
             
-            if let proposed = indexPathForPoint(newCellCenter), proposed.section == source.section, proposed != source {
-                if reorderThrottle.canMove(from: source, to: proposed, at: newCellCenter) {
-                    moveItem(source: source, destination: proposed)
-                    currentSourceIndexPath = proposed
-                    currentDraggedIndexPath = proposed
-                    reorderThrottle.acceptMove(from: source, to: proposed, at: newCellCenter)
-                }
-            }
+            moveDraggedItem(from: source, at: newCellCenter)
         
         case .ended, .cancelled:
             stopAutoScroll()
@@ -526,14 +508,7 @@ public final class ReorderableCollectionViewController: NSObject {
         if newOffset != offset {
             collectionView.contentOffset = newOffset
             if let source = currentSourceIndexPath {
-                if let proposed = indexPathForPoint(lastDragLocationInCollection), proposed.section == source.section, proposed != source {
-                    if reorderThrottle.canMove(from: source, to: proposed, at: lastDragLocationInCollection) {
-                        moveItem(source: source, destination: proposed)
-                        currentSourceIndexPath = proposed
-                        currentDraggedIndexPath = proposed
-                        reorderThrottle.acceptMove(from: source, to: proposed, at: lastDragLocationInCollection)
-                    }
-                }
+                moveDraggedItem(from: source, at: lastDragLocationInCollection)
             }
         }
     }
@@ -672,7 +647,11 @@ extension ReorderableCollectionViewController: UICollectionViewDragDelegate, UIC
         // Clear dragging state so the appearance update in dragSessionDidEnd does not conflict; the cell is updated in the animator's completion below.
         currentDraggedIndexPath = nil
         
-        moveItem(source: source, destination: destination, silent: true)
+        guard source == destination || delegate?.reorderController(self, moveItemAt: source, to: destination) == true else {
+            updateVisibleCells()
+            return
+        }
+
         let animator = coordinator.drop(item.dragItem, toItemAt: destination)
         animator.addCompletion { [weak self] _ in
             self?.updateCell(indexPath: destination)

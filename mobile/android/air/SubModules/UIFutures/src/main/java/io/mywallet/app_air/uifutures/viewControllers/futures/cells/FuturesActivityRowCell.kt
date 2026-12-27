@@ -16,14 +16,31 @@ import io.mywallet.app_air.uicomponents.commonViews.cells.activity.ActivityDateL
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.widgets.WCell
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
+import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.FuturesOperationActivity
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
+import io.mywallet.app_air.walletbasecontext.theme.WColor
+import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
+import io.mywallet.app_air.walletcore.moshi.PerpsWithdrawalStop
 import java.util.Date
 
-/** One activity of the whole history, under its day's date when it is the first of that day. */
+/**
+ * One activity of the whole history, a trade or an order under way, under its day's date when it is the first of that
+ * day
+ */
 @SuppressLint("ViewConstructor")
-class FuturesActivityRowCell(context: Context, onTap: (MApiPerpsFill) -> Unit) :
-    WCell(context, RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)),
+class FuturesActivityRowCell(
+    context: Context,
+    onTap: (MApiPerpsFill) -> Unit,
+    /** Opens an order that runs as a long operation, as its toast does */
+    onOperationTap: (String) -> Unit = {},
+    /**
+     * Insets itself and draws its part of the card, for a list whose rows span the screen, as those of a position or a
+     * market do
+     */
+    private val drawsCard: Boolean = false
+) : WCell(context, RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)),
     WThemedView {
 
     data class Positioning(
@@ -35,7 +52,7 @@ class FuturesActivityRowCell(context: Context, onTap: (MApiPerpsFill) -> Unit) :
     )
 
     private val dateView = ActivityDateLabel(context, drawsBackground = false)
-    private val rowView = FuturesActivityRowView(context, onTap)
+    private val rowView = FuturesActivityRowView(context, onTap, onOperationTap)
     private val container = LinearLayout(context).apply {
         id = generateViewId()
         orientation = LinearLayout.VERTICAL
@@ -46,6 +63,8 @@ class FuturesActivityRowCell(context: Context, onTap: (MApiPerpsFill) -> Unit) :
         )
     }
     private var revealAnimation: SpringAnimation? = null
+    private var isFirst = false
+    private var isLast = false
 
     override fun setupViews() {
         super.setupViews()
@@ -57,14 +76,39 @@ class FuturesActivityRowCell(context: Context, onTap: (MApiPerpsFill) -> Unit) :
         }
     }
 
-    fun configure(activity: MApiPerpsFill, positioning: Positioning) {
+    fun configure(
+        activity: MApiPerpsFill,
+        positioning: Positioning,
+        withdrawalStop: PerpsWithdrawalStop? = null,
+        failedOrder: FuturesOperationActivity? = null
+    ) {
+        configure(activity.time, positioning) {
+            rowView.configure(
+                activity,
+                showsTimeOnly = true,
+                withdrawalStop = withdrawalStop,
+                failedOrder = failedOrder
+            )
+        }
+    }
+
+    fun configure(operation: FuturesOperationActivity, positioning: Positioning) {
+        configure(operation.time, positioning) {
+            rowView.configure(operation, showsTimeOnly = true)
+        }
+    }
+
+    private fun configure(time: Long, positioning: Positioning, configureRow: () -> Unit) {
         revealAnimation?.cancel()
         resetReveal()
+        isFirst = positioning.isFirst
+        isLast = positioning.isLast
+        if (drawsCard) setCardPadding(0)
         dateView.isGone = !positioning.isFirstInDay
         if (positioning.isFirstInDay) {
-            dateView.configure(Date(activity.time), positioning.isFirst)
+            dateView.configure(Date(time), positioning.isFirst)
         }
-        rowView.configure(activity, showsTimeOnly = true)
+        configureRow()
         rowView.setBottomRadius(if (positioning.isLast) ViewConstants.BLOCK_RADIUS.dp else 0f)
         updateTheme()
         if (positioning.isAdded) startReveal(positioning)
@@ -109,6 +153,15 @@ class FuturesActivityRowCell(context: Context, onTap: (MApiPerpsFill) -> Unit) :
     }
 
     override fun updateTheme() {
+        if (drawsCard) {
+            val radius = ViewConstants.BLOCK_RADIUS.dp
+            container.setBackgroundColor(
+                WColor.Background.color,
+                if (isFirst) radius else 0f,
+                if (isLast) radius else 0f,
+                clipToBounds = true
+            )
+        }
         dateView.updateTheme()
         rowView.updateTheme()
     }

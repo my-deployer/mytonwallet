@@ -9,7 +9,7 @@ import WalletResources
 
 @Suite(.serialized) @MainActor
 struct PerpsBalanceWithdrawalRowTests {
-    private let row = PerpsBalanceWithdrawalRowDisplayData(token: .TONCOIN, balance: "$1.50")
+    private let row = PerpsBalanceWithdrawalRowDisplayData(token: PerpsFormatting.hyperliquidUsdc, balance: "$1.50")
 
     private func home(positions: Int, showsOnboarding: Bool = false, row: PerpsBalanceWithdrawalRowDisplayData?) -> PerpsHomeDisplayData {
         .init(positions: .init(accountID: "wallet", totalValue: .fromDouble(0, .USD), profitLoss: .init("$0"),
@@ -47,7 +47,7 @@ struct PerpsBalanceWithdrawalRowTests {
             let lastPosition = try #require(collection.layoutAttributesForItem(at: IndexPath(item: 0, section: index.section - 1)))
             let frame = try #require(collection.layoutAttributesForItem(at: index)?.frame)
             #expect(frame.minX == lastPosition.frame.minX && frame.width == lastPosition.frame.width)
-            #expect(frame.height == PerpsPositionCell.height)
+            #expect(frame.height == 64)
             #expect(collection.numberOfItems(inSection: index.section) == 1)
             #expect(cell.accessibilityIdentifier == "futures_home_balance")
         }
@@ -62,7 +62,7 @@ struct PerpsBalanceWithdrawalRowTests {
             #expect(index.section == (showsOnboarding ? 1 : 0))
             if !showsOnboarding {
                 let frame = try #require(collection.layoutAttributesForItem(at: index)?.frame)
-                #expect(frame.minY == 16)
+                #expect(frame.minY == 0)
             }
         }
     }
@@ -130,7 +130,7 @@ struct PerpsBalanceWithdrawalRowTests {
     }
 
     private func cell(_ data: PerpsBalanceWithdrawalRowDisplayData) -> (PerpsBalanceWithdrawalCell, (String) throws -> UILabel) {
-        let cell = PerpsBalanceWithdrawalCell(frame: CGRect(x: 0, y: 0, width: 370, height: PerpsPositionCell.height))
+        let cell = PerpsBalanceWithdrawalCell(frame: CGRect(x: 0, y: 0, width: 370, height: 64))
         cell.configure(data)
         cell.layoutIfNeeded()
         let labels = descendants(cell).compactMap { $0 as? UILabel }
@@ -153,27 +153,57 @@ struct PerpsBalanceWithdrawalRowTests {
         #expect(try !isMasked("futures_home_balance_withdraw"))
     }
 
-    /// Figma `19664:139231`: the amount over "Available · USDC", then a 30pt capsule 12pt from the edge.
+    /// Figma `20318:80753`
     @Test func theAmountLeadsAndTheActionIsACapsule() throws {
-        let (cell, label) = cell(row)
+        let (cell, label) = withMessageLanguage("en") { self.cell(row) }
         let content = cell.contentView
         let amount = try label("futures_home_balance_amount")
         let detail = try label("futures_home_balance_detail")
         #expect(amount.text == "$1.50")
-        #expect(detail.text == lang("PerpsAvailable") + " · " + row.token.symbol)
+        #expect(detail.text == "Futures Balance · USDC")
         let amountFrame = amount.convert(amount.bounds, to: content)
         let detailFrame = detail.convert(detail.bounds, to: content)
         #expect(abs(amountFrame.minX - 62) < 0.01)
         #expect(abs(detailFrame.minX - 62) < 0.01)
         #expect(amountFrame.minY == 10)
-        #expect(detailFrame.maxY == 50)
+        #expect(abs(detailFrame.midY - 43) < 0.5)
+        #expect(detailFrame.width >= detail.intrinsicContentSize.width - 0.5)
 
         let pill = try #require(try label("futures_home_balance_withdraw").superview)
         let frame = pill.convert(pill.bounds, to: content)
         #expect(frame.height == 30)
-        #expect(frame.maxX == content.bounds.width - 12)
+        #expect(abs(frame.maxX - (content.bounds.width - 16)) < 0.01)
         #expect(frame.midY == content.bounds.midY)
         #expect(pill.layer.cornerRadius == frame.height / 2)
+    }
+
+    @Test func balanceHelpExplainsFreeUSDCWithoutStartingATransfer() throws {
+        try withDependencies { $0.context = .live } operation: {
+            var balance = row
+            balance.canDeposit = true
+            var actions: [PerpsHomeAction] = []
+            let (controller, collection) = try layOut(home(positions: 0, row: balance)) { actions.append($0) }
+            let window = UIWindow(frame: controller.view.bounds)
+            window.rootViewController = controller
+            window.isHidden = false
+            defer { window.isHidden = true }
+            window.layoutIfNeeded()
+            let (cell, _) = try balanceCell(in: collection)
+            let views = descendants(cell)
+            let hint = try #require(views.first { $0.accessibilityIdentifier == "futures_home_balance_info" } as? UIButton)
+            let caption = try #require(views.first { $0.accessibilityIdentifier == "futures_home_balance_detail" } as? UILabel)
+            #expect(caption.bounds.width >= caption.intrinsicContentSize.width * caption.minimumScaleFactor)
+            let center = hint.convert(CGPoint(x: hint.bounds.midX, y: hint.bounds.midY), to: cell)
+            #expect(cell.hitTest(center, with: nil) === hint)
+            hint.sendActions(for: .touchUpInside)
+
+            let alert = try #require(controller.presentedViewController as? WAlertController)
+            let contents = descendants(alert.view)
+            #expect(contents.contains { ($0 as? UILabel)?.text == lang("Futures Balance") })
+            #expect(contents.contains { ($0 as? UITextView)?.text == lang("PerpsBalanceHint") })
+            #expect(contents.contains { $0.accessibilityLabel == lang("OK") && $0.accessibilityTraits.contains(.button) })
+            #expect(actions.isEmpty)
+        }
     }
 
     @Test func preparingKeepsTheCapsuleAndReplacesItsTitle() throws {

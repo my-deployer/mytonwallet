@@ -8,7 +8,7 @@ import useLastCallback from '../../../hooks/useLastCallback';
 
 const MIN_SIZE_SCALE = 0.25; // 12px
 
-function useFontScalePreview(inputRef: ElementRef<HTMLElement>, cssVarName = '--font-size-scale-preview') {
+function useFontScalePreview(inputRef: ElementRef<HTMLElement>, cssVarName: string) {
   const isFontChangedRef = useRef(false);
   const measureEl = useRef(document.createElement('div'));
   const isMeasurePendingRef = useRef(false);

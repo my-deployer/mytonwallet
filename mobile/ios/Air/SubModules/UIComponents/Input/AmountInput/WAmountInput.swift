@@ -249,11 +249,14 @@ public struct WUIAmountInput: UIViewRepresentable {
     public let alignment: NSTextAlignment?
     public var error: Bool
     public var muted: Bool
+    /// Whether the field takes only the width of the typed amount when it may choose its width, so what follows it sits
+    /// right after the amount
+    public var hugsText: Bool
     public var onUserChange: ((BigInt?) -> Void)?
     
     @State private var cooldown: Date = .distantPast
     
-    public init(amount: Binding<BigInt?>, maximumFractionDigits: Int, font: UIFont? = nil, fractionFont: UIFont? = nil, alignment: NSTextAlignment? = nil, isFocused: Binding<Bool>, error: Bool, muted: Bool = false, onUserChange: ((BigInt?) -> Void)? = nil) {
+    public init(amount: Binding<BigInt?>, maximumFractionDigits: Int, font: UIFont? = nil, fractionFont: UIFont? = nil, alignment: NSTextAlignment? = nil, isFocused: Binding<Bool>, error: Bool, muted: Bool = false, hugsText: Bool = false, onUserChange: ((BigInt?) -> Void)? = nil) {
         self._amount = amount
         self.maximumFractionDigits = maximumFractionDigits
         self.font = font
@@ -262,6 +265,7 @@ public struct WUIAmountInput: UIViewRepresentable {
         self._isFocused = isFocused
         self.error = error
         self.muted = muted
+        self.hugsText = hugsText
         self.onUserChange = onUserChange
     }
     
@@ -276,12 +280,7 @@ public struct WUIAmountInput: UIViewRepresentable {
     public func makeUIView(context: Context) -> WAmountInput {
         let view = WAmountInput(
             maximumFractionDigits: maximumFractionDigits,
-            onChange: { v in
-                DispatchQueue.main.async {
-                    amount = v
-                    onUserChange?(v)
-                }
-            },
+            onChange: { v in handleUserChange(v) },
             onFocusChange: { isFocused in
                 DispatchQueue.main.async {
                     self.isFocused = isFocused
@@ -306,12 +305,7 @@ public struct WUIAmountInput: UIViewRepresentable {
     
     public func updateUIView(_ view: WAmountInput, context: Context) {
         view.updateHandlers(
-            onChange: { v in
-                DispatchQueue.main.async {
-                    amount = v
-                    onUserChange?(v)
-                }
-            },
+            onChange: { v in handleUserChange(v) },
             onFocusChange: { isFocused in
                 DispatchQueue.main.async {
                     self.isFocused = isFocused
@@ -367,9 +361,20 @@ public struct WUIAmountInput: UIViewRepresentable {
         }
     }
     
+    // `updateUIView` writes `amount` into the field whenever the two differ, so `amount` holds the typed value before
+    // the next update
+    private func handleUserChange(_ value: BigInt?) {
+        amount = value
+        onUserChange?(value)
+    }
+
     public func sizeThatFits(_ proposal: ProposedViewSize, uiView: WAmountInput, context: Context) -> CGSize? {
         switch proposal.width {
         case 0, nil:
+            if hugsText {
+                let fitting = uiView.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+                return CGSize(width: max(20, ceil(fitting.width)), height: uiView.intrinsicContentSize.height)
+            }
             var size = uiView.intrinsicContentSize
             size.width = max(20, size.width)
             return size

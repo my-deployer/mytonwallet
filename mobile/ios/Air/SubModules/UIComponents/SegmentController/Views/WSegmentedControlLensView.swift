@@ -381,11 +381,10 @@ final class WSegmentedControlLensView: UIView {
                installedFilter === appliedFilter {
                 return
             }
-            guard let filter = PrivateAPI.makeFilter(PrivateAPI.colorMatrixFilterType.string) else { return }
-            var matrix: [Float32] = isDark
+            let matrix: [Float32] = isDark
                 ? [1.082, -0.113, -0.011, 0, 0.135, -0.034, 1.003, -0.011, 0, 0.135, -0.034, -0.113, 1.105, 0, 0.135, 0, 0, 0, 1, 0]
                 : [1.185, -0.05, -0.005, 0, -0.2, -0.015, 1.15, -0.005, 0, -0.2, -0.015, -0.05, 1.195, 0, -0.2, 0, 0, 0, 1, 0]
-            filter.setValue(NSValue(bytes: &matrix, objCType: "{CAColorMatrix=ffffffffffffffffffff}"), forKey: PrivateAPI.inputColorMatrix.string)
+            guard let filter = PrivateAPI.makeColorMatrixFilter(matrix) else { return }
             sublayer.backgroundColor = nil
             sublayer.isOpaque = false
             sublayer.filters = [filter]

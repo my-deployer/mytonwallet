@@ -21,7 +21,7 @@ type OwnProps = {
   placeholder?: string;
   valueOverlay?: TeactNode;
   value?: string | number;
-  inputMode?: 'numeric' | 'text' | 'search';
+  inputMode?: 'numeric' | 'text' | 'search' | 'email';
   maxLength?: number;
   isRequired?: boolean;
   isDisabled?: boolean;
@@ -239,10 +239,16 @@ export default memo(Input);
 export function updateTextAreaHeight(el: HTMLTextAreaElement): boolean {
   return forceMeasure(() => {
     const { height } = el.style;
+    const container = el.parentElement!;
+    const { minHeight: containerMinHeight } = container.style;
+    // The container keeps its height while the field collapses to be measured: shorter content would pull a scrolled
+    // ancestor, such as the Send form, back towards its top
+    container.style.minHeight = `${container.getBoundingClientRect().height}px`;
     el.style.height = '0';
     const { scrollHeight } = el;
     // A field that measures zero keeps its height, which is the stylesheet's until it is first measured
     el.style.height = scrollHeight ? `${scrollHeight}px` : height;
+    container.style.minHeight = containerMinHeight;
 
     return Boolean(scrollHeight);
   });

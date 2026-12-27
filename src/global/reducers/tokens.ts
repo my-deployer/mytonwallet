@@ -1,4 +1,4 @@
-import type { ApiTokenWithPrice } from '../../api/types';
+import type { ApiToken, ApiTokenWithPrice } from '../../api/types';
 import type { GlobalState, PriceHistoryBackfillPeriods, PriceHistoryPeriods, TokenDetailsState } from '../types';
 
 import { updateAccountState } from './misc';
@@ -83,6 +83,13 @@ export function updateTokenNetWorthHistory(
       },
     },
   });
+}
+
+/** Puts a token read from its contract into `tokenInfo` with a zero price, unless it is there already */
+export function addFetchedToken(global: GlobalState, token: ApiToken): GlobalState {
+  if (global.tokenInfo.byTokenId[token.tokenId]) return global;
+
+  return updateTokenInfo(global, { [token.tokenId]: { ...token, priceUsd: 0, percentChange24h: 0 } });
 }
 
 export function updateTokenInfo(global: GlobalState, partial: Record<string, ApiTokenWithPrice>): GlobalState {

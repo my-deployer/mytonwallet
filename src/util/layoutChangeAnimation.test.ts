@@ -2,7 +2,7 @@ import { getGlobal } from '../global';
 
 import { ANIMATION_LEVEL_MAX, ANIMATION_LEVEL_MIN } from '../config';
 import {
-  animateCapsuleEdges, animateCapsuleWidth, animateHeightReveal, animateShift,
+  animateCapsuleEdges, animateCapsuleWidth, animateHeightReveal, animateShift, getSlideTiming,
 } from './layoutChangeAnimation';
 
 jest.mock('../global', () => ({ ...jest.requireActual('../global'), getGlobal: jest.fn() }));
@@ -99,21 +99,27 @@ describe('animateHeightReveal', () => {
     ], { duration: DURATION_MS, easing: 'ease' });
   });
 
-  it('reveals with a previously measured radius without reading styles again', () => {
+  it('reuses the measured radius and platform timing without reading styles again', () => {
     setAnimationLevel(ANIMATION_LEVEL_MAX);
     const element = document.createElement('div');
     const animate = jest.fn();
     element.animate = animate;
+    element.style.setProperty('--slide-transition', '350ms ease-out');
+    const timing = getSlideTiming(element);
     const readStyles = jest.spyOn(window, 'getComputedStyle');
 
     try {
-      animateHeightReveal(element, 0, 40, DURATION_MS, '8px');
+      animateHeightReveal(element, 0, 40, timing, '8px');
+      animateShift(element, 0, 40, timing);
 
       expect(readStyles).not.toHaveBeenCalled();
       expect(animate).toHaveBeenCalledWith([
         { clipPath: 'inset(0 0 40px round 8px)' },
         { clipPath: 'inset(0 round 8px)' },
-      ], { duration: DURATION_MS, easing: 'ease' });
+      ], { duration: 350, easing: 'ease-out' });
+      expect(animate).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({
+        duration: 350, easing: 'ease-out',
+      }));
     } finally {
       readStyles.mockRestore();
     }

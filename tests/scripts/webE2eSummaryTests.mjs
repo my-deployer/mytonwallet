@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import { buildJobSummary } from './webE2eSummary.mjs';
 
-const SOURCE_URL = 'https://github.com/mytonwallet-org/mytonwallet-dev/blob/abc/tests/playwright/web';
+const SOURCE_URL = 'https://github.com/mywallet-org/mywallet-dev/blob/abc/tests/playwright/web';
 const TIMEOUT_MESSAGE = '\u001b[31mError: locator.click: Test timeout of 90000ms exceeded.\u001b[39m\n'
   + 'Call log:\n  - waiting for getByTestId(\'send_button\')\n\n  1 | code frame';
 

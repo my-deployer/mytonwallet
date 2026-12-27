@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 import UIKit
 
-#if GRAM_WALLET
+#if GRAMWALLET
 let SELF_PROTOCOL = "gramwallet://"
 #else
 let SELF_PROTOCOL = Bundle.main.bundleIdentifier?.hasPrefix("org.mytonwallet.app.preview.") == true

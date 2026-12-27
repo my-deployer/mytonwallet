@@ -27,7 +27,7 @@ $homeToolbarOperaExtensionOffset: calc(
   #{$homeToolbarPortraitOffset} + #{$operaExtensionDeadZone} - #{$homeToolbarPortraitPadding}
 );
 $defaultCardGradient: #27B1FA 0, #0874F8 100%;
-$gramCardGradient: #9C86E1 0, #6D92D9 100%;
+$gramwalletCardGradient: #9C86E1 0, #6D92D9 100%;
 $silverCardGradient: #C4C3C5 0, #C4C3C5 100%;
 $goldCardGradient: #C4842B 0, #FFDE5E 100%;
 $platinumCardGradient: #393A3F 0, #393A3F 100%;
@@ -41,83 +41,103 @@ $cardLandscapeBaseBalanceSize: 3rem;
 
 // Transaction modal heights
 $transactionModalHeight: 38.5rem;
-$transactionModalMaxWidth: 24rem;
+$transactionModalMaxWidth: 25rem;
 
+// `receiveArtwork` holds the colors of the blurred shapes behind the QR code on Fund, the same as on iOS
 $byChain: (
   ton: (
     tabColor: var(--color-default-accent),
     tabBackground: var(--color-default-accent-bg),
+    receiveArtwork: (#13EBDD, #0099EB, #1345EB),
   ),
   tron: (
     tabColor: var(--color-activity-red-text),
     tabBackground: var(--color-activity-red-background),
+    receiveArtwork: (#F67E4C, #EA132C, #FF78B5),
   ),
   solana: (
     tabColor: var(--color-chain-solana),
     tabBackground: var(--color-chain-solana-bg),
+    receiveArtwork: (#28E0B9, #9945FF, #19FB9B),
   ),
   bitcoin: (
     tabColor: var(--color-chain-bitcoin),
     tabBackground: var(--color-chain-bitcoin-bg),
+    receiveArtwork: (#FFD375, #FF8731, #FFBA52),
   ),
   litecoin: (
     tabColor: var(--color-chain-litecoin),
     tabBackground: var(--color-chain-litecoin-bg),
+    receiveArtwork: (#B8E6FF, #345D9D, #8FD0FF),
   ),
   bitcoincash: (
     tabColor: var(--color-chain-bitcoincash),
     tabBackground: var(--color-chain-bitcoincash-bg),
+    receiveArtwork: (#B6FBE8, #0AC18E, #93FF99),
   ),
   dogecoin: (
     tabColor: var(--color-chain-dogecoin),
     tabBackground: var(--color-chain-dogecoin-bg),
+    receiveArtwork: (#F4ECB4, #988430, #FFDE6D),
   ),
   zcash: (
     tabColor: var(--color-chain-zcash),
     tabBackground: var(--color-chain-zcash-bg),
+    receiveArtwork: (#FFF0C8, #B78C18, #EAB948),
   ),
   ethereum: (
     tabColor: var(--color-chain-ethereum),
     tabBackground: var(--color-chain-ethereum-bg),
+    receiveArtwork: (#A2B4EF, #444A78, #A38BBF),
   ),
   base: (
     tabColor: var(--color-chain-base),
     tabBackground: var(--color-chain-base-bg),
+    receiveArtwork: (#89A1FF, #0000FF, #48A3FF),
   ),
   bnb: (
     tabColor: var(--color-chain-bnb),
     tabBackground: var(--color-chain-bnb-bg),
+    receiveArtwork: (#FFE700, #424E87, #FFB200),
   ),
   polygon: (
     tabColor: var(--color-chain-polygon),
     tabBackground: var(--color-chain-polygon-bg),
+    receiveArtwork: (#F4CAFA, #7000EE, #CFABF8),
   ),
   arbitrum: (
     tabColor: var(--color-chain-arbitrum),
     tabBackground: var(--color-chain-arbitrum-bg),
+    receiveArtwork: (#90CEF1, #1B3249, #00ADFF),
   ),
   optimism: (
     tabColor: var(--color-chain-optimism),
     tabBackground: var(--color-chain-optimism-bg),
+    receiveArtwork: (#FF9EA8, #2D0A0E, #FF0420),
   ),
   monad: (
     tabColor: var(--color-chain-monad),
     tabBackground: var(--color-chain-monad-bg),
+    receiveArtwork: (#D0C8FF, #5C3FFF, #AAB4FF),
   ),
   avalanche: (
     tabColor: var(--color-chain-avalanche),
     tabBackground: var(--color-chain-avalanche-bg),
+    receiveArtwork: (#75B8FF, #FF394A, #6D96FF),
   ),
   hyperliquid: (
     tabColor: var(--color-chain-hyperliquid),
     tabBackground: var(--color-chain-hyperliquid-bg),
+    receiveArtwork: (#BAF0EA, #002823, #6FFFE3),
   ),
   robinhood: (
     tabColor: var(--color-chain-robinhood),
     tabBackground: var(--color-chain-robinhood-bg),
+    receiveArtwork: (#DDFF57, #485011, #CCFF00),
   ),
   arc: (
     tabColor: var(--color-chain-arc),
     tabBackground: var(--color-chain-arc-bg),
+    receiveArtwork: (#A5C8EC, #12294A, #2775CA),
   ),
 );

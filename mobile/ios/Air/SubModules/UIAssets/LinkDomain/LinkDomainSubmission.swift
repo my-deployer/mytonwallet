@@ -34,7 +34,7 @@ func submitLinkDomain(
 func makeLinkDomainLedgerOperation(
     snapshot: LinkDomainConfirmationSnapshot
 ) -> HardwareOperation<ApiMfaProtectedResult> {
-    .single {
+    .single(chain: .ton) {
         let result = try await Api.submitDnsChangeWallet(
             accountId: snapshot.account.id,
             enclaveToken: nil,

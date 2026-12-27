@@ -8,6 +8,8 @@ import useToggleClass from '../../hooks/useToggleClass';
 
 import styles from './MenuBackdrop.module.scss';
 
+const MENU_BACKDROP_CLASS_NAME = 'with-menu-backdrop';
+
 interface OwnProps {
   isMenuOpen?: boolean;
   contentRef: ElementRef<HTMLElement>;
@@ -33,7 +35,7 @@ function MenuBackdrop({ isMenuOpen, contentRef, contentClassName }: OwnProps) {
     }
   }, [contentClassName, contentRef, isMenuOpen, menuBackdropShouldRender]);
 
-  useToggleClass({ className: 'with-menu-backdrop', isActive: isMenuOpen });
+  useToggleClass({ className: MENU_BACKDROP_CLASS_NAME, isActive: isMenuOpen });
   // Some styles are applied only when menu is rendered, `.portraitContainer` is good example
   useToggleClass({ className: 'with-menu-backdrop-rendered', isActive: menuBackdropShouldRender });
 
@@ -48,3 +50,7 @@ function MenuBackdrop({ isMenuOpen, contentRef, contentClassName }: OwnProps) {
 }
 
 export default memo(MenuBackdrop);
+
+export function getIsMenuBackdropOpen() {
+  return document.documentElement.classList.contains(MENU_BACKDROP_CLASS_NAME);
+}

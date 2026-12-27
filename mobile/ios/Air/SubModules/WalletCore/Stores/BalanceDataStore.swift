@@ -5,6 +5,8 @@ import WalletContext
 import WalletCoreTypes
 
 private let log = Log("BalanceDataStore")
+/// The shortest time between two recomputes for changed open positions, which the SDK streams while Futures is shown
+private let POSITIONS_RECOMPUTE_INTERVAL: TimeInterval = 5
 
 public var BalanceDataStore: _BalanceDataStore { _BalanceDataStore.shared }
 
@@ -61,6 +63,8 @@ public actor _BalanceDataStore: WalletCoreData.EventsObserver {
     private var updateDataTask: Task<Void, Never>?
     private var prewarmTask: Task<Void, Never>?
     private var lastUpdateData: Date = .distantPast
+    private var positionsRecomputeTask: Task<Void, Never>?
+    private var lastPositionsRecompute: Date = .distantPast
 
     private init() {
         @Dependency(\.balancesStore) var balancesStore
@@ -78,6 +82,36 @@ public actor _BalanceDataStore: WalletCoreData.EventsObserver {
 
     public func use() {
         WalletCoreData.add(eventObserver: self)
+        Task { await observePositions() }
+    }
+
+    /// The totals count the open Futures positions, which change apart from the balances, as do the prices of a day ago
+    /// that value them
+    @MainActor private func observePositions() {
+        withPerceptionTracking {
+            _ = (PerpsStore.shared.isSupported, PerpsStore.shared.snapshots, PerpsStore.shared.market)
+        } onChange: {
+            Task {
+                await self.observePositions()
+                await self.schedulePositionsRecompute()
+            }
+        }
+    }
+
+    /// Recomputes at once, and while positions keep changing, once per `POSITIONS_RECOMPUTE_INTERVAL`
+    private func schedulePositionsRecompute() {
+        guard positionsRecomputeTask == nil else { return }
+        // Capped, as the clock can move back
+        let delay = min(POSITIONS_RECOMPUTE_INTERVAL - Date().timeIntervalSince(lastPositionsRecompute), POSITIONS_RECOMPUTE_INTERVAL)
+        positionsRecomputeTask = Task {
+            if delay > 0 {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            positionsRecomputeTask = nil
+            lastPositionsRecompute = .now
+            await recomputeAllKnownAccounts()
+        }
     }
 
     /// Eagerly computes data for accounts that were never displayed, so switching to them doesn't flash placeholders
@@ -97,6 +131,9 @@ public actor _BalanceDataStore: WalletCoreData.EventsObserver {
         updateDataTask?.cancel()
         updateDataTask = nil
         lastUpdateData = .distantPast
+        positionsRecomputeTask?.cancel()
+        positionsRecomputeTask = nil
+        lastPositionsRecompute = .distantPast
         await MainActor.run {
             byAccountId.removeAll()
         }
@@ -206,7 +243,8 @@ public actor _BalanceDataStore: WalletCoreData.EventsObserver {
     }
 
     private func recomputeAccount(accountId: String) async {
-        let nextData = computeAccountData(accountId: accountId)
+        let positionsEquityUsd = await MainActor.run { PerpsStore.shared.positionsEquityUsd(accountId: accountId) }
+        let nextData = computeAccountData(accountId: accountId, positionsEquityUsd: positionsEquityUsd)
         let changed = await applyAccountData(accountId: accountId, nextData: nextData)
         if changed {
             WalletCoreData.notify(event: .balanceChanged(accountId: accountId))
@@ -226,7 +264,10 @@ public actor _BalanceDataStore: WalletCoreData.EventsObserver {
         byAccountId.remove(accountId: accountId)
     }
 
-    private nonisolated func computeAccountData(accountId: String) -> ComputedAccountData {
+    private nonisolated func computeAccountData(
+        accountId: String,
+        positionsEquityUsd: (now: Double, dayAgo: Double)
+    ) -> ComputedAccountData {
         let balances = balancesStore.getAccountBalances(accountId: accountId)
         let stakingData = stakingStore.stakingData(accountId: accountId)
         let account = accountStore.get(accountId: accountId)
@@ -296,6 +337,12 @@ public actor _BalanceDataStore: WalletCoreData.EventsObserver {
         }
 
         let baseCurrency = tokenStore.baseCurrency
+        // Hyperliquid is not a chain of the wallet, so the positions stay out of the breakdown by chain
+        let dollarRate = PerpsFormatting.dollarRate(baseCurrency)
+        totalBalance += positionsEquityUsd.now * dollarRate
+        totalBalanceYesterday += positionsEquityUsd.dayAgo * dollarRate
+        totalBalanceUsd += positionsEquityUsd.now
+
         let totalBalanceAmount = BaseCurrencyAmount.fromDouble(totalBalance, baseCurrency)
         let totalBalanceYesterdayAmount = BaseCurrencyAmount.fromDouble(totalBalanceYesterday, baseCurrency)
         let totalBalanceChange: Double? = if totalBalanceYesterday > 0 {

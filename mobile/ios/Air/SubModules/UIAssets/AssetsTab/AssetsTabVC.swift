@@ -395,3 +395,9 @@ extension AssetsTabVC: WSegmentedControllerDelegate {
         activateNftAnimationForSelectedPage()
     }
 }
+
+extension AssetsTabVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? {
+        (segmentedController?.selectedViewController as? any SearchOriginProviding)?.searchOrigin
+    }
+}

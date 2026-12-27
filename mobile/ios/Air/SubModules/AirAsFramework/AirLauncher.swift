@@ -26,7 +26,7 @@ private let lastLaunchVersionKey = "lastLaunchVersion"
 
 @MainActor
 public class AirLauncher {
-    private static var window: WWindow!
+    private(set) static var window: WWindow!
     // Long-lived: queues incoming deeplinks/notifications/system actions until the wallet
     // is ready and unlocked, including those arriving before `soarIntoAir` has run.
     private static let runtimeCoordinator = AirRuntimeCoordinator()
@@ -36,7 +36,10 @@ public class AirLauncher {
     private static var hasStartedDeferredLaunch = false
     private static var isLaunching = false
     private static var walletKeysRetryObservers: [any NSObjectProtocol] = []
+    private static var pushRegistrationObserver: (any NSObjectProtocol)?
     static var pendingPushToken: String? = nil
+    /// A token FCM issued before the wallets loaded, when no registration's token waits beside it
+    private static var pendingRefreshedPushToken: String? = nil
     static var appUnlocked = false
     private static var hasStartedWalletCore = false
     public private(set) static var isFirstLaunch = false
@@ -154,7 +157,7 @@ public class AirLauncher {
         }
         StartupTrace.mark("airLauncher.window.rootSet")
 
-        if self.window?.isKeyWindow != true {
+        if self.window?.isHidden == true {
             self.window?.makeKeyAndVisible()
         }
         StartupTrace.mark("airLauncher.window.visible")
@@ -215,11 +218,31 @@ public class AirLauncher {
             AccountStore.didRegisterForPushNotifications(userToken: pendingPushToken)
             self.pendingPushToken = nil
         }
+        if let pendingRefreshedPushToken {
+            AccountStore.didRefreshPushToken(pendingRefreshedPushToken)
+            self.pendingRefreshedPushToken = nil
+        }
         installCurrentAccountTheme()
         window?.updateTheme()
 
-        if !E2EPushPermission.isSuppressed {
-            UIApplication.shared.registerForRemoteNotifications()
+        Task { @MainActor in
+            await registerForPushNotificationsIfPermitted()
+        }
+        AccountStore.retryPendingNotifications()
+        // The user may allow notifications in the system's settings, and the clearing of a reset may wait for a
+        // connection. A scene that connects again launches again in the same process, which keeps the first observer.
+        if pushRegistrationObserver == nil {
+            pushRegistrationObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.willEnterForegroundNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                AccountStore.retryPendingNotifications()
+                guard AccountStore.shouldRegisterForPushNotifications else { return }
+                Task { @MainActor in
+                    await registerForPushNotificationsIfPermitted()
+                }
+            }
         }
         StartupTrace.mark("airLauncher.remoteNotifications.requested")
         await runtimeCoordinator.walletCoreBootstrapDidFinish()
@@ -237,6 +260,10 @@ public class AirLauncher {
             Task { @MainActor in
                 await AirLauncher.soarIntoAir()
             }
+        }
+        // A failed bootstrap cannot finish launch authorization. Reveal only the installed retry screen.
+        if RootStateCoordinator.shared.rootHostViewController.baseRootState == .startupFailure {
+            runtimeCoordinator.reset()
         }
     }
 
@@ -262,6 +289,17 @@ public class AirLauncher {
         runtimeCoordinator.handle(notification: notification)
     }
 
+    /// Handles a push that reaches the app rather than the user: the one without an alert that wakes the app, so that a
+    /// long operation takes its step by itself
+    public static func handleRemoteNotification(userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        guard let operationId = OperationPush.wake.operationId(in: userInfo) else { return .noData }
+        return await OperationPushController.shared.wake(
+            operationId: operationId,
+            isWalletReady: runtimeCoordinator.isWalletReady,
+            isAppUnlocked: runtimeCoordinator.isAppUnlocked
+        )
+    }
+
     public static func handle(systemAction: AirSystemAction) {
         runtimeCoordinator.handle(systemAction: systemAction)
     }
@@ -269,9 +307,25 @@ public class AirLauncher {
     public static func didRegisterForPushNotifications(userToken: String) {
         guard hasStartedWalletCore else {
             pendingPushToken = userToken
+            // The registration's token is the newest
+            pendingRefreshedPushToken = nil
             return
         }
         AccountStore.didRegisterForPushNotifications(userToken: userToken)
+    }
+
+    /// A token FCM issued while the app runs. One issued before the wallets load waits for them, as a registration's does,
+    /// and the newest of the two goes: a registration that waits takes the refreshed token in its place.
+    public static func didRefreshPushToken(_ userToken: String) {
+        guard hasStartedWalletCore else {
+            if pendingPushToken != nil {
+                pendingPushToken = userToken
+            } else {
+                pendingRefreshedPushToken = userToken
+            }
+            return
+        }
+        AccountStore.didRefreshPushToken(userToken)
     }
 
     static func lockApp(animated: Bool) {

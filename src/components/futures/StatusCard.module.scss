@@ -11,9 +11,11 @@
 
   padding: 0.875rem;
   padding-inline-start: 0.75rem;
-  border-radius: var(--border-radius-card);
+  border-radius: var(--border-radius-block);
 
   background: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .icon {
@@ -90,6 +92,8 @@
   border-radius: 50%;
 
   font-size: 1rem;
+  // The glyph's box is its em, so a symbol larger than the inherited line keeps to the middle of its circle
+  line-height: 1;
   color: var(--color-white);
 }
 
@@ -323,6 +327,21 @@
   min-height: 0;
 }
 
+// The plan's rail takes the bottom row, under the status and under a button beside the status too
+.operationWithSteps {
+  grid-template-rows: 1fr auto auto 1fr auto;
+}
+
+// The rail goes under the button that stands under the close button
+.operationWithStepsBesideAction.operationWithClose {
+  min-height: 7.0625rem;
+}
+
+// A button on a row of its own goes under the rail
+.operationWithStepsAboveAction {
+  grid-template-rows: 0 auto auto auto auto;
+}
+
 .phase_operation {
   grid-area: 2 / 1 / 4 / 2;
   height: auto;
@@ -392,6 +411,33 @@
   margin-inline-end: 0.625rem;
 }
 
+.description_accent {
+  color: var(--color-accent);
+}
+
+.description_positive {
+  color: var(--color-green);
+}
+
+.description_negative {
+  color: var(--color-red);
+}
+
+// The rail ends at the side inset of a banner without a button, 1rem from the edge
+.steps {
+  pointer-events: none;
+  grid-area: 5 / 2 / 6 / -1;
+  margin-top: 0.5rem;
+}
+
+.steps_withAction {
+  margin-inline-end: 0.25rem;
+}
+
+.steps_aboveAction {
+  grid-row: 4 / 5;
+}
+
 .chevron {
   grid-area: 2 / 3 / 4 / 4;
   align-self: center;
@@ -446,6 +492,15 @@
   margin-top: 0.5rem;
 }
 
+// Beside the status's last line, above the rail and its gap
+.action_aboveSteps {
+  inset-block-end: 2.1875rem;
+}
+
+.action_belowSteps {
+  grid-row: 5 / 6;
+}
+
 .close_operation {
   top: 0.3125rem;
   inset-inline-end: 0.3125rem;
@@ -454,4 +509,10 @@
   height: 2.75rem;
 
   font-size: 1.25rem;
+}
+
+// As the picture of the toast after the confirmation
+.toastToken {
+  width: 2rem !important;
+  height: 2rem !important;
 }

@@ -6,7 +6,8 @@ import { logDebugError } from '../../util/logs';
 import { parseTokenId } from '../../util/tokenId';
 import { MINUTE, SEC } from '../constants';
 import { getBackendHeaders } from './backend';
-import { PERPS_BALANCE_WITHDRAWAL_ASSET_ID } from './perps';
+import { getBackendHold } from './backendHold';
+import { PERPS_BALANCE_ASSET_ID } from './perps';
 
 const REPORT_TIMEOUT = 15 * SEC;
 // A report that fails goes again after each of these, then is dropped; it never outlives the app
@@ -31,6 +32,7 @@ interface UsageReport {
   side?: string;
   leverage?: number;
   amountUsd?: number;
+  fundingSource?: string;
   chain?: string;
   token?: string;
   tokenAmount?: string;
@@ -58,8 +60,9 @@ function buildReport(previous: ApiPerpsOrderOperation | undefined, operation: Ap
     address: order.address, operationId: operation.id, kind: order.kind, state: operation.state,
     step: (operation.steps.find(({ state }) => state !== 'done') ?? operation.steps.at(-1))?.id, steps,
     errorCode: error?.code, message: error?.message,
-    assetId: order.assetId === PERPS_BALANCE_WITHDRAWAL_ASSET_ID ? undefined : order.assetId,
+    assetId: order.assetId === PERPS_BALANCE_ASSET_ID ? undefined : order.assetId,
     side: order.side, leverage: order.leverage, amountUsd: Number.isFinite(amountUsd) ? amountUsd : undefined,
+    fundingSource: order.deposit?.fundingSource,
     chain: order.deposit && parseTokenId(order.deposit.tokenId)?.chain, token: order.deposit?.symbol,
     tokenAmount: order.deposit?.amount, at: operation.updatedAt,
   };
@@ -78,6 +81,7 @@ function sendReport(report: UsageReport, attempt = 0) {
 
 /** Whether the report needs no other attempt: the backend took it, or refused it for good */
 async function postReport(report: UsageReport) {
+  await getBackendHold();
   try {
     const response = await fetchWithTimeout(
       `${BRILLIANT_API_BASE_URL}/perps/operations/report`,

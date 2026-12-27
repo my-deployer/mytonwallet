@@ -1,6 +1,9 @@
 import UIKit
 import WalletContext
 
+/// Between the title and an image after it
+private let IMAGE_GAP: CGFloat = 4
+
 public final class WInteractiveGlassButton: WButton {
     private let glassView = WGlassView(cornerRadius: nil)
     public let glassTitleLabel = UILabel()
@@ -91,6 +94,16 @@ public final class WInteractiveGlassButton: WButton {
         if state == .normal { glassImageView.image = image }
     }
 
+    /// Clear glass for a control over artwork; the tint then shows only where the system has no Liquid Glass
+    public func setGlassClear(_ isClear: Bool) {
+        glassView.setClear(isClear)
+    }
+
+    /// Fills the glass with its tint, which keeps its color over a dark background then
+    public func setGlassSolid(_ isSolid: Bool) {
+        glassView.setSolid(isSolid)
+    }
+
     public func setGlassTintColor(_ color: UIColor) {
         glassTintColor = color
         glassView.setTint(color)
@@ -112,12 +125,22 @@ public final class WInteractiveGlassButton: WButton {
         titleLabel?.isHidden = true
         imageView?.isHidden = true
         glassView.frame = bounds
-        let titleFrame = glassView.bounds.insetBy(dx: 12, dy: 0)
+        var titleFrame = glassView.bounds.insetBy(dx: 12, dy: 0), imageFrame = glassView.bounds
+        if let image = glassImageView.image, glassTitleLabel.text?.isEmpty == false {
+            // Both stand in the middle together, the image after the title
+            let room = image.size.width + IMAGE_GAP
+            let width = min(titleFrame.width - room, ceil(glassTitleLabel.intrinsicContentSize.width))
+            let left = titleFrame.midX - (room + width) / 2, isRtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+            titleFrame = CGRect(x: isRtl ? left + room : left, y: titleFrame.minY, width: width, height: titleFrame.height)
+            imageFrame = CGRect(x: isRtl ? left : titleFrame.maxX + IMAGE_GAP, y: titleFrame.minY, width: image.size.width, height: titleFrame.height)
+        }
         for label in [glassTitleLabel] + outgoingTitleLabels {
-            label.bounds = CGRect(origin: .zero, size: titleFrame.size)
+            // A longer title that fades out does not wrap to the width of the one after it
+            let width = label === glassTitleLabel ? titleFrame.width : max(label.bounds.width, titleFrame.width)
+            label.bounds = CGRect(x: 0, y: 0, width: width, height: titleFrame.height)
             label.center = CGPoint(x: titleFrame.midX, y: titleFrame.midY)
         }
-        glassImageView.frame = glassView.bounds
+        glassImageView.frame = imageFrame
         if #unavailable(iOS 26) { glassView.layer.cornerRadius = bounds.height / 2 }
     }
 

@@ -20,7 +20,7 @@ struct PerpsOperationPresentationTests {
         client.positions = { _ in try self.snapshot() }
         client.history = { _, _ in .init(fills: []) }
         let store = PerpsStore(client: client, load: { [operation] }, save: { _ in }, loadDismissedStatuses: { [] }, saveDismissedStatuses: { _ in })
-        let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operation.id, onWithdraw: {}, onReceipt: {})
+        let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operation.id, onWithdraw: {}, onReceipt: { _ in })
         controller.loadViewIfNeeded()
         controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
         controller.view.layoutIfNeeded()
@@ -44,7 +44,7 @@ struct PerpsOperationPresentationTests {
         let controller = withDependencies {
             $0.sensitiveData = SensitiveData.liveValue
         } operation: {
-            let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operationId, onWithdraw: {}, onReceipt: {})
+            let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operationId, onWithdraw: {}, onReceipt: { _ in })
             controller.loadViewIfNeeded()
             controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
             controller.view.layoutIfNeeded()
@@ -124,7 +124,8 @@ struct PerpsOperationPresentationTests {
         """.utf8))
     }
 
-    @Test func completedOperationOffersOnlyTheReceiptOfItsOwnFill() async throws {
+    @Test(arguments: [false, true])
+    func completedOperationOffersOnlyTheReceiptOfItsOwnFill(activityIdOnly: Bool) async throws {
         _ = WalletResourcesBundle.bundle.load()
         let snapshot = try snapshot()
         let market = try market()
@@ -134,12 +135,24 @@ struct PerpsOperationPresentationTests {
         client.marketSnapshot = { market }
         client.positions = { _ in snapshot }
         client.history = { _, _ in .init(fills: fills) }
-        let operation = operation()
+        var operation = operation()
+        operation.accountId = "receipt-test"
+        operation.id = "receipt-operation"
+        if activityIdOnly {
+            operation.orderId = nil
+            let update = try JSONDecoder().decode(ApiUpdate.UpdateOperations.self, from: Data("""
+            {"accountId":"receipt-test","operations":[{"id":"receipt-operation","kind":"perpsOrder","accountId":"receipt-test",
+             "state":"completed","steps":[],"createdAt":0,"updatedAt":0,
+             "order":{"kind":"open","assetId":"hyperliquid:hl:BTC","amount":"12","activityId":"wallet-fill"}}]}
+            """.utf8))
+            OperationsStore.shared.walletCore(event: .updateOperations(update))
+        }
+        defer { OperationsStore.shared.walletCore(event: .accountDeleted(accountId: operation.accountId)) }
         let store = PerpsStore(client: client, load: { [operation] }, save: { _ in })
-        await store.refresh(accountId: "account")
-        var receiptOpened = false
-        let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operation.id,
-            onWithdraw: {}, onReceipt: { receiptOpened = true })
+        await store.refresh(accountId: operation.accountId)
+        var openedFillId: String?
+        let controller = PerpsOperationVC(store: store, accountId: operation.accountId, operationId: operation.id,
+            onWithdraw: {}, onReceipt: { openedFillId = $0 })
         controller.loadViewIfNeeded()
         controller.viewDidAppear(false)
         let status = try data(controller)
@@ -150,17 +163,22 @@ struct PerpsOperationPresentationTests {
 
         for unrelated in [try fill(orderId: 99), try fill(coin: "ETH")] {
             fills = [unrelated]
-            await store.refresh(accountId: "account")
+            await store.refresh(accountId: operation.accountId)
             controller.viewDidAppear(false)
             #expect(try !data(controller).canOpenReceipt)
             controller.viewWillDisappear(false)
         }
-        fills = [try fill()]
-        await store.refresh(accountId: "account")
+        var matching = try fill()
+        if activityIdOnly {
+            matching.oid = nil
+            matching.activityId = "wallet-fill"
+        }
+        fills = [matching]
+        await store.refresh(accountId: operation.accountId)
         controller.viewDidAppear(false)
         #expect(try data(controller).canOpenReceipt)
         try content(controller).rootView.onDetails()
-        #expect(receiptOpened)
+        #expect(openedFillId == matching.id)
         controller.viewWillDisappear(false)
     }
 
@@ -176,20 +194,53 @@ struct PerpsOperationPresentationTests {
         client.history = { _, _ in .init(fills: [fill]) }
         var operation = operation()
         operation.error = "PerpsPartialFill"
+        operation.filledSize = "0.1"
+        operation.averagePrice = "57.911324"
         let store = PerpsStore(client: client, load: { [operation] }, save: { _ in })
         await store.refresh(accountId: "account")
         var receiptOpened = false
         let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operation.id,
-            onWithdraw: {}, onReceipt: { receiptOpened = true })
+            onWithdraw: {}, onReceipt: { _ in receiptOpened = true })
         controller.loadViewIfNeeded()
         controller.viewDidAppear(false)
         let status = try data(controller)
         #expect(status.message == lang("PerpsPartialFill"))
+        #expect(status.averagePrice == "$57.91")
         #expect(status.messageStyle == .caution)
         #expect(status.canOpenReceipt)
         try content(controller).rootView.onDetails()
         #expect(receiptOpened)
         controller.viewWillDisappear(false)
+    }
+
+    /// A close filled in part left the position open, so its status names it as a reduce, as Activity does, whether the
+    /// SDK's record tells the partial fill or only the long operation that records the order does
+    @Test(arguments: [false, true])
+    func closeFilledInPartIsTitledAsAReduce(isRecordedOnly: Bool) throws {
+        _ = WalletResourcesBundle.bundle.load()
+        var operation = operation()
+        operation.accountId = "partial-close"
+        operation.id = "partial-close-operation"
+        operation.kind = "close"
+        operation.error = "PerpsPartialFill"
+        if isRecordedOnly {
+            let update = try JSONDecoder().decode(ApiUpdate.UpdateOperations.self, from: Data("""
+            {"accountId":"partial-close","operations":[{"id":"partial-close-operation","kind":"perpsOrder","accountId":"partial-close",
+             "state":"completed","steps":[{"id":"trade","state":"done"},{"id":"withdrawal","state":"done"}],"createdAt":0,"updatedAt":0,
+             "order":{"kind":"close","assetId":"hyperliquid:hl:BTC","side":"long","leverage":2,"amount":"12",
+                      "result":{"orderId":42,"filledSize":"0.05","isPartialFill":true}}}]}
+            """.utf8))
+            OperationsStore.shared.walletCore(event: .updateOperations(update))
+        }
+        defer { OperationsStore.shared.walletCore(event: .accountDeleted(accountId: operation.accountId)) }
+        let store = PerpsStore(load: { isRecordedOnly ? [] : [operation] }, save: { _ in })
+        let controller = PerpsOperationVC(store: store, accountId: operation.accountId, operationId: operation.id,
+                                          onWithdraw: {}, onReceipt: { _ in })
+        controller.loadViewIfNeeded()
+        let status = try data(controller)
+        #expect(status.title == L10n.perpsActivityReduced(asset: "BTC"))
+        #expect(status.message == lang("PerpsPartialFill"))
+        #expect(status.messageStyle == .caution)
     }
 
     @Test func completedCloseWithARejectedWithdrawalSaysTheMoneyStayedOnTheBalance() throws {
@@ -198,11 +249,28 @@ struct PerpsOperationPresentationTests {
         operation.state = "completed"
         operation.error = "PerpsWithdrawalRejected: [HL_EXCHANGE_ERROR] Insufficient USDC or HYPE balance"
         let store = PerpsStore(load: { [operation] }, save: { _ in })
-        let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operation.id, onWithdraw: {}, onReceipt: {})
+        let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operation.id, onWithdraw: {}, onReceipt: { _ in })
         controller.loadViewIfNeeded()
         controller.viewDidAppear(false)
         #expect(try data(controller).message == lang("PerpsWithdrawalRejected"))
         controller.viewWillDisappear(false)
+    }
+
+    /// A close that traded and then stopped says its proceeds didn't reach the wallet, unless they may have
+    @Test(arguments: [false, true])
+    func stoppedCloseThatTradedSaysTheWithdrawalFailed(isOutcomeUnknown: Bool) {
+        _ = WalletResourcesBundle.bundle.load()
+        var operation = operation()
+        operation.kind = "close"
+        let status = PerpsOperationStatusDisplayData(operation: operation, symbol: "BTC", summary: .glyph(nil, side: .long),
+                                                     recordedStatus: nil, isAwaitingConfirmation: false, isStopped: true,
+                                                     hasReceipt: true, isOutcomeUnknown: isOutcomeUnknown)
+        #expect(status.title == lang("Futures Withdrawal"))
+        if isOutcomeUnknown {
+            #expect(status.caption != lang("PerpsWithdrawalFailedTitle"))
+        } else {
+            #expect(status.caption == lang("PerpsWithdrawalFailedTitle"))
+        }
     }
 
     @Test func stoppedOrderWithAnUnknownReasonNeverSaysFuturesIsUnavailable() throws {
@@ -211,7 +279,7 @@ struct PerpsOperationPresentationTests {
         operation.state = "failed"
         operation.error = "order_failed"
         let store = PerpsStore(load: { [operation] }, save: { _ in })
-        let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operation.id, onWithdraw: {}, onReceipt: {})
+        let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operation.id, onWithdraw: {}, onReceipt: { _ in })
         controller.loadViewIfNeeded()
         let status = try data(controller)
         #expect(status.badge == .failed)
@@ -219,11 +287,23 @@ struct PerpsOperationPresentationTests {
         #expect(status.message == nil)
     }
 
+    @Test(arguments: ["running", "partial", "unknown"])
+    func closingTheStatusKeepsTheCardOnHome(state: String) {
+        var order = ApiPerpsOperation(id: "order", accountId: "account", assetId: "hyperliquid:hl:BTC", kind: "open", createdAt: 0)
+        order.state = state
+        order.stage = "trade"
+        order.activityId = "activity"
+        let store = PerpsStore(load: { [order] }, save: { _ in }, loadDismissedStatuses: { [] }, saveDismissedStatuses: { _ in })
+        let controller = PerpsOperationVC(store: store, accountId: "account", operationId: order.id, onWithdraw: {}, onReceipt: { _ in })
+        controller.close()
+        #expect(store.visibleOperationStatus(accountId: "account")?.id == order.id)
+    }
+
     @Test func closePopsAPushedStatusAndScrollingUsesTheWholeViewport() throws {
         _ = WalletResourcesBundle.bundle.load()
         let operation = operation()
         let store = PerpsStore(load: { [operation] }, save: { _ in })
-        let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operation.id, onWithdraw: {}, onReceipt: {})
+        let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operation.id, onWithdraw: {}, onReceipt: { _ in })
         let root = UIViewController()
         let navigation = UINavigationController(rootViewController: root)
         navigation.setViewControllers([root, controller], animated: false)

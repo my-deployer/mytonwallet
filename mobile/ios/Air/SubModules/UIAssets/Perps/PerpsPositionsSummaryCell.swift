@@ -8,20 +8,22 @@ import WalletCore
 final class PerpsPositionsSummaryCell: UICollectionViewCell {
     @Dependency(\.sensitiveData) private var sensitiveData
     private let titleLabel = UILabel()
-    let balance = MwCardBalanceLabelView()
-    let change = MwCardChangeView()
+    let balance = WalletCardBalanceLabelView()
+    let change = WalletCardChangeView()
     private lazy var balanceShine = TradeShineView(content: balance)
     private lazy var changeShine = TradeShineView(content: change)
     /// Stands in for a total that stays unknown once the positions have loaded, which the balance would show as still loading
     private let unknownTotalLabel = UILabel()
     private var data: PerpsPositionsDisplayData?
     private var observation: ObserveToken?
+    private var revealsTotalLocally = false
+    private var revealReset: Task<Void, Never>?
     private var showsChange = false
     private var isConfigured = false
     private var isPrivacyAnimationRequested = true
 
     static func showsChange(for data: PerpsPositionsDisplayData) -> Bool {
-        data.status == .ready && data.totalValue.optionalAmount.map { $0 != 0 } == true && data.profitLoss.text != PerpsFormatting.profitLoss(nil).text
+        data.status == .ready && data.totalValue.optionalAmount.map { $0 != 0 } == true && data.profitLoss.text != PerpsFormatting.baseCurrencyProfitLoss(nil).text
     }
 
     static func height(for data: PerpsPositionsDisplayData) -> CGFloat {
@@ -37,7 +39,7 @@ final class PerpsPositionsSummaryCell: UICollectionViewCell {
         balance.accessibilityIdentifier = "futures_home_total"
         change.accessibilityIdentifier = "futures_home_change"
         unknownTotalLabel.text = "—"
-        unknownTotalLabel.font = MwCardBalanceView.Style.homeNavigationBarCollapsed.integerFont
+        unknownTotalLabel.font = WalletCardBalanceView.Style.homeNavigationBarCollapsed.integerFont
         unknownTotalLabel.textColor = .air.secondaryLabel
         unknownTotalLabel.textAlignment = .center
         for view in [titleLabel, balanceShine, unknownTotalLabel, changeShine] { contentView.addSubview(view) }
@@ -49,7 +51,12 @@ final class PerpsPositionsSummaryCell: UICollectionViewCell {
     }
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
-    func configure(_ data: PerpsPositionsDisplayData, product: PerpsPositionsDisplayData.Product = .futures) {
+    func configure(_ data: PerpsPositionsDisplayData, product: PerpsPositionsDisplayData.Product = .futures,
+                   revealsTotalLocally: Bool = false) {
+        if revealsTotalLocally, let previous = self.data, previous.accountID != data.accountID {
+            resetAmounts()
+        }
+        self.revealsTotalLocally = revealsTotalLocally
         self.data = data
         titleLabel.text = data.title(for: product)
         render(isHidden: sensitiveData.isHidden)
@@ -57,15 +64,18 @@ final class PerpsPositionsSummaryCell: UICollectionViewCell {
 
     private func render(isHidden: Bool) {
         guard let data else { return }
+        let total = data.totalValue.optionalAmount == nil ? nil : data.totalValue
+        if !isHidden || !revealsTotalLocally || total == nil { cancelReveal() }
+        let isTotalHidden = isHidden && revealReset == nil
         let animated = isConfigured && window != nil && AppStorageHelper.animations && !UIAccessibility.isReduceMotionEnabled
         let nextShowsChange = Self.showsChange(for: data)
         let visibilityChanged = showsChange != nextShowsChange
         showsChange = nextShowsChange
         titleLabel.applyTextStyle(.subheadlineStrong)
-        balance.configure(balance: data.totalValue.optionalAmount == nil ? nil : data.totalValue, format: data.totalFormat,
+        balance.configure(balance: total, format: data.totalFormat,
                           style: .homeNavigationBarCollapsed, nft: nil, usesCardGradient: false,
-                          isHidden: isHidden, isScrolling: false, animates: animated)
-        let isTotalUnknown = data.status == .ready && data.totalValue.optionalAmount == nil
+                          isHidden: isTotalHidden, isScrolling: false, animates: animated)
+        let isTotalUnknown = data.status == .ready && total == nil
         unknownTotalLabel.isHidden = !isTotalUnknown
         balanceShine.isHidden = isTotalUnknown
         let color: UIColor = switch data.profitLoss.tone {
@@ -101,7 +111,7 @@ final class PerpsPositionsSummaryCell: UICollectionViewCell {
             }
         }
         isConfigured = true
-        balanceShine.setActive(data.isStale && !isHidden, animated: animated)
+        balanceShine.setActive(data.isStale && !isTotalHidden, animated: animated)
         changeShine.setActive(data.isStale && !isHidden, animated: animated)
         // A reused cell stays in its window, so `didMoveToWindow` does not restore what `prepareForReuse` stops
         applyPrivacyAnimation()
@@ -109,15 +119,40 @@ final class PerpsPositionsSummaryCell: UICollectionViewCell {
     }
 
     private func togglePrivacy() {
+        guard !revealsTotalLocally || balance.displayedBalance != nil else { return }
         let point = balance.lastTapLocation ?? CGPoint(x: balance.bounds.midX, y: balance.bounds.midY)
         balance.preparePrivacyTransition(at: point)
-        change.preparePrivacyTransition(at: change.convert(point, from: balance))
-        AppActions.setSensitiveDataIsHidden(!sensitiveData.isHidden)
+        let isHidden = sensitiveData.isHidden
+        guard revealsTotalLocally && isHidden else {
+            change.preparePrivacyTransition(at: change.convert(point, from: balance))
+            AppActions.setSensitiveDataIsHidden(!isHidden)
+            return
+        }
+        if revealReset == nil {
+            revealReset = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled, let self else { return }
+                revealReset = nil
+                render(isHidden: sensitiveData.isHidden)
+            }
+        } else {
+            cancelReveal()
+        }
+        render(isHidden: isHidden)
+    }
+
+    private func cancelReveal() {
+        revealReset?.cancel()
+        revealReset = nil
     }
 
     func setPrivacyAnimationActive(_ active: Bool) {
         isPrivacyAnimationRequested = active
         applyPrivacyAnimation()
+        if !active, revealReset != nil {
+            cancelReveal()
+            render(isHidden: sensitiveData.isHidden)
+        }
     }
 
     private func applyPrivacyAnimation() {
@@ -134,7 +169,7 @@ final class PerpsPositionsSummaryCell: UICollectionViewCell {
         super.layoutSubviews()
         let width = max(0, contentView.bounds.width - 32)
         titleLabel.frame = CGRect(x: 16, y: 22, width: width, height: 22)
-        let height = MwCardBalanceView.Style.homeNavigationBarCollapsed.integerFont.lineHeight
+        let height = WalletCardBalanceView.Style.homeNavigationBarCollapsed.integerFont.lineHeight
         balanceShine.frame = CGRect(x: 16, y: 83 - height / 2, width: width, height: height)
         unknownTotalLabel.frame = balanceShine.frame
         // Use bounds/center so relayout does not interrupt the appearance transform.
@@ -151,6 +186,11 @@ final class PerpsPositionsSummaryCell: UICollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         data = nil
+        resetAmounts()
+    }
+
+    private func resetAmounts() {
+        cancelReveal()
         isConfigured = false
         balance.prepareForReuse()
         change.prepareForReuse()

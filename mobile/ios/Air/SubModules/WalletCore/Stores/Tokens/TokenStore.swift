@@ -244,11 +244,16 @@ public final class _TokenStore: Sendable {
             tokens[tokenId] = nil
         }
         for (tokenId, newToken) in newTokens {
-            tokens[tokenId] = _merge(
+            var token = _merge(
                 cached: currentTokens[tokenId],
                 incoming: newToken,
                 arePricesFresh: kind.arePricesFresh && !unpricedTokenIds.contains(tokenId)
             )
+            // Until its first backend answer, the SDK does not know which tokens are listed
+            if kind == .fromCache {
+                token.isFromBackend = newToken.isFromBackend ?? currentTokens[tokenId]?.isFromBackend
+            }
+            tokens[tokenId] = token
         }
 
         return tokens
@@ -282,7 +287,8 @@ public final class _TokenStore: Sendable {
             customPayloadApiUrl: incoming.customPayloadApiUrl?.nilIfEmpty ?? cached.customPayloadApiUrl,
             codeHash: incoming.codeHash?.nilIfEmpty ?? cached.codeHash,
             label: incoming.label?.nilIfEmpty ?? cached.label,
-            isFromBackend: incoming.isFromBackend ?? cached.isFromBackend,
+            // A missing flag means that the backend no longer lists the token.
+            isFromBackend: incoming.isFromBackend,
             precision: incoming.precision ?? cached.precision,
             priceUsd: priceSource.priceUsd,
             priceUsdForTrade: priceSource.priceUsdForTrade,
@@ -328,6 +334,7 @@ public final class _TokenStore: Sendable {
         AppStorageHelper.save(baseCurrency: currency, tokens: tokens, currencyRates: self.currencyRates)
         WalletCoreData.notify(event: .baseCurrencyChanged(to: currency))
         scheduleSharedCacheUpdate()
+        try? await Api.setBaseCurrency(currency)
     }
     
     public func getCurrencyRate(_ currency: MBaseCurrency) -> Double {
@@ -356,6 +363,10 @@ public final class _TokenStore: Sendable {
             WalletCoreData.notify(event: .tokensChanged)
             WalletCoreData.notify(event: .swapTokensChanged)
         }.value
+    }
+
+    func waitForPendingUpdates() async {
+        await updateTokensTask.withLock { $0 }?.value
     }
 
     @discardableResult
@@ -948,7 +959,7 @@ extension AppStorageHelper {
         }
     }
     
-    fileprivate static func tokensCurrency() -> MBaseCurrency? {
+    static func tokensCurrency() -> MBaseCurrency? {
         if let data = UserDefaults.standard.string(forKey: tokensCurrencyKey) {
             return MBaseCurrency(rawValue: data)
         }

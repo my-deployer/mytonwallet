@@ -47,7 +47,6 @@ import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.api.activateAccount
 import io.mywallet.app_air.walletcore.helpers.DappDeeplinkReturnTracker
-import io.mywallet.app_air.walletcore.helpers.WalletCreationVM
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.moshi.ApiDappUrlTrustStatus
@@ -63,8 +62,7 @@ import kotlinx.coroutines.launch
 class TonConnectRequestConnectVC(
     context: Context,
     private var update: ApiUpdate.ApiUpdateDappConnect? = null
-) : WViewController(context),
-    WalletCreationVM.Delegate {
+) : WViewController(context) {
     @Suppress("PropertyName")
     override val TAG = "TonConnectRequestConnect"
 
@@ -222,7 +220,7 @@ class TonConnectRequestConnectVC(
 
             val account = AccountStore.accountById(update.accountId)
 
-            if (account?.supports(requiredChains()) != true) {
+            if (account?.supports(dappChains()) != true) {
                 showAlert(
                     LocaleController.getString("Error"),
                     LocaleController.getString("No matching chains")
@@ -489,150 +487,37 @@ class TonConnectRequestConnectVC(
     }
 
     private fun createMultichainWallet(update: ApiUpdate.ApiUpdateDappConnect) {
-        if (!WGlobalStorage.isPasscodeSet()) {
-            // Express creation needs an existing passcode; fall back to the full add-wallet flow.
-            cancelAndOpenAddWallet(update)
-            return
-        }
-        ProtectedActionAuth.confirm(
-            onConfirmed = { token -> createWalletAndResume(null, update, token) },
-            onPasscodeRequired = { showPasscodeCreateMultichainWallet(update) }
-        )
-    }
-
-    private fun showPasscodeCreateMultichainWallet(update: ApiUpdate.ApiUpdateDappConnect) {
-        val window = window ?: return
-        lateinit var passcodeConfirmVC: PasscodeConfirmVC
-        passcodeConfirmVC = PasscodeConfirmVC(
-            context,
-            PasscodeViewState.Default(
-                LocaleController.getString("Enter Passcode"),
-                "",
-                LocaleController.getString("Create Multichain Wallet"),
-                showNavigationSeparator = false,
-                startWithBiometrics = true
-            ),
-            task = { enclaveToken ->
-                createWalletAndResume(passcodeConfirmVC, update, enclaveToken)
-            }
-        )
-        passcodeConfirmVC.isTaskAsync = true
-        val nav = WNavigationController(
-            window,
-            WNavigationController.PresentationConfig.PreferredFullScreen
-        )
-        nav.setRoot(passcodeConfirmVC)
-        window.present(nav)
-    }
-
-    private val walletCreationVM by lazy {
-        WalletCreationVM(this)
-    }
-    private var creationPasscodeConfirmVC: PasscodeConfirmVC? = null
-    private var creationDappUpdate: ApiUpdate.ApiUpdateDappConnect? = null
-    private var isAutoConfirmCreatingWallet = false
-
-    private fun stopAutoConfirmCreatingWallet() {
-        if (!isAutoConfirmCreatingWallet) return
-        isAutoConfirmCreatingWallet = false
-        buttonView.isLoading = false
-        view.unlockView()
-    }
-
-    private fun createWalletAndResume(
-        passcodeConfirmVC: PasscodeConfirmVC?,
-        update: ApiUpdate.ApiUpdateDappConnect,
-        enclaveToken: String
-    ) {
-        if (passcodeConfirmVC != null) {
-            passcodeConfirmVC.view.lockView()
-        } else {
-            isAutoConfirmCreatingWallet = true
-            buttonView.isLoading = true
-            view.lockView()
-        }
-        creationPasscodeConfirmVC = passcodeConfirmVC
-        creationDappUpdate = update
-        WalletCore.call(ApiMethod.Auth.GenerateMnemonic(), callback = { words, err ->
-            val window = window
-            if (words == null || window == null) {
-                if (passcodeConfirmVC != null) {
-                    passcodeConfirmVC.restartAuth()
-                    passcodeConfirmVC.showError(err?.parsed)
-                } else {
-                    showError(err?.parsed)
-                }
-                return@call
-            }
-            walletCreationVM.finalizeAccount(
-                window,
-                MBlockchainNetwork.ofAccountId(update.accountId),
-                words,
-                0,
-                enclaveToken
-            )
-        })
-    }
-
-    override fun showError(error: MBridgeError?) {
-        val passcodeConfirmVC = creationPasscodeConfirmVC
-        if (passcodeConfirmVC != null) {
-            passcodeConfirmVC.restartAuth()
-            passcodeConfirmVC.showError(error)
-            return
-        }
-        stopAutoConfirmCreatingWallet()
-        super.showError(error)
-    }
-
-    override fun finalizedCreation(createdAccount: MAccount, importedAccountsCount: Int) {
-        val hadPasscodeScreen = creationPasscodeConfirmVC != null
-        creationPasscodeConfirmVC = null
-        stopAutoConfirmCreatingWallet()
-        WalletCore.notifyEvent(WalletEvent.AddNewWalletCompletion)
-        // Keep the connect request pending and resume it with the new wallet.
-        creationDappUpdate?.let { pendingUpdate ->
-            setDappUpdate(
-                pendingUpdate.copy(
-                    accountId = createdAccount.accountId,
-                    multichainResolution = null
-                )
-            )
-        }
-        creationDappUpdate = null
-        if (hadPasscodeScreen) window?.dismissLastNav()
-    }
-
-    private fun cancelAndOpenAddWallet(update: ApiUpdate.ApiUpdateDappConnect) {
-        isConfirmed = true
-        DappDeeplinkReturnTracker.consumeCompletedRequest(update.promiseId)
-        window?.lifecycleScope?.launch {
-            try {
-                WalletCore.call(
-                    ApiMethod.DApp.CancelDappRequest(
-                        promiseId = update.promiseId,
-                        reason = LocaleController.getString("Canceled by the user")
-                    )
-                )
-            } catch (err: JSWebViewBridge.ApiError) {
-                Logger.e(Logger.LogTag.TON_CONNECT, "createMultichainWallet cancel: $err")
-            }
-        }
-
         val window = window ?: return
         val network = MBlockchainNetwork.ofAccountId(update.accountId)
-        val addAccountVC = WalletContextManager.delegate?.get()
-            ?.getAddAccountVC(network) as? WViewController ?: return
-        window.dismissLastNav {
-            val nav = WNavigationController(
+        view.lockView()
+        WalletCore.call(ApiMethod.Auth.GenerateMnemonic(), callback = { words, err ->
+            // The sheet can be closed, and the request with it, while the words are generated
+            if (isDestroyed || navigationController?.isDismissed == true) return@call
+            view.unlockView()
+            if (words == null) {
+                showError(err?.parsed)
+                return@call
+            }
+            lateinit var nav: WNavigationController
+            val createWalletVC = WalletContextManager.delegate?.get()?.getCreateWalletVC(
+                network,
+                words,
+                LocaleController.getString("Create Multichain Wallet"),
+                onWalletCreated = { accountId ->
+                    // Keep the connect request pending and resume it with the new wallet.
+                    setDappUpdate(
+                        update.copy(accountId = accountId, multichainResolution = null)
+                    )
+                    window.dismissNav(nav)
+                }
+            ) as? WViewController ?: return@call
+            nav = WNavigationController(
                 window,
-                WNavigationController.PresentationConfig(
-                    style = WNavigationController.PresentationStyle.BottomSheet
-                )
+                WNavigationController.PresentationConfig.PreferredFullScreen
             )
-            nav.setRoot(addAccountVC)
+            nav.setRoot(createWalletVC)
             window.present(nav)
-        }
+        })
     }
 
     private fun connectReject() {
@@ -677,7 +562,7 @@ class TonConnectRequestConnectVC(
         accountView.fadeIn()
     }
 
-    // When the requested account can't serve the required chains (and we're not
+    // When the requested account has none of the dApp's chains (and we're not
     // creating a new multichain wallet), fall back to the active account instead
     // of the dapp-provided one.
     private fun normalizeSelectedAccount() {
@@ -689,11 +574,11 @@ class TonConnectRequestConnectVC(
         this.update = update.copy(accountId = activeAccountId)
     }
 
-    private fun requiredChains(): List<ApiDappSessionChain> = update?.dapp?.chains ?: emptyList()
+    private fun dappChains(): List<ApiDappSessionChain> = update?.dapp?.chains ?: emptyList()
 
     private fun isSelectedAccountCompatible(): Boolean {
         val account = AccountStore.accountById(update?.accountId) ?: return false
-        return account.supports(requiredChains())
+        return account.supports(dappChains())
     }
 
     private fun updateButtonState() {
@@ -800,7 +685,7 @@ class TonConnectRequestConnectVC(
             context = context,
             dappHost = dappHost,
             requiresProof = update?.proof != null,
-            requiredChains = requiredChains()
+            dappChains = dappChains()
         )
 
         walletSelectionVC.setOnWalletSelectListener { selectedAccount ->
@@ -823,9 +708,7 @@ class TonConnectRequestConnectVC(
     private fun isSelectedWalletConnectable(): Boolean {
         val update = update ?: return false
         val account = AccountStore.accountById(update.accountId) ?: return false
-        if (!account.supports(requiredChains())) return false
-        val hasTonWallet = account.tonAddress != null
-        if (!hasTonWallet) return false
+        if (!account.supports(dappChains())) return false
         val requiresProof = update.proof != null
         if (account.isViewOnly && requiresProof) {
             return false

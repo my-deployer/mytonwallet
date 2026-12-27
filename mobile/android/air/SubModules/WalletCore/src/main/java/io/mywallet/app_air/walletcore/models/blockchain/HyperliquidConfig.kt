@@ -2,9 +2,15 @@ package io.mywallet.app_air.walletcore.models.blockchain
 
 import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import io.mywallet.app_air.walletcore.HYPERLIQUID_USDC_MAINNET_TOKEN_ID
+import io.mywallet.app_air.walletcore.pushNotifications.WalletNotificationGroup
 import java.math.BigDecimal
 
 object HyperliquidConfig : MBlockchainConfig {
+    override val pushNotificationNetworks = setOf(MBlockchainNetwork.MAINNET)
+    override val notificationGroups =
+        setOf(WalletNotificationGroup.Transactions, WalletNotificationGroup.Futures)
+
+    override val isLedgerSupported = true
 
     override val usdcTokenId = mapOf(
         MBlockchainNetwork.MAINNET to HYPERLIQUID_USDC_MAINNET_TOKEN_ID

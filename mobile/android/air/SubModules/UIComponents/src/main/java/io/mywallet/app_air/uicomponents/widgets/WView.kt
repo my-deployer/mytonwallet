@@ -82,6 +82,44 @@ open class WView(
 
     open fun didSetupViews() {}
 
+    /**
+     * Moves [child] here from its parent without detaching it from the window, so that it keeps its drawing, its layers
+     * and its running animations, which a removal and an addition would all start over
+     */
+    fun moveChildHere(child: View, layoutParams: ViewGroup.LayoutParams = child.layoutParams) {
+        val oldParent = child.parent as? ViewGroup
+        if (oldParent === this) return
+        if (oldParent !is WView || !isAttachedToWindow || !child.isAttachedToWindow) {
+            oldParent?.removeView(child)
+            addView(child, layoutParams)
+            return
+        }
+        oldParent.releaseChild(child)
+        val isOwnType = checkLayoutParams(layoutParams)
+        val params = if (isOwnType) layoutParams else generateLayoutParams(layoutParams)
+        attachViewToParent(child, -1, params)
+        onViewAdded(child)
+        requestLayout()
+        invalidate()
+    }
+
+    private fun releaseChild(child: View) {
+        // Ends a touch still going to the child, as a removal does. The parent can only forget the touch of all its
+        // children at once, so one with others remembers the child until its next touch.
+        val now = SystemClock.uptimeMillis()
+        val cancelEvent = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        if (childCount == 1) {
+            super.dispatchTouchEvent(cancelEvent)
+        } else {
+            child.dispatchTouchEvent(cancelEvent)
+        }
+        cancelEvent.recycle()
+        detachViewFromParent(child)
+        onViewRemoved(child)
+        requestLayout()
+        invalidate()
+    }
+
     fun constraintSet(): WConstraintSet = WConstraintSet(this)
 
     fun setConstraints(block: WConstraintSet.() -> Unit) {

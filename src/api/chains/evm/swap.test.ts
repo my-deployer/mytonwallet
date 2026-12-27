@@ -1,7 +1,7 @@
 import { Interface, Wallet } from 'ethers';
 
 import type { EvmSwapOrder } from './swapBinding';
-import { ApiTransactionError } from '../../types';
+import { ApiSwapError, ApiTransactionError } from '../../types';
 
 import { fetchEvmWallet } from './util/account';
 import { getEvmProvider } from './util/client';
@@ -214,6 +214,8 @@ const LIFI_BASE_PERMIT2_PAYLOAD = {
     },
   },
 };
+
+const INSUFFICIENT_FUNDS = Object.assign(new Error('insufficient funds'), { code: 'INSUFFICIENT_FUNDS' });
 
 const OWNER = LIFI_PERMIT2_PAYLOAD.lifiPermit2.transactionRequest.from;
 const SIGNATURE = `0x${'11'.repeat(65)}`;
@@ -577,6 +579,17 @@ describe('LI.FI Permit2 wrapping', () => {
     );
     expect(connectedSigner.sendTransaction).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['a transaction the wallet cannot fund', INSUFFICIENT_FUNDS, ApiTransactionError.InsufficientBalance],
+    ['any other failure', new Error('execution reverted'), ApiTransactionError.UnsuccesfulTransfer],
+  ])('reports %s by its own error', async (_, failure, error) => {
+    provider.estimateGas.mockRejectedValueOnce(failure);
+
+    expect(await submitLifiPermit2Swap(
+      'ethereum', 'mainnet', OWNER, '0xprivate', { ...LIFI_PERMIT2_PAYLOAD, approval: undefined }, false, false,
+    )).toEqual({ error });
+  });
 });
 
 describe('buildOnchainSwapTransfer', () => {
@@ -667,6 +680,25 @@ describe('submitOnchainSwapTransfer', () => {
     rememberEvmSwapIntent('0-mainnet', swapId, buildEvmSwapIntent(chain, chain === 'base' ? 8453 : 1, OWNER, order));
   }
 
+  it('leaves the swap of a route hop as it is when reading its key throws, and passes the error on', async () => {
+    jest.mocked(fetchPrivateKeyString).mockRejectedValueOnce(new Error('Failed to export the private key'));
+    const onUpdate = jest.fn();
+    jest.mocked(patchSwapItem).mockClear();
+
+    await expect(submitOnchainSwapTransfer('ethereum', {
+      accountId: '0-mainnet', enclaveToken: 'expired', authToken: 'auth',
+      localSwap: {
+        id: 'route-local', kind: 'swap', timestamp: 1, status: 'pendingTrusted', hashes: [], transactionIds: {},
+      },
+      swapId: 'route-backend',
+      transaction: JSON.stringify(PERMIT2_PERMIT_PAYLOAD),
+      isFailureKept: (failure: unknown) => String(failure).includes('private key'),
+    } as never, onUpdate)).rejects.toThrow('Failed to export the private key');
+
+    expect(patchSwapItem).not.toHaveBeenCalled();
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
   it('refuses a swap that was not built in this session', async () => {
     const localSwap = {
       id: 'unbuilt-local', kind: 'swap', timestamp: 1_700_000_000,
@@ -681,7 +713,7 @@ describe('submitOnchainSwapTransfer', () => {
       needsBatch: true,
     } as never, jest.fn());
 
-    expect(result).toEqual({ error: ApiTransactionError.UnsuccesfulTransfer });
+    expect(result).toEqual({ error: ApiSwapError.SafetyCheckFailed });
     expect(patchSwapItem).toHaveBeenCalledWith(expect.objectContaining({
       swapId: 'unbuilt-backend', error: 'Unbound swap payload: Swap was not built in this session',
     }));
@@ -729,6 +761,128 @@ describe('submitOnchainSwapTransfer', () => {
     expect(patchSwapItem).toHaveBeenCalledWith(expect.objectContaining({
       swapId: 'native-backend', msgHash: '0xdirect',
     }));
+  });
+
+  it.each([
+    ['open when its send may have gone', new Error('Failed to fetch'), undefined],
+    ['open when it was sent and reverted', { code: 'CALL_EXCEPTION', action: 'sendTransaction' }, undefined],
+    ['failed when the wallet cannot fund it', INSUFFICIENT_FUNDS, ApiTransactionError.InsufficientBalance],
+    ['failed when it reverts before it is sent', { code: 'CALL_EXCEPTION', action: 'estimateGas' },
+      ApiSwapError.SafetyCheckFailed],
+  ])('leaves the native LI.FI swap of a route hop %s', async (_, failure, error) => {
+    const onUpdate = jest.fn();
+    const failed = expect.objectContaining({ activities: [expect.objectContaining({ status: 'failed' })] });
+    connectedSigner.sendTransaction.mockRejectedValueOnce(failure);
+    jest.mocked(patchSwapItem).mockClear();
+    rememberBuiltIntent('base', 'hop-backend', { from: 'base:native', to: USDC_ETHEREUM, fromAmount: '0.00003' });
+
+    const submit = submitOnchainSwapTransfer('base', {
+      accountId: '0-mainnet', enclaveToken: 'enclave', authToken: 'auth',
+      localSwap: {
+        id: 'hop-local', kind: 'swap', timestamp: 1, status: 'pendingTrusted', hashes: [], transactionIds: {},
+      },
+      swapId: 'hop-backend',
+      transactionRequest: {
+        from: OWNER,
+        to: '0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE',
+        data: '0xa6010a66',
+        value: '30000000000000',
+        chainId: 8453,
+      },
+      isFailureKept: (reason: unknown) => reason === failure,
+    } as never, onUpdate);
+
+    if (error) {
+      expect(await submit).toEqual({ error });
+      expect(onUpdate).toHaveBeenCalledWith(failed);
+      expect(patchSwapItem).toHaveBeenCalledWith(expect.objectContaining({ swapId: 'hop-backend' }));
+    } else {
+      await expect(submit).rejects.toBe(failure);
+      expect(onUpdate).not.toHaveBeenCalledWith(failed);
+      expect(patchSwapItem).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([
+    ['a sale the wallet cannot fund', INSUFFICIENT_FUNDS,
+      ApiTransactionError.InsufficientBalance, ApiTransactionError.InsufficientBalance],
+    ['any other failure', new Error('nonce too low'), ApiTransactionError.UnsuccesfulTransfer, 'nonce too low'],
+  ])('reports %s of a native LI.FI swap', async (_, failure, error, reportedError) => {
+    const onUpdate = jest.fn();
+    connectedSigner.sendTransaction.mockRejectedValueOnce(failure);
+    rememberBuiltIntent('base', 'unsent-backend', { from: 'base:native', to: USDC_ETHEREUM, fromAmount: '0.00003' });
+
+    const result = await submitOnchainSwapTransfer('base', {
+      accountId: '0-mainnet', enclaveToken: 'enclave', authToken: 'auth',
+      localSwap: {
+        id: 'unsent-local', kind: 'swap', timestamp: 1, status: 'pendingTrusted', hashes: [], transactionIds: {},
+      },
+      swapId: 'unsent-backend',
+      transactionRequest: {
+        from: OWNER,
+        to: '0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE',
+        data: '0xa6010a66',
+        value: '30000000000000',
+        chainId: 8453,
+      },
+    } as never, onUpdate);
+
+    expect(result).toEqual({ error });
+    expect(patchSwapItem).toHaveBeenCalledWith(expect.objectContaining({
+      swapId: 'unsent-backend', error: expect.stringContaining(reportedError),
+    }));
+    expect(onUpdate).toHaveBeenLastCalledWith(expect.objectContaining({
+      activities: [expect.objectContaining({ id: 'unsent-local', status: 'failed' })],
+    }));
+  });
+
+  it('reports a Uniswap sale the wallet cannot fund as an insufficient balance', async () => {
+    jest.mocked(isAlchemy7702Delegated).mockResolvedValue(true);
+    provider.estimateGas.mockRejectedValueOnce(INSUFFICIENT_FUNDS);
+    rememberBuiltIntent('ethereum', 'uniswap-backend', {
+      from: 'ethereum:native', to: USDC_ETHEREUM, fromAmount: '0.1',
+    });
+
+    const result = await submitOnchainSwapTransfer('ethereum', {
+      accountId: '0-mainnet', enclaveToken: 'enclave', authToken: 'auth',
+      localSwap: {
+        id: 'uniswap-local', kind: 'swap', timestamp: 1, status: 'pendingTrusted', hashes: [], transactionIds: {},
+      },
+      swapId: 'uniswap-backend',
+      transaction: JSON.stringify({
+        ...PERMIT2_APPROVAL_PAYLOAD,
+        approval: undefined,
+        swap: { ...PERMIT2_APPROVAL_PAYLOAD.swap, from: OWNER, value: '100000000000000000' },
+      }),
+      needsBatch: false,
+    } as never, jest.fn());
+
+    expect(result).toEqual({ error: ApiTransactionError.InsufficientBalance });
+  });
+
+  it.each([
+    ['Uniswap', { from: 'ethereum:native', to: USDC_ETHEREUM, fromAmount: '0.1' }, {
+      ...PERMIT2_APPROVAL_PAYLOAD,
+      approval: undefined,
+      swap: { ...PERMIT2_APPROVAL_PAYLOAD.swap, from: OWNER, value: '100000000000000000' },
+    }],
+    ['LI.FI Permit2', { from: USDC_ETHEREUM, to: 'ethereum:native', fromAmount: '1' },
+      { ...LIFI_PERMIT2_PAYLOAD, approval: undefined }],
+  ])('fails a route hop by %s that reverts before it is sent', async (_, intent, payload) => {
+    jest.mocked(isAlchemy7702Delegated).mockResolvedValue(true);
+    provider.estimateGas.mockRejectedValueOnce({ code: 'CALL_EXCEPTION', action: 'estimateGas' });
+    rememberBuiltIntent('ethereum', 'reverted-backend', intent);
+
+    expect(await submitOnchainSwapTransfer('ethereum', {
+      accountId: '0-mainnet', enclaveToken: 'enclave', authToken: 'auth',
+      localSwap: {
+        id: 'reverted-local', kind: 'swap', timestamp: 1, status: 'pendingTrusted', hashes: [], transactionIds: {},
+      },
+      swapId: 'reverted-backend',
+      transaction: JSON.stringify(payload),
+      needsBatch: false,
+      isFailureKept: (reason: unknown) => reason !== ApiSwapError.SafetyCheckFailed,
+    } as never, jest.fn())).toEqual({ error: ApiSwapError.SafetyCheckFailed });
   });
 
   it('signs and reports a LI.FI Permit2 swap through the real submit path', async () => {
@@ -826,7 +980,7 @@ describe('submitOnchainSwapTransfer', () => {
       isGasless: true,
     } as never, jest.fn());
 
-    expect(result).toEqual({ error: ApiTransactionError.UnsuccesfulTransfer });
+    expect(result).toEqual({ error: ApiSwapError.SafetyCheckFailed });
     expect(submitBatchUserOp).not.toHaveBeenCalled();
     expect(connectedSigner.sendTransaction).not.toHaveBeenCalled();
   });

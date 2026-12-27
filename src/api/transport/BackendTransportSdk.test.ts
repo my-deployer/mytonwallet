@@ -1,12 +1,9 @@
-import type { ApiUpdate } from '../types';
+import type { ApiOperationView, ApiUpdate } from '../types';
 import type {
   AccountInitData,
   BackendTransportPushEventMap,
   TransportAccountSubscription,
-  TransportToken,
 } from './types';
-
-import { updateTokens } from '../common/tokens';
 
 import { BackendTransportSdk } from './BackendTransportSdk';
 
@@ -18,6 +15,7 @@ type PushListeners = {
 const mockPushListeners: PushListeners = {};
 const mockListenersByEvent = new Map<string, Set<(update: any) => void>>();
 const mockConnectListeners = new Set<NoneToVoidFunction>();
+const mockDisconnectListeners = new Set<NoneToVoidFunction>();
 
 /** Pushes an event from the backend to every listener of it */
 function pushFromBackend<E extends keyof BackendTransportPushEventMap>(
@@ -43,7 +41,12 @@ const mockSocket = {
       mockConnectListeners.delete(listener);
     };
   }),
-  onDisconnect: jest.fn(() => () => {}),
+  onDisconnect: jest.fn((listener: NoneToVoidFunction) => {
+    mockDisconnectListeners.add(listener);
+    return () => {
+      mockDisconnectListeners.delete(listener);
+    };
+  }),
   subscribe: jest.fn().mockResolvedValue({}),
   unsubscribe: jest.fn().mockResolvedValue(undefined),
   request: jest.fn().mockResolvedValue(undefined),
@@ -51,13 +54,6 @@ const mockSocket = {
 
 jest.mock('./socket', () => ({
   BackendTransportSocket: jest.fn(() => mockSocket),
-}));
-
-// The whole token cache is loaded by the module, and no push of these tests names a token it holds
-jest.mock('../common/tokens', () => ({
-  getTokenById: jest.fn(),
-  sendUpdateTokens: jest.fn(),
-  updateTokens: jest.fn().mockResolvedValue(undefined),
 }));
 
 const ACCOUNT_ID = '0-mainnet';
@@ -85,14 +81,6 @@ const NFTS_PUSH: BackendTransportPushEventMap['nfts'] = {
   removedAddresses: ['EQGivenAwayNft'],
 };
 
-const OFF_CATALOG_TOKEN: TransportToken = {
-  name: 'Jetton',
-  symbol: 'JET',
-  tokenId: 'ton-eqjetton',
-  decimals: 9,
-  chain: 'ton',
-};
-
 const SNAPSHOT: AccountInitData = {
   accountId: ACCOUNT_ID,
   balancesByChain: {},
@@ -109,6 +97,11 @@ function reconnect() {
   for (const listener of mockConnectListeners) listener();
 }
 
+/** The connection to the backend drops */
+function disconnectFromBackend() {
+  for (const listener of mockDisconnectListeners) listener();
+}
+
 function createGate() {
   let open!: NoneToVoidFunction;
   const promise = new Promise<void>((resolve) => {
@@ -119,6 +112,7 @@ function createGate() {
 
 beforeEach(() => {
   mockConnectListeners.clear();
+  mockDisconnectListeners.clear();
   mockListenersByEvent.clear();
 });
 
@@ -131,11 +125,42 @@ describe('BackendTransportSdk.subscribe', () => {
     jest.clearAllMocks();
   });
 
+  it('restores Futures after account subscribe and drops foreign and late pages', async () => {
+    const sdk = new BackendTransportSdk('mainnet');
+    const onPage = jest.fn();
+    const stop = sdk.watchPerpsHistory(ACCOUNT_ID, onPage);
+    const gate = createGate();
+    mockSocket.subscribe.mockReturnValueOnce(gate.promise.then(() => SNAPSHOT));
+    const subscription = sdk.subscribe({ ...SCOPE, isActive: true });
+    await flushAsyncWork();
+    expect(mockSocket.request).not.toHaveBeenCalled();
+
+    gate.open();
+    await flushAsyncWork();
+    const snapshot = { address: '0x1', activities: [], marginTopUps: [], leverageChanges: [] };
+    pushFromBackend('perpsHistory', { accountId: '1-mainnet', snapshot });
+    pushFromBackend('perpsHistory', { accountId: ACCOUNT_ID, snapshot });
+    reconnect();
+    await flushAsyncWork();
+    stop();
+    pushFromBackend('perpsHistory', { accountId: ACCOUNT_ID, snapshot });
+    await flushAsyncWork();
+    subscription.destroy();
+
+    expect(onPage.mock.calls).toEqual([[snapshot]]);
+    expect(mockSocket.request.mock.calls).toEqual([true, true, false].map((isWatching) => [
+      'watchPerpsHistory', { accountId: ACCOUNT_ID, isWatching, includeMarginRemovals: true },
+    ]));
+  });
+
   it('applies an activity push, and the pushes that came after it, once the subscriber lets it through', async () => {
     const gate = createGate();
     new BackendTransportSdk('mainnet').subscribe(SCOPE, {
-      onUpdate,
-      onBeforeActivitiesPush: () => gate.promise,
+      onActivitiesPush: async (update) => {
+        await gate.promise;
+        onUpdate(update);
+      },
+      onBalancesPush: onUpdate,
     });
     await flushAsyncWork();
 
@@ -151,10 +176,52 @@ describe('BackendTransportSdk.subscribe', () => {
     expect(getUpdateTypes()).toEqual(['newActivities', 'updateBalances']);
   });
 
+  it.each<[string, keyof BackendTransportPushEventMap, unknown]>([
+    ['a balances push of another type', 'balances', { ...BALANCES_PUSH, type: 'updateStaking', states: [] }],
+    ['a balances push of no type', 'balances', { ...BALANCES_PUSH, type: undefined }],
+    ['a balances push of a chain the wallet has not', 'balances', { ...BALANCES_PUSH, chain: 'nochain' }],
+    ['a balances push with no balances', 'balances', { ...BALANCES_PUSH, balances: undefined }],
+    ['a balances push with a balance that is no amount', 'balances', {
+      ...BALANCES_PUSH,
+      balances: { toncoin: '5' },
+    }],
+    ['a balances push with tokens that are no dictionary', 'balances', { ...BALANCES_PUSH, tokens: [undefined] }],
+    ['a balances push that is no object', 'balances', undefined],
+    ['an activities push of another type', 'activities', { ...ACTIVITIES_PUSH, type: 'updateStaking', states: [] }],
+    ['an activities push of a chain the wallet has not', 'activities', { ...ACTIVITIES_PUSH, chain: 'nochain' }],
+    ['an activities push with no activities', 'activities', { ...ACTIVITIES_PUSH, activities: undefined }],
+    ['an activities push with an activity that is no object', 'activities', {
+      ...ACTIVITIES_PUSH,
+      activities: ['activity'],
+    }],
+    ['an activities push with pending activities that are no list', 'activities', {
+      ...ACTIVITIES_PUSH,
+      pendingActivities: {},
+    }],
+    ['an activities push with NFTs that are no dictionary', 'activities', { ...ACTIVITIES_PUSH, nfts: 'nfts' }],
+    ['an NFT push of a chain the wallet has not', 'nfts', { ...NFTS_PUSH, chain: 'nochain' }],
+    ['an NFT push with removed addresses that are no list', 'nfts', { ...NFTS_PUSH, removedAddresses: 'EQNft' }],
+    ['an NFT push with an NFT that is no object', 'nfts', { ...NFTS_PUSH, nfts: ['EQNft'] }],
+    ['an NFT push that neither lists a change nor resets', 'nfts', { accountId: ACCOUNT_ID, chain: 'ton', isReset: 1 }],
+  ])('ignores %s', async (_, event, push) => {
+    const onNftsPush = jest.fn();
+    new BackendTransportSdk('mainnet').subscribe(SCOPE, {
+      onBalancesPush: onUpdate,
+      onActivitiesPush: onUpdate,
+      onNftsPush,
+    });
+    await flushAsyncWork();
+
+    pushFromBackend(event, push as never);
+    await flushAsyncWork();
+
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(onNftsPush).not.toHaveBeenCalled();
+  });
+
   it('tells the subscriber when each subscribe starts, after the snapshot of the one before', async () => {
     const applied: string[] = [];
     new BackendTransportSdk('mainnet').subscribe(SCOPE, {
-      onUpdate,
       onSubscribe: () => applied.push('subscribe'),
       onInit: () => {
         applied.push('snapshot');
@@ -172,7 +239,6 @@ describe('BackendTransportSdk.subscribe', () => {
     const snapshot = createGate();
     const onNftsPush = jest.fn();
     new BackendTransportSdk('mainnet').subscribe(SCOPE, {
-      onUpdate,
       onInit: () => snapshot.promise,
       onNftsPush,
     });
@@ -190,32 +256,11 @@ describe('BackendTransportSdk.subscribe', () => {
     expect(onNftsPush.mock.calls).toEqual([[NFTS_PUSH]]);
   });
 
-  it.each([
-    ['balances', BALANCES_PUSH],
-    ['activities', ACTIVITIES_PUSH],
-  ] as const)('drops the %s of a push whose new tokens were being cached when the subscription was destroyed', async (
-    event,
-    push,
-  ) => {
-    const caching = createGate();
-    jest.mocked(updateTokens).mockReturnValueOnce(caching.promise);
-    const subscription = new BackendTransportSdk('mainnet').subscribe(SCOPE, { onUpdate });
-    await flushAsyncWork();
-
-    pushFromBackend(event, { ...push, tokens: { [OFF_CATALOG_TOKEN.tokenId]: OFF_CATALOG_TOKEN } });
-    await flushAsyncWork();
-    subscription.destroy();
-    caching.open();
-    await flushAsyncWork();
-
-    expect(onUpdate).not.toHaveBeenCalled();
-  });
-
-  it('drops an activity push the subscription was destroyed while holding', async () => {
+  it('drops an activity push queued behind a snapshot when the subscription is destroyed', async () => {
     const gate = createGate();
     const subscription = new BackendTransportSdk('mainnet').subscribe(SCOPE, {
-      onUpdate,
-      onBeforeActivitiesPush: () => gate.promise,
+      onInit: () => gate.promise,
+      onActivitiesPush: onUpdate,
     });
     await flushAsyncWork();
 
@@ -240,7 +285,7 @@ describe('BackendTransportSdk.refreshHeldActivities', () => {
     const subscribed = createGate();
     mockSocket.subscribe.mockReturnValueOnce(subscribed.promise.then(() => ({})));
     const sdk = new BackendTransportSdk('mainnet');
-    sdk.subscribe(SCOPE, { onUpdate: jest.fn() });
+    sdk.subscribe(SCOPE);
 
     const request = sdk.refreshHeldActivities(PARAMS);
     await flushAsyncWork();
@@ -251,6 +296,93 @@ describe('BackendTransportSdk.refreshHeldActivities', () => {
     await request;
 
     expect(mockSocket.request).toHaveBeenCalledWith('refreshHeldActivities', PARAMS);
+  });
+});
+
+describe('BackendTransportSdk.watchOperations', () => {
+  const ITEMS = [{ id: 'operation-1', secret: 'ab'.repeat(32) }];
+  const VIEW: ApiOperationView = {
+    id: 'operation-1', kind: 'testTransfer', state: 'running', steps: [], createdAt: 1, updatedAt: 2, data: {},
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('watches once the account is subscribed and again on every subscribe, and hands over its account\'s pushes',
+    async () => {
+      const subscribed = createGate();
+      mockSocket.subscribe.mockReturnValueOnce(subscribed.promise.then(() => SNAPSHOT));
+      const sdk = new BackendTransportSdk('mainnet');
+      sdk.subscribe(SCOPE);
+      const onOperations = jest.fn();
+      sdk.watchOperations(ACCOUNT_ID, ITEMS, onOperations);
+      await flushAsyncWork();
+      expect(mockSocket.request).not.toHaveBeenCalled();
+      expect(sdk.isWatchingOperations(ACCOUNT_ID)).toBe(false);
+
+      subscribed.open();
+      await flushAsyncWork();
+      expect(sdk.isWatchingOperations(ACCOUNT_ID)).toBe(true);
+      pushFromBackend('operations', { accountId: '1-mainnet', operations: [VIEW] });
+      pushFromBackend('operations', { accountId: ACCOUNT_ID, operations: [VIEW] });
+
+      disconnectFromBackend();
+      expect(sdk.isWatchingOperations(ACCOUNT_ID)).toBe(false);
+      reconnect();
+      await flushAsyncWork();
+      expect(sdk.isWatchingOperations(ACCOUNT_ID)).toBe(true);
+
+      sdk.watchOperations(ACCOUNT_ID, [], onOperations);
+      pushFromBackend('operations', { accountId: ACCOUNT_ID, operations: [VIEW] });
+
+      expect(onOperations.mock.calls).toEqual([[[VIEW]]]);
+      expect(mockSocket.request.mock.calls).toEqual([
+        ['watchOperations', { accountId: ACCOUNT_ID, items: ITEMS }],
+        ['watchOperations', { accountId: ACCOUNT_ID, items: ITEMS }],
+        ['watchOperations', { accountId: ACCOUNT_ID, items: [] }],
+      ]);
+    });
+
+  it('hands over no push once the account is no longer subscribed, and those of its next subscribe from the first',
+    async () => {
+      mockSocket.subscribe.mockResolvedValueOnce(SNAPSHOT);
+      const sdk = new BackendTransportSdk('mainnet');
+      const onOperations = jest.fn();
+      const subscription = sdk.subscribe(SCOPE);
+      sdk.watchOperations(ACCOUNT_ID, ITEMS, onOperations);
+      await flushAsyncWork();
+      subscription.destroy();
+      pushFromBackend('operations', { accountId: ACCOUNT_ID, operations: [VIEW] });
+      expect(onOperations).not.toHaveBeenCalled();
+
+      // The backend pushes the watched operations before it answers the watch
+      const watched = createGate();
+      mockSocket.subscribe.mockResolvedValueOnce(SNAPSHOT);
+      mockSocket.request.mockReturnValueOnce(watched.promise);
+      sdk.subscribe(SCOPE);
+      await flushAsyncWork();
+      pushFromBackend('operations', { accountId: ACCOUNT_ID, operations: [VIEW] });
+      expect(onOperations.mock.calls).toEqual([[[VIEW]]]);
+
+      watched.open();
+      await flushAsyncWork();
+      expect(sdk.isWatchingOperations(ACCOUNT_ID)).toBe(true);
+      sdk.watchOperations(ACCOUNT_ID, [], jest.fn());
+    });
+
+  it('is not live while the backend refuses the watch', async () => {
+    mockSocket.subscribe.mockResolvedValueOnce(SNAPSHOT);
+    mockSocket.request.mockRejectedValueOnce(new Error('Backend transport RPC failed'));
+    const sdk = new BackendTransportSdk('mainnet');
+    sdk.subscribe(SCOPE);
+    sdk.watchOperations(ACCOUNT_ID, ITEMS, jest.fn());
+    await flushAsyncWork();
+
+    expect(mockSocket.request).toHaveBeenCalledWith('watchOperations', { accountId: ACCOUNT_ID, items: ITEMS });
+    expect(sdk.isWatchingOperations(ACCOUNT_ID)).toBe(false);
+    // Stops the retry
+    sdk.watchOperations(ACCOUNT_ID, [], jest.fn());
   });
 });
 
@@ -265,7 +397,7 @@ describe('BackendTransportSdk.refreshWallet', () => {
     const subscribed = createGate();
     mockSocket.subscribe.mockReturnValueOnce(subscribed.promise.then(() => SNAPSHOT));
     const sdk = new BackendTransportSdk('mainnet');
-    sdk.subscribe(SCOPE, { onUpdate: jest.fn() });
+    sdk.subscribe(SCOPE);
 
     const request = sdk.refreshWallet(PARAMS);
     await flushAsyncWork();
@@ -307,7 +439,6 @@ describe('BackendTransportSdk chain events', () => {
     const applied: string[] = [];
     const sdk = new BackendTransportSdk('mainnet');
     sdk.subscribe(SCOPE, {
-      onUpdate: jest.fn(),
       onInit: () => snapshot.promise.then(() => {
         applied.push('snapshot');
       }),
@@ -327,7 +458,7 @@ describe('BackendTransportSdk chain events', () => {
   it('gives no TON event that waited for a snapshot to a listener that stopped meanwhile', async () => {
     const snapshot = createGate();
     const sdk = new BackendTransportSdk('mainnet');
-    sdk.subscribe(SCOPE, { onUpdate: jest.fn(), onInit: () => snapshot.promise });
+    sdk.subscribe(SCOPE, { onInit: () => snapshot.promise });
     const onAccount = jest.fn();
     const stop = sdk.ton.onEvent(ACCOUNT_ID, 'account', onAccount);
     await flushAsyncWork();
@@ -342,7 +473,6 @@ describe('BackendTransportSdk chain events', () => {
 });
 
 describe('BackendTransportSdk snapshot that a chain failed', () => {
-  const onUpdate = jest.fn<void, [ApiUpdate]>();
   const PARTIAL_SNAPSHOT: AccountInitData = { ...SNAPSHOT, failedChains: ['ton'] };
 
   beforeEach(() => {
@@ -360,7 +490,7 @@ describe('BackendTransportSdk snapshot that a chain failed', () => {
       .mockResolvedValueOnce(PARTIAL_SNAPSHOT)
       .mockResolvedValueOnce(SNAPSHOT);
     const onInit = jest.fn();
-    new BackendTransportSdk('mainnet').subscribe(SCOPE, { onUpdate, onInit });
+    new BackendTransportSdk('mainnet').subscribe(SCOPE, { onInit });
 
     await jest.advanceTimersByTimeAsync(1_999);
     expect(onInit.mock.calls).toEqual([[PARTIAL_SNAPSHOT]]);
@@ -379,7 +509,7 @@ describe('BackendTransportSdk snapshot that a chain failed', () => {
 
   it('is no longer retried once the subscription is destroyed', async () => {
     mockSocket.subscribe.mockResolvedValueOnce(PARTIAL_SNAPSHOT);
-    const subscription = new BackendTransportSdk('mainnet').subscribe(SCOPE, { onUpdate });
+    const subscription = new BackendTransportSdk('mainnet').subscribe(SCOPE);
     await jest.advanceTimersByTimeAsync(0);
 
     subscription.destroy();
@@ -399,8 +529,8 @@ describe('BackendTransportSdk subscriptions of one account', () => {
   it('leave the subscribe to the latest one, as the backend keeps the subscribe that came last', async () => {
     const sdk = new BackendTransportSdk('mainnet');
     // The account the user opens is subscribed as the active one before its inactive subscription is destroyed
-    sdk.subscribe(SCOPE, { onUpdate: jest.fn() });
-    sdk.subscribe(ACTIVE_SCOPE, { onUpdate: jest.fn() });
+    sdk.subscribe(SCOPE);
+    sdk.subscribe(ACTIVE_SCOPE);
     await flushAsyncWork();
     mockSocket.subscribe.mockClear();
 
@@ -414,9 +544,9 @@ describe('BackendTransportSdk subscriptions of one account', () => {
     jest.useFakeTimers();
     mockSocket.subscribe.mockRejectedValueOnce(new Error('Backend transport subscribe failed'));
     const sdk = new BackendTransportSdk('mainnet');
-    sdk.subscribe(SCOPE, { onUpdate: jest.fn() });
+    sdk.subscribe(SCOPE);
     await jest.advanceTimersByTimeAsync(0);
-    sdk.subscribe(ACTIVE_SCOPE, { onUpdate: jest.fn() });
+    sdk.subscribe(ACTIVE_SCOPE);
 
     await jest.advanceTimersByTimeAsync(60_000);
     jest.useRealTimers();

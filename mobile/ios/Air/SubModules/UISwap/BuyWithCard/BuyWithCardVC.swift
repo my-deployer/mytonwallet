@@ -17,6 +17,7 @@ import SwiftNavigation
 public class BuyWithCardVC: WViewController {
     
     let model: BuyWithCardModel
+    private let buyUsdc: String?
     var observer: ObserveToken?
     /// The providers whose documents the user accepted for this screen only, without "Don't show again"
     private var consentedProviderNames: Set<String> = []
@@ -24,7 +25,8 @@ public class BuyWithCardVC: WViewController {
     
     /// Nil when no currency is offered on this chain, so the caller refuses instead of pushing a screen
     /// that has nothing to show.
-    public init?(accountContext: AccountContext, chain: ApiChain, selectedCurrency: MBaseCurrency? = nil) {
+    public init?(accountContext: AccountContext, chain: ApiChain, selectedCurrency: MBaseCurrency? = nil, buyUsdc: String? = nil) {
+        self.buyUsdc = buyUsdc
         guard let model = BuyWithCardModel(accountContext: accountContext, chain: chain, selectedCurrency: selectedCurrency ?? TokenStore.baseCurrency) else {
             return nil
         }
@@ -104,7 +106,8 @@ public class BuyWithCardVC: WViewController {
                             chain: model.chain,
                             addressByChain: addressByChain,
                             theme: activeTheme,
-                            currency: currency
+                            currency: currency,
+                            buyUsdc: buyUsdc
                         )
                     ).url
                     open(url: url)

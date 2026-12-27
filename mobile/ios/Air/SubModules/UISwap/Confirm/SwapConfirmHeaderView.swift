@@ -17,11 +17,16 @@ struct SwapConfirmHeaderView: ConfirmationContent {
     var fromAmount: TokenAmount
     var toAmount: TokenAmount
     var batchNotice: String?
+    /// A swap made as hops through native coins, whose hops and costs the confirmation shows
+    var routeQuote: ApiSwapRouteQuote? = nil
 
     var body: some View {
         VStack(spacing: 12) {
             SwapOverviewView(fromAmount: fromAmount, toAmount: toAmount)
             batchNoticeView
+            if let routeQuote {
+                SwapRouteDetailsView(quote: routeQuote, buyingToken: toAmount.token)
+            }
         }
         .padding(.bottom, 12)
     }
@@ -30,6 +35,10 @@ struct SwapConfirmHeaderView: ConfirmationContent {
         VStack(spacing: 8) {
             compactSummary
             batchNoticeView
+            // A route is authorized for every hop at once, so what it does stays in view on a short screen too
+            if let routeQuote {
+                SwapRouteDetailsView(quote: routeQuote, buyingToken: toAmount.token, isCompact: true)
+            }
         }
     }
 

@@ -9,6 +9,7 @@ import { getIsInBackground } from '../../util/backgroundMode';
 import { callApi } from '../../api';
 import { getIsAgentV2SupportActive } from '../../api/agentV2/supportActive';
 import { getIsAgentV2ThreadStarted } from '../../api/agentV2/threadStarted';
+import { saveAgentSnowChangeTimes } from './agentSnow';
 import {
   AGENT_THREAD_LIST_PAGE_SIZE,
   compareAgentThreadListItems,
@@ -192,7 +193,7 @@ export default function useAgentV2ThreadList({
     const { threads, nextCursor: pageCursor } = result.value;
     const summaries = threads.map(({ thread }) => thread);
     observeAgentThreadCounts(summaries, tracker.getAnsweringThreadIds());
-    agentThreadListListeners.forEach((listener) => listener(summaries));
+    agentThreadListListeners.runCallbacks(summaries);
     // The rows get the previews of the answers that completed before this load started, and the statuses held for
     // them end in the same change
     applyActivityChange(tracker.releaseAnswered(
@@ -266,7 +267,7 @@ export default function useAgentV2ThreadList({
     const { threads, nextCursor: pageCursor } = result.value;
     const summaries = threads.map(({ thread }) => thread);
     observeAgentThreadCounts(summaries, tracker.getAnsweringThreadIds());
-    agentThreadListListeners.forEach((listener) => listener(summaries));
+    agentThreadListListeners.runCallbacks(summaries);
     hasLoadedMorePagesRef.current = true;
     updateItems((current) => (current ? appendPage(current, threads) : threads));
     setNextCursor(pageCursor);
@@ -323,6 +324,7 @@ export default function useAgentV2ThreadList({
     updateItems((current) => current?.filter((item) => item.thread.id !== threadId), true);
     applyActivityChange(tracker.removeThread(threadId));
     forgetAgentThreadReadState(threadId);
+    saveAgentSnowChangeTimes(threadId, []);
     scheduleRefresh();
   });
 

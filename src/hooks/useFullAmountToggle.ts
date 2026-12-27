@@ -1,4 +1,3 @@
-import { DEFAULT_ASSET_AMOUNT_PRECISION } from '../util/assetPrecision';
 import { formatNumber } from '../util/formatNumber';
 import useFlag from './useFlag';
 import useLastCallback from './useLastCallback';
@@ -10,7 +9,7 @@ import useLastCallback from './useLastCallback';
 export default function useFullAmountToggle(
   value: string,
   decimals: number,
-  fractionDigits = DEFAULT_ASSET_AMOUNT_PRECISION,
+  fractionDigits: number,
 ) {
   const [isFullAmount, showFullAmount, hideFullAmount] = useFlag();
 

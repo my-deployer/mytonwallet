@@ -12,6 +12,11 @@ import WReachability
 
 private let PRICE_HISTORY_REFRESH_INTERVAL: Duration = .seconds(15)
 
+private struct PrefetchedPriceHistory {
+    let history: ApiPriceHistory
+    let loadedAt: ContinuousClock.Instant
+}
+
 enum TokenHistoryLoadingState: Equatable {
     case loading
     case loaded
@@ -52,6 +57,8 @@ enum TokenHistoryLoadingState: Equatable {
     private(set) var historyLoadingState: TokenHistoryLoadingState = .loading
     private let fetchPriceHistory: @MainActor (ApiToken, ApiPriceHistoryPeriod, MBaseCurrency) async throws -> ApiPriceHistory
     private var loadHistoryTask: Task<Void, Never>?
+    private var priceHistoryPrefetches: [ApiPriceHistoryPeriod: Task<PrefetchedPriceHistory?, Never>] = [:]
+    private var prefetchedCurrency: MBaseCurrency?
     private var loadTokenDetailsTask: Task<Void, Never>?
     private var lastRequestedTokenInfoPreset: DebugTokenInfoMock.Preset?
     private(set) var tokenInfoState: TokenInfoState
@@ -93,6 +100,7 @@ enum TokenHistoryLoadingState: Equatable {
     func stopAllObservers() {
         loadTokenDetailsTask?.cancel()
         loadHistoryTask?.cancel()
+        cancelPriceHistoryPrefetches()
     }
     
     internal func refreshTransactions() {
@@ -155,8 +163,39 @@ enum TokenHistoryLoadingState: Equatable {
         tokenVMDelegate?.tokenDetailsUpdated()
     }
     
+    /// Loads the periods the chart can switch to that have no fresh cache, once per base currency, so that switching
+    /// does not wait for the network. Skipped in Low Data Mode.
+    func prefetchPriceHistory() {
+        let currency = TokenStore.baseCurrency
+        guard prefetchedCurrency != currency, selectedToken.type != .lp_token, !reachability.isConstrained else { return }
+        prefetchedCurrency = currency
+        let token = selectedToken
+        let fetchPriceHistory = fetchPriceHistory
+        for period in ApiPriceHistoryPeriod.allCases where period != selectedPeriod
+            && TokenStore.cachedPriceHistory(tokenId: token.tokenId, period: period) == nil {
+            priceHistoryPrefetches[period] = Task {
+                guard let history = try? await fetchPriceHistory(token, period, currency), !Task.isCancelled,
+                      TokenStore.setPriceHistory(tokenId: token.tokenId, period: period, history: history, baseCurrency: currency)
+                else { return nil }
+                return PrefetchedPriceHistory(history: history, loadedAt: .now)
+            }
+        }
+    }
+
+    private func cancelPriceHistoryPrefetches() {
+        priceHistoryPrefetches.values.forEach { $0.cancel() }
+        priceHistoryPrefetches = [:]
+    }
+
+    /// The cached history of a period, for the chart to pass through when it morphs between distant periods
+    func cachedPriceHistory(period: ApiPriceHistoryPeriod) -> ApiPriceHistory? {
+        TokenStore.cachedPriceHistory(tokenId: selectedToken.tokenId, period: period)
+    }
+
     func loadPriceHistory(period: ApiPriceHistoryPeriod, useCache: Bool = true) {
         loadHistoryTask?.cancel()
+        // A prefetch of this period replaces the first request: a running one is awaited, a recent one is used as is
+        let prefetch = priceHistoryPrefetches.removeValue(forKey: period)
         let cachedHistory = useCache ? TokenStore.cachedPriceHistory(tokenId: selectedToken.tokenId, period: period) : nil
         historyData = cachedHistory?.points
         backfill = cachedHistory?.backfill
@@ -168,6 +207,7 @@ enum TokenHistoryLoadingState: Equatable {
         let fetchPriceHistory = fetchPriceHistory
         loadHistoryTask = Task { [weak self] in
             self?.tokenVMDelegate?.priceDataUpdated()
+            var prefetch = prefetch
             while !Task.isCancelled {
                 let previousLoadingState = self?.historyLoadingState
                 if let self, historyLoadingState != .loading {
@@ -176,8 +216,15 @@ enum TokenHistoryLoadingState: Equatable {
                         tokenVMDelegate?.priceDataUpdated()
                     }
                 }
+                let prefetched = await prefetch?.value
+                prefetch = nil
                 do {
-                    let response = try await fetchPriceHistory(token, period, currency)
+                    let response: ApiPriceHistory
+                    if let prefetched, prefetched.loadedAt.duration(to: .now) < PRICE_HISTORY_REFRESH_INTERVAL {
+                        response = prefetched.history
+                    } else {
+                        response = try await fetchPriceHistory(token, period, currency)
+                    }
                     guard let self, !Task.isCancelled else { return }
                     let history = response.points
                     guard TokenStore.setPriceHistory(tokenId: tokenId, period: period, history: response, baseCurrency: currency) else { return }
@@ -209,6 +256,7 @@ extension TokenVM: WalletCoreData.EventsObserver {
                 tokenVMDelegate?.dataUpdated()
             }
         case .baseCurrencyChanged:
+            cancelPriceHistoryPrefetches()
             loadPriceHistory(period: selectedPeriod, useCache: false)
             tokenVMDelegate?.dataUpdated()
         case .tokensChanged:

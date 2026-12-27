@@ -6,6 +6,7 @@ import type { PerpsCurrency } from '../../global/types';
 import { isPerpsNumber } from '../../global/helpers/perps';
 import buildClassName from '../../util/buildClassName';
 import { formatCompactCurrency, MISSING_VALUE } from '../../util/formatNumber';
+import { isolateLtr } from '../../util/stringFormat';
 import {
   convertPerpsMoney, formatLeverage, formatPerpsFundingRate, getPerpsCurrencySymbol,
 } from './helpers/formatPerps';
@@ -36,7 +37,8 @@ function PerpsInfo({
   function formatVolume(value?: string) {
     if (!isPerpsNumber(value)) return MISSING_VALUE;
 
-    return formatCompactCurrency(Number(convertPerpsMoney(value, currency)), getPerpsCurrencySymbol(currency));
+    const amount = Number(convertPerpsMoney(value, currency));
+    return isolateLtr(lang, formatCompactCurrency(amount, getPerpsCurrencySymbol(currency)));
   }
 
   return (

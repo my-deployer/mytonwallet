@@ -48,6 +48,8 @@ struct LedgerSignView<HeaderView: View>: View {
                     .padding(.bottom, 16)
                 LedgerStepsView(viewModel: viewModel)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("ledger_connect_steps")
                 buttons
             }
         }
@@ -68,6 +70,7 @@ struct LedgerSignView<HeaderView: View>: View {
                 }
                 .buttonStyle(WUIButtonStyle(style: .secondary))
                 .environment(\.isEnabled, viewModel.retryEnabled)
+                .accessibilityIdentifier("ledger_connect_try_again")
             }
         }
         .padding(.horizontal, 16)

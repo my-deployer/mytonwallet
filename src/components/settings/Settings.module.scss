@@ -569,8 +569,10 @@ $createSubwalletPaddingBottom: max(1rem, var(--home-toolbar-inset, 0rem));
 
 .block {
   margin-bottom: 1.25rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
   background: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .text:last-of-type,
@@ -580,8 +582,10 @@ $createSubwalletPaddingBottom: max(1rem, var(--home-toolbar-inset, 0rem));
 
 .settingsBlock {
   margin-bottom: 2rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
   background: var(--color-background-first);
+
+  corner-shape: squircle;
 
   &:last-child {
     margin-bottom: 0;
@@ -611,9 +615,11 @@ $createSubwalletPaddingBottom: max(1rem, var(--home-toolbar-inset, 0rem));
     margin-block: calc(var(--header-padding-top) + var(--header-title-height) + var(--header-padding-bottom) + 1.5rem) 0;
     margin-inline: 0 1rem;
     padding-top: 0;
-    border-radius: var(--border-radius-default) var(--border-radius-default) 0 0;
+    border-radius: var(--border-radius-block) var(--border-radius-block) 0 0;
 
     background-color:  var(--color-background-first);
+
+    corner-shape: squircle;
 
     :global(html.theme-dark) & {
       background-color: var(--color-background-window);
@@ -786,14 +792,18 @@ $createSubwalletPaddingBottom: max(1rem, var(--home-toolbar-inset, 0rem));
   @include mixins.active-transition-optimization();
 
   &:first-child {
-    border-start-start-radius: var(--border-radius-default);
-    border-start-end-radius: var(--border-radius-default);
+    border-start-start-radius: var(--border-radius-block);
+    border-start-end-radius: var(--border-radius-block);
+
+    corner-shape: squircle;
   }
 
   &:is(:last-child, &.isLast) {
-    border-end-start-radius: var(--border-radius-default);
-    border-end-end-radius: var(--border-radius-default);
+    border-end-start-radius: var(--border-radius-block);
+    border-end-end-radius: var(--border-radius-block);
     box-shadow: none;
+
+    corner-shape: squircle;
   }
 }
 
@@ -812,7 +822,9 @@ $createSubwalletPaddingBottom: max(1rem, var(--home-toolbar-inset, 0rem));
 }
 
 .itemAutoLock {
-  border-radius: 0 0 var(--border-radius-default) var(--border-radius-default) !important;
+  border-radius: 0 0 var(--border-radius-block) var(--border-radius-block) !important;
+
+  corner-shape: squircle;
 }
 
 .itemAutoLockLabel {
@@ -1469,8 +1481,11 @@ a.item:hover {
 .nftImage {
   width: 2.625rem;
   height: 2.625rem;
-  border-radius: var(--border-radius-normal);
+  border-radius: var(--border-radius-media);
+
   background-color: var(--color-background-second);
+
+  corner-shape: squircle;
 }
 
 .nftButtonUnhide {
@@ -1487,14 +1502,6 @@ a.item:hover {
 
 .account {
   transition: opacity 300ms;
-}
-
-.accountDisabled {
-  opacity: 0.5;
-}
-
-.pushAccountName {
-  margin-inline-end: 1.125rem !important;
 }
 
 .palleteIcon {

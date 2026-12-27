@@ -11,7 +11,8 @@ import {
   socketMessage,
   wallet2,
 } from '../../../tests/helpers/swapReconcilerFixtures';
-import { fetchActivityDetails, fetchPastActivities, reconcileActivityUpdate } from './activities';
+import { fetchActivityDetails, fetchPastActivities } from './activities';
+import { reconcileActivityUpdate } from './activityUpdates';
 
 jest.mock('../common/accounts', () => ({
   ...jest.requireActual('../common/accounts'),
@@ -187,6 +188,48 @@ describe('fetchPastActivities', () => {
     chains.solana.fetchActivitySlice.mockResolvedValue([]);
 
     expect((await fetchPastActivities('0-mainnet', 3))?.hasFailedChain).toBeUndefined();
+  });
+
+  it('answers with an empty history of the required chains despite an outage of another one', async () => {
+    fetchStoredAccount.mockResolvedValue({
+      type: 'mnemonic',
+      byChain: { ton: { address: 'EQ-test', publicKey: '00' }, solana: { address: 'So-test', publicKey: '00' } },
+    });
+    chains.ton.fetchActivitySlice.mockResolvedValue([]);
+    chains.solana.fetchActivitySlice.mockRejectedValueOnce(new Error('HTTP Error 502'));
+
+    const result = await fetchPastActivities('0-mainnet', 3, undefined, undefined, { requiredChains: ['ton'] });
+    expect(result).toMatchObject({ activities: [], hasMore: false });
+    expect(result?.hasFailedChain).toBeUndefined();
+
+    chains.solana.fetchActivitySlice.mockRejectedValueOnce(new Error('HTTP Error 502'));
+
+    expect(await fetchPastActivities('0-mainnet', 3, undefined, undefined, { requiredChains: ['solana'] }))
+      .toBeUndefined();
+  });
+
+  it('keeps the rows of the chains that are not required', async () => {
+    fetchStoredAccount.mockResolvedValue({
+      type: 'mnemonic',
+      byChain: { ton: { address: 'EQ-test', publicKey: '00' }, solana: { address: 'So-test', publicKey: '00' } },
+    });
+    chains.ton.fetchActivitySlice.mockResolvedValue([transferAt('ton', 'a', 1_150)]);
+    chains.solana.fetchActivitySlice.mockResolvedValue([]);
+
+    expect(await fetchPastActivities('0-mainnet', 3, undefined, undefined, { requiredChains: ['solana'] }))
+      .toMatchObject({ activities: [expect.objectContaining({ id: 'a:0' })] });
+  });
+
+  it('reports an outage of a required EVM chain read by the wallet stored for Ethereum', async () => {
+    fetchStoredAccount.mockResolvedValue({
+      type: 'mnemonic',
+      byChain: { ton: { address: 'EQ-test', publicKey: '00' }, ethereum: { address: '0x-test', publicKey: '00' } },
+    });
+    chains.ton.fetchActivitySlice.mockResolvedValue([transferAt('ton', 'a', 1_150)]);
+    chains.ethereum.crosschain.fetchCrossChainActivitySlice.mockRejectedValueOnce(new Error('HTTP Error 502'));
+
+    expect(await fetchPastActivities('0-mainnet', 3, undefined, undefined, { requiredChains: ['base'] }))
+      .toMatchObject({ hasFailedChain: true });
   });
 
   it('passes the caller signal through chain and swap-history I/O', async () => {

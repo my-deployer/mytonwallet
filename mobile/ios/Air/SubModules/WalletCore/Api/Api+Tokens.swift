@@ -14,6 +14,13 @@ extension Api {
         try await bridge.callApiVoid("refreshTokens")
     }
 
+    /// Returns once the SDK has read the token and swap catalogues, or failed to, and `TokenStore` holds what it sent
+    public static func waitDataPreload() async throws {
+        try await bridge.callApiVoid("waitDataPreload")
+        try await bridge.waitForPendingUpdates()
+        await TokenStore.waitForPendingUpdates()
+    }
+
     public static func fetchToken(accountId: String, chain: ApiChain, tokenAddress: String) async throws -> ApiToken {
         try await bridge.callApi("fetchToken", accountId, chain, tokenAddress, decoding: ApiToken.self)
     }

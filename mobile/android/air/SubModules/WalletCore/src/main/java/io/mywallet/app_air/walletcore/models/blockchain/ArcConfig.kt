@@ -5,6 +5,12 @@ import java.math.BigDecimal
 
 object ArcConfig : MBlockchainConfig {
 
+    override val isLedgerSupported = true
+
+    override val additionalStablecoinIds = setOf(
+        "arc:0x3600000000000000000000000000000000000000" // USDC
+    )
+
     override val gas = MBlockchain.Gas(
         maxSwap = null,
         maxTransfer = BigDecimal.ZERO,

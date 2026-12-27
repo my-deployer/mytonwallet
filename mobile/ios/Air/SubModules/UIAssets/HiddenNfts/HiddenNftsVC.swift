@@ -316,3 +316,7 @@ extension HiddenNftsVC: WalletCoreData.EventsObserver {
         }
     }
 }
+
+extension HiddenNftsVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .settings }
+}

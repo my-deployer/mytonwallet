@@ -160,6 +160,7 @@ class PriceWidget : AppWidgetProvider() {
             val ids = appWidgetManager.getAppWidgetIds(ComponentName(context, javaClass))
             onUpdate(context, appWidgetManager, ids)
         }
+        // Taps on a widget drawn by an earlier version still arrive here until the widget is redrawn
         if (intent.action == DeeplinkUtils.ACTION_UPDATE) {
             val appWidgetManager = AppWidgetManager.getInstance(context)
             onUpdate(
@@ -168,8 +169,8 @@ class PriceWidget : AppWidgetProvider() {
                 intent.getIntArrayExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS) ?: return
             )
         }
-        intent.getStringExtra(DeeplinkUtils.MTW_DEEPLINK)?.let { mtwDeeplink ->
-            val activityIntent = Intent(Intent.ACTION_VIEW, mtwDeeplink.toUri()).apply {
+        intent.getStringExtra(DeeplinkUtils.EXTRA_DEEPLINK)?.let { deeplink ->
+            val activityIntent = Intent(Intent.ACTION_VIEW, deeplink.toUri()).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
             context.startActivity(activityIntent)
@@ -411,13 +412,12 @@ class PriceWidget : AppWidgetProvider() {
         appWidgetId: Int?
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.price_widget)
-        DeeplinkUtils.setOnClickDeeplinkWithWidgetUpdate(
+        // An activity intent, as a broadcast receiver of an app in the background may not start an activity
+        DeeplinkUtils.setOnClickDeeplink(
             context,
             views,
             R.id.container,
-            "$APP_SCHEME://token/${config.tokenId}",
-            PriceWidget::class.java,
-            appWidgetId
+            "$APP_SCHEME://token/${config.tokenId}"
         )
 
         // PREPARE VALUES //////////////////////////////////////////////////////////////////////////

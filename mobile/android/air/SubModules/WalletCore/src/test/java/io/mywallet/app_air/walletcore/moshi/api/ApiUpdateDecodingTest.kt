@@ -7,8 +7,12 @@ import io.mywallet.app_air.walletcore.models.MCardsInfo
 import io.mywallet.app_air.walletcore.models.MintCardPaymentToken
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiConnectionType
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType
+import io.mywallet.app_air.walletcore.moshi.ApiNft
+import io.mywallet.app_air.walletcore.moshi.ApiNftMetadata
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsFillReplay
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsWorstTrade
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import io.mywallet.app_air.walletcore.moshi.MoshiBuilder
 import io.mywallet.app_air.walletcore.moshi.adapter.MfaRecoveryUpdate
@@ -17,9 +21,9 @@ import java.math.BigInteger
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ApiUpdateDecodingTest {
@@ -27,6 +31,65 @@ class ApiUpdateDecodingTest {
 
     private inline fun <reified T : ApiUpdate> decode(json: String): T? =
         moshi.adapter(T::class.java).fromJson(json)
+
+    @Test
+    fun worstTradeKeepsFullPrecisionWithoutLeverage() {
+        val trade = moshi.adapter(MApiPerpsWorstTrade::class.java).fromJson(
+            """{"activityId":"sale","assetId":"hyperliquid:hl:BTC","coin":"BTC",
+                "side":"short","time":1736010000000,"realizedPnl":"-1.000000000000001"}"""
+        )!!
+        assertEquals(MApiPerpsSide.SHORT, trade.side)
+        assertNull(trade.leverage)
+        assertEquals(1736010000000L, trade.time)
+        assertEquals("-1.000000000000001", trade.realizedPnl)
+    }
+
+    @Test
+    fun firstCardSyncAndAnExplicitResetRemainDistinct() {
+        for (revision in listOf(0L, 2L)) {
+            val update = decode<ApiUpdate>(
+                """{"type":"updateWalletCard","accountId":"0-mainnet","ownerAddress":"UQowner",
+                    "revision":$revision,"status":"none"}"""
+            ) as ApiUpdate.ApiUpdateWalletCard
+            assertEquals(revision, update.revision)
+            assertEquals(null, update.nft)
+            assertTrue(update.effects.isEmpty())
+        }
+    }
+
+    @Test
+    fun walletCardEffectsDecodeInUpdatesAndQueries() {
+        val effects = """[{"type":"swapFeeDiscount","percent":15},
+            {"type":"extraAgentQuota","units":50},{"type":"nightShift"}]"""
+        val update = decode<ApiUpdate>(
+            """{"type":"updateWalletCard","accountId":"0-mainnet","ownerAddress":"UQowner",
+                "revision":1,"status":"active","effects":$effects}"""
+        ) as ApiUpdate.ApiUpdateWalletCard
+        val expected = listOf(
+            ApiWalletCardEffect("swapFeeDiscount", percent = 15),
+            ApiWalletCardEffect("extraAgentQuota", units = 50),
+            ApiWalletCardEffect("nightShift")
+        )
+        assertEquals(expected, update.effects)
+        val type = Types.newParameterizedType(List::class.java, ApiWalletCardEffect::class.java)
+        assertEquals(
+            expected,
+            moshi.adapter<List<ApiWalletCardEffect>>(type).fromJson(effects)
+        )
+    }
+
+    @Test
+    fun tradeReplayKeepsTheFillBetweenTheTwoCandleSeries() {
+        val replay = moshi.adapter(MApiPerpsFillReplay::class.java).fromJson(
+            """{"fill":{"activityId":"oid:11","coin":"BTC","time":1736010000010,"px":"95","feeToken":"USDC",
+                "eventKind":"closed","positionSide":"long"},"intervalMs":60000,
+                "before":[{"time":1736009940000,"open":"94","high":"96","low":"92","close":"95.000000000000001"}],
+                "reveal":[{"time":1736010000000,"open":"95","high":"120","low":"93","close":"119"}]}"""
+        )!!
+        assertEquals(1736010000010L, replay.fill.time)
+        assertEquals("95.000000000000001", replay.before.single().close)
+        assertEquals("120", replay.reveal.single().high)
+    }
 
     @Test
     fun persistedRecoveryRestoresSendingRestrictionsAndCancellation() {
@@ -44,6 +107,20 @@ class ApiUpdateDecodingTest {
             assertEquals(phase == "cooldown", restored.supportsSend)
             assertEquals(phase != "cooldown", restored.byChain["ton"]?.mfaRecovery?.isRunning)
         }
+    }
+
+    @Test
+    fun persistedChainsKeepTheLedgerIndex() {
+        val update = decode<ApiUpdate.ApiUpdateUpdateAccount>(
+            """{"accountId":"0-mainnet","chain":"solana","address":"6uNmWh","ledgerIndex":3}"""
+        )!!
+        val byChain = mapOf(
+            "solana" to MAccount.AccountChain(update.address!!, ledgerIndex = update.ledgerIndex)
+        )
+        val persisted = JSONObject().put("title", "Ledger")
+            .put("type", "hardware").put("byChain", MAccount.byChainToJson(byChain))
+        val restored = MAccount("0-mainnet", JSONObject(persisted.toString()))
+        assertEquals(3, restored.byChain["solana"]?.ledgerIndex)
     }
 
     @Test
@@ -89,6 +166,48 @@ class ApiUpdateDecodingTest {
     }
 
     @Test
+    fun dappConnectEnforcesTheRequestedNetworkForRequiredAndOptionalChains() {
+        val update = decode<ApiUpdate>(
+            """
+            {
+                "type": "dappConnect",
+                "promiseId": "connect",
+                "accountId": "0-mainnet",
+                "dapp": {
+                    "protocolType": "walletConnect",
+                    "url": "https://example.com",
+                    "name": "Example",
+                    "chains": [
+                        {"chain":"base","network":"mainnet","address":"0x1",
+                         "requiresMatchingNetwork":true,"isRequired":true},
+                        {"chain":"ethereum","network":"mainnet","address":"0x1",
+                         "requiresMatchingNetwork":true},
+                        {"chain":"solana","network":"mainnet","address":"6uNmWh"}
+                    ]
+                },
+                "permissions": {"address": true, "proof": false}
+            }
+            """.trimIndent()
+        ) as ApiUpdate.ApiUpdateDappConnect
+        val chains = update.dapp.chains!!
+        val (_, optionalEthereum, solana) = chains
+        val byChain = mapOf(
+            "base" to MAccount.AccountChain("0x1"),
+            "ethereum" to MAccount.AccountChain("0x1"),
+            "solana" to MAccount.AccountChain("6uNmWh")
+        )
+        val mainnet =
+            MAccount("0-mainnet", byChain, "Main", MAccount.AccountType.MNEMONIC, null, false)
+        val testnet =
+            MAccount("1-testnet", byChain, "Test", MAccount.AccountType.MNEMONIC, null, false)
+
+        assertTrue(mainnet.supports(chains))
+        assertFalse(testnet.supports(chains))
+        assertFalse(testnet.supports(listOf(optionalEthereum)))
+        assertTrue(testnet.supports(listOf(optionalEthereum, solana)))
+    }
+
+    @Test
     fun optionalFieldsMayBeAbsent() {
         assertEquals(
             null,
@@ -119,6 +238,31 @@ class ApiUpdateDecodingTest {
         assertEquals("0-mainnet", update?.accountId)
         assertNull(update?.chain)
         assertEquals("view", update?.accountType)
+    }
+
+    @Test
+    fun extensionStateUpdatesRoundTripCacheWithoutLosingFalseValues() {
+        for (hasUnknown in listOf(true, false)) {
+            for (signatureAllowed in listOf(true, false)) {
+                val update = decode<ApiUpdate.ApiUpdateUpdateAccount>(
+                    """{"accountId":"0-mainnet","chain":"ton","extensionState":{"hasUnknownExtension":$hasUnknown,"isSignatureAllowed":$signatureAllowed}}"""
+                )!!
+                val chain = io.mywallet.app_air.walletcore.models.MAccount.AccountChain(
+                    address = "0:" + "a".repeat(64),
+                    extensionState = update.extensionState
+                )
+                val cached = io.mywallet.app_air.walletcore.models.MAccount.parseByChain(
+                    org.json.JSONObject().put("ton", chain.jsonObject)
+                )["ton"]!!
+                assertEquals(hasUnknown, cached.extensionState?.hasUnknownExtension)
+                assertEquals(signatureAllowed, cached.extensionState?.isSignatureAllowed)
+            }
+        }
+        assertNull(
+            decode<ApiUpdate.ApiUpdateUpdateAccount>(
+                """{"accountId":"1-mainnet","chain":"ton"}"""
+            )?.extensionState
+        )
     }
 
     @Test
@@ -291,11 +435,51 @@ class ApiUpdateDecodingTest {
         )
         val cardsInfo =
             checkNotNull(MCardsInfo.fromJson(update?.accountConfig?.optJSONObject("cardsInfo")))
-        fun paymentToken(type: ApiMwCardType) = checkNotNull(cardsInfo[type]).paymentToken
-        assertNull(paymentToken(ApiMwCardType.STANDARD))
-        assertEquals("ton:native", paymentToken(ApiMwCardType.SILVER)?.tokenId)
-        assertEquals(MintCardPaymentToken.USDT, paymentToken(ApiMwCardType.GOLD))
-        assertNull(paymentToken(ApiMwCardType.BLACK))
+        fun paymentToken(type: ApiMyWalletCardType) = checkNotNull(cardsInfo[type]).paymentToken
+        assertNull(paymentToken(ApiMyWalletCardType.STANDARD))
+        assertEquals("ton:native", paymentToken(ApiMyWalletCardType.SILVER)?.tokenId)
+        assertEquals(MintCardPaymentToken.USDT, paymentToken(ApiMyWalletCardType.GOLD))
+        assertNull(paymentToken(ApiMyWalletCardType.BLACK))
+    }
+
+    @Test
+    fun testCardReturnRequiresUnexpiredGrantForThisOwnerAndNft() {
+        val update = decode<ApiUpdate.ApiUpdateAccountConfig>(
+            """{"accountId":"0-mainnet","accountConfig":{"testCardReturns":{
+                "ownerAddress":"UQowner","nftAddresses":["EQfirst","EQcard"],
+                "expiresAt":1800000000000}}}"""
+        )!!
+        val grant = update.accountConfig?.optJSONObject("testCardReturns")
+        fun wallet(
+            id: String = update.accountId,
+            owner: String = "UQowner",
+            type: MAccount.AccountType = MAccount.AccountType.MNEMONIC
+        ) = MAccount(id, mapOf("ton" to MAccount.AccountChain(owner)), "Test", type, null, false)
+
+        val card = ApiNft(
+            chain = MBlockchain.ton,
+            ownerAddress = "UQowner",
+            address = "EQcard",
+            metadata = ApiNftMetadata(fragmentUrl = "", mtwCardId = 1),
+            thumbnail = null,
+            image = null,
+            collectionAddress = "EQCQE2L9hfwx1V8sgmF9keraHx1rNK9VmgR1ctVvINBGykyM",
+            isOnSale = false
+        )
+        val now = 1_799_999_999_999L
+        assertTrue(card.canReturnTestCard(wallet(), grant, now))
+        assertFalse(card.canReturnTestCard(wallet(), null, now))
+        assertFalse(card.canReturnTestCard(wallet(), grant, 1_800_000_000_000L))
+        assertFalse(card.canReturnTestCard(wallet("0-testnet"), grant, now))
+        assertFalse(card.canReturnTestCard(wallet(type = MAccount.AccountType.VIEW), grant, now))
+        assertFalse(card.canReturnTestCard(wallet(owner = "UQother"), grant, now))
+        assertFalse(card.copy(ownerAddress = "UQother").canReturnTestCard(wallet(), grant, now))
+        assertFalse(card.copy(address = "EQother").canReturnTestCard(wallet(), grant, now))
+        assertFalse(card.copy(collectionAddress = null).canReturnTestCard(wallet(), grant, now))
+        assertFalse(card.copy(isOnSale = true).canReturnTestCard(wallet(), grant, now))
+        assertFalse(card.copy(chain = MBlockchain.solana).canReturnTestCard(wallet(), grant, now))
+        grant?.put("ownerAddress", "UQother")
+        assertFalse(card.canReturnTestCard(wallet(), grant, now))
     }
 
     @Test

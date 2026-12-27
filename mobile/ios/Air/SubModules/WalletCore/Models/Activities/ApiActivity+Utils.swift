@@ -77,8 +77,9 @@ public extension ApiActivity {
         case .perpsDeposit: ["Futures Deposit", "Futures Deposit", "$futures_deposit_action"]
         case .perpsWithdraw: ["Futures Withdrawal", "Futures Withdrawal", "$futures_withdraw_action"]
         
-        case .nftTrade: ["NFT Bought", "Buying NFT", "Buy NFT"]
-        case .nftPurchase: ["NFT Bought", "Buying NFT", "Buy NFT"]
+        // A trade moves the coins the way `isIncoming` tells, and the NFT the other way
+        case .nftTrade where transaction?.isIncoming == true: ["Sold NFT", "Selling NFT", "$sell_nft_action"]
+        case .nftTrade, .nftPurchase: ["Bought NFT", "Buying NFT", "$buy_nft_action"]
         case .nftReceived: ["Received NFT", "Receiving", "$receive_action"]
         case .nftTransferred: ["Sent NFT", "Sending", "$send_action"]
         case .swap:  ["Swapped", "$swap_activity_title", "$swap_activity_title"]
@@ -244,10 +245,14 @@ public extension ApiActivity {
             "ActionNftBought"
         case .dnsChangeAddress, .dnsChangeSite, .dnsChangeSubdomains, .dnsChangeStorage, .dnsDelete, .dnsRenew:
             "ActionSiteTon"
-        case .liquidityDeposit, .perpsDeposit:
+        case .liquidityDeposit:
             "ActionProvidedLiquidity"
-        case .liquidityWithdraw, .perpsWithdraw:
+        case .liquidityWithdraw:
             "ActionWithdrawnLiquidity"
+        case .perpsDeposit:
+            PerpsActivityGlyph.deposit.rawValue
+        case .perpsWithdraw:
+            PerpsActivityGlyph.withdrawal.rawValue
         case .swap:
             "ActionSwap"
         case nil:
@@ -302,6 +307,7 @@ public extension ApiActivity {
             gray
         case .liquidityDeposit, .perpsDeposit:
             blue
+        // A withdrawal from Futures reaches the wallet, as a received transfer
         case .liquidityWithdraw, .perpsWithdraw:
             green
         case .swap:

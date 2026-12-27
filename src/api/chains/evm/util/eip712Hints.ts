@@ -1,6 +1,7 @@
 import type { EvmEip712SignDataPayload } from '../../../dappProtocols/adapters/walletConnect/types';
 import type { ApiChain, ApiToken, EVMChain } from '../../../types';
 
+import { isValidTokenDecimals } from '../../../../util/decimals';
 import {
   EVM_CHAIN_IDS,
   LIFI_CONTRACTS,
@@ -65,8 +66,6 @@ const START_FIELD_NAMES = new Set(['validafter', 'validfrom', 'starttime']);
 const MIN_UNIX_TIME = 1438214400n;
 const MAX_UNIX_TIME = 2n ** 32n;
 const MIN_TIME_FIELD_BITS = 32;
-
-const MAX_TOKEN_DECIMALS = 36;
 
 const tokenIndexCache = new WeakMap<object, Map<string, ApiToken | undefined>>();
 
@@ -204,9 +203,7 @@ function getTokenIndex(tokensByTokenId: Record<string, ApiToken>) {
     const token = tokensByTokenId[tokenId];
     const address = token.isFromBackend ? normalizeAddress(token.tokenAddress) : undefined;
     const { decimals } = token;
-    if (!address || !token.symbol || !Number.isInteger(decimals) || decimals < 0 || decimals > MAX_TOKEN_DECIMALS) {
-      continue;
-    }
+    if (!address || !token.symbol || !isValidTokenDecimals(decimals)) continue;
 
     const key = `${token.chain}:${address}`;
     const twin = index.get(key);

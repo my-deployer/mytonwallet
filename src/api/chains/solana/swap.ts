@@ -180,18 +180,19 @@ export async function submitOnchainSwapTransfer(
   const { address } = await fetchStoredWallet(accountId, 'solana');
   const { address: historyAddress } = await fetchStoredWallet(accountId, 'ton');
 
-  onUpdate({
-    type: 'newLocalActivities',
-    accountId,
-    activities: [localSwap],
-  });
-
   try {
     const privateKey = await fetchPrivateKeyString(accountId, enclaveToken);
 
+    // A swap whose key could not be read is never sent, so it shows nothing in the history
     if (!privateKey) {
       return { error: ApiCommonError.InvalidPassword };
     }
+
+    onUpdate({
+      type: 'newLocalActivities',
+      accountId,
+      activities: [localSwap],
+    });
 
     const validationError = await validateSwapTransaction(transaction, address, network, localSwap);
 
@@ -258,6 +259,8 @@ export async function submitOnchainSwapTransfer(
       submittedHashes: [executeResult.signature],
     };
   } catch (err: any) {
+    // A swap left open is the caller's to send later or to follow
+    if (options.isFailureKept?.(err)) throw err;
     onUpdate({
       type: 'newLocalActivities',
       accountId,

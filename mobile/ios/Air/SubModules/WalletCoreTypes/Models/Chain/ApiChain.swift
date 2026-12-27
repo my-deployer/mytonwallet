@@ -142,6 +142,46 @@ public enum ApiChain: Equatable, Hashable, Codable, Sendable, CaseIterable {
         return String(trimmed[trimmed.index(after: separator)...])
     }
 
+    /// The form that every spelling of one address shares
+    public func canonicalAddress(_ address: String) -> String {
+        switch self {
+        case .ton:
+            return TonAddress(address)?.rawForm ?? address
+        case .bitcoincash:
+            // Its own format ignores the letter case, unlike the one it shares with Bitcoin
+            let payload = normalizeAddress(address)
+            return payload.first.map("13".contains) == true ? payload : payload.lowercased()
+        default:
+            return isEvm ? address.lowercased() : address
+        }
+    }
+
+    /// Tells whether an address is another spelling of the given one. The given address is taken apart once, as it may be
+    /// compared with every known token.
+    public func makeAddressMatcher(_ address: String) -> (String) -> Bool {
+        if self == .ton {
+            let spellings = TonAddress(address)?.spellings ?? [address]
+            return { spellings.contains($0) }
+        }
+
+        let canonicalAddress = canonicalAddress(address)
+        return { self.canonicalAddress($0) == canonicalAddress }
+    }
+
+    /// The address in the spelling the SDK accepts, or nil when the text needs no other one
+    public func sdkAddress(_ address: String, network: ApiNetwork) -> String? {
+        self == .ton ? TonAddress.sdkForm(address, network: network) : nil
+    }
+
+    /// An address may name the network it belongs to
+    public func isAddress(_ address: String, usableIn network: ApiNetwork) -> Bool {
+        switch self {
+        case .ton: network == .testnet || TonAddress(address)?.isTestOnly != true
+        case .bitcoincash: !address.lowercased().hasPrefix(network == .testnet ? "bitcoincash:" : "bchtest:")
+        default: true
+        }
+    }
+
     public static let allCases: [ApiChain] = getSupportedChains()
     
     public var config: ChainConfig {
@@ -196,6 +236,32 @@ public extension ApiChain {
     var isOfframpSupported: Bool {
         guard isSupported else { return false }
         return config.isOffRampSupported
+    }
+
+    /**
+     The chains whose wallets a Ledger account can get, one for each standard: a wallet of a chain with a standard, such
+     as Ethereum, is also the wallet of the other chains of that standard
+     */
+    static var ledgerChains: [ApiChain] {
+        allCases.filter { chain in
+            chain.isLedgerSupported && (chain.chainStandard == nil || chain.chainStandard == chain)
+        }
+    }
+
+    /// The name of the Ledger app that signs for the chain: the app of the chain's standard, such as Ethereum
+    var ledgerAppName: String {
+        (config.chainStandard ?? self).title
+    }
+
+    /// The name of that app on the device for the network, which may differ from `ledgerAppName`, such as Tron or
+    /// Bitcoin Test
+    func ledgerDeviceAppName(network: ApiNetwork) -> String? {
+        (config.chainStandard ?? self).config.ledgerAppNames[network]
+    }
+
+    /// Whether the chain's Ledger app signs a dApp's message in the form the dApp checks
+    var canLedgerSignMessages: Bool {
+        config.isLedgerSupported && config.isLedgerMessageSigningSupported
     }
 
     var isSendToSelfAllowed: Bool {

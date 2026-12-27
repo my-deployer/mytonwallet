@@ -133,6 +133,86 @@ describe('CircuitBreaker', () => {
     });
   });
 
+  describe('urgent acquire', () => {
+    const tripCircuit = (cb: CircuitBreaker) => {
+      for (let i = 0; i < 3; i++) cb.acquire('host')!.recordFailure();
+    };
+
+    it('lets a request the user waits for through within the cooldown, and its success closes the breaker', () => {
+      const cb = new CircuitBreaker({ failureThreshold: 3, openMs: 30000, now });
+      tripCircuit(cb);
+      advance(1000);
+      expect(cb.acquire('host')).toBeUndefined();
+      cb.acquire('host', { isUrgent: true })!.recordSuccess();
+      cb.acquire('host')!.recordFailure();
+      cb.acquire('host')!.recordFailure();
+      expect(cb.acquire('host')).not.toBeUndefined();
+    });
+
+    it('re-opens for a full cooldown when the urgent probe fails', () => {
+      const cb = new CircuitBreaker({ failureThreshold: 3, openMs: 30000, now });
+      tripCircuit(cb);
+      advance(10000);
+      cb.acquire('host', { isUrgent: true })!.recordFailure();
+      advance(29999);
+      expect(cb.acquire('host')).toBeUndefined();
+      advance(1);
+      expect(cb.acquire('host')).not.toBeUndefined();
+    });
+
+    it('closes on the success of a background probe that a failed urgent probe superseded', () => {
+      const cb = new CircuitBreaker({ failureThreshold: 3, openMs: 30000, now });
+      tripCircuit(cb);
+      advance(30000);
+      const backgroundProbe = cb.acquire('host')!;
+      cb.acquire('host', { isUrgent: true })!.recordFailure();
+      expect(cb.acquire('host')).toBeUndefined();
+      backgroundProbe.recordSuccess();
+      expect(cb.acquire('host')).not.toBeUndefined();
+    });
+
+    it('does not refresh the cooldown on the failure of a superseded probe', () => {
+      const cb = new CircuitBreaker({ failureThreshold: 3, openMs: 30000, now });
+      tripCircuit(cb);
+      advance(30000);
+      const backgroundProbe = cb.acquire('host')!;
+      cb.acquire('host', { isUrgent: true })!.cancelled();
+      backgroundProbe.recordFailure();
+      expect(cb.acquire('host')).not.toBeUndefined();
+    });
+
+    it('does not let a probe of an earlier trip close a later one', () => {
+      const cb = new CircuitBreaker({ failureThreshold: 3, openMs: 30000, now });
+      tripCircuit(cb);
+      const staleProbe = cb.acquire('host', { isUrgent: true })!;
+      cb.acquire('host', { isUrgent: true })!.recordSuccess();
+      tripCircuit(cb);
+      staleProbe.recordSuccess();
+      expect(cb.acquire('host')).toBeUndefined();
+    });
+
+    it('resets the failure count on the success of a superseded probe after the breaker closed', () => {
+      const cb = new CircuitBreaker({ failureThreshold: 3, openMs: 30000, now });
+      tripCircuit(cb);
+      const supersededProbe = cb.acquire('host', { isUrgent: true })!;
+      cb.acquire('host', { isUrgent: true })!.recordSuccess();
+      cb.acquire('host')!.recordFailure();
+      cb.acquire('host')!.recordFailure();
+      supersededProbe.recordSuccess();
+      cb.acquire('host')!.recordFailure();
+      expect(cb.acquire('host')).not.toBeUndefined();
+    });
+
+    it('does not count superseded probes that fail after the latest one closed the breaker', () => {
+      const cb = new CircuitBreaker({ failureThreshold: 3, openMs: 30000, now });
+      tripCircuit(cb);
+      const superseded = [1, 2, 3].map(() => cb.acquire('host', { isUrgent: true })!);
+      cb.acquire('host', { isUrgent: true })!.recordSuccess();
+      superseded.forEach((probe) => probe.recordFailure());
+      expect(cb.acquire('host')).not.toBeUndefined();
+    });
+  });
+
   describe('in-flight call resolving after trip', () => {
     it('non-probe success during open does not close the breaker', () => {
       const cb = new CircuitBreaker({ failureThreshold: 3, openMs: 30000, now });

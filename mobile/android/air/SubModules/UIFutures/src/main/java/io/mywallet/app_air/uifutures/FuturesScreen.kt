@@ -13,8 +13,9 @@ interface FuturesScreen
 internal class FuturesPasscodeConfirmVC(
     context: Context,
     state: PasscodeViewState,
-    task: (String) -> Unit
-) : PasscodeConfirmVC(context, state, task),
+    task: (String) -> Unit,
+    extraAuthUsages: Int = 0
+) : PasscodeConfirmVC(context, state, task, extraAuthUsages = extraAuthUsages),
     FuturesScreen
 
 /** The wallet picker as Futures opens it */

@@ -298,11 +298,10 @@ async function checkBip39Records(network: ApiNetwork, lookup: Bip39Lookup) {
 
 async function fetchPublications(
   accountId: string,
-  lookup?: { ton: ApiTonWallet; bodyHash: string; isAwaitedByUser: boolean },
+  lookup: { ton: ApiTonWallet; bodyHash: string; isAwaitedByUser: boolean },
 ) {
   const { network } = parseAccountId(accountId);
-  const { bodyHash, isAwaitedByUser } = lookup ?? {};
-  const ton = lookup?.ton ?? (await fetchStoredChainAccount(accountId, 'ton')).byChain.ton;
+  const { ton, bodyHash, isAwaitedByUser } = lookup;
   const address = Address.parse(ton.address);
 
   const demand = isAwaitedByUser ? createUrgentFetchDemand() : undefined;

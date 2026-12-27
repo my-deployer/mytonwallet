@@ -2,6 +2,7 @@ import { APP_ENV, APP_NAME, APP_VERSION, BRILLIANT_API_BASE_URL } from '../../co
 import { bucketKey } from '../../util/circuitBreaker';
 import { buildRequestUrl, fetchJson, fetchWithRetry, fetchWithTimeout, handleFetchErrors } from '../../util/fetch';
 import { getEnvironment } from '../environment';
+import { getBackendHold } from './backendHold';
 import { getClientId } from './other';
 
 const BAD_REQUEST_CODE = 400;
@@ -25,6 +26,8 @@ export async function callBackendPost<T>(path: string, data: AnyLiteral, options
   const {
     authToken, isAllowBadRequest, method, shouldRetry, signal, timeout, onHeaders,
   } = options ?? {};
+
+  await getBackendHold();
 
   const url = new URL(`${BRILLIANT_API_BASE_URL}${path}`);
 
@@ -74,13 +77,15 @@ export function callBackendGet<T extends AnyLiteral>(
   headers?: HeadersInit,
   signal?: AbortSignal,
 ): Promise<T>;
-export function callBackendGet<T extends AnyLiteral>(
+export async function callBackendGet<T extends AnyLiteral>(
   path: string,
   data?: AnyLiteral,
   headers?: HeadersInit,
   signal?: AbortSignal,
   options?: { shouldReturnText: true } | BackendResponseOptions,
 ): Promise<T | string | Response> {
+  await getBackendHold();
+
   const url = new URL(`${BRILLIANT_API_BASE_URL}${path}`);
   const init: RequestInit = {
     headers: {

@@ -110,6 +110,7 @@ public class AddViewWalletVC: CreateWalletBaseVC {
         addressContainer.addSubview(clearButton)
 
         continueButton = addBottomButton(bottomConstraint: false)
+        continueButton.surfaceColor = view.backgroundColor
         continueButton.setTitle(lang("Continue"), for: .normal)
         continueButton.accessibilityIdentifier = "view_continue"
         continueButton.addTarget(self, action: #selector(onContinue), for: .touchUpInside)

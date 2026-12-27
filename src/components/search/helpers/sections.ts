@@ -1,14 +1,51 @@
+import type { SearchOrigin } from '../../../global/types';
 import type { SearchHit } from '../../../util/search/searchEngine';
-import type { SearchResult, SearchSection, SearchSectionKey } from '../types';
+import type { SearchLookupTarget, SearchResult, SearchSection, SearchSectionKey } from '../types';
 import type { SearchLinkResult } from './links';
+import type { ResultRank, ResultRanker } from './ranking';
+import type { SearchResultDocument } from './sources';
 
-import { getIsMultiwordQuery, RelevanceGroup } from '../../../util/search/searchEngine';
+import { compact } from '../../../util/iteratees';
+import {
+  getAreSameTexts,
+  getIsMultiwordQuery,
+  MatchKind,
+  rankExactDocuments,
+  RelevanceGroup,
+  searchDocuments,
+} from '../../../util/search/searchEngine';
 import { getHasSentSecret } from '../../../util/secretPhrase';
-import { buildLinkResult, getIsOpeningLink } from './links';
+import { buildLinkResult, findPageDocuments, getIsTextQuery } from './links';
+import { getIsUnpricedType, SECTION_BY_RESULT_KIND } from './ranking';
 
+type ResultHit = SearchHit<SearchResult, ResultRank>;
+
+export interface SearchRequests {
+  areChatsPending?: boolean;
+  isAddonPending?: boolean;
+  /** Present while the query is an address or a domain to look up */
+  lookup?: {
+    isPending: boolean;
+    isTokenPending: boolean;
+    failedTargets: SearchLookupTarget[];
+  };
+}
+
+interface SearchSectionsOptions {
+  documents: SearchResultDocument[];
+  query: string;
+  getRank: ResultRanker;
+  origin?: SearchOrigin;
+  /** The chats the Agent found for the query, in its order */
+  chats?: SearchResult[];
+  /** The items the addon found for the query, in its order */
+  foundAddonItems?: SearchResult[];
+  requests?: SearchRequests;
+}
+
+export const ROWS_PER_COLUMN = 3;
 export const MAX_SECTION_RESULTS = 9;
 
-// The order of the sections after the best match, as on iOS with the Agent's chats first
 const SECTION_ORDER: SearchSectionKey[] = [
   'chats',
   'tokens',
@@ -16,6 +53,7 @@ const SECTION_ORDER: SearchSectionKey[] = [
   'apps',
   'futures',
   'addon',
+  'viewWallet',
   'wallets',
   'actions',
   'settings',
@@ -25,82 +63,120 @@ const SECTION_ORDER: SearchSectionKey[] = [
   'searchWeb',
 ];
 
-const SECTION_BY_RESULT_KIND: Record<SearchResult['kind'], SearchSectionKey> = {
-  token: 'tokens',
-  nft: 'collectibles',
-  collection: 'collectibles',
-  app: 'apps',
-  futuresMarket: 'futures',
-  addonItem: 'addon',
-  addonSearch: 'addon',
-  wallet: 'wallets',
-  externalWallet: 'wallets',
-  action: 'actions',
-  setting: 'settings',
-  chat: 'chats',
-  askAgent: 'askAgent',
-  recentSearch: 'recentSearches',
-  site: 'sites',
-  searchWeb: 'searchWeb',
-  // The links come only as the best match
-  openWebsite: 'sites',
-  openInApp: 'sites',
-};
+// In the order of preference
+const ADDRESS_RESULT_KINDS: SearchResult['kind'][] = ['wallet', 'token', 'externalWallet'];
 
-/**
- * Lays the ranked hits out in sections of up to 9 results. The best match comes first and leaves its own section.
- *
- * `Ask Agent` and `Search in Google` follow any query, so a query without hits shows only these two rows.
- * A multiword query without a best match among the hits makes `Ask Agent` the best match instead.
- * A query with a secret, as `getHasSentSecret` finds it, gets neither row, so the secret never reaches the search
- * engine or the Agent.
- *
- * `chats` are the Agent's own search results for the query. The section keeps their order, while their hits only
- * compete with the other results for the best match.
- *
- * `foundAddonItems` are the items the addon found for the query, which come later than the rest. They follow the hits
- * among the items the addon shows at once in their own order, after the ones it shows as well. The section ends with a
- * way to the addon's own search. An addon item is never the best match, as it would take `Enter` from under the user.
- *
- * A held token with a price that matches every query word as a word or better leads Tokens and Stocks, ahead of the
- * tokens that match the query more exactly, as on iOS. The best match keeps the order of the hits, so a held look-alike
- * of trusted USDT can lead the section but never take the best match. A held token that only resembles the query, or
- * an airdrop without a price, keeps its place.
- *
- * A Futures market gives the best match to a token that matches the query as a word or better, even a less exact
- * match, as Wrapped BTC for `btc` next to the BTC market.
- *
- * A query that is a link keeps only the apps and sites that open the same page, and with none of them the link itself
- * is the best match: `Open Website`, or `Open in App` for a deeplink of the app, which also drops `Search in Google`.
- *
- * While the typed address or domain is being looked up, the best match waits for the result. A lookup that is not
- * `isWalletSkeletonPending` any more shows a `View Wallet` skeleton in its place.
- */
-export function buildSearchSections(
-  hits: SearchHit<SearchResult>[],
-  query: string,
-  chats?: SearchResult[],
-  isResolvingWallet = false,
-  isWalletSkeletonPending = false,
-  foundAddonItems?: SearchResult[],
-): SearchSection[] {
+export function buildSearchSections({
+  documents, query, getRank, origin, chats = [], foundAddonItems = [], requests = {},
+}: SearchSectionsOptions): SearchSection[] {
   const trimmedQuery = query.trim();
   if (!trimmedQuery) return [];
 
   const link = buildLinkResult(trimmedQuery);
-  const shownHits = link ? hits.filter(({ document }) => getIsOpeningLink(document.payload, link)) : hits;
+  const hits = link
+    ? rankExactDocuments(findPageDocuments(documents, link), getRank)
+    : searchDocuments(documents, trimmedQuery, getRank);
+  const { lookup } = requests;
   const isMultiword = getIsMultiwordQuery(trimmedQuery);
+  // A query with a secret gets no row that would send it to the Agent or to Google
   const isOutgoing = !getHasSentSecret(trimmedQuery);
   const askAgent: SearchResult = { kind: 'askAgent', query: trimmedQuery };
-  const bestMatch = isResolvingWallet
-    ? undefined
-    : findBestMatch(shownHits, isMultiword, link) ?? (isMultiword && isOutgoing ? askAgent : undefined);
+  const bestMatch = lookup
+    ? (lookup.isPending ? undefined : findAddressMatch(hits))
+    : findBestMatch(hits, isMultiword, link) ?? (isMultiword && isOutgoing ? askAgent : undefined);
 
-  // A section shows a few rows at once, so a held token, such as USDT0 for `usdt`, leads the tokens that match the query
-  // more exactly but sit on no balance
-  const sectionHits = [...shownHits.filter(getIsHeldWordMatch), ...shownHits.filter((hit) => !getIsHeldWordMatch(hit))];
+  const resultsByKey = groupResults(hits, bestMatch);
+
+  if (getIsTextQuery(trimmedQuery)) {
+    resultsByKey.set('chats', chats.filter((chat) => chat !== bestMatch).slice(0, MAX_SECTION_RESULTS));
+    resultsByKey.set('addon', buildAddonResults(trimmedQuery, isOutgoing, foundAddonItems, resultsByKey.get('addon')));
+  }
+
+  if (bestMatch !== askAgent && isOutgoing) resultsByKey.set('askAgent', [askAgent]);
+  if (link?.kind !== 'openInApp' && isOutgoing) {
+    resultsByKey.set('searchWeb', [{ kind: 'searchWeb', query: trimmedQuery }]);
+  }
+
+  for (const target of lookup?.failedTargets ?? []) {
+    const key = target === 'wallet' ? 'viewWallet' : 'tokens';
+    resultsByKey.set(key, [...resultsByKey.get(key) ?? [], { kind: 'retryLookup', target }]);
+  }
+
+  const pendingKeys = new Set(compact<SearchSectionKey | undefined | false>([
+    requests.areChatsPending && 'chats', requests.isAddonPending && 'addon', lookup?.isTokenPending && 'tokens',
+  ]));
+
+  const sections: SearchSection[] = [];
+  if (bestMatch) sections.push({ key: 'bestMatch', results: [bestMatch] });
+  if (lookup?.isPending) sections.push({ key: 'bestMatch', results: [], loadingIndex: 0 });
+
+  for (const key of getOrderedSectionKeys(resultsByKey, origin)) {
+    const results = resultsByKey.get(key) ?? [];
+    if (pendingKeys.has(key)) {
+      sections.push({ key, results, loadingIndex: getLoadingIndex(results) });
+    } else if (results.length) {
+      sections.push({ key, results });
+    }
+  }
+
+  return sections;
+}
+
+function findBestMatch(hits: ResultHit[], isMultiword: boolean, link?: SearchLinkResult) {
+  if (link) return hits[0]?.document.payload ?? link;
+
+  // The items of the addon come late and would take Enter from another result
+  const candidates = hits.filter((hit) => (
+    hit.document.payload.kind !== 'addonItem' && (!isMultiword || getIsEveryWordCovered(hit))
+  ));
+
+  return preferTokenOverFuturesMarket(candidates)?.document.payload;
+}
+
+function findAddressMatch(hits: ResultHit[]) {
+  const exactResults = hits
+    .filter(({ matchKind }) => matchKind === MatchKind.ExactIdentifier)
+    .map(({ document }) => document.payload);
+
+  for (const kind of ADDRESS_RESULT_KINDS) {
+    // An exact match can still be another account: a saved domain may have moved, and the letter case may differ
+    const result = exactResults.find((exactResult) => (
+      exactResult.kind === kind && (exactResult.kind === 'externalWallet' || getIsAtAddress(exactResult))
+    ));
+    if (result) return result;
+  }
+
+  return undefined;
+}
+
+function getIsAtAddress(result: SearchResult) {
+  return 'isAtAddress' in result && Boolean(result.isAtAddress);
+}
+
+function preferTokenOverFuturesMarket(hits: ResultHit[]) {
+  const [first] = hits;
+  if (first?.document.payload.kind !== 'futuresMarket') return first;
+
+  const { displayName, symbol } = first.document.payload.asset;
+
+  return hits.find(({ document: { fields, payload }, rank: { type }, group }) => {
+    if (payload.kind !== 'token' || group < RelevanceGroup.Term || getIsUnpricedType(type)) return false;
+
+    const records = compact([payload.token, payload.swapToken]);
+    const titles = fields.filter(({ kind }) => kind === 'title').map(({ value }) => value);
+    const names = [...records.map(({ name }) => name), ...titles];
+
+    return records.some(({ symbol: ticker }) => getAreSameTexts(ticker, symbol))
+      || Boolean(displayName && names.some((name) => getAreSameTexts(name, displayName)));
+  }) ?? first;
+}
+
+function groupResults(hits: ResultHit[], bestMatch?: SearchResult) {
+  const leadingHits = hits.filter(getIsHeldWordMatch);
+  const otherHits = hits.filter((hit) => !getIsHeldWordMatch(hit));
   const resultsByKey = new Map<SearchSectionKey, SearchResult[]>();
-  for (const { document: { payload } } of sectionHits) {
+
+  for (const { document: { payload } } of [...leadingHits, ...otherHits]) {
     if (payload === bestMatch) continue;
 
     const key = SECTION_BY_RESULT_KIND[payload.kind];
@@ -112,74 +188,45 @@ export function buildSearchSections(
     }
   }
 
-  const chatResults = link ? undefined : chats?.filter((chat) => chat !== bestMatch).slice(0, MAX_SECTION_RESULTS);
-  if (chatResults?.length) resultsByKey.set('chats', chatResults);
-
-  const itemResults = link ? undefined : joinItems(resultsByKey.get('addon'), foundAddonItems);
-  if (itemResults?.length) {
-    resultsByKey.set('addon', isOutgoing
-      ? [...itemResults, { kind: 'addonSearch', query: trimmedQuery }]
-      : itemResults);
-  }
-
-  if (bestMatch !== askAgent && isOutgoing) resultsByKey.set('askAgent', [askAgent]);
-  if (bestMatch?.kind === 'site') resultsByKey.delete('recentSearches');
-  if (link?.kind !== 'openInApp' && isOutgoing) {
-    resultsByKey.set('searchWeb', [{ kind: 'searchWeb', query: trimmedQuery }]);
-  }
-
-  const sections: SearchSection[] = [];
-  if (isResolvingWallet) {
-    if (!isWalletSkeletonPending) sections.push({ key: 'viewWallet', results: [], isLoading: true });
-  } else if (bestMatch) {
-    sections.push({ key: 'bestMatch', results: [bestMatch] });
-  }
-
-  for (const key of SECTION_ORDER) {
-    const results = resultsByKey.get(key);
-    if (results) sections.push({ key, results });
-  }
-
-  return sections;
+  return resultsByKey;
 }
 
-// A multiword query needs a result that matches every word as a word or its start, not a mere fragment
-function findBestMatch(hits: SearchHit<SearchResult>[], isMultiword: boolean, link?: SearchLinkResult) {
-  if (link) return hits[0]?.document.payload ?? link;
+function getIsHeldWordMatch(hit: ResultHit) {
+  const { payload } = hit.document;
 
-  const candidates = hits.filter(({ document, isEveryWordMatched, group }) => (
-    document.payload.kind !== 'addonItem'
-    && (!isMultiword || (isEveryWordMatched && group >= RelevanceGroup.Term))
-  ));
-
-  return preferTokenOverFuturesMarket(candidates)?.document.payload;
-}
-
-function getIsHeldWordMatch({ document: { payload }, isEveryWordMatched, group }: SearchHit<SearchResult>) {
   return payload.kind === 'token'
     && payload.token.amount > 0n
     && payload.token.priceUsd > 0
-    && isEveryWordMatched
-    && group >= RelevanceGroup.Term;
+    && getIsEveryWordCovered(hit);
 }
 
-function joinItems(shownItems: SearchResult[] = [], foundItems: SearchResult[] = []) {
-  const otherItems = foundItems.filter((item) => !shownItems.includes(item));
+function getIsEveryWordCovered({ isEveryWordMatched, group }: ResultHit) {
+  return isEveryWordMatched && group >= RelevanceGroup.Term;
+}
 
-  return [
+function buildAddonResults(
+  query: string, isOutgoing: boolean, foundItems: SearchResult[], shownItems: SearchResult[] = [],
+): SearchResult[] {
+  const otherItems = foundItems.filter((item) => !shownItems.includes(item));
+  const items = [
     ...shownItems,
     ...otherItems.filter(getIsFeaturedItem),
     ...otherItems.filter((item) => !getIsFeaturedItem(item)),
   ].slice(0, MAX_SECTION_RESULTS);
+
+  return items.length && isOutgoing ? [...items, { kind: 'addonSearch', query }] : items;
 }
 
 function getIsFeaturedItem(result: SearchResult) {
   return result.kind === 'addonItem' && Boolean(result.isFeatured);
 }
 
-function preferTokenOverFuturesMarket(hits: SearchHit<SearchResult>[]) {
-  const first = hits[0];
-  if (first?.document.payload.kind !== 'futuresMarket') return first;
+function getOrderedSectionKeys(resultsByKey: Map<SearchSectionKey, SearchResult[]>, origin?: SearchOrigin) {
+  if (!origin || !resultsByKey.get(origin)?.length) return SECTION_ORDER;
 
-  return hits.find(({ document, group }) => document.payload.kind === 'token' && group >= RelevanceGroup.Term) ?? first;
+  return [origin, ...SECTION_ORDER.filter((key) => key !== origin)];
+}
+
+function getLoadingIndex(results: SearchResult[]) {
+  return results.at(-1)?.kind === 'addonSearch' ? results.length - 1 : results.length;
 }

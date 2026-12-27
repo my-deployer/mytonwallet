@@ -3,7 +3,7 @@ import { Address, beginCell } from '@ton/core';
 import type { ApiNft } from '../../../types';
 
 import {
-  MW_CARDS_COLLECTION,
+  MYWALLET_CARDS_COLLECTION,
   NFT_FRAGMENT_COLLECTIONS,
   NOTCOIN_VOUCHERS_ADDRESS,
   STON_PTON_ADDRESS,
@@ -91,7 +91,7 @@ describe('getIsNftUnverified', () => {
   });
 
   it('skips My Wallet cards', () => {
-    expect(getIsNftUnverified({ collectionAddress: MW_CARDS_COLLECTION })).toBeUndefined();
+    expect(getIsNftUnverified({ collectionAddress: MYWALLET_CARDS_COLLECTION })).toBeUndefined();
   });
 
   it('skips Notcoin vouchers', () => {

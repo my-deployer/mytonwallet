@@ -79,9 +79,7 @@ import io.mywallet.app_air.walletcore.models.MExploreHistory
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ExploreHistoryStore
 import java.net.URL
-import java.net.URLEncoder
 import java.util.Locale
-import java.util.regex.Pattern
 import kotlin.math.max
 
 const val FETCH_FAV_ICON_URL_JS = """
@@ -156,15 +154,15 @@ private const val FETCH_HEADER_COLOR_JS = """
 
 private const val OBSERVE_THEME_COLOR_JS = """
 (function() {
-  if (window._mtwThemeObserver) return;
-  window._mtwThemeObserver = true;
+  if (window._mywalletThemeObserver) return;
+  window._mywalletThemeObserver = true;
 
   var pending = null;
   function notify() {
     if (pending) return;
     pending = setTimeout(function() {
       pending = null;
-      _mtwThemeBridge.onThemeColorChanged();
+      _mywalletThemeBridge.onThemeColorChanged();
     }, 100);
   }
 
@@ -189,8 +187,8 @@ private const val OBSERVE_THEME_COLOR_JS = """
 // on the normal WebView navigation path, where Android supplies the frame and gesture.
 private const val APP_LINK_TARGET_JS = """
 (function() {
-  if (window._mtwAppLinkTargetInstalled) return;
-  window._mtwAppLinkTargetInstalled = true;
+  if (window._mywalletAppLinkTargetInstalled) return;
+  window._mywalletAppLinkTargetInstalled = true;
   document.addEventListener('click', function(event) {
     const link = event.target.closest?.('a[href]');
     if (!link) return;
@@ -345,7 +343,7 @@ class InAppBrowserVC(context: Context, val config: InAppBrowserConfig) :
         ).apply {
             updateTitle(lastTitle, animated = false)
             config.thumbnail?.let {
-                setIconUrl(it)
+                setDappIconUrl(it)
             }
         }
     }
@@ -1436,7 +1434,7 @@ class InAppBrowserVC(context: Context, val config: InAppBrowserConfig) :
 
     companion object {
         const val GOOGLE_SEARCH_URL = "https://www.google.com/search?q="
-        const val THEME_BRIDGE_INTERFACE = "_mtwThemeBridge"
+        const val THEME_BRIDGE_INTERFACE = "_mywalletThemeBridge"
 
         // Maximizes a minimized tab already showing the page instead of opening a new one.
         fun open(window: WWindow, config: InAppBrowserConfig, isKnownDapp: Boolean = false) {
@@ -1454,34 +1452,6 @@ class InAppBrowserVC(context: Context, val config: InAppBrowserConfig) :
             val nav = WNavigationController(window)
             nav.setRoot(InAppBrowserVC(window, config))
             window.present(nav)
-        }
-
-        fun convertToUri(input: String): Pair<Boolean, Uri?> {
-            try {
-                val url = if (input.startsWith("https://") || input.startsWith("http://")) {
-                    input
-                } else {
-                    "https://$input"
-                }
-
-                val uri = url.toUri()
-                if (!isValidDomain(uri.host ?: "")) {
-                    return Pair(
-                        false,
-                        (GOOGLE_SEARCH_URL + URLEncoder.encode(input, "UTF-8")).toUri()
-                    )
-                }
-                return Pair(true, uri)
-            } catch (_: Exception) {
-                return Pair(false, null)
-            }
-        }
-
-        private fun isValidDomain(domain: String): Boolean {
-            val domainRegex = Pattern.compile(
-                "^[a-zA-Z0-9][a-zA-Z0-9-_]{0,61}[a-zA-Z0-9]{0,1}\\.([a-zA-Z]{1,6}|[a-zA-Z0-9-]{1,30}\\.[a-zA-Z]{2,3})\$"
-            )
-            return domainRegex.matcher(domain).matches()
         }
     }
 

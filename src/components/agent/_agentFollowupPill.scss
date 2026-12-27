@@ -1,6 +1,6 @@
 // The ring of a suggestion's pill
 /* stylelint-disable-next-line plugin/whole-pixel */
-$followupRingWidth: 0.0375rem;
+$followupRingWidth: 0.03125rem;
 
 // The suggestions' purple, which ends the gradients of their pills
 $followupAccent: rgb(182, 86, 255);
@@ -63,10 +63,12 @@ $followupAccent: rgb(182, 86, 255);
     position: absolute;
     inset: 0;
 
-    padding: $followupRingWidth;
+    // A border snaps to device pixels. Fractional padding can widen the ring on the right.
+    border: $followupRingWidth solid transparent;
     border-radius: inherit;
 
     background-image: var(--followup-ring);
+    background-origin: border-box;
 
     mask:
       linear-gradient(#FFF 0%, #FFF 100%) content-box,

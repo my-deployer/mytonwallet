@@ -7,8 +7,8 @@ import type {
 import type { PerpsCurrency, PerpsTradeState } from '../../../global/types';
 
 import {
-  findPerpsOperationFill, getPerpsUncertainHintKey, getPerpsUncertainStep, isPerpsOperationStopped, isPerpsTradeFilled,
-  isPerpsWithdrawalRejected,
+  findPerpsOperationFill, getPerpsStoppedProceedsWithdrawal, getPerpsUncertainHintKey, getPerpsUncertainStep,
+  isPerpsOperationStopped, isPerpsPartialClose, isPerpsTradeFilled, isPerpsWithdrawalRejected,
 } from '../../../global/helpers/perps';
 import {
   selectCurrentAccountPerps,
@@ -19,7 +19,7 @@ import {
 import buildClassName from '../../../util/buildClassName';
 import { formatShortDay } from '../../../util/dateFormat';
 import {
-  formatPerpsMoney,
+  formatPerpsPrice,
   formatPerpsQuantity,
   formatPerpsUsdc,
   getOperationActivityTitle,
@@ -63,13 +63,14 @@ interface StateProps {
   fills?: ApiPerpsFill[];
   longOperations?: ApiOperation[];
   currency: PerpsCurrency;
+  isSensitiveDataHidden?: true;
 }
 
 function OperationStatus({
-  trade, asset, operation, quote, fills, longOperations, currency,
+  trade, asset, operation, quote, fills, longOperations, currency, isSensitiveDataHidden,
 }: OwnProps & StateProps) {
   const {
-    cancelPerpsTrade, preparePerpsWithdrawal, hidePerpsOperationBanner, startPerpsBalanceWithdrawal,
+    cancelPerpsTrade, preparePerpsWithdrawal, startPerpsBalanceWithdrawal,
   } = getActions();
   const lang = useLang();
 
@@ -82,17 +83,20 @@ function OperationStatus({
   // the market in the loaded catalogue.
   const fill = operationFill?.eventKind && operationFill.coin === asset?.name ? operationFill : undefined;
 
-  usePerpsOperationRefresh(operation, Boolean(operationFill), longOperations);
+  usePerpsOperationRefresh(Boolean(operationFill), operation, longOperations);
 
+  // The banner of an operation that ended stays after its status closes, until the user hides it or acts on it, as on
+  // iOS and Android
   const handleClose = useLastCallback(() => {
-    if (operation && operation.kind !== 'withdraw' && operation.state !== 'running' && operation.state !== 'unknown') {
-      hidePerpsOperationBanner({ operationId: operation.id });
-    }
     cancelPerpsTrade();
   });
 
   const handleWithdraw = useLastCallback(() => {
     preparePerpsWithdrawal({ operationId: operation!.id });
+  });
+
+  const handleRetry = useLastCallback(() => {
+    startPerpsBalanceWithdrawal({ retryOperationId: operation!.id });
   });
 
   if (!operation) return undefined;
@@ -102,8 +106,13 @@ function OperationStatus({
   // What stopped where it may have gone through reads as neither done nor failed and is not sent again: the summary
   // tells where to look
   const uncertainStep = getPerpsUncertainStep(operation, longOperations);
+  // An order that traded and then stopped at sending its proceeds shows that withdrawal, which failed, with its Retry, as
+  // its banner does and as on iOS and Android
+  const stoppedWithdrawal = !uncertainStep && (state === 'completed' || state === 'failed')
+    ? getPerpsStoppedProceedsWithdrawal(operation, longOperations)
+    : undefined;
   const isAttentionNeeded = operation.error === 'PerpsPartialFill' || isPerpsWithdrawalRejected(operation);
-  const isDone = state === 'completed' && !isAttentionNeeded && !uncertainStep;
+  const isDone = state === 'completed' && !isAttentionNeeded && !uncertainStep && !stoppedWithdrawal;
   const isFailed = state === 'failed' && !uncertainStep;
 
   function renderWithdrawalDetails(current: ApiPerpsOperation) {
@@ -117,13 +126,19 @@ function OperationStatus({
         <div className={styles.card}>
           {/* A failed withdrawal moved nothing */}
           {balanceWithdrawal && !isFailed && (
-            <DetailRow label={lang('You Receive')} value={formatPerpsUsdc(balanceWithdrawal.receiveAmount)} />
+            <DetailRow
+              label={lang('You Receive')}
+              value={formatPerpsUsdc(balanceWithdrawal.receiveAmount)}
+              isSensitiveDataHidden={isSensitiveDataHidden}
+            />
           )}
           <DetailRow label={lang('Status')} value={lang(status)} />
           <DetailRow label={lang('Date')} value={formatShortDay(lang.code!, current.createdAt, true)} />
         </div>
         {isFailed && <WarningMessage>{lang('PerpsWithdrawalFailedNotice')}</WarningMessage>}
-        {balanceWithdrawal && <WithdrawalDetails withdrawal={balanceWithdrawal} />}
+        {balanceWithdrawal && (
+          <WithdrawalDetails withdrawal={balanceWithdrawal} isSensitiveDataHidden={isSensitiveDataHidden} />
+        )}
       </>
     );
   }
@@ -141,9 +156,16 @@ function OperationStatus({
         {/* The average price shows only together with the filled size */}
         {current.filledSize !== undefined && (
           <div className={styles.card}>
-            <DetailRow label={lang('Position Size')} value={formatPerpsQuantity(symbol, current.filledSize)} />
+            <DetailRow
+              label={lang('Position Size')}
+              value={formatPerpsQuantity(symbol, current.filledSize, asset?.context.markPx)}
+              isSensitiveDataHidden={isSensitiveDataHidden}
+            />
             {current.averagePrice !== undefined && (
-              <DetailRow label={lang('Price')} value={formatPerpsMoney(current.averagePrice, currency)} />
+              <DetailRow
+                label={lang('Price')}
+                value={formatPerpsPrice(current.averagePrice, currency, asset?.szDecimals)}
+              />
             )}
           </div>
         )}
@@ -157,19 +179,24 @@ function OperationStatus({
   }
 
   function renderTitle(current: ApiPerpsOperation) {
-    const isStopped = !uncertainStep && (state === 'failed' || isPerpsOperationStopped(current));
+    // A close filled in part did trade, so it reads as the reduce it made, and its summary warns of the rest
+    const isPartialClose = isPerpsPartialClose(current);
+    const isStopped = Boolean(stoppedWithdrawal)
+      || (!uncertainStep && !isPartialClose && (state === 'failed' || isPerpsOperationStopped(current)));
     // As the order's row in Activity titles it, as on iOS and Android
     const title = isDone
       ? lang(isBalanceWithdrawal ? 'PerpsWithdrawalCompleted' : 'PerpsCompleted')
-      : getOperationActivityTitle(
-        lang, current, symbol || undefined, isStopped ? 'failed' : 'underWay', Boolean(uncertainStep),
-      );
+      : stoppedWithdrawal ? lang('Futures Withdrawal')
+        : getOperationActivityTitle(
+          lang, current, symbol || undefined, isStopped ? 'failed' : isPartialClose ? 'done' : 'underWay',
+          Boolean(uncertainStep),
+        );
 
     return (
       <div className={styles.receiptTitle}>
         <span className={buildClassName(styles.receiptTitleText, styles.statusTitleRow)}>
           {title}
-          {!isDone && !uncertainStep && (
+          {!isDone && !uncertainStep && (!isPartialClose || isStopped) && (
             <span className={buildClassName(styles.statusBadge, isStopped && styles.statusBadge_failed)}>
               {lang(isStopped ? 'Failed' : 'In Progress')}
             </span>
@@ -183,24 +210,43 @@ function OperationStatus({
   function renderSummary(current: ApiPerpsOperation) {
     const message = isDone && fill
       ? undefined
-      : uncertainStep ? lang(getPerpsUncertainHintKey(uncertainStep)) : getOperationMessage(lang, current);
+      : uncertainStep ? lang(getPerpsUncertainHintKey(uncertainStep))
+        // The trade went through, so its proceeds stayed in the Futures balance, as on iOS and Android
+        : stoppedWithdrawal && state === 'completed' ? lang('$perps_operation_in_balance')
+          : getOperationMessage(lang, current, currency);
     // A close or reduce that filled stopped at sending its proceeds to the wallet, so the withdrawal is what failed
     const failedTitleKey = FAILED_TITLES[current.kind as keyof typeof FAILED_TITLES];
-    const failedTitle = isBalanceWithdrawal || isPerpsTradeFilled(current)
-      ? getWithdrawalFailedTitle(lang, current.balanceWithdrawal?.amount ?? current.withdrawalAmount)
+    // What a stopped withdrawal tried to send comes first, as its row in Activity shows it
+    const withdrawalAmount = stoppedWithdrawal
+      ? stoppedWithdrawal.amount
+      : current.balanceWithdrawal?.amount ?? current.withdrawalAmount;
+    // Hidden amounts leave it out, as the banner and the toast do
+    const failedTitle = stoppedWithdrawal || isBalanceWithdrawal || isPerpsTradeFilled(current)
+      ? getWithdrawalFailedTitle(lang, isSensitiveDataHidden ? undefined : withdrawalAmount)
       : failedTitleKey && lang(failedTitleKey);
+    const caption = isFailed || stoppedWithdrawal ? failedTitle : undefined;
 
     return (
       <>
         {quote && quote.kind !== 'unchanged' && (
-          <PositionSummary quote={quote} asset={asset} currency={currency} hasIcon />
+          <PositionSummary
+            quote={quote}
+            asset={asset}
+            currency={currency}
+            hasIcon
+            isSensitiveDataHidden={isSensitiveDataHidden}
+          />
         )}
         {current.balanceWithdrawal && (
-          <BalanceWithdrawalSummary withdrawal={current.balanceWithdrawal} currency={currency} />
+          <BalanceWithdrawalSummary
+            withdrawal={current.balanceWithdrawal}
+            currency={currency}
+            isSensitiveDataHidden={isSensitiveDataHidden}
+          />
         )}
-        {(isFailed && failedTitle) || message ? (
+        {caption || message ? (
           <div className={styles.status}>
-            {isFailed && failedTitle && <h3 className={styles.statusTitle}>{failedTitle}</h3>}
+            {caption && <h3 className={styles.statusTitle}>{caption}</h3>}
             {message && <p className={styles.statusText}>{message}</p>}
           </div>
         ) : undefined}
@@ -221,7 +267,7 @@ function OperationStatus({
         {trade.error && <ErrorText error={trade.error} />}
 
         {/* Only what the operation waits on the user for, as on iOS and Android: the header closes it */}
-        {state === 'partial' && (
+        {state === 'partial' && !uncertainStep && (
           <div className={styles.statusFooter}>
             <Button
               isPrimary
@@ -233,9 +279,10 @@ function OperationStatus({
             </Button>
           </div>
         )}
-        {isBalanceWithdrawal && isFailed && (
+        {/* A withdrawal of proceeds that failed is sent again from the balance it stayed in, as its banner does */}
+        {((isBalanceWithdrawal && isFailed) || stoppedWithdrawal) && (
           <div className={styles.statusFooter}>
-            <Button isPrimary className={modalStyles.buttonFullWidth} onClick={startPerpsBalanceWithdrawal}>
+            <Button isPrimary className={modalStyles.buttonFullWidth} onClick={handleRetry}>
               {lang('Retry')}
             </Button>
           </div>
@@ -252,5 +299,6 @@ export default memo(withGlobal<OwnProps>((global, { trade }): StateProps => {
     fills: selectCurrentAccountPerps(global)?.history?.fills,
     longOperations: selectCurrentAccountState(global)?.operations,
     currency: selectPerpsCurrency(global),
+    isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
   };
 })(OperationStatus));

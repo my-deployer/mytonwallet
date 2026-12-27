@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class RootTabsPagingScrollTests: XCTestCase {
-    /// Swiping from Market to Agent on a header a little narrower than the tabs, the strip scrolls along the whole
+    /// Swiping from Market to Agent on a header too narrow for the tabs, the strip scrolls along the whole
     /// swipe, in step with the pager, from Market's resting offset to Agent's, rather than all at once halfway
     func testStripFollowsTheSwipeBetweenTwoTabs() throws {
         for isRightToLeft in [false, true] {
@@ -26,7 +26,8 @@ final class RootTabsPagingScrollTests: XCTestCase {
             control.frame = CGRect(x: 16, y: 70, width: 100, height: 44)
             control.layoutIfNeeded()
             let contentWidth = model.calculateContentWidth(includeBackground: true)
-            control.frame.size.width = contentWidth - 20
+            // Four tabs give up 64 pt of their padding before the strip scrolls
+            control.frame.size.width = contentWidth - 80
             control.layoutIfNeeded()
             let scrollView = try XCTUnwrap(findDescendants(of: control).compactMap { $0 as? UIScrollView }.first)
             XCTAssertTrue(scrollView.isScrollEnabled)
