@@ -2,9 +2,12 @@ import React from '../../lib/teact/teact';
 import TeactDOM from '../../lib/teact/teact-dom';
 
 import type { AgentInputBarDictation, AgentInputBarSupport } from './AgentInputBar';
+import type { DictationCharacter, DictationSelection } from './helpers/dictationText';
+import type { AgentTranscriptReveal } from './hooks/useAgentTranscriptReveal';
 
 import { animateCapsuleEdges } from '../../util/layoutChangeAnimation';
 import { pause } from '../../util/schedulers';
+import { waitForCondition } from '../../../tests/util/async';
 import * as getCanAnimateModule from './helpers/getCanAnimate';
 
 import { useRequestedHomeToolbarLook } from '../../hooks/useHomeToolbarLook';
@@ -18,6 +21,16 @@ jest.mock('../../util/layoutChangeAnimation', () => ({
 }));
 // jsdom draws no WebGL
 jest.mock('./AgentVoiceRibbon', () => ({ __esModule: true, default: () => undefined }));
+// The field's glow, drawn with WebGL too, shows here as a mark while it is on
+jest.mock('./AgentFieldGlow', () => {
+  const { createElement } = jest.requireActual('../../lib/teact/teact');
+  return {
+    __esModule: true,
+    default: ({ isActive }: { isActive: boolean }) => (
+      isActive ? createElement('span', { className: 'fieldGlow' }) : undefined
+    ),
+  };
+});
 // Class names are their own keys, so that what the button holds shows in them
 jest.mock('./AgentInputBar.module.scss', () => new Proxy({}, {
   get: (target, key) => {
@@ -59,13 +72,26 @@ describe('AgentInputBar dictation', () => {
     dictation: AgentInputBarDictation | undefined,
     inputValue = '',
     stop?: { canStop: boolean; onStop: NoneToVoidFunction },
-    { isDisabled, support, hasSearchCircle, isSendAlwaysShown }: {
-      isDisabled?: boolean; support?: AgentInputBarSupport; hasSearchCircle?: boolean; isSendAlwaysShown?: boolean;
+    {
+      isDisabled, support, hasSearchCircle, isSendAlwaysShown, transcriptReveal, selection, onSelect, inputRef,
+    }: {
+      isDisabled?: boolean;
+      support?: AgentInputBarSupport;
+      hasSearchCircle?: boolean;
+      isSendAlwaysShown?: boolean;
+      transcriptReveal?: AgentTranscriptReveal;
+      selection?: DictationSelection;
+      onSelect?: (selection: DictationSelection) => void;
+      inputRef?: { current: HTMLTextAreaElement };
     } = {},
   ) {
     TeactDOM.render(
       <AgentInputBar
         inputValue={inputValue}
+        transcriptReveal={transcriptReveal}
+        selection={selection}
+        onSelect={onSelect}
+        inputRef={inputRef}
         isDisabled={isDisabled}
         support={support}
         hasSearchCircle={hasSearchCircle}
@@ -249,6 +275,129 @@ describe('AgentInputBar dictation', () => {
     expect(cross.disabled).toBe(false);
   });
 
+  it('leaves the recording\'s text to the field and shows no recognition of text the field showed as it was heard',
+    async () => {
+      const heard: AgentTranscriptReveal = {
+        parts: [{ characters: buildCharacters('How muc') }], isReduced: false, isLive: true, isCommitted: false,
+      };
+      await renderBar(buildDictation({ phase: 'recording', preview: 'How muc' }), 'How muc', undefined, {
+        transcriptReveal: heard,
+      });
+      const row = root.querySelector('.dictationRow')!;
+      // Only a screen reader hears it from the recording's row
+      expect(row.querySelector('.dictationPreview')).toBeNull();
+      expect(row.querySelector('.visually-hidden')!.textContent).toBe('How muc');
+      expect(root.querySelector('.transcriptReveal')!.textContent).toBe('How muc');
+
+      await renderBar(buildDictation({ phase: 'recognizing', preview: 'How muc' }), 'How muc', undefined, {
+        transcriptReveal: heard,
+      });
+      expect(root.querySelector('[role="status"]')).toBeNull();
+
+      await renderBar(buildDictation({ phase: 'recognizing' }), 'Hi');
+      expect(root.querySelector('[role="status"]')!.textContent).toBe('$agent_dictation_recognizing');
+    });
+
+  it('lets the user type and move the caret while recording, keeping it where the dictation puts it', async () => {
+    const onSelect = jest.fn();
+    const reveal: AgentTranscriptReveal = {
+      parts: [{ text: 'So ' }, { characters: buildCharacters('how much') }, { text: ' then' }],
+      isReduced: false,
+      isLive: true,
+      isCommitted: false,
+    };
+    const dictation = buildDictation({ phase: 'recording', preview: 'how much' });
+    // The field itself is mocked away, so the bar works with this one
+    const input = document.createElement('textarea');
+    input.value = 'So how much then';
+    root.appendChild(input);
+    const inputRef = { current: input };
+    await renderBar(dictation, 'So how much then', undefined, {
+      transcriptReveal: reveal, selection: { start: 7, end: 7 }, inputRef,
+    });
+    input.focus();
+    await renderBar(dictation, 'So how much then', undefined, {
+      transcriptReveal: reveal, selection: { start: 11, end: 11 }, onSelect, inputRef,
+    });
+    expect([input.selectionStart, input.selectionEnd]).toEqual([11, 11]);
+
+    const typing = new InputEvent('beforeinput', { cancelable: true, inputType: 'insertText', data: '!' });
+    input.dispatchEvent(typing);
+    expect(typing.defaultPrevented).toBe(false);
+
+    input.setSelectionRange(2, 2);
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(onSelect).toHaveBeenCalledWith({ start: 2, end: 2 });
+
+    // The dictated characters are drawn over the field's text, each on its own
+    const characters = Array.from(root.querySelectorAll<HTMLElement>('.transcriptReveal [data-dictated]'));
+    expect(characters.map(({ textContent }) => textContent).join('')).toBe('how much');
+    expect(root.querySelector('.transcriptReveal')!.textContent).toBe('So how much then');
+
+    // The drawn text scrolls with the field's own while nothing else changes, as while the recording pauses
+    const shownText = root.querySelector<HTMLElement>('.transcriptReveal')!.firstElementChild as HTMLElement;
+    Object.defineProperty(input, 'scrollTop', { configurable: true, value: 40 });
+    input.dispatchEvent(new Event('scroll'));
+    await waitForCondition(() => shownText.style.transform === 'translateY(-40px)');
+  });
+
+  it('follows the caret the user moves while recording, also before the recording has heard a word', async () => {
+    const onSelect = jest.fn();
+    const input = document.createElement('textarea');
+    input.value = 'Draft';
+    root.appendChild(input);
+    const inputRef = { current: input };
+    await renderBar(buildDictation({ phase: 'idle' }), 'Draft', undefined, { onSelect, inputRef });
+    input.focus();
+    input.setSelectionRange(0, 0);
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(onSelect).not.toHaveBeenCalled();
+
+    await renderBar(buildDictation({ phase: 'recording' }), 'Draft', undefined, { onSelect, inputRef });
+    input.setSelectionRange(2, 2);
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(onSelect).toHaveBeenCalledWith({ start: 2, end: 2 });
+  });
+
+  it('keeps the field from glowing while recording, also once the user has typed, and lights it for a transcript',
+    async () => {
+      const typed: AgentTranscriptReveal = {
+        parts: [{ text: 'Draft x' }], isReduced: false, isLive: false, isCommitted: false,
+      };
+      await renderBar(buildDictation({ phase: 'recording' }), 'Draft x', undefined, { transcriptReveal: typed });
+      expect(root.querySelector('.fieldGlow')).toBeNull();
+
+      const transcript: AgentTranscriptReveal = {
+        parts: [{ text: 'Draft x ' }, { characters: buildCharacters('hi') }],
+        isReduced: false,
+        isLive: false,
+        isCommitted: true,
+      };
+      await renderBar(buildDictation({ phase: 'idle' }), 'Draft x hi', undefined, { transcriptReveal: transcript });
+      expect(root.querySelector('.fieldGlow')).not.toBeNull();
+    });
+
+  it('dims the heard characters recognition may still revise', async () => {
+    const reveal: AgentTranscriptReveal = {
+      parts: [{
+        characters: [
+          ...buildCharacters('How much'),
+          ...buildCharacters(' did', 8).map((character) => ({ ...character, isTentative: true })),
+        ],
+      }],
+      isReduced: false,
+      isLive: true,
+      isCommitted: false,
+    };
+    await renderBar(buildDictation({ phase: 'recording', preview: 'How much did' }), 'How much did', undefined, {
+      transcriptReveal: reveal,
+    });
+
+    const dimmed = Array.from(root.querySelectorAll<HTMLElement>('.transcriptReveal [data-dictated]'))
+      .filter((character) => character.classList.contains('transcriptTentative'));
+    expect(dimmed.map(({ textContent }) => textContent).join('')).toBe(' did');
+  });
+
   it('keeps Send in a chat\'s field for an empty draft, dimmed', async () => {
     await renderBar(buildDictation({ phase: 'idle' }), '', undefined, { isSendAlwaysShown: true });
 
@@ -392,7 +541,7 @@ describe('AgentInputBar dictation', () => {
     layout.inputRow.right = 500;
     layout.pill.right = 500;
     window.dispatchEvent(new Event('resize'));
-    await pause(40);
+    await waitForCondition(() => getCircleAnchorX() !== '326px');
     expect(getCircleAnchorX()).toBe('426px');
   });
 
@@ -483,6 +632,10 @@ describe('AgentInputBar dictation', () => {
     expect(stop.tabIndex).toBe(0);
   });
 });
+
+function buildCharacters(text: string, firstKey = 0): DictationCharacter[] {
+  return Array.from(text, (character, index) => ({ text: character, key: firstKey + index, dueAt: 0 }));
+}
 
 function buildDictation(state: Partial<AgentInputBarDictation>): AgentInputBarDictation {
   return {

@@ -372,6 +372,12 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
                 guard let self else { return }
                 tokenVM.selectedPeriod = period
             },
+            onPeriodsShown: { [weak self] in
+                self?.tokenVM.prefetchPriceHistory()
+            },
+            periodHistory: { [weak self] period in
+                self?.tokenVM.cachedPriceHistory(period: period)
+            },
             onAnalyze: nil
         )
         cell.setActivityMarkers(makeChartActivityMarkers())
@@ -832,14 +838,7 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
     private func makeMenu() -> UIMenu {
         let share = UIAction(title: lang("Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
             guard let self else { return }
-            let token = currentToken
-            var url = URL(string: SHORT_UNIVERSAL_URL)!.appendingPathComponent("token")
-            if let tokenAddress = token.tokenAddress?.nilIfEmpty {
-                url = url.appendingPathComponent(token.chain.rawValue).appendingPathComponent(tokenAddress)
-            } else {
-                url = url.appendingPathComponent(token.tokenId)
-            }
-            AppActions.copyString(url.absoluteString, toastMessage: lang("Link Copied"))
+            AppActions.copyString(currentToken.shareLink, toastMessage: lang("Link Copied"))
         }
         var sections: [UIMenu] = []
 
@@ -877,7 +876,7 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
 
         if let explorerUrl = ExplorerHelper.tokenUrl(token: token) {
             let openInExplorer = UIAction(
-                title: lang("Open in Explorer"),
+                title: lang("View on Explorer"),
                 image: UIImage(named: "SendGlobe", in: AirBundle, with: nil)
             ) { _ in
                 openUrl(explorerUrl)
@@ -970,4 +969,8 @@ extension TokenVC: ActivityListViewModelDelegate {
         updateActivities(animated: true)
         updateChartActivityMarkers()
     }
+}
+
+extension TokenVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .tokens }
 }

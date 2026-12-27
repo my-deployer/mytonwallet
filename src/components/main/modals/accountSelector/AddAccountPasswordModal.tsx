@@ -52,6 +52,7 @@ function AddAccountPasswordModal({
         error={error}
         operationType="passcode"
         submitLabel={lang('Confirm')}
+        hasSticker
         noAutoConfirm
         isFullWidthButton
         onAuthorize={onAuthorize}

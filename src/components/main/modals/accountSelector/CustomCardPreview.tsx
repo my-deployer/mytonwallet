@@ -2,8 +2,7 @@ import React, { memo } from '../../../../lib/teact/teact';
 
 import type { ApiNft } from '../../../../api/types';
 
-import { getCardNftImageUrl } from '../../../../util/url';
-
+import { useCardArtworkUrl } from '../../../../hooks/useCardArtwork';
 import useFlag from '../../../../hooks/useFlag';
 
 import styles from './CustomCardPreview.module.scss';
@@ -21,7 +20,8 @@ interface OwnProps {
 }
 
 function CustomCardPreview({ nft, className }: OwnProps) {
-  const imageUrl = nft ? getCardNftImageUrl(nft) : cardDefaultImg;
+  const nftImageUrl = useCardArtworkUrl(nft);
+  const imageUrl = nft ? nftImageUrl : cardDefaultImg;
   const skeletonUrl = getSkeletonUrl(nft);
 
   const [isImageLoaded, markImageLoaded] = useFlag(false);
@@ -33,14 +33,16 @@ function CustomCardPreview({ nft, className }: OwnProps) {
   return (
     <div className={className}>
       <div className={styles.container}>
-        <img
-          data-account-crossfade-image
-          src={imageUrl}
-          alt=""
-          className={styles.image}
-          onLoad={handleImageLoad}
-        />
-        {skeletonUrl && isImageLoaded && (
+        {imageUrl && (
+          <img
+            data-account-crossfade-image
+            src={imageUrl}
+            alt=""
+            className={styles.image}
+            onLoad={handleImageLoad}
+          />
+        )}
+        {skeletonUrl && imageUrl && isImageLoaded && (
           <img
             data-account-crossfade-image
             src={skeletonUrl}

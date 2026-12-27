@@ -3,10 +3,12 @@ import type { InstallationEventV2 } from '../../util/windowProvider/methods/airS
 import { BRILLIANT_API_BASE_URL } from '../../config';
 import { mergeAbortSignalsWithTimeout, raceWithAbortSignal, throwIfAborted } from '../../util/abortSignal';
 import { getBackendHeaders } from './backend';
+import { getBackendHold } from './backendHold';
 
 const DELIVERY_TIMEOUT = 30000;
 
 export async function postInstallationEvent(body: InstallationEventV2): Promise<unknown> {
+  await getBackendHold();
   const headers: Record<string, string> = { ...getBackendHeaders(), 'Content-Type': 'application/json' };
   delete headers['X-App-ClientID'];
   const controller = new AbortController();

@@ -1,6 +1,6 @@
 import type { StoredDappsState } from '../dappProtocols/storage';
 import type { ApiDbSseConnection } from '../db';
-import type { Storage, StorageKey } from '../storages/types';
+import type { StorageKey } from '../storages/types';
 import type {
   ApiActivity,
   ApiLocalTransactionParams,
@@ -9,14 +9,15 @@ import type {
   OnApiUpdate,
 } from '../types';
 
-import { IS_AIR_APP, IS_EXTENSION, IS_GRAM_WALLET, MAIN_ACCOUNT_ID } from '../../config';
+import { IS_AIR_APP, IS_EXTENSION, IS_GRAMWALLET, MAIN_ACCOUNT_ID } from '../../config';
 import { parseAccountId } from '../../util/account';
 import { buildLocalTxId } from '../../util/activities';
 import { areDeepEqual } from '../../util/areDeepEqual';
 import { logDebugError } from '../../util/logs';
 import { getEnvironment } from '../environment';
 import * as migrations from '../migrations';
-import { getCurrentStorage, storage } from '../storages';
+import { runStorageMigration } from '../migrations/runStorageMigration';
+import { storage } from '../storages';
 import airStorage from '../storages/airStorage';
 import idbStorage from '../storages/idb';
 import {
@@ -26,14 +27,13 @@ import {
   getScamMarkers,
 } from './addresses';
 import { purgeCoreTwins } from './coreTwins';
+import { actualStateVersion, LAST_STATE_VERSION_WITHOUT_SECRETS } from './stateVersion';
 import { hexToBytes } from './utils';
-
-export const actualStateVersion = 23;
 
 export function buildLocalTransaction(
   params: ApiLocalTransactionParams,
   normalizedAddress: string,
-  subId?: number,
+  subId: number,
 ): ApiTransactionActivity {
   const id = buildLocalTxId(params.id, subId);
 
@@ -81,7 +81,15 @@ export function updateActivityMetadata<T extends ApiActivity>(activity: T): T {
 }
 
 let currentOnUpdate: OnApiUpdate | undefined;
-const migrationPromises = new WeakMap<Storage, Promise<void>>();
+
+/**
+ * The one writer of the storage version. Classic keeps a copy in its cache to decide on the password at start without
+ * waiting for the SDK, so every write is reported; the native apps read the storage itself
+ */
+export async function setStateVersion(version: number) {
+  await storage.setItem('stateVersion', version);
+  currentOnUpdate?.({ type: 'updateStateVersion', stateVersion: version });
+}
 
 export function connectUpdater(onUpdate: OnApiUpdate) {
   currentOnUpdate = onUpdate;
@@ -95,35 +103,25 @@ export function isUpdaterAlive(onUpdate: OnApiUpdate) {
   return currentOnUpdate === onUpdate;
 }
 
-export async function runStorageMigration<T>(operation: () => Promise<T>): Promise<T> {
-  const storageInstance = getCurrentStorage();
-  const previous = migrationPromises.get(storageInstance) ?? Promise.resolve();
-  const operationPromise = previous.then(operation);
-  const settledPromise = operationPromise.then(() => undefined, () => undefined);
-  migrationPromises.set(storageInstance, settledPromise);
-
-  try {
-    return await operationPromise;
-  } finally {
-    if (migrationPromises.get(storageInstance) === settledPromise) {
-      migrationPromises.delete(storageInstance);
-    }
-  }
-}
-
 export async function tryMigrateStorage(onUpdate: OnApiUpdate, accountIds?: string[]) {
   try {
     await runStorageMigration(async () => {
       await migrateStorage(onUpdate, accountIds);
       await purgeCoreTwins(onUpdate);
     });
+
+    // A storage with nothing to migrate writes no version, and the copy Classic keeps may be missing or behind
+    const stateVersion = Number(await storage.getItem('stateVersion'));
+    if (stateVersion) {
+      onUpdate({ type: 'updateStateVersion', stateVersion });
+    }
   } catch (err) {
     logDebugError('Migration error', err);
     onUpdate?.({
       type: 'showError',
       error: 'Migration error',
     });
-    if (IS_EXTENSION && IS_GRAM_WALLET) {
+    if (IS_EXTENSION && IS_GRAMWALLET) {
       throw err;
     }
   }
@@ -131,7 +129,7 @@ export async function tryMigrateStorage(onUpdate: OnApiUpdate, accountIds?: stri
 
 export async function migrateStorage(onUpdate: OnApiUpdate, accountIds?: string[]) {
   let version = Number(await storage.getItem('stateVersion', true));
-  const hasLegacyCoreStorage = IS_EXTENSION && IS_GRAM_WALLET
+  const hasLegacyCoreStorage = IS_EXTENSION && IS_GRAMWALLET
     && await migrations.legacyCore.hasLegacyCoreStorage();
   const hasConvertedLegacyCoreAccounts = hasLegacyCoreStorage
     && await storage.getItem('legacyCoreAccountsConverted') === true;
@@ -160,11 +158,9 @@ export async function migrateStorage(onUpdate: OnApiUpdate, accountIds?: string[
 
   if (shouldCheckLegacyCore) {
     await migrations.legacyCore.startLegacyCoreMigration(onUpdate);
-    if (!version) {
-      await storage.setItem('stateVersion', actualStateVersion);
-      return;
-    }
     if (version === actualStateVersion) return;
+    // The converted accounts may still need the migrations that take the secrets
+    version ||= LAST_STATE_VERSION_WITHOUT_SECRETS;
   }
 
   if (IS_AIR_APP && !version) {
@@ -191,10 +187,8 @@ export async function migrateStorage(onUpdate: OnApiUpdate, accountIds?: string[
     }
   }
 
-  if (!version) {
-    await storage.setItem('stateVersion', actualStateVersion);
-    return;
-  }
+  // A new storage has nothing to migrate but what needs the secrets, which finishes at once without accounts
+  version ||= LAST_STATE_VERSION_WITHOUT_SECRETS;
 
   // First version (v1)
   if (!version) {
@@ -230,7 +224,7 @@ export async function migrateStorage(onUpdate: OnApiUpdate, accountIds?: string[
     }
 
     version = 1;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version === 1) {
@@ -243,7 +237,7 @@ export async function migrateStorage(onUpdate: OnApiUpdate, accountIds?: string[
     }
 
     version = 2;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version >= 2 && version <= 4) {
@@ -255,7 +249,7 @@ export async function migrateStorage(onUpdate: OnApiUpdate, accountIds?: string[
     }
 
     version = 5;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version === 5) {
@@ -270,7 +264,7 @@ export async function migrateStorage(onUpdate: OnApiUpdate, accountIds?: string[
     }
 
     version = 6;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version === 6) {
@@ -293,7 +287,7 @@ export async function migrateStorage(onUpdate: OnApiUpdate, accountIds?: string[
     }
 
     version = 7;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version === 7) {
@@ -327,7 +321,7 @@ export async function migrateStorage(onUpdate: OnApiUpdate, accountIds?: string[
     }
 
     version = 8;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version === 8) {
@@ -348,7 +342,7 @@ export async function migrateStorage(onUpdate: OnApiUpdate, accountIds?: string[
     }
 
     version = 9;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version === 9) {
@@ -367,7 +361,7 @@ export async function migrateStorage(onUpdate: OnApiUpdate, accountIds?: string[
     }
 
     version = 10;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version === 10 || version === 11 || version === 12) {
@@ -398,7 +392,7 @@ export async function migrateStorage(onUpdate: OnApiUpdate, accountIds?: string[
     }
 
     version = 13;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version === 13) {
@@ -435,56 +429,67 @@ export async function migrateStorage(onUpdate: OnApiUpdate, accountIds?: string[
 
   if (version === 14 || version === 15) {
     version = 16;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version === 16) {
     await migrations.migration16.start();
 
     version = 17;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version === 17) {
     await migrations.migration17.start();
 
     version = 18;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version === 18) {
     await migrations.migration18.start(accountIds);
 
     version = 19;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version === 19) {
     await migrations.migration19.start();
 
     version = 20;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version === 20) {
     await migrations.migration20.start();
 
     version = 21;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version === 21) {
     await migrations.migration21.start();
 
     version = 22;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
   }
 
   if (version === 22) {
     await migrations.migration22.start();
 
     version = 23;
-    await storage.setItem('stateVersion', version);
+    await setStateVersion(version);
+  }
+
+  if (version === 23) {
+    if (!await migrations.migration23.start()) {
+      // The rest needs the secrets, see `migration23`. It waits for an ordinary unlock, and the backend requests do not wait for it
+      await setStateVersion(version);
+      return;
+    }
+
+    version = 24;
+    await setStateVersion(version);
   }
   // Should update `STATE_VERSION_KEY` in `WSecureStorage.kt` whenever a new migration is added here
 }

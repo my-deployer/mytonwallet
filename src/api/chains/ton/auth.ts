@@ -14,15 +14,16 @@ import {
 } from '../../types';
 import { ApiTransactionError } from '../../types';
 
-import { DEFAULT_WALLET_VERSION } from '../../../config';
+import { DEFAULT_TIMEOUT, DEFAULT_WALLET_VERSION } from '../../../config';
 import * as HDKey from '../../../lib/ed25519-hd-key';
 import isMnemonicPrivateKey from '../../../util/isMnemonicPrivateKey';
 import { extractKey, omitUndefined } from '../../../util/iteratees';
 import { logDebugError } from '../../../util/logs';
-import { getWalletPublicKey, toBase64Address } from './util/tonCore';
+import { withTimeout } from '../../../util/schedulers';
+import { areAddressesEqual, getWalletPublicKey, toBase64Address } from './util/tonCore';
 import { resolveMfaExtensionAddress } from './contracts/util';
 import { fetchStoredAccount } from '../../common/accounts';
-import { getMnemonic, validateBip39Mnemonic } from '../../common/mnemonic';
+import { getMnemonic, mnemonicToBip39Seed, validateBip39Mnemonic } from '../../common/mnemonic';
 import { bytesToHex, hexToBytes } from '../../common/utils';
 import { ApiServerError } from '../../errors';
 import { resolveAddress } from './address';
@@ -32,6 +33,7 @@ import {
   buildWallet,
   getIsTestnetSubwalletId,
   getTelegramWalletInfo,
+  getTonWallet,
   getWalletInfo,
   pickBestWallet,
   pickBestWalletVersion,
@@ -122,11 +124,15 @@ export async function fetchKeyPair(accountId: string, enclaveToken: string, acco
   }
 }
 
-/** Derives the account's TON key pair from an already exported mnemonic without touching the Enclave */
+/**
+ * Derives the account's TON key pair from an already exported mnemonic without touching the Enclave. A caller that
+ * already holds the BIP-39 seed of the words passes it as `bip39Seed`, so it is not derived again.
+ */
 export async function getKeyPairFromStoredMnemonic(
   mnemonic: string[],
   account: ApiAccountWithMnemonic,
   accountId?: string,
+  bip39Seed?: Uint8Array,
 ) {
   if (isMnemonicPrivateKey(mnemonic)) {
     return privateKeyHexToKeyPair(mnemonic[0]);
@@ -143,12 +149,39 @@ export async function getKeyPairFromStoredMnemonic(
       throw new Error(`No TON derivation found for account ${accountId}`);
     }
 
-    const seed = bip39.mnemonicToSeedSync(mnemonic.join(' '));
+    const seed = bip39Seed ?? mnemonicToBip39Seed(mnemonic);
 
-    return getWalletVariantByIndex(seed.toString('hex'), derivation.index, derivation.path);
+    return getWalletVariantByIndex(bytesToHex(seed), derivation.index, derivation.path);
   } else {
     return mnemonicToKeyPair(mnemonic);
   }
+}
+
+export async function checkStoredWallet(
+  network: ApiNetwork, account: ApiAccountWithMnemonic, mnemonic: string[], bip39Seed?: Uint8Array,
+) {
+  const wallet = account.byChain.ton;
+  if (!wallet?.version) return false;
+
+  const signer = await getKeyPairFromStoredMnemonic(mnemonic, account, undefined, bip39Seed);
+  const isRotated = wallet.version === 'telegram' && isTelegramRotationMnemonic(mnemonic);
+  const publicKey = bytesToHex(isRotated
+    ? getBip39HalfKeyPair(mnemonic.slice(0, TELEGRAM_ROTATION_HALF_WORD_COUNT)).publicKey
+    : signer.publicKey);
+  if (wallet.publicKey && wallet.publicKey !== publicKey) return false;
+
+  const derived = getTonWallet({ ...wallet, publicKey });
+  if (!areAddressesEqual(derived.address, wallet.address)) return false;
+  if (!isRotated) return true;
+
+  // The first half fixes the address, but only the contract can confirm the current signing key
+  const info = await withTimeout(
+    getTelegramWalletInfo(network, wallet.address, signer.publicKey, getIsTestnetSubwalletId(network, wallet.version)),
+    DEFAULT_TIMEOUT, undefined,
+  ).catch(() => undefined);
+  if (!info) return undefined;
+
+  return info.isTelegramWallet && !info.isPublicKeyMismatch;
 }
 
 export function isTelegramRotationMnemonic(mnemonic: string[]) {
@@ -175,15 +208,16 @@ export async function rawSign(accountId: string, enclaveToken: string, dataHex: 
   return bytesToHex(signature);
 }
 
-export async function getWalletFromBip39Mnemonic(
+export async function getWalletFromBip39Seed(
   network: ApiNetwork,
-  mnemonic: string[],
+  seed: Uint8Array,
   derivation?: ApiDerivation,
   shouldSkipDiscovery?: boolean,
 ): Promise<ApiTonWallet[]> {
+  const seedHex = bytesToHex(seed);
+
   if (derivation) {
-    const seed = bip39.mnemonicToSeedSync(mnemonic.join(' '));
-    const keypair = getWalletVariantByIndex(seed.toString('hex'), derivation.index, derivation.path);
+    const keypair = getWalletVariantByIndex(seedHex, derivation.index, derivation.path);
 
     if (shouldSkipDiscovery) {
       return [buildOfflineWalletFromPublicKey(network, keypair.publicKey, {
@@ -213,7 +247,7 @@ export async function getWalletFromBip39Mnemonic(
     }
   }
 
-  const variants = bip39MnemonicToKeyPairs(mnemonic, shouldSkipDiscovery);
+  const variants = bip39SeedToKeyPairs(seedHex, shouldSkipDiscovery);
 
   try {
     const walletResults = await Promise.all(
@@ -244,8 +278,7 @@ export async function getWalletFromBip39Mnemonic(
   } catch (err) {
     if (!(err instanceof ApiServerError)) throw err;
 
-    const seed = bip39.mnemonicToSeedSync(mnemonic.join(' '));
-    const keypair = getWalletVariantByIndex(seed.toString('hex'), 0);
+    const keypair = getWalletVariantByIndex(seedHex, 0);
 
     return [buildOfflineWalletFromPublicKey(network, keypair.publicKey, { path: TON_BIP39_PATH, index: 0 })];
   }
@@ -333,7 +366,11 @@ async function getWalletFromKeys(
   let mfaExtensionAddress: string | undefined;
 
   if (wallet instanceof WalletContractV5R1) {
-    mfaExtensionAddress = await resolveMfaExtensionAddress(network, wallet.address);
+    try {
+      mfaExtensionAddress = await resolveMfaExtensionAddress(network, wallet.address);
+    } catch (err) {
+      logDebugError('getWalletFromKeys:resolveMfaExtensionAddress', err);
+    }
   }
 
   const address = toBase64Address(wallet.address, false, network);
@@ -384,14 +421,12 @@ function getBip39HalfKeyPair(mnemonic: string[]) {
   return getWalletVariantByIndex(seed.toString('hex'), 0);
 }
 
-function bip39MnemonicToKeyPairs(
-  mnemonic: string[],
+function bip39SeedToKeyPairs(
+  seedHex: string,
   shouldSkipDiscovery?: boolean,
 ) {
-  const hexSeed = bip39.mnemonicToSeedSync(mnemonic.join(' '));
-
   const variants = getWalletVariantsByPath(
-    hexSeed.toString('hex'),
+    seedHex,
     shouldSkipDiscovery ? 1 : undefined,
   );
 

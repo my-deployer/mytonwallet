@@ -20,7 +20,7 @@ struct WalletCoreTokenSearchTests {
         )
         let hits = UniversalSearchEngine().search(query, in: documents)
 
-        #expect(hits.first?.id == WalletCoreTokenSearchDocuments.entityID(tokenId: ethereumUSDT.tokenId))
+        #expect(hits.first?.id == TokenSearchMetadata.entityID(tokenId: ethereumUSDT.tokenId))
         let hit = try #require(hits.first)
         #expect(hit.match.matchedTermCount == 2)
         #expect(hit.match.totalTermCount == 2)
@@ -38,31 +38,57 @@ struct WalletCoreTokenSearchTests {
         )
         let hits = UniversalSearchEngine().search(query, in: documents)
 
-        #expect(hits.map(\.id) == [ether, chainOnly].map { WalletCoreTokenSearchDocuments.entityID(tokenId: $0.tokenId) })
+        #expect(hits.map(\.id) == [ether, chainOnly].map { TokenSearchMetadata.entityID(tokenId: $0.tokenId) })
         #expect(hits.last?.rank.relevanceBand == .weak)
     }
 
-    @Test(arguments: ["eth", "usdt", "usdt eth", "ethereum usdt", "tethr"])
-    func `picker and universal search produce the same token order`(query: String) {
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
-        let store = WalletCoreSearchInteractionStore(userDefaults: defaults, storageKey: "test")
-        let tokens = [ether, tonUSDT, ethereumUSDT]
-        let balances = [MTokenBalance(tokenId: tonUSDT.tokenId, balance: 1, isStaking: false)]
-        let account = MAccount(
-            id: "wallet", title: "Wallet", type: .mnemonic,
-            byChain: [.ton: AccountChain(address: "EQ-test"), .ethereum: AccountChain(address: "0x-test")]
-        )
-        let documents = WalletCoreTokenSearchSource.documents(input: .init(
-            account: account, tokens: tokens, balances: balances, trackedTokenIds: [ether.tokenId]
-        ))
-        var search = WalletCoreTokenSearch(interactionStore: store)
-        search.update(accountID: account.id, tokens: tokens, balances: balances, trackedTokenIds: [ether.tokenId])
-
-        let expected = UniversalSearchEngine().search(query, in: documents).compactMap {
-            $0.document.attributeValue(for: WalletCoreSearchAttributeKey.tokenId)
+    /// The chains follow their display order: Ethereum, Solana, TON, TRON, BNB, Base, Arbitrum
+    @Test(arguments: [
+        ("usdt", [ApiChain.bnb, .ton, .solana, .ethereum, .tron], ApiChain.tron, [ApiChain.tron, .ethereum, .solana, .ton, .bnb]),
+        ("eth", [.arbitrum, .base, .ethereum], .base, [.base, .ethereum, .arbitrum]),
+    ])
+    func `a picker puts the chain with a balance first and the rest in the order of chains`(
+        query: String, chains: [ApiChain], heldChain: ApiChain, expected: [ApiChain]
+    ) throws {
+        func tokenId(_ chain: ApiChain) throws -> String {
+            query == "eth" ? chain.nativeToken.tokenId : try #require(chain.usdtTokenId[.mainnet])
         }
-        #expect(!expected.isEmpty)
-        #expect(search.search(query) == expected)
+        let tokens = try chains.map { chain in
+            query == "eth" ? chain.nativeToken : token(try tokenId(chain), name: "Tether USD", symbol: "USDT", chain: chain)
+        }
+        let balances = [MTokenBalance(tokenId: try tokenId(heldChain), balance: 1, isStaking: false)]
+        var picker = WalletCoreTokenSearch(interactionStore: makeStore())
+        picker.update(accountID: "wallet", tokens: tokens, balances: balances, trackedTokenIds: [])
+
+        #expect(picker.search(query) == (try expected.map(tokenId)))
+
+        // Universal search keeps the order of chains whatever is held
+        let documents = WalletCoreTokenSearchDocuments.documents(tokens: tokens, balances: balances, trackedTokenIds: [])
+        #expect(UniversalSearchEngine().search(query, in: documents).first?.id
+            == TokenSearchMetadata.entityID(tokenId: try tokenId(.ethereum)))
+    }
+
+    @Test
+    func `a held look-alike stays below the real tokens in a picker`() throws {
+        let tetherID = try #require(ApiChain.tron.usdtTokenId[.mainnet])
+        let tether = token(tetherID, name: "Tether USD", symbol: "USDT", chain: .tron)
+        let fakes = [
+            token("tron:TFakeTether", name: "Tether USD", symbol: "USDT", chain: .tron),
+            token("ethereum:0xfake", name: "Ethereum", symbol: "ETH", chain: .ethereum),
+        ]
+        var picker = WalletCoreTokenSearch(interactionStore: makeStore())
+        picker.update(
+            accountID: "wallet", tokens: fakes + [tether, ApiChain.ethereum.nativeToken],
+            balances: fakes.map { MTokenBalance(tokenId: $0.tokenId, balance: 1_000_000_000, isStaking: false) },
+            trackedTokenIds: []
+        )
+
+        #expect(picker.search("usdt") == [tetherID, "tron:TFakeTether"])
+        #expect(picker.search("eth").prefix(2) == [ApiChain.ethereum.nativeToken.tokenId, "ethereum:0xfake"])
+    }
+
+    private func makeStore() -> WalletCoreSearchInteractionStore {
+        WalletCoreSearchInteractionStore(userDefaults: UserDefaults(suiteName: UUID().uuidString)!, storageKey: "test")
     }
 
     @Test
@@ -92,7 +118,7 @@ struct WalletCoreTokenSearchTests {
     }
 
     @Test
-    func `picker selections share account-scoped search history`() {
+    func `picker selections are kept for each account and apart from universal search`() {
         let suiteName = UUID().uuidString
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -101,30 +127,11 @@ struct WalletCoreTokenSearchTests {
         search.recordSelection(tokenId: tonUSDT.tokenId, accountID: "first")
         search.update(accountID: "first", tokens: [ether, tonUSDT, ethereumUSDT], balances: [], trackedTokenIds: [])
         #expect(search.search("usdt").first == tonUSDT.tokenId)
-        #expect(store.records(scopeID: "first").first?.entityID == WalletCoreTokenSearchDocuments.entityID(tokenId: tonUSDT.tokenId))
+        #expect(store.records(scopeID: "first").first?.entityID == TokenSearchMetadata.entityID(tokenId: tonUSDT.tokenId))
 
         search.update(accountID: "second", tokens: [ether, tonUSDT, ethereumUSDT], balances: [], trackedTokenIds: [])
         #expect(search.search("usdt").first == ethereumUSDT.tokenId)
-    }
-
-    @Test
-    func `search history drops legacy token selections and keeps current selections`() {
-        let suiteName = UUID().uuidString
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let records = """
-        [
-            {"entityID":"token:ton-usdt-legacy","lastSelectedAt":1,"selectionCount":1},
-            {"entityID":"token:ton:native","lastSelectedAt":2,"selectionCount":1},
-            {"entityID":"collectible:nft","lastSelectedAt":3,"selectionCount":1}
-        ]
-        """
-        defaults.set(Data(records.utf8), forKey: "test.Zmlyc3Q")
-
-        let store = WalletCoreSearchInteractionStore(userDefaults: defaults, storageKey: "test")
-        #expect(Set(store.records(scopeID: "first").map(\.entityID)) == [
-            SearchEntityID("token:ton:native"), SearchEntityID("collectible:nft"),
-        ])
+        #expect(WalletCoreSearchInteractionStore.tokenPicker !== WalletCoreSearchInteractionStore.shared)
     }
 
     @Test

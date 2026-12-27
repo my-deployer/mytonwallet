@@ -30,10 +30,11 @@ interface StateProps {
   longOperations?: ApiOperation[];
   snapshotTimestamp?: number;
   currency: PerpsCurrency;
+  isSensitiveDataHidden?: true;
 }
 
 function TradeReceipt({
-  trade, asset, operation, receipt, fills, longOperations, snapshotTimestamp, currency,
+  trade, asset, operation, receipt, fills, longOperations, snapshotTimestamp, currency, isSensitiveDataHidden,
 }: OwnProps & StateProps) {
   const {
     cancelPerpsTrade, loadPerpsReceiptDetails, setPerpsTradeStep,
@@ -44,7 +45,7 @@ function TradeReceipt({
     () => operation && findPerpsOperationFill(operation, fills, longOperations), [operation, fills, longOperations],
   );
 
-  usePerpsOperationRefresh(operation, Boolean(fill), longOperations);
+  usePerpsOperationRefresh(Boolean(fill), operation, longOperations);
 
   // The fill and the position come with the history and the snapshot, which load after the operation completes
   const operationId = operation?.id;
@@ -75,6 +76,7 @@ function TradeReceipt({
       data={data}
       asset={asset}
       currency={currency}
+      isSensitiveDataHidden={isSensitiveDataHidden}
       onStatusClick={handleStatusClick}
       onClose={cancelPerpsTrade}
     />
@@ -92,5 +94,6 @@ export default memo(withGlobal<OwnProps>((global, { trade }): StateProps => {
     longOperations: accountState?.operations,
     snapshotTimestamp: accountPerps?.snapshot?.timestamp,
     currency: selectPerpsCurrency(global),
+    isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
   };
 })(TradeReceipt));

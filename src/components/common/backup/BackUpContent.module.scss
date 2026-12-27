@@ -18,10 +18,12 @@
   width: 100%;
   margin-bottom: 1rem;
   padding: 1rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   opacity: 0.4;
   background: var(--color-background-first);
+
+  corner-shape: squircle;
 
   @include mixins.transition(opacity 200ms);
 

@@ -323,7 +323,6 @@ function Slides({
 
     const calculateOffsetBoundaries = (
       { x, y, scale }: Transform,
-      offsetTop = 0,
     ): [Transform, boolean, boolean] => {
       const initialContentRect = initialContentRectRef.current;
       if (!initialContentRect) return [{ x, y, scale }, true, true];
@@ -341,7 +340,7 @@ function Slides({
       inBoundsX = isBetween(x, maxOffsetX, minOffsetX);
       x = clamp(x, maxOffsetX, minOffsetX);
 
-      const minOffsetY = Math.max(-initialContentRect.top * scale + offsetTop, centerY);
+      const minOffsetY = Math.max(-initialContentRect.top * scale, centerY);
       const maxOffsetY = windowHeight - initialContentRect.bottom * scale;
       inBoundsY = isBetween(y, maxOffsetY, minOffsetY);
       y = clamp(y, maxOffsetY, minOffsetY);
@@ -885,6 +884,6 @@ function Slides({
 
 export default memo(Slides);
 
-function getTransformStyle(x = 0, y = 0, scale = 1) {
+function getTransformStyle(x: number, y = 0, scale = 1) {
   return `translate3d(${x.toFixed(3)}px, ${y.toFixed(3)}px, 0px) scale(${scale.toFixed(3)})`;
 }

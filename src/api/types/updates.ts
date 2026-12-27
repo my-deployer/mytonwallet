@@ -10,7 +10,7 @@ import type {
 } from '../dappProtocols/adapters/walletConnect/types';
 import type { ApiParsedSignDataCellPreview } from '../dappProtocols/signDataCellPreview';
 import type { StoredDappConnection } from '../dappProtocols/storage';
-import type { UnifiedSignDataPayload } from '../dappProtocols/types';
+import type { DappConnectionRequestDapp, UnifiedSignDataPayload } from '../dappProtocols/types';
 import type { ApiActivity } from './activities';
 import type { ApiAddonUpdate } from './addons';
 import type {
@@ -23,6 +23,7 @@ import type {
   ApiSwapVersion,
   ApiVestingInfo,
 } from './backend';
+import type { ApiWalletCardEffect } from './cardEffects';
 import type { ApiEmulationResult } from './emulation';
 import type { ApiAnyDisplayError } from './errors';
 import type {
@@ -40,10 +41,10 @@ import type {
 } from './misc';
 import type { ApiOperation } from './operations';
 import type {
-  ApiPerpsAssetId, ApiPerpsExecutePositionResult, ApiPerpsGetAssetsResult, ApiPerpsLivePrice,
+  ApiPerpsAssetId, ApiPerpsGetAssetsResult, ApiPerpsLiveContext,
 } from './perps';
-import type { ApiPerpsAccountSnapshot, ApiPerpsOperation } from './perpsTrading';
-import type { ApiMfaRecoveryState, ApiTonWallet } from './storage';
+import type { ApiPerpsAccountSnapshot, ApiPerpsActivityHistory, ApiPerpsOperation } from './perpsTrading';
+import type { ApiMfaRecoveryState, ApiTonExtensionState, ApiTonWallet } from './storage';
 import type { ApiCheckTransactionDraftResult } from './transfer';
 
 export type ApiUpdateBalances = {
@@ -159,33 +160,6 @@ export type ApiUpdatePerpsOperation = {
   operation: ApiPerpsOperation;
 };
 
-/** Balance deposit phase 1: Arbitrum CCTP deposit submitted; HL execute already started on the backend. */
-export type ApiUpdatePerpsDepositSubmitted = {
-  type: 'perpsDepositSubmitted';
-  accountId: string;
-  flow: 'deposit';
-  depositTxHash: string;
-};
-
-/** Balance deposit phase 2: `/perps/position/execute` finished successfully. */
-export type ApiUpdatePerpsExecuteComplete = {
-  type: 'perpsExecuteComplete';
-  accountId: string;
-  flow: 'deposit';
-  depositTxHash: string;
-  result: ApiPerpsExecutePositionResult;
-};
-
-/** Balance deposit phase 2: Hyperliquid execute failed or timed out, or the Arbitrum burn was not broadcast. */
-export type ApiUpdatePerpsExecuteFailed = {
-  type: 'perpsExecuteFailed';
-  accountId: string;
-  flow: 'deposit';
-  /** Absent when the burn was refused before a transaction hash existed. */
-  depositTxHash?: string;
-  error: string;
-};
-
 /** A close order finished, or failed before it could. A withdrawal is a separate step. */
 export type ApiUpdatePositionClosed = {
   type: 'positionClosed';
@@ -261,7 +235,7 @@ export type ApiUpdateDappConnect = {
   identifier?: string;
   promiseId: string;
   accountId: string;
-  dapp: StoredDappConnection;
+  dapp: DappConnectionRequestDapp;
   permissions: {
     address: boolean;
     proof: boolean;
@@ -322,6 +296,11 @@ export type ApiUpdateDappTransferComplete = {
   type: 'dappTransferComplete';
   promiseId: string;
   accountId: string;
+  /**
+   * The hash the activity of the sent transaction carries in `externalMsgHashNorm` or its ID. Absent when the wallet
+   * only signs the transaction.
+   */
+  externalMsgHashNorm?: string;
 };
 
 export type ApiUpdateDappSignDataComplete = {
@@ -487,7 +466,10 @@ export type ApiUpdateAccount = {
   domain?: string | false;
   isMultisig?: boolean;
   derivation?: ApiDerivation;
+  /** The index of the wallet on the Ledger device, for a Ledger account */
+  ledgerIndex?: number;
   version?: ApiTonWalletVersion;
+  extensionState?: ApiTonExtensionState;
   mfa?: ApiTonWallet['mfa'] | false;
   mfaRecovery?: ApiMfaRecoveryState | false;
 };
@@ -507,12 +489,15 @@ export type ApiUpdateConfig = {
   preferredAgent?: ApiBackendConfig['preferredAgent'];
   isFuturesEnabled?: boolean;
   perpsRegionAccess?: ApiBackendConfig['perpsRegionAccess'];
+  futuresFootnote?: ApiBackendConfig['futuresFootnote'];
   isAddonEnabled?: boolean;
   isAgentSupportEnabled?: ApiBackendConfig['isAgentSupportEnabled'];
   /** The entry points that open in-app support, resolved from the backend config, which may predate the list */
   agentSupportEntryPoints?: ApiAgentSupportEntryPoint[];
   allowedOnOffRampCurrencies?: string[];
   restrictedFeatures?: string[];
+  /** The names of the features the backend turns on; a feature that is not named stays hidden */
+  enabledFeatures?: string[];
   /** Whether the backend config turns the backend transport on; `false` for a config that does not say */
   isTransportEnabled?: boolean;
 };
@@ -541,6 +526,12 @@ export type ApiUpdateIncorrectTime = {
   type: 'incorrectTime';
 };
 
+/** The SDK storage version has been written, see `setStateVersion` */
+export type ApiUpdateStateVersion = {
+  type: 'updateStateVersion';
+  stateVersion: number;
+};
+
 export type ApiUpdateVesting = {
   type: 'updateVesting';
   accountId: string;
@@ -564,6 +555,27 @@ export type ApiUpdateRemoveAccounts = {
   accountIds: string[];
 };
 
+export type ApiWalletCardChange = { ownerAddress: string } & (
+  | { action: 'adopt' | 'install' | 'receive'; nftAddress: string }
+  | { action: 'visibility'; nftAddress?: string; isPublic: boolean }
+  | { action: 'clear' }
+  | { action: 'refresh' }
+);
+
+export type ApiUpdateWalletCard = {
+  type: 'updateWalletCard';
+  accountId: string;
+  ownerAddress: string;
+  revision: number;
+  /** Visibility preference of the signed-in owner. Absent for read-only profiles. */
+  isPublic?: boolean;
+  /** Keep the shown card while the selection is `unverified` */
+  status: 'none' | 'active' | 'unverified';
+  effects: readonly ApiWalletCardEffect[];
+  /** Set only for `active` */
+  nft?: ApiNft;
+};
+
 export type ApiUpdateAccountConfig = {
   type: 'updateAccountConfig';
   accountId: string;
@@ -585,10 +597,12 @@ export type ApiUpdateAccountDomainData = {
   nfts: Record<string, ApiNft>;
 };
 
-/** The active account's positions, published when anything but their read time changes. */
+/** The active account's positions, from the live feeds or an SDK refresh. */
 export type ApiUpdatePerpsPositions = ApiPerpsAccountSnapshot & {
   type: 'updatePerpsPositions';
   accountId: string;
+  /** Skip periodic account reads until the older of the two live feeds expires. */
+  streamExpiresAt?: number;
 };
 
 /** Reads of the active account's positions failed for a minute. The next successful read publishes them again. */
@@ -606,12 +620,14 @@ export type ApiUpdatePerpsAssets = {
 };
 
 /**
- * Live prices of the markets whose price changed, while `perpsWatchPrices` is on. The first update has every market.
- * Market snapshots read during the watch already have these prices.
+ * Live data of the markets whose data changed, while `perpsWatchPrices` is on: prices about once a second, the funding,
+ * open interest and volume every few seconds. The first updates have every market. When the watch ends or the
+ * stream drops, an update brings back the data the markets have without it. Market snapshots read during the watch
+ * already have the live data.
  */
 export type ApiUpdatePerpsPrices = {
   type: 'updatePerpsPrices';
-  prices: Record<ApiPerpsAssetId, ApiPerpsLivePrice>;
+  prices: Record<ApiPerpsAssetId, ApiPerpsLiveContext>;
 };
 
 /** Every recorded operation of the account, after any of them changes */
@@ -664,13 +680,12 @@ export type ApiUpdate =
   | ApiUpdateProcessDeeplink
   | ApiUpdateShowError
   | ApiUpdatePerpsOperation
-  | ApiUpdatePerpsDepositSubmitted
-  | ApiUpdatePerpsExecuteComplete
-  | ApiUpdatePerpsExecuteFailed
+  | { type: 'updatePerpsHistory'; accountId: string; history: ApiPerpsActivityHistory }
   | ApiUpdatePositionClosed
   | ApiUpdateWalletWithdraw
   | ApiUpdatePerpsAssets
   | ApiUpdatePerpsPrices
+  | { type: 'updatePerpsPreviewPrice'; accountId: string; assetId: ApiPerpsAssetId; price?: string }
   | ApiUpdateOperations
   | ApiUpdatePerpsPositions
   | ApiUpdatePerpsPositionsUnavailable
@@ -684,12 +699,14 @@ export type ApiUpdate =
   | ApiOpenUrl
   | ApiRequestReconnect
   | ApiUpdateIncorrectTime
+  | ApiUpdateStateVersion
   | ApiUpdateVesting
   | ApiUpdatingStatus
   | ApiUpdateSettings
   | ApiUpdateRemoveAccounts
   | ApiUpdateAccountBanners
   | ApiUpdateAccountConfig
+  | ApiUpdateWalletCard
   | ApiUpdateAccountDomainData;
 
 export type OnApiUpdate = (update: ApiUpdate) => void;

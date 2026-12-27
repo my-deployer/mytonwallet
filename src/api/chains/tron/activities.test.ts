@@ -3,6 +3,7 @@ import type { ApiTransactionActivity } from '../../types';
 import { TRC20_USDT_MAINNET, TRX } from '../../../config';
 import { fetchJson } from '../../../util/fetch';
 import { makeMockSwapActivity, makeMockTransactionActivity } from '../../../../tests/mocks';
+import { ApiServerError } from '../../errors';
 import {
   getTokenActivitySlice,
   mergeActivities,
@@ -18,6 +19,7 @@ const fetchJsonMock = jest.mocked(fetchJson);
 const TEST_TRC20_ADDRESS = 'TBgmsoKF7ZV12dkfHqvpjdui3VxxAoN4q4';
 const TEST_OWNER_ADDRESS = 'TKk2k4trTUSksCiA3k8Aq5WAsUo3b8FCKj';
 const MAX_UINT256_STRING = '115792089237316195423570985008687907853269984665640564039457584007913129639935';
+const NEWEST_TIMESTAMP = 1_790_000_000_000;
 
 describe('getTokenActivitySlice', () => {
   beforeEach(() => {
@@ -177,6 +179,81 @@ describe('getTokenActivitySlice', () => {
     });
     expect(result.activities[0]).not.toMatchObject({ type: 'approval' });
   });
+});
+
+describe('getTokenActivitySlice paging', () => {
+  beforeEach(() => {
+    fetchJsonMock.mockReset();
+  });
+
+  it('reads a slice over the largest page of TronGrid page by page', async () => {
+    serveHistory(700);
+
+    const { activities, hasMore } = await getTokenActivitySlice(
+      'mainnet', TEST_TRC20_ADDRESS, TRC20_USDT_MAINNET.tokenId, undefined, undefined, 500,
+    );
+
+    expect(activities).toHaveLength(500);
+    expect(activities[0].id).toBe('tx-0');
+    expect(activities[499].id).toBe('tx-499');
+    expect(hasMore).toBe(true);
+    expect(fetchJsonMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('ends the history at the last page', async () => {
+    serveHistory(250);
+
+    const { activities, hasMore } = await getTokenActivitySlice(
+      'mainnet', TEST_TRC20_ADDRESS, TRC20_USDT_MAINNET.tokenId, undefined, undefined, 400,
+    );
+
+    expect(activities).toHaveLength(250);
+    expect(hasMore).toBe(false);
+  });
+
+  it('reads a slice within the largest page with one request', async () => {
+    serveHistory(700);
+
+    const { activities, hasMore } = await getTokenActivitySlice(
+      'mainnet', TEST_TRC20_ADDRESS, TRC20_USDT_MAINNET.tokenId, undefined, undefined, 50,
+    );
+
+    expect(activities).toHaveLength(50);
+    expect(hasMore).toBe(true);
+    expect(fetchJsonMock).toHaveBeenCalledTimes(1);
+  });
+
+  /** Answers as TronGrid does: refuses a page over 200 and names the next page by a fingerprint */
+  function serveHistory(count: number) {
+    const history = Array.from({ length: count }, (_, index) => buildRawTransaction(index));
+
+    fetchJsonMock.mockImplementation((_url, params) => {
+      const { limit, fingerprint } = params as { limit: number; fingerprint?: string };
+      if (limit > 200) return Promise.reject(new ApiServerError('Bad Request', 400));
+
+      const start = fingerprint ? Number(fingerprint) : 0;
+      const end = start + limit;
+
+      return Promise.resolve({
+        data: history.slice(start, end),
+        meta: end < history.length ? { fingerprint: String(end) } : {},
+      });
+    });
+  }
+
+  function buildRawTransaction(index: number) {
+    return {
+      transaction_id: `tx-${index}`,
+      block_timestamp: NEWEST_TIMESTAMP - index * 1000,
+      from: TEST_OWNER_ADDRESS,
+      to: TEST_TRC20_ADDRESS,
+      type: 'Transfer',
+      value: '1000000',
+      token_info: {
+        address: TRC20_USDT_MAINNET.tokenAddress,
+      },
+    };
+  }
 });
 
 describe('mergeActivities', () => {

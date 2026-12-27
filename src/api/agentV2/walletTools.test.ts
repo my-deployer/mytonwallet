@@ -10,6 +10,7 @@ import type { AgentV2HostContextSnapshot } from './types';
 import type { AgentV2WalletToolDispatcherDependencies } from './walletTools';
 
 import { getSupportedChains } from '../../util/chain';
+import { ApiServerError } from '../errors';
 import contractManifest from './generated/manifest.json';
 import { hostUiCapabilities } from './testing/hostUiCapabilities';
 import { AgentV2ActionResolver } from './actionResolver';
@@ -932,6 +933,32 @@ describe('AgentV2 wallet tools and actions', () => {
     await expect(dispatcher.execute(queryCall(session, transactionsListArgs()), execution())).resolves.toMatchObject({
       status: 'error',
       error: { code: 'tool_failed', retryable: true },
+    });
+  });
+
+  it('answers with the rows already read when the source refuses a larger read', async () => {
+    const { dispatcher, session } = setup({
+      fetchPastActivities: (_accountId, limit) => (
+        limit > 50
+          ? Promise.reject(new ApiServerError('Malformed parameter was sent', 400))
+          : Promise.resolve({ activities: [transactionActivity()], hasMore: true })
+      ),
+    });
+
+    const result = await dispatcher.execute(queryCall(session, transactionsListArgs()), execution());
+
+    expect(result).toMatchObject({
+      status: 'success',
+      result: {
+        result: {
+          operation: 'transactions.list',
+          transactions: [expect.objectContaining({ kind: 'transaction' })],
+          coverage: {
+            status: 'partial',
+            limitations: expect.arrayContaining(['source_partial', 'history_limit']),
+          },
+        },
+      },
     });
   });
 

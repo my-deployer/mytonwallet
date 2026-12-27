@@ -116,6 +116,7 @@ internal class AgentCachedHistories(
         readOwners.remove(threadId)
         histories.remove(threadId)
         readVersions.remove(threadId)
+        AgentSnowRequests.shared.setChangeDates(emptyList(), threadId)
     }
 
     // A wallet reset starts another Agent identity, whose chats these copies are not

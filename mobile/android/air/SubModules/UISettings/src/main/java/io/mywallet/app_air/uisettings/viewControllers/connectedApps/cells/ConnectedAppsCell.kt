@@ -253,11 +253,7 @@ class ConnectedAppsCell(context: Context) :
         onWarning: (() -> Unit)? = null
     ) {
         this.isLast = isLast
-        exploreSite.iconUrl?.let { iconUrl ->
-            imageView.set(Content(image = Content.Image.Url(iconUrl)))
-        } ?: run {
-            imageView.clear()
-        }
+        imageView.set(Content.ofDapp(exploreSite.iconUrl))
         titleLabel.text = exploreSite.name
         subtitleLabel.text = exploreSite.url?.toUri()?.host
         subtitleLabel.gravity = Gravity.CENTER_VERTICAL

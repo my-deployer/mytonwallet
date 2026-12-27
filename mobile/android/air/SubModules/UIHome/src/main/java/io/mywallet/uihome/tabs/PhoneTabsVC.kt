@@ -55,6 +55,7 @@ import io.mywallet.app_air.uicomponents.commonViews.AccountItemView
 import io.mywallet.app_air.uicomponents.commonViews.InfoBannerStackView
 import io.mywallet.app_air.uicomponents.commonViews.UpdateStatusView
 import io.mywallet.app_air.uicomponents.commonViews.toast.ToastHost
+import io.mywallet.app_air.uicomponents.commonViews.toast.ToastView
 import io.mywallet.app_air.uicomponents.drawable.RoundProgressDrawable
 import io.mywallet.app_air.uicomponents.drawable.StickyBottomGradientDrawable
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
@@ -86,6 +87,7 @@ import io.mywallet.app_air.uicomponents.widgets.WProtectedView
 import io.mywallet.app_air.uicomponents.widgets.WSearchEditText
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.WView
+import io.mywallet.app_air.uicomponents.widgets.clearSegmentedControl.HeaderTabs
 import io.mywallet.app_air.uicomponents.widgets.clearSegmentedControl.WClearSegmentedControl
 import io.mywallet.app_air.uicomponents.widgets.fadeIn
 import io.mywallet.app_air.uicomponents.widgets.fadeOut
@@ -96,6 +98,7 @@ import io.mywallet.app_air.uicomponents.widgets.menu.WMenuPopupView
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uicomponents.widgets.showKeyboard
 import io.mywallet.app_air.uifutures.viewControllers.futures.FuturesVC
+import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.FuturesPositionVC
 import io.mywallet.app_air.uimarket.viewControllers.market.MarketVC
 import io.mywallet.app_air.uisettings.viewControllers.settings.SettingsVC
 import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
@@ -123,6 +126,7 @@ import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.EnvironmentStore
 import io.mywallet.uihome.home.HomeVC
 import io.mywallet.uihome.home.HomeVM
+import io.mywallet.uihome.home.getHomeInfoBannerTestViewIds
 import io.mywallet.uihome.home.getHomeInfoBanners
 import io.mywallet.uihome.home.presentHomeInfoBannerAction
 import io.mywallet.uihome.tabs.HomeToolbar.Companion.getScreenFrame
@@ -163,11 +167,8 @@ class PhoneTabsVC(context: Context) :
         private const val PROMOTION_BOTTOM_ROOM = 6
 
         internal const val SEARCH_OVERLAY_ANIMATION = AnimationConstants.VERY_VERY_QUICK_ANIMATION
-        internal const val TOP_TABS_HEIGHT = 44
+        internal const val TOP_TABS_HEIGHT = HeaderTabs.HEIGHT
         internal const val TOP_TABS_ROOT_INSET = WNavigationBar.DEFAULT_HEIGHT + 2
-        private const val TOP_TABS_THUMB_HEIGHT = 36f
-        private const val TOP_TABS_INSET = 4f
-        private const val TOP_TAB_HORIZONTAL_PADDING = 20
         internal const val TOP_TABS_TOP_MARGIN = 8
         private const val TOP_TABS_START_MARGIN = 16
         private const val TOP_TABS_END_MARGIN = 70
@@ -221,10 +222,22 @@ class PhoneTabsVC(context: Context) :
     private var pendingSelectedTab: Int? = null
     private var pendingTabToPresentOverMain: Int? = null
 
-    override fun exportSearchText(): String = searchView.currentText()
+    // Settings over the tabs searches from a field of its own, and in the tablet layout from the toolbar's
+    private var exportedSettings: SettingsVC? = null
+    private var pendingSettingsSearchText = ""
+
+    override fun exportSearchText(): String =
+        exportedSettings?.searchText ?: searchView.currentText()
 
     override fun restoreSearchText(text: String) {
         searchView.restoreText(text)
+    }
+
+    override fun adoptStacksBeforeSetup(transfer: TabStacksTransfer) {
+        super.adoptStacksBeforeSetup(transfer)
+        if (pendingTabToPresentOverMain == AppTabsManager.ID_SETTINGS) {
+            pendingSettingsSearchText = takePendingSearchText()
+        }
     }
 
     override fun detachMountedStacks() {
@@ -265,6 +278,13 @@ class PhoneTabsVC(context: Context) :
                 finishDirectTabTransition()
             }
             super.onSizeChanged(width, height, oldWidth, oldHeight)
+        }
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            super.onLayout(changed, left, top, right, bottom)
+            (tabPager.getChildAt(0) as? ViewGroup)?.children?.forEach {
+                (it as? TabPageView)?.layOutIfWaiting()
+            }
         }
 
         override fun onDetachedFromWindow() {
@@ -312,6 +332,9 @@ class PhoneTabsVC(context: Context) :
 
         override fun onBindViewHolder(holder: TabPageHolder, position: Int) {
             val id = topTabIds[position]
+            holder.page.shouldHoldLayoutOffScreen = hiddenPagesLayoutHold != null
+            // The Agent list's bar draws on the toolbar from wherever its page is
+            holder.page.shouldDrawOffScreen = id == AppTabsManager.ID_AGENT
             if (id == selectedTabId) revealedTabIds.add(id)
             if (id in revealedTabIds) {
                 holder.page.bind(getNavigationStack(id))
@@ -352,6 +375,7 @@ class PhoneTabsVC(context: Context) :
     private var selectingTabId: Int? = null
 
     private fun selectTab(itemId: Int, isInstant: Boolean = false) {
+        dropHiddenPagesLayoutHold()
         finishDirectTabTransition()
         if (selectedTabId == itemId) {
             val index = topTabIds.indexOf(itemId)
@@ -449,6 +473,48 @@ class PhoneTabsVC(context: Context) :
         }
     }
 
+    // The pages beside the shown one hold their layout while this is set, until it is released or a tab starts to move
+    private var hiddenPagesLayoutHold: Any? = null
+
+    /**
+     * Holds the layout of the pages beside the shown one, so updates of hidden tabs lay out after a motion on the shown
+     * page instead of during it. Returns the release, which lets them lay out from the next frame, as the motion's last
+     * frame may be the current one; paging to another tab ends the hold at once.
+     */
+    fun holdHiddenPagesLayout(): () -> Unit {
+        val hold = Any()
+        hiddenPagesLayoutHold = hold
+        applyHiddenPagesLayoutHold()
+        return { tabPager.postOnAnimation { releaseHeldPage(hold) } }
+    }
+
+    // One page a frame, so the held updates of all the hidden tabs do not land in a single frame
+    private fun releaseHeldPage(hold: Any) {
+        if (hiddenPagesLayoutHold !== hold) return
+        val page = (tabPager.getChildAt(0) as? ViewGroup)?.children
+            ?.firstOrNull {
+                it is TabPageView && it.shouldHoldLayoutOffScreen && it.hasHeldLayout
+            } as? TabPageView
+        if (page == null) {
+            dropHiddenPagesLayoutHold()
+            return
+        }
+        page.shouldHoldLayoutOffScreen = false
+        tabPager.postOnAnimation { releaseHeldPage(hold) }
+    }
+
+    private fun dropHiddenPagesLayoutHold() {
+        if (hiddenPagesLayoutHold == null) return
+        hiddenPagesLayoutHold = null
+        applyHiddenPagesLayoutHold()
+    }
+
+    private fun applyHiddenPagesLayoutHold() {
+        val pages = tabPager.getChildAt(0) as? ViewGroup ?: return
+        val holds = hiddenPagesLayoutHold != null
+        for (page in pages.children) (page as? TabPageView)?.shouldHoldLayoutOffScreen = holds
+    }
+
     private val tabPagerAdapter = TabPagerAdapter()
     private var pendingTabAppearance: WNavigationController? = null
     private val tabPager by lazy {
@@ -493,6 +559,7 @@ class PhoneTabsVC(context: Context) :
                 }
 
                 override fun onPageScrollStateChanged(state: Int) {
+                    if (state != ViewPager2.SCROLL_STATE_IDLE) dropHiddenPagesLayoutHold()
                     if (directTabTransition != null || springTabScroll?.isFinishing == true) return
                     // The finger or the pager took over from a tapped tab's slide
                     springingTabId = null
@@ -753,18 +820,7 @@ class PhoneTabsVC(context: Context) :
         override fun enterReorderingMode() {}
     }
     private val topTabsControl by lazy {
-        WClearSegmentedControl(
-            context,
-            horizontalPaddingDp = TOP_TABS_INSET,
-            thumbHeightDp = TOP_TABS_THUMB_HEIGHT,
-            // Tabs keep the design's padding and scroll when they don't fit, rather than narrowing
-            itemHorizontalPaddingDp = TOP_TAB_HORIZONTAL_PADDING,
-            minItemHorizontalPaddingDp = TOP_TAB_HORIZONTAL_PADDING,
-            itemSpacingDp = 0
-        ).apply {
-            centersThumb = true
-            paintColor = WColor.Tint.color.colorWithAlpha(31)
-            primaryTextColorOverride = WColor.Tint.color
+        HeaderTabs.create(context).apply {
             fillAvailableWidth = true
             onSelectedItemClick = ::presentTabMenu
             onLongPress = ::presentTabMenu
@@ -1054,6 +1110,16 @@ class PhoneTabsVC(context: Context) :
         topAvatarGlass?.isVisible = false
     }
 
+    /**
+     * Tells the glass at the top that only [color] shows behind it down to [contentTop], where the content of the page
+     * starts in the window; null when anything may show there
+     */
+    fun setPlainTopBackdrop(color: Int?, contentTop: Int) {
+        val backdrop = color?.let { WGlassView.PlainBackdrop(it, bottom = contentTop) }
+        topTabsGlass?.plainBackdrop = backdrop
+        topAvatarGlass?.plainBackdrop = backdrop
+    }
+
     private fun cancelAgentTopChromeFade() {
         if (isAgentTopChromeFadingIn == null) return
         isAgentTopChromeFadingIn = null
@@ -1254,6 +1320,7 @@ class PhoneTabsVC(context: Context) :
         InfoBannerStackView(context, InfoBannerStackView.Style.FLOATING).apply {
             glassRoot = contentView
             bottomSpacing = PROMOTION_PEEK.dp
+            testViewIds = ::getHomeInfoBannerTestViewIds
             descriptionFormatter = { text ->
                 MarkdownParser.parse(text, WColor.SecondaryText.color, null, detectsUrls = false)
             }
@@ -1339,7 +1406,13 @@ class PhoneTabsVC(context: Context) :
                     WGlobalStorage.getActiveAccountId(),
                     AccountStore.permanentActiveAccount
                 )
-                presentHomeInfoBannerAction(window, promotion, accountId, isGeneralDataAvailable)
+                presentHomeInfoBannerAction(
+                    window,
+                    promotion,
+                    accountId,
+                    isGeneralDataAvailable,
+                    promotionStackView.makeStoriesSource()
+                )
             }
         }
         promotionStackView.onDismiss = { promotion ->
@@ -1398,7 +1471,7 @@ class PhoneTabsVC(context: Context) :
     private val searchView: HomeSearchField by lazy {
         HomeSearchField(
             context,
-            onSearch = { query, focused -> updateSearch(query, focused) },
+            onSearch = { query, focused -> onSearchFieldChanged(query, focused) },
             onSubmit = { field -> submitSearch(field) },
             onFocusProgressChanged = { toolbar.onSearchFocusChanged() }
         ).apply {
@@ -2014,12 +2087,7 @@ class PhoneTabsVC(context: Context) :
             topTabsControl,
             ConstraintLayout.LayoutParams(0, TOP_TABS_HEIGHT.dp)
         )
-        topTabsGlass = WGlassView.attachTo(
-            topTabsControl,
-            TOP_TABS_HEIGHT.dp / 2f,
-            GlassProviders.pill(WColor.Background),
-            contentView
-        )
+        topTabsGlass = HeaderTabs.attachGlass(topTabsControl, contentView)
         view.addView(agentCoverView, ConstraintLayout.LayoutParams(0, 0))
         view.addView(agentBarCoverView, ConstraintLayout.LayoutParams(0, 0))
         HomeStatusController.addListener(topAvatarStatusListener)
@@ -2310,11 +2378,7 @@ class PhoneTabsVC(context: Context) :
         updateFloatingButtonBackground?.apply {
             backgroundColor = tintColor
         }
-        topTabsControl.setBackgroundColor(
-            Color.TRANSPARENT,
-            TOP_TABS_HEIGHT.dp / 2f,
-            clipToBounds = true
-        )
+        HeaderTabs.updateTheme(topTabsControl)
         topTabsGlass?.updateTheme()
         topAvatarGlass?.updateTheme()
         toolbar.updateTheme()
@@ -2324,11 +2388,6 @@ class PhoneTabsVC(context: Context) :
         toolbarAccountsRingView.invalidate()
         agentCircleIcon.setColorFilter(WColor.SecondaryText.color)
         agentBarMorph.apply()
-        topTabsControl.paintColor = WColor.Tint.color.colorWithAlpha(31)
-        topTabsControl.primaryTextColorOverride = WColor.Tint.color
-        topTabsControl.updateTheme()
-        topTabsControl.secondaryTextColor = WColor.SecondaryText.color
-        topTabsControl.invalidate()
         topAvatarRipple.backgroundColor = Color.TRANSPARENT
         topAvatarRipple.rippleColor = WColor.BackgroundRipple.color
         topAvatarIconView.updateTheme()
@@ -2360,20 +2419,6 @@ class PhoneTabsVC(context: Context) :
         hasSelectedPageAppeared = true
         pagePreloader?.schedule()
         updateToastAvailability()
-        // Re-host any full-screen VCs carried over from the tablet container, now that this VC is the
-        // root of the window nav (which is the phone's main navigation controller).
-        val tabToPresentOverMain = pendingTabToPresentOverMain
-        if (tabToPresentOverMain != null) {
-            pendingTabToPresentOverMain = null
-            val stack = detachNavigationStack(tabToPresentOverMain).ifEmpty {
-                listOf(
-                    SettingsVC(context)
-                )
-            }
-            adoptPushedOverMain(stack + takePendingPushedOverMain())
-        } else {
-            adoptPendingPushedOverMain()
-        }
     }
 
     override fun selectedTabForExport(selectedItemId: Int): Int {
@@ -2387,19 +2432,24 @@ class PhoneTabsVC(context: Context) :
     // Full-screen pushes on phone live in the window nav, above this PhoneTabsVC root.
     override fun exportPushedOverMain(): List<WViewController> {
         val pushed = navigationController?.detachAboveRoot() ?: return emptyList()
-        val tabId = when (pushed.firstOrNull()) {
-            is SettingsVC -> AppTabsManager.ID_SETTINGS
-            else -> null
-        }
-        if (tabId != null) {
-            replaceNavigationStack(tabId, pushed)
-            return emptyList()
-        }
-        return pushed
+        val settings = pushed.firstOrNull() as? SettingsVC ?: return pushed
+        exportedSettings = settings
+        replaceNavigationStack(AppTabsManager.ID_SETTINGS, pushed)
+        return emptyList()
     }
 
     override fun adoptPushedOverMain(pushed: List<WViewController>) {
-        navigationController?.adoptAboveRoot(pushed)
+        val tab = pendingTabToPresentOverMain
+        pendingTabToPresentOverMain = null
+        val stack = if (tab == null) {
+            pushed
+        } else {
+            detachNavigationStack(tab).ifEmpty { listOf(SettingsVC(context)) } + pushed
+        }
+        navigationController?.adoptAboveRoot(stack)
+
+        (stack.firstOrNull() as? SettingsVC)?.restoreSearch(pendingSettingsSearchText)
+        pendingSettingsSearchText = ""
     }
 
     override fun viewDidEnterForeground() {
@@ -2592,16 +2642,21 @@ class PhoneTabsVC(context: Context) :
         window?.dismissToRoot()
     }
 
-    override fun switchToFutures() {
+    override fun switchToFutures(coin: String?) {
         if (!ConfigStore.isFuturesEnabled) return
         navigationController?.popToRoot(false)
         if (!AppTabsManager.contains(AppTabsManager.ID_FUTURES)) {
             window?.dismissToRoot()
-            navigationController?.push(FuturesVC(context))
+            navigationController?.push(FuturesVC(context), animated = coin == null)
+            coin?.let { navigationController?.push(FuturesPositionVC(context, it)) }
             return
         }
+        // Selecting another tab keeps its stack, and reselecting pops it with an animation that would drop a
+        // push made meanwhile, so the stack goes back to Futures Home at once
+        navForOrNull(AppTabsManager.ID_FUTURES)?.popToRoot(animated = false)
         selectTab(AppTabsManager.ID_FUTURES)
         window?.dismissToRoot()
+        coin?.let { activeNavigationController?.push(FuturesPositionVC(context, it)) }
     }
 
     override fun switchToAddonTab(tabId: String) {
@@ -2658,10 +2713,23 @@ class PhoneTabsVC(context: Context) :
     }
 
     override fun switchToSettings(pushVC: WViewController?, animated: Boolean) {
-        navigationController?.popToRoot(false)
+        val navigation = navigationController ?: return
+        // Settings already over the tabs stays there, with the search that a section of it opens from
+        val shownSettings = navigation.viewControllers.getOrNull(1) as? SettingsVC
+        if (shownSettings == null) {
+            navigation.popToRoot(false)
+        } else if (navigation.viewControllers.size > 2) {
+            navigation.removePrevViewControllers(keptFirstViewControllers = 2)
+            navigation.pop(animated = false)
+        }
+
         window?.dismissToRoot()
-        navigationController?.push(SettingsVC(context), animated = animated && pushVC == null)
-        pushVC?.let { navigationController?.push(it, animated) }
+        if (shownSettings == null) {
+            navigation.push(SettingsVC(context), animated = animated && pushVC == null)
+        } else if (pushVC == null) {
+            shownSettings.closeSearch()
+        }
+        pushVC?.let { navigation.push(it, animated) }
     }
 
     override val isOnHomeScreen: Boolean
@@ -2702,11 +2770,7 @@ class PhoneTabsVC(context: Context) :
                 alpha = 0f
                 setOnClickListener {
                     val url = if (EnvironmentStore.isAndroidDirect) {
-                        EnvironmentStore.appVersion?.let { v ->
-                            val template =
-                                context.getString(BaseR.string.app_direct_apk_version_url_template)
-                            if (template.isNotEmpty()) template.format(v) else ""
-                        } ?: context.getString(BaseR.string.app_direct_apk_release_url)
+                        context.getString(BaseR.string.app_direct_apk_url)
                     } else {
                         context.getString(BaseR.string.app_install_url)
                     }
@@ -2813,7 +2877,11 @@ class PhoneTabsVC(context: Context) :
             is WalletEvent.AccountChangedInApp, WalletEvent.AddNewWalletCompletion -> {
                 dismissTabMenu()
                 updateTopAvatar()
-                if (selectedTabId != AppTabsManager.ID_HOME) {
+                // The wallet of a swipe on Home may change after another tab was tapped, which stays open. The header
+                // clears the wallet it switches to only after this event.
+                if (selectedTabId != AppTabsManager.ID_HOME &&
+                    homeVC?.phoneHeaderView?.changingAccountTo != AccountStore.activeAccountId
+                ) {
                     selectTab(AppTabsManager.ID_HOME, isInstant = true)
                 }
                 window?.minimizedBrowser?.dismissAll()
@@ -2849,6 +2917,11 @@ class PhoneTabsVC(context: Context) :
                 }
                 reloadTopTabs()
                 updatePromotionPlacement()
+            }
+
+            is WalletEvent.AccountNameChanged -> {
+                if (walletEvent.accountId == toolbarAvatarAccountId) updateToolbarAvatar()
+                routeWalletEvent(walletEvent)
             }
 
             is WalletEvent.ByChainUpdated,
@@ -2892,6 +2965,14 @@ class PhoneTabsVC(context: Context) :
         return activeNavigationController?.onBackPressed() ?: true
     }
 
+    // The toolbar with search, and the floating banners above it
+    override val bottomBarTop: Int
+        get() = if (isPhoneSearchShown) {
+            (searchTopOffset() + promotionOverlayLift).roundToInt()
+        } else {
+            getBottomNavigationHeight()
+        }
+
     override fun getBottomNavigationHeight(): Int {
         if (!isPhoneSearchShown) {
             return (window?.systemBars?.bottom ?: 0) +
@@ -2932,6 +3013,7 @@ class PhoneTabsVC(context: Context) :
 
     override fun hideSearchOverlay() {
         finishAgentSearch()
+        searchResume.reset()
         val nav = searchOverlayNav ?: return
         searchOverlayNav = null
         updatePromotionOverlay()
@@ -2955,7 +3037,7 @@ class PhoneTabsVC(context: Context) :
         // Keep the search screen on-screen through the fade, then tear the stack down. Touches are
         // blocked meanwhile so the outgoing layer cannot swallow taps meant for what is behind it.
         nav.blockTouches()
-        nav.fadeOut(SEARCH_OVERLAY_ANIMATION) {
+        searchResume.hideOverlay(nav, SEARCH_OVERLAY_ANIMATION) {
             nav.viewControllers.forEach { it.viewWillDisappear() }
             // Detached so the outgoing search cannot clear focus of a replacement session.
             nav.searchOverlayHost = null
@@ -3111,8 +3193,8 @@ class PhoneTabsVC(context: Context) :
     private fun syncToastHostPosition() {
         toastHostView.translationY =
             -(
-                searchTopOffset() + ViewConstants.GAP.dp - TOAST_HOST_BOTTOM_MARGIN.dp +
-                    promotionOverlayLift
+                searchTopOffset() + ToastView.SPACING_ABOVE_BAR_DP.dp -
+                    TOAST_HOST_BOTTOM_MARGIN.dp + promotionOverlayLift
                 )
     }
 

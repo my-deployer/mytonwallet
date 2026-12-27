@@ -8,6 +8,7 @@ public enum WalletKeychainMigrationError: LocalizedError, Equatable {
     case keychain(OSStatus)
     case verificationFailed
     case incompatiblePreviewProfile
+    case conflictingWalletRecords
 
     /// While these last, nothing can tell an item this build cannot see from one that does not exist.
     var blocksStartup: Bool {
@@ -35,6 +36,8 @@ public enum WalletKeychainMigrationError: LocalizedError, Equatable {
             "Keychain error: \(status)"
         case .verificationFailed:
             "A moved keychain item did not match its original"
+        case .conflictingWalletRecords:
+            "Wallet keychain groups contain different wallet records. Both copies have been kept."
         case .incompatiblePreviewProfile:
             "The Preview wallet records could not be verified for downgrade. Return to 26.11.12 or retry with biometrics."
         }
@@ -88,6 +91,17 @@ public struct WalletKeychainMigrationReport: Codable, Equatable, Sendable {
         failure = try container.decodeIfPresent(String.self, forKey: .failure)
     }
 
+    /// Either copy can be the only one with the credentials for a restored account.
+    public func verifyWalletRecoveryIsSafe() throws {
+        let walletRecords: Set<String> = [
+            "accounts", "backup_accounts", "mnemonicEncrypted", "mnemonicsEncrypted", "backup_mnemonicsEncrypted",
+            "addresses", "publicKeys", "enclave.secret", "enclave.storage", "enclave.key", "legacy.credential",
+        ]
+        guard walletRecords.isDisjoint(with: conflictingKeys.keys) else {
+            throw WalletKeychainMigrationError.conflictingWalletRecords
+        }
+    }
+
     mutating func recordUnmovedItem(_ error: WalletKeychainMigrationError) {
         unmovedItems += 1
         failure = failure ?? String(describing: error)
@@ -115,6 +129,22 @@ public struct WalletKeychainMigrationReport: Codable, Equatable, Sendable {
         } else {
             state = .complete
         }
+    }
+
+    /// Catchall labels and earlier reports with missing counts cannot rule out a wallet conflict.
+    public var shouldDeferLegacyCleanup: Bool {
+        guard state != .failed, !isBiometricKeyConflicting,
+              state != .conflict || conflictingItems > 0 else {
+            return true
+        }
+        var remaining = conflictingItems
+        for (label, count) in conflictingKeys {
+            guard label != "sdk.other", label != "other", count > 0, count <= remaining else {
+                return true
+            }
+            remaining -= count
+        }
+        return remaining != 0 || (try? verifyWalletRecoveryIsSafe()) == nil
     }
 }
 

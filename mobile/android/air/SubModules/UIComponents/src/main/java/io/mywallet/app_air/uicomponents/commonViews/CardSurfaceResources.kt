@@ -22,13 +22,15 @@ internal object CardSurfaceResources {
     fun prepare(
         context: Context,
         width: Float,
-        gram: Boolean,
+        gramwallet: Boolean,
         completed: (CardBackgroundArtwork.Artwork, Pair<Bitmap, Float>, String) -> Unit
     ) {
         val appContext = context.applicationContext
         val key = width.roundToInt()
         worker.execute {
-            val artwork = defaults.getOrPut(gram) { CardSurfaceTextures.default(appContext, gram) }
+            val artwork = defaults.getOrPut(gramwallet) {
+                CardSurfaceTextures.default(appContext, gramwallet)
+            }
             val glow =
                 glowCache.get(key)
                     ?: CardSurfaceTextures.glow(key.toFloat()).also { glowCache.put(key, it) }

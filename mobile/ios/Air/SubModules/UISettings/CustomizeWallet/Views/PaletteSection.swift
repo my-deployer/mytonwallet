@@ -78,7 +78,7 @@ final class PaletteSettingsViewModel {
         
         loadTask?.cancel()
         loadTask = Task {
-            let nfts = NftStore.getAccountMwCards(accountId: accountId)
+            let nfts = NftStore.getAccountMyWalletCards(accountId: accountId)
             let nftsByColorIndex = await getAccentColorsFromNfts(nftAddresses: Array(nfts.keys), nftsByAddress: nfts)
             try Task.checkCancellation()
             self.nftsByColorIndex = nftsByColorIndex

@@ -36,7 +36,9 @@ data class MApiCheckTransactionDraftOptions(
     val tokenAddress: String?,
     val stateInit: String?,
     val allowGasless: Boolean?,
-    val payload: ApiTransferPayload?
+    val payload: ApiTransferPayload?,
+    /** The recipient gets exactly `amount`: the SDK never sends the full balance with the fee taken from it */
+    val isAmountExact: Boolean? = null
 )
 
 sealed class ApiTransferPayload {
@@ -149,6 +151,8 @@ data class MApiSubmitTransferOptions(
     /** Required only for mnemonic accounts */
     val enclaveToken: String,
     val amount: BigInteger,
+    /** The recipient gets exactly `amount`: the SDK never sends the full balance with the fee taken from it */
+    val isAmountExact: Boolean? = null,
     /** To cap the fee in TRON transfers */
     val fee: BigInteger? = null,
     val noFeeCheck: Boolean? = false,
@@ -158,7 +162,7 @@ data class MApiSubmitTransferOptions(
     val dieselAmount: BigInteger? = null,
     val isGaslessWithStars: Boolean? = null,
     val gaslessTransaction: String? = null,
-    val mintCardType: ApiMwCardType? = null
+    val mintCardType: ApiMyWalletCardType? = null
 )
 
 @JsonClass(generateAdapter = false)

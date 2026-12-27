@@ -7,6 +7,8 @@ import { TextDecoder, TextEncoder } from 'node:util';
 import { BroadcastChannel as NodeBroadcastChannel } from 'node:worker_threads';
 
 jest.mock('../src/lib/tlottie/TLottie');
+// Keeps a suite that adds a wallet or sends a transfer from posting usage events to the backend
+jest.mock('../src/api/common/walletEvents');
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,

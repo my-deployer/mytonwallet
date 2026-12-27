@@ -125,6 +125,11 @@ class SendNftVM(delegate: Delegate, val nfts: List<ApiNft>) {
     }
 
     private fun scheduleFeeRequest() {
+        // Continue reads these, and they belong to the previous input until its draft returns
+        resolvedAddress = null
+        addressName = null
+        isScam = false
+        feeValue = null
         delegate.get()?.feeUpdated(null, null)
         handler.removeCallbacks(feeRequestRunnable)
         handler.postDelayed(feeRequestRunnable, 1000)
@@ -233,18 +238,24 @@ class SendNftVM(delegate: Delegate, val nfts: List<ApiNft>) {
             delegate.get()?.showError(null)
             return
         }
+        val requestedAddress = inputAddress
+        val requestedComment = inputComment
         WalletCore.call(
             ApiMethod.Nft.CheckNftTransferDraft(
                 chain,
                 MApiCheckNftDraftOptions(
                     accountId,
                     nfts.map { it.toDictionary() },
-                    inputAddress,
-                    inputComment,
+                    requestedAddress,
+                    requestedComment,
                     false
                 )
             ),
             callback = { res, err ->
+                // A draft for an earlier input must not set the recipient or enable Continue
+                if (requestedAddress != inputAddress || requestedComment != inputComment) {
+                    return@call
+                }
                 resolvedAddress = res?.resolvedAddress
                 addressName = res?.addressName
                 isScam = res?.isScam == true

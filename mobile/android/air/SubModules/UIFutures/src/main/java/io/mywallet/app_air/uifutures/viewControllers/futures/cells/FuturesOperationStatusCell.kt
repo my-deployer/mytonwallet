@@ -26,8 +26,11 @@ import io.mywallet.app_air.walletcore.moshi.PERPS_OPERATION_RUNNING
 
 /** Opens the status of an order that blocks new ones. */
 @SuppressLint("ViewConstructor")
-class FuturesOperationStatusCell(context: Context, private val onSelect: () -> Unit) :
-    WCell(context, RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)),
+class FuturesOperationStatusCell(
+    context: Context,
+    viewId: Int? = null,
+    private val onSelect: () -> Unit
+) : WCell(context, RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)),
     WThemedView {
 
     private val titleLabel = WLabel(context).apply {
@@ -39,6 +42,7 @@ class FuturesOperationStatusCell(context: Context, private val onSelect: () -> U
     }
 
     private val cardView = WView(context).apply {
+        viewId?.let { id = it }
         addView(titleLabel, LayoutParams(0, WRAP_CONTENT))
         addView(messageLabel, LayoutParams(0, WRAP_CONTENT))
         setConstraints {

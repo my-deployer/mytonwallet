@@ -164,6 +164,15 @@ class PasscodeInputView: UIStackView {
         }
     }
     
+    func resetAfterInterruptedUnlock() {
+        for circle in circles {
+            circle.layer.removeAllAnimations()
+            circle.transform = .identity
+            circle.alpha = 1
+        }
+        currentPasscode = ""
+    }
+
     func animateSuccess() {
         UIView.animate(withDuration: 0.12, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
             for circle in self.circles {
@@ -175,7 +184,8 @@ class PasscodeInputView: UIStackView {
                     circle.layer.borderColor = fillBorderColor.cgColor
                 }
             }
-        } completion: { _ in
+        } completion: { finished in
+            guard finished else { return }
             for circle in self.circles {
                 let center = self.bounds.center
                 UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseInOut]) {
@@ -184,7 +194,8 @@ class PasscodeInputView: UIStackView {
                     if self.fillBorderColor != nil {
                         circle.backgroundColor = UIColor.systemGreen
                     }
-                } completion: { _ in
+                } completion: { finished in
+                    guard finished else { return }
                     UIView.animate(withDuration: 0.2, delay: 0, options: []) {
                         circle.transform = .init(translationX: center.x - circle.center.x, y: center.y - circle.center.y).scaledBy(x: 0.1, y: 0.1)
                         circle.alpha = 0.1

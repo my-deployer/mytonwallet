@@ -180,3 +180,7 @@ extension MarketVC: WPagingBackgroundTinting {
         view.backgroundColor = color ?? .air.groupedBackground
     }
 }
+
+extension MarketVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .tokens }
+}

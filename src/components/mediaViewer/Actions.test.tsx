@@ -6,14 +6,15 @@ import '../../global/actions/ui/misc';
 
 import React from '../../lib/teact/teact';
 import TeactDOM from '../../lib/teact/teact-dom';
-import { getGlobal, setGlobal } from '../../global';
+import { getActions, getGlobal, setGlobal } from '../../global';
 
 import type { ApiNft } from '../../api/types';
 import type { Account, GlobalState } from '../../global/types';
 import { TransferState } from '../../global/types';
 
-import { MW_CARDS_COLLECTION } from '../../config';
+import { MYWALLET_CARDS_COLLECTION } from '../../config';
 import { INITIAL_STATE } from '../../global/initialState';
+import { selectTestCardReturnExpiry } from '../../global/selectors';
 
 import Actions from './Actions';
 
@@ -25,7 +26,7 @@ const CARD: ApiNft = {
   address: 'EQACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAsoi',
   ownerAddress: OWNER,
   isOnSale: false,
-  collectionAddress: MW_CARDS_COLLECTION,
+  collectionAddress: MYWALLET_CARDS_COLLECTION,
   interface: 'default',
   metadata: {},
 };
@@ -86,6 +87,33 @@ describe('test card returns in the NFT menu', () => {
     });
     expect(currentTransfer.comment).toBeUndefined();
     expect(currentTransfer.binPayload).toBeUndefined();
+  });
+
+  it('keeps the attributes menu available and transfers the current card after a refresh', async () => {
+    const freshCard = { ...CARD, name: 'Refreshed card' };
+    await openMenu(freshCard);
+    expect(selectTestCardReturnExpiry(getGlobal(), CARD)).toBeGreaterThan(Date.now());
+    getActions().returnTestCard({ nft: CARD });
+    await jest.advanceTimersByTimeAsync(300);
+    expect(getGlobal().currentTransfer.nfts).toEqual([freshCard]);
+  });
+
+  it('rejects an old snapshot after the stored card changes owner', async () => {
+    await openMenu({ ...CARD, ownerAddress: 'other' });
+    getActions().returnTestCard({ nft: CARD });
+    await jest.advanceTimersByTimeAsync(300);
+    expect(selectTestCardReturnExpiry(getGlobal(), CARD)).toBeUndefined();
+    expect(getGlobal().currentTransfer.state).toBe(TransferState.None);
+  });
+
+  it('blocks a return when the network switch precedes the account change', async () => {
+    await openMenu();
+    const global = getGlobal();
+    setGlobal({ ...global, settings: { ...global.settings, isTestnet: true } });
+    getActions().returnTestCard({ nft: CARD });
+    await jest.advanceTimersByTimeAsync(300);
+    expect(findReturnButton()).toBeUndefined();
+    expect(getGlobal().currentTransfer.state).toBe(TransferState.None);
   });
 
   it('rejects a stale tap and removes the option on revocation', async () => {

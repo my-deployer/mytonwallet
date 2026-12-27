@@ -22,8 +22,8 @@ import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
+import io.mywallet.app_air.walletbasecontext.utils.groupingSeparator
 import io.mywallet.app_air.walletbasecontext.utils.smartDecimalsCount
-import io.mywallet.app_air.walletbasecontext.utils.thinSpace
 import io.mywallet.app_air.walletbasecontext.utils.toString
 import io.mywallet.app_air.walletcontext.helpers.WInterpolator
 import io.mywallet.app_air.walletcontext.utils.AnimUtils.Companion.lerp
@@ -60,7 +60,13 @@ class WBalanceView(context: Context) :
     // When true, decimals use primaryColor when amount < 10, secondaryColor when >= 10
     var smartDecimalsColor = false
     var defaultHeight = 56.dp
+
+    // A listener set after the text also gets the current width: the same text never reports it again
     var onTotalWidthChanged: ((value: Int) -> Unit)? = null
+        set(value) {
+            field = value
+            if (totalWidth > 0f) value?.invoke(totalWidth.roundToInt())
+        }
     var onAnimationStateChanged: ((isAnimating: Boolean) -> Unit)? = null
 
     // Container width is used to measure gradient width
@@ -93,7 +99,8 @@ class WBalanceView(context: Context) :
         val decimalsCount: Int? = null,
         // When null, the default morphing duration is used; pass a value to override it for this change.
         val morphingDurationOverride: Int? = null,
-        val rounding: RoundingMode = RoundingMode.HALF_UP
+        val rounding: RoundingMode = RoundingMode.HALF_UP,
+        val formattedText: String? = null
     )
 
     private var _currentVal: AnimateConfig? = null
@@ -117,7 +124,7 @@ class WBalanceView(context: Context) :
         private set
     private var morphFromTop = true
     private fun runAnimateConfig(animateConfig: AnimateConfig) {
-        val text = animateConfig.amount?.toString(
+        val text = animateConfig.formattedText ?: animateConfig.amount?.toString(
             animateConfig.decimals,
             animateConfig.currency,
             animateConfig.decimalsCount
@@ -164,7 +171,7 @@ class WBalanceView(context: Context) :
         }
         val str = _str ?: ""
         this._text = _str?.mapIndexed { i, character ->
-            if (!decimalsPart && !character.isDigit() && i > 0 && character != thinSpace) {
+            if (!decimalsPart && !character.isDigit() && i > 0 && character != groupingSeparator) {
                 size = decimalsSize.dp
                 color = if (smartDecimalsColor && !isLargeAmount) {
                     (
@@ -188,7 +195,7 @@ class WBalanceView(context: Context) :
             basePaint.textSize = charSize
             val charWidth = textMeasureCache.getOrPut(key) {
                 basePaint.measureText(character.toString()).let {
-                    if (character == thinSpace) it / 2 else it
+                    if (character == groupingSeparator) it / 2 else it
                 }
             }
             val charLeft =

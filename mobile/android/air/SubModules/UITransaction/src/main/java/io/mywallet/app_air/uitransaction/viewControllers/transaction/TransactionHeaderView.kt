@@ -11,7 +11,6 @@ import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
-import android.widget.Space
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import io.mywallet.app_air.uicomponents.R as UIComponentsR
@@ -22,7 +21,6 @@ import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingDp
 import io.mywallet.app_air.uicomponents.extensions.styleDots
-import io.mywallet.app_air.uicomponents.extensions.unspecified
 import io.mywallet.app_air.uicomponents.helpers.AddressPopupHelpers
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.adaptiveFontSize
@@ -69,7 +67,7 @@ class TransactionHeaderView(
     private val sizeSpan = RelativeSizeSpan(28f / 36f)
     private val colorSpan = WForegroundColorSpan()
     private val isGramTransfer: Boolean
-        get() = ApplicationContextHolder.isGramApp &&
+        get() = ApplicationContextHolder.isGramWallet &&
             (transaction as? MApiTransaction.Transaction)?.let {
                 it.tokenId == TONCOIN_TOKEN_ID &&
                     it.type == null &&
@@ -127,21 +125,13 @@ class TransactionHeaderView(
         }
     }
 
-    private val addressSpace = Space(context).apply {
-        id = generateViewId()
-    }
-
     override fun setupViews() {
         super.setupViews()
         reloadData()
 
-        addressLabel.measure(0.unspecified, 0.unspecified)
-        val addressLabelTranslation = addressLabel.measuredHeight
-        addressLabel.translationY = addressLabelTranslation.toFloat()
         val iconSize = if (isGramTransfer) 120.dp else 82.dp
         addView(iconContainer, LayoutParams(iconSize, iconSize))
         addView(amountContainerView)
-        addView(addressSpace, LayoutParams(LayoutParams.WRAP_CONTENT, addressLabelTranslation))
         addView(addressLabel)
 
         setConstraints {
@@ -151,9 +141,8 @@ class TransactionHeaderView(
             topToBottom(amountContainerView, iconContainer, if (isGramTransfer) -8f else 20f)
             toCenterX(amountContainerView, 8f)
 
-            bottomToTop(addressLabel, addressSpace)
-            topToBottom(addressSpace, amountContainerView, 2f)
-            toBottom(addressSpace)
+            topToBottom(addressLabel, amountContainerView, 2f)
+            toBottom(addressLabel)
             toCenterX(addressLabel)
         }
 
@@ -358,7 +347,6 @@ class TransactionHeaderView(
 
         val hasTextUnderIcon = !transaction.hidesAmount || !addressLabel.text.isNullOrEmpty()
         addressLabel.isVisible = hasTextUnderIcon
-        addressSpace.isVisible = hasTextUnderIcon
     }
 
     // The record moves no money, so the sheet says what it did in place of an amount

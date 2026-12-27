@@ -69,12 +69,12 @@ android {
 
   flavorDimensions "brand", "env"
   productFlavors {
-    mytonwallet {
+    mywallet {
       dimension "brand"
       applicationId "org.mytonwallet.app"
       getIsDefault().set(true)
     }
-    gram {
+    gramwallet {
       dimension "brand"
       applicationId "io.gramwallet.app"
     }

@@ -11,7 +11,7 @@ extension ProtectedAction where HeaderView == StakingConfirmHeaderView, Result =
             software: .single { enclaveToken in
                 try await Api.submitForeignUnstake(accountId: account.id, chain: chain, providerName: providerName, draft: draft, enclaveToken: enclaveToken)
             },
-            hardware: .single {
+            hardware: .single(chain: chain) {
                 let result = try await Api.submitForeignUnstake(accountId: account.id, chain: chain, providerName: providerName, draft: draft, enclaveToken: nil)
                 return ActionSubmissionReceipt(payload: result, activityIds: result.protectedActionActivityIds)
             },
@@ -46,7 +46,7 @@ extension ProtectedAction where HeaderView == StakingConfirmHeaderView, Result =
                     realFee: realFee
                 )
             },
-            hardware: .single {
+            hardware: .single(chain: model.baseToken.chain) {
                 let activityId = try await Api.submitStake(
                     accountId: account.id,
                     enclaveToken: nil,
@@ -102,7 +102,7 @@ extension ProtectedAction where HeaderView == StakingConfirmHeaderView, Result =
                     realFee: realFee
                 )
             },
-            hardware: .single {
+            hardware: .single(chain: model.baseToken.chain) {
                 let activityId = try await Api.submitUnstake(
                     accountId: account.id,
                     enclaveToken: nil,
@@ -144,7 +144,7 @@ extension ProtectedAction where HeaderView == StakingConfirmHeaderView, Result =
                     realFee: realFee
                 )
             },
-            hardware: .single {
+            hardware: .single(chain: amount.token.chain) {
                 let activityId = try await Api.submitStakingClaimOrUnlock(
                     accountId: account.id,
                     enclaveToken: nil,

@@ -43,7 +43,7 @@ public final class LedgerAddAccountVC: WViewController {
     }
     
     private func makeView() -> LedgerAddAccountView {
-        LedgerAddAccountView(viewModel: model.viewModel)
+        LedgerAddAccountView(model: model)
     }
     
     private func updateTheme() {

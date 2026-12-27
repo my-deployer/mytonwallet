@@ -216,20 +216,19 @@ public extension UIViewController {
 
 public extension UIViewController {
     var visibleContentViewController: UIViewController {
-        if let provider = self as? VisibleContentProviding {
-            return provider.visibleContentProviderViewController.visibleContentViewController
+        var current: UIViewController = self
+        var visited: Set<ObjectIdentifier> = [ObjectIdentifier(self)]
+        while true {
+            let next: UIViewController? = switch current {
+            case let provider as VisibleContentProviding: provider.visibleContentProviderViewController
+            case let navigation as UINavigationController: navigation.visibleViewController ?? navigation.topViewController
+            case let tab as UITabBarController: tab.selectedViewController
+            case let split as UISplitViewController: split.viewControllers.last
+            default: nil
+            }
+            guard let next, visited.insert(ObjectIdentifier(next)).inserted else { return current }
+            current = next
         }
-        if let navigation = self as? UINavigationController,
-           let visible = navigation.visibleViewController ?? navigation.topViewController {
-            return visible.visibleContentViewController
-        }
-        if let tab = self as? UITabBarController, let selected = tab.selectedViewController {
-            return selected.visibleContentViewController
-        }
-        if let split = self as? UISplitViewController, let last = split.viewControllers.last {
-            return last.visibleContentViewController
-        }
-        return self
     }
     
     func descendantViewController<T: UIViewController>(of type: T.Type) -> T? {

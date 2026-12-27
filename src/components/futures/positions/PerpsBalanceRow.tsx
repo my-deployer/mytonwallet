@@ -6,10 +6,11 @@ import type { PerpsCurrency } from '../../../global/types';
 import { ARBITRUM_USDC_MAINNET } from '../../../config';
 import { selectCurrentAccountPerps, selectPerpsCurrency } from '../../../global/selectors';
 import buildClassName from '../../../util/buildClassName';
-import { formatPerpsMoneyRounded } from '../helpers/formatPerps';
+import { formatPerpsAssetValue } from '../helpers/formatPerps';
 
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
+import useShowTransition from '../../../hooks/useShowTransition';
 
 import TokenIcon from '../../common/TokenIcon';
 import Button from '../../ui/Button';
@@ -18,8 +19,10 @@ import BalanceRow, { buttonClassName, helpClassName } from './BalanceRow';
 import futuresStyles from '../Futures.module.scss';
 
 interface OwnProps {
-  balance: string;
+  /** `undefined` for an empty balance the user can deposit into */
+  balance?: string;
   hasWithdrawal: boolean;
+  canDeposit?: boolean;
   isStale?: boolean;
 }
 
@@ -32,13 +35,24 @@ interface StateProps {
 
 /** The USDC on the Futures Balance, which one withdrawal sends to the wallet once it is above the minimum */
 function PerpsBalanceRow({
-  balance, hasWithdrawal, isStale, currency, canWithdraw, isPreparing, isSensitiveDataHidden,
+  balance, hasWithdrawal, isStale, canDeposit, currency, canWithdraw, isPreparing, isSensitiveDataHidden,
 }: OwnProps & StateProps) {
-  const { showDialog, startPerpsBalanceWithdrawal } = getActions();
+  const { showDialog, startPerpsBalanceWithdrawal, startPerpsBalanceDeposit } = getActions();
   const lang = useLang();
+
+  // Region access and the snapshot can arrive later, so the button fades in and out rather than jumps
+  const { ref: depositRef, shouldRender: shouldRenderDeposit } = useShowTransition<HTMLButtonElement>({
+    isOpen: Boolean(canDeposit),
+    noMountTransition: true,
+    withShouldRender: true,
+  });
 
   const handleWithdrawClick = useLastCallback(() => {
     startPerpsBalanceWithdrawal();
+  });
+
+  const handleDepositClick = useLastCallback(() => {
+    startPerpsBalanceDeposit();
   });
 
   const handleBalanceHelp = useLastCallback(() => {
@@ -52,7 +66,8 @@ function PerpsBalanceRow({
   return (
     <BalanceRow
       icon={<TokenIcon token={ARBITRUM_USDC_MAINNET} size="large" />}
-      value={formatPerpsMoneyRounded(balance, currency)}
+      // With its cents, as the value of an asset on Home
+      value={formatPerpsAssetValue(balance ?? '0', currency)}
       subtitle={(
         <>
           {`${lang('PerpsBalance')} · ${ARBITRUM_USDC_MAINNET.symbol}`}
@@ -61,7 +76,7 @@ function PerpsBalanceRow({
           </button>
         </>
       )}
-      note={hasWithdrawal ? undefined : (
+      note={hasWithdrawal || !balance ? undefined : (
         <>
           {lang('PerpsTooLittleToWithdraw')}
           <button
@@ -78,6 +93,11 @@ function PerpsBalanceRow({
       isSensitiveDataHidden={isSensitiveDataHidden}
       valueClassName={buildClassName(futuresStyles.dimmable, isStale && futuresStyles.stale)}
     >
+      {shouldRenderDeposit && (
+        <Button ref={depositRef} isSmall isText className={buttonClassName} onClick={handleDepositClick}>
+          {lang('PerpsDeposit')}
+        </Button>
+      )}
       {hasWithdrawal && (
         <Button
           isSmall

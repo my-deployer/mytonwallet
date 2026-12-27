@@ -5,7 +5,9 @@ import type { GlobalState } from '../types';
 
 import { getGlobal, setGlobal } from '../index';
 import { INITIAL_STATE } from '../initialState';
-import { finishPerpsFeedback, followPerpsAuthorization, startPerpsFeedback } from './perpsFeedback';
+import {
+  finishPerpsFeedback, followPerpsAuthorization, followPerpsOperationEnd, startPerpsFeedback,
+} from './perpsFeedback';
 
 const ACCOUNT_ID = '0-mainnet';
 const SUCCESS_TOAST: GlobalState['successToast'] = { id: 1, tone: 'blue', detail: '', assets: [] };
@@ -24,6 +26,21 @@ describe('the result toast of a Futures order', () => {
     expect(getGlobal().perps.feedback).toMatchObject({ operationId: 'covered', phase: 'done' });
     jest.advanceTimersByTime(1);
     expect(getGlobal().perps.feedback).toBeUndefined();
+  });
+
+  it('shows nothing while the wallet is locked or its page is out of sight', () => {
+    setGlobal({ ...INITIAL_STATE, currentAccountId: ACCOUNT_ID, isAppLockActive: true });
+    finishFilledOrder('locked');
+    expect(getGlobal().perps.feedback).toBeUndefined();
+
+    setGlobal({ ...INITIAL_STATE, currentAccountId: ACCOUNT_ID });
+    setIsPageHidden(true);
+    try {
+      finishFilledOrder('away');
+      expect(getGlobal().perps.feedback).toBeUndefined();
+    } finally {
+      setIsPageHidden(false);
+    }
   });
 
   it('shows for three seconds when nothing covers it', async () => {
@@ -56,10 +73,39 @@ describe('the toast of a Futures step waiting for the user', () => {
   });
 });
 
+describe('the toast of an order that ended while the app followed it', () => {
+  const followToRejection = (id: string, fields: Partial<ApiPerpsOperation> = {}) => {
+    const running = {
+      id, accountId: ACCOUNT_ID, kind: 'open', state: 'running', stage: 'trade', ...fields,
+    } as ApiPerpsOperation;
+    followPerpsOperationEnd(running);
+    followPerpsOperationEnd({ ...running, state: 'failed', stage: 'finished', error: 'PerpsOrderRejected' });
+  };
+
+  it('tells that the order failed', () => {
+    setGlobal({ ...INITIAL_STATE, currentAccountId: ACCOUNT_ID });
+    followToRejection('rejected');
+
+    expect(getGlobal().perps.feedback).toMatchObject({ operationId: 'rejected', phase: 'failed' });
+  });
+
+  it('tells nothing of the order of a Futures route order, which that operation tells from its swap on', () => {
+    setGlobal({ ...INITIAL_STATE, currentAccountId: ACCOUNT_ID });
+    followToRejection('routed', { routeOperationId: 'route-order' });
+
+    expect(getGlobal().perps.feedback).toBeUndefined();
+  });
+});
+
 function finishFilledOrder(id: string) {
   const operation = { id, accountId: ACCOUNT_ID, kind: 'open', state: 'completed' } as ApiPerpsOperation;
   startPerpsFeedback(operation);
   finishPerpsFeedback(operation);
+}
+
+function setIsPageHidden(isHidden: boolean) {
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => isHidden });
+  document.dispatchEvent(new Event('visibilitychange'));
 }
 
 // Global callbacks run at the end of the tick in which the global changes

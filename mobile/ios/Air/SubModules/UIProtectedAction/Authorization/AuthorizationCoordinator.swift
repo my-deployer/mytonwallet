@@ -45,6 +45,7 @@ enum AuthorizationCoordinator {
             }
             let resolution = await LedgerPresenter.authorize(
                 makeOperation: makeOperation,
+                network: getNetwork(accountId: action.account.id),
                 confirmation: action.confirmation,
                 on: viewController,
                 completionBehavior: completionBehavior,

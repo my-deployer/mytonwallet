@@ -72,7 +72,10 @@ class WClearSegmentedControl(
     private val itemHorizontalPaddingDp: Int = ITEM_HORIZONTAL_PADDING,
     // Filled tabs that overflow narrow their padding down to this before they scroll
     private val minItemHorizontalPaddingDp: Int = MIN_ITEM_HORIZONTAL_PADDING,
-    private val itemSpacingDp: Int = ITEM_SPACING
+    private val itemSpacingDp: Int = ITEM_SPACING,
+    // Filled tabs that fit share the leftover width; otherwise they keep their natural widths and
+    // narrow as far as the minimum padding when they overflow, to stay whole in a fixed room
+    private val stretchesFilledItems: Boolean = true
 ) : FrameLayout(context),
     WThemedView,
     WRecyclerViewAdapter.WRecyclerViewDataSource {
@@ -477,7 +480,15 @@ class WClearSegmentedControl(
         } else {
             0
         }
-        availableWidthForItems = measuredWidth
+        if (measuredWidth != availableWidthForItems) {
+            val oldItemHorizontalPadding = itemHorizontalPadding()
+            availableWidthForItems = measuredWidth
+            // The list would keep the items' old sizes, measured for the old padding
+            if (itemHorizontalPadding() != oldItemHorizontalPadding) {
+                recyclerView.forceLayout()
+                for (i in 0 until recyclerView.childCount) recyclerView.getChildAt(i).forceLayout()
+            }
+        }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
@@ -892,6 +903,12 @@ class WClearSegmentedControl(
         if (!fillsAvailableWidth) return itemHorizontalPaddingDp.dp
         val fittingPadding =
             (availableItemsWidth() - itemTitleWidths().sum()) / (2 * items.size)
+        if (!stretchesFilledItems) {
+            return fittingPadding.coerceIn(
+                minItemHorizontalPaddingDp.dp,
+                itemHorizontalPaddingDp.dp
+            )
+        }
         return if (fittingPadding in
             minItemHorizontalPaddingDp.dp until itemHorizontalPaddingDp.dp
         ) {
@@ -902,7 +919,7 @@ class WClearSegmentedControl(
     }
 
     private fun itemMinimumWidth(naturalWidth: Int): Int {
-        if (!fillsAvailableWidth) return 0
+        if (!fillsAvailableWidth || !stretchesFilledItems) return 0
         val availableWidth = availableItemsWidth()
         val naturalWidths = itemTitleWidths().map { it + 2 * itemHorizontalPaddingDp.dp }
         val equalWidth = availableWidth / items.size

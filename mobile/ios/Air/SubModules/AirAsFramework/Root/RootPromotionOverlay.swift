@@ -10,11 +10,13 @@ import WalletCore
 /// actions and dismissal. The split layout keeps its banners in the sidebar.
 private struct RootPromotionOverlayView: View {
     let accountContext: AccountContext
+    /// Whether Home is the screen in front, as the banners float over the other root tabs too
+    let isHomeInFront: @MainActor () -> Bool
 
     var body: some View {
         WithPerceptionTracking {
             if HomePromotionPlacement.shared.isOverlay {
-                HomeAccountBannersView(accountContext: accountContext, style: .overlay)
+                HomeAccountBannersView(accountContext: accountContext, style: .overlay, isHomeInFront: isHomeInFront)
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("promotion_overlay")
             }
@@ -45,9 +47,14 @@ final class RootPromotionOverlayController {
     /// content clear of it.
     private(set) var reservedHeight: CGFloat = 0
     var onReservedHeightChange: (() -> Void)?
+    /// Whether Home is the screen in front, which the root that floats the banners tells
+    var isHomeInFront: @MainActor () -> Bool = { true }
     private lazy var host: RootPromotionOverlayHostingController = {
         let host = RootPromotionOverlayHostingController(
-            rootView: RootPromotionOverlayView(accountContext: AccountContext(source: .current))
+            rootView: RootPromotionOverlayView(
+                accountContext: AccountContext(source: .current),
+                isHomeInFront: { [weak self] in self?.isHomeInFront() ?? true }
+            )
         )
         host.sizingOptions = .intrinsicContentSize
         if #available(iOS 16.4, *) {

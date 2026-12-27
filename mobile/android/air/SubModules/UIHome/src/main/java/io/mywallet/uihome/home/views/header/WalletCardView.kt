@@ -3,7 +3,6 @@
 package io.mywallet.uihome.home.views.header
 
 import android.annotation.SuppressLint
-import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
@@ -11,9 +10,6 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.Drawable
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
@@ -28,15 +24,16 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.Toast
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.MATCH_CONSTRAINT
+import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.graphics.withSave
 import androidx.core.view.isGone
 import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import com.facebook.imagepipeline.request.ImageRequestBuilder
 import io.mywallet.app_air.icons.R
 import io.mywallet.app_air.uicomponents.AnimationConstants
@@ -52,6 +49,7 @@ import io.mywallet.app_air.uicomponents.commonViews.cardMotion.CardCarouselTrans
 import io.mywallet.app_air.uicomponents.commonViews.cardMotion.CardPressInteraction
 import io.mywallet.app_air.uicomponents.commonViews.cardMotion.CardPressSurfaceView
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
+import io.mywallet.app_air.uicomponents.extensions.captureHardwareImage
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.exactly
 import io.mywallet.app_air.uicomponents.extensions.getLocationInWindow
@@ -62,7 +60,9 @@ import io.mywallet.app_air.uicomponents.helpers.ClipboardHelpers
 import io.mywallet.app_air.uicomponents.helpers.HapticType
 import io.mywallet.app_air.uicomponents.helpers.Haptics
 import io.mywallet.app_air.uicomponents.helpers.NftGradientHelpers
+import io.mywallet.app_air.uicomponents.helpers.ScrollLockHost
 import io.mywallet.app_air.uicomponents.helpers.TiltSensorManager
+import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.adaptiveFontSize
 import io.mywallet.app_air.uicomponents.helpers.typeface
@@ -120,10 +120,12 @@ import io.mywallet.app_air.walletcore.stores.BalanceStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.NftStore
 import io.mywallet.app_air.walletcore.stores.RestrictedFeature
+import io.mywallet.app_air.walletcore.stores.TokenStore
+import io.mywallet.uihome.home.views.header.seasonal.GarlandTouch
+import io.mywallet.uihome.home.views.header.seasonal.NewYearGarlandView
 import io.mywallet.uihome.home.views.header.seasonal.SeasonalOverlayView
 import java.math.BigInteger
 import java.math.RoundingMode
-import kotlin.concurrent.thread
 import kotlin.math.absoluteValue
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -140,36 +142,6 @@ class WalletCardView(
     companion object {
         const val EXPANDED_RADIUS = 26
         const val COLLAPSED_RADIUS = 4.5f
-
-        // Every card shows the same placeholder; one decode serves all of them.
-        private var cardPlaceholderState: Drawable.ConstantState? = null
-
-        /** Decodes the placeholder off the main thread when the active card will need it. */
-        fun prefetchCardPlaceholder(context: Context) {
-            val accountId = WGlobalStorage.getActiveAccountId() ?: return
-            if (cardPlaceholderState != null ||
-                WGlobalStorage.getCardBackgroundNft(accountId) == null
-            ) {
-                return
-            }
-            val appContext = context.applicationContext
-            thread(name = "CardPlaceholder") {
-                val state = appContext
-                    .getDrawableCompat(io.mywallet.app_air.uicomponents.R.drawable.img_card)
-                    ?.constantState ?: return@thread
-                Handler(Looper.getMainLooper()).post {
-                    if (cardPlaceholderState == null) cardPlaceholderState = state
-                }
-            }
-        }
-    }
-
-    private fun cardPlaceholder(): Drawable? {
-        val state = cardPlaceholderState
-            ?: context.getDrawableCompat(io.mywallet.app_air.uicomponents.R.drawable.img_card)
-                ?.constantState
-                ?.also { cardPlaceholderState = it }
-        return state?.newDrawable(resources)?.mutate()
     }
 
     data class BalanceChange(val text: String?, val isPositive: Boolean)
@@ -209,22 +181,12 @@ class WalletCardView(
         set(value) {
             if (field == value) return
             field = value
+            updateSurfaceFlattening()
             updateCardEffects()
         }
 
     private var isHomeVisible = true
     private var areEffectsSuspended = false
-    private var isReparenting = false
-
-    fun setReparenting(reparenting: Boolean) {
-        isReparenting = reparenting
-        artworkView.preserveFadeOnReparent = reparenting
-        if (reparenting && isAccountScrolling) {
-            pressInteraction.pauseForReparent()
-        } else if (!reparenting) {
-            pressInteraction.resumeAfterReparent()
-        }
-    }
 
     // PRIVATE VARIABLES ///////////////////////////////////////////////////////////////////////////
     var account: MAccount? = null
@@ -237,11 +199,12 @@ class WalletCardView(
     var statusViewState: UpdateStatusView.State = UpdateStatusView.State.Updated("")
         private set
 
-    var isBalanceRefreshing = false
+    var isBalanceLoading = false
         set(value) {
             if (field == value) return
             field = value
-            updateBalanceLoadingState()
+            updateGlareState()
+            balanceViewMaskWrapper.isLoading = value
         }
 
     private val cardFullWidth: Int
@@ -585,6 +548,7 @@ class WalletCardView(
 
     private val seasonalOverlayView = SeasonalOverlayView(context).apply {
         id = generateViewId()
+        captureCard = { onResult -> clippedContainer.captureHardwareImage(onResult) }
     }
 
     private val promoOverlayView = PromoCardOverlayView(context).apply {
@@ -656,21 +620,28 @@ class WalletCardView(
         clipToPadding = true
     }
 
+    private val surfaceContainer = CardSurfaceContainer(context).apply {
+        addView(clippedContainer)
+        // Out of the card's rounded clip, so a bulb that flies up over the card's edges stays whole
+        addView(seasonalOverlayView)
+        promoOverlayView.clipChildren = false
+        addView(
+            promoOverlayView,
+            FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END)
+        )
+    }
+
     private val contentView: CardPressSurfaceView by lazy {
         val v = CardPressSurfaceView(context).apply {
             clipChildren = false
             clipToPadding = false
             setPadding(1, 1, 1, 1)
+            onPoseChange = ::updateSurfaceFlattening
         }
-        val maxBottomContainerWidth = max(240.dp, window.windowView.width - 100.dp)
 
         clippedContainer.addView(img, LayoutParams(MATCH_PARENT, MATCH_PARENT))
         clippedContainer.addView(artworkView, LayoutParams(MATCH_PARENT, MATCH_PARENT))
         clippedContainer.addView(shiningView, LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        clippedContainer.addView(
-            seasonalOverlayView,
-            LayoutParams(MATCH_CONSTRAINT, MATCH_CONSTRAINT)
-        )
         clippedContainer.addView(miniPlaceholders)
         clippedContainer.addView(balanceViewContainer, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         clippedContainer.addView(balanceChangeLabel, LayoutParams(WRAP_CONTENT, 28.dp))
@@ -678,14 +649,13 @@ class WalletCardView(
         clippedContainer.addView(balanceChangeSkeletonView, LayoutParams(134.dp, 28.dp))
         clippedContainer.addView(
             bottomViewContainer,
-            LayoutParams(maxBottomContainerWidth, WRAP_CONTENT)
+            LayoutParams(bottomViewContainerWidth(window.windowView.width), WRAP_CONTENT)
         )
         clippedContainer.addView(mintIcon, LayoutParams(40.dp, 40.dp))
 
         clippedContainer.setConstraints {
             allEdges(img)
             allEdges(artworkView)
-            allEdges(seasonalOverlayView)
             toCenterX(miniPlaceholders)
             toTop(miniPlaceholders)
             toTop(balanceViewContainer)
@@ -700,14 +670,10 @@ class WalletCardView(
             toEnd(mintIcon, 4f)
         }
 
-        v.addView(clippedContainer, LayoutParams(MATCH_CONSTRAINT, MATCH_CONSTRAINT))
-        promoOverlayView.clipChildren = false
-        v.addView(promoOverlayView, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        v.addView(surfaceContainer, LayoutParams(MATCH_CONSTRAINT, MATCH_CONSTRAINT))
 
         v.setConstraints {
-            allEdges(clippedContainer)
-            toTop(promoOverlayView)
-            toEnd(promoOverlayView)
+            allEdges(surfaceContainer)
         }
 
         v.post {
@@ -805,30 +771,24 @@ class WalletCardView(
     }
 
     override fun onDetachedFromWindow() {
-        if (!isReparenting || !isAccountScrolling) {
-            pressInteraction.reset()
-            stopSensorListening()
-        }
+        releaseGarlandTouch()
+        resetPress()
+        stopSensorListening()
         super.onDetachedFromWindow()
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
-        if (!hasWindowFocus && (!isReparenting || !isAccountScrolling)) pressInteraction.reset()
+        if (!hasWindowFocus) resetPress()
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         pressInteraction.onLayout()
         if (changed) {
-            val correction = carouselTransform.update(
-                carouselPosition.toDouble(),
-                width.toDouble(),
-                height.toDouble(),
-                carouselEnabled
-            ).toFloat()
-            translationX += correction - carouselEdgeCorrection
-            carouselEdgeCorrection = correction
+            val oldCorrection = carouselEdgeCorrection
+            updateCarouselTransform(width, height)
+            translationX += carouselEdgeCorrection - oldCorrection
         }
     }
 
@@ -843,7 +803,7 @@ class WalletCardView(
                     currentTiltX,
                     currentTiltY
                 )
-            val colors = cardNft?.metadata?.mwCardColors ?: return@let
+            val colors = cardNft?.metadata?.mywalletCardColors ?: return@let
             setLabelColors(colors.first, colors.second, drawGradient = true)
             return
         } ?: run {
@@ -857,7 +817,7 @@ class WalletCardView(
     }
 
     fun onDestroy() {
-        pressInteraction.reset()
+        resetPress()
         stopSensorListening()
         artworkView.onSurfaceFrame = null
         balanceViewContainer.setHeroActive(false)
@@ -867,7 +827,7 @@ class WalletCardView(
     }
 
     private fun startSensorListening() {
-        if (android.os.Build.VERSION.SDK_INT >= 33 && cardNft?.isMwCard != false) return
+        if (android.os.Build.VERSION.SDK_INT >= 33 && cardNft?.isMyWalletCard != false) return
         if (isSensorListening ||
             !isAttachedToWindow ||
             headerMode != HomeHeaderView.Mode.Expanded ||
@@ -890,6 +850,8 @@ class WalletCardView(
         balanceViewContainer.setHeroTouch(null, null)
         balanceChangeLabel.setHeroTouch(null, null)
         pressInteraction.deactivate(animated = !immediate)
+        // A returning press reports no poses, so the garland settles at once
+        seasonalOverlayView.setCardTilt(0f, 0f)
     }
 
     private fun shouldAnimatePressReturn(): Boolean =
@@ -909,14 +871,27 @@ class WalletCardView(
         val retain = isAttachedToWindow && !areEffectsSuspended &&
             account != null && !isInGoneState
         artworkView.setEffectsActive(false, fadeOut = fadeOut, retainPausedSurface = retain)
-        if (!wasActive && !isReparenting) {
+        if (!wasActive) {
             removeSensorAndPress(immediate = !shouldAnimatePressReturn())
         }
     }
 
+    // Drops the press at once, and the garland's tilt with it
+    private fun resetPress() {
+        pressInteraction.reset()
+        seasonalOverlayView.setCardTilt(0f, 0f)
+    }
+
     private fun updateCardEffects() {
-        // Lets a stopped clock on the mint wand move again
-        mintIcon.invalidate()
+        // Lets a stopped clock on the mint wand move again. A wand without a clock would only draw the card again.
+        if (mintIcon.drawable is MintingWandDrawable) mintIcon.invalidate()
+        // The garland stops where it is while the card is hidden, collapsed or scrolled
+        seasonalOverlayView.isGarlandPaused = !isAttachedToWindow || isInGoneState || isOffScreen ||
+            isAccountScrolling || !isHomeVisible || areEffectsSuspended ||
+            mode == HomeHeaderView.Mode.Collapsed
+        if (::balanceViewMaskWrapper.isInitialized) {
+            balanceViewMaskWrapper.isHeld = isAccountScrolling
+        }
         val privacyActive = isAttachedToWindow && isHomeVisible && !isInGoneState && !isOffScreen &&
             !isAccountScrolling && !areEffectsSuspended && account != null
         balanceViewContainer.setHeroActive(privacyActive)
@@ -939,7 +914,10 @@ class WalletCardView(
         balanceViewContainer.contentView.maxAllowedWidth = balanceView.containerWidth
         balanceViewContainer.contentView.updateScale()
         balanceViewMaskWrapper.setupLayout(parentWidth = parentWidth)
+        bottomViewContainer.updateLayoutParams { width = bottomViewContainerWidth(parentWidth) }
     }
+
+    private fun bottomViewContainerWidth(parentWidth: Int): Int = max(240.dp, parentWidth - 100.dp)
 
     fun updatePositions(
         balanceY: Float,
@@ -1004,41 +982,32 @@ class WalletCardView(
         animated: Boolean,
         currency: MBaseCurrency = WalletCore.baseCurrency
     ): BalanceChange {
-        isBalanceChangePositive =
-            balance != null && balance24h != null &&
-            balance > 0 && balance24h > 0 && balance > balance24h
-        var balanceChangeString: String? = null
-        balance?.let {
-            balance24h?.let {
-                if (balance > 0) {
-                    val changeValue = balance - balance24h
-                    if (changeValue.isFinite()) {
-                        val balanceChangeValueString = (changeValue.absoluteValue).toString(
-                            currency.decimalsCount,
-                            currency.sign,
-                            currency.decimalsCount,
-                            true
-                        )
-                        val balanceChangeSign =
-                            if (balance - balance24h >= 0) "+$signSpace" else "-$signSpace"
-                        val balanceChangePercentString =
-                            if (balance24h ==
-                                0.0
-                            ) {
-                                ""
-                            } else {
-                                val balanceChangePercent =
-                                    kotlin.math.abs(
-                                        ((balance - balance24h) / balance24h * 10000)
-                                            .roundToInt() / 100f
-                                    ).withLocalizedNumbers
-                                "$balanceChangeSign$balanceChangePercent% · "
-                            }
-                        balanceChangeString =
-                            "\u202D$balanceChangePercentString$balanceChangeValueString"
-                    }
+        // Open positions can leave either total at zero or less, as their equity can be: the signed difference tells a
+        // gain from a loss, and a baseline of zero or less has no meaningful percent. An empty wallet shows no change.
+        val isEmptyWallet = balance == 0.0 && balance24h == 0.0
+        val changeValue = balance24h?.let { balance?.minus(it) }
+            ?.takeIf { it.isFinite() && !isEmptyWallet }
+        isBalanceChangePositive = changeValue != null && changeValue > 0
+        val balanceChangeString = if (changeValue != null) {
+            val balanceChangeValueString = changeValue.absoluteValue.toString(
+                currency.decimalsCount,
+                currency.sign,
+                currency.decimalsCount,
+                true
+            )
+            val balanceChangeSign = if (changeValue >= 0) "+$signSpace" else "-$signSpace"
+            val balanceChangePercentString =
+                if (balance24h <= 0) {
+                    balanceChangeSign
+                } else {
+                    val balanceChangePercent =
+                        kotlin.math.abs((changeValue / balance24h * 10000).roundToInt() / 100f)
+                            .withLocalizedNumbers
+                    "$balanceChangeSign$balanceChangePercent% · "
                 }
-            }
+            "\u202D$balanceChangePercentString$balanceChangeValueString"
+        } else {
+            null
         }
         updateBalanceChange(balanceChangeString, animated)
         return BalanceChange(balanceChangeString, isBalanceChangePositive)
@@ -1149,15 +1118,12 @@ class WalletCardView(
         if (statusViewState == value) return
         statusViewState = value
         updateContentAlpha(animated)
-        updateBalanceLoadingState()
     }
 
-    private fun updateBalanceLoadingState() {
-        if (::balanceViewMaskWrapper.isInitialized) {
-            updateGlareState()
-            balanceViewMaskWrapper.isLoading =
-                isBalanceRefreshing || statusViewState == UpdateStatusView.State.Updating ||
-                statusViewState == UpdateStatusView.State.WaitingForNetwork
+    fun accountRenamed(accountName: String) {
+        account?.name = accountName
+        if (showWalletNameInFooter) {
+            walletNameLabel.text = accountName
         }
     }
 
@@ -1167,7 +1133,9 @@ class WalletCardView(
 
     fun updateAccountData(account: MAccount?, initialBalance: BalanceSnapshot?) {
         if (showWalletNameInFooter) {
-            walletNameLabel.text = account?.name.orEmpty()
+            val name = account?.name.orEmpty()
+            // The same text would still draw the card again, and a swipe binds every card halfway
+            if (walletNameLabel.text.toString() != name) walletNameLabel.text = name
         }
         if (account == null) {
             artworkView.setMotionOwner(null)
@@ -1215,15 +1183,14 @@ class WalletCardView(
     fun updateCardImage() {
         cardNft =
             account?.accountId?.let { accountId ->
-                WGlobalStorage.getCardBackgroundNft(accountId)
-                    ?.let { ApiNft.fromJson(it) }
+                NftStore.cardBackground(accountId)
             }
         nftGradientHelpers = cardNft?.let { NftGradientHelpers(it) }
-        artworkView.setNft(cardNft)
+        artworkView.setNft(cardNft, accountId = account?.accountId)
         updateTheme()
 
         if (cardNft == null) {
-            if (ApplicationContextHolder.isGramApp) {
+            if (ApplicationContextHolder.isGramWallet) {
                 img.clear()
                 img.isInvisible = true
             } else {
@@ -1245,13 +1212,12 @@ class WalletCardView(
         img.isVisible = true
         shiningView.visibility =
             if (android.os.Build.VERSION.SDK_INT >= 33 &&
-                cardNft?.isMwCard == true
+                cardNft?.isMyWalletCard == true
             ) {
                 GONE
             } else {
                 VISIBLE
             }
-        img.hierarchy.setPlaceholderImage(cardPlaceholder())
         img.set(Content.ofUrl(cardNft?.metadata?.cardImageUrl(false) ?: ""))
     }
 
@@ -1285,6 +1251,18 @@ class WalletCardView(
     private var particleTouchX = 0f
     private var particleTouchY = 0f
     private val playHitMatrix = Matrix()
+
+    // Whether the current touch began on the garland, which then takes the whole of it
+    private var isGarlandTouch = false
+
+    // Whether the card hands that touch to the garland itself, past the views over it, rather
+    // than through them, as it does when the garland took the touch down by itself
+    private var isGarlandTouchDirect = false
+    private val garlandHitPoint = FloatArray(2)
+
+    // The scroll locks a garland touch holds, so neither the card carousel nor the tabs and the
+    // lists around it take the drag over
+    private val garlandScrollLockReleases = ArrayList<() -> Unit>()
     private val playHitPoint = FloatArray(2)
     var canBeginCardPlay: () -> Boolean = { true }
     val isCardPlaying: Boolean get() = pressInteraction.isPlaying
@@ -1315,11 +1293,14 @@ class WalletCardView(
             onPlayBegan = {
                 Haptics.playCardHold(this)
                 updateParticleTouch()
+                updateSurfaceFlattening()
             },
             onPose = { x, y, strength ->
                 pressTiltX = x
                 pressTiltY = y
                 pressStrength = strength
+                // A press takes the side under the finger away from the viewer, in screen axes
+                seasonalOverlayView.setCardTilt(x, y)
                 artworkView.setLightTilt(currentTiltX + x, currentTiltY + y, strength)
                 val angle = Math.PI / 15
                 val rx = kotlin.math.asin((x * kotlin.math.sin(angle)).coerceIn(-1.0, 1.0))
@@ -1356,16 +1337,43 @@ class WalletCardView(
         carouselHeight = targetHeight
         carouselPosition = position
         carouselEnabled = enabled
-        val correction = carouselTransform.update(
-            position.toDouble(),
-            targetWidth.toDouble(),
-            targetHeight.toDouble(),
-            enabled
-        )
-        carouselEdgeCorrection = correction.toFloat()
+        updateCarouselTransform(targetWidth, targetHeight)
         invalidate()
-        return correction.toFloat()
+        return carouselEdgeCorrection
     }
+
+    private fun updateCarouselTransform(width: Int, height: Int) {
+        carouselEdgeCorrection = carouselTransform.update(
+            carouselPosition.toDouble(),
+            width.toDouble(),
+            height.toDouble(),
+            carouselEnabled
+        ).toFloat()
+        updateSurfaceFlattening()
+    }
+
+    // From the first tilt under a finger, which may start a swipe. A card that the finger rests on and plays with draws
+    // as it is, since a layer in perspective shows its text a bit softer.
+    private fun updateSurfaceFlattening() {
+        val isInCarousel = isAccountScrolling || !carouselTransform.projection.isIdentity
+        val isPressed = contentView.isTilted && !pressInteraction.isPlaying
+        surfaceContainer.isFlattened = isInCarousel || isPressed
+        // The art stands still in the carousel. Art over the edges stays out of the layer, except on a card that the
+        // carousel fades: the system would draw the whole card into a layer there, and cut the art too.
+        surfaceContainer.isArtFlattened = isInCarousel && (alpha < 1f || !hasArtOverTopEdge)
+    }
+
+    override fun setAlpha(alpha: Float) {
+        super.setAlpha(alpha)
+        updateSurfaceFlattening()
+    }
+
+    // A card that draws as one layer needs no buffer of its own for its alpha
+    override fun hasOverlappingRendering(): Boolean = !surfaceContainer.isSingleLayer
+
+    /** Whether art shows over the top edge of the card */
+    val hasArtOverTopEdge: Boolean
+        get() = seasonalOverlayView.isOverTopEdge || promoOverlayView.isVisible
 
     override fun dispatchDraw(canvas: Canvas) {
         val save = canvas.save()
@@ -1386,6 +1394,24 @@ class WalletCardView(
     }
 
     private fun dispatchCardTouch(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            releaseGarlandTouch()
+            if (isGarlandAtCardPoint(ev.x, ev.y)) beginGarlandTouch(ev, isDirect = true)
+        }
+        // A touch that begins on the garland is the card's to the end, whatever the garland makes
+        // of it: the card neither tilts nor presses under it, and no swipe between the cards or
+        // the tabs or scroll of the page takes it over
+        if (isGarlandTouch) {
+            if (isGarlandTouchDirect) dispatchToGarland(ev) else super.dispatchTouchEvent(ev)
+            if (ev.actionMasked == MotionEvent.ACTION_UP ||
+                ev.actionMasked == MotionEvent.ACTION_CANCEL
+            ) {
+                releaseGarlandTouch()
+            } else {
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            return true
+        }
         if (ev.actionMasked == MotionEvent.ACTION_DOWN ||
             ev.actionMasked == MotionEvent.ACTION_MOVE
         ) {
@@ -1416,6 +1442,12 @@ class WalletCardView(
         }
         if (wasPlaying || pressInteraction.isPlaying) return true
         val handled = super.dispatchTouchEvent(ev)
+        // The garland took a touch that the check above missed: it is the garland's alone from now
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && seasonalOverlayView.isGarlandTouched) {
+            beginGarlandTouch(ev, isDirect = false)
+            releasePress(immediate = true, cancelled = true)
+            return true
+        }
         return handled || observed
     }
 
@@ -1430,22 +1462,22 @@ class WalletCardView(
             particleTouchY - contentView.y,
             playHitPoint
         )
-        val dx = surfaceLightX * (3.5f * 1.1f).dp
-        val dy = surfaceLightY * (3.5f * 1.1f).dp
+        val dx = surfaceContainer.x + clippedContainer.x + surfaceLightX * (3.5f * 1.1f).dp
+        val dy = surfaceContainer.y + clippedContainer.y + surfaceLightY * (3.5f * 1.1f).dp
         balanceViewContainer.setHeroTouch(
-            playHitPoint[0] - clippedContainer.x - balanceViewContainer.x - dx,
-            playHitPoint[1] - clippedContainer.y - balanceViewContainer.y - dy
+            playHitPoint[0] - balanceViewContainer.x - dx,
+            playHitPoint[1] - balanceViewContainer.y - dy
         )
         balanceChangeLabel.setHeroTouch(
-            playHitPoint[0] - clippedContainer.x - balanceChangeLabel.x - dx,
-            playHitPoint[1] - clippedContainer.y - balanceChangeLabel.y - dy
+            playHitPoint[0] - balanceChangeLabel.x - dx,
+            playHitPoint[1] - balanceChangeLabel.y - dy
         )
     }
 
     private fun isPlayControlAt(view: View, x: Float, y: Float): Boolean {
         if (view.isLongClickable || view is Button || view is ImageButton ||
             (view is WMultichainAddressLabel && view.onLongPressChain != null) ||
-            view === mintIcon || view === promoOverlayView
+            view === mintIcon
         ) {
             return true
         }
@@ -1453,6 +1485,10 @@ class WalletCardView(
         for (index in view.childCount - 1 downTo 0) {
             val child = view.getChildAt(index)
             if (child.visibility != VISIBLE || child.alpha <= 0f) continue
+            // The seasonal overlay covers the whole card over the balance but takes only the
+            // touches on the garland's parts, which never reach the press, so the controls
+            // under it decide
+            if (child === seasonalOverlayView) continue
             playHitPoint[0] = x + view.scrollX - child.left
             playHitPoint[1] = y + view.scrollY - child.top
             if (child === contentView) {
@@ -1464,17 +1500,121 @@ class WalletCardView(
             val childX = playHitPoint[0]
             val childY = playHitPoint[1]
             if (childX >= 0f && childX < child.width && childY >= 0f && childY < child.height) {
+                // The promotion's artwork covers the whole card but only its mascot opens the
+                // promotion, so elsewhere the controls under it decide, as on iOS
+                if (child === promoOverlayView) {
+                    if (promoOverlayView.isMascotAt(childX, childY)) return true
+                    continue
+                }
                 return isPlayControlAt(child, childX, childY)
             }
         }
         return false
     }
 
+    /** Whether a touch at this point of the card, in its own coordinates, goes to the garland */
+    fun isGarlandTouchAt(x: Float, y: Float): Boolean {
+        if (!isShown || alpha <= 0f) return false
+        if (carouselTransform.projection.isIdentity) return isGarlandAtCardPoint(x, y)
+        playHitPoint[0] = x
+        playHitPoint[1] = y
+        carouselTransform.inverse.mapPoints(playHitPoint)
+        return isGarlandAtCardPoint(playHitPoint[0], playHitPoint[1])
+    }
+
+    // Takes a point past the carousel projection, as the touch has it in [dispatchCardTouch]
+    private fun isGarlandAtCardPoint(x: Float, y: Float): Boolean {
+        if (mode == HomeHeaderView.Mode.Collapsed) return false
+        // The promotion's mascot lies under the garland but opens the promotion
+        if (promoOverlayView.isVisible && promoOverlayView.alpha > 0f &&
+            mapDown(promoOverlayView, x, y, garlandHitPoint) &&
+            promoOverlayView.isMascotAt(garlandHitPoint[0], garlandHitPoint[1])
+        ) {
+            return false
+        }
+        val garland = mapToGarland(x, y, garlandHitPoint) ?: return false
+        var view: View = garland
+        while (view !== this) {
+            if (view.visibility != VISIBLE || view.alpha <= 0f) return false
+            view = view.parent as? View ?: return false
+        }
+        return garland.isGarlandAt(garlandHitPoint[0], garlandHitPoint[1])
+    }
+
+    // Takes the touch for the garland and keeps the card carousel, the tabs and the lists around
+    // the card from taking it over. A scroll lock that is refused, as while the tabs settle, takes
+    // neither the touch nor the other locks away, since the carousel and the tabs ask
+    // [GarlandTouch] before they take a drag over.
+    private fun beginGarlandTouch(ev: MotionEvent, isDirect: Boolean) {
+        isGarlandTouch = true
+        isGarlandTouchDirect = isDirect
+        GarlandTouch.begin(ev.downTime)
+        var ancestor = parent
+        while (ancestor is View) {
+            if (ancestor is ScrollLockHost) {
+                ancestor.acquireScrollLock()?.let { garlandScrollLockReleases.add(it) }
+            }
+            ancestor = ancestor.parent
+        }
+        parent?.requestDisallowInterceptTouchEvent(true)
+    }
+
+    private fun releaseGarlandTouch() {
+        if (isGarlandTouch) GarlandTouch.end()
+        isGarlandTouch = false
+        isGarlandTouchDirect = false
+        garlandScrollLockReleases.forEach { it() }
+        garlandScrollLockReleases.clear()
+    }
+
+    // Hands the touch to the garland at the point under its first finger, the one the garland
+    // follows, whatever lies over the garland and wherever the finger goes
+    private fun dispatchToGarland(ev: MotionEvent) {
+        val garland = mapToGarland(ev.getX(0), ev.getY(0), garlandHitPoint) ?: return
+        val mapped = MotionEvent.obtain(ev)
+        try {
+            mapped.offsetLocation(garlandHitPoint[0] - ev.getX(0), garlandHitPoint[1] - ev.getY(0))
+            garland.dispatchTouchEvent(mapped)
+        } finally {
+            mapped.recycle()
+        }
+    }
+
+    // Maps a point of the card onto the garland, or gives null when the card has no garland
+    private fun mapToGarland(x: Float, y: Float, out: FloatArray): NewYearGarlandView? {
+        val garland = seasonalOverlayView.garlandView ?: return null
+        return garland.takeIf { mapDown(it, x, y, out) }
+    }
+
+    // Maps a point of the card onto a view inside it the way a touch goes down to it, past the
+    // bounds of the views on the way
+    private fun mapDown(target: View, x: Float, y: Float, out: FloatArray): Boolean {
+        out[0] = x
+        out[1] = y
+        var group: ViewGroup = this
+        while (true) {
+            var child: View = target
+            while (child.parent !== group) child = child.parent as? View ?: return false
+            out[0] += group.scrollX - child.left
+            out[1] += group.scrollY - child.top
+            if (!child.matrix.isIdentity && child.matrix.invert(playHitMatrix)) {
+                playHitMatrix.mapPoints(out)
+            }
+            if (child === contentView) contentView.mapHostPoint(out[0], out[1], out)
+            if (child === target) return true
+            group = child as? ViewGroup ?: return false
+        }
+    }
+
     internal fun releasePress(immediate: Boolean = false, cancelled: Boolean = false) {
         balanceViewContainer.setHeroTouch(null, null)
         balanceChangeLabel.setHeroTouch(null, null)
         artworkView.releaseShine(cancelled || immediate)
-        if (immediate) pressInteraction.reset() else pressInteraction.release(cancelled)
+        if (immediate) {
+            resetPress()
+        } else {
+            pressInteraction.release(cancelled)
+        }
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean =
@@ -1504,6 +1644,7 @@ class WalletCardView(
         if (mode == HomeHeaderView.Mode.Collapsed) return
         stopSensorListening()
         mode = HomeHeaderView.Mode.Collapsed
+        updateCardEffects()
         updateContentAlpha(animated)
         if (animated) {
             miniPlaceholders.alpha = 0f
@@ -1527,6 +1668,7 @@ class WalletCardView(
         if (this.currentRadius == radius) return
         this.currentRadius = radius
         clippedContainer.setBackgroundColor(Color.TRANSPARENT, radius, true)
+        seasonalOverlayView.cornerRadius = radius
         img.setBackgroundColor(Color.TRANSPARENT, radius, true)
         img.defaultRounding = Content.Rounding.Radius(radius)
         shiningView.radius = radius
@@ -1639,6 +1781,8 @@ class WalletCardView(
         _primaryColor = primaryColor
         _secondaryColor = secondaryColor
         _drawGradient = drawGradient
+        // Dark labels stand on a light card
+        seasonalOverlayView.isOnLightCard = ColorUtils.calculateLuminance(primaryColor) < 0.5
         if (::balanceViewMaskWrapper.isInitialized) {
             applyMaskColors(primaryColor)
         }
@@ -1799,17 +1943,11 @@ class WalletCardView(
                 MBaseCurrency.TON
             ).map {
                 val totalBalance =
-                    BalanceStore.calcTotalBalanceInBaseCurrency(account.accountId, it)?.total
+                    BalanceStore.calcTotalBalanceInBaseCurrency(account.accountId, it)
                 WMenuPopup.Item(
                     WMenuPopup.Item.Config.SelectableItem(
                         title = it.currencyName,
-                        subtitle = totalBalance?.toString(
-                            decimals = 9,
-                            currency = it.sign,
-                            currencyDecimals = 9,
-                            smartDecimals = true,
-                            rounding = RoundingMode.DOWN
-                        ),
+                        subtitle = totalBalance?.let { balance -> formatMenuBalance(balance, it) },
                         isSelected = WalletCore.baseCurrency.currencySymbol == it.currencySymbol
                     ),
                     false
@@ -1825,6 +1963,29 @@ class WalletCardView(
             windowBackgroundStyle = windowBackgroundStyle,
             backdropStyle = backdropStyle
 
+        )
+    }
+
+    // A balance below one rounding step of its currency, such as $0.40, keeps two significant
+    // digits instead of zero
+    private fun formatMenuBalance(
+        balance: BalanceStore.TotalBalanceResult,
+        currency: MBaseCurrency
+    ): String? {
+        val rate = TokenStore.currencyRates?.get(currency.currencyCode)
+        val rounded = rate?.let { currency.roundBalance(usd = balance.totalUsd, rate = it) }
+            ?: return balance.total.toString(
+                decimals = 9,
+                currency = currency.sign,
+                currencyDecimals = 9,
+                smartDecimals = true,
+                rounding = RoundingMode.DOWN
+            )
+        return rounded.unscaledValue().toString(
+            decimals = currency.amountDecimals,
+            currency = currency.sign,
+            currencyDecimals = currency.amountDecimals,
+            showPositiveSign = false
         )
     }
 
@@ -1847,7 +2008,7 @@ class WalletCardView(
                 .replace("%chain%", chain.displayName)
         }
         Haptics.play(this, HapticType.LIGHT_TAP)
-        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        ToastHelper.showCopied(context, text)
     }
 
     private fun copyAddressToClipboard(address: String, chain: MBlockchain) {
@@ -1857,7 +2018,7 @@ class WalletCardView(
         val text = LocaleController.getString("%chain% Address Copied")
             .replace("%chain%", chain.displayName)
         Haptics.play(this, HapticType.LIGHT_TAP)
-        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        ToastHelper.showCopied(context, text)
     }
 
     private fun makeChainIconStackDrawable(chains: List<MBlockchain>): BitmapDrawable {

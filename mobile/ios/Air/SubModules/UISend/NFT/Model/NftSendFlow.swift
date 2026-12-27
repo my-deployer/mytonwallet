@@ -113,7 +113,7 @@ struct NftSendFlow: Sendable {
             (submission.totalRealFee ?? 0) / BigInt(totalUnitCount)
         var pendingNfts = submission.nfts
         var activityIds: [String] = []
-        return .custom { operationContext in
+        return .custom(chain: submission.chain) { operationContext in
             while let nft = pendingNfts.first {
                 let completedUnitCount =
                     totalUnitCount - pendingNfts.count

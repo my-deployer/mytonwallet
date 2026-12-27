@@ -14,6 +14,7 @@ object FrescoInitializer {
         // Fresco native library, and Fresco would crash loading it on its first image.
         val useNativeCode = isNativeLibraryAvailable()
         val configBuilder = ImagePipelineConfig.newBuilder(applicationContext)
+            .setNetworkFetcher(CardImageNetworkFetcher())
         imageDecoderConfig?.let { configBuilder.setImageDecoderConfig(it) }
         if (!useNativeCode) {
             configBuilder.setMemoryChunkType(MemoryChunkType.BUFFER_MEMORY)

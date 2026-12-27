@@ -60,7 +60,7 @@ class ExploreTrendingItemCell(
     private val thumbImageView = WCustomImageView(context).apply {
         defaultRounding = Content.Rounding.Radius(12f.dp)
         site.iconUrl?.let {
-            set(Content.ofUrl(it))
+            set(Content.ofIcon(it))
         }
     }
 

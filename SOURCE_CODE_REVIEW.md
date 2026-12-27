@@ -43,11 +43,13 @@ rest of the application.
 
 ## First-party code in `src/lib`
 
-`blue-diamond`, `fasterdom`, `mediaWorker`, `offscreen-canvas`, `teact`, `tlottie` (except its `.wasm` files) and
-`tonConnectFriendlyPatch.js` are our own code. `teact` and `fasterdom` started as a copy of the same modules of
-[Telegram Web A](https://github.com/Ajaxy/telegram-tt).
+`blue-diamond`, `fasterdom`, `mediaWorker`, `offscreen-canvas`, `teact`, `tinyasr` (except its `.wasm` file and
+`LICENSE`), `tlottie` (except its `.wasm` files) and `tonConnectFriendlyPatch.js` are our own code. `teact` and
+`fasterdom` started as a copy of the same modules of [Telegram Web A](https://github.com/Ajaxy/telegram-tt).
 
 ## Compiled binaries
+
+### tlottie
 
 Both files are builds of [dkaraush/tlottie at `c461cd5`](https://github.com/dkaraush/tlottie/tree/c461cd5c295b1abb9b4e8cd62bd875d9b4d676e3)
 (MIT), a Lottie renderer written in Rust. The worker loads the SIMD build where the browser supports WebAssembly
@@ -71,3 +73,29 @@ cmp /tmp/tlottie/tlottie-scalar.wasm src/lib/tlottie/tlottie-scalar.wasm
 The script installs Rust 1.96.0 with the `wasm32-unknown-unknown` target, checks out the commit above and builds
 its `wasm` feature with the size-optimized `release-size` profile. The modules have no JavaScript glue:
 `src/lib/tlottie/tlottie.worker.ts` loads one with `WebAssembly.instantiate` and calls its exports directly.
+
+### tinyasr
+
+The file is an unmodified copy of
+[`web/tinyasr.wasm` in dkaraush/tinyasr at `25cfa0b`](https://github.com/dkaraush/tinyasr/blob/25cfa0b2a486b4f72b5fd59fdd8c86367a8870b6/web/tinyasr.wasm)
+(GPL-3.0-or-later, the license text is in `src/lib/tinyasr/LICENSE`; the author's permission for our applications is
+recorded in `src/lib/tinyasr/NOTICE`), a speech recognizer written in Rust. The web and desktop apps use it for
+dictation. The extensions have no dictation, and their packages do not contain this file.
+
+| File | Build | SHA-256 |
+|------|-------|---------|
+| `src/lib/tinyasr/tinyasr.wasm` | WebAssembly SIMD enabled, one thread | `ef3850040ecbe7a8bddca33b6329f5614d516246224b0dbefcd0df827918c3cf` |
+
+The compiler embeds source paths in the module, so the script below builds in `/home/uriel`, the directory of the
+library's author, and stops if it exists. Run it as root in a fresh x86_64 Linux container with git and
+[rustup](https://rustup.rs) installed.
+
+```sh
+mkdir /tmp/tinyasr
+bash deploy/tinyasr_build.sh /tmp/tinyasr
+cmp /tmp/tinyasr/tinyasr.wasm src/lib/tinyasr/tinyasr.wasm
+```
+
+The script installs Rust 1.97.1 with the `wasm32-unknown-unknown` target, checks out the commit above and builds its
+`web/wasm` crate. The module has no JavaScript glue: `src/lib/tinyasr/tinyasr.worker.ts` instantiates it and calls its
+exports directly.

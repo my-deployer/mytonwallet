@@ -5,7 +5,7 @@ import { beginCell, contractAddress, Dictionary } from '@ton/core';
 
 import type { StakingPoolConfig } from './StakingPool';
 
-import { readCellOpt } from '../util';
+import { readCellOpt } from '../../util/other';
 import { Dividers } from './imports/constants';
 
 export type UserRewardsDictValue = {

@@ -32,6 +32,21 @@ internal fun MApiPerpsDepositAsset.balance(accountId: String?): BigDecimal? {
     return BigDecimal(units, token.decimals)
 }
 
+/**
+ * The wallet's token an order can take that is worth the most, when it is worth more than the [usdc]
+ * that pays otherwise, from the wallet or the Futures balance; the wallet's own USDC row is not
+ * among them
+ */
+internal fun List<MApiPerpsDepositAsset>.findLargerThanUsdc(
+    accountId: String?,
+    usdc: BigDecimal
+): MApiPerpsDepositAsset? = asSequence()
+    .filterNot { it.isArbitrumUsdc() }
+    .map { it to it.valueUsd(accountId) }
+    .maxByOrNull { (_, value) -> value }
+    ?.takeIf { (_, value) -> value > usdc }
+    ?.first
+
 /** Dollar value used to sort the payment menu. The wallet price wins over the catalogue price. */
 internal fun MApiPerpsDepositAsset.valueUsd(accountId: String?): BigDecimal {
     val holding = balance(accountId) ?: BigDecimal.ZERO

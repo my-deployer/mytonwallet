@@ -5,7 +5,7 @@ import android.content.Context
 import android.text.TextUtils
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import io.mywallet.app_air.uibrowser.viewControllers.explore.ExploreVM
+import io.mywallet.app_air.uibrowser.search.SearchTarget
 import io.mywallet.app_air.uicomponents.commonViews.AccountIconView
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
@@ -20,10 +20,10 @@ import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.formatStartEndAddress
 
 @SuppressLint("ViewConstructor")
-class SearchWalletCell(
+internal class SearchWalletCell(
     context: Context,
-    private val onTapOwnWallet: (match: ExploreVM.MyWalletMatch) -> Unit,
-    private val onTapWalletInfo: (match: ExploreVM.WalletInfoMatch) -> Unit
+    private val onTapOwnWallet: (wallet: SearchTarget.OwnWallet) -> Unit,
+    private val onTapExternalWallet: (wallet: SearchTarget.ExternalWallet) -> Unit
 ) : WCell(context, LayoutParams(MATCH_PARENT, 60.dp)),
     WThemedView {
 
@@ -70,38 +70,38 @@ class SearchWalletCell(
     private var hasOpaqueBackground = true
 
     fun configure(
-        match: ExploreVM.MyWalletMatch,
+        wallet: SearchTarget.OwnWallet,
         isLastItem: Boolean,
         hasOpaqueBackground: Boolean = true
     ) {
         this.isLastItem = isLastItem
         this.hasOpaqueBackground = hasOpaqueBackground
-        val account = match.account
+        val account = wallet.account
         iconView.config(account)
         val name = account.name.takeIf { it.isNotEmpty() }
-        titleLabel.text = name ?: (match.address ?: "").formatStartEndAddress()
-        subtitleLabel.text = (match.address ?: "").formatStartEndAddress()
-        setOnClickListener { onTapOwnWallet(match) }
+        titleLabel.text = name ?: (wallet.address ?: "").formatStartEndAddress()
+        subtitleLabel.text = (wallet.address ?: "").formatStartEndAddress()
+        setOnClickListener { onTapOwnWallet(wallet) }
         updateTheme()
     }
 
     fun configure(
-        match: ExploreVM.WalletInfoMatch,
+        wallet: SearchTarget.ExternalWallet,
         isLastItem: Boolean,
         hasOpaqueBackground: Boolean = true
     ) {
         this.isLastItem = isLastItem
         this.hasOpaqueBackground = hasOpaqueBackground
-        val name = match.name?.takeIf { it.isNotEmpty() }
-        iconView.config(null, name, match.address)
-        titleLabel.text = name ?: match.address.formatStartEndAddress()
+        val name = wallet.name?.takeIf { it.isNotEmpty() }
+        iconView.config(null, name, wallet.address)
+        titleLabel.text = name ?: wallet.address.formatStartEndAddress()
         subtitleLabel.text = if (name != null) {
-            val shortAddress = match.address.formatStartEndAddress()
-            match.domain?.let { "$it · $shortAddress" } ?: shortAddress
+            val shortAddress = wallet.address.formatStartEndAddress()
+            wallet.domain?.let { "$it · $shortAddress" } ?: shortAddress
         } else {
-            match.chain.displayName
+            wallet.chain.displayName
         }
-        setOnClickListener { onTapWalletInfo(match) }
+        setOnClickListener { onTapExternalWallet(wallet) }
         updateTheme()
     }
 

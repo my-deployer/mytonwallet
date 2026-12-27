@@ -1,6 +1,6 @@
 // Run from the repository root:
-// swiftc mobile/ios/Air/SubModules/UIComponents/MwCard/Rendering/CardBackgroundSeed.swift \
-//   mobile/ios/Air/SubModules/UIComponents/MwCard/Rendering/CardBackgroundLookup.swift \
+// swiftc mobile/ios/Air/SubModules/UIComponents/WalletCard/Rendering/CardBackgroundSeed.swift \
+//   mobile/ios/Air/SubModules/UIComponents/WalletCard/Rendering/CardBackgroundLookup.swift \
 //   dev/tests/card-background-seed.swift -o /tmp/card-background-seed-tests && /tmp/card-background-seed-tests
 import Foundation
 
@@ -75,7 +75,7 @@ enum CardBackgroundSeedChecks {
             original.replacingOccurrences(of: "1-11", with: "1.0-11"),
             "{\"cardId\":\"\(original)\",\"version\":2}",
             "{\"cardId\":\"\(original)\",\"version\":true}",
-            "{\"mtwCardRecipe\":\"invalid\"}",
+            "{\"mywalletCardRecipe\":\"invalid\"}",
             "{\"cardId\":\"\(original)\",\"motionSeed\":-1}",
             "{\"cardId\":\"\(original)\",\"motionSeed\":4294967296}",
             "{\"cardId\":\"\(original)\",\"motionSeed\":true}",

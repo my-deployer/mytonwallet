@@ -9,8 +9,6 @@ import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 
-private const val BOTTOM_ALPHA = 229
-
 @SuppressLint("ViewConstructor")
 internal class AgentBottomFadeView(context: Context) :
     View(context),
@@ -32,6 +30,8 @@ internal class AgentBottomFadeView(context: Context) :
     }
 
     companion object {
+        internal const val BOTTOM_ALPHA = 229
+
         fun isShown(isWideLayout: Boolean): Boolean =
             isWideLayout || WGlobalStorage.isGradientNavigationBarActive()
     }

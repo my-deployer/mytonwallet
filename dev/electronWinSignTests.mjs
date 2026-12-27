@@ -7,7 +7,8 @@ import { describe, it } from 'node:test';
 
 const require = createRequire(import.meta.url);
 const { sign, REQUIRED_ENV } = require('./electronWinSign.cjs');
-const { signDirectory } = require('./electronWinSignDir.cjs');
+const { signDirectory, APP_EXECUTABLES } = require('./electronWinSignDir.cjs');
+const { readConfig } = require('./electronIdentity.cjs');
 
 const FULL_ENV = {
   WIN_SIGN: '1',
@@ -98,18 +99,50 @@ describe('signing a prepackaged win-unpacked directory', () => {
     return dir;
   }
 
+  const PRODUCTION_ENV = { ...FULL_ENV, ENV: 'production' };
+  const STAGING_ENV = { ...FULL_ENV, ENV: 'staging' };
+
   it('signs the app executable', () => {
     const dir = makeAppDir(['My Wallet.exe', 'ffmpeg.dll', 'resources/app.asar']);
     const { runs, run } = recordRuns();
-    signDirectory(dir, { env: FULL_ENV, run, log: quiet });
+    signDirectory(dir, { env: PRODUCTION_ENV, run, log: quiet });
     assert.deepEqual(runs.map(({ args }) => path.relative(dir, args.at(-1))), ['My Wallet.exe']);
+  });
+
+  it('signs the executable of a build that is not a production release under its own name', () => {
+    const dir = makeAppDir(['My Wallet Beta.exe', 'ffmpeg.dll', 'resources/app.asar']);
+    const { runs, run } = recordRuns();
+    signDirectory(dir, { env: STAGING_ENV, run, log: quiet });
+    assert.deepEqual(runs.map(({ args }) => path.relative(dir, args.at(-1))), ['My Wallet Beta.exe']);
+  });
+
+  it('refuses an executable named after the other identity', () => {
+    for (const [env, name] of [[PRODUCTION_ENV, 'My Wallet Beta.exe'], [STAGING_ENV, 'My Wallet.exe']]) {
+      const { runs, run } = recordRuns();
+      assert.throws(() => signDirectory(makeAppDir([name]), { env, run, log: quiet }), /unexpected executables/, name);
+      assert.equal(runs.length, 0, name);
+    }
+  });
+
+  it('refuses to sign when the build environment is not named', () => {
+    const dir = makeAppDir(['My Wallet.exe']);
+    const { runs, run } = recordRuns();
+    assert.throws(() => signDirectory(dir, { env: FULL_ENV, run, log: quiet }), /ENV is not set/);
+    assert.equal(runs.length, 0);
+  });
+
+  it('names each executable after the `productName` of its electron-builder config', () => {
+    const expected = Object.keys(APP_EXECUTABLES).map((config) => [config, `${readConfig(config).productName}.exe`]);
+    assert.deepEqual(APP_EXECUTABLES, Object.fromEntries(expected));
+    assert.equal(new Set(Object.values(APP_EXECUTABLES)).size, 2);
   });
 
   it('refuses to sign when the directory carries any other executable', () => {
     for (const extra of ['resources/elevate.exe', 'resources/app.asar.unpacked/bin/helper.exe', 'Update.EXE']) {
       const dir = makeAppDir(['My Wallet.exe', extra]);
       const { runs, run } = recordRuns();
-      assert.throws(() => signDirectory(dir, { env: FULL_ENV, run, log: quiet }), /unexpected executables/, extra);
+      const options = { env: PRODUCTION_ENV, run, log: quiet };
+      assert.throws(() => signDirectory(dir, options), /unexpected executables/, extra);
       assert.equal(runs.length, 0, extra);
     }
   });
@@ -117,7 +150,7 @@ describe('signing a prepackaged win-unpacked directory', () => {
   it('refuses a directory without the app executable instead of signing nothing', () => {
     const dir = makeAppDir(['resources/app.asar']);
     const { runs, run } = recordRuns();
-    assert.throws(() => signDirectory(dir, { env: FULL_ENV, run, log: quiet }), /My Wallet\.exe/);
+    assert.throws(() => signDirectory(dir, { env: PRODUCTION_ENV, run, log: quiet }), /My Wallet\.exe/);
     assert.equal(runs.length, 0);
   });
 });

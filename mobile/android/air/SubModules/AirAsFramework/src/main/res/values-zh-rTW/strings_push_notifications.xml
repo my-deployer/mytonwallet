@@ -37,4 +37,8 @@
   <string name="push_domain_expires_today">您的網域 %1$s 將於今天過期。請續訂以免失去存取權限</string>
   <string name="push_domain_expires_tomorrow">您的網域 %1$s 將於明天過期。請續訂以免失去存取權限</string>
   <string name="push_domain_expires_in_days">您的網域 %1$s 將於 %2$s 天後過期。請續訂以免失去存取權限</string>
+  <string name="push_perps_position_liquidated">您的 %1$s 倉位已被強平</string>
+  <string name="push_perps_position_partially_liquidated">您的 %1$s 倉位已被部分強平</string>
+  <string name="push_year_recap_title">您的 %1$s 年度回顧</string>
+  <string name="push_year_recap_body">兌換、轉帳、質押及更多。</string>
 </resources>

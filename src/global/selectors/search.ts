@@ -1,10 +1,10 @@
-import type { GlobalState, SearchResultScreen } from '../types';
+import type { GlobalState, SearchOrigin, SearchResultScreen } from '../types';
 import {
-  SettingsState, StakingState, SwapState, TransferState,
+  ContentTab, SettingsState, StakingState, SwapState, TransferState,
 } from '../types';
 
 import { getUiAddon } from '../../addons';
-import { selectCurrentAccountState } from './accounts';
+import { selectCurrentAccountState, selectOpenSection } from './accounts';
 
 // The screens that a result may open in place of its own, as an NFT opens its collection. The Agent is a section
 // rather than a screen, so its chat is left out.
@@ -12,6 +12,35 @@ const SEARCH_RESULT_SCREENS: SearchResultScreen[] = [
   'token', 'nft', 'collection', 'browser', 'settings', 'viewWallet', 'futuresMarket', 'addon', 'receive', 'transfer',
   'swap', 'staking', 'onRamp',
 ];
+
+export function selectSearchOrigin(global: GlobalState): SearchOrigin | undefined {
+  switch (selectOpenSection(global)) {
+    case undefined:
+      return selectWalletSearchOrigin(global);
+    case 'market':
+      return 'tokens';
+    case 'explore':
+      return 'apps';
+    case 'futures':
+      return 'futures';
+    case 'settings':
+      return 'settings';
+    case 'agent':
+      return 'chats';
+    default:
+      return undefined;
+  }
+}
+
+function selectWalletSearchOrigin(global: GlobalState): SearchOrigin | undefined {
+  const { currentTokenId, activeContentTab, nfts } = selectCurrentAccountState(global) ?? {};
+  if (nfts?.currentCollection) return 'collectibles';
+  if (currentTokenId) return 'tokens';
+  if (activeContentTab === ContentTab.Nft) return 'collectibles';
+
+  // `Assets` is the full list that Show All opens, not the tokens on Home
+  return activeContentTab === ContentTab.Assets ? 'tokens' : undefined;
+}
 
 /**
  * The screen that a search result opened is still shown. The Agent keeps its open chat in its own state, so for

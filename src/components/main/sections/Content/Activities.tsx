@@ -11,11 +11,14 @@ import type {
   ApiChain,
   ApiCurrencyRates,
   ApiNft,
+  ApiPerpsFill,
   ApiPerpsMarketAsset,
+  ApiPerpsQuote,
   ApiStakingState,
   ApiSwapAsset,
   ApiTokenWithPrice,
 } from '../../../../api/types';
+import type { PerpsWithdrawalStop } from '../../../../global/helpers/perps';
 import type { ActivityOperationStatuses } from '../../../../global/selectors';
 import type {
   Account, LoadMoreDirection, PerpsCurrency, SavedAddress, Theme,
@@ -33,8 +36,12 @@ import {
   selectActivityHistoryIds,
   selectActivityOperationStatuses,
   selectCurrentAccountId,
+  selectCurrentAccountPerps,
   selectCurrentAccountSettings,
   selectCurrentAccountState,
+  selectFuturesActivityFills,
+  selectFuturesActivityQuotes,
+  selectFuturesActivityWithdrawalStops,
   selectHasActivityHistoryError,
   selectIsFuturesDisabled,
   selectIsHistoryEndReached,
@@ -79,6 +86,7 @@ interface OwnProps {
   isActive?: boolean;
   scrollContainerSelector?: string;
   isWidget?: boolean;
+  /** A preview of this many newest activities, without dates */
   limit?: number;
   onScroll?: (e: React.UIEvent<HTMLDivElement>) => void;
 }
@@ -95,6 +103,12 @@ type StateProps = {
   swapTokensByTokenId?: Record<string, ApiSwapAsset>;
   perpsAssetsById?: Record<string, ApiPerpsMarketAsset>;
   perpsCurrency: PerpsCurrency;
+  hasPerpsHistory: boolean;
+  /** The trades of the perps rows, which tell what they realized or put in, by the row ID */
+  futuresFillsById?: Record<string, ApiPerpsFill>;
+  futuresQuotesById?: Record<string, ApiPerpsQuote>;
+  /** How the withdrawal of the proceeds stopped for the perps rows whose close or reduce brought the wallet nothing */
+  futuresWithdrawalStopsById?: Record<string, PerpsWithdrawalStop>;
   currentActivityId?: string;
   activityIdReplacements?: Record<string, string>;
   savedAddresses?: SavedAddress[];
@@ -153,6 +167,10 @@ function Activities({
   swapTokensByTokenId,
   perpsAssetsById,
   perpsCurrency,
+  hasPerpsHistory,
+  futuresFillsById,
+  futuresQuotesById,
+  futuresWithdrawalStopsById,
   areTinyTransfersHidden,
   areUnverifiedNftsHidden,
   currentActivityId,
@@ -176,13 +194,13 @@ function Activities({
   accounts,
   onScroll,
 }: OwnProps & StateProps) {
-  const { fetchPastActivities, showActivityInfo } = getActions();
+  const { fetchPastActivities, showActivityInfo, loadPerpsHistory } = getActions();
 
   const lang = useLang();
   const { isLandscape, isPortrait } = useDeviceScreen();
 
   const resolvedScrollSelector = scrollContainerSelector
-    ?? getScrollContainerClosestSelector(isActive, isPortrait);
+    ?? (isActive ? getScrollContainerClosestSelector(isPortrait) : undefined);
 
   const containerRef = useRef<HTMLDivElement>();
   const isUpdating = useUpdateIndicator('activities');
@@ -210,13 +228,25 @@ function Activities({
       return undefined;
     }
 
-    return addDatesToActivityIds(activityIds.slice(0, limit), byId);
+    // A short list has no dates, as on iOS and Android, and its rows tell the day of an older activity instead
+    return limit === undefined ? addDatesToActivityIds(activityIds, byId) : activityIds.slice(0, limit);
   }, [
     areTinyTransfersHidden, byId, alwaysShownItemIds, allActivityIds, tokenId, tokensByTokenId, isHistoryEndReached,
     blacklistedNftAddresses, whitelistedNftAddresses, areUnverifiedNftsHidden, limit, isFuturesDisabled,
   ]);
 
   const firstListItemId = listItemIds?.[0];
+
+  const hasFuturesTradeRows = useMemo(() => Boolean(listItemIds?.some((itemId) => {
+    const activity = byId?.[itemId];
+    return activity?.kind === 'perps' && Boolean(activity.operation);
+  })), [byId, listItemIds]);
+
+  // A row of a trade shows what the trade realized or put in, as the Futures feed does, so the Futures history loads
+  // once the feed shows such a row
+  useEffect(() => {
+    if (hasFuturesTradeRows && !hasPerpsHistory) loadPerpsHistory();
+  }, [hasFuturesTradeRows, hasPerpsHistory]);
 
   const loadMore = useLastCallback(() => {
     fetchPastActivities({ accountId: currentAccountId, tokenId, shouldLoadWithBudget: true });
@@ -282,8 +312,9 @@ function Activities({
     if (!container) return;
 
     const shouldSetExplicitHeight = !isLandscape || Boolean(scrollContainerSelector);
-    setExtraStyles(container, { height: shouldSetExplicitHeight ? `${currentContainerHeight + TOP_SPACE}rem` : '' });
-  }, [isLandscape, currentContainerHeight, scrollContainerSelector]);
+    const topSpace = limit === undefined ? TOP_SPACE : 0;
+    setExtraStyles(container, { height: shouldSetExplicitHeight ? `${currentContainerHeight + topSpace}rem` : '' });
+  }, [isLandscape, currentContainerHeight, scrollContainerSelector, limit]);
 
   // Requests the history when the UI shows a spinner instead of the list, and keeps requesting it
   // on an interval while every loaded activity is hidden, since each page can turn out to be
@@ -345,7 +376,7 @@ function Activities({
     return undefined;
   }
 
-  function renderDate(dateValue: number, isFirst?: boolean) {
+  function renderDate(dateValue: number, isFirst: boolean) {
     const formattedDate = formatHumanDay(lang, dateValue);
     const date = <div className={styles.date}>{formattedDate}</div>;
 
@@ -402,6 +433,9 @@ function Activities({
             swapTokensByTokenId={swapTokensByTokenId}
             perpsAssetsById={perpsAssetsById}
             perpsCurrency={perpsCurrency}
+            perpsFill={futuresFillsById?.[activity.id]}
+            perpsExpectedPnl={futuresQuotesById?.[activity.id]?.profitLoss}
+            perpsWithdrawalStop={futuresWithdrawalStopsById?.[activity.id]}
             isFuturesEnabled={isFuturesEnabled}
             addonTransferData={addonTransferData}
             operationStatus={operationStatuses && getActivityOperationStatus(activity, operationStatuses)}
@@ -412,6 +446,7 @@ function Activities({
             stakingStateByPool={stakingStateByPool}
             savedAddresses={savedAddresses}
             withChainIcon={isMultichainAccount}
+            isPreview={limit !== undefined}
             accounts={accounts}
             baseCurrency={baseCurrency}
             currencyRates={currencyRates}
@@ -493,6 +528,7 @@ function Activities({
         'custom-scroll',
         styles.listGroup,
         scrollContainerSelector && styles.listGroupExternalScroll,
+        limit !== undefined && styles.listGroupPreview,
       )}
       scrollContainerClosest={resolvedScrollSelector}
       items={viewportIds}
@@ -533,6 +569,10 @@ export default memo(
         swapTokensByTokenId: global.swapTokenInfo?.byTokenId,
         perpsAssetsById: selectPerpsMarketAssetsById(global),
         perpsCurrency: selectPerpsCurrency(global),
+        hasPerpsHistory: Boolean(selectCurrentAccountPerps(global)?.history),
+        futuresFillsById: selectFuturesActivityFills(global),
+        futuresQuotesById: selectFuturesActivityQuotes(global),
+        futuresWithdrawalStopsById: selectFuturesActivityWithdrawalStops(global),
         areTinyTransfersHidden: global.settings.areTinyTransfersHidden,
         areUnverifiedNftsHidden: global.settings.areUnverifiedNftsHidden,
         savedAddresses: accountState?.savedAddresses,

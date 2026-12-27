@@ -37,6 +37,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.children
 import androidx.core.view.doOnLayout
 import androidx.core.view.isGone
+import androidx.core.view.isInvisible
 import androidx.core.view.updateLayoutParams
 import com.facebook.drawee.backends.pipeline.Fresco
 import io.mywallet.app_air.uicomponents.AnimationConstants
@@ -257,7 +258,7 @@ abstract class WWindow :
         if (lp.width != frame.width || lp.height != frame.height) {
             applyCenteredWindowLayout(nav)
         }
-        nav.y = frame.y.toFloat()
+        nav.applyRestingY(frame.y)
     }
 
     // Bottom inset a nav reserves so its content stays above the minimized nav.
@@ -392,7 +393,7 @@ abstract class WWindow :
         val width = (navigationController?.centeredWindowWidth ?: defaultWidth).coerceAtMost(w)
         val maxHeight = min((h * 0.8f).roundToInt(), safeHeight)
         val height =
-            navigationController?.centeredWindowHeight(width)?.coerceAtMost(maxHeight) ?: maxHeight
+            navigationController?.wrappedContentHeight(width)?.coerceAtMost(maxHeight) ?: maxHeight
         return WindowFrame(
             x = ((w - width) / 2).coerceAtLeast(0),
             y = (topInset + (safeHeight - height) / 2).coerceAtLeast(topInset),
@@ -403,7 +404,9 @@ abstract class WWindow :
 
     // Apply the resting (non-animated) layout for a centered window: size, x, rounded corners.
     // Y is driven by the present/dismiss animators (so it can slide), so it's set by the caller.
-    private fun applyCenteredWindowLayout(navigationController: WNavigationController) {
+    private fun applyCenteredWindowLayout(
+        navigationController: WNavigationController
+    ): WindowFrame {
         val frame = centeredWindowFrame(navigationController)
         navigationController.updateLayoutParams {
             width = frame.width
@@ -416,6 +419,7 @@ abstract class WWindow :
                 outline.setRoundRect(0, 0, view.width, view.height, ViewConstants.BLOCK_RADIUS.dp)
             }
         }
+        return frame
     }
 
     // Re-apply the resting presentation layout of every PRESENTED nav after a layout (rotation /
@@ -461,9 +465,10 @@ abstract class WWindow :
             // Frame.
             if (nav.isCenteredWindow) {
                 nav.clearBottomSheetBehaviour()
-                applyCenteredWindowLayout(nav)
-                nav.y = centeredWindowFrame(nav).y.toFloat()
+                // Drop the sheet's system bar padding before measuring the centered content.
                 nav.insetsUpdated()
+                val frame = applyCenteredWindowLayout(nav)
+                nav.applyRestingY(frame.y)
             } else if (nav.isBottomSheet) {
                 nav.clipToOutline = false
                 nav.outlineProvider = ViewOutlineProvider.BACKGROUND
@@ -485,7 +490,7 @@ abstract class WWindow :
                     width = MATCH_PARENT
                     height = MATCH_PARENT
                 }
-                nav.y = 0f
+                nav.applyRestingY(0)
                 nav.insetsUpdated()
             }
 
@@ -728,12 +733,74 @@ abstract class WWindow :
             return navigationControllers.lastOrNull()
         }
 
+    // The lock owns the window even while waiting for layout and during the unlock animation.
+    private var appLock: WNavigationController? = null
+    val isAppLocked: Boolean get() = appLock != null
+    private val afterUnlock = ArrayDeque<() -> Unit>()
+    internal var resumingNavigation = false
+        private set
+
+    fun deferUntilUnlocked(action: () -> Unit): Boolean {
+        if (appLock == null) return false
+        afterUnlock.add(action)
+        return true
+    }
+
+    /** Only the lock that authenticated the user can finish its presentation. */
+    fun dismissLockScreen(
+        lock: WNavigationController,
+        onUnlocked: () -> Unit,
+        onCompletion: () -> Unit
+    ): Boolean {
+        if (lock !== appLock || lock !== topNavigationController || lock.isDismissed) return false
+        return dismissTopNav(lock, DismissAnimation.SCALE_OUT, animated = true) {
+            appLock = null
+            popupHost.isInvisible = false
+            onUnlocked()
+            resumeNavigation(onCompletion)
+        }
+    }
+
+    private fun resumeNavigation(onCompletion: () -> Unit) {
+        if (isAppLocked || isDestroyed) return
+        resumingNavigation = true
+        try {
+            while (afterUnlock.isNotEmpty()) {
+                afterUnlock.removeFirst().invoke()
+                if (isAppLocked) return
+                // Presenting the next screen dismisses popups. Let the user read a result first.
+                topViewController?.topActiveDialog?.let { dialog ->
+                    dialog.doOnDismiss { resumeNavigation(onCompletion) }
+                    return
+                }
+            }
+        } finally {
+            resumingNavigation = false
+        }
+        onCompletion()
+    }
+
+    /** After wallet removal the old stack must disappear together with the lock. */
+    fun replaceAfterSignOut(navigationController: WNavigationController) {
+        if (WGlobalStorage.accountIds().isNotEmpty()) return
+        if (isAppLocked) {
+            appLock = null
+            popupHost.isInvisible = false
+            afterUnlock.clear()
+            pendingTasks = null
+            pendingPresentationNav?.onDestroy()
+            pendingPresentationNav = null
+        }
+        replace(navigationController, animated = false)
+    }
+
     // Called to replace all the showing fragment stacks (navigation controllers) with a clean new one!
     fun replace(
         navigationController: WNavigationController,
         animated: Boolean,
         onCompletion: (() -> Unit)? = null
     ) {
+        if (deferUntilUnlocked { replace(navigationController, animated, onCompletion) }) return
         Logger.d(
             Logger.LogTag.SCREEN,
             "replaceNav: rootVC=${navigationController.viewControllers.firstOrNull()?.TAG} navHash=${navigationController.hashCode()}"
@@ -741,7 +808,13 @@ abstract class WWindow :
         window.decorView.setBackgroundColor(WColor.Background.color)
         val navigationControllersExist = navigationControllers.isNotEmpty()
         detachAllNavigationControllers(animated = animated, onCompletion = {
-            present(navigationController, animated = false)
+            presentWhenReady(
+                navigationController,
+                PresentAnimation.Default,
+                animated = false,
+                onCompletion = null,
+                isRoot = true
+            )
             if (navigationControllersExist) {
                 windowView.fadeIn(onCompletion = {
                     window.decorView.background = null
@@ -837,29 +910,54 @@ abstract class WWindow :
         animated: Boolean = true,
         onCompletion: (() -> Unit)? = null
     ) {
+        if (navigationController.isAppLock) {
+            if (isAppLocked) return
+            appLock = navigationController
+            popupHost.isInvisible = true
+        }
+        presentWhenReady(navigationController, presentAnimation, animated, onCompletion)
+    }
+
+    private fun presentWhenReady(
+        navigationController: WNavigationController,
+        presentAnimation: PresentAnimation,
+        animated: Boolean,
+        onCompletion: (() -> Unit)?,
+        isRoot: Boolean = false
+    ) {
+        if (navigationController.isAppLock && navigationController !== appLock) return
+        // The lock can arrive while a new root still waits for layout. Unlocking needs that root under it.
+        val isRootUnderLock = isAppLocked && isRoot && navigationControllers.isEmpty()
+        if (isAppLocked && navigationController !== appLock && !isRootUnderLock) {
+            deferUntilUnlocked {
+                present(navigationController, presentAnimation, animated, onCompletion)
+            }
+            return
+        }
         if (navAnimation == NavAnimation.PRESENT_WAITING_FOR_LAYOUT) {
             windowView.doOnLayout {
-                if (navAnimation == NavAnimation.PRESENT_WAITING_FOR_LAYOUT) {
-                    windowView.post {
-                        present(
-                            navigationController,
-                            presentAnimation,
-                            animated,
-                            onCompletion
-                        )
-                    }
-                } else {
-                    present(
+                windowView.post {
+                    presentWhenReady(
                         navigationController,
                         presentAnimation,
                         animated,
-                        onCompletion
+                        onCompletion,
+                        isRoot
                     )
                 }
             }
             return
         }
-        if (navAnimation != NavAnimation.NONE) activeAnimator?.end()
+        if (navAnimation != NavAnimation.NONE) {
+            activeAnimator?.end()
+            // Ending an animation can synchronously present the lock in its completion.
+            if (isAppLocked && navigationController !== appLock && !isRootUnderLock) {
+                deferUntilUnlocked {
+                    present(navigationController, presentAnimation, animated, onCompletion)
+                }
+                return
+            }
+        }
         Logger.d(
             Logger.LogTag.SCREEN,
             "presentNav: rootVC=${navigationController.viewControllers.firstOrNull()?.TAG} navHash=${navigationController.hashCode()}"
@@ -898,6 +996,8 @@ abstract class WWindow :
         )
         navigationController.x = navigationController.floatingSheetInset.toFloat()
         updateWindowClipping()
+        // Unlocking makes it visible. Until then it must not show in the moment before the lock covers it.
+        if (isRootUnderLock) navigationController.isInvisible = true
         navigationController.alpha = 0f
         navigationController.y = windowView.bottom.toFloat()
         val wasAnimating = isAnimating
@@ -1080,12 +1180,16 @@ abstract class WWindow :
     }
 
     fun dismissNav(index: Int, animated: Boolean = true) {
+        val navigationController = navigationControllers.getOrNull(index) ?: return
+        if (navigationController === appLock || (isAppLocked && index == 0)) return
+        if (deferUntilUnlocked { dismissNav(navigationController, animated) }) return
         if (index == navigationControllers.size - 1) {
             dismissLastNav(animated = animated)
             return
         }
         val overlay = navigationControllerOverlays[index]
-        val navigationController = navigationControllers[index]
+        val willUncoverPrevious = index > 0 && navigationController.overFullScreen &&
+            navigationControllers.drop(index + 1).none { it.overFullScreen }
         navigationController.apply {
             willBeDismissed()
             onDestroy()
@@ -1095,6 +1199,7 @@ abstract class WWindow :
         navigationControllerOverlays.removeAt(index)
         windowView.removeView(overlay)
         windowView.removeView(navigationController)
+        if (willUncoverPrevious) addNavigationControllerToHierarchy(index - 1)
         navigationStackChanged()
     }
 
@@ -1114,24 +1219,9 @@ abstract class WWindow :
         minimizeIfNothingToDismiss: Boolean = false,
         onCompletion: (() -> Unit)? = null
     ): Boolean {
-        if (navAnimation == NavAnimation.PRESENT_WAITING_FOR_LAYOUT) {
-            windowView.doOnLayout {
-                if (navAnimation == NavAnimation.PRESENT_WAITING_FOR_LAYOUT) {
-                    windowView.post {
-                        dismissLastNav(
-                            animation,
-                            animated,
-                            minimizeIfNothingToDismiss,
-                            onCompletion
-                        )
-                    }
-                } else {
-                    dismissLastNav(animation, animated, minimizeIfNothingToDismiss, onCompletion)
-                }
-            }
-            return true
-        }
-        if (navigationControllers.size < 2) {
+        // A callback that finishes under the lock still belongs to the screen it covered.
+        val target = navigationControllers.lastOrNull { it !== appLock }
+        if (target == null || target === navigationControllers.firstOrNull()) {
             if (minimizeIfNothingToDismiss) {
                 moveTaskToBack(true)
             } else {
@@ -1142,9 +1232,36 @@ abstract class WWindow :
             }
             return false
         }
-        val navigationController = navigationControllers.lastOrNull()
-        if (navigationController?.isDismissed == true) return true
-        navigationController?.willBeDismissed()
+        return dismissTopNav(target, animation, animated, onCompletion)
+    }
+
+    private fun dismissTopNav(
+        navigationController: WNavigationController,
+        animation: DismissAnimation,
+        animated: Boolean,
+        onCompletion: (() -> Unit)?
+    ): Boolean {
+        if (navigationController.isDismissed) return true
+        if (isAppLocked && navigationController !== appLock) {
+            deferUntilUnlocked {
+                dismissTopNav(navigationController, animation, animated, onCompletion)
+            }
+            return true
+        }
+        if (navigationController !== topNavigationController ||
+            navigationControllers.size < 2
+        ) {
+            return false
+        }
+        if (navAnimation == NavAnimation.PRESENT_WAITING_FOR_LAYOUT) {
+            windowView.doOnLayout {
+                windowView.post {
+                    dismissTopNav(navigationController, animation, animated, onCompletion)
+                }
+            }
+            return true
+        }
+        navigationController.willBeDismissed()
         navigationStackChanged()
         val prevNavigationController =
             navigationControllers.getOrNull(navigationControllers.size - 2)
@@ -1175,18 +1292,17 @@ abstract class WWindow :
 
         fun animationEnded() {
             // A replaced stack has already torn this nav down.
-            if (navigationController !in navigationControllers) {
+            val index = navigationControllers.indexOf(navigationController)
+            if (index == -1) {
                 activeAnimator = null
                 navAnimation = NavAnimation.NONE
                 return
             }
-            navigationController?.visibility = View.GONE
-            navigationController?.onDestroy()
+            navigationController.visibility = View.GONE
+            navigationController.onDestroy()
             forgetNav(navigationController)
-            navigationControllers.removeAt(navigationControllers.lastIndex)
-            if (navigationControllerOverlays.isNotEmpty()) {
-                navigationControllerOverlays.removeAt(navigationControllerOverlays.lastIndex)
-            }
+            navigationControllers.removeAt(index)
+            navigationControllerOverlays.removeAt(index)
             windowView.removeView(lastOverlay)
             windowView.removeView(navigationController)
             activeAnimator = null
@@ -1194,22 +1310,22 @@ abstract class WWindow :
             onCompletion?.invoke()
             val nextNavigationController =
                 navigationControllers.lastOrNull()?.takeIf { !it.isDismissed }
-            if (navigationController?.overFullScreen == true) {
+            if (navigationController.overFullScreen) {
                 nextNavigationController?.viewDidAppear()
             } else {
                 nextNavigationController?.viewDidEnterForeground()
             }
         }
 
-        if (!animated || !WGlobalStorage.getAreAnimationsActive()) {
+        if (!animated || resumingNavigation || !WGlobalStorage.getAreAnimationsActive()) {
             lastOverlay?.alpha = 0f
-            navigationController?.y = windowView.bottom.toFloat()
+            navigationController.y = windowView.bottom.toFloat()
             animationEnded()
             return true
         }
         val wasPresenting = navAnimation == NavAnimation.PRESENTING
         navAnimation = NavAnimation.DISMISSING
-        val startAlpha = navigationController?.alpha ?: 1f
+        val startAlpha = navigationController.alpha
         // A sheet that grew out of a button springs back into it, unless it was dragged away from
         // its resting frame (the behavior moves the top VC's view inside the nav), is still
         // mid-presentation, or the button is gone.
@@ -1217,14 +1333,14 @@ abstract class WWindow :
             (presentAnimations[navigationController] as? PresentAnimation.ExpandFrom)
                 ?.takeIf {
                     animation == DismissAnimation.DEFAULT && !wasPresenting &&
-                        navigationController?.isBottomSheet == true &&
+                        navigationController.isBottomSheet &&
                         abs(
                             navigationController.y - bottomSheetRestingY(navigationController)
                         ) < 1f &&
                         (navigationController.viewControllers.lastOrNull()?.view?.top ?: 0) == 0
                 }
                 ?.let { transition ->
-                    navigationController?.let { ExpandFromTransition.create(this, it, transition) }
+                    ExpandFromTransition.create(this, navigationController, transition)
                 }
         // Unless the sheet springs back into it, the origin view of an ExpandFrom present fades
         // in alongside the dismiss.
@@ -1260,9 +1376,8 @@ abstract class WWindow :
             animation == DismissAnimation.DEFAULT -> {
                 activeAnimator?.cancel()
                 expandOriginView?.fadeIn(AnimationConstants.NAV_DISMISS)
-                val startY = navigationController?.y?.toInt() ?: 0
-                val floating =
-                    navigationController != null && navigationController.floatingSheetInset > 0
+                val startY = navigationController.y.toInt()
+                val floating = navigationController.floatingSheetInset > 0
                 val slide = if (floating) {
                     val sheetTop =
                         navigationController.viewControllers.lastOrNull()?.view?.top ?: 0
@@ -1283,9 +1398,9 @@ abstract class WWindow :
                             val fraction = updatedAnimation.animatedFraction
                             val updatedValue = updatedAnimation.animatedValue as Int
                             lastOverlay?.alpha = (1 - fraction) * startOverlayAlpha
-                            navigationController?.y = updatedValue.toFloat()
+                            navigationController.y = updatedValue.toFloat()
                             if (!floating) {
-                                navigationController?.alpha = startAlpha * (1 - fraction)
+                                navigationController.alpha = startAlpha * (1 - fraction)
                             }
                         }
                         addListener(object : AnimatorListenerAdapter() {
@@ -1324,7 +1439,7 @@ abstract class WWindow :
                             prevNavigationController.scaleX = scale
                             prevNavigationController.scaleY = scale
                         }
-                        navigationController?.let {
+                        navigationController.let {
                             it.alpha = startAlpha * (1 - animatedFraction)
                             it.scaleX = 1f + 0.05f * (1 - it.alpha)
                             it.scaleY = it.scaleX
@@ -1368,6 +1483,13 @@ abstract class WWindow :
     }
 
     fun dismissToRoot(onCompletion: (() -> Unit)? = null) {
+        if (isAppLocked) {
+            val target = navigationControllers.lastOrNull { it !== appLock }
+            deferUntilUnlocked {
+                if (target === topNavigationController) dismissToRoot(onCompletion)
+            }
+            return
+        }
         PopupHelpers.dismissAllPopups()
         val prevNavigationControllers = ArrayList(navigationControllers)
         for (i in 1 until prevNavigationControllers.size - 1) {
@@ -1385,6 +1507,7 @@ abstract class WWindow :
 
     // Detach a navigation controller from the window, to use somewhere else!
     fun detachLastNav() {
+        if (isAppLocked) return
         val overlay = navigationControllerOverlays.lastOrNull()
         addPrevNavigationControllersToHierarchy()
         windowView.removeView(navigationControllers.lastOrNull())
@@ -1407,6 +1530,12 @@ abstract class WWindow :
         navigationController: WNavigationController,
         animated: Boolean = true
     ) {
+        if (deferUntilUnlocked {
+                attachNavigationController(navigationController, animated)
+            }
+        ) {
+            return
+        }
         val overlayView = WBaseView(this)
         overlayView.setBackgroundColor(Color.BLACK.colorWithAlpha(76))
         overlayView.setOnClickListener {
@@ -1450,6 +1579,11 @@ abstract class WWindow :
     // Remove all the navigation controllers and overlays. Make screen clean :)
     private fun detachAllNavigationControllers(animated: Boolean, onCompletion: () -> Unit) {
         fun removeNavViewsAndContinue() {
+            // Auto-lock can interrupt the fade after a replacement was requested.
+            if (deferUntilUnlocked { removeNavViewsAndContinue() }) {
+                windowView.alpha = 1f
+                return
+            }
             minimizedBrowserPresenter?.dismissAll()
             for (nav in navigationControllers) {
                 nav.willBeDismissed()
@@ -1463,7 +1597,7 @@ abstract class WWindow :
             navigationControllerOverlays = arrayListOf()
             onCompletion()
         }
-        if (animated && navigationControllers.isNotEmpty()) {
+        if (animated && !resumingNavigation && navigationControllers.isNotEmpty()) {
             windowView.fadeOut(AnimationConstants.VERY_QUICK_ANIMATION, onCompletion = {
                 removeNavViewsAndContinue()
             })
@@ -1499,24 +1633,25 @@ abstract class WWindow :
 
     // Called before a navigation dismiss, to add necessary views to the hierarchy
     private fun addPrevNavigationControllersToHierarchy() {
-        val navigationController = navigationControllers.lastOrNull()
-        if (navigationController?.overFullScreen == true) {
-            fun presentPrevScreen(i: Int) {
-                navigationControllers[i].let {
-                    val wasHidden = it.parent == null || it.visibility != View.VISIBLE
-                    if (it.parent == null) windowView.addView(it, 0)
-                    it.visibility = View.VISIBLE
-                    if (wasHidden) it.viewWillAppear()
-                    if (!it.overFullScreen) {
-                        navigationControllerOverlays[i]?.let { overlay ->
-                            if (overlay.parent == null) windowView.addView(overlay, 0)
-                            overlay.visibility = View.VISIBLE
-                        }
-                        presentPrevScreen(i - 1)
-                    }
+        if (navigationControllers.lastOrNull()?.overFullScreen == true) {
+            addNavigationControllerToHierarchy(navigationControllers.size - 2)
+        }
+    }
+
+    // With the ones that show under it, down to the first full screen one
+    private fun addNavigationControllerToHierarchy(index: Int) {
+        navigationControllers[index].let {
+            val wasHidden = it.parent == null || it.visibility != View.VISIBLE
+            if (it.parent == null) windowView.addView(it, 0)
+            it.visibility = View.VISIBLE
+            if (wasHidden) it.viewWillAppear()
+            if (!it.overFullScreen) {
+                navigationControllerOverlays[index]?.let { overlay ->
+                    if (overlay.parent == null) windowView.addView(overlay, 0)
+                    overlay.visibility = View.VISIBLE
                 }
+                addNavigationControllerToHierarchy(index - 1)
             }
-            presentPrevScreen(navigationControllers.size - 2)
         }
     }
 

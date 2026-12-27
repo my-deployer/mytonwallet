@@ -8,7 +8,7 @@ prepareMacMetalCacheForSuspension()
 UIApplicationMain(
     CommandLine.argc,
     CommandLine.unsafeArgv,
-    NSStringFromClass(MyTonWalletApp.self),
+    NSStringFromClass(MyWalletApp.self),
     PreviewDowngradeAppDelegate.shouldLaunch ? NSStringFromClass(PreviewDowngradeAppDelegate.self) : NSStringFromClass(AppDelegate.self)
 )
 

@@ -1,10 +1,14 @@
 import { ARBITRUM_USDC_MAINNET } from '../../../config';
 import { getEvmProvider } from './util/client';
 import depositFixture from '../../../../tests/fixtures/perpsDeposit.json';
+import * as accounts from '../../common/accounts';
 import { PERPS_CCTP_EXTENSION_ADDRESS } from '../../common/perps';
-import { submitBatchUserOp, validateEvmSwapCalls } from './smartAccount/batch';
+import { estimateBatchUserOpFee, submitBatchUserOp, validateEvmSwapCalls } from './smartAccount/batch';
 import { getEvmDelegationAddress } from './approvals';
-import { estimatePerpsDepositNetworkFee, signPerpsDepositCancel, submitPerpsCctpDepositTransfer } from './perps';
+import {
+  estimatePerpsCctpDepositGasUsdc, estimatePerpsDepositNetworkFee, estimatePerpsOriginRollupFee,
+  signPerpsDepositCancel, submitPerpsCctpDepositTransfer,
+} from './perps';
 
 jest.mock('./approvals', () => ({ getEvmDelegationAddress: jest.fn() }));
 jest.mock('./smartAccount/batch', () => ({
@@ -69,16 +73,53 @@ test('fee data is cached for 30 seconds per network and wallet, and a failed gas
   expect(getEvmDelegationAddress).toHaveBeenCalledTimes(3);
 });
 
-test('a submitted deposit reports its transaction hash', async () => {
+test('an uncapped deposit records the signed payment and reports its transaction hash', async () => {
+  const onSigned = jest.fn();
   jest.mocked(validateEvmSwapCalls).mockReturnValue(undefined);
   jest.mocked(submitBatchUserOp).mockResolvedValue({ userOpHash: '0xuserop', txHash: '0xdeposit', success: true });
 
   expect(await submitPerpsCctpDepositTransfer({ network: 'mainnet', address: WALLET, privateKey: '0x01' }, [
     { to: PERPS_CCTP_EXTENSION_ADDRESS, value: 0n, data: '0x' },
-  ])).toEqual({ txHash: '0xdeposit' });
+  ], undefined, onSigned)).toEqual({ txHash: '0xdeposit' });
   expect(submitBatchUserOp).toHaveBeenCalledWith(
-    'arbitrum', 'mainnet', WALLET, '0x01', expect.any(Array), undefined,
+    'arbitrum', 'mainnet', WALLET, '0x01', expect.any(Array), { needsGasless: false, onSigned },
   );
+});
+
+test('OP funding includes the L1 data and operator fees on top of execution gas', async () => {
+  const address = jest.spyOn(accounts, 'fetchStoredAddress').mockResolvedValue(WALLET);
+  try {
+    const call = jest.fn().mockResolvedValueOnce(`0x${'20'.padStart(64, '0')}`)
+      .mockResolvedValueOnce(`0x${'04'.padStart(64, '0')}`);
+    jest.mocked(getEvmProvider).mockReturnValue({ call, estimateGas: () => Promise.resolve(21000n) } as never);
+    await expect(estimatePerpsOriginRollupFee('optimism', '0-mainnet', WALLET, undefined, 1n)).resolves.toBe(36n);
+    expect(call).toHaveBeenCalledTimes(2);
+  } finally {
+    address.mockRestore();
+  }
+});
+
+test('a budgeted deposit pins the fee currency and caps the signed batch', async () => {
+  const signer = { network: 'mainnet' as const, address: WALLET, privateKey: '0x01' };
+  const calls = [{ to: PERPS_CCTP_EXTENSION_ADDRESS, value: 0n, data: '0x' }];
+  jest.mocked(validateEvmSwapCalls).mockReturnValue(undefined);
+  jest.mocked(submitBatchUserOp).mockResolvedValue({ userOpHash: '0xuserop', txHash: '0xdeposit', success: true });
+  await expect(submitPerpsCctpDepositTransfer(signer, calls, { isUsdc: true, amount: '40000' }))
+    .resolves.toEqual({ error: 'PerpsReviewChanged' });
+  expect(submitBatchUserOp).not.toHaveBeenCalled();
+  getBalance.mockResolvedValue(0n);
+  jest.mocked(estimateBatchUserOpFee).mockResolvedValueOnce({ maxCost: 39_600n });
+  await expect(estimatePerpsCctpDepositGasUsdc('0-mainnet', WALLET)).resolves.toEqual({ gasUsdc: '0.0396' });
+  expect(estimateBatchUserOpFee).toHaveBeenCalledWith('arbitrum', 'mainnet', WALLET, expect.any(Array), {
+    needsGasless: true, gasToken: ARBITRUM_USDC_MAINNET.tokenAddress,
+    gasFloor: { callGasLimit: 187_144n, preVerificationGas: 80_000n },
+  });
+
+  await submitPerpsCctpDepositTransfer(signer, calls, { isUsdc: true, amount: '40000' });
+  expect(submitBatchUserOp).toHaveBeenCalledWith('arbitrum', 'mainnet', WALLET, signer.privateKey, calls, {
+    needsGasless: true, gasToken: ARBITRUM_USDC_MAINNET.tokenAddress, maxCostLimit: 40000n,
+    onFeeLimitExceeded: expect.any(Function),
+  });
 });
 
 test('a deposit without enough ETH for its userOp is submitted gasless', async () => {

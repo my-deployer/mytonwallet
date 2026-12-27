@@ -4,7 +4,7 @@ import UIComponents
 import WalletCore
 
 final class HomeCardPromotionView: UIView {
-    private let artwork = MwCardPromotionView()
+    private let artwork = WalletCardPromotionView()
     private var promotionObservation: ObserveToken?
     private var opacityObservation: ObserveToken?
 

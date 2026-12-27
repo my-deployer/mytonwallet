@@ -21,7 +21,9 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.toColorInt
 import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiNft
+import io.mywallet.app_air.walletcore.moshi.ApiNftMetadata
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -61,13 +63,25 @@ internal object CardBackgroundArtwork {
     )
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
-    private val images = object : LruCache<String, Artwork>(24 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Artwork) =
+    private val images = object : LruCache<Key, Artwork>(24 * 1024 * 1024) {
+        override fun sizeOf(key: Key, value: Artwork) =
             value.base.byteCount + value.spots.sumOf { it.byteCount }
     }
     private var recipes: JSONObject? = null
     private val fetchedNfts = mutableMapOf<String, ApiNft>()
     private val pendingFetches = mutableMapOf<String, MutableList<(ApiNft?) -> Unit>>()
+
+    data class Key(
+        val number: Int,
+        val width: Int,
+        val attributes: List<ApiNftMetadata.Attribute?>?
+    )
+
+    fun key(nft: ApiNft?, width: Int): Key? {
+        val metadata = nft?.metadata ?: return null
+        val number = metadata.mtwCardId ?: return null
+        return Key(number, width, metadata.attributes)
+    }
 
     fun load(context: Context, nft: ApiNft, width: Int, completion: (Artwork?) -> Unit) {
         if (!hasRequiredTraits(nft)) {
@@ -98,7 +112,11 @@ internal object CardBackgroundArtwork {
         }
         pendingFetches[nft.address] = mutableListOf(completion)
         WalletCore.doOnBridgeReady {
-            val method = ApiMethod.Nft.FetchNftByAddress(MBlockchainNetwork.MAINNET, nft.address)
+            val method = ApiMethod.Nft.FetchNftByAddress(
+                MBlockchain.ton,
+                MBlockchainNetwork.MAINNET,
+                nft.address
+            )
             WalletCore.call(method) { fresh, _ ->
                 main.post {
                     val resolved = fresh?.takeIf {
@@ -121,8 +139,7 @@ internal object CardBackgroundArtwork {
         width: Int,
         completion: (Artwork?) -> Unit
     ) {
-        val number = nft.metadata?.mtwCardId ?: return completion(null)
-        val key = "$number:$width"
+        val key = key(nft, width) ?: return completion(null)
         synchronized(images) { images.get(key) }?.let { return completion(it) }
         val appContext = context.applicationContext
         worker.execute {
@@ -141,7 +158,7 @@ internal object CardBackgroundArtwork {
     }
 
     private fun traits(data: JSONObject, nft: ApiNft): Map<String, String>? {
-        if (!nft.isMwCard) return null
+        if (!nft.isMyWalletCard) return null
         val values = nft.metadata?.attributes?.filterNotNull()
             ?.associate { it.traitType to it.value } ?: return null
         val attributes = data.getJSONArray("attributes")

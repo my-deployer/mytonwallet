@@ -174,7 +174,7 @@ function TransferModal({
     switch (currentKey) {
       case TransferState.Initial:
         return (
-          <TransferInitial key={currentAccountId} />
+          <TransferInitial key={`${currentAccountId}_${renderedTransfer?.startId}`} />
         );
       case TransferState.SelectAccount:
         return (

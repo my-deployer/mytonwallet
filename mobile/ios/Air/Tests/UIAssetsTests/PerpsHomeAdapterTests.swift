@@ -122,6 +122,32 @@ struct PerpsHomeAdapterTests {
         }
     }
 
+    @Test func interruptedPollingShowsSavedPositionsUntilTheNextCompleteUpdate() async throws {
+        try await withDependencies { $0.context = .live } operation: {
+            let store = PerpsStore(client: try client(), currentAccountId: { "wallet" }, load: { [] }, save: { _ in })
+            var snapshot = try account()
+            snapshot.timestamp -= 61_000
+            store.walletCore(event: .updatePerpsPositions(.init(accountId: "wallet", snapshot: snapshot)))
+            await store.refresh(accountId: "wallet", includesHistory: false)
+            #expect(PerpsHomeAdapter.home(store: store, accountId: "wallet").dataStatus == nil)
+
+            let data = Data(#"{"type":"updatePerpsPositionsUnavailable","accountId":"wallet"}"#.utf8)
+            let unavailable = try JSONDecoder().decode(ApiUpdate.UpdatePerpsPositionsUnavailable.self, from: data)
+            store.walletCore(event: .updatePerpsPositionsUnavailable(unavailable))
+            let saved = PerpsHomeAdapter.home(store: store, accountId: "wallet")
+            #expect(saved.positions.positions.map(\.id) == ["wallet/btc"])
+            #expect(saved.positions.isDimmed)
+            #expect(saved.dataStatus?.title == lang("PerpsDataOutdated"))
+            #expect(saved.dataStatus?.accessory == .action(lang("Retry")))
+
+            store.walletCore(event: .updatePerpsPositions(.init(accountId: "wallet", snapshot: try account(positions: false))))
+            let restored = PerpsHomeAdapter.home(store: store, accountId: "wallet")
+            #expect(restored.dataStatus == nil)
+            #expect(!restored.positions.isDimmed)
+            #expect(restored.positions.positions.isEmpty)
+        }
+    }
+
     @Test func homeAndSeeAllRetainNormalPricesDuringARefresh() async throws {
         let snapshot = try account()
         var shouldWait = false
@@ -163,6 +189,21 @@ struct PerpsHomeAdapterTests {
         #expect(data.positions.count == 1)
         #expect(data.totalValue.optionalAmount == nil)
         #expect(data.profitLoss.text == "—")
+    }
+
+    @Test func aPositionRowShowsTheValueWithCentsAsThePositionScreen() async throws {
+        var snapshot = try account()
+        snapshot.positions[0].equity = "11.92"
+        snapshot.totalEquity = "11.92"
+        var client = try client()
+        client.positions = { _ in snapshot }
+        client.history = { _, _ in .init(fills: []) }
+        let store = PerpsStore(client: client, load: { [] }, save: { _ in })
+        await store.refresh(accountId: "wallet")
+        let data = PerpsHomeAdapter.positions(store: store, accountId: "wallet")
+        #expect(data.positions.first?.value == "$11.92")
+        // The total of Futures keeps its cents, as the value of a position does
+        #expect(data.totalValue == BaseCurrencyAmount(11_920_000, .USD))
     }
 
     @Test func anInitialFailureKeepsTheRetryState() async throws {
@@ -217,7 +258,8 @@ struct PerpsHomeAdapterTests {
         let store = PerpsStore(client: client, load: { [] }, save: { _ in })
         await store.refresh(accountId: "wallet")
         let row = try #require(PerpsHomeAdapter.home(store: store, accountId: "wallet").balanceWithdrawal)
-        #expect(row.balance == "$2")
+        // With its cents, as the value of an asset on Home
+        #expect(row.balance == "$1.5")
         #expect(row.token.symbol == "USDC")
         #expect(!row.isPreparing)
     }
@@ -273,7 +315,7 @@ struct PerpsHomeAdapterTests {
         let activities = PerpsHomeAdapter.home(store: store, accountId: "wallet").activities
         #expect(activities.map(\.isFailed) == [false, true, false])
         // As a failed swap: the trade's size, with "Failed" before the date and a cross on the icon
-        #expect(activities[1].amount.text == PerpsFormatting.roundedMoney("100"))
+        #expect(activities[1].amount.text == "$100")
         #expect(activities[1].date.hasPrefix(lang("Failed")))
     }
 
@@ -373,7 +415,9 @@ struct PerpsHomeAdapterTests {
     }
 
     @Test func livePositionUsesSdkPercentageAndLiquidationWarning() async throws {
-        let snapshot = try account()
+        var snapshot = try account()
+        snapshot.totalEquity = "20.68"
+        snapshot.totalPnl = "-79.32"
         var client = try client()
         client.positions = { _ in snapshot }
         let store = PerpsStore(client: client, load: { [] }, save: { _ in })
@@ -382,8 +426,13 @@ struct PerpsHomeAdapterTests {
         let row = try #require(data.positions.first)
         #expect(row.detail == "Long 5x")
         #expect(row.isAtRisk)
-        #expect(row.profitLoss.text == "-\(signSpace)$80 • 80.0%")
-        #expect(data.profitLoss.text.contains(" · " + formatPercent(-0.8, showPlus: false, showMinus: false)))
+        #expect(row.profitLoss.text == "-\(signSpace)$80 • 80%")
+        #expect(data.totalFormat?.format(data.totalValue) == "$20.68")
+        #expect(data.profitLoss.text == "-\(signSpace)$79.32 · 80%")
+        let futures = PerpsHomeAdapter.home(store: store, accountId: "wallet").positions
+        #expect(futures.totalFormat?.format(futures.totalValue) == "$20.68")
+        #expect(futures.positions.first?.profitLoss.text == "-\(signSpace)$80 • 80%")
+        #expect(futures.profitLoss.text == "-\(signSpace)$79.32 · 80%")
     }
 
     /// A change shown as 0.0% has no direction, as on the Home token list

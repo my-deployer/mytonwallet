@@ -1,6 +1,8 @@
 import type { AccountType, AuthType } from '../global/types';
 
-import { INDEXED_DB_NAME, IS_AIR_APP, IS_EXPLORER, IS_EXTENSION } from '../config';
+import {
+  ACTIVE_TAB_STORAGE_KEY, IDB_ENGINE_STORAGE_KEY, INDEXED_DB_NAME, IS_AIR_APP, IS_EXPLORER, IS_EXTENSION,
+} from '../config';
 import { INDEXED_DB_NAME as ENCLAVE_INDEXED_DB_NAME } from '../enclave/config';
 import { logDebugError } from './logs';
 import { pause } from './schedulers';
@@ -9,15 +11,17 @@ type Presence = 'present' | 'absent' | 'unknown';
 
 interface BootPresence {
   keyvalStore: Presence;
-  /** Only where the Electron shell can restore storage, which writes the store when it carries a copy */
   keyvalStoreAfterRestore?: Presence;
   enclave: Presence;
 }
 
-const EVIDENCE_STORAGE_KEY = 'mtw-idb-loss-evidence';
+const EVIDENCE_STORAGE_KEY = 'mywallet-idb-loss-evidence';
+// Holds the evidence that versions from before the rename of the brand recorded
+const LEGACY_EVIDENCE_STORAGE_KEY = 'mtw-idb-loss-evidence';
 const LISTING_TIMEOUT_MS = 1000;
 // The extension and Air keep the API storage outside IndexedDB, and Explorer clears it on every visit
 const IS_KEYVAL_STORE_EXPECTED = !IS_EXTENSION && !IS_AIR_APP && !IS_EXPLORER;
+const ORIGIN_BOUND_STORAGE_KEYS = new Set([ACTIVE_TAB_STORAGE_KEY, IDB_ENGINE_STORAGE_KEY]);
 
 let bootPresence: Promise<BootPresence> | undefined;
 
@@ -27,8 +31,9 @@ let bootPresence: Promise<BootPresence> | undefined;
  */
 export function probeIndexedDb(restoreStorage?: () => Promise<unknown>) {
   bootPresence = (async () => {
-    const atBoot = describePresence(await listDatabases());
-    if (!restoreStorage) return atBoot;
+    const names = await listDatabases();
+    const atBoot = describePresence(names);
+    if (!restoreStorage || names?.size !== 0 || !checkIsLocalStorageEmpty()) return atBoot;
 
     await restoreStorage();
 
@@ -69,6 +74,7 @@ export async function reportIndexedDbLoss(accountTypes: AccountType[], authTypes
 export function clearIndexedDbLossEvidence() {
   try {
     localStorage.removeItem(EVIDENCE_STORAGE_KEY);
+    localStorage.removeItem(LEGACY_EVIDENCE_STORAGE_KEY);
   } catch {
     // Nothing to clear where the storage cannot be reached
   }
@@ -84,6 +90,14 @@ async function listDatabases() {
     return databases && new Set(databases.map(({ name }) => name));
   } catch {
     return undefined;
+  }
+}
+
+function checkIsLocalStorageEmpty() {
+  try {
+    return Object.keys(localStorage).every((key) => ORIGIN_BOUND_STORAGE_KEYS.has(key));
+  } catch {
+    return false;
   }
 }
 
@@ -124,12 +138,17 @@ async function describeStorage() {
  */
 export function getIndexedDbLossEvidence(): (BootPresence & { at: string }) | undefined {
   try {
-    const json = localStorage.getItem(EVIDENCE_STORAGE_KEY);
+    const json = localStorage.getItem(EVIDENCE_STORAGE_KEY) ?? localStorage.getItem(LEGACY_EVIDENCE_STORAGE_KEY);
 
     return json ? JSON.parse(json) : undefined;
   } catch {
     return undefined;
   }
+}
+
+/** Presence of the databases cannot be listed in every browser, so a missing account list is evidence as well */
+export function recordAccountListLoss() {
+  if (!getIndexedDbLossEvidence()) writeEvidence({ keyvalStore: 'unknown', enclave: 'unknown' });
 }
 
 function writeEvidence(presence: BootPresence) {

@@ -40,10 +40,15 @@ struct StoriesAdaptiveLayoutTests {
             #expect(StoriesPresentationController.calculateFrame(in: controller.view.bounds, safeAreaInsets: .zero,
                 contentSize: .zero, isCardLayout: controller.isCardLayout) == controller.view.bounds)
         }
+        controller.traitOverrides.horizontalSizeClass = .regular
         controller.view.frame.size = CGSize(width: 951, height: 669)
+        #expect(controller.isCardLayout)
         #expect(controller.supportedInterfaceOrientations == .all)
+        // A narrow iPad window shows the stories on the whole window and still turns with the device
         controller.traitOverrides.userInterfaceIdiom = .pad
+        controller.traitOverrides.horizontalSizeClass = .compact
         controller.view.frame.size = CGSize(width: 320, height: 700)
+        #expect(!controller.isCardLayout)
         #expect(controller.supportedInterfaceOrientations == .all)
     }
 
@@ -55,6 +60,9 @@ struct StoriesAdaptiveLayoutTests {
         ])
         controller.loadViewIfNeeded()
         controller.traitOverrides.userInterfaceIdiom = .pad
+        let window = hostInRegularIPadWindow(controller)
+        defer { withExtendedLifetime(window) { controller.view.removeFromSuperview() } }
+        #expect(window.traitCollection.horizontalSizeClass == .regular)
         _ = controller.perform(NSSelectorFromString("accessibilityNext"))
         for size in [CGSize(width: 430, height: 934), CGSize(width: 286, height: 621), CGSize(width: 272, height: 591)] {
             controller.view.frame.size = size
@@ -84,6 +92,8 @@ struct StoriesAdaptiveLayoutTests {
         controller.traitOverrides.userInterfaceIdiom = .pad
         controller.traitOverrides.preferredContentSizeCategory = .large
         controller.loadViewIfNeeded()
+        let window = hostInRegularIPadWindow(controller)
+        defer { withExtendedLifetime(window) { controller.view.removeFromSuperview() } }
         controller.view.frame.size = CGSize(width: 272, height: 591)
         controller.view.setNeedsLayout()
         controller.view.layoutIfNeeded()
@@ -93,6 +103,30 @@ struct StoriesAdaptiveLayoutTests {
         #expect(content.frame.height == 233)
         #expect(copy.frame.maxY == content.bounds.maxY)
         #expect(content.frame.minY >= controller.view.bounds.height * 0.55)
+    }
+
+    @Test func coverTheWindowWithASceneAndKeepItsArtworkBesideTheStatusArea() {
+        let scene = SceneStub()
+        let controller = StoriesViewController(pages: [.init(id: "scene", title: "Title", body: "Body", makeScene: { scene })])
+        controller.loadViewIfNeeded()
+        let window = InsetWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        controller.view.frame = window.bounds
+        window.addSubview(controller.view)
+        defer { withExtendedLifetime(window) { controller.view.removeFromSuperview() } }
+        for (insets, direction) in [
+            (UIEdgeInsets(top: 0, left: 0, bottom: 20, right: 86), UISemanticContentAttribute.forceLeftToRight),
+            (UIEdgeInsets(top: 0, left: 86, bottom: 20, right: 0), .forceLeftToRight),
+            (UIEdgeInsets(top: 0, left: 0, bottom: 20, right: 86), .forceRightToLeft),
+        ] {
+            controller.view.semanticContentAttribute = direction
+            window.insets = insets
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+            controller.view.layoutIfNeeded()
+            #expect(scene.convert(scene.bounds, to: controller.view) == controller.view.bounds)
+            #expect(scene.contentArea.minX == insets.left)
+            #expect(scene.contentArea.width == 380)
+        }
     }
 
     @Test func alignClosedDuoArtworkWithCopyAndControlsBesideTheStatusArea() throws {
@@ -154,11 +188,31 @@ struct StoriesAdaptiveLayoutTests {
             let copy = try #require(content.subviews.first { $0 is UIScrollView } as? UIScrollView)
             let media = try #require(controller.view.subviews.flatMap(\.subviews).first { $0 is StoryMediaView })
             let scale = max(media.bounds.width / 402, media.bounds.height / 874)
-            // The leverage scale ends at 550 points in the bundled 402 × 874 artwork
+            // A 402 × 874 artwork whose content ends 550 points down
             let artworkBottom = 550 * scale + (media.bounds.height - 874 * scale) / 2
             #expect(content.frame.minY >= artworkBottom + 16)
             #expect(copy.contentSize.height <= copy.bounds.height + 1)
             #expect(controller.view.safeAreaLayoutGuide.layoutFrame.contains(content.frame))
         }
     }
+}
+
+/// The stories as a card of the controller's own size, in an iPad window of the regular layout, where the app opens them
+@MainActor @available(iOS 17, *)
+private func hostInRegularIPadWindow(_ controller: StoriesViewController) -> UIWindow {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 1366))
+    window.traitOverrides.userInterfaceIdiom = .pad
+    window.traitOverrides.horizontalSizeClass = .regular
+    window.addSubview(controller.view)
+    return window
+}
+
+private final class InsetWindow: UIWindow {
+    var insets: UIEdgeInsets = .zero
+    override var safeAreaInsets: UIEdgeInsets { insets }
+}
+
+@MainActor private final class SceneStub: UIView, StoryScene {
+    var contentArea: CGRect = .zero
+    func show(at time: TimeInterval) {}
 }

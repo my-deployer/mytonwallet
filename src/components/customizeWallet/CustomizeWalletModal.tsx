@@ -4,7 +4,7 @@ import { getActions, withGlobal } from '../../global';
 import type { ApiBaseCurrency, ApiCurrencyRates, ApiNft } from '../../api/types';
 import type { Account, Theme, UserToken } from '../../global/types';
 
-import { ANIMATION_LEVEL_MIN, MW_CARDS_COLLECTION, MW_CARDS_WEBSITE } from '../../config';
+import { ANIMATION_LEVEL_MIN, MYWALLET_CARDS_COLLECTION, MYWALLET_CARDS_WEBSITE } from '../../config';
 import {
   selectAccount,
   selectAccountSettings,
@@ -29,6 +29,7 @@ import AccentColorSelector from '../common/AccentColorSelector';
 import Modal from '../ui/Modal';
 import ModalHeader from '../ui/ModalHeader';
 import Spinner from '../ui/Spinner';
+import Switcher from '../ui/Switcher';
 import Transition from '../ui/Transition';
 import CardGrid from './CardGrid';
 import EmptyState from './EmptyState';
@@ -54,6 +55,8 @@ interface StateProps {
   theme: Theme;
   isMintingCardsAvailable?: boolean;
   isViewMode?: boolean;
+  isCardPublic?: boolean;
+  canChangeVisibility?: boolean;
   isNftBuyingDisabled: boolean;
   returnTo?: 'settings' | 'accountSelector';
   areCardsLoading?: boolean;
@@ -74,6 +77,9 @@ function CustomizeWalletModal({
   currencyRates,
   theme,
   isMintingCardsAvailable,
+  isViewMode,
+  isCardPublic,
+  canChangeVisibility,
   isNftBuyingDisabled,
   returnTo,
   areCardsLoading,
@@ -84,6 +90,7 @@ function CustomizeWalletModal({
     openCustomizeWalletModal,
     closeCustomizeWalletModal,
     setCardBackgroundNft,
+    setCardVisibility,
     clearCardBackgroundNft,
     openMintCardModal,
     fetchNftsFromCollection,
@@ -102,12 +109,12 @@ function CustomizeWalletModal({
 
   useEffectWithPrevDeps(([prevIsOpen]) => {
     if (isOpen && accountId) {
-      fetchNftsFromCollection({ collection: { chain: 'ton', address: MW_CARDS_COLLECTION } });
+      fetchNftsFromCollection({ collection: { chain: 'ton', address: MYWALLET_CARDS_COLLECTION } });
     }
 
     return () => {
       if (prevIsOpen && !isOpen) {
-        clearNftCollectionLoading({ collection: { chain: 'ton', address: MW_CARDS_COLLECTION } });
+        clearNftCollectionLoading({ collection: { chain: 'ton', address: MYWALLET_CARDS_COLLECTION } });
       }
     };
   }, [isOpen, accountId]);
@@ -133,7 +140,7 @@ function CustomizeWalletModal({
     };
 
     const cardsAddresses = orderedNftAddresses.filter(
-      (address) => nfts[address]?.collectionAddress === MW_CARDS_COLLECTION && !nfts[address]?.isHidden,
+      (address) => nfts[address]?.collectionAddress === MYWALLET_CARDS_COLLECTION && !nfts[address]?.isHidden,
     );
 
     const cardsByAddress = cardsAddresses.reduce<Record<string, ApiNft>>((result, address) => {
@@ -165,7 +172,7 @@ function CustomizeWalletModal({
     } else {
       const card = nfts![address];
       if (card) {
-        setCardBackgroundNft({ nft: card });
+        setCardBackgroundNft({ nft: card, shouldSync: true });
       }
     }
   });
@@ -178,38 +185,44 @@ function CustomizeWalletModal({
       if (isMintingCardsAvailable && !isNftBuyingDisabled) {
         openMintCardModal();
       } else {
-        void openUrl(MW_CARDS_WEBSITE);
+        void openUrl(MYWALLET_CARDS_WEBSITE);
       }
     };
     callback();
   });
 
+  const handleVisibility = useLastCallback((isPublic: boolean) => {
+    setCardVisibility({ isPublic });
+  });
+
   function renderCardsSelector() {
     return (
       <>
-        <div className={styles.section}>
-          <div className={styles.sectionSelectCard}>
-            <h3 className={styles.sectionTitle}>
-              {lang('Select the card stored in this wallet:')}
-            </h3>
+        {!isViewMode && (
+          <div className={styles.section}>
+            <div className={styles.sectionSelectCard}>
+              <h3 className={styles.sectionTitle}>
+                {lang('Select the card stored in this wallet:')}
+              </h3>
 
-            <CardGrid
-              cards={availableCardNfts!}
-              selectedAddress={selectedCardAddress}
-              onCardSelect={handleCardSelect}
-              tokens={tokens}
-              baseCurrency={baseCurrency}
-              currencyRates={currencyRates}
-            />
+              <CardGrid
+                cards={availableCardNfts!}
+                selectedAddress={selectedCardAddress}
+                onCardSelect={handleCardSelect}
+                tokens={tokens}
+                baseCurrency={baseCurrency}
+                currencyRates={currencyRates}
+              />
+            </div>
+
+            <p className={styles.helperTextOutside}>
+              {lang(
+                'This card will be installed for this wallet and will be displayed '
+                + 'on the home screen and in the wallets list.',
+              )}
+            </p>
           </div>
-
-          <p className={styles.helperTextOutside}>
-            {lang(
-              'This card will be installed for this wallet and will be displayed '
-              + 'on the home screen and in the wallets list.',
-            )}
-          </p>
-        </div>
+        )}
 
         <div className={styles.section}>
           <h3 className={styles.sectionHeader}>
@@ -235,7 +248,28 @@ function CustomizeWalletModal({
             {lang('Browse My Wallet Cards available for purchase.')}
           </p>
         </div>
+        {renderCardVisibility()}
       </>
+    );
+  }
+
+  function renderCardVisibility() {
+    if (isViewMode || isCardPublic === undefined) return undefined;
+    return (
+      <div className={styles.section}>
+        <div className={styles.profileVisibility}>
+          <label className={styles.profileVisibilityLabel} htmlFor="card-visibility">
+            {lang('Show in public profile')}
+          </label>
+          <Switcher
+            id="card-visibility"
+            label={lang('Show in public profile')}
+            checked={isCardPublic}
+            isDisabled={!canChangeVisibility}
+            onCheck={handleVisibility}
+          />
+        </div>
+      </div>
     );
   }
 
@@ -317,7 +351,12 @@ function CustomizeWalletModal({
         >
           {renderingKey === RenderingKey.Loading && renderLoading()}
           {renderingKey === RenderingKey.CardsSelector && renderCardsSelector()}
-          {renderingKey === RenderingKey.EmptyState && <EmptyState onGetFirstCard={handleGetMoreCards} />}
+          {renderingKey === RenderingKey.EmptyState && (
+            <>
+              <EmptyState onGetFirstCard={handleGetMoreCards} />
+              {renderCardVisibility()}
+            </>
+          )}
         </Transition>
       </div>
     </Modal>
@@ -338,10 +377,11 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
   const account = selectAccount(global, accountId);
   const accountState = selectAccountState(global, accountId);
   const accountSettings = selectAccountSettings(global, accountId);
+  const card = accountState?.walletCard;
   const tokens = selectCurrentAccountTokens(global);
   const { config: { cardsInfo } = {} } = accountState || {};
 
-  const areCardsLoading = !accountState?.nfts?.isLoadedByAddress?.[MW_CARDS_COLLECTION];
+  const areCardsLoading = !accountState?.nfts?.isLoadedByAddress?.[MYWALLET_CARDS_COLLECTION];
 
   return {
     accountId,
@@ -349,6 +389,10 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     nfts: accountState?.nfts?.byAddress,
     orderedNftAddresses: accountState?.nfts?.orderedAddresses,
     currentCardNft: accountSettings?.cardBackgroundNft,
+    isCardPublic: card?.isPublic,
+    canChangeVisibility: !accountState?.isSavingCardVisibility && (card?.status === 'unverified'
+      ? card.isPublic === true && Boolean(accountSettings?.cardBackgroundNft)
+      : card?.nft?.address === accountSettings?.cardBackgroundNft?.address),
     accentColorIndex: accountSettings?.accentColorIndex,
     tokens,
     baseCurrency: global.settings.baseCurrency,

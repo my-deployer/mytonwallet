@@ -3,10 +3,13 @@ import React, {
 } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
-import type { ApiActivity, ApiBaseCurrency, ApiSwapRouteType } from '../../api/types';
+import type {
+  ApiActivity, ApiBaseCurrency, ApiFuturesRouteOrderKind, ApiSwapRouteOperation, ApiSwapRouteType,
+} from '../../api/types';
 import type { Account, GlobalState, UserSwapToken, UserToken } from '../../global/types';
 import { SwapState, SwapType } from '../../global/types';
 
+import { SENSITIVE_DATA_MASK } from '../../config';
 import {
   selectCurrentAccount,
   selectCurrentAccountId,
@@ -43,11 +46,16 @@ import SwapBlockchain from './SwapBlockchain';
 import SwapInitial from './SwapInitial';
 import SwapMfaConfirm from './SwapMfaConfirm';
 import SwapPassword from './SwapPassword';
+import SwapRouteDetails from './SwapRouteDetails';
+import SwapRouteProgress from './SwapRouteProgress';
 import SwapWaitTokens from './SwapWaitTokens';
 import TokenTrade from './TokenTrade';
 
 import modalStyles from '../ui/Modal.module.scss';
 import styles from './Swap.module.scss';
+
+// The secret reads of one swap: the backend auth token, the signature and the submit
+const SWAP_AUTH_USAGES = 3;
 
 interface StateProps {
   currentSwap: GlobalState['currentSwap'];
@@ -55,6 +63,13 @@ interface StateProps {
   swapRoute: ApiSwapRouteType;
   swapTokens?: UserSwapToken[];
   activityById?: Record<string, ApiActivity>;
+  /** The swap route the `RouteProgress` screen shows */
+  routeOperation?: ApiSwapRouteOperation;
+  /**
+   * The route that waits for the user on the `RouteFinish` screen is a Futures route order, whose order is next: one
+   * that opens a position, or one that adds to it
+   */
+  futuresRouteFinishKind?: ApiFuturesRouteOrderKind;
   accountChains?: Account['byChain'];
   accountId?: string;
   accountTitle?: string;
@@ -83,12 +98,16 @@ function SwapModal({
     tradeDirection,
     tradeAmount,
     isMaxAmount,
+    swapRoute: routeQuote,
+    routeHopsLeft = 1,
     mintCardType,
   },
   swapType,
   swapRoute,
   swapTokens,
   activityById,
+  routeOperation,
+  futuresRouteFinishKind,
   accountChains,
   accountId,
   accountTitle,
@@ -101,6 +120,8 @@ function SwapModal({
     setSwapScreen,
     submitSwap,
     submitSwapCex,
+    submitSwapRoute,
+    finishSwapRoute,
     addSwapToken,
     setSwapTokenIn,
     setSwapTokenOut,
@@ -156,12 +177,21 @@ function SwapModal({
     setRenderedTransactionTokenIn(tokenIn);
     setRenderedTransactionTokenOut(tokenOut);
 
+    if (routeQuote) {
+      submitSwapRoute({ enclaveToken });
+      return;
+    }
+
     if (swapRoute === 'dex') {
       submitSwap({ enclaveToken });
       return;
     }
 
     submitSwapCex({ enclaveToken });
+  });
+
+  const handleRouteFinish = useLastCallback((enclaveToken: string) => {
+    finishSwapRoute({ enclaveToken });
   });
 
   const handleBackClick = useLastCallback(() => {
@@ -244,26 +274,23 @@ function SwapModal({
     bannerTokenOut = tokenOut,
     bannerAmountIn = amountIn,
     bannerAmountOut = amountOut,
+    shouldHideAmounts = false,
   ) {
     if (!bannerTokenIn || !bannerTokenOut || !bannerAmountIn || !bannerAmountOut) return undefined;
+
+    const formatAmount = (amount: string, token: UserSwapToken) => (shouldHideAmounts
+      ? `${SENSITIVE_DATA_MASK} ${token.symbol ?? ''}`
+      : formatCurrencyExtended(
+        amount, token.symbol ?? '', true, getAssetAmountFractionDigits(token, Math.abs(Number(amount))),
+      ));
 
     return (
       <TransactionBanner
         tokenIn={bannerTokenIn}
         withChainIcon
         tokenOut={bannerTokenOut}
-        text={formatCurrencyExtended(
-          bannerAmountIn,
-          bannerTokenIn.symbol ?? '',
-          true,
-          getAssetAmountFractionDigits(bannerTokenIn, Math.abs(Number(bannerAmountIn))),
-        )}
-        secondText={formatCurrencyExtended(
-          bannerAmountOut,
-          bannerTokenOut.symbol ?? '',
-          true,
-          getAssetAmountFractionDigits(bannerTokenOut, Math.abs(Number(bannerAmountOut))),
-        )}
+        text={formatAmount(bannerAmountIn, bannerTokenIn)}
+        secondText={formatAmount(bannerAmountOut, bannerTokenOut)}
         className={!getDoesUsePinPad() ? styles.transactionBanner : undefined}
       />
     );
@@ -343,13 +370,57 @@ function SwapModal({
             isActive={isActive}
             isLoading={isLoading}
             needsBatch={needsBatch}
+            hasSticker={!routeQuote}
             error={error}
+            // Each hop of a route may read the secret as a swap does
+            extraAuthUsages={routeQuote ? routeQuote.hops.length * SWAP_AUTH_USAGES - 1 : undefined}
             onAuthorize={handleTransferSubmit}
             onBack={handleBackClick}
           >
             {renderSwapShortInfo()}
+            {routeQuote && <SwapRouteDetails route={routeQuote} tokens={renderedSwapTokens} />}
           </SwapPassword>
         );
+      case SwapState.RouteFinish:
+        return (
+          <SwapPassword
+            isActive={isActive}
+            isLoading={isLoading}
+            hasSticker
+            error={error}
+            extraAuthUsages={routeHopsLeft * SWAP_AUTH_USAGES - 1}
+            titleKey={futuresRouteFinishKind ? 'Confirm' : undefined}
+            submitLabel={lang('Continue')}
+            onAuthorize={handleRouteFinish}
+            onBack={handleModalCloseWithReset}
+          >
+            <p className={styles.cexDescription}>
+              {lang(futuresRouteFinishKind === 'increase' ? '$futures_route_increase_finish_description'
+                : futuresRouteFinishKind ? '$futures_route_finish_description' : '$swap_route_finish_description')}
+            </p>
+          </SwapPassword>
+        );
+      case SwapState.RouteProgress: {
+        const { route } = routeOperation ?? {};
+        const findToken = (tokenId: string) => renderedSwapTokens?.find((token) => token.tokenId === tokenId);
+        return (
+          <SwapRouteProgress
+            isActive={isActive}
+            operation={routeOperation}
+            isSensitiveDataHidden={isSensitiveDataHidden}
+            onClose={handleModalCloseWithReset}
+          >
+            {/* A route shows as an activity does, so its amounts hide with the others */}
+            {route && renderSwapShortInfo(
+              findToken(route.from.tokenId),
+              findToken(route.to.tokenId),
+              route.fromAmount,
+              route.receivedAmount ?? route.toAmount,
+              isSensitiveDataHidden,
+            )}
+          </SwapRouteProgress>
+        );
+      }
       case SwapState.ConfirmMfa:
         return (
           <SwapMfaConfirm
@@ -415,6 +486,10 @@ export default memo(withGlobal((global): StateProps => {
   const accountState = selectCurrentAccountState(global);
   const account = selectCurrentAccount(global);
   const activityById = accountState?.activities?.byId;
+  const { routeOperationId } = global.currentSwap;
+  const routeOperation = routeOperationId
+    ? accountState?.operations?.find(({ id }) => id === routeOperationId)
+    : undefined;
 
   return {
     currentSwap: global.currentSwap,
@@ -423,6 +498,8 @@ export default memo(withGlobal((global): StateProps => {
     // The list covers the whole swap catalog, so it is built only while the swap is open
     swapTokens: global.currentSwap.state !== SwapState.None ? selectSwapTokens(global) : undefined,
     activityById,
+    routeOperation: routeOperation?.kind === 'swapRoute' ? routeOperation : undefined,
+    futuresRouteFinishKind: routeOperation?.kind === 'futuresRouteOrder' ? routeOperation.order.kind : undefined,
     accountChains: account?.byChain,
     accountId: selectCurrentAccountId(global),
     accountTitle: account?.title,

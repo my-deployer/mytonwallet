@@ -30,5 +30,6 @@ dependencies {
     implementation(libs.material)
     implementation(libs.firebase.crashlytics)
     implementation(libs.fresco)
+    implementation(libs.fresco.middleware)
     implementation(project("$airSubModulePath:Icons"))
 }

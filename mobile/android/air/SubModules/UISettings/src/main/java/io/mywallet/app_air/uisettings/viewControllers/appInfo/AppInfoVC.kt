@@ -57,13 +57,13 @@ class AppInfoVC(context: Context) : WViewController(context) {
     override val shouldDisplayTopBar = false
     override val shouldDisplayBottomBar = navigationController?.tabBarController == null
 
-    private val isGramApp = ApplicationContextHolder.isGramApp
+    private val isGramWallet = ApplicationContextHolder.isGramWallet
 
     val tonParticlesView = WelcomeParticleView(context).apply {
         id = View.generateViewId()
     }
 
-    val diamondAnimationView: WBlueDiamondView? = if (isGramApp) {
+    val diamondAnimationView: WBlueDiamondView? = if (isGramWallet) {
         WBlueDiamondView(
             view.context,
             maxGrow = 1.15f,
@@ -95,7 +95,7 @@ class AppInfoVC(context: Context) : WViewController(context) {
 
     val logoImageView = AppCompatImageView(view.context).apply {
         id = View.generateViewId()
-        if (isGramApp) {
+        if (isGramWallet) {
             isGone = true
         } else {
             setImageDrawable(view.context.getDrawableCompat(R.drawable.img_logo))
@@ -165,12 +165,7 @@ class AppInfoVC(context: Context) : WViewController(context) {
 
     private val resourcesLabel = WLabel(context).apply {
         setStyle(14f, WFont.Medium)
-        text = LocaleController.getStringWithKeyValues(
-            "%app_name% Resources",
-            listOf(
-                "%app_name%" to context.getString(BaseR.string.app_locale_name_key)
-            )
-        )
+        text = LocaleController.getString("Resources")
         setTextColor(WColor.Tint)
         isTinted = true
         setPaddingDp(20, 14, 20, 5)

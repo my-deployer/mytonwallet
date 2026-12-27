@@ -13,11 +13,14 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import io.mywallet.app_air.uicomponents.base.WWindow
+import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
 import io.mywallet.app_air.walletcontext.helpers.CustomLifecycleOwner
 
@@ -80,7 +83,7 @@ class QrScannerDialog private constructor(
                         super.show()
                     } else {
                         // todo show dialog
-                        Toast.makeText(context, "No camera permission", Toast.LENGTH_LONG).show()
+                        ToastHelper.show(context, "No camera permission")
                     }
                 }
                 return
@@ -171,15 +174,38 @@ class QrScannerDialog private constructor(
         }
     }
 
+    // The dialog's own start and stop follow show and dismiss only: the camera also follows the
+    // host window, so it closes while the app is in the background
+    private val hostLifecycle: Lifecycle?
+        get() = (context as? LifecycleOwner)?.lifecycle
+
+    private val hostLifecycleObserver = LifecycleEventObserver { _, event ->
+        when (event) {
+            Lifecycle.Event.ON_START -> {
+                lifecycleOwner.start()
+                lifecycleOwner.resume()
+            }
+
+            Lifecycle.Event.ON_STOP -> {
+                // CameraX turns off the torch when the camera stops.
+                lifecycleOwner.stop()
+                qrScannerView.resetFlashlight()
+            }
+
+            else -> {}
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         lifecycleOwner.start()
         lifecycleOwner.resume()
+        hostLifecycle?.addObserver(hostLifecycleObserver)
     }
 
     override fun onStop() {
         super.onStop()
-        lifecycleOwner.resume()
+        hostLifecycle?.removeObserver(hostLifecycleObserver)
         lifecycleOwner.stop()
     }
 

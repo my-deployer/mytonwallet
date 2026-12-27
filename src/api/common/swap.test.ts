@@ -14,7 +14,6 @@ import {
   TONCOIN,
 } from '../../config';
 import { getChainByTokenId } from '../../util/tokens';
-import { getPerpsWallet } from '../methods/perps';
 import { fetchStoredAccount } from './accounts';
 import { callBackendPost } from './backend';
 import { getBackendConfigCache } from './cache';
@@ -40,8 +39,6 @@ jest.mock('./cache', () => ({
   ...jest.requireActual('./cache'),
   getBackendConfigCache: jest.fn(),
 }));
-// The perps module loads every chain and the dapp protocols, whose start-up reads are not mocked here
-jest.mock('../methods/perps', () => ({ getPerpsWallet: jest.fn(), perpsGetActivities: jest.fn() }));
 
 const SOLANA_EXAMPLE_MINT = 'AymATz4TCL9sWNEEV9Kvyz45CHVhDZ6kUgjTJPzLpU9P';
 
@@ -219,9 +216,9 @@ describe('backend DEX history reconciliation helpers', () => {
 
   it('labels a Near Intents deposit from the journal window', async () => {
     const hash = 'r88RK47qBJ8W2wtnyP8nOa0jNVLUfmr+Lax4yaLepZw=';
-    jest.mocked(fetchStoredAccount).mockResolvedValue({ byChain: {} } as never);
-    jest.mocked(getPerpsWallet).mockResolvedValue({ address: '0xabc' } as never);
-    jest.mocked(callBackendPost).mockResolvedValue({
+    jest.mocked(fetchStoredAccount).mockResolvedValue({ byChain: { arbitrum: { address: '0xabc' } } } as never);
+    jest.mocked(getBackendConfigCache).mockResolvedValue({ swapVersion: 3 } as never);
+    jest.mocked(callBackendPost).mockResolvedValue([]).mockResolvedValueOnce({
       contexts: [{
         context: {
           fundingSource: 'nearIntents',
@@ -246,14 +243,13 @@ describe('backend DEX history reconciliation helpers', () => {
       startTime: 1_000_000 - 10 * 60 * 1000,
       endTime: 1_000_000 + 10 * 60 * 1000,
     });
-    expect(getPerpsWallet).toHaveBeenCalledWith('0-mainnet');
   });
 
   it('names the NEAR Intents swap of a deposit the journal knows', async () => {
     const hash = 'r88RK47qBJ8W2wtnyP8nOa0jNVLUfmr+Lax4yaLepZw=';
-    jest.mocked(fetchStoredAccount).mockResolvedValue({ byChain: {} } as never);
-    jest.mocked(getPerpsWallet).mockResolvedValue({ address: '0xabc' } as never);
-    jest.mocked(callBackendPost).mockResolvedValue({
+    jest.mocked(fetchStoredAccount).mockResolvedValue({ byChain: { arbitrum: { address: '0xabc' } } } as never);
+    jest.mocked(getBackendConfigCache).mockResolvedValue({ swapVersion: 3 } as never);
+    jest.mocked(callBackendPost).mockResolvedValue([]).mockResolvedValueOnce({
       contexts: [{
         context: {
           fundingSource: 'nearIntents',
@@ -276,15 +272,15 @@ describe('backend DEX history reconciliation helpers', () => {
 
     expect(labeled.extra).toEqual({
       queryId: '7',
-      perpsDeposit: { swapId: 'swap-1', depositAddress: 'UQDeposit', depositMemo: 'memo-1' },
+      perpsDeposit: { swapId: 'swap-1', depositAddress: 'UQDeposit', depositMemo: 'memo-1', source: 'nearIntents' },
     });
   });
 
   it('leaves out the memo of a deposit the journal reports without one', async () => {
     const hash = `0x${'ab'.repeat(32)}`;
-    jest.mocked(fetchStoredAccount).mockResolvedValue({ byChain: {} } as never);
-    jest.mocked(getPerpsWallet).mockResolvedValue({ address: '0xabc' } as never);
-    jest.mocked(callBackendPost).mockResolvedValue({
+    jest.mocked(fetchStoredAccount).mockResolvedValue({ byChain: { arbitrum: { address: '0xabc' } } } as never);
+    jest.mocked(getBackendConfigCache).mockResolvedValue({ swapVersion: 3 } as never);
+    jest.mocked(callBackendPost).mockResolvedValue([]).mockResolvedValueOnce({
       contexts: [{
         context: {
           fundingSource: 'nearIntents',
@@ -304,7 +300,9 @@ describe('backend DEX history reconciliation helpers', () => {
       isIncoming: false,
     } as ApiActivity]);
 
-    expect(labeled.extra?.perpsDeposit).toStrictEqual({ swapId: 'swap-1', depositAddress: '0xDeposit' });
+    expect(labeled.extra?.perpsDeposit).toStrictEqual({
+      swapId: 'swap-1', depositAddress: '0xDeposit', source: 'nearIntents',
+    });
   });
 
   it('follows a Futures deposit by its swap, whatever token paid for it', async () => {
@@ -315,9 +313,8 @@ describe('backend DEX history reconciliation helpers', () => {
       payinAddress: '0xDepositAddress', payoutAddress: '0xabc', status: 'exchanging', transactionId: 'a16d2003',
     };
     jest.mocked(fetchStoredAccount).mockResolvedValue({
-      byChain: { ton: { address: 'UQ-history' }, ethereum: { address: '0xabc' } },
+      byChain: { ton: { address: 'UQ-history' }, ethereum: { address: '0xabc' }, arbitrum: { address: '0xabc' } },
     } as never);
-    jest.mocked(getPerpsWallet).mockResolvedValue({ address: '0xabc' } as never);
     jest.mocked(getBackendConfigCache).mockResolvedValue({ swapVersion: 3 } as never);
     jest.mocked(callBackendPost).mockClear();
     jest.mocked(callBackendPost).mockImplementation((url) => Promise.resolve(
@@ -346,7 +343,8 @@ describe('backend DEX history reconciliation helpers', () => {
       status: 'completed',
       extra: {
         perpsDeposit: {
-          backendSwapId: '4242', swapId: 'a16d2003', depositAddress: '0xDepositAddress', status: 'pending',
+          backendSwapId: '4242', swapId: 'a16d2003', depositAddress: '0xDepositAddress', source: 'nearIntents',
+          status: 'pending',
         },
       },
     })]);
@@ -356,9 +354,8 @@ describe('backend DEX history reconciliation helpers', () => {
   it('names a Futures deposit the journal knows when the swap history is unavailable', async () => {
     const hash = `0x${'ab'.repeat(32)}`;
     jest.mocked(fetchStoredAccount).mockResolvedValue({
-      byChain: { ton: { address: 'UQ-history' }, ethereum: { address: '0xabc' } },
+      byChain: { ton: { address: 'UQ-history' }, ethereum: { address: '0xabc' }, arbitrum: { address: '0xabc' } },
     } as never);
-    jest.mocked(getPerpsWallet).mockResolvedValue({ address: '0xabc' } as never);
     jest.mocked(getBackendConfigCache).mockResolvedValue({ swapVersion: 3 } as never);
     jest.mocked(callBackendPost).mockImplementation((url) => (
       url === '/perps/enrichActivities'
@@ -379,7 +376,9 @@ describe('backend DEX history reconciliation helpers', () => {
     } as ApiActivity]);
 
     expect(deposit).toMatchObject({ id: hash, type: 'perps_deposit', status: 'completed' });
-    expect(deposit.extra?.perpsDeposit).toStrictEqual({ swapId: 'a16d2003', depositAddress: '0xDepositAddress' });
+    expect(deposit.extra?.perpsDeposit).toStrictEqual({
+      swapId: 'a16d2003', depositAddress: '0xDepositAddress', source: 'nearIntents',
+    });
   });
 
   it('keeps unsupported non-backend-DEX chains out of backend DEX history', () => {

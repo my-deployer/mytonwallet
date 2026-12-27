@@ -22,6 +22,7 @@ import {
   openDeeplinkOrUrl,
   processDeeplink,
 } from '../../../util/deeplink';
+import { moveFundChain } from '../../../util/fundChainOrder';
 import getAppReloadReason from '../../../util/getAppReloadReason';
 import getIsAppUpdateNeeded from '../../../util/getIsAppUpdateNeeded';
 import { vibrate, vibrateOnSuccess } from '../../../util/haptics';
@@ -30,6 +31,7 @@ import { getTranslation } from '../../../util/langProvider';
 import { logDebugError } from '../../../util/logs';
 import { getDefaultNavigationTabOrder, resolveNavigationTabOrder } from '../../../util/navigationTabOrder';
 import { openUrl } from '../../../util/openUrl';
+import { waitFor } from '../../../util/schedulers';
 import { getTelegramApp } from '../../../util/telegram';
 import {
   getIsMobileTelegramApp,
@@ -42,6 +44,7 @@ import { closeAllOverlays, parsePlainAddressQr } from '../../helpers/misc';
 import { getProviderTermsVersion } from '../../helpers/providerTerms';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import {
+  addRecentPerpsAssetId,
   clearCurrentSwap,
   clearCurrentTransfer,
   clearIsPinAccepted,
@@ -63,12 +66,15 @@ import { clearTokenPriceHistory } from '../../reducers/tokens';
 import {
   resolveReplacedActivityId,
   selectAccountSettings,
+  selectActivityIdByHashSlow,
   selectCurrentAccount,
   selectCurrentAccountId,
   selectCurrentAccountPerpsPosition,
   selectCurrentAccountState,
   selectCurrentNetwork,
   selectDefaultOffRampChain,
+  selectFundChain,
+  selectFundChains,
   selectHasPassword,
   selectIsContentListOpen,
   selectIsFuturesEnabled,
@@ -83,6 +89,9 @@ import { closeModal } from '../../../components/ui/Modal';
 
 const APP_VERSION_URL = 'version.txt';
 const APP_BUILD_INFO_URL = 'build.txt';
+// A chain can take seconds to report a sent transaction, so its activity is looked for during 30 seconds
+const SENT_ACTIVITY_CHECK_INTERVAL = 500;
+const SENT_ACTIVITY_CHECK_ATTEMPTS = 60;
 
 let appBuildCheck: Promise<void> | undefined;
 
@@ -97,6 +106,20 @@ addActionHandler('showActivityInfo', (global, actions, { id }) => {
   }
 
   return updateCurrentAccountState(global, { currentActivityId });
+});
+
+addActionHandler('showActivityByHash', async (global, actions, { hash }) => {
+  const accountId = selectCurrentAccountId(global)!;
+  let activityId: string | undefined;
+
+  await waitFor(() => {
+    activityId = selectActivityIdByHashSlow(getGlobal(), accountId, hash);
+    return Boolean(activityId);
+  }, SENT_ACTIVITY_CHECK_INTERVAL, SENT_ACTIVITY_CHECK_ATTEMPTS);
+
+  if (activityId && selectCurrentAccountId(getGlobal()) === accountId) {
+    actions.showActivityInfo({ id: activityId });
+  }
 });
 
 addActionHandler('showAnyAccountTx', async (global, actions, { txId, accountId, network, chain }) => {
@@ -330,7 +353,8 @@ addActionHandler('addAccount', async (global, actions, {
 
   global = getGlobal();
   if (isMnemonicImport || !hasPassword) {
-    global = { ...global, isAccountSelectorOpen: undefined };
+    // The selector may unmount before it clears the flag itself
+    global = updateAccounts({ ...global, isAccountSelectorOpen: undefined }, { isLoading: undefined });
   } else {
     global = updateAccounts(global, { isLoading: true });
   }
@@ -382,10 +406,8 @@ addActionHandler('addAccount2', (global, actions, { method, enclaveToken }) => {
   }
 });
 
-addActionHandler('renameAccount', (global, actions, { accountId, title }) => {
+addActionHandler('renameAccount', (global, _, { accountId, title }) => {
   setGlobal(renameAccount(global, accountId, title));
-
-  actions.renameNotificationAccount({ accountId });
 });
 
 addActionHandler('clearAccountError', (global) => {
@@ -602,7 +624,6 @@ addActionHandler('checkAppVersion', (global) => {
         global = {
           ...global,
           isAppUpdateAvailable: true,
-          latestAppVersion: version.trim(),
         };
         setGlobal(global);
       }
@@ -715,7 +736,7 @@ addActionHandler('closeOffRampWidgetModal', (global) => {
 });
 
 addActionHandler('openMediaViewer', (global, actions, {
-  mediaId, mediaType, txId, hiddenNfts, noGhostAnimation, pictures,
+  mediaId, mediaType, txId, hiddenNfts, noGhostAnimation, pictures, fetchedNft,
 }) => {
   if (mediaType !== MediaType.Nft) {
     // Paging through the pictures keeps the ones the viewer opened with
@@ -744,6 +765,8 @@ addActionHandler('openMediaViewer', (global, actions, {
       txId,
       hiddenNfts,
       noGhostAnimation,
+      // Paging opens the viewer again without it, and paging back must still see the fetched state
+      fetchedNft: fetchedNft ?? (global.mediaViewer.mediaId ? global.mediaViewer.fetchedNft : undefined),
     },
   };
 });
@@ -762,8 +785,28 @@ addActionHandler('closeMediaViewer', (global) => {
   };
 });
 
-addActionHandler('setReceiveActiveTab', (global, actions, { chain }): GlobalState => {
+addActionHandler('setReceiveActiveTab', (global, actions, { chain }) => {
+  if (chain === selectFundChain(global)) return undefined;
+
   return updateCurrentAccountState(global, { receiveModalChain: chain });
+});
+
+addActionHandler('switchReceiveChain', (global, actions, { step }) => {
+  const chains = selectFundChains(global);
+  const chain = selectFundChain(global, chains);
+  const nextChain = chains[chains.indexOf(chain) + step];
+  if (!nextChain) return undefined;
+
+  return updateCurrentAccountState(global, { receiveModalChain: nextChain });
+});
+
+addActionHandler('moveFundChain', (global, actions, { chain, targetChain }) => {
+  const chains = selectFundChains(global);
+  if (chain === targetChain || !chains.includes(chain) || !chains.includes(targetChain)) return undefined;
+
+  global = updateCurrentAccountState(global, { receiveModalChain: selectFundChain(global, chains) });
+
+  return updateSettings(global, { fundChainOrder: moveFundChain(chain, targetChain, global.settings.fundChainOrder) });
 });
 
 addActionHandler('openReceiveModal', (global, actions, params) => {
@@ -952,12 +995,13 @@ addActionHandler('openFuturesMarket', (global, _, { assetId }) => {
 
   const screen = selectCurrentAccountPerpsPosition(global, assetId) ? 'position' : 'market';
 
-  return updatePerpsAssetNavigation(global, screen, assetId);
+  return updatePerpsAssetNavigation(addRecentPerpsAssetId(global, assetId), screen, assetId);
 });
 
 addActionHandler('openFuturesPosition', (global, _, { assetId }) => {
   if (!selectIsFuturesEnabled(global)) return undefined;
-  return updatePerpsAssetNavigation(global, 'position', assetId);
+
+  return updatePerpsAssetNavigation(addRecentPerpsAssetId(global, assetId), 'position', assetId);
 });
 
 // The Wallet screen also opens a Futures section, so this action opens Futures. A tap on its tab would reset the screen.
@@ -1040,6 +1084,7 @@ addActionHandler('setIsSensitiveDataHidden', (global, actions, { isHidden }) => 
 });
 
 addActionHandler('setIsAppLockActive', (global, actions, { isActive }) => {
+  if (isActive) global = { ...global, successToast: undefined, perps: { ...global.perps, feedback: undefined } };
   const onLock = getUiAddon()?.onLock;
   if (isActive && onLock) global = onLock(global);
   setGlobal({

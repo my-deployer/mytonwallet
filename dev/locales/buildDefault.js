@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { writeAgentSnowPhrases } = require('./agentSnowPhrases');
 const { convertI18nYamlToJson } = require('./convertI18nYamlToJson');
 const { readLangPackYaml } = require('./langPackSources');
 
@@ -7,6 +8,7 @@ const ROOT_DIR = path.resolve(__dirname, '../..');
 const I18N_DIR = path.resolve(ROOT_DIR, 'src/i18n');
 const SOURCE_FILE = path.resolve(I18N_DIR, 'en.yaml');
 const TARGET_FILE = path.resolve(ROOT_DIR, 'src/i18n/en.json');
+const AGENT_SNOW_PHRASES_FILE = path.resolve(I18N_DIR, 'agentSnowPhrases.json');
 
 function buildDefaultI18n() {
   try {
@@ -27,6 +29,9 @@ function buildDefaultI18n() {
 
     fs.writeFileSync(TARGET_FILE, jsonContent, 'utf-8');
     console.log(`Successfully created file: ${TARGET_FILE}`);
+
+    writeAgentSnowPhrases(I18N_DIR, AGENT_SNOW_PHRASES_FILE);
+    console.log(`Successfully created file: ${AGENT_SNOW_PHRASES_FILE}`);
   } catch (error) {
     console.error(`Error generating file: ${error.message}`);
     process.exit(1);

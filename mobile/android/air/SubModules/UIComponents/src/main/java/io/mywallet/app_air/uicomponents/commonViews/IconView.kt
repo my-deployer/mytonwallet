@@ -10,6 +10,7 @@ import androidx.core.graphics.toColorInt
 import androidx.core.view.setPadding
 import com.facebook.drawee.drawable.ScalingUtils
 import io.mywallet.app_air.uicomponents.R
+import io.mywallet.app_air.uicomponents.commonViews.cells.activity.PerpsActivityRow
 import io.mywallet.app_air.uicomponents.extensions.GradientDrawables
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.image.Content
@@ -23,7 +24,10 @@ import io.mywallet.app_air.walletcore.models.MTokenBalance
 import io.mywallet.app_air.walletcore.moshi.ApiTransactionStatus
 import io.mywallet.app_air.walletcore.moshi.ApiTransactionType
 import io.mywallet.app_air.walletcore.moshi.IApiToken
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
+import io.mywallet.app_air.walletcore.moshi.PerpsWithdrawalStop
+import io.mywallet.app_air.walletcore.stores.OperationsStore
 
 @Deprecated("use WCustomImageView")
 @SuppressLint("ViewConstructor")
@@ -66,29 +70,41 @@ class IconView(context: Context, val viewSize: Int = 48.dp, val chainSize: Int =
         clearCache()
     }
 
-    fun config(transaction: MApiTransaction.Transaction, hideMainIcon: Boolean = false) {
+    fun config(activity: MApiTransaction) {
+        when (activity) {
+            is MApiTransaction.Transaction -> config(activity)
+            is MApiTransaction.Swap -> config(activity)
+            is MApiTransaction.Perps -> config(activity, trade = null)
+        }
+    }
+
+    /** [operationStatus], of the long operation the transfer started, takes the place of the transfer's own */
+    fun config(
+        transaction: MApiTransaction.Transaction,
+        hideMainIcon: Boolean = false,
+        operationStatus: OperationsStore.ActivityStatus? = null
+    ) {
         val iconRes = ActivityIcons.getIcon(transaction)
-        val subImageAnimation =
-            if ((transaction.isLocal() && transaction.status != ApiTransactionStatus.CONFIRMED) ||
-                transaction.isPendingForUser()
-            ) {
-                when {
-                    !transaction.isIncoming ->
-                        if (ThemeManager.isDark) R.raw.clock_dark_blue else R.raw.clock_light_blue
+        val subImageAnimation = when {
+            // As a swap in progress shows it
+            operationStatus == OperationsStore.ActivityStatus.IN_PROGRESS ->
+                if (ThemeManager.isDark) R.raw.clock_dark_gray else R.raw.clock_light_gray
 
-                    transaction.isTrustedPending() || transaction.isStaking ->
-                        if (ThemeManager.isDark) R.raw.clock_dark_gray else R.raw.clock_light_gray
+            operationStatus != null || !transaction.isPendingForUser() -> 0
 
-                    else ->
-                        if (ThemeManager.isDark) {
-                            R.raw.clock_dark_orange
-                        } else {
-                            R.raw.clock_light_orange
-                        }
+            !transaction.isIncoming ->
+                if (ThemeManager.isDark) R.raw.clock_dark_blue else R.raw.clock_light_blue
+
+            transaction.isTrustedPending() || transaction.isStaking ->
+                if (ThemeManager.isDark) R.raw.clock_dark_gray else R.raw.clock_light_gray
+
+            else ->
+                if (ThemeManager.isDark) {
+                    R.raw.clock_dark_orange
+                } else {
+                    R.raw.clock_light_orange
                 }
-            } else {
-                0
-            }
+        }
 
         activityImageView.set(
             Content(
@@ -98,7 +114,10 @@ class IconView(context: Context, val viewSize: Int = 48.dp, val chainSize: Int =
                 } else {
                     Content.Placeholder.Default
                 },
-                subImageRes = if (transaction.status == ApiTransactionStatus.FAILED) {
+                subImageRes = if (
+                    operationStatus == OperationsStore.ActivityStatus.FAILED ||
+                    (operationStatus == null && transaction.status == ApiTransactionStatus.FAILED)
+                ) {
                     if (ThemeManager.isDark) {
                         io.mywallet.app_air.icons.R.drawable.ic_failed_dark
                     } else {
@@ -136,11 +155,33 @@ class IconView(context: Context, val viewSize: Int = 48.dp, val chainSize: Int =
         activityImageView.imageView.background = getCachedSwapGradientDrawable(swap)
     }
 
-    fun config(perps: MApiTransaction.Perps) {
+    /** A perps row: a trade as the Futures history shows it, of which [trade] is the history's own, or a bare transfer */
+    fun config(
+        perps: MApiTransaction.Perps,
+        trade: MApiPerpsFill?,
+        withdrawalStop: PerpsWithdrawalStop? = null
+    ) {
+        val operation = perps.operation
+        // A close or a reduce whose withdrawal of its proceeds failed is marked as failed beside its trade
+        val isFailed = perps.isFailed || trade?.isFailed == true ||
+            withdrawalStop == PerpsWithdrawalStop.FAILED
+        val kind = when {
+            trade != null -> PerpsActivityRow.kind(trade)
+
+            operation?.isMarginTopUp == true -> PerpsActivityRow.Kind.INCREASE
+
+            operation != null ->
+                operation.tradeType?.let { PerpsActivityRow.kind(it) }
+                    ?: PerpsActivityRow.Kind.LEVERAGE
+
+            perps.isDeposit -> PerpsActivityRow.Kind.DEPOSIT
+
+            else -> PerpsActivityRow.Kind.WITHDRAWAL
+        }
         val subImageAnimation = when {
             !perps.isPendingForUser() -> 0
 
-            perps.isDeposit ->
+            operation == null && perps.isDeposit ->
                 if (ThemeManager.isDark) R.raw.clock_dark_blue else R.raw.clock_light_blue
 
             else -> if (ThemeManager.isDark) R.raw.clock_dark_gray else R.raw.clock_light_gray
@@ -148,9 +189,11 @@ class IconView(context: Context, val viewSize: Int = 48.dp, val chainSize: Int =
 
         activityImageView.set(
             Content(
-                image = Content.Image.Res(ActivityIcons.getIcon(perps)),
+                image = Content.Image.Res(
+                    PerpsActivityRow.icon(kind, trade?.resolvedSide ?: operation?.side)
+                ),
                 subImageRes = when {
-                    !perps.isFailed -> 0
+                    !isFailed -> 0
                     ThemeManager.isDark -> io.mywallet.app_air.icons.R.drawable.ic_failed_dark
                     else -> io.mywallet.app_air.icons.R.drawable.ic_failed
                 },
@@ -160,14 +203,18 @@ class IconView(context: Context, val viewSize: Int = 48.dp, val chainSize: Int =
         )
 
         activityImageView.imageView.setPadding(viewSize / 4)
-        activityImageView.imageView.background = if (perps.isFailed) {
-            failedTransactionDrawable ?: GradientDrawables.redDrawable.also {
+        activityImageView.imageView.background = when {
+            operation != null -> PerpsActivityRow.iconBackground(kind, isFailed)
+
+            isFailed -> failedTransactionDrawable ?: GradientDrawables.redDrawable.also {
                 failedTransactionDrawable = it
             }
-        } else {
-            val type = ActivityIcons.getTransferType(perps)
-            transactionGradientCache.getOrPut(type) {
-                ActivityIcons.createGradient(type, !perps.isDeposit)
+
+            else -> {
+                val type = ActivityIcons.getTransferType(perps)
+                transactionGradientCache.getOrPut(type) {
+                    ActivityIcons.createGradient(type, !perps.isDeposit)
+                }
             }
         }
     }

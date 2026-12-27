@@ -8,7 +8,6 @@ jest.mock('../../../util/PostMessageConnector', () => ({
   createExtensionConnector: () => ({ init: jest.fn(), request: jest.fn() }),
 }));
 jest.mock('../../../util/windowProvider', () => ({ createWindowProviderForExtension: jest.fn() }));
-jest.mock('../../../util/chunkLoading', () => ({ reportApiChunkLoadError: jest.fn() }));
 jest.mock('../../../enclave', () => ({ enclave: {} }));
 jest.mock('../../../util/agent/clearLegacyAgentStorage', () => ({ __esModule: true, default: jest.fn() }));
 jest.mock('../../../util/notificationSound', () => ({ initializeSounds: jest.fn() }));

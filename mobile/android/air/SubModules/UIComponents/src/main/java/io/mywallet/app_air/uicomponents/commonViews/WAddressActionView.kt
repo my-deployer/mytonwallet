@@ -18,6 +18,7 @@ import io.mywallet.app_air.uicomponents.helpers.FontManager
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.adaptiveFontSize
 import io.mywallet.app_air.uicomponents.helpers.spans.WTypefaceSpan
+import io.mywallet.app_air.uicomponents.helpers.spans.appendScamLabel
 import io.mywallet.app_air.uicomponents.widgets.WLabel
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.WColor
@@ -34,7 +35,12 @@ import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import kotlin.math.roundToInt
 
 class WAddressActionView(context: Context) : WLabel(context) {
-    data class Data(val address: String, val chain: String, val addressName: String? = null)
+    data class Data(
+        val address: String,
+        val chain: String,
+        val addressName: String? = null,
+        val isScam: Boolean = false
+    )
 
     private val addressRippleDrawable = WRippleDrawable.create(12f.dp)
 
@@ -160,6 +166,8 @@ class WAddressActionView(context: Context) : WLabel(context) {
                 ) { append(" ") }
                 append(WORD_JOIN)
             }
+
+            if (data.isScam) appendScamLabel()
 
             if (data.addressName != null) {
                 inSpans(WTypefaceSpan(WFont.Medium, WColor.PrimaryText)) {

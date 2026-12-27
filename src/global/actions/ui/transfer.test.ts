@@ -1,5 +1,6 @@
 import './transfer';
 
+import type { ApiNft } from '../../../api/types';
 import type { GlobalState } from '../../types';
 import { TransferState } from '../../types';
 
@@ -11,6 +12,15 @@ jest.mock('../../index', () => ({
   setGlobal: jest.fn(),
   getActions: jest.fn(() => ({})),
 }));
+
+const NFT_TRANSFER = {
+  nfts: [{ address: 'nft', chain: 'ton' } as ApiNft],
+  comment: 'For the NFT',
+  binPayload: 'payload',
+  stateInit: 'init',
+};
+const LINK_TRANSFER = { tokenId: 'ton:native', toAddress: 'link-address', amount: 5n, shouldRequireFreshAuth: true };
+const CLEAN_LINK_TRANSFER = { ...LINK_TRANSFER, state: TransferState.Initial };
 
 type ActionHandler = (global: GlobalState, actions: AnyLiteral, payload?: AnyLiteral) => GlobalState;
 
@@ -31,13 +41,53 @@ function confirm(shouldRequireFreshAuth: boolean) {
   return { result, actions };
 }
 
+function start(currentTransfer: Partial<GlobalState['currentTransfer']>, payload?: AnyLiteral) {
+  const actions = { submitTransferInitial: jest.fn() };
+  const global = { currentTransfer: { tokenId: 'ton:native', ...currentTransfer } } as unknown as GlobalState;
+
+  getHandler('startTransfer')(global, actions, payload);
+
+  return (setGlobal as jest.Mock).mock.lastCall[0].currentTransfer as GlobalState['currentTransfer'];
+}
+
+function startAndReadValues(...args: Parameters<typeof start>) {
+  const { startId, ...values } = start(...args);
+  return values;
+}
+
+describe('startTransfer', () => {
+  it('starts the transfer of a link without the values of the open one', () => {
+    expect(startAndReadValues({ ...NFT_TRANSFER, state: TransferState.Initial }, LINK_TRANSFER))
+      .toEqual(CLEAN_LINK_TRANSFER);
+  });
+
+  it.each([TransferState.None, TransferState.Initial, TransferState.Confirm])(
+    'starts a sale without the values of a transfer in state %s', (state) => {
+      expect(startAndReadValues({ ...NFT_TRANSFER, state }, { ...LINK_TRANSFER, isOfframp: true }))
+        .toEqual({ ...CLEAN_LINK_TRANSFER, isOfframp: true });
+    },
+  );
+
+  // Scan closes the form before it hands over the code
+  it('fills the form that Scan has closed', () => {
+    expect(startAndReadValues({ ...NFT_TRANSFER, state: TransferState.None }, LINK_TRANSFER))
+      .toEqual({ ...NFT_TRANSFER, ...CLEAN_LINK_TRANSFER });
+  });
+
+  // The form keys on the id, so it checks the transfer of the second link again
+  it('gives each start of the same link an id of its own', () => {
+    const first = start({ state: TransferState.Initial }, LINK_TRANSFER);
+
+    expect(start(first, LINK_TRANSFER).startId).not.toBe(first.startId);
+  });
+});
+
 describe('submitTransferConfirm', () => {
   it('closes a revoked return before asking for the passcode', () => {
     const actions = { showError: jest.fn() };
     const global = {
       currentTransfer: {
-        state: TransferState.Confirm, tokenId: 'ton:native', testCardReturnAddress: 'nft',
-        nfts: [{ address: 'nft', chain: 'ton' }],
+        state: TransferState.Confirm, tokenId: 'ton:native', testCardReturnAddress: 'nft', ...NFT_TRANSFER,
       },
       byAccountId: {},
     } as unknown as GlobalState;

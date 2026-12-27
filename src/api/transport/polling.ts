@@ -17,7 +17,9 @@ import { pause } from '../../util/schedulers';
 import { getChainByTokenId } from '../../util/tokens';
 import { loadTransportNftList, saveTransportNftList } from '../common/nftSync';
 import { balanceRefreshRequests } from '../common/polling/balanceRefresh';
-import { applyActivitySidecars, ingestOffCatalogTokens, readPastEmptyActivityPages } from './sidecar';
+import {
+  applyActivitiesPush, applyActivitySidecars, applyBalancesPush, ingestOffCatalogTokens, readPastEmptyActivityPages,
+} from './sidecar';
 
 import { getBackendTransportSdk } from './BackendTransportSdk';
 
@@ -70,6 +72,7 @@ export function setupTransportConnection(
     .every((chain) => isTransportServingChain(chain, network));
 
   let isDestroyed = false;
+  const getIsDestroyed = () => isDestroyed;
   let isUpdating = false;
   const nftLoadByChain: NftLoadByChain = {};
 
@@ -83,25 +86,28 @@ export function setupTransportConnection(
 
   // Only the account the user has open gets its NFTs
   if (activeChains && ARE_NFT_LISTS_KEPT) {
-    void showKeptNftLists(accountId, subscribedChains, onUpdate, () => isDestroyed, nftLoadByChain);
+    void showKeptNftLists(accountId, subscribedChains, onUpdate, getIsDestroyed, nftLoadByChain);
   }
 
   const sdk = getBackendTransportSdk(network);
   const subscription = sdk.subscribe(scope, {
-    onUpdate,
     onSubscribe: () => setIsUpdating(true),
     onInit: async (initData) => {
-      await applyAccountInitData(initData, onUpdate, () => isDestroyed, subscribedChains, isAccountServed);
+      await applyAccountInitData(initData, onUpdate, getIsDestroyed, subscribedChains, isAccountServed);
       if (isDestroyed) return;
 
       setIsUpdating(false);
 
       // Not awaited: the SDK holds the pushes back until the snapshot is applied, and the rest of a large NFT
       // collection takes seconds to page
-      startAccountNftLoads(initData, onUpdate, () => isDestroyed, nftLoadByChain);
+      startAccountNftLoads(initData, onUpdate, getIsDestroyed, nftLoadByChain);
     },
-    onBeforeActivitiesPush: (update) => noteNftsReceivedDuringLoads(update, nftLoadByChain),
-    onNftsPush: (update) => handleNftsPush(update, onUpdate, () => isDestroyed, nftLoadByChain),
+    onBalancesPush: (update) => applyBalancesPush(update, onUpdate, getIsDestroyed),
+    onActivitiesPush: (update) => {
+      noteNftsReceivedDuringLoads(update, nftLoadByChain);
+      return applyActivitiesPush(update, onUpdate, getIsDestroyed);
+    },
+    onNftsPush: (update) => handleNftsPush(update, onUpdate, getIsDestroyed, nftLoadByChain),
     onDisconnect: () => {
       logDebugError('Backend transport subscription disconnected', accountId);
     },

@@ -7,8 +7,7 @@ export default function trapFocus(element: HTMLElement) {
   function handleTab(e: KeyboardEvent) {
     e.preventDefault();
 
-    const focusableElements = Array.from(element.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-      .filter(getIsFocusable);
+    const focusableElements = getFocusableElements(element);
     if (!focusableElements.length) {
       return;
     }
@@ -33,7 +32,13 @@ export default function trapFocus(element: HTMLElement) {
   return captureKeyboardListeners({ onTab: handleTab });
 }
 
+export function getFocusableElements(root: HTMLElement) {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(getIsFocusable);
+}
+
 // An element that is hidden, such as one on an inactive slide, disabled or inert cannot take the focus
 function getIsFocusable(element: HTMLElement) {
-  return !element.matches(':disabled') && !element.closest('[inert]') && element.getClientRects().length > 0;
+  return !element.matches(':disabled')
+    && !element.closest('[inert], [aria-hidden="true"]')
+    && element.getClientRects().length > 0;
 }

@@ -59,6 +59,7 @@ import Button from '../ui/Button';
 import FeeLine from '../ui/FeeLine';
 import Modal from '../ui/Modal';
 import Transition from '../ui/Transition';
+import WarningMessage from '../ui/WarningMessage';
 import CommentSection from './CommentSection';
 import NftChips from './NftChips';
 import NftInfo from './NftInfo';
@@ -577,9 +578,9 @@ function TransferInitial({
           )}
 
           {isTestCardReturn && (
-            <div className={styles.description}>
+            <WarningMessage>
               {lang('Return this test card to the reserve? The purchase price will not be refunded.')}
-            </div>
+            </WarningMessage>
           )}
 
           {doesSupportComment && !isTestCardReturn && (

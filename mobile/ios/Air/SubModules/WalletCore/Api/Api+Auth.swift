@@ -40,33 +40,42 @@ extension Api {
     public static func getLedgerWallets(chain: ApiChain, network: ApiNetwork, startWalletIndex: Int, count: Int) async throws -> [ApiLedgerWalletInfo] {
         try await bridge.callApi("getLedgerWallets", chain, network, startWalletIndex, count, decoding: [ApiLedgerWalletInfo].self)
     }
+
+    /// - Important: Do not call this method directly, use **AccountStore** instead
+    internal static func addLedgerAccountChain(accountId: String, chain: ApiChain, wallet: ApiAnyChainWallet) async throws -> ApiAddLedgerAccountChainResult {
+        try await bridge.callApi("addLedgerAccountChain", accountId, chain, wallet, decoding: ApiAddLedgerAccountChainResult.self)
+    }
     
     /// - Important: Do not call this methods directly, use **AccountStore** instead
-    internal static func resetAccounts() async throws {
-        try await bridge.callApiVoid("resetAccounts")
+    internal static func resetAccounts(notifications: ApiNotificationRemovalContext) async throws {
+        try await bridge.callApiVoid("resetAccounts", notifications)
+    }
+
+    internal static func waitForResetNotifications() async throws {
+        try await bridge.callApiVoid("waitForResetNotifications")
     }
     
     /// - Important: Do not call this methods directly, use **AccountStore** instead
     internal static func removeAccount(
-        accountId: String, nextAccountId: String, newestActivityTimestamps: ApiActivityTimestamps?, onlySwitchIfActive: Bool
+        accountId: String, nextAccountId: String, newestActivityTimestamps: ApiActivityTimestamps?, onlySwitchIfActive: Bool,
+        notifications: ApiNotificationRemovalContext
     ) async throws {
-        try await bridge.callApiVoid("removeAccount", accountId, nextAccountId, newestActivityTimestamps, onlySwitchIfActive)
+        try await bridge.callApiVoid("removeAccount", accountId, nextAccountId, newestActivityTimestamps, onlySwitchIfActive, notifications)
     }
 
-    internal static func repairInvalidBip39TonAuthTokens() async throws {
-        try await bridge.callApiVoid("repairInvalidBip39TonAuthTokens")
+    /// The SDK picks the accounts and reads all their secrets for one use of the token
+    internal static func runSecretMigrations(enclaveToken: EnclaveToken) async throws {
+        try await bridge.callApiVoid("runSecretMigrations", enclaveToken)
     }
 
-    internal static func getMultichainUpgradeCandidateIds(accountIds: [String]) async throws -> [String] {
-        try await bridge.callApi(
-            "getMultichainUpgradeCandidateIds",
-            accountIds,
-            decoding: [String].self
-        )
+    /// Leaves the active account as it is.
+    internal static func removeAccount(accountId: String) async throws {
+        try await bridge.callApiVoid("removeAccount", accountId)
     }
 
-    internal static func upgradeMultichainAccounts(enclaveToken: EnclaveToken, accountIds: [String]) async throws {
-        try await bridge.callApiVoid("upgradeMultichainAccounts", enclaveToken, accountIds)
+    /// Lets the SDK's held backend requests go when no lock screen will run the migrations; they stay pending
+    public static func skipSecretMigrations() async throws {
+        try await bridge.callApiVoid("skipSecretMigrations")
     }
 
     /// - Important: updates **keychain credentials**
@@ -94,6 +103,10 @@ extension Api {
 public struct ApiAddWalletResult: Decodable, Sendable {
     public var accountId: String
     public var byChain: [String: AccountChain]
+}
+
+public struct ApiAddLedgerAccountChainResult: Decodable, Sendable {
+    public var address: String
 }
 
 public typealias ApiImportAddressByChain = [String: String]

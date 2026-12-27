@@ -32,6 +32,11 @@ export type ApiMfaRecoveryState = {
   isStartedHere?: boolean;
 };
 
+export type ApiTonExtensionState = {
+  hasUnknownExtension: boolean;
+  isSignatureAllowed: boolean;
+};
+
 export type ApiTonWallet = ApiBaseWallet & {
   /** Missing when the address holds a contract this app cannot name, which is possible for a view wallet */
   version?: ApiTonWalletVersion;

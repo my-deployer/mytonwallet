@@ -1,7 +1,6 @@
 import React, { memo, useEffect } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
-import { WRONG_ATTEMPTS_BEFORE_LOG_OUT_SUGGESTION } from '../../config';
 import { getIsFaceIdAvailable } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
 import { vibrateOnError } from '../../util/haptics';
@@ -10,7 +9,6 @@ import { SWIPE_DISABLED_CLASS_NAME } from '../../util/swipeController';
 import { IS_IOS } from '../../util/windowEnvironment';
 
 import useLastCallback from '../../hooks/useLastCallback';
-import { useMatchCount } from '../../hooks/useMatchCount';
 import { usePrevDuringAnimationSimple } from '../../hooks/usePrevDuringAnimationSimple';
 import usePrevious from '../../hooks/usePrevious';
 
@@ -32,8 +30,6 @@ interface OwnProps {
   onClearError?: NoneToVoidFunction;
   onSubmit: (pin: string) => void;
   onLogOutClick?: NoneToVoidFunction;
-  /** Offers to log out from the first attempt on */
-  isLogOutSuggested?: boolean;
 }
 
 interface StateProps {
@@ -59,7 +55,6 @@ function PinPad({
   onClearError,
   onSubmit,
   onLogOutClick,
-  isLogOutSuggested,
 }: OwnProps & StateProps) {
   const { clearIsPinAccepted } = getActions();
 
@@ -77,8 +72,7 @@ function PinPad({
     (isSuccess || isSuccessDuringAnimation) && styles.success,
   );
 
-  const shouldSuggestLogout = useMatchCount(type === 'error', WRONG_ATTEMPTS_BEFORE_LOG_OUT_SUGGESTION)
-    || Boolean(isLogOutSuggested);
+  const shouldSuggestLogout = Boolean(onLogOutClick) && !value.length;
 
   useEffect(() => {
     if (prevIsPinAccepted && !isPinAccepted && length === value.length) {
@@ -187,9 +181,9 @@ function PinPad({
         <PinPadButton value="0" onClick={handleClick} isDisabled={arePinButtonsDisabled} />
         <Transition
           name="zoomFade"
-          activeKey={shouldSuggestLogout && !value.length ? 0 : 1}
+          activeKey={shouldSuggestLogout ? 0 : 1}
         >
-          {onLogOutClick && shouldSuggestLogout && !value.length ? (
+          {shouldSuggestLogout ? (
             <PinPadButton
               className={styles.buttonDanger}
               onClick={onLogOutClick}

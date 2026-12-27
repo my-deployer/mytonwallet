@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.Path
@@ -28,6 +29,7 @@ import io.mywallet.app_air.uicomponents.widgets.WLabel
 import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
+import java.util.BitSet
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -46,6 +48,9 @@ class StreamingRevealLabel(context: Context) : WLabel(context) {
     companion object {
         private const val SIZE_TRANSITION_DURATION = 0.15
         private const val MAX_SNIPPETS_PER_FRAME = 128
+
+        // As on iOS, at most this many characters sharpen at once; the rest of a catch-up appears without the effect
+        private const val MAX_SHARPENING_SNIPPETS = 150
         private const val MAX_BITMAP_DIMENSION = 4096
         private const val MAX_CHANNEL = 255f
 
@@ -101,6 +106,7 @@ class StreamingRevealLabel(context: Context) : WLabel(context) {
     // Core Animation's ease-out, which iOS sharpens a character with
     private val sharpenInterpolator = PathInterpolator(0f, 0f, 0.58f, 1f)
     private val maskPath = Path()
+    private val sharpeningChars = BitSet()
     private val snippetPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val tintPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val glowPaint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -418,22 +424,6 @@ class StreamingRevealLabel(context: Context) : WLabel(context) {
         super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightMeasureSpec)
     }
 
-    // The text shows up to the first character still sharpening; a sharp one settling in its colours shows in it
-    private fun maskCharLimit(now: Double): Int? {
-        var minSharpening: Int? = null
-        for (snippet in snippets) {
-            if (now - snippet.startTime >= AgentStreamedCharacterLook.SHARPEN_S) continue
-            minSharpening = min(minSharpening ?: snippet.charIndex, snippet.charIndex)
-        }
-        val revealed = revealCharCount
-        return when {
-            revealed != null && minSharpening != null -> min(revealed, minSharpening)
-            revealed != null -> revealed
-            minSharpening != null -> minSharpening
-            else -> null
-        }
-    }
-
     override fun onDraw(canvas: Canvas) {
         if (pendingSnippetAdoption) {
             pendingSnippetAdoption = false
@@ -446,12 +436,19 @@ class StreamingRevealLabel(context: Context) : WLabel(context) {
             return
         }
         val now = nowSeconds()
-        val limit = maskCharLimit(now)
-        if (limit == null) {
+        sharpeningChars.clear()
+        for (snippet in snippets) {
+            if (now - snippet.startTime < AgentStreamedCharacterLook.SHARPEN_S) {
+                sharpeningChars.set(snippet.charIndex)
+            }
+        }
+        val limit = revealCharCount
+        if (limit == null && sharpeningChars.isEmpty) {
             super.onDraw(canvas)
         } else {
+            val textLength = layout.text.length
             maskPath.rewind()
-            buildMaskPath(layout, limit.coerceAtMost(layout.text.length), maskPath)
+            buildMaskPath(layout, min(limit ?: textLength, textLength), maskPath)
             val saveCount = canvas.save()
             canvas.clipPath(maskPath)
             super.onDraw(canvas)
@@ -460,44 +457,55 @@ class StreamingRevealLabel(context: Context) : WLabel(context) {
         drawSnippets(canvas, now, limit ?: Int.MAX_VALUE)
     }
 
+    // The text up to [limit] shows but for the characters still sharpening and the spaces after them, so those that
+    // come in without the effect show at once; a sharp one settling in its colours shows in it
     private fun buildMaskPath(layout: Layout, limit: Int, path: Path) {
+        val text = layout.text
+        var shownStart = 0
+        var hiddenStart = sharpeningChars.nextSetBit(0)
+        while (hiddenStart in 0 until limit) {
+            addTextRange(layout, shownStart, hiddenStart, path)
+            shownStart = sharpeningChars.nextClearBit(hiddenStart)
+            while (shownStart < limit && text[shownStart].isWhitespace()) shownStart++
+            hiddenStart = sharpeningChars.nextSetBit(shownStart)
+        }
+        addTextRange(layout, shownStart, limit, path)
+    }
+
+    private fun addTextRange(layout: Layout, start: Int, end: Int, path: Path) {
+        if (start >= end) return
         val paddingLeft = totalPaddingLeft.toFloat()
         val paddingTop = totalPaddingTop.toFloat()
         val fullRight = paddingLeft + layout.width
         var mergedTop = -1f
         var mergedBottom = -1f
-        for (i in 0 until layout.lineCount) {
-            if (limit <= layout.getLineStart(i)) break
+        for (i in layout.getLineForOffset(start) until layout.lineCount) {
+            val lineStart = layout.getLineStart(i)
+            if (end <= lineStart) break
+            val lineEnd = layout.getLineEnd(i)
             val top = paddingTop + layout.getLineTop(i)
             val bottom = paddingTop + layout.getLineBottom(i)
-            if (limit >= layout.getLineEnd(i)) {
+            if (start <= lineStart && end >= lineEnd) {
                 if (mergedTop < 0f) mergedTop = top
                 mergedBottom = bottom
-            } else {
-                if (mergedTop >= 0f) {
-                    path.addRect(0f, mergedTop, fullRight, mergedBottom, Path.Direction.CW)
-                    mergedTop = -1f
-                }
-                val cutX = paddingLeft + layout.getPrimaryHorizontal(limit)
-                if (layout.getParagraphDirection(i) == Layout.DIR_RIGHT_TO_LEFT) {
-                    path.addRect(
-                        cutX,
-                        top,
-                        paddingLeft + layout.getLineRight(i),
-                        bottom,
-                        Path.Direction.CW
-                    )
-                } else {
-                    path.addRect(
-                        paddingLeft + layout.getLineLeft(i),
-                        top,
-                        cutX,
-                        bottom,
-                        Path.Direction.CW
-                    )
-                }
-                break
+                continue
             }
+            if (mergedTop >= 0f) {
+                path.addRect(0f, mergedTop, fullRight, mergedBottom, Path.Direction.CW)
+                mergedTop = -1f
+            }
+            val isRtl = layout.getParagraphDirection(i) == Layout.DIR_RIGHT_TO_LEFT
+            val startX = when {
+                start > lineStart -> paddingLeft + layout.getPrimaryHorizontal(start)
+                isRtl -> paddingLeft + layout.getLineRight(i)
+                else -> paddingLeft + layout.getLineLeft(i)
+            }
+            val endX = when {
+                end < lineEnd -> paddingLeft + layout.getPrimaryHorizontal(end)
+                isRtl -> 0f
+                else -> fullRight
+            }
+            path.addRect(min(startX, endX), top, max(startX, endX), bottom, Path.Direction.CW)
         }
         if (mergedTop >= 0f) {
             path.addRect(0f, mergedTop, fullRight, mergedBottom, Path.Direction.CW)
@@ -528,9 +536,16 @@ class StreamingRevealLabel(context: Context) : WLabel(context) {
         if (from >= end) return
         val bitmap = ensureTextBitmap(layout) ?: return
         var spawned = 0
+        val sharpening = snippets.count {
+            now - it.startTime < AgentStreamedCharacterLook.SHARPEN_S
+        }
         val times = revealKey?.let { snippetTimesByKey.getOrPut(it) { mutableListOf() } }
         for (charIndex in max(from, 0) until end) {
-            if (spawned >= MAX_SNIPPETS_PER_FRAME) break
+            if (spawned >= MAX_SNIPPETS_PER_FRAME ||
+                sharpening + spawned >= MAX_SHARPENING_SNIPPETS
+            ) {
+                break
+            }
             if (spawnSnippetForChar(layout, bitmap, charIndex, now)) {
                 times?.add(Pair(charIndex, now))
                 spawned++
@@ -606,7 +621,12 @@ class StreamingRevealLabel(context: Context) : WLabel(context) {
         if (!hasSupportedBitmapDimensions(width, height)) {
             return null
         }
-        val bitmap = createBitmap(width, height)
+        // The text grows by a chunk at a time while it streams: the bitmap is reused while the text fits and grows
+        // with headroom, and the snippets move onto the new text before they draw again
+        val bitmap = textBitmap
+            ?.takeIf { it.width >= width && it.height >= height }
+            ?.apply { eraseColor(Color.TRANSPARENT) }
+            ?: createBitmap(width, min(MAX_BITMAP_DIMENSION, height * 3 / 2))
         layout.draw(Canvas(bitmap))
         textBitmap = bitmap
         textBitmapLayout = layout
@@ -616,7 +636,7 @@ class StreamingRevealLabel(context: Context) : WLabel(context) {
     /**
      * Draws the characters still coming in where they rest: a sharpening one at its opacity over its glow, and each
      * one under copies of it in the Agent's blue and violet, the violet over the blue, as iOS lays them. The text
-     * under the mask, which ends at [limit], shows a sharp character itself.
+     * under the mask, revealed up to [limit], shows a sharp character itself.
      */
     private fun drawSnippets(canvas: Canvas, now: Double, limit: Int) {
         if (snippets.isEmpty()) return
@@ -626,9 +646,8 @@ class StreamingRevealLabel(context: Context) : WLabel(context) {
         }
         for (snippet in snippets) {
             val age = now - snippet.startTime
-            val sharpness = computeSharpness(age)
-            if (sharpness < 1f || snippet.charIndex >= limit) {
-                snippetPaint.alpha = toAlpha(computeOpacity(sharpness))
+            if (age < AgentStreamedCharacterLook.SHARPEN_S || snippet.charIndex >= limit) {
+                snippetPaint.alpha = toAlpha(computeOpacity(computeSharpness(age)))
                 canvas.drawBitmap(snippet.bitmap, snippet.src, snippet.dst, snippetPaint)
             }
             drawTint(

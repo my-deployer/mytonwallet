@@ -125,6 +125,7 @@ private let HOUR: Int64 = 3_600_000
         client.historyPage = { [self] accountId, _ in try await readHistory(accountId: accountId) }
         client.assetDetail = { [self] accountId, assetId, _ in try await readAssetDetail(accountId: accountId, assetId: assetId) }
         client.prepare = { [self] accountId, draft in try await makeQuote(accountId: accountId, draft: draft, isKept: true) }
+        client.renew = { [self] accountId, draft, _ in try await makeQuote(accountId: accountId, draft: draft, isKept: true) }
         client.preview = { [self] accountId, draft in try await makeQuote(accountId: accountId, draft: draft, isKept: false) }
         client.fundingRequirements = { [self] accountId, draft in try await makeFundingRequirements(accountId: accountId, draft: draft) }
         client.leverageEstimate = { [self] _, draft in try await makeLeverageEstimate(draft) }
@@ -133,7 +134,7 @@ private let HOUR: Int64 = 3_600_000
             try await execute(accountId: accountId, quoteId: quoteId, operationId: operationId)
         }
         client.reconcile = { [self] accountId, operation in try await reconcile(accountId: accountId, operation: operation) }
-        // The sample's orders never leave their proceeds on the balance, so there is nothing to withdraw again
+        // Sample withdrawals always settle, so none needs retrying.
         client.prepareWithdrawal = { _, _ in throw PerpsError.unavailable }
         client.retryWithdrawal = { _, _, _ in throw PerpsError.unavailable }
         client.prepareBalanceWithdrawal = { [self] accountId in try await prepareBalanceWithdrawal(accountId: accountId) }
@@ -253,9 +254,10 @@ private let HOUR: Int64 = 3_600_000
         }
         let isEntry = kind == "open" || kind == "increase"
         let isExit = kind == "reduce" || kind == "close"
-        let isNearIntents = isEntry && draft.depositFrom != nil
+        let keepsProceeds = kind == "close" && draft.withdrawToWallet == false
+        let isSwapDeposit = isEntry && draft.depositFrom != nil
         let isFromBalance = isPaidFromBalance(draft) && (isEntry || kind == "leverage")
-        let depositFee = isEntry && !isFromBalance && !isNearIntents ? BRIDGE_FEE : 0
+        let depositFee = isEntry && !isFromBalance && !isSwapDeposit ? BRIDGE_FEE : 0
         let oldSize = position?.size ?? 0
         let delta = target - (position?.collateral ?? 0)
         let payment = isEntry ? roundNumber(delta + depositFee, decimals: 6, rule: .up) : 0
@@ -272,7 +274,7 @@ private let HOUR: Int64 = 3_600_000
         if isFromBalance, payment + exchangeFee + serviceFee > account.balance + AMOUNT_TOLERANCE {
             throw PerpsSampleError("PerpsInsufficientBalance")
         }
-        let bridgeFee = !isFromBalance && !isNearIntents && (payment > 0 || isExit) ? BRIDGE_FEE : 0
+        let bridgeFee = !isFromBalance && !isSwapDeposit && (payment > 0 || (isExit && !keepsProceeds)) ? BRIDGE_FEE : 0
         let side = position?.side ?? draft.side
         let size = isExit ? oldSize - tradeSize : oldSize + tradeSize
         let now = makeTimestamp()
@@ -289,6 +291,7 @@ private let HOUR: Int64 = 3_600_000
         fees.exchange = formatNumber(exchangeFee)
         fees.service = formatNumber(serviceFee)
         fees.bridge = bridgeFee > 0 ? formatNumber(bridgeFee) : nil
+        if keepsProceeds { quote.withdrawToWallet = false }
         quote.estimatedFees = fees
         quote.isCross = false
         if size > 0 {
@@ -321,9 +324,9 @@ private let HOUR: Int64 = 3_600_000
             quote.estimatedRemainingCollateral = formatNumber(account.balance - payment - exchangeFee - serviceFee)
         }
         if depositFee > 0 { quote.estimatedNetworkFeeUsdc = formatNumber(DEPOSIT_GAS_USDC) }
-        if isNearIntents, let deposit = draft.depositFrom {
+        if isSwapDeposit, let deposit = draft.depositFrom {
             quote.funding = .nearIntents
-            quote.nearIntents = try makeNearIntentsQuote(deposit, amountOut: payment)
+            quote.swapDeposit = try makeSwapDepositQuote(deposit, amountOut: payment)
         }
         if kind != "leverage", kind != "unchanged" { quote.slippage = draft.slippage ?? DEFAULT_SLIPPAGE }
         return quote
@@ -355,7 +358,7 @@ private let HOUR: Int64 = 3_600_000
         return leverage != position.leverage ? "leverage" : "unchanged"
     }
 
-    private func makeNearIntentsQuote(_ deposit: ApiPerpsNearDeposit, amountOut: Double) throws -> ApiPerpsNearIntentsQuote {
+    private func makeSwapDepositQuote(_ deposit: ApiPerpsSwapDepositDraft, amountOut: Double) throws -> ApiPerpsSwapDepositQuote {
         let priceUsd = PerpsStore.shared.depositAssets.first { $0.tokenId == deposit.tokenId }?.priceUsd ?? 0
         var object: [String: Any] = [
             "tokenId": deposit.tokenId, "symbol": deposit.symbol, "decimals": deposit.decimals, "blockchain": deposit.blockchain,
@@ -403,7 +406,7 @@ private let HOUR: Int64 = 3_600_000
     }
 
     /// An order paid from the Futures balance fills at once. One paid from the wallet fills once its deposit arrives, and
-    /// a reduce or a close fills at once and sends its proceeds to the wallet; both run as long operations meanwhile.
+    /// a reduce or a close fills at once. A withdrawal to the wallet continues as a long operation.
     private func execute(accountId: String, quoteId: String, operationId: String) async throws -> ApiPerpsOperation {
         var account = try loadAccount(accountId)
         guard let quote = account.quotes.removeValue(forKey: quoteId), quote.expiresAt >= makeTimestamp() else {
@@ -428,7 +431,9 @@ private let HOUR: Int64 = 3_600_000
         }
         var fill = try trade(quote, orderId: orderId, in: &account)
         settle(&operation, quote: quote, orderId: orderId, fill: fill)
-        guard isExit else {
+        let receiveAmount = Double(quote.estimatedReceiveAmount ?? "") ?? 0
+        guard isExit, quote.withdrawToWallet != false else {
+            if quote.withdrawToWallet == false { account.balance += receiveAmount }
             operation.state = "completed"
             operation.stage = "finished"
             if let fill { account.fills.insert(fill, at: 0) }
@@ -436,7 +441,6 @@ private let HOUR: Int64 = 3_600_000
             accounts[accountId] = account
             return operation
         }
-        let receiveAmount = Double(quote.estimatedReceiveAmount ?? "") ?? 0
         operation.stage = "withdrawal"
         operation.withdrawalAmount = formatNumber(receiveAmount)
         let withdrawal: ApiPerpsFill.Withdrawal = try decodeObject([
@@ -466,12 +470,12 @@ private let HOUR: Int64 = 3_600_000
                 var fill = try trade(quote, orderId: orderId, in: &account)
                 if fill != nil {
                     let payment = Double(quote.paymentAmount) ?? 0
-                    let credited = quote.nearIntents.flatMap { Double($0.amountOut) } ?? payment - BRIDGE_FEE
+                    let credited = quote.swapDeposit.flatMap { Double($0.amountOut) } ?? payment - BRIDGE_FEE
                     var deposit: ApiPerpsFill.Deposit = try decodeObject([
                         "grossAmount": formatNumber(payment), "bridgeFee": formatNumber(payment - credited),
                         "creditedAmount": formatNumber(credited),
                     ])
-                    deposit.chain = quote.nearIntents?.blockchain ?? "arbitrum"
+                    deposit.chain = quote.swapDeposit?.blockchain ?? "arbitrum"
                     fill?.deposit = deposit
                 }
                 settle(&operation, quote: quote, orderId: orderId, fill: fill)
@@ -662,7 +666,7 @@ private let HOUR: Int64 = 3_600_000
             order["amount"] = operation.withdrawalAmount ?? "0"
             if state == "completed" { order["withdrawalAmount"] = operation.withdrawalAmount ?? "0" }
         } else {
-            order["amount"] = quote.nearIntents?.amountOut ?? formatNumber((Double(quote.paymentAmount) ?? 0) - BRIDGE_FEE)
+            order["amount"] = quote.swapDeposit?.amountOut ?? formatNumber((Double(quote.paymentAmount) ?? 0) - BRIDGE_FEE)
             order["deposit"] = makeDeposit(quote)
         }
         if let orderId = operation.orderId {
@@ -680,14 +684,14 @@ private let HOUR: Int64 = 3_600_000
                 steps: [("withdrawal", step)], order: order)
     }
 
-    /// What left the wallet: its USDC over the bridge, or the token a Near Intents swap took, by the wallet's ID of it
+    /// What left the wallet: its USDC over the bridge, or the token a swap deposit took, by the wallet's ID of it
     private func makeDeposit(_ quote: ApiPerpsQuote) -> [String: Any] {
-        guard let near = quote.nearIntents else {
+        guard let swap = quote.swapDeposit else {
             return ["tokenId": PerpsFormatting.usdc.tokenId, "symbol": PerpsFormatting.usdc.symbol, "amount": quote.paymentAmount]
         }
-        let asset = ApiPerpsDepositAsset(tokenId: near.tokenId, symbol: near.symbol, name: near.symbol, decimals: near.decimals,
-                                         blockchain: near.blockchain, contract: near.contract)
-        return ["tokenId": PerpsSDKAdapter.walletToken(asset)?.tokenId ?? near.tokenId, "symbol": near.symbol, "amount": near.amountIn]
+        let asset = ApiPerpsDepositAsset(tokenId: swap.tokenId, symbol: swap.symbol, name: swap.symbol, decimals: swap.decimals,
+                                         blockchain: swap.blockchain, contract: swap.contract)
+        return ["tokenId": PerpsSDKAdapter.walletToken(asset)?.tokenId ?? swap.tokenId, "symbol": swap.symbol, "amount": swap.amountIn]
     }
 
     private func publish(id: String, accountId: String, createdAt: Int64, state: String, steps: [(String, String)],

@@ -11,7 +11,9 @@ final class RootStateCoordinator: WalletCoreData.EventsObserver {
     static let shared = RootStateCoordinator()
     private let hostViewController = RootHostVC()
     private let layoutResolver: any RootContainerLayoutResolving = RootContainerLayoutResolver()
+    private var preparedActiveRoot: UIViewController?
     private var startupFailureController: StartupFailureVC?
+    var onLockedAccountsReset: (() -> Void)?
     
     private init() {
         WalletCoreData.add(eventObserver: self)
@@ -21,6 +23,34 @@ final class RootStateCoordinator: WalletCoreData.EventsObserver {
         hostViewController
     }
     
+    // Let the main run loop process events between building the toolbar, mounting the first
+    // tab and laying out the wallet's initial cells. The lock still controls presentation.
+    func prepareActiveRoot() async {
+        guard !AccountStore.accountsById.isEmpty,
+              hostViewController.traitCollection.horizontalSizeClass == .compact else { return }
+        let root = layoutResolver.buildActiveRootViewController()
+        preparedActiveRoot = root
+        root.loadViewIfNeeded()
+        StartupTrace.mark("rootContainer.activeRoot.prepared")
+        await nextRunLoop()
+        guard preparedActiveRoot === root,
+              let tabs = root.descendantViewController(of: TopTabsRootViewController.self) else { return }
+        tabs.loadViewIfNeeded()
+        StartupTrace.mark("rootContainer.activeRoot.tabsPrepared")
+        await nextRunLoop()
+        guard preparedActiveRoot === root, tabs.currentTabId == .wallet else { return }
+        root.view.frame = hostViewController.view.bounds
+        root.view.layoutIfNeeded()
+        StartupTrace.mark("rootContainer.activeRoot.walletLayout")
+        await nextRunLoop()
+    }
+
+    private func nextRunLoop() async {
+        await withCheckedContinuation { continuation in
+            RunLoop.main.perform { continuation.resume() }
+        }
+    }
+
     func transition(to rootState: AppRootState, animationDuration: Double?) {
         let rootStateName = name(for: rootState)
         StartupTrace.beginInterval("rootState.transition.\(rootStateName)")
@@ -33,14 +63,9 @@ final class RootStateCoordinator: WalletCoreData.EventsObserver {
         }
 
         let targetContentViewController = buildRootViewController(for: rootState)
-        guard let window = UIApplication.shared.sceneKeyWindow ?? UIApplication.shared.anySceneKeyWindow else {
-            log.fault("failed to set root state: key window is nil")
-            StartupTrace.mark("rootState.transition.abort", details: "state=\(rootStateName) window=nil")
-            StartupTrace.endInterval("rootState.transition.\(rootStateName)", details: "result=windowNil")
-            return
-        }
-        
-        installAsRootViewController(on: window, animationDuration: nil)
+        preparedActiveRoot = nil
+
+        // `AirLauncher` installs the host on the scene's window before it becomes key
         hostViewController.setContentViewController(targetContentViewController, rootState: rootState, animationDuration: animationDuration)
         StartupTrace.mark("rootState.transition.contentAttached", details: "state=\(rootStateName)")
         
@@ -58,7 +83,7 @@ final class RootStateCoordinator: WalletCoreData.EventsObserver {
 
     func showStartupFailure(_ failure: StartupFailure, onRetry: @escaping () -> Void) {
         startupFailureController = StartupFailureVC(failure: failure, onRetry: onRetry)
-        transition(to: .startupFailure, animationDuration: 0.2)
+        transition(to: .startupFailure, animationDuration: hostViewController.currentRootState == .unlock ? nil : 0.2)
     }
 
     func installAsRootViewController(on window: UIWindow, animationDuration: Double?) {
@@ -80,6 +105,7 @@ final class RootStateCoordinator: WalletCoreData.EventsObserver {
 
     func reset() {
         hideUnlockState()
+        preparedActiveRoot = nil
         hostViewController.reset()
         startupFailureController = nil
     }
@@ -89,7 +115,7 @@ final class RootStateCoordinator: WalletCoreData.EventsObserver {
         case .intro:
             return WNavigationController(rootViewController: IntroVC(introModel: IntroModel(network: .mainnet, authMode: .requiresPasscodeSetup)))
         case .active:
-            return layoutResolver.buildActiveRootViewController()
+            return preparedActiveRoot ?? layoutResolver.buildActiveRootViewController()
         case .unlock:
             return UIViewController()
         case .startupFailure:
@@ -119,7 +145,16 @@ final class RootStateCoordinator: WalletCoreData.EventsObserver {
         case .accountsReset:
             WalletCoreData.removeObservers()
             WalletContextManager.delegate?.walletIsReady(isReady: false)
-            transition(to: .intro, animationDuration: 0.5)
+            let isLocked = hostViewController.currentRootState == .unlock
+            transition(to: .intro, animationDuration: isLocked ? nil : 0.5)
+            // Keep the lock over any old wallet sheets until UIKit has removed them.
+            if isLocked {
+                if hostViewController.presentedViewController != nil {
+                    hostViewController.dismiss(animated: false, completion: onLockedAccountsReset)
+                } else {
+                    onLockedAccountsReset?()
+                }
+            }
         default:
             break
         }

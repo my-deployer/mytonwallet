@@ -13,7 +13,8 @@ import { ACCENT_COLORS } from '../../../../util/accentColor/constants';
 import buildClassName from '../../../../util/buildClassName';
 import buildStyle from '../../../../util/buildStyle';
 import getTestId from '../../../../util/getTestId';
-import { getNavigationTabShift, resolveNavigationTabOrder } from '../../../../util/navigationTabOrder';
+import { resolveNavigationTabOrder } from '../../../../util/navigationTabOrder';
+import { getTabShift, moveTab } from '../../../../util/tabReorder';
 import { getUiAddon, isAddonTab, selectIsAddonEnabled } from '../../../../addons';
 import { ANIMATED_STICKERS_PATHS } from '../../../ui/helpers/animatedAssets';
 
@@ -23,7 +24,7 @@ import useFlag from '../../../../hooks/useFlag';
 import { useIsBottomBarHidden } from '../../../../hooks/useHideBottomBar';
 import useLang from '../../../../hooks/useLang';
 import useLastCallback from '../../../../hooks/useLastCallback';
-import useNavigationTabDrag from '../../../../hooks/useNavigationTabDrag';
+import useTabReorder from '../../../../hooks/useTabReorder';
 
 import Pill from '../../../common/Pill';
 import AnimatedIconWithPreview from '../../../ui/AnimatedIconWithPreview';
@@ -103,7 +104,8 @@ function BottomBar({
     : tabConfigs[tab]));
 
   // A hidden tab keeps its place in the order, which the landscape bar shows in full
-  const handleReorder = useLastCallback((newOrder: NavigationTab[]) => {
+  const handleReorder = useLastCallback((fromIndex: number, toIndex: number) => {
+    const newOrder = moveTab(visibleOrder, fromIndex, toIndex);
     let visibleIndex = 0;
     setNavigationTabOrder({
       order: order.map((tab) => (visibleOrder.includes(tab) ? newOrder[visibleIndex++] : tab)),
@@ -130,11 +132,10 @@ function BottomBar({
   // A tab held still lifts for reordering; a finger that slides the pill first only switches tabs
   const {
     drag, isSettling, consumeDragEndClick, pointerHandlers: reorderPointerHandlers,
-  } = useNavigationTabDrag({
+  } = useTabReorder({
     rootRef: capsuleRef,
     tabClassName: styles.button,
     axis: 'x',
-    order: visibleOrder,
     isLiftBlocked: isDragging,
     onLift: cancelDrag,
     onReorder: handleReorder,
@@ -177,7 +178,7 @@ function BottomBar({
 
   // The pill stays with the active tab while tabs move: under the pointer when it is the dragged one
   const isActiveTabDragged = drag?.fromIndex === activeIndex;
-  const pillShift = drag ? getNavigationTabShift(activeIndex, drag) * Math.sign(drag.step) : 0;
+  const pillShift = drag ? getTabShift(activeIndex, drag) * Math.sign(drag.room) : 0;
 
   const rootStyle = buildStyle(
     `--tab-count: ${tabs.length}`,
@@ -194,7 +195,7 @@ function BottomBar({
     >
       <div
         ref={capsuleRef}
-        className={buildClassName(styles.capsule, isDragging && styles.dragging)}
+        className={buildClassName(styles.capsule, isDragging && styles.dragging, isActiveTabDragged && styles.lifted)}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -214,7 +215,7 @@ function BottomBar({
               isActive={isActive}
               isDragged={drag?.fromIndex === index}
               shouldAnimateShift={!isSettling}
-              shift={getNavigationTabShift(index, drag)}
+              shift={getTabShift(index, drag)}
               label={lang(label)}
               tgsUrl={addonIcons ? (isActive ? addonIcons.solid : addonIcons.icon) : stickerPaths[variant]}
               previewUrl={addonIcons
@@ -281,7 +282,7 @@ const TabButton = memo(({
         isDragged && styles.dragged,
         !isDragged && shouldAnimateShift && styles.shifting,
       )}
-      style={shift ? `transform: translateX(${shift}px)` : undefined}
+      style={shift ? `--tab-shift: ${shift}px` : undefined}
       testId={getTestId(tab === 'settings' ? 'tab_settings_button' : `tab_${tab}`)}
       onClick={handleClick}
     >

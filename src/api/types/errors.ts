@@ -64,6 +64,7 @@ export enum ApiTokenImportError {
 
 export enum ApiSwapError {
   SlippageError = 'SlippageError',
+  SafetyCheckFailed = 'SwapSafetyCheckFailed',
 }
 
 export enum EvmSmartAccountError {

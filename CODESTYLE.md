@@ -2,7 +2,7 @@
 
 The coding conventions in this guide apply to TypeScript, including TSX. They extend and override the [Airbnb JavaScript Style Guide](https://github.com/airbnb/javascript) where necessary. Swift and Kotlin code follow their respective language conventions.
 
-The [commit message and PR title format](#commit-messages) applies across the repository.
+The [commit message and PR title format](#commit-messages) and the [product names](#product-names) apply across the repository.
 
 ---
 
@@ -68,6 +68,20 @@ users.map(u => u.name);
 ```
 
 Avoid all other abbreviations.
+
+### Product Names
+
+The repository builds two apps: **My Wallet**, formerly MyTonWallet, and **Gram Wallet**, the app for TON's coin. "Gram" alone is the token, never the app.
+
+- Text for people (UI, docs, comments, logs, prompts) writes each name as two words: My Wallet, Gram Wallet.
+- In code each name is one word:
+  - keys, flags, folders, flavors, kebab and snake case, and identifiers that start with the name: `mywallet`, `gramwallet-logs-`, `account_button_gramwallet_bg`, `gramwalletCardGradient`
+  - camel case where the name starts with a capital: `isGramWallet`, `GramWalletAuthStart`
+  - constants: `IS_GRAMWALLET`, `GRAMWALLET_LEDGER_ICONS`
+- A name about the token keeps "Gram": `GramDiamond`, `isGramTransfer`.
+- `mtw` and `mw` are not short forms of the name: write `MYWALLET_CARDS_COLLECTION`, `isMyWalletCard`.
+- Code that both apps share has no product in its name: `WalletCardBalanceView`, `parseSelfUrl`.
+- A name stored on devices or read outside the repository keeps its old form: bundle ids and packages (`org.mytonwallet.app`), domains, storage keys (`mytonwallet-global-state`, `ownedMwCardAddresses`), NFT and API fields (`mtwCardId`), link schemes (`mtw://`, `mw://`), the TON Connect identity (`mytonwallet-tc`, `appName` "MyTonWallet") and the Electron `extraMetadata.productName`, which names the data folder.
 
 ---
 

@@ -35,6 +35,7 @@ import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcontext.utils.AnimUtils.Companion.lerp
 import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 import kotlin.math.hypot
+import kotlin.math.max
 import me.vkryl.android.animatorx.BoolAnimator
 
 @SuppressLint("ViewConstructor")
@@ -52,6 +53,9 @@ class HomeSearchField(
 
         // The unfocused placeholder starts past the magnifier
         private const val PLACEHOLDER_START = 44
+
+        // The placeholder leaves as much room before the field's end as the magnifier leaves before its start
+        private const val PLACEHOLDER_END = 14
 
         /** How long before the field's own long press a hold lifts it, in milliseconds */
         private const val HOLD_LEAD = 100L
@@ -198,6 +202,7 @@ class HomeSearchField(
         hint = LocaleController.getString(HINT_KEY)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         doAfterTextChanged {
+            updatePadding()
             if (isProcessingSearchKeyword) return@doAfterTextChanged
             val suffixStart = autoCompleteSuffixStart()
             val keyword = typedText()
@@ -239,7 +244,7 @@ class HomeSearchField(
         setOnEditorActionListener { _, actionId, event ->
             if (event?.keyCode == KeyEvent.KEYCODE_ENTER) {
                 // The release is consumed too, or `TextView` moves focus on it and the blur closes
-                // the search before a submit waiting for results can open anything
+                // a search that Enter left open
                 if (event.action == KeyEvent.ACTION_DOWN) onSubmit(this)
                 return@setOnEditorActionListener true
             }
@@ -289,10 +294,13 @@ class HomeSearchField(
     }
 
     private fun updatePadding() {
+        val focusProgress = searchFocused.floatValue
+        // The clear button shows beside any text, whether or not the field has focus
+        val clearButtonProgress = if (editText.text.isNullOrEmpty()) focusProgress else 1f
         editText.setPaddingDpLocalized(
-            lerp(22f, 16f, searchFocused.floatValue).ceilToInt(),
+            lerp(22f, 16f, focusProgress).ceilToInt(),
             0,
-            lerp(0f, 48f, searchFocused.floatValue).ceilToInt(),
+            lerp(0f, 48f, clearButtonProgress).ceilToInt(),
             0
         )
     }
@@ -300,7 +308,8 @@ class HomeSearchField(
     private fun updateHint() {
         val fullHint =
             LocaleController.getString(scopeHintKey ?: HINT_KEY)
-        val width = editText.width - PLACEHOLDER_START.dp - editText.compoundPaddingRight
+        val width = editText.width - PLACEHOLDER_START.dp -
+            max(editText.compoundPaddingEnd, PLACEHOLDER_END.dp)
         // A field squeezed between many buttons shows its icon alone
         val isLabeled = editText.hasFocus() || this.width == 0 ||
             this.width >= HomeToolbarLayout.MIN_LABELED_FIELD_WIDTH.dp

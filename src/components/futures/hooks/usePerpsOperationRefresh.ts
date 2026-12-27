@@ -7,7 +7,7 @@ import { isPerpsOperationBlocking } from '../../../global/selectors';
 import { SECOND } from '../../../util/dateFormat';
 
 import useInterval from '../../../hooks/useInterval';
-import useIsInForeground from '../../../hooks/useIsInForeground';
+import useIsPageVisible from '../../../hooks/useIsPageVisible';
 import useLastCallback from '../../../hooks/useLastCallback';
 
 const REFRESH_INTERVAL = 5 * SECOND;
@@ -18,11 +18,11 @@ const REFRESH_INTERVAL = 5 * SECOND;
  * resolved and the fill of its order is known.
  */
 export default function usePerpsOperationRefresh(
-  operation?: ApiPerpsOperation, hasFill?: boolean, longOperations?: ApiOperation[],
+  hasFill: boolean, operation?: ApiPerpsOperation, longOperations?: ApiOperation[],
 ) {
   const { reconcilePerpsOperations, loadPerpsSnapshot, loadPerpsHistory } = getActions();
 
-  const isInForeground = useIsInForeground();
+  const isPageVisible = useIsPageVisible();
   // A completed order waits for its fill
   const isAwaitingFill = operation !== undefined && isPerpsOrderCompleted(operation, longOperations) && !hasFill;
   // The reconciliation skips completed and failed operations, so only the fill can still arrive for them
@@ -31,11 +31,11 @@ export default function usePerpsOperationRefresh(
 
   const refresh = useLastCallback(() => {
     reconcilePerpsOperations();
-    loadPerpsSnapshot();
+    loadPerpsSnapshot({ isFallback: true });
     // The history stored for the wallet may trail the chain by up to a minute and still be served, so the fill of
     // this order is read from Hyperliquid's own API
     loadPerpsHistory({ source: 'public' });
   });
 
-  useInterval(refresh, isWatched && isInForeground ? REFRESH_INTERVAL : undefined, true);
+  useInterval(refresh, isWatched && isPageVisible ? REFRESH_INTERVAL : undefined, true);
 }

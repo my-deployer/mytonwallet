@@ -7,7 +7,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.core.view.isVisible
-import io.mywallet.app_air.uibrowser.viewControllers.explore.ExploreVM
+import io.mywallet.app_air.uibrowser.search.SearchTarget
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.adaptiveFontSize
@@ -22,10 +22,8 @@ import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 
 @SuppressLint("ViewConstructor")
-class SearchCollectibleCell(
-    context: Context,
-    private val onTap: (ExploreVM.CollectibleMatch) -> Unit
-) : WCell(context, LayoutParams(MATCH_PARENT, 60.dp)),
+internal class SearchCollectibleCell(context: Context, private val onTap: (SearchTarget) -> Unit) :
+    WCell(context, LayoutParams(MATCH_PARENT, 60.dp)),
     WThemedView {
 
     private val nftImageView = WNftImageView(context, 24.dp, 0, 6f.dp)
@@ -73,35 +71,26 @@ class SearchCollectibleCell(
     private var isLastItem = false
     private var hasOpaqueBackground = true
 
-    fun configure(
-        match: ExploreVM.CollectibleMatch,
-        isLastItem: Boolean,
-        hasOpaqueBackground: Boolean = true
-    ) {
+    fun configure(target: SearchTarget, isLastItem: Boolean, hasOpaqueBackground: Boolean = true) {
         this.isLastItem = isLastItem
         this.hasOpaqueBackground = hasOpaqueBackground
 
-        when (match) {
-            is ExploreVM.CollectibleMatch.Nft -> {
-                val nft = match.nft
-                nftImageView.isVisible = true
-                collectionImageView.isVisible = false
-                nftImageView.setNftImage(nft.thumbnail ?: nft.image)
-                titleLabel.text = nft.name?.takeIf { it.isNotEmpty() }
-                    ?: LocaleController.getString("NFT")
-                subtitleLabel.text = LocaleController.getString("NFT")
-            }
-
-            is ExploreVM.CollectibleMatch.Collection -> {
-                nftImageView.isVisible = false
-                collectionImageView.isVisible = true
-                titleLabel.text = match.collection.name.takeIf { it.isNotBlank() }
-                    ?: LocaleController.getString("Collection")
-                subtitleLabel.text = LocaleController.getString("Collection")
-            }
+        val nft = (target as? SearchTarget.Collectible)?.nft
+        nftImageView.isVisible = nft != null
+        collectionImageView.isVisible = nft == null
+        if (nft != null) {
+            nftImageView.setNftImage(nft.thumbnail ?: nft.image)
+            titleLabel.text = nft.name?.takeIf { it.isNotEmpty() }
+                ?: LocaleController.getString("NFT")
+            subtitleLabel.text = LocaleController.getString("NFT")
+        } else {
+            titleLabel.text = (target as? SearchTarget.Collection)?.collection?.name
+                ?.takeIf { it.isNotBlank() }
+                ?: LocaleController.getString("Collection")
+            subtitleLabel.text = LocaleController.getString("Collection")
         }
 
-        setOnClickListener { onTap(match) }
+        setOnClickListener { onTap(target) }
         updateTheme()
     }
 

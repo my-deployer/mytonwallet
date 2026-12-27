@@ -31,12 +31,12 @@ import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
 import io.mywallet.app_air.walletbasecontext.utils.toBigInteger
-import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.moshi.ApiNft
 import io.mywallet.app_air.walletcore.stores.BalanceStore
+import io.mywallet.app_air.walletcore.stores.NftStore
 import kotlin.math.roundToInt
 
 @SuppressLint("ViewConstructor")
@@ -46,6 +46,9 @@ class WalletCustomizationCardCell(context: Context, cellWidth: Int) :
 
     companion object {
         const val RATIO = 274 / 176f
+
+        // The card surface draws its light rim for this radius (see surface.agsl)
+        private const val CORNER_RADIUS = 26
     }
 
     var cellWidth: Int = cellWidth
@@ -71,11 +74,11 @@ class WalletCustomizationCardCell(context: Context, cellWidth: Int) :
         addressLabel.containerWidth = newWidth
     }
 
-    private val imageView = WImageView(context, 20.dp).apply {
+    private val imageView = WImageView(context, CORNER_RADIUS.dp).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
     }
     private val artworkView = CardBackgroundArtworkView(context).apply {
-        surfaceRadius = 20f.dp
+        surfaceRadius = CORNER_RADIUS.dp.toFloat()
     }
 
     private val titleLabel = WLabel(context).apply {
@@ -145,9 +148,9 @@ class WalletCustomizationCardCell(context: Context, cellWidth: Int) :
     }
 
     override fun updateTheme() {
-        setBackgroundColor(Color.TRANSPARENT, 20f.dp, true)
+        setBackgroundColor(Color.TRANSPARENT, CORNER_RADIUS.dp.toFloat(), true)
         cardNft?.let {
-            val colors = cardNft?.metadata?.mwCardColors ?: return@let
+            val colors = cardNft?.metadata?.mywalletCardColors ?: return@let
             setLabelColors(colors.first, colors.second, drawGradient = true)
             return
         }
@@ -173,10 +176,9 @@ class WalletCustomizationCardCell(context: Context, cellWidth: Int) :
     fun updateCardImage() {
         cardNft =
             account?.accountId?.let { activeAccountId ->
-                WGlobalStorage.getCardBackgroundNft(activeAccountId)
-                    ?.let { ApiNft.fromJson(it) }
+                NftStore.cardBackground(activeAccountId)
             }
-        artworkView.setNft(cardNft, 256)
+        artworkView.setNft(cardNft, 256, account?.accountId)
         updateTheme()
 
         if (cardNft == null) {

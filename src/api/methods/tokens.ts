@@ -16,12 +16,15 @@ import {
   tokensPreload,
   updateTokensFromBackend,
 } from '../common/tokens';
+import { ApiServerError, isFetchNetworkError } from '../errors';
 import { storage } from '../storages';
 import { resetLastCurrencyRates, updateCurrencyRates } from './polling';
 
 export { buildTokenId } from '../../util/tokenId';
 
 type BackendTokenInfo = NonNullable<ApiTokenPriceDetails['tokenInfo']>;
+
+const TOKEN_DETAILS_NETWORK_ERROR_NAMES = ['NetworkError', 'TimeoutError', 'AbortError'];
 
 // The backend lists the website first, while the design opens with the social links
 const LINK_ORDER: ApiTokenLink['kind'][] = ['x', 'telegram', 'website'];
@@ -31,10 +34,20 @@ export function fetchToken(accountId: string, chain: ApiChain, tokenAddress: str
   return chains[chain].fetchToken(network, tokenAddress);
 }
 
-export async function fetchTokenDetails(assets: string[]): Promise<ApiTokenPriceDetails[]> {
+export async function fetchTokenDetails(
+  assets: string[],
+): Promise<ApiTokenPriceDetails[] | { error: ApiCommonError.ServerError }> {
   const langCode = await storage.getItem('langCode');
 
-  return fetchBackendTokenDetails(assets, langCode);
+  try {
+    return await fetchBackendTokenDetails(assets, langCode);
+  } catch (err) {
+    if (err instanceof ApiServerError || isFetchNetworkError(err)
+      || (err instanceof DOMException && TOKEN_DETAILS_NETWORK_ERROR_NAMES.includes(err.name))) {
+      return { error: ApiCommonError.ServerError };
+    }
+    throw err;
+  }
 }
 
 /**
@@ -56,9 +69,12 @@ export async function fetchTokenInfo(
   if (!assetIds.length) return { detailsByTokenId: {} };
 
   try {
+    const details = await fetchTokenDetails(assetIds);
+    if ('error' in details) return details;
+
     const requestedTokenIds = new Set(tokenIds);
     const detailsByTokenId: Record<string, ApiTokenDetails> = {};
-    for (const { tokenId, tokenInfo } of await fetchTokenDetails(assetIds)) {
+    for (const { tokenId, tokenInfo } of details) {
       if (tokenInfo && requestedTokenIds.has(tokenId)) detailsByTokenId[tokenId] = buildTokenDetails(tokenInfo);
     }
 

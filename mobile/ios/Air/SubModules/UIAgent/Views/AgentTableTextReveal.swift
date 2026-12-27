@@ -7,9 +7,6 @@ import UIComponents
 /// the links take taps once the whole text has come in. Characters wait unseen until `reveal(_:at:)` brings them in.
 @MainActor
 final class AgentTableTextReveal {
-    /// The glow's blur, as wide as the answer's glow of `initialGlowRadius` that a layer's shadow draws
-    private static let glowBlurRadius = AgentStreamedCharacterAppearance.initialGlowRadius * 2
-
     /// The text as it shows once it has come in, links included
     let text: NSAttributedString
     /// When each character that has come in started to, the ones that showed before the reveal at `-infinity`; the
@@ -55,8 +52,6 @@ final class AgentTableTextReveal {
         let storage = textView.textStorage
         let traits = textView.traitCollection
         let duration = AgentStreamedCharacterAppearance.sharpenDuration + AgentStreamedCharacterAppearance.colorDuration
-        let blue = AgentGlowPalette.textBlue.resolvedColor(with: traits)
-        let violet = AgentGlowPalette.textViolet.resolvedColor(with: traits)
         storage.beginEditing()
         defer { storage.endEditing() }
         while settledCount < startTimes.count, time - startTimes[settledCount] >= duration {
@@ -67,27 +62,15 @@ final class AgentTableTextReveal {
         }
         for index in settledCount..<startTimes.count {
             let range = characterRanges[index]
-            let age = time - startTimes[index]
-            let appearance = AgentStreamedCharacterAppearance.getAppearance(age: age)
-            let tint = AgentStreamedCharacterAppearance.getTintOpacities(age: age)
-            let ownColor = getOwnColor(at: range).resolvedColor(with: traits)
-            let color = Self.blend(Self.blend(ownColor, blue, CGFloat(tint.blue)), violet, CGFloat(tint.violet))
-            storage.addAttribute(
-                .foregroundColor,
-                value: color.withAlphaComponent(ownColor.cgColor.alpha * CGFloat(appearance.opacity)),
-                range: range
+            let attributes = AgentStreamedCharacterAppearance.getTextAttributes(
+                age: time - startTimes[index],
+                ownColor: getOwnColor(at: range),
+                traits: traits
             )
-            guard appearance.glowOpacity > 0 else {
+            storage.addAttributes(attributes, range: range)
+            if attributes[.shadow] == nil {
                 storage.removeAttribute(.shadow, range: range)
-                continue
             }
-            let glow = NSShadow()
-            glow.shadowColor = blue.withAlphaComponent(CGFloat(appearance.glowOpacity))
-            glow.shadowBlurRadius = Self.glowBlurRadius * CGFloat(
-                appearance.glowOpacity / AgentStreamedCharacterAppearance.initialGlowOpacity
-            )
-            glow.shadowOffset = .zero
-            storage.addAttribute(.shadow, value: glow, range: range)
         }
     }
 
@@ -98,19 +81,5 @@ final class AgentTableTextReveal {
 
     private func getOwnColor(at range: NSRange) -> UIColor {
         linklessText.attribute(.foregroundColor, at: range.location, effectiveRange: nil) as? UIColor ?? .label
-    }
-
-    private static func blend(_ from: UIColor, _ to: UIColor, _ progress: CGFloat) -> UIColor {
-        guard progress > 0 else { return from }
-        var fromRed: CGFloat = 0, fromGreen: CGFloat = 0, fromBlue: CGFloat = 0, fromAlpha: CGFloat = 0
-        var toRed: CGFloat = 0, toGreen: CGFloat = 0, toBlue: CGFloat = 0, toAlpha: CGFloat = 0
-        from.getRed(&fromRed, green: &fromGreen, blue: &fromBlue, alpha: &fromAlpha)
-        to.getRed(&toRed, green: &toGreen, blue: &toBlue, alpha: &toAlpha)
-        return UIColor(
-            red: fromRed + (toRed - fromRed) * progress,
-            green: fromGreen + (toGreen - fromGreen) * progress,
-            blue: fromBlue + (toBlue - fromBlue) * progress,
-            alpha: fromAlpha
-        )
     }
 }

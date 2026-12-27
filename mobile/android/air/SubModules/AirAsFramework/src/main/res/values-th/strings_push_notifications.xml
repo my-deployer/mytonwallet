@@ -37,4 +37,8 @@
   <string name="push_domain_expires_today">โดเมน %1$s ของคุณจะหมดอายุวันนี้ โปรดต่ออายุเพื่อหลีกเลี่ยงการสูญเสียการเข้าถึง</string>
   <string name="push_domain_expires_tomorrow">โดเมน %1$s ของคุณจะหมดอายุพรุ่งนี้ โปรดต่ออายุเพื่อหลีกเลี่ยงการสูญเสียการเข้าถึง</string>
   <string name="push_domain_expires_in_days">โดเมน %1$s ของคุณจะหมดอายุในอีก %2$s วัน โปรดต่ออายุเพื่อหลีกเลี่ยงการสูญเสียการเข้าถึง</string>
+  <string name="push_perps_position_liquidated">สถานะ %1$s ของคุณถูกบังคับปิดแล้ว</string>
+  <string name="push_perps_position_partially_liquidated">สถานะ %1$s ของคุณถูกบังคับปิดบางส่วนแล้ว</string>
+  <string name="push_year_recap_title">สรุปปี %1$s ของคุณ</string>
+  <string name="push_year_recap_body">การแลกเปลี่ยน การโอน การสเต็ก และอื่น ๆ</string>
 </resources>

@@ -1,7 +1,7 @@
-import React, { memo, useEffect } from '../../../lib/teact/teact';
+import React, { memo, useEffect, useMemo } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
-import type { ApiPerpsMarketAsset, ApiPerpsOperation } from '../../../api/types';
+import type { ApiPerpsLiveContext, ApiPerpsMarketAsset, ApiPerpsOperation } from '../../../api/types';
 import type { PerpsCurrency, PerpsTradeState, PerpsTradeStep } from '../../../global/types';
 import { SwapState } from '../../../global/types';
 
@@ -9,6 +9,7 @@ import { getIsPerpsAccountDisabled } from '../../../global/helpers/perps';
 import { selectCurrentAccountState, selectPerpsCurrency, selectPerpsMarketAsset } from '../../../global/selectors';
 import buildClassName from '../../../util/buildClassName';
 import resolveSlideTransitionName from '../../../util/resolveSlideTransitionName';
+import { getPerpsOpenPreview } from '../../../api/common/perpsPresentation';
 import buildPerpsSuccessToast from '../helpers/buildPerpsSuccessToast';
 
 import useCurrentOrPrev from '../../../hooks/useCurrentOrPrev';
@@ -18,10 +19,14 @@ import useLastCallback from '../../../hooks/useLastCallback';
 import useModalTransitionKeys from '../../../hooks/useModalTransitionKeys';
 import usePrevious from '../../../hooks/usePrevious';
 import useTimeout from '../../../hooks/useTimeout';
+import usePerpsLiveAsset from '../hooks/usePerpsLiveAsset';
 
 import AccountSwitcherSlide from '../../common/AccountSwitcherSlide';
 import Modal from '../../ui/Modal';
 import Transition from '../../ui/Transition';
+import BalanceDeposit from './BalanceDeposit';
+import BalanceDepositMfa from './BalanceDepositMfa';
+import BalanceDepositReview from './BalanceDepositReview';
 import BalanceWithdrawal from './BalanceWithdrawal';
 import OperationStatus from './OperationStatus';
 import TradeForm from './TradeForm';
@@ -35,7 +40,10 @@ import styles from './TradeModal.module.scss';
 
 interface StateProps {
   trade?: PerpsTradeState;
-  asset?: ApiPerpsMarketAsset;
+  slippage?: number;
+  catalogueAsset?: ApiPerpsMarketAsset;
+  /** The live data the price stream has for the market */
+  liveContext?: ApiPerpsLiveContext;
   currency: PerpsCurrency;
   isFundingModalOpen: boolean;
   operations?: Record<string, ApiPerpsOperation>;
@@ -47,10 +55,13 @@ const enum Slide {
   Form,
   SelectAccount,
   Review,
-  Password,
+  BalanceDeposit,
+  BalanceDepositReview,
   Status,
   Withdrawal,
   BalanceWithdrawal,
+  Password,
+  BalanceDepositMfa,
 }
 
 // The receipt opens in a modal of its own, so the trade modal keeps its last slide while it closes
@@ -67,18 +78,23 @@ const SLIDE_BY_STEP: Record<PerpsTradeStep, Slide> = {
   withdrawalPassword: Slide.Password,
   balanceWithdrawal: Slide.BalanceWithdrawal,
   balanceWithdrawalPassword: Slide.Password,
+  balanceDeposit: Slide.BalanceDeposit,
+  balanceDepositReview: Slide.BalanceDepositReview,
+  balanceDepositPassword: Slide.Password,
+  balanceDepositMfa: Slide.BalanceDepositMfa,
 };
 
 // By then the veil of the success toast covers the password screen
 const CLOSE_UNDER_VEIL_DELAY = 150;
 
 function TradeModal({
-  trade, asset, currency, isFundingModalOpen, operations, isSensitiveDataHidden,
+  trade, slippage, catalogueAsset, liveContext, currency, isFundingModalOpen, operations, isSensitiveDataHidden,
 }: StateProps) {
   const {
     cancelPerpsTrade, setPerpsTradeStep, switchPerpsTradeAccount, showSuccessToast,
   } = getActions();
   const lang = useLang();
+  const asset = usePerpsLiveAsset(catalogueAsset, liveContext);
 
   const handleAccountSelect = useLastCallback((accountId: string) => {
     switchPerpsTradeAccount({ accountId });
@@ -88,15 +104,42 @@ function TradeModal({
     setPerpsTradeStep({ step: 'form' });
   });
 
+  const displayTrade = useMemo(() => {
+    if (!asset || trade?.kind !== 'open' || (trade.step !== 'form' && trade.step !== 'review') || trade.quote) {
+      return trade;
+    }
+
+    // Reprice the live position size using the USDC proceeds of the validated swap.
+    const amount = trade.preview?.swapDeposit?.amountOut ?? trade.amount;
+    const preview = getPerpsOpenPreview(asset, { ...trade, amount }, slippage);
+    if (preview && trade.preview) {
+      preview.openPayment = trade.preview.openPayment;
+      if (trade.preview.funding !== 'balance') preview.paymentAmount = trade.preview.paymentAmount;
+      preview.estimatedNetworkFeeEth = trade.preview.estimatedNetworkFeeEth;
+      preview.estimatedNetworkFeeUsd = trade.preview.estimatedNetworkFeeUsd;
+      preview.estimatedNetworkFeeUsdc = trade.preview.estimatedNetworkFeeUsdc;
+      preview.originNetworkFee = trade.preview.originNetworkFee;
+      preview.networkFeeLimit = trade.preview.networkFeeLimit;
+      preview.swapDeposit = trade.preview.swapDeposit;
+      preview.route = trade.preview.route;
+      preview.spendBudget = trade.preview.spendBudget;
+    }
+    return { ...trade, preview };
+  }, [asset, trade, slippage]);
+
   // Closing modals keep showing the trade they were opened for
-  const renderedTrade = useCurrentOrPrev(trade, true);
+  const renderedTrade = useCurrentOrPrev(displayTrade, true);
   const renderedAsset = useCurrentOrPrev(asset, true);
   // The purchase of a missing token covers the form, and the form comes back with the same values afterwards. A
   // balance withdrawal and a close open only after their first quote arrives. Until then, the button that started
   // them shows a spinner.
   const prevTrade = usePrevious(trade);
   // The success toast draws from the password screen, so the modal stays open until the toast's veil covers it
-  const isHandedOver = !trade && prevTrade?.step === 'progress';
+  const sentOperation = !trade && prevTrade?.step === 'progress' && prevTrade.operationId
+    && prevTrade.withdrawalAmount === undefined && (prevTrade.quote || prevTrade.balanceWithdrawal)
+    ? operations?.[prevTrade.operationId] : undefined;
+  const isHandedOver = sentOperation && sentOperation.stage !== 'preparing'
+    && sentOperation.state !== 'failed' && sentOperation.state !== 'unknown';
   const [isClosingUnderVeil, markClosingUnderVeil, unmarkClosingUnderVeil] = useFlag();
   useTimeout(unmarkClosingUnderVeil, isClosingUnderVeil ? CLOSE_UNDER_VEIL_DELAY : undefined);
   const isOpen = (Boolean(trade && trade.step !== 'receipt' && trade.step !== 'status')
@@ -112,15 +155,13 @@ function TradeModal({
   );
 
   useEffect(() => {
-    const operationId = !trade && prevTrade?.step === 'progress' ? prevTrade.operationId : undefined;
-    const operation = operationId ? operations?.[operationId] : undefined;
-    if (!operation || operation.stage === 'preparing' || operation.state === 'failed') return;
+    if (!isHandedOver || !prevTrade) return;
 
     markClosingUnderVeil();
     showSuccessToast(
-      buildPerpsSuccessToast(lang, prevTrade!, operation, renderedAsset, currency, isSensitiveDataHidden),
+      buildPerpsSuccessToast(lang, prevTrade, sentOperation, renderedAsset, currency, isSensitiveDataHidden),
     );
-  }, [trade, prevTrade, operations, lang, renderedAsset, currency, isSensitiveDataHidden, showSuccessToast]);
+  }, [isHandedOver, prevTrade, sentOperation, lang, renderedAsset, currency, isSensitiveDataHidden, showSuccessToast]);
 
   function renderContent(isActive: boolean, _: boolean, currentKey: Slide) {
     switch (currentKey) {
@@ -153,6 +194,17 @@ function TradeModal({
         return <Withdrawal isActive={isActive} trade={renderedTrade!} />;
       case Slide.BalanceWithdrawal:
         return <BalanceWithdrawal isActive={isActive} trade={renderedTrade!} currency={currency} />;
+      case Slide.BalanceDeposit:
+        // A slide that leaves during the next trade keeps no deposit to show
+        return renderedTrade?.balanceDeposit && (
+          <BalanceDeposit isActive={isOpen && isActive} trade={renderedTrade} />
+        );
+      case Slide.BalanceDepositReview:
+        return renderedTrade?.balanceDeposit?.quote && (
+          <BalanceDepositReview isActive={isOpen && isActive} trade={renderedTrade} />
+        );
+      case Slide.BalanceDepositMfa:
+        return <BalanceDepositMfa isActive={isOpen && isActive} trade={renderedTrade!} />;
     }
   }
 
@@ -183,9 +235,12 @@ export default memo(withGlobal((global): StateProps => {
 
   return {
     trade,
-    asset: trade && selectPerpsMarketAsset(global, trade.assetId),
+    slippage: global.perps.slippage,
+    catalogueAsset: trade && selectPerpsMarketAsset(global, trade.assetId),
+    liveContext: trade && global.perps.liveContextById?.[trade.assetId],
     currency: selectPerpsCurrency(global),
-    isFundingModalOpen: global.currentSwap.state !== SwapState.None || Boolean(global.isReceiveModalOpen),
+    isFundingModalOpen: global.currentSwap.state !== SwapState.None
+      || Boolean(global.isReceiveModalOpen || global.onRampWidgetModal),
     operations: selectCurrentAccountState(global)?.perpsOperations,
     isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
   };

@@ -60,16 +60,16 @@ test('receipt rejects unrelated fills and accounts, and does not invent old brid
   expect(old.fees?.bridge).toBeUndefined();
 });
 
-test('a completed reduction reports net received USDC and never double-subtracts trading fees', () => {
+test('a completed reduction does not report proceeds before the bridge confirms delivery', () => {
   const reduced = { ...receipt, quote: { ...quote, kind: 'reduce' as const },
     operation: { ...receipt.operation, kind: 'reduce' as const, withdrawalAmount: '5' } };
-  expect(getPerpsReceiptDetails(reduced).receiveAmount).toBe('4.8');
-  expect(getPerpsReceiptDetails({ ...reduced, fill: undefined }).receiveAmount).toBe('4.8');
+  expect(getPerpsReceiptDetails(reduced).receiveAmount).toBeUndefined();
+  expect(getPerpsReceiptDetails({ ...reduced, fill: undefined }).receiveAmount).toBeUndefined();
   expect(getPerpsReceiptDetails({ ...reduced, operation: { ...reduced.operation, state: 'partial' } })
     .receiveAmount).toBeUndefined();
 });
 
-test('a rejected withdrawal reports nothing received, and a retry that succeeds does', () => {
+test('a rejected withdrawal and an unconfirmed retry report nothing received', () => {
   const rejected = { ...receipt, quote: { ...quote, kind: 'close' as const },
     operation: { ...receipt.operation, kind: 'close' as const, withdrawalAmount: '10.747442',
       error: 'PerpsWithdrawalRejected: [HL_EXCHANGE_ERROR] Insufficient USDC or HYPE balance for gas.' } };
@@ -81,7 +81,7 @@ test('a rejected withdrawal reports nothing received, and a retry that succeeds 
     .toBeUndefined();
 
   const retried = { ...rejected, operation: { ...rejected.operation, error: undefined } };
-  expect(getPerpsReceiptDetails({ ...retried, fill: undefined }).receiveAmount).toBe('10.547442');
+  expect(getPerpsReceiptDetails({ ...retried, fill: undefined }).receiveAmount).toBeUndefined();
 });
 
 test('grouped activities use the execution result size for receipt reconciliation', () => {
@@ -162,6 +162,14 @@ describe('slippage', () => {
     const reduce = { ...reviewed, kind: 'reduce' as const };
     expect(filledAt('80524', reduce)).toMatchObject({ slippage: '0.004992' });
     expect(filledAt('79724', { ...reduce, side: 'short' })).toMatchObject({ slippage: '0.004992' });
+  });
+
+  test('an open counts from the book price Review shows, and a close from the mark', () => {
+    const book = { ...reviewed, kind: 'open' as const, referencePrice: '80524' };
+    expect(filledAt('80524', book)).not.toHaveProperty('slippage');
+    expect(filledAt('80926.62', book)).toMatchObject({ slippage: '-0.005', reviewedPrice: '80524' });
+    expect(filledAt('80524', { ...book, kind: 'close' }))
+      .toMatchObject({ slippage: '0.004992', reviewedPrice: '80124' });
   });
 
   test('a fill within 0.05% of the review, or a review without slippage, reports none', () => {

@@ -7,6 +7,7 @@ extension AgentVC: AgentModelDelegate {
         defer {
             updateThinkingGlow()
             updateNavigationMenuAvailability()
+            updateSnowfall()
         }
         // Rows that come back as they dissolve, as an answer whose regeneration the server turns down, simply show again
         if !dissolvingItemIDs.isEmpty, model.itemIDs.contains(where: dissolvingItemIDs.contains) {
@@ -364,6 +365,13 @@ extension AgentVC: AgentModelDelegate {
     }
 
     func agentModelDidUpdateState() {
+        // An answer that ends, as on a stop, updates only its own message, so the snow's state is worked out again here
+        // once nothing is being written. Each piece of an answer comes here too, and the state can't change before the
+        // answer ends.
+        if snowState.isTakingEffect, !hasActiveStreamingMessage {
+            updateSnowfall()
+        }
+        saveSnowChangeDates()
         markLoadedHistorySeenIfVisible()
         placeSupportSafetyNoticeIfVisible()
         leaveEditingOnceSupportHasChat()

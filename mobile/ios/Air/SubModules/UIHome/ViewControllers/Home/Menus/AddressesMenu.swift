@@ -225,7 +225,7 @@ private final class AddressMenuRowView: UIView {
         accessibilityLabel = [row.chain.title, displayedAddress].joined(separator: ", ")
         accessibilityHint = domain == nil ? lang("Copy Address") : lang("Details")
 
-        let actionTitle = opensReceive ? lang("Receive") : lang("Open in Explorer")
+        let actionTitle = opensReceive ? lang("Receive") : lang("View on Explorer")
         actionButton.translatesAutoresizingMaskIntoConstraints = false
         actionButton.setImage(
             UIImage.airBundle(opensReceive ? "HomeQR" : "HomeGlobe").withRenderingMode(.alwaysTemplate),

@@ -1,244 +1,122 @@
-import React, {
-  memo, useEffect, useMemo, useRef,
-} from '../../lib/teact/teact';
+import React, { memo, useEffect, useRef } from '../../lib/teact/teact';
 
-import { ANIMATION_LEVEL_MIN } from '../../config';
-import { forceMutation } from '../../lib/fasterdom/stricterdom';
+import type { CardController } from '../../util/card/types';
+import type { GarlandFeedback } from './helpers/GarlandSimulation';
+
+import { getIsInBackground } from '../../util/backgroundMode';
 import buildClassName from '../../util/buildClassName';
-import forceReflow from '../../util/forceReflow';
-import { pause } from '../../util/schedulers';
+import { vibrate } from '../../util/haptics';
+import { isGarlandLensSupported } from './helpers/garlandLens';
 
+import useBackgroundMode from '../../hooks/useBackgroundMode';
+import useElementVisibility from '../../hooks/useElementVisibility';
 import useFlag from '../../hooks/useFlag';
+import useIsMotionDisabled from '../../hooks/useIsMotionDisabled';
 import useLastCallback from '../../hooks/useLastCallback';
+import useGarlandCanvas from './hooks/useGarlandCanvas';
+import useGarlandLoop from './hooks/useGarlandLoop';
+import useGarlandPointer from './hooks/useGarlandPointer';
+import useGarlandSensors from './hooks/useGarlandSensors';
+
+import GarlandSimulation from './helpers/GarlandSimulation';
 
 import styles from './NewYearGarland.module.scss';
 
-import garlandImageUrl from '../../assets/cards/mint-card-garland.png';
-
-const RAW_BULBS = [
-  { x: 8, y: 27, hex: '#FFFFAE' },
-  { x: 43, y: 34, hex: '#FFB3B3' },
-  { x: 74, y: 34, hex: '#FEFB0D' },
-  { x: 102, y: 32, hex: '#0AFFF6' },
-  { x: 129, y: 20, hex: '#EDA3FF' },
-  { x: 150, y: 32, hex: '#FEFB0D' },
-  { x: 179, y: 35, hex: '#FFFFAE' },
-  { x: 206, y: 37, hex: '#FFB3B3' },
-  { x: 232, y: 31, hex: '#0AFFF6' },
-  { x: 254, y: 21, hex: '#EDA3FF' },
-  { x: 280, y: 32, hex: '#FEFB0D' },
-  { x: 310, y: 38, hex: '#FFB3B3' },
-  { x: 342, y: 36, hex: '#EDA3FF' },
-  { x: 370, y: 26, hex: '#FFFFAE' },
-] as const;
-
-const GLOW_BOX_SIZE = 32;
-const ON_OPACITY = 0.6;
-const DISSOLVE_MS = 10;
-const GAP_MS = 10;
-const VIEWBOX_WIDTH = 378;
-const VIEWBOX_HEIGHT = 72;
-
-const BULBS = RAW_BULBS.map((bulb) => ({
-  ...bulb,
-  fill: hexToRgb(bulb.hex),
-}));
-
-enum Opacities {
-  On,
-  Off,
+export interface NewYearGarlandProps {
+  animationLevel: number;
+  isPaused?: boolean;
+  isLightCard?: boolean;
+  isMenuOpen?: boolean;
+  controller: CardController;
 }
 
-function hexToRgb(hex: string) {
-  const sanitized = hex.replace('#', '').trim();
-  const number = parseInt(sanitized, 16);
+const VISIBILITY_ROOT_MARGIN = '0px';
+const VISIBILITY_THRESHOLD = [0];
 
-  const r = (number >> 16) & 255;
-  const g = (number >> 8) & 255;
-  const b = number & 255;
+function NewYearGarland({
+  animationLevel, isPaused, isLightCard, isMenuOpen, controller,
+}: NewYearGarlandProps) {
+  const rootRef = useRef<HTMLDivElement>();
+  const canvasRef = useRef<HTMLCanvasElement>();
+  const lightCanvasRef = useRef<HTMLCanvasElement>();
+  const lensRef = useRef<HTMLDivElement>();
+  const simulationRef = useRef<GarlandSimulation>();
+  const isMotionDisabled = useIsMotionDisabled(animationLevel);
+  const isStill = isMotionDisabled || Boolean(isPaused);
+  const [isInBackground, markInBackground, unmarkInBackground] = useFlag(getIsInBackground());
 
-  return `rgb(${r} ${g} ${b})`;
-}
+  simulationRef.current ??= createSimulation(isMotionDisabled);
+  const simulation = simulationRef.current;
 
-interface OwnProps {
-  className?: string;
-  animationLevel?: number;
-}
-
-function NewYearGarland({ className, animationLevel }: OwnProps) {
-  const [isOn, markIsOn, unmarkIsOn] = useFlag(false);
-  const circlesRef = useRef<(SVGCircleElement | undefined)[]>([]);
-  const filterId = useMemo(() => `garlandGlowBlur-${Math.random().toString(36).slice(2, 8)}`, []);
-  const shouldAnimate = animationLevel !== ANIMATION_LEVEL_MIN;
-  const isAnimatingRef = useRef(false);
-  const isCancelledRef = useRef(false);
-  const hasPlayedInitialRef = useRef(false);
-
-  useEffect(() => {
-    isCancelledRef.current = false;
-    setAll(isOn ? Opacities.On : Opacities.Off);
-
-    if (!hasPlayedInitialRef.current) {
-      hasPlayedInitialRef.current = true;
-      if (!shouldAnimate) {
-        setAll(Opacities.On);
-        markIsOn();
-      } else {
-        void animateOn();
-      }
-    } else if (!shouldAnimate) {
-      setAll(isOn ? Opacities.On : Opacities.Off);
-    }
-
-    return () => {
-      isCancelledRef.current = true;
-    };
-  }, [shouldAnimate, isOn]);
-
-  function setAll(target: Opacities) {
-    const circles = circlesRef.current.filter(Boolean);
-    if (!circles.length) return;
-
-    forceMutation(() => {
-      circles.forEach((circle) => {
-        // Disable transition for instant changes
-        const prev = circle.style.transition;
-        circle.style.transition = 'none';
-        circle.style.opacity = target === Opacities.On ? String(ON_OPACITY) : '0';
-        // Force reflow then restore transition
-        forceReflow(circle as any as HTMLElement);
-        circle.style.transition = prev || `opacity ${DISSOLVE_MS}ms linear`;
-      });
-    }, circles);
-  }
-
-  const animateOn = useLastCallback(async () => {
-    if (isAnimatingRef.current) return;
-    isAnimatingRef.current = true;
-
-    setAll(Opacities.Off);
-
-    if (!shouldAnimate) {
-      setAll(Opacities.On);
-    } else {
-      for (let i = 0; i < BULBS.length; i++) {
-        if (isCancelledRef.current) break;
-        const circle = circlesRef.current[i];
-        if (!circle) continue;
-
-        forceMutation(() => {
-          circle.style.opacity = String(ON_OPACITY);
-        }, circle);
-
-        await pause(DISSOLVE_MS + GAP_MS);
-        if (isCancelledRef.current) break;
-      }
-      // Normalize brightness to the last frame once the sweep is done.
-      if (!isCancelledRef.current) {
-        setAll(Opacities.On);
-      }
-    }
-
-    if (!isCancelledRef.current) {
-      markIsOn();
-    }
-    isAnimatingRef.current = false;
+  const { view, draw, isReady } = useGarlandCanvas({
+    rootRef,
+    canvasRef,
+    lightCanvasRef,
+    lensRef,
+    simulation,
+    isLightCard,
+    hasLens: !isStill && isGarlandLensSupported(),
   });
 
-  async function animateOff() {
-    if (isAnimatingRef.current) return;
-    isAnimatingRef.current = true;
+  const isInteractive = isReady && !isStill;
 
-    if (!shouldAnimate) {
-      setAll(Opacities.Off);
-    } else {
-      for (let i = BULBS.length - 1; i >= 0; i--) {
-        const circle = circlesRef.current[i];
-        if (!circle) continue;
-        forceMutation(() => {
-          circle.style.opacity = '0';
-        }, circle);
-        // Give the dissolve a moment to play; stop early if turned back on.
-        await pause(DISSOLVE_MS + GAP_MS);
-        if (isCancelledRef.current) break;
-      }
-      if (!isCancelledRef.current) {
-        setAll(Opacities.Off);
-      }
-    }
+  const { isVisible } = useElementVisibility({
+    rootMargin: VISIBILITY_ROOT_MARGIN,
+    threshold: VISIBILITY_THRESHOLD,
+    targetRef: rootRef,
+    isDisabled: !isInteractive,
+  });
 
-    if (!isCancelledRef.current) {
-      unmarkIsOn();
-    }
-    isAnimatingRef.current = false;
-  }
+  useBackgroundMode(markInBackground, unmarkInBackground);
+  const isShown = isVisible && !isInBackground;
 
-  const handleToggle = () => {
-    if (isAnimatingRef.current) return;
-    if (isOn) {
-      void animateOff();
-    } else {
-      void animateOn();
-    }
-  };
+  const wake = useGarlandLoop({
+    simulation, view, controller, isStill: !isInteractive, isVisible: isShown, draw,
+  });
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      handleToggle();
-    }
-  };
+  useGarlandPointer({
+    rootRef, simulation, isDisabled: !isInteractive || Boolean(isMenuOpen), onInput: wake,
+  });
+
+  useGarlandSensors({ simulation, isDisabled: !isInteractive || !isShown, onChange: wake });
+
+  useEffect(() => {
+    if (isMotionDisabled) simulation.lightUp();
+  }, [isMotionDisabled, simulation]);
+
+  const handleKeyDown = useLastCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!isInteractive || (e.key !== 'Enter' && e.key !== ' ')) return;
+
+    e.preventDefault();
+    simulation.switchToNextMode();
+    wake();
+  });
 
   return (
-    <div
-      className={buildClassName(styles.garland, className)}
-      role="button"
-      aria-pressed={isOn}
-      tabIndex={0}
-      onClick={handleToggle}
-      onKeyDown={handleKeyDown}
-    >
-      <img
-        src={garlandImageUrl}
-        alt=""
-        className={styles.garlandImage}
+    <div ref={rootRef} className={styles.garland} role="button" tabIndex={0} onKeyDown={handleKeyDown}>
+      <div ref={lensRef} className={styles.lens} aria-hidden />
+      <canvas ref={canvasRef} className={buildClassName(styles.canvas, isReady && styles.ready)} aria-hidden />
+      <canvas
+        ref={lightCanvasRef}
+        className={buildClassName(
+          styles.canvas, styles.light, isReady && styles.ready, isLightCard && styles.lightOnLightCard,
+        )}
         aria-hidden
-        loading="lazy"
-        draggable={false}
       />
-
-      <svg
-        className={styles.garlandGlow}
-        viewBox={`0 0 ${VIEWBOX_WIDTH} ${VIEWBOX_HEIGHT}`}
-        role="presentation"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <defs>
-          <filter id={filterId} x="-60%" y="-200%" width="220%" height="500%">
-            <feGaussianBlur in="SourceGraphic" stdDeviation="10" />
-          </filter>
-        </defs>
-
-        {BULBS.map((bulb, index) => (
-          <circle
-            key={index}
-            cx={bulb.x}
-            cy={bulb.y}
-            r={GLOW_BOX_SIZE / 2}
-            fill={bulb.fill}
-            filter={`url(#${filterId})`}
-            className={styles.garlandCircle}
-            ref={(el) => {
-              if (!circlesRef.current) {
-                circlesRef.current = [];
-              }
-              circlesRef.current[index] = el;
-            }}
-          />
-        ))}
-      </svg>
     </div>
   );
 }
 
 export default memo(NewYearGarland);
+
+function createSimulation(isMotionDisabled: boolean) {
+  const simulation = new GarlandSimulation();
+  simulation.onFeedback = handleFeedback;
+  if (!isMotionDisabled) simulation.startSweep();
+
+  return simulation;
+}
+
+function handleFeedback(kind: GarlandFeedback) {
+  if (kind !== 'clink') vibrate();
+}

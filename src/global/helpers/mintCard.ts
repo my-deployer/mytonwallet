@@ -10,12 +10,13 @@ import {
   MINT_CARD_CLOCK_TOLERANCE_MS,
   MINT_CARD_PENDING_TIMEOUT_MS,
   MINT_CARD_REFUND_COMMENT,
-  MW_CARDS_COLLECTION,
+  MYWALLET_CARDS_COLLECTION,
 } from '../../config';
 import { getIsActivityPending } from '../../util/activities';
-import { getActions } from '../index';
+import { callApi } from '../../api';
+import { getActions, getGlobal } from '../index';
 import { updateAccountState } from '../reducers';
-import { selectAccountState } from '../selectors';
+import { selectAccountOrAuthAccount, selectAccountSettings, selectAccountState } from '../selectors';
 import { isLaterNftTransfer } from './nfts';
 
 /** A card paid for at `submittedAt` may still be minted: past the timeout its card or refund is taken as lost */
@@ -37,12 +38,39 @@ export function getCardMintPriorResultIds(global: GlobalState, accountId: string
 }
 
 /**
+ * A confirmed mint replaces the selection. Only a genuinely new receipt may fill a previously cleared slot.
+ * The initial inventory seeds a new profile, including when account config arrived before the NFT stream.
+ *
  * Runs once the caller has set its global. After `await callApi(...)` the TeactN action queue is empty, so each action
  * runs immediately and writes its own global (see `handleAction` in `teactn.tsx`), which a later `setGlobal` of the
  * caller's older copy would overwrite.
  */
-export function installCard(accountId: string, card: ApiNft) {
-  getActions().setCardBackgroundNft({ nft: card, accountId });
+export function installCard(accountId: string, card: ApiNft, isMinted = false, isInitialScan = false) {
+  const global = getGlobal();
+  const account = selectAccountOrAuthAccount(global, accountId);
+  if (!account || card.isOnSale) return;
+  const ownerAddress = account.byChain[card.chain]?.address;
+  const type = 'type' in account ? account.type : account.partial?.type;
+  if (!ownerAddress || type === 'view') return;
+  const settings = selectAccountSettings(global, accountId);
+  const isSynced = settings?.syncedCardOwner === ownerAddress;
+  const state = selectAccountState(global, accountId);
+  // Preserve a local choice before its first adoption. A synced choice could have changed on another device.
+  if (!isMinted && settings?.cardBackgroundNft && !isSynced) return;
+
+  if (!isMinted && !isInitialScan) {
+    // During import both activity and socket events can precede the inventory that ranks all eligible cards.
+    if (!state?.nfts?.ownedMwCardAddresses) return;
+
+    // A receipt can arrive before account config. The SDK reads the owner selection before filling an empty slot.
+    void callApi('changeWalletCard', accountId, { action: 'receive', ownerAddress, nftAddress: card.address });
+  }
+  if (!isMinted && isSynced) return;
+
+  getActions().setCardBackgroundNft({ nft: card, accountId, shouldSync: isMinted });
+  if (isInitialScan && state?.walletCard?.revision === 0) {
+    void callApi('changeWalletCard', accountId, { action: 'adopt', ownerAddress, nftAddress: card.address });
+  }
   getActions().installAccentColorFromNft({ nft: card, accountId });
 }
 
@@ -85,7 +113,7 @@ export function processCardMintingActivity(global: GlobalState, accountId: strin
       && !(activity.externalMsgHashNorm && cardMintPriorResultIds?.includes(activity.externalMsgHashNorm));
   });
 
-  const mintCardActivity = results.find(({ nft }) => nft?.collectionAddress === MW_CARDS_COLLECTION);
+  const mintCardActivity = results.find(({ nft }) => nft?.collectionAddress === MYWALLET_CARDS_COLLECTION);
 
   if (mintCardActivity) {
     return { global: endCardMint(global, accountId), delivery: mintCardActivity };
@@ -117,7 +145,7 @@ function getIsCardMintOutcome(activity: ApiActivity): activity is ApiTransaction
     && activity.isIncoming
     && activity.type !== 'nftTrade'
     && (
-      activity.nft?.collectionAddress === MW_CARDS_COLLECTION
+      activity.nft?.collectionAddress === MYWALLET_CARDS_COLLECTION
       || (activity.fromAddress === MINT_CARD_ADDRESS && activity.comment === MINT_CARD_REFUND_COMMENT)
     );
 }

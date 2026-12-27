@@ -1,7 +1,7 @@
 import React, { memo, useEffect, useRef, useState } from '../../lib/teact/teact';
 import { getActions, getGlobal } from '../../global';
 
-import type { ApiCardInfo, ApiMwCardType, ApiTokenWithPrice } from '../../api/types';
+import type { ApiCardInfo, ApiMyWalletCardType, ApiTokenWithPrice } from '../../api/types';
 
 import { ANIMATION_LEVEL_MIN, DEFAULT_FEE, TONCOIN } from '../../config';
 import { requestMeasure } from '../../lib/fasterdom/fasterdom';
@@ -28,7 +28,7 @@ import MintCountdownText from './MintCountdownText';
 import styles from './CardPros.module.scss';
 
 interface OwnProps {
-  type: ApiMwCardType;
+  type: ApiMyWalletCardType;
   cardName: string;
   /** Absent, as is `paymentAmount`, when the tier cannot be paid for */
   paymentToken?: ApiTokenWithPrice;

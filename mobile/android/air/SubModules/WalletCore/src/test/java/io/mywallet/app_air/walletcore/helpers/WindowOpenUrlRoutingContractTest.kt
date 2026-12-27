@@ -9,19 +9,19 @@ class WindowOpenUrlRoutingContractTest {
     fun windowOpenWalletOfframpIsConsumedBeforeDelegate() {
         val handledSources = mutableListOf<String>()
 
-        val mwDecision =
+        val mywalletDecision =
             resolveRouting("mtw://offramp?depositWalletAddress=UQAddress") { _, source ->
                 handledSources.add(source.toString())
                 false
             }
-        val gramDecision =
+        val gramwalletDecision =
             resolveRouting("gramwallet://offramp?depositWalletAddress=UQAddress") { _, source ->
                 handledSources.add(source.toString())
                 false
             }
 
-        assertEquals("CONSUME", mwDecision)
-        assertEquals("CONSUME", gramDecision)
+        assertEquals("CONSUME", mywalletDecision)
+        assertEquals("CONSUME", gramwalletDecision)
         assertEquals(emptyList<String>(), handledSources)
     }
 

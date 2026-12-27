@@ -20,13 +20,14 @@ import { getTelegramAvatarUrlFromDomain } from '../../util/dns';
 import { formatCurrency, getShortCurrencySymbol } from '../../util/formatNumber';
 import getTestId from '../../util/getTestId';
 import { shortenAddress } from '../../util/shortenAddress';
+import getChainNetworkName from '../../util/swap/getChainNetworkName';
 import { getIsChainBadgeShown, getIsRwaStockToken, getTokenName } from '../../util/tokens';
 import { getHostnameFromUrl } from '../../util/url';
 import { getUiAddon } from '../../addons';
 import { getAgentThreadOwnTitle, getAgentThreadTitle } from '../agentV2/agentThreadListSections';
 import { buildPerpsToken } from '../futures/helpers/buildPerpsSections';
 import {
-  formatLeverage, formatPerpsMoney, formatPerpsMoneyRounded, getSideLabel,
+  formatLeverage, formatPerpsMoney, formatPerpsPrice, getSideLabel,
 } from '../futures/helpers/formatPerps';
 
 import useLang from '../../hooks/useLang';
@@ -50,6 +51,8 @@ interface OwnProps {
   baseCurrency: ApiBaseCurrency;
   /** The currency of the prices and the positions of futures markets */
   perpsCurrency: PerpsCurrency;
+  /** The streamed mark price of a futures market, newer than the one in its catalogue market */
+  liveMarkPx?: string;
   isSensitiveDataHidden?: boolean;
   areTokenNamesLocalized?: boolean;
   areChainBadgesShown?: boolean;
@@ -71,6 +74,7 @@ function SearchResultItem({
   isSelected,
   baseCurrency,
   perpsCurrency,
+  liveMarkPx,
   isSensitiveDataHidden,
   areTokenNamesLocalized,
   areChainBadgesShown,
@@ -87,7 +91,7 @@ function SearchResultItem({
   function renderParts(): ResultParts {
     switch (result.kind) {
       case 'token':
-        return renderToken(result.token);
+        return renderToken(result.token, result.isAtAddress);
       case 'nft':
         return {
           icon: <NftImage url={result.nft.thumbnail} alt={result.nft.name} className={styles.nftImage} />,
@@ -179,12 +183,22 @@ function SearchResultItem({
           icon: renderFontIcon('icon-link'),
           title: result.url,
         };
+      case 'retryLookup':
+        return {
+          icon: renderFontIcon('icon-menu-reload'),
+          title: lang('Failed to Load'),
+          end: <span className={styles.openButton}>{lang('Retry')}</span>,
+        };
     }
   }
 
-  function renderToken(token: TokenType): ResultParts {
+  function renderToken(token: TokenType, isChainNamed?: boolean): ResultParts {
     const shortBaseSymbol = getShortCurrencySymbol(baseCurrency);
     const amount = toDecimal(token.amount, token.decimals);
+    const subtitleParts = [
+      isChainNamed && getChainNetworkName(token.chain),
+      token.price > 0 && formatCurrency(token.price, shortBaseSymbol),
+    ].filter(Boolean);
 
     return {
       icon: (
@@ -201,7 +215,7 @@ function SearchResultItem({
           isRwaStock={getIsRwaStockToken(token)}
         />
       ),
-      subtitle: token.price > 0 ? formatCurrency(token.price, shortBaseSymbol) : undefined,
+      subtitle: subtitleParts.join(' · '),
       end: (
         <>
           {renderSensitiveData(
@@ -221,13 +235,13 @@ function SearchResultItem({
     return {
       icon: <TokenIcon token={token} size="middle" />,
       title: <TokenTitle tokenName={token.name} tokenLabel={token.label} isRwaStock={getIsRwaStockToken(token)} />,
-      subtitle: formatPerpsMoney(asset.context.markPx, perpsCurrency),
+      subtitle: formatPerpsPrice(liveMarkPx ?? asset.context.markPx, perpsCurrency, asset.szDecimals),
       end: position ? (
         <>
           <span className={buildClassName(styles.amount, styles.endText)}>
             {`${getSideLabel(lang, position.side)} ${formatLeverage(position.raw.leverage.value)}`}
           </span>
-          {renderSensitiveData(asset.id, formatPerpsMoneyRounded(position.equity, perpsCurrency), styles.value)}
+          {renderSensitiveData(asset.id, formatPerpsMoney(position.equity, perpsCurrency), styles.value)}
         </>
       ) : <span className={buildClassName(styles.amount, styles.endText)}>{asset.symbol}</span>,
     };
@@ -266,13 +280,13 @@ function SearchResultItem({
     };
   }
 
-  // The subtitle tells what the title does not: the address under a name or a domain, and the network otherwise
+  // The subtitle tells what the title does not: the address under a name or a domain, and the networks otherwise
   function renderExternalWallet({
-    chain, address, addressName, domain,
+    chains, address, addressName, domain,
   }: Extract<SearchResult, { kind: 'externalWallet' }>): ResultParts {
     const shortAddress = shortenAddress(address)!;
     const title = addressName ?? domain ?? shortAddress;
-    let subtitle = getChainTitle(chain);
+    let subtitle = chains.map(getChainTitle).join(', ');
     if (addressName && domain) {
       subtitle = `${domain} · ${shortAddress}`;
     } else if (addressName || domain) {

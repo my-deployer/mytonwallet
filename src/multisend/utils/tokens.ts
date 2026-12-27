@@ -1,10 +1,10 @@
-import { Address } from '@ton/core';
+import { Address, comment as buildComment } from '@ton/core';
 import { JettonMaster, TonClient } from '@ton/ton';
 
 import { APP_VERSION } from '../../config';
 import { safeExecAsync } from '../../util/safeExec';
 import { pause } from '../../util/schedulers';
-import { buildTokenTransferBody, commentToBytes, packBytesAsSnakeCell } from './tonCore';
+import { buildTokenTransferBody } from '../../api/chains/ton/util';
 
 // Remote API token interface
 interface RemoteToken {
@@ -59,6 +59,8 @@ async function fetchTokensFromApi(): Promise<RemoteToken[]> {
   }
 }
 
+class AmbiguousTokenError extends Error {}
+
 export async function findTokenInfo(identifier: string): Promise<RemoteToken | undefined> {
   try {
     const tokens = await fetchKnownTokens();
@@ -72,7 +74,7 @@ export async function findTokenInfo(identifier: string): Promise<RemoteToken | u
     if (matchingTokens.length === 1) {
       return matchingTokens[0];
     } else if (matchingTokens.length > 1) {
-      throw new Error(
+      throw new AmbiguousTokenError(
         // eslint-disable-next-line @stylistic/max-len
         `Ambiguous token identifier "${identifier}". Multiple tokens found: ${matchingTokens.map((t) => `${t.name} (${t.symbol})`)
           .join(', ')}. Please be more specific.`,
@@ -94,10 +96,7 @@ export async function findTokenInfo(identifier: string): Promise<RemoteToken | u
     // Token not found
     return undefined;
   } catch (error) {
-    // Re-throw validation errors (like ambiguity)
-    if (error instanceof Error && error.message.includes('Ambiguous token identifier')) {
-      throw error;
-    }
+    if (error instanceof AmbiguousTokenError) throw error;
 
     // For other errors, log and return undefined
     // eslint-disable-next-line no-console
@@ -157,7 +156,7 @@ export function createJettonTransferPayload(
       tokenAmount: amount,
       toAddress,
       responseAddress: fromAddress,
-      forwardPayload: comment ? packBytesAsSnakeCell(commentToBytes(comment)) : undefined,
+      forwardPayload: comment ? buildComment(comment) : undefined,
     });
 
     return body.toBoc().toString('base64');

@@ -50,6 +50,7 @@ function DappTransferModal({
     dapp,
     shouldHideTransfers,
     error,
+    externalMsgHashNorm,
   },
   tokensByTokenId,
   isMediaViewerOpen,
@@ -90,6 +91,7 @@ function DappTransferModal({
     dappName: dapp!.name,
     dappIconUrl: dapp!.iconUrl,
     isSensitiveDataHidden,
+    externalMsgHashNorm,
   }));
   const shownState = useSuccessToastCompletion(
     state, state === TransferState.Complete, getSuccessToast, closeDappTransfer,

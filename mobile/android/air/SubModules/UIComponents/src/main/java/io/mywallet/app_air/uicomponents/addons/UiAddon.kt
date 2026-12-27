@@ -27,7 +27,7 @@ interface UiAddon {
     fun makeSearchSection(scope: CoroutineScope, onChange: () -> Unit): AddonSearchSection? = null
 
     /** A section of the debug menu, shown in debug and beta builds after the menu's own */
-    fun makeDebugMenuSection(context: Context): View? = null
+    fun makeDebugMenuSection(screen: WViewController): View? = null
 
     companion object {
         val all: List<UiAddon> by lazy { Addons.load(UiAddon::class.java) }
@@ -107,18 +107,28 @@ interface AddonSearchRows {
     /** The height of a match's row, in dp */
     val rowHeight: Int
 
-    fun identity(match: Any): Any
+    /** The match's stable identifier among the addon's, which its search selections are stored by */
+    fun identity(match: Any): String
     fun makeCell(context: Context, onTap: (match: Any) -> Unit): WCell
     fun configureCell(cell: WCell, match: Any)
     fun open(match: Any, screen: WViewController, navigation: WNavigationController)
 }
 
 interface AddonSearchSection {
+    /** Whether the search is open, while the section keeps what it offers up to date */
+    var isActive: Boolean
+
     /** Asks for the matches of [keyword], which may arrive later; an empty one ends the search */
     fun search(keyword: String)
 
-    /** The matches of [keyword] as they stand, none while the addon is off */
+    /** The matches of [keyword] as they stand, the best first, none while the addon is off */
     fun matches(keyword: String): List<Any>
+
+    /** What the empty search offers, none while the addon is off */
+    val featured: List<Any>
+
+    /** Whether more matches of the last [search] may still arrive */
+    val isLoading: Boolean
 
     fun refreshesOn(event: WalletEvent): Boolean
 }

@@ -1,12 +1,14 @@
 import type {
-  ApiFuturesActivity, ApiOperation, ApiPerpsAccountPosition, ApiPerpsFill, ApiPerpsOperation, ApiPerpsQuote,
+  ApiFuturesActivity, ApiOperation, ApiPerpsAccountPosition, ApiPerpsFill, ApiPerpsOperation, ApiPerpsOrderOperation,
+  ApiPerpsQuote,
 } from '../../api/types';
-import type { Account, PerpsAccountSnapshot, PerpsTradeState } from '../types';
+import type { Account, PerpsAccountSnapshot, PerpsOperationReceipt, PerpsTradeState } from '../types';
 
 import { Big } from '../../lib/big.js';
 import {
   buildFuturesActivityFill,
   buildPerpsDraft,
+  findMarketByTickers,
   findPerpsOperationFill,
   findPerpsReceiptPosition,
   getIsPerpsAccountDisabled,
@@ -14,9 +16,15 @@ import {
   getPerpsErrorDetails,
   getPerpsErrorKey,
   getPerpsFractionAmount,
+  getPerpsStoppedProceedsWithdrawal,
+  getPerpsUncertainStep,
   isPerpsAmountEqual,
+  isPerpsOperationStopped,
   isPerpsOrderAwaitingTrade,
   isPerpsTradeUnderWay,
+  matchFuturesActivityFills,
+  matchFuturesActivityQuotes,
+  matchFuturesActivityWithdrawalStops,
 } from './perps';
 
 const BASE_TRADE: PerpsTradeState = {
@@ -53,9 +61,9 @@ describe('getIsPerpsAccountDisabled', () => {
 });
 
 describe('buildPerpsDraft', () => {
-  it('sends the collateral of a new position in dollars', () => {
+  it('sends the full dollar budget for a new position', () => {
     expect(buildPerpsDraft({ ...BASE_TRADE, kind: 'open' })).toEqual({
-      assetId: BASE_TRADE.assetId, side: 'long', leverage: 5, amount: '100',
+      assetId: BASE_TRADE.assetId, side: 'long', leverage: 5, amount: '100', amountIncludesFees: true,
     });
   });
 
@@ -73,9 +81,9 @@ describe('buildPerpsDraft', () => {
     });
   });
 
-  it('keeps the share of a new position in every request', () => {
+  it('fixes an opening share to the budget displayed in the field', () => {
     expect(buildPerpsDraft({ ...BASE_TRADE, kind: 'open', amount: '25.5', fraction: 50 }))
-      .toMatchObject({ amount: '25.5', fraction: 50 });
+      .toEqual({ assetId: BASE_TRADE.assetId, side: 'long', leverage: 5, amount: '25.5', amountIncludesFees: true });
   });
 
   it.each([
@@ -108,6 +116,10 @@ describe('getPerpsErrorKey', () => {
   it.each([
     ['PerpsOrderNotPlaced: [HL_EXCHANGE_ERROR] Insufficient balance', 'PerpsOrderNotPlaced'],
     ['Insufficient liquidity', 'Insufficient liquidity'],
+    ['PerpsBookUnavailable', 'PerpsDataOutdated'],
+    ['PerpsOrderSizeRounding', 'PerpsOrderSizeRounding'],
+    ['PerpsOrderNotSigned: Invalid build', 'PerpsOrderNotSigned'],
+    ['HTTP Error 503', 'PerpsUnavailable'],
     ['Pair not found', 'Invalid Pair'],
     ['Too small amount', '$swap_too_small_amount'],
     ['No swap quote available', '$swap_quote_unavailable'],
@@ -137,6 +149,12 @@ describe('getPerpsErrorDetails', () => {
     expect(getPerpsErrorDetails(Object.assign(new Error('PerpsInsufficientBalance'), {
       requiredBalance: undefined, availableBalance: '.5',
     }))).toEqual({ availableBalance: '.5' });
+  });
+
+  it('reads the payment token and its network, whose name may have a space', () => {
+    expect(getPerpsErrorDetails(Object.assign(new Error('PerpsRouteUnavailable'), {
+      symbol: 'BCH', network: 'Bitcoin Cash',
+    }))).toEqual({ symbol: 'BCH', network: 'Bitcoin Cash' });
   });
 
   it('drops amounts that are not plain decimals and a flag that is not a boolean', () => {
@@ -221,7 +239,7 @@ describe('isPerpsTradeUnderWay', () => {
     ['running', 'trade', true],
     ['running', 'deposit', true],
     ['partial', 'withdrawal', true],
-    ['unknown', 'trade', true],
+    ['unknown', 'trade', false],
     ['running', 'preparing', false],
     ['completed', 'finished', false],
     ['failed', 'finished', false],
@@ -229,9 +247,53 @@ describe('isPerpsTradeUnderWay', () => {
     expect(isPerpsTradeUnderWay({ ...trade, kind: 'open', state, stage } as ApiPerpsOperation)).toBe(expected);
   });
 
+  it('shows an unconfirmed close kept on Futures as a dismissible trade warning', () => {
+    const close = { ...trade, kind: 'close', state: 'unknown', stage: 'trade', withdrawToWallet: false } as const;
+    expect(isPerpsTradeUnderWay(close)).toBe(false);
+    expect(isPerpsOperationStopped(close)).toBe(true);
+    expect(getPerpsUncertainStep(close)).toBe('trade');
+  });
+
+  it.each([
+    ['PerpsRegionCloseOnly', undefined], ['PerpsRegionRestricted', undefined], ['HTTP Error 403', 'trade'],
+  ] as const)('a failed order without a record and with %s has the uncertain step %s', (error, expected) => {
+    const open = { ...trade, kind: 'open', state: 'failed', stage: 'finished', error } as const;
+    expect(getPerpsUncertainStep(open)).toBe(expected);
+  });
+
   it('never counts a balance withdrawal, which shows whatever its state', () => {
     const withdrawal = { ...trade, kind: 'withdraw', state: 'running', stage: 'withdrawal' } as ApiPerpsOperation;
     expect(isPerpsTradeUnderWay(withdrawal)).toBe(false);
+  });
+});
+
+describe('getPerpsStoppedProceedsWithdrawal', () => {
+  const close = { id: 'o', kind: 'close', state: 'completed', stage: 'finished' } as ApiPerpsOperation;
+  function stopped(order: object) {
+    return [{
+      id: 'o',
+      kind: 'perpsOrder',
+      state: 'needsAttention',
+      steps: [{ id: 'trade', state: 'done' }, { id: 'withdrawal', state: 'failed' }],
+      order: { kind: 'close', amount: '0', ...order },
+    } as ApiOperation];
+  }
+
+  it('names what the withdrawal tried to send, and nothing in place of an amount it never knew', () => {
+    expect(getPerpsStoppedProceedsWithdrawal(close, stopped({ withdrawalAmount: '12' }))).toEqual({ amount: '12' });
+    expect(getPerpsStoppedProceedsWithdrawal(close, stopped({}))).toEqual({ amount: undefined });
+  });
+
+  it('reads only a close or a reduce as stopped at sending its proceeds, as an opening sends none', () => {
+    const reduce = { ...close, kind: 'reduce' } as ApiPerpsOperation;
+    const opening = { ...close, kind: 'open' } as ApiPerpsOperation;
+    const failedOpening = {
+      ...opening, state: 'failed', filledSize: '1', submittedOrderSize: '1',
+    } as ApiPerpsOperation;
+
+    expect(getPerpsStoppedProceedsWithdrawal(reduce, stopped({ withdrawalAmount: '12' }))).toEqual({ amount: '12' });
+    expect(getPerpsStoppedProceedsWithdrawal(opening, stopped({ withdrawalAmount: '12' }))).toBeUndefined();
+    expect(getPerpsStoppedProceedsWithdrawal(failedOpening)).toBeUndefined();
   });
 });
 
@@ -337,6 +399,10 @@ describe('buildFuturesActivityFill', () => {
     } as ApiFuturesActivity;
   }
 
+  it.each(['failed', 'expired'] as const)('reports a %s row as failed in its receipt', (status) => {
+    expect(buildFuturesActivityFill(makeFuturesActivity({ status }))?.status).toBe('failed');
+  });
+
   it('tells the receipt what the journal knows of the trade', () => {
     expect(buildFuturesActivityFill(makeFuturesActivity(), { name: 'xyz:TSLA' })).toEqual({
       activityId: 'journal-1',
@@ -377,5 +443,301 @@ describe('buildFuturesActivityFill', () => {
 
     expect(buildFuturesActivityFill(leverage)).toBeUndefined();
     expect(buildFuturesActivityFill(makeFuturesActivity({ operation: undefined }))).toBeUndefined();
+  });
+});
+
+describe('matchFuturesActivityQuotes', () => {
+  const BTC = 'hyperliquid:hl:BTC';
+  const TIME = 1_800_000_000_000;
+
+  function makeRow(id: string, operation: Partial<NonNullable<ApiFuturesActivity['operation']>>) {
+    return {
+      kind: 'perps',
+      id: `${id}::backend-perps`,
+      timestamp: TIME,
+      status: 'pendingTrusted',
+      direction: 'withdraw',
+      stage: 'withdrawPending',
+      tokenId: 'arbitrum-usdc',
+      amount: '10',
+      hashes: [],
+      operation: { kind: 'close', positionId: 'position-1', assetId: BTC, side: 'long', ...operation },
+    } as ApiFuturesActivity;
+  }
+
+  function makeOrder(id: string, patch: Partial<ApiPerpsOperation>) {
+    return {
+      id, accountId: 'account', assetId: BTC, kind: 'close', state: 'running', stage: 'withdrawal', createdAt: TIME,
+      ...patch,
+    } as ApiPerpsOperation;
+  }
+
+  const quote = (profitLoss: string) => ({ quote: { profitLoss, side: 'long' } as ApiPerpsQuote });
+
+  it('reserves an exact order match and uses a nearby quote only once on the same side', () => {
+    const operations = {
+      exact: makeOrder('exact', { orderId: 7 }),
+      nearby: makeOrder('nearby', { createdAt: TIME + 1 }),
+    };
+    const receipts = { exact: quote('1'), nearby: quote('2') } as Record<string, PerpsOperationReceipt>;
+    expect(matchFuturesActivityQuotes([
+      makeRow('short', { side: 'short' }), makeRow('long', {}), makeRow('extra', {}), makeRow('exact', { orderId: 7 }),
+    ], operations, receipts)).toEqual({
+      'long::backend-perps': receipts.nearby.quote,
+      'exact::backend-perps': receipts.exact.quote,
+    });
+  });
+
+  it('gives the closest eligible row the only usable quote regardless of feed order', () => {
+    const operations = {
+      rejected: makeOrder('rejected', { state: 'failed' }),
+      partial: makeOrder('partial', { orderId: 7, state: 'completed', error: 'PerpsPartialFill' }),
+      close: makeOrder('close', { createdAt: TIME + 1 }),
+    };
+    const receipts = {
+      rejected: quote('1'), partial: quote('2'), close: quote('3'),
+    } as Record<string, PerpsOperationReceipt>;
+
+    expect(matchFuturesActivityQuotes([
+      { ...makeRow('failed', {}), status: 'failed' },
+      { ...makeRow('partial', { orderId: 7 }), timestamp: TIME + 1 },
+      { ...makeRow('far', {}), timestamp: TIME - 60_000 },
+      makeRow('near', {}),
+    ], operations, receipts)).toEqual({ 'near::backend-perps': receipts.close.quote });
+  });
+
+  it('finds the order of a row by its order ID, or else the closest order of its kind within five minutes', () => {
+    const operations = {
+      byOrder: makeOrder('byOrder', { orderId: 7, createdAt: TIME - 10 * 60_000 }),
+      closest: makeOrder('closest', { createdAt: TIME + 60_000 }),
+      farther: makeOrder('farther', { createdAt: TIME - 3 * 60_000 }),
+      tooFar: makeOrder('tooFar', { kind: 'reduce', createdAt: TIME - 6 * 60_000 }),
+    };
+    const receipts = {
+      byOrder: quote('1'), closest: quote('2'), farther: quote('3'), tooFar: quote('4'),
+    } as unknown as Record<string, PerpsOperationReceipt>;
+
+    expect(matchFuturesActivityQuotes([
+      makeRow('journal-1', { orderId: 7 }),
+      makeRow('journal-2', {}),
+      makeRow('journal-3', { kind: 'reduce' }),
+      makeRow('journal-4', { kind: 'open' }),
+    ], operations, receipts)).toEqual({
+      'journal-1::backend-perps': receipts.byOrder.quote,
+      'journal-2::backend-perps': receipts.closest.quote,
+    });
+  });
+});
+
+describe('matchFuturesActivityWithdrawalStops', () => {
+  const BTC = 'hyperliquid:hl:BTC';
+  const TIME = 1_800_000_000_000;
+
+  function makeRow(id: string, orderId: number, patch?: Partial<ApiFuturesActivity>) {
+    return {
+      kind: 'perps',
+      id: `${id}::backend-perps`,
+      timestamp: TIME,
+      status: 'completed',
+      direction: 'withdraw',
+      stage: 'executed',
+      tokenId: 'arbitrum-usdc',
+      amount: '10',
+      hashes: [],
+      operation: { kind: 'close', positionId: 'position-1', assetId: BTC, side: 'long', orderId },
+      ...patch,
+    } as ApiFuturesActivity;
+  }
+
+  function makeRecord(id: string, code: string) {
+    return {
+      id,
+      kind: 'perpsOrder',
+      state: 'needsAttention',
+      steps: [{ id: 'trade', state: 'done' }, { id: 'withdrawal', state: 'failed' }],
+      error: { code, message: '' },
+      order: { kind: 'close', assetId: BTC, address: '0x1', amount: '10' },
+    } as unknown as ApiOperation;
+  }
+
+  it('tells the rows whose close traded and whose withdrawal then failed or may have gone through', () => {
+    const order = (id: string, orderId: number) => ({
+      id, accountId: 'account', assetId: BTC, kind: 'close', state: 'completed', stage: 'finished', createdAt: TIME,
+      orderId,
+    } as ApiPerpsOperation);
+    const operations = { failed: order('failed', 1), uncertain: order('uncertain', 2), sent: order('sent', 3) };
+    const longOperations = [makeRecord('failed', 'withdrawal_failed'), makeRecord('uncertain', 'withdrawal_uncertain')];
+
+    expect(matchFuturesActivityWithdrawalStops([
+      makeRow('journal-1', 1),
+      makeRow('journal-2', 2),
+      makeRow('journal-3', 3),
+      // The proceeds reached the wallet
+      makeRow('journal-4', 1, { stage: 'withdrawn' }),
+    ], operations, longOperations)).toEqual({
+      'journal-1::backend-perps': { isUncertain: false, operationId: 'failed' },
+      'journal-2::backend-perps': { isUncertain: true, operationId: 'uncertain' },
+    });
+  });
+
+  it('gives a stopped order to one row only, the closest of those without its order ID', () => {
+    const operations = {
+      failed: {
+        id: 'failed', accountId: 'account', assetId: BTC, kind: 'close', state: 'completed', stage: 'finished',
+        createdAt: TIME,
+      } as ApiPerpsOperation,
+    };
+    const longOperations = [makeRecord('failed', 'withdrawal_failed')];
+    const withoutOrderId = (id: string, timestamp: number) => {
+      const row = makeRow(id, 0, { timestamp });
+      return { ...row, operation: { ...row.operation!, orderId: undefined } };
+    };
+
+    expect(matchFuturesActivityWithdrawalStops([
+      // Newer, and farther from the order than the other close
+      withoutOrderId('journal-1', TIME + 2 * 60_000),
+      withoutOrderId('journal-2', TIME + 30_000),
+    ], operations, longOperations)).toEqual({
+      'journal-2::backend-perps': { isUncertain: false, operationId: 'failed' },
+    });
+  });
+
+  it('gives a stopped order without its order ID only to a close of its side, as on iOS and Android', () => {
+    const operations = {
+      failed: {
+        id: 'failed', accountId: 'account', assetId: BTC, kind: 'close', state: 'completed', stage: 'finished',
+        createdAt: TIME,
+      } as ApiPerpsOperation,
+    };
+    const record = makeRecord('failed', 'withdrawal_failed') as ApiPerpsOrderOperation;
+    const longOperations = [{ ...record, order: { ...record.order, side: 'short' } }] as ApiOperation[];
+    const row = makeRow('journal-1', 0);
+
+    // The close of a long a moment after the short's order
+    expect(matchFuturesActivityWithdrawalStops([
+      { ...row, operation: { ...row.operation!, orderId: undefined } },
+    ], operations, longOperations)).toEqual({});
+  });
+});
+
+describe('matchFuturesActivityFills', () => {
+  const BTC = 'hyperliquid:hl:BTC';
+  const ETH = 'hyperliquid:hl:ETH';
+  const TIME = 1_800_000_000_000;
+
+  function makeRow(id: string, operation: Partial<NonNullable<ApiFuturesActivity['operation']>>, timestamp = TIME) {
+    return {
+      kind: 'perps',
+      id: `${id}::backend-perps`,
+      timestamp,
+      status: 'completed',
+      direction: 'withdraw',
+      stage: 'withdrawn',
+      tokenId: 'arbitrum-usdc',
+      amount: '10',
+      hashes: [],
+      operation: { kind: 'close', positionId: 'position-1', assetId: BTC, side: 'long', ...operation },
+    } as ApiFuturesActivity;
+  }
+
+  function makeFill(activityId: string, patch: Partial<ApiPerpsFill>): ApiPerpsFill {
+    return {
+      activityId, assetId: BTC, coin: 'BTC', time: TIME, feeToken: 'USDC', eventKind: 'closed', positionSide: 'long',
+      ...patch,
+    };
+  }
+
+  it('finds the trade of the backend activity of a row, then the trade of its order in its market', () => {
+    const byActivity = makeFill('journal-1', { oid: 9 });
+    const ethTrade = makeFill('trade-2', { oid: 7, assetId: ETH, coin: 'ETH' });
+    const btcTrade = makeFill('trade-3', { oid: 7 });
+
+    expect(matchFuturesActivityFills([
+      makeRow('journal-1', { orderId: 1 }),
+      makeRow('journal-2', { orderId: 7 }),
+      { ...makeRow('failed', {}), status: 'failed' },
+      { ...makeRow('expired', { orderId: 7 }), status: 'expired' },
+    ], [byActivity, ethTrade, btcTrade, makeFill('failed', {})])).toEqual({
+      'journal-1::backend-perps': byActivity,
+      'journal-2::backend-perps': btcTrade,
+    });
+  });
+
+  it('gives a row without an order the closest free trade of its kind in its market within five minutes', () => {
+    const takenByOrder = makeFill('trade-1', { oid: 5, time: TIME });
+    const closest = makeFill('trade-2', { time: TIME + 60_000 });
+    const farther = makeFill('trade-3', { time: TIME - 3 * 60_000 });
+    const otherSide = makeFill('short', { positionSide: 'short' });
+    const otherKind = makeFill('trade-4', { eventKind: 'opened', time: TIME });
+    const otherMarket = makeFill('trade-5', { assetId: ETH, coin: 'ETH', time: TIME });
+
+    const matches = matchFuturesActivityFills([
+      makeRow('journal-1', { orderId: 5 }),
+      { ...makeRow('failed', {}), status: 'failed' },
+      makeRow('journal-2', {}),
+      makeRow('journal-3', {}),
+      makeRow('journal-4', { kind: 'liquidate' }, TIME - 10 * 60_000),
+    ], [takenByOrder, closest, farther, otherKind, otherMarket, otherSide]);
+
+    expect(matches['failed::backend-perps']).toBeUndefined();
+    expect(matches['journal-2::backend-perps']).toBe(closest);
+    expect(matches['journal-3::backend-perps']).toBe(farther);
+    expect(matches['journal-4::backend-perps']).toBeUndefined();
+  });
+
+  it('matches a venue fill to the nearest row and ignores a failed journal entry', () => {
+    const failed = makeFill('failed-trade', { status: 'failed' });
+    const filled = makeFill('trade', { time: TIME + 1 });
+    expect(matchFuturesActivityFills([
+      makeRow('far', {}, TIME - 60_000),
+      makeRow('near', {}),
+    ], [failed, filled])).toEqual({ 'near::backend-perps': filled });
+  });
+
+  it('leaves a row whose order the history has not loaded without a trade', () => {
+    expect(matchFuturesActivityFills([makeRow('journal-1', { orderId: 1 })], [makeFill('trade-1', {})])).toEqual({});
+  });
+});
+
+describe('findMarketByTickers', () => {
+  function market(id: string, symbol: string, dex = '', isDelisted?: boolean) {
+    return {
+      id, symbol, dex, isDelisted,
+    };
+  }
+
+  it('finds Gram on a builder book by its ticker when no market is named TON', () => {
+    const assets = [market('hyperliquid:hl:BTC', 'BTC'), market('hyperliquid:xyz:GRAM', 'GRAM', 'xyz')];
+
+    expect(findMarketByTickers(assets, ['GRAM', 'TON'])?.id).toBe('hyperliquid:xyz:GRAM');
+  });
+
+  it('prefers the main book to a builder book for the same ticker', () => {
+    const assets = [market('hyperliquid:xyz:GRAM', 'GRAM', 'xyz'), market('hyperliquid:hl:GRAM', 'GRAM')];
+
+    expect(findMarketByTickers(assets, ['GRAM', 'TON'])?.id).toBe('hyperliquid:hl:GRAM');
+  });
+
+  it('falls back to the next ticker, on the main book first', () => {
+    const assets = [market('hyperliquid:abc:TON', 'TON', 'abc'), market('hyperliquid:hl:TON', 'TON')];
+
+    expect(findMarketByTickers(assets, ['GRAM', 'TON'])?.id).toBe('hyperliquid:hl:TON');
+  });
+
+  it('prefers the first ticker on a builder book to the second ticker on the main book', () => {
+    const assets = [market('hyperliquid:hl:TON', 'TON'), market('hyperliquid:xyz:GRAM', 'GRAM', 'xyz')];
+
+    expect(findMarketByTickers(assets, ['GRAM', 'TON'])?.id).toBe('hyperliquid:xyz:GRAM');
+  });
+
+  it('skips a delisted market', () => {
+    const assets = [market('hyperliquid:hl:GRAM', 'GRAM', '', true), market('hyperliquid:xyz:GRAM', 'GRAM', 'xyz')];
+
+    expect(findMarketByTickers(assets, ['GRAM'])?.id).toBe('hyperliquid:xyz:GRAM');
+  });
+
+  it('finds nothing without a listed market or a catalogue', () => {
+    expect(findMarketByTickers([market('hyperliquid:hl:BTC', 'BTC')], ['GRAM', 'TON'])).toBeUndefined();
+    expect(findMarketByTickers(undefined, ['BTC'])).toBeUndefined();
   });
 });

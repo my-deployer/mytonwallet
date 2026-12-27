@@ -25,16 +25,22 @@ interface OwnProps {
   hash: string;
   /** Chain the hash was broadcast on. A withdrawal and an older CCTP deposit are Arbitrum. */
   chain?: ApiChain;
-  /** The row's label, "Transfer ID" by default */
+  /** The row's title, Operation ID unless the hash is named otherwise where it shows */
   label?: string;
 }
 
-const MENU_ITEMS: DropdownItem<MenuAction>[] = [
+// The menu of the Operation ID in the details of an activity
+const OPERATION_MENU_ITEMS: DropdownItem<MenuAction>[] = [
   { value: 'copy', name: 'Copy', fontIcon: 'menu-copy' },
-  { value: 'explorer', name: 'Open in Explorer', fontIcon: 'menu-globe' },
+  { value: 'explorer', name: 'View on Explorer', fontIcon: 'menu-globe' },
 ];
 
-/** The Transfer ID row, which copies the hash or opens it in that chain's explorer */
+const SWAP_MENU_ITEMS: DropdownItem<MenuAction>[] = [
+  { value: 'copy', name: 'Copy Swap ID', fontIcon: 'menu-copy' },
+  { value: 'explorer', name: 'View on Explorer', fontIcon: 'menu-globe' },
+];
+
+/** The Operation ID row of a transfer, which copies the hash or opens it in that chain's explorer */
 function TransferId({ hash, chain = 'arbitrum', label }: OwnProps) {
   const { showToast } = getActions();
   const lang = useLang();
@@ -44,7 +50,7 @@ function TransferId({ hash, chain = 'arbitrum', label }: OwnProps) {
   const handleSelect = useLastCallback((action: MenuAction) => {
     if (action === 'copy') {
       void copyTextToClipboard(hash);
-      showToast({ message: lang('Data Copied'), icon: 'icon-copy' });
+      showToast({ message: lang('Copied'), icon: 'icon-copy' });
       return;
     }
 
@@ -54,7 +60,7 @@ function TransferId({ hash, chain = 'arbitrum', label }: OwnProps) {
 
   return (
     <DetailRow
-      label={label ?? lang('Transfer ID')}
+      label={label ?? lang('Operation ID')}
       value={(
         <>
           <button type="button" className={styles.transferId} onClick={openMenu}>
@@ -62,7 +68,7 @@ function TransferId({ hash, chain = 'arbitrum', label }: OwnProps) {
           </button>
           <DropdownMenu
             isOpen={isMenuOpen}
-            items={MENU_ITEMS}
+            items={OPERATION_MENU_ITEMS}
             shouldTranslateOptions
             menuPositionX="right"
             menuPositionY="bottom"
@@ -79,14 +85,14 @@ function TransferId({ hash, chain = 'arbitrum', label }: OwnProps) {
 export default memo(TransferId);
 
 interface SwapIdProps {
-  /** 1Click swap id, or the deposit address when the activity has no id */
+  /** 1Click swap id or Relay request id, or the deposit address when the activity has no id */
   id: string;
-  /** Near Intents explorer page of the swap. A deposit memo has none. */
+  /** Explorer page of the swap. A Near Intents deposit memo has none. */
   url?: string;
 }
 
-/** The Swap ID of a Near Intents deposit, which copies the id or opens the swap, as a swap activity does */
-export const NearSwapId = memo(function NearSwapId({ id, url }: SwapIdProps) {
+/** The Swap ID of a swap deposit, which copies the id or opens the swap, as a swap activity does */
+export const DepositSwapId = memo(function DepositSwapId({ id, url }: SwapIdProps) {
   const { showToast } = getActions();
   const lang = useLang();
 
@@ -112,7 +118,7 @@ export const NearSwapId = memo(function NearSwapId({ id, url }: SwapIdProps) {
           </button>
           <DropdownMenu
             isOpen={isMenuOpen}
-            items={url ? MENU_ITEMS : MENU_ITEMS.filter((item) => item.value === 'copy')}
+            items={url ? SWAP_MENU_ITEMS : SWAP_MENU_ITEMS.filter((item) => item.value === 'copy')}
             shouldTranslateOptions
             menuPositionX="right"
             menuPositionY="bottom"

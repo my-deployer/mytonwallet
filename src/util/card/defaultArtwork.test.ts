@@ -25,7 +25,7 @@ it('loads and shares My layers without fetching inline SVG URLs', async () => {
   window.fetch = originalFetch;
 });
 
-it('allows Gram layers to recover after a decode failure instead of caching the rejection', async () => {
+it('allows Gram Wallet layers to recover after a decode failure instead of caching the rejection', async () => {
   const base = document.createElement('canvas');
   jest.mocked(loadSvgCanvas).mockRejectedValueOnce(new Error('Decode failed')).mockResolvedValue(base);
   await expect(loadDefaultCardArtwork(true)).rejects.toThrow('Decode failed');

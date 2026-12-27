@@ -1,8 +1,8 @@
 package io.mywallet.app_air.uisettings.viewControllers.mintCard
 
 import android.content.Context
-import io.mywallet.app_air.walletcore.MW_CARDS_MINT_BASE_URL
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
+import io.mywallet.app_air.walletcore.MYWALLET_CARDS_MINT_BASE_URL
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -20,15 +20,15 @@ object MintCardVideoCache {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // The request identity also prevents a download from publishing after a cache clear.
-    private val inFlight = mutableMapOf<ApiMwCardType, Any>()
+    private val inFlight = mutableMapOf<ApiMyWalletCardType, Any>()
 
     // type -> callbacks waiting for that download to finish.
-    private val waiters = mutableMapOf<ApiMwCardType, MutableList<(File) -> Unit>>()
+    private val waiters = mutableMapOf<ApiMyWalletCardType, MutableList<(File) -> Unit>>()
 
-    private fun remoteUrl(type: ApiMwCardType): String =
-        "${MW_CARDS_MINT_BASE_URL}mtw_card_${type.name.lowercase()}.h264.mp4"
+    private fun remoteUrl(type: ApiMyWalletCardType): String =
+        "${MYWALLET_CARDS_MINT_BASE_URL}mtw_card_${type.name.lowercase()}.h264.mp4"
 
-    private fun cacheFile(context: Context, type: ApiMwCardType): File {
+    private fun cacheFile(context: Context, type: ApiMyWalletCardType): File {
         val dir = File(context.cacheDir, "mint-cards")
         return File(dir, "mtw_card_${type.name.lowercase()}.h264.mp4")
     }
@@ -43,11 +43,11 @@ object MintCardVideoCache {
     }
 
     /** Local file if already downloaded, else null. */
-    fun cachedFile(context: Context, type: ApiMwCardType): File? =
+    fun cachedFile(context: Context, type: ApiMyWalletCardType): File? =
         cacheFile(context, type).takeIf { it.exists() && it.length() > 0 }
 
     /** Kick off downloads for every type. Safe to call repeatedly; skips already-cached ones. */
-    fun precache(context: Context, types: List<ApiMwCardType>) {
+    fun precache(context: Context, types: List<ApiMyWalletCardType>) {
         val appContext = context.applicationContext
         for (type in types) {
             if (cachedFile(appContext, type) != null) continue
@@ -59,7 +59,7 @@ object MintCardVideoCache {
      * Ensures [type] is cached, invoking [onReady] on the main thread with the local file.
      * If already cached, calls back immediately.
      */
-    fun ensure(context: Context, type: ApiMwCardType, onReady: (File) -> Unit) {
+    fun ensure(context: Context, type: ApiMyWalletCardType, onReady: (File) -> Unit) {
         val appContext = context.applicationContext
         cachedFile(appContext, type)?.let {
             onReady(it)
@@ -68,7 +68,7 @@ object MintCardVideoCache {
         download(appContext, type, onReady)
     }
 
-    private fun download(context: Context, type: ApiMwCardType, onReady: ((File) -> Unit)?) {
+    private fun download(context: Context, type: ApiMyWalletCardType, onReady: ((File) -> Unit)?) {
         val request = Any()
         val startNow = synchronized(inFlight) {
             if (onReady != null) {
@@ -101,7 +101,7 @@ object MintCardVideoCache {
         }
     }
 
-    private fun downloadBlocking(context: Context, type: ApiMwCardType, request: Any): File {
+    private fun downloadBlocking(context: Context, type: ApiMyWalletCardType, request: Any): File {
         val target = cacheFile(context, type)
         if (target.exists() && target.length() > 0) return target
 

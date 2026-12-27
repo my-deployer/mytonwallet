@@ -159,12 +159,17 @@ class TokenTradeModel internal constructor(
             )
         }
 
+    /** Buying a token that the on-ramp sells for an exact amount, such as USDC on Arbitrum */
+    val isOnRampTokenBuy: Boolean
+        get() = isBuying && token.mBlockchain?.isOnRampToken(token.tokenId) == true
+
     val availableCardCurrencies: List<MBaseCurrency>
         get() {
             val account = account ?: return emptyList()
             val chain = token.mBlockchain ?: return emptyList()
             if (!account.supportsBuyWithCard || account.isHardware ||
-                !account.isChainSupported(chain.name) || !token.isBlockchainNative
+                !account.isChainSupported(chain.name) ||
+                (!token.isBlockchainNative && !isOnRampTokenBuy)
             ) {
                 return emptyList()
             }
@@ -408,7 +413,7 @@ class TokenTradeModel internal constructor(
         }
 
     val priceImpactText: String?
-        get() = matchingEstimate?.takeIf { it.dex != null }?.priceImpactFmt
+        get() = matchingEstimate?.takeIf { it.dex != null || it.swapRoute != null }?.priceImpactFmt
 
     val minimumReceivedText: String?
         get() = matchingEstimate?.takeIf { it.dex != null || it.toAmount != null }?.minReceivedFmt
@@ -420,7 +425,7 @@ class TokenTradeModel internal constructor(
         get() = swapState?.isCex == true || matchingEstimate?.cex != null
 
     val cexEstimate: MApiSwapCexEstimateResponse?
-        get() = matchingEstimate?.cex
+        get() = matchingEstimate?.exchange
 
     /** Tester-only estimate fan-out summary; absent in card (on/off-ramp) mode. */
     val estimateDebugSummary: String?
@@ -458,6 +463,17 @@ class TokenTradeModel internal constructor(
                 selectCard(it)
                 isDefaultCard = cardCurrency == it
             }
+    }
+
+    fun prefillUsdc(amount: String, preferCard: Boolean) {
+        if (!isOnRampTokenBuy) return
+        isTokenAmount = true
+        if (preferCard) {
+            val available = availableCardCurrencies
+            cardCurrency =
+                WalletCore.baseCurrency.takeIf { it in available } ?: available.firstOrNull()
+        }
+        userEditedInput(TokenTradeAmountInput(amount))
     }
 
     fun userEditedInput(input: TokenTradeAmountInput) {

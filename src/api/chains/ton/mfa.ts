@@ -22,9 +22,11 @@ import { toRecoveryPhase } from './mfaRecoveryPhase';
 import { resolveTransactionError } from './transfer';
 import { getTonWallet, getWalletInfo } from './wallet';
 
+export { fetchWalletExtensionState } from './contracts/util';
+
 /** Resolves the MFA extension address from a string wallet address (universal-interface friendly). */
-export function resolveExtensionAddress(network: ApiNetwork, walletAddress: string) {
-  return resolveMfaExtensionAddress(network, Address.parse(walletAddress));
+export function resolveExtensionAddress(network: ApiNetwork, walletAddress: string, signal?: AbortSignal) {
+  return resolveMfaExtensionAddress(network, Address.parse(walletAddress), signal);
 }
 
 export async function createRemoveMfaExtensionPayload(accountId: string, enclaveToken?: string) {

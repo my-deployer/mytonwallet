@@ -4,6 +4,7 @@ import type { Plugin } from 'vite';
 
 import type { EmittedFiles } from './emittedFiles';
 
+import { writeAgentSnowPhrases } from '../dev/locales/agentSnowPhrases';
 import { convertI18nYamlToJson } from '../dev/locales/convertI18nYamlToJson';
 import { readLangPackYaml } from '../dev/locales/langPackSources';
 
@@ -13,7 +14,7 @@ import { readLangPackYaml } from '../dev/locales/langPackSources';
  */
 export function defaultLangPack(sourceDir: string, generate: NoneToVoidFunction): Plugin {
   return {
-    name: 'mw:default-lang-pack',
+    name: 'mywallet:default-lang-pack',
 
     buildStart() {
       generate();
@@ -38,6 +39,18 @@ export function writeJsonLangPack(yamlPath: string, jsonPath: string, isProducti
   );
   if (json) {
     fs.writeFileSync(jsonPath, json, 'utf-8');
+  }
+}
+
+/**
+ * The Agent's snow phrases of every lang pack in `dir`, which the Agent's chunk takes from `jsonPath`. Dev keeps the
+ * last written phrases while a YAML file does not parse.
+ */
+export function writeJsonAgentSnowPhrases(dir: string, jsonPath: string, isProductionMode: boolean) {
+  try {
+    writeAgentSnowPhrases(dir, jsonPath);
+  } catch (err) {
+    if (isProductionMode) throw err;
   }
 }
 

@@ -7,6 +7,7 @@ import io.mywallet.app_air.ledger.LedgerManager.ConnectionState
 import io.mywallet.app_air.ledger.usb.HIDDevice
 import io.mywallet.app_air.ledger.usb.USBManager
 import io.mywallet.app_air.walletbasecontext.logger.Logger
+import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
@@ -29,7 +30,11 @@ object LedgerUsbManager : ILedgerConnectionManager {
     private var triedDevices = mutableListOf<UsbDevice>()
     private var selectedDevice: UsbDevice? = null
 
-    override fun startConnection(onUpdate: (ConnectionState) -> Unit) {
+    override fun startConnection(
+        chain: MBlockchain,
+        network: MBlockchainNetwork,
+        onUpdate: (ConnectionState) -> Unit
+    ) {
         if (!isStopped) stopConnection()
         usbManager.start()
         isStopped = false
@@ -38,7 +43,7 @@ object LedgerUsbManager : ILedgerConnectionManager {
             usbManager.getDeviceList().toList().filterNotNull()
                 .filter { it.vendorId == LEDGER_VENDOR_ID }
         if (selectedDevice == null && this.devices.isNotEmpty()) {
-            selectDevice(devices.first(), onUpdate)
+            selectDevice(devices.first(), chain, onUpdate)
         } else {
             onUpdate(
                 ConnectionState.Error(
@@ -58,7 +63,11 @@ object LedgerUsbManager : ILedgerConnectionManager {
         isStopped = true
     }
 
-    private fun selectDevice(device: UsbDevice, onUpdate: (ConnectionState) -> Unit) {
+    private fun selectDevice(
+        device: UsbDevice,
+        chain: MBlockchain,
+        onUpdate: (ConnectionState) -> Unit
+    ) {
         selectedDevice = device
         try {
             usbManager.openDevice(device.deviceId, onDeviceConnected = {
@@ -74,8 +83,8 @@ object LedgerUsbManager : ILedgerConnectionManager {
                 if (selectedDevice?.deviceId != device.deviceId || it.deviceId != device.deviceId) {
                     return@openDevice
                 }
-                onUpdate(ConnectionState.ConnectingToTonApp(LedgerDevice.Usb(it)))
-                connectToTonApp(it, onUpdate)
+                onUpdate(ConnectionState.ConnectingToApp(LedgerDevice.Usb(it)))
+                waitForLedgerApp(it, chain, onUpdate)
             })
         } catch (e: Exception) {
             Logger.e(
@@ -91,7 +100,7 @@ object LedgerUsbManager : ILedgerConnectionManager {
                 } == null
             }
             nextDevice?.let {
-                selectDevice(it, onUpdate)
+                selectDevice(it, chain, onUpdate)
             } ?: run {
                 selectedDevice = null
                 onUpdate(
@@ -104,17 +113,21 @@ object LedgerUsbManager : ILedgerConnectionManager {
         }
     }
 
-    private fun connectToTonApp(device: HIDDevice, onUpdate: (ConnectionState) -> Unit) {
+    private fun waitForLedgerApp(
+        device: HIDDevice,
+        chain: MBlockchain,
+        onUpdate: (ConnectionState) -> Unit
+    ) {
         WalletCore.call(
             ApiMethod.Other.WaitForLedgerApp(
-                chain = MBlockchain.ton,
+                chain = chain,
                 ApiMethod.Other.WaitForLedgerApp.Options(timeout = 2000)
             ),
             callback = { res, error ->
                 if (res != true || error != null) {
                     onUpdate(
                         ConnectionState.Error(
-                            step = ConnectionState.Error.Step.TON_APP,
+                            step = ConnectionState.Error.Step.APP,
                             shortMessage = null
                         )
                     )

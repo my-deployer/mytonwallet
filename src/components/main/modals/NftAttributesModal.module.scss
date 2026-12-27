@@ -271,7 +271,7 @@
 
   margin-bottom: 1.25rem;
   padding: 0.875rem 0.75rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   font-size: 1rem;
   font-weight: 600;
@@ -280,6 +280,8 @@
   overflow-wrap: break-word;
 
   background: var(--color-background-first);
+
+  corner-shape: squircle;
 
   :global(html[dir="rtl"]) & {
     text-align: right;

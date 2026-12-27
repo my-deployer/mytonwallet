@@ -1,4 +1,4 @@
-import React, { memo } from '../../../lib/teact/teact';
+import React, { type ElementRef, memo } from '../../../lib/teact/teact';
 import { getActions } from '../../../global';
 
 import type { ApiChain } from '../../../api/types';
@@ -11,27 +11,44 @@ import getTestId from '../../../util/getTestId';
 import useLang from '../../../hooks/useLang';
 import useQrCode from '../../../hooks/useQrCode';
 
-import InteractiveTextField from '../../ui/InteractiveTextField';
+import { InteractiveTextFieldView } from '../../ui/InteractiveTextField';
 import WarningMessage from '../../ui/WarningMessage';
 import Actions from './Actions';
+import QrOrnament from './QrOrnament';
 
-import styles from '../ReceiveModal.module.scss';
+import commonStyles from '../Common.module.scss';
+import styles from './Address.module.scss';
+import sideStyles from './QrSide.module.scss';
 
 interface OwnProps {
+  isTestnet?: boolean;
+  selectedExplorerId?: string;
+  isSwapAllowed: boolean;
+  isOnRampAllowed: boolean;
   chain: ApiChain;
+  qrItemRef: ElementRef<HTMLDivElement>;
   isActive?: boolean;
+  isQrShown: boolean;
   isLedger?: boolean;
   isViewMode?: boolean;
   address: string;
+  hasQrArrows: boolean;
   onClose?: NoneToVoidFunction;
 }
 
 function Address({
   chain,
+  qrItemRef,
   isActive,
+  isQrShown,
   isLedger,
   isViewMode,
   address,
+  hasQrArrows,
+  isTestnet,
+  selectedExplorerId,
+  isSwapAllowed,
+  isOnRampAllowed,
   onClose,
 }: OwnProps) {
   const { verifyHardwareAddress } = getActions();
@@ -41,7 +58,7 @@ function Address({
   const { qrCodeRef } = useQrCode({
     address,
     chain,
-    isActive,
+    isActive: isQrShown,
     preferUrl: true,
   });
 
@@ -54,13 +71,29 @@ function Address({
 
   return (
     <div data-testid={isActive ? getTestId('receive_address') : undefined}>
-      <div className={buildClassName(styles.contentTitle, styles.contentTitleQr)}>
-        {renderText(lang('$receive_description'))}
+      <div className={styles.qrStage} data-qr-stage>
+        <div ref={qrItemRef} className={styles.qrItem} data-qr-item>
+          <QrOrnament chain={chain} />
+          <div className={styles.qrCode} ref={qrCodeRef} />
+        </div>
+        {hasQrArrows && (
+          <>
+            <div className={buildClassName(sideStyles.qrSide, sideStyles.qrSideLeft)} data-qr-side="left" />
+            <div className={buildClassName(sideStyles.qrSide, sideStyles.qrSideRight)} data-qr-side="right" />
+          </>
+        )}
       </div>
 
-      <div className={styles.qrCode} ref={qrCodeRef} />
+      <p
+        className={buildClassName(commonStyles.fieldLabel, styles.addressLabel)}
+        data-testid={isActive ? getTestId('receive_address_title') : undefined}
+      >
+        {lang(isViewMode ? '%blockchain% Address' : 'My %blockchain% Address', { blockchain: chainTitle })}
+      </p>
 
-      <InteractiveTextField
+      <InteractiveTextFieldView
+        isTestnet={isTestnet}
+        selectedExplorerId={selectedExplorerId}
         chain={chain}
         address={address}
         className={styles.addressWrapper}
@@ -83,7 +116,7 @@ function Address({
       )}
 
       {isLedger && (
-        <div className={buildClassName(styles.contentTitle, styles.contentTitleLedger)}>
+        <div className={buildClassName(commonStyles.contentTitle, styles.contentTitleLedger)}>
           {renderText(lang('$ledger_verify_address'))}
           {' '}
           <a href="#" onClick={handleVerify} className={styles.dottedLink}>
@@ -92,7 +125,15 @@ function Address({
         </div>
       )}
 
-      {!isViewMode && <Actions chain={chain} isActive={isActive} isLedger={isLedger} onClose={onClose} />}
+      {!isViewMode && (
+        <Actions
+          chain={chain}
+          isActive={isActive}
+          isSwapAllowed={isSwapAllowed}
+          isOnRampAllowed={isOnRampAllowed}
+          onClose={onClose}
+        />
+      )}
     </div>
   );
 }

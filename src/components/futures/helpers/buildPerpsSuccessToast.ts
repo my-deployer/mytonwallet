@@ -1,16 +1,19 @@
-import type { ApiPerpsMarketAsset, ApiPerpsOperation } from '../../../api/types';
+import type { ApiPerpsMarketAsset, ApiPerpsOperation, ApiPerpsQuote } from '../../../api/types';
 import type { PerpsCurrency, PerpsTradeState, SuccessToastType } from '../../../global/types';
 import type { LangFn } from '../../../util/langProvider';
 
 import { ARBITRUM_USDC_MAINNET, SENSITIVE_DATA_MASK } from '../../../config';
 import { Big } from '../../../lib/big.js';
 import { isPerpsNumber, isPerpsTradeFilled } from '../../../global/helpers/perps';
+import { isolateLtr } from '../../../util/stringFormat';
 import { buildPerpsToken } from './buildPerpsSections';
 import {
   formatLeverage, formatPerpsFeedbackMoney, formatPerpsUsdc, formatPositionLabel, getSideLabel,
 } from './formatPerps';
+import { getPerpsQuoteInvested } from './perpsActivity';
 
-const TITLES = {
+/** What a filled order did, the first line of its toast */
+export const PERPS_DONE_TITLES = {
   open: 'Position Opened',
   increase: 'Position Increased',
   reduce: 'Position Reduced',
@@ -35,7 +38,7 @@ export default function buildPerpsSuccessToast(
 
   if (operation.kind === 'withdraw') {
     const amount = trade.balanceWithdrawal?.receiveAmount ?? operation.withdrawalAmount;
-    const amountText = isSensitiveDataHidden ? SENSITIVE_DATA_MASK : formatPerpsUsdc(amount);
+    const amountText = isolateLtr(lang, isSensitiveDataHidden ? SENSITIVE_DATA_MASK : formatPerpsUsdc(amount));
 
     return {
       tone: 'green',
@@ -47,12 +50,8 @@ export default function buildPerpsSuccessToast(
   }
 
   const { kind, side, leverage, funding } = trade.quote!;
-  const isClose = kind === 'close';
   const isOpening = kind === 'open' || kind === 'increase';
-  const amount = isClose ? trade.quote!.profitLoss : trade.quote!.estimatedCollateral ?? trade.quote!.collateral;
-  const amountText = isSensitiveDataHidden
-    ? SENSITIVE_DATA_MASK
-    : isPerpsNumber(amount) ? formatPerpsFeedbackMoney(amount, currency, isClose) : undefined;
+  const amountText = formatPerpsOrderAmount(trade.quote!, currency, isSensitiveDataHidden);
   const symbol = asset?.symbol ?? operation.assetId;
   const label = formatPositionLabel(lang, symbol, leverage, side);
   const isStarted = !isOpening || funding !== 'balance' || !isPerpsTradeFilled(operation);
@@ -64,21 +63,45 @@ export default function buildPerpsSuccessToast(
         leverage: formatLeverage(leverage),
       }),
     }) as string
-    : lang(TITLES[kind as keyof typeof TITLES]);
+    : lang(PERPS_DONE_TITLES[kind as keyof typeof PERPS_DONE_TITLES]);
+
+  const startedDetail = amountText ? isolateLtr(lang, amountText) : label;
 
   return {
     tone: isOpening
       ? (side === 'short' ? 'red' : 'green')
       : (isPerpsNumber(trade.quote!.profitLoss) && Big(trade.quote!.profitLoss).lt(0) ? 'red' : 'green'),
     title,
-    detail: buildDetail(label, amountText, isStarted),
+    detail: isStarted ? startedDetail : formatPerpsOrderDetail(lang, label, amountText),
     assets: asset ? [{ type: 'token', token: buildPerpsToken(asset) }] : [],
     target,
+    // An order paid from the balance may fill before the toast, which then tells of the trade
   };
 }
 
-function buildDetail(label: string, amountText: string | undefined, isStarted: boolean) {
-  if (!amountText) return label;
+/**
+ * What an order puts in, or for a close the profit or loss it realizes, with its sign: as reviewed, or [profitLoss]
+ * once its trade tells it
+ */
+export function formatPerpsOrderAmount(
+  quote: ApiPerpsQuote, currency: PerpsCurrency, isSensitiveDataHidden?: boolean, profitLoss?: string,
+  noEstimate?: boolean,
+) {
+  if (isSensitiveDataHidden) return SENSITIVE_DATA_MASK;
 
-  return isStarted ? amountText : `${label} · ${amountText}`;
+  const isClose = quote.kind === 'close';
+  // A close filled in part realized only part of what its review expected, so only its trade tells the result
+  const estimate = noEstimate ? undefined : quote.profitLoss;
+  // What an opening or an increase puts in, as Activity names it Invested: an increase's collateral is the whole
+  // position's
+  const amount = isClose
+    ? profitLoss ?? estimate
+    : getPerpsQuoteInvested(quote) ?? quote.estimatedCollateral ?? quote.collateral;
+
+  return isPerpsNumber(amount) ? formatPerpsFeedbackMoney(amount, currency, isClose) : undefined;
+}
+
+/** The second line of a filled order's toast: the position and its amount, as "2x Long BTC · $10" */
+export function formatPerpsOrderDetail(lang: LangFn, label: string, amountText?: string) {
+  return amountText ? `${label} · ${isolateLtr(lang, amountText)}` : label;
 }

@@ -25,6 +25,9 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
 
     private let queue = DispatchQueue(label: "io.mywallet.app.config_store", attributes: .concurrent)
 
+    // Defaults observers can wait for SwiftUI while a view reads config. Keep writes ordered off the state queue.
+    private let defaultsQueue = DispatchQueue(label: "io.mywallet.app.config_store.defaults")
+
     private var _config: ApiUpdate.UpdateConfig? = nil
     private var _isLimitedOverride: Bool?
     private var _seasonalThemeOverride: ApiUpdate.UpdateConfig.SeasonalTheme?
@@ -55,10 +58,8 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
             queue.async(flags: .barrier) {
                 self.setConfig(newValue)
                 if let newValue {
-                    Self.saveCachedConfig(newValue)
                     self.handleConfig(newValue)
                 } else {
-                    Self.removeCachedConfig()
                     WalletCoreData.notify(event: .configChanged)
                 }
             }
@@ -94,6 +95,11 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
         config?.perpsRegionAccess ?? .available
     }
 
+    public var futuresFootnote: String? {
+        let texts = config?.futuresFootnote
+        return texts?[LocalizationSupport.shared.langCode] ?? texts?["en"]
+    }
+
     /// What the developer chose for the source of the account data. It is kept across launches, and the backend
     /// config no longer decides once it is set.
     public var isTransportEnabledOverride: Bool? {
@@ -103,10 +109,8 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
         set {
             queue.async(flags: .barrier) {
                 self._isTransportEnabledOverride = newValue
-                if let newValue {
+                self.defaultsQueue.async {
                     UserDefaults.standard.set(newValue, forKey: isTransportEnabledOverrideKey)
-                } else {
-                    UserDefaults.standard.removeObject(forKey: isTransportEnabledOverrideKey)
                 }
                 WalletCoreData.notify(event: .configChanged)
             }
@@ -136,6 +140,10 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
                 WalletCoreData.notify(event: .configChanged)
             }
         }
+    }
+
+    public func isEnabled(_ feature: BackendFeature) -> Bool {
+        config?.enabledFeatures?.contains(feature.rawValue) == true
     }
 
     public func isRestricted(_ feature: RestrictedFeature) -> Bool {
@@ -173,6 +181,13 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
         let wasEnabled = _config?.isFuturesEnabled == true
         let oldAddonFlags = _config?.addonFlags ?? [:]
         _config = value
+        defaultsQueue.async {
+            if let value {
+                Self.saveCachedConfig(value)
+            } else {
+                Self.removeCachedConfig()
+            }
+        }
         if wasEnabled != (value?.isFuturesEnabled == true) {
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: Self.futuresAvailabilityDidChange, object: nil)
@@ -205,7 +220,6 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
             self._isLimitedOverride = nil
             self._seasonalThemeOverride = nil
             self._perpsRegionAccessOverride = nil
-            Self.removeCachedConfig()
         }
     }
 
@@ -214,7 +228,8 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
             return nil
         }
         do {
-            return try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: data)
+            // An earlier version may have cached fields that are live-only by now
+            return cacheableConfig(try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: data))
         } catch {
             log.error("Failed to decode cached updateConfig: \(error, .public)")
             removeCachedConfig()
@@ -223,13 +238,16 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
     }
 
     /// Server-controlled allowlists, region limits and protocol routing stay live-only so cached config cannot restore
-    /// withdrawn behavior
+    /// withdrawn behavior, and so does the required update, which the app may have received since
     static func cacheableConfig(_ config: ApiUpdate.UpdateConfig) -> ApiUpdate.UpdateConfig {
         var cacheable = config
         cacheable.isFuturesEnabled = nil
+        cacheable.enabledFeatures = nil
         cacheable.addonFlags = [:]
         cacheable.allowedOnOffRampCurrencies = nil
         cacheable.perpsRegionAccess = nil
+        cacheable.futuresFootnote = nil
+        cacheable.isAppUpdateRequired = nil
         return cacheable
     }
 

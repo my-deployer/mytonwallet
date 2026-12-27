@@ -2,6 +2,8 @@ import { Address, NETWORK, TEST_NETWORK } from '@scure/btc-signer';
 
 import type { ApiNetwork } from '../../types';
 
+import { getCashAddrPrefix } from './typedAddress';
+
 type CashAddrType = 'p2pkh' | 'p2sh';
 
 const CASHADDR_TYPE_P2PKH = 0;
@@ -188,10 +190,6 @@ export function encodeCashAddressPayload(
   hash: Uint8Array,
 ): string {
   return encodeCashAddress(prefix, type, hash).split(':')[1];
-}
-
-export function getCashAddrPrefix(network: ApiNetwork) {
-  return network === 'mainnet' ? 'bitcoincash' : 'bchtest';
 }
 
 export function parseBitcoinCashAddress(network: ApiNetwork, address: string) {

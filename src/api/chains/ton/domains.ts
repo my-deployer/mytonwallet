@@ -14,6 +14,7 @@ import { getMaxMessagesInTransaction } from '../../../util/ton/transfer';
 import { dnsResolve } from './util/dns';
 import { parseTonapiioNft } from './util/metadata';
 import { getSigner } from './util/signer';
+import { TonGetMethodError } from './util/TonClient';
 import { getDnsItemDomain, getTonClient, toBase64Address } from './util/tonCore';
 import { DnsItem } from './contracts/DnsItem';
 import { fetchStoredChainAccount, fetchStoredWallet } from '../../common/accounts';
@@ -188,7 +189,7 @@ export async function fetchDomains(accountId: string) {
   Object.keys(data).forEach((nftAddress) => {
     const { lastFillUpTime, nft: rawNft } = data[nftAddress];
     expirationByAddress[nftAddress] = new Date(lastFillUpTime).getTime() + YEAR;
-    const nft = parseTonapiioNft(network, rawNft, nftSuperCollectionsByCollectionAddress);
+    const nft = rawNft && parseTonapiioNft(network, rawNft, nftSuperCollectionsByCollectionAddress);
     if (nft) {
       nfts[nftAddress] = nft;
     }
@@ -345,7 +346,7 @@ async function verifyTonDnsLinkedAddress(
   linkedAddress: string,
   cache: DnsCache,
   cacheKey: string,
-  shouldSkipCache?: boolean,
+  shouldSkipCache: boolean,
 ) {
   try {
     const normalizedLinkedAddress = toBase64Address(linkedAddress, true, network);
@@ -405,7 +406,7 @@ async function verifyTonDnsLinkedAddress(
 
         return normalizedResolvedLinkedAddress;
       } catch (err) {
-        if (err instanceof Error && err.message.includes('exit_code')) return undefined;
+        if (err instanceof TonGetMethodError) return undefined;
         throw err;
       }
     });

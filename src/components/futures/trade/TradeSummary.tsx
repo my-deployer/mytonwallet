@@ -8,10 +8,12 @@ import { formatNumber, getIsCurrencySymbolAtStart } from '../../../util/formatNu
 import { MISSING_VALUE } from '../../../util/formatNumber';
 import { ATTACHMENT_CLASS, SPIN_COIN_CLASS } from '../../successToast/helpers/spinClasses';
 import { getPerpsValueTone } from '../helpers/formatPerps';
+import { PERPS_AMOUNT_MASK } from '../helpers/sensitiveDataMasks';
 
 import useFontScale from '../../../hooks/useFontScale';
 
 import TokenIcon from '../../common/TokenIcon';
+import SensitiveData from '../../ui/SensitiveData';
 
 import styles from './TradeSummary.module.scss';
 
@@ -20,6 +22,8 @@ interface OwnProps {
   amount?: string;
   /** The amount before the operation, shown with an arrow to `amount` */
   prevAmount?: string;
+  /** `amount` is the least the operation makes, shown as "≥ $113.50" */
+  isAmountMinimum?: boolean;
   /** Defaults to the symbol of `token` */
   currency?: string;
   formatAmount?: (amount: string) => string;
@@ -33,6 +37,7 @@ interface OwnProps {
   /** The amount is a profit or a loss, so it gets a plus or a minus */
   withSign?: boolean;
   isToned?: boolean;
+  isSensitiveDataHidden?: true;
   /** An unknown amount is left out instead of showing a dash */
   shouldHideMissingAmount?: boolean;
   className?: string;
@@ -47,6 +52,7 @@ const SIGN_BY_TONE = {
 function TradeSummary({
   amount,
   prevAmount,
+  isAmountMinimum,
   currency: currencyProp,
   formatAmount,
   token,
@@ -56,6 +62,7 @@ function TradeSummary({
   side,
   withSign,
   isToned,
+  isSensitiveDataHidden,
   shouldHideMissingAmount,
   className,
 }: OwnProps) {
@@ -67,7 +74,9 @@ function TradeSummary({
   const isBoxed = !token;
 
   // A long change, as in "$12,345.67 → $12,400.12", shrinks to fit the width, as on iOS
-  useLayoutEffect(updateFontScale, [amount, prevAmount, currency, withSign, isBoxed, updateFontScale]);
+  useLayoutEffect(updateFontScale, [
+    amount, prevAmount, isAmountMinimum, currency, withSign, isBoxed, isSensitiveDataHidden, updateFontScale,
+  ]);
 
   function formatAbsoluteAmount(value: string) {
     return (formatAmount ?? formatNumber)(Big(value).abs().toFixed());
@@ -75,22 +84,39 @@ function TradeSummary({
 
   const amountText = amount !== undefined ? formatAbsoluteAmount(amount) : undefined;
   const prevAmountText = prevAmount !== undefined ? formatAbsoluteAmount(prevAmount) : undefined;
-  const tone = isToned && amount !== undefined ? getPerpsValueTone(amount) : undefined;
+  // A profit is green, and a loss reads in the text color, as a sent transfer does
+  const tone = isToned && !isSensitiveDataHidden && amount !== undefined && getPerpsValueTone(amount) === 'positive'
+    ? 'positive' : undefined;
   const isPrevAmountShown = prevAmountText !== undefined && (
     amountText === undefined || prevAmountText !== amountText || getSign(prevAmount!) !== getSign(amount!)
   );
 
-  function renderAmount(value: string, text: string) {
+  function renderAmount(value: string, text: string, isMinimum?: boolean) {
     const sign = withSign ? getSign(value) : '';
     const [wholePart, fractionPart] = text.split('.');
     const prefix = `${sign}${isSymbolAtStart ? currency : ''}`;
 
     return (
-      <>
+      <span className={styles.value}>
+        {isMinimum && <span className={styles.symbol}>≥&nbsp;</span>}
         {prefix && <span className={styles.symbol}>{prefix}</span>}
         {wholePart}
         {fractionPart && <span className={styles.fraction}>.{fractionPart}</span>}
-        {!isSymbolAtStart && <span className={styles.symbol}>&thinsp;{currency}</span>}
+        {!isSymbolAtStart && <span className={styles.fraction}>&thinsp;{currency}</span>}
+      </span>
+    );
+  }
+
+  function renderAmounts() {
+    return (
+      <>
+        {isPrevAmountShown && (
+          <>
+            {renderAmount(prevAmount!, prevAmountText)}
+            <span className={styles.arrow}>→</span>
+          </>
+        )}
+        {amount !== undefined ? renderAmount(amount, amountText!, isAmountMinimum) : MISSING_VALUE}
       </>
     );
   }
@@ -124,13 +150,11 @@ function TradeSummary({
             styles.amount, isBoxed && styles.amountBoxed, tone && styles[`amount_${tone}`], 'rounded-font',
           )}
         >
-          {isPrevAmountShown && (
-            <>
-              {renderAmount(prevAmount!, prevAmountText)}
-              <span className={styles.arrow}>→</span>
-            </>
-          )}
-          {amount !== undefined ? renderAmount(amount, amountText!) : MISSING_VALUE}
+          {isSensitiveDataHidden ? (
+            <SensitiveData isActive {...PERPS_AMOUNT_MASK} align="center">
+              {renderAmounts()}
+            </SensitiveData>
+          ) : renderAmounts()}
         </div>
       )}
       {caption && <div className={styles.caption}>{caption}</div>}

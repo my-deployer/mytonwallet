@@ -8,8 +8,13 @@ let ledgerTabId: number | undefined;
  * So in case of extension we open a browser tab which asks the permission. The tab runs the same webapp but with a
  * limited UI. Once the user grants the permission, the extension can continue connecting to Ledger inside the popup.
  */
-export function openLedgerTab() {
-  return createLedgerTab();
+export async function openLedgerTab() {
+  const tab = await chrome.tabs.create({ url: `index.html${DETACHED_TAB_URL}`, active: true });
+  await chrome.windows.update(tab.windowId, { focused: true });
+
+  ledgerTabId = tab.id!;
+
+  return ledgerTabId;
 }
 
 export function closeLedgerTab() {
@@ -40,13 +45,4 @@ export function onLedgerTabClose(id: number, onClose: () => void) {
   };
 
   chrome.tabs.onRemoved.addListener(listener);
-}
-
-async function createLedgerTab() {
-  const tab = await chrome.tabs.create({ url: `index.html${DETACHED_TAB_URL}`, active: true });
-  await chrome.windows.update(tab.windowId, { focused: true });
-
-  ledgerTabId = tab.id!;
-
-  return ledgerTabId;
 }

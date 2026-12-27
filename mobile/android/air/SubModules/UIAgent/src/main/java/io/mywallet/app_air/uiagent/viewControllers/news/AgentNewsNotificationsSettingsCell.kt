@@ -2,8 +2,9 @@ package io.mywallet.app_air.uiagent.viewControllers.news
 
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
-import android.text.TextUtils
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -16,6 +17,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.view.isGone
 import androidx.core.view.updateLayoutParams
 import io.mywallet.app_air.uicomponents.AnimationConstants
+import io.mywallet.app_air.uicomponents.commonViews.cells.SwitchCell
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingDp
@@ -31,8 +33,13 @@ import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
+import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
+import io.mywallet.app_air.walletcore.pushNotifications.AgentNewsNotificationMode
+import io.mywallet.app_air.walletcore.pushNotifications.AgentNewsNotificationSettings
+import io.mywallet.app_air.walletcore.pushNotifications.NewsExperiment
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -57,15 +64,28 @@ class AgentNewsNotificationsSettingsCell(
         AgentDigestSettingsModel.sharedPendingState
     )
     private val updateModelViews: () -> Unit = ::updateViews
+    private var settingsObserver: Job? = null
 
-    private val titleLabel = WLabel(context).apply {
-        text = LocaleController.getString("News")
-        setSingleLine()
-        ellipsize = TextUtils.TruncateAt.END
-        setStyle(TITLE_TEXT_SIZE, WFont.Medium)
-        setPaddingDp(ROW_INSET, TITLE_TOP_INSET, ROW_INSET, TITLE_BOTTOM_INSET)
-    }
-    private val modeRows = AgentDigestSettingsModel.MODES.associateWith { mode ->
+    private val newsSwitch = SwitchCell(
+        context,
+        title = LocaleController.getString("News"),
+        isChecked = model.mode != AgentNewsNotificationMode.Off,
+        isFirst = true
+    ) { enabled ->
+        if (enabled != (model.mode != AgentNewsNotificationMode.Off)) {
+            val mode = if (enabled) {
+                AgentNewsNotificationSettings.shared.state.value.lastEnabledMode
+            } else {
+                AgentNewsNotificationMode.Off
+            }
+            applyChange { model.selectMode(mode) }
+        }
+    }.apply { minHeight = ROW_HEIGHT.dp }
+
+    private val modeRows = listOf(
+        AgentNewsNotificationMode.Digest,
+        AgentNewsNotificationMode.News
+    ).associateWith { mode ->
         AgentNewsNotificationModeRow(context, AgentDigestSettingsModel.title(mode)).apply {
             setOnClickListener { applyChange { model.selectMode(mode) } }
         }
@@ -130,7 +150,20 @@ class AgentNewsNotificationsSettingsCell(
         setLineHeight(FOOTNOTE_LINE_HEIGHT)
         text = LocaleController.getString("\$agent_digest_time_hint")
     }
-    private val notificationsSection = makeSection(titleLabel, *modeRows.values.toTypedArray())
+    private val channelLabel = WLabel(context).apply {
+        setStyle(adaptiveFontSize())
+        setPaddingDp(ROW_INSET, 12, ROW_INSET, 12)
+        isGone = true
+        setOnClickListener {
+            try {
+                NewsExperiment.openChannelSettings(context)
+            } catch (_: ActivityNotFoundException) {
+                onOpenNotificationSettings()
+            }
+        }
+    }
+    private val notificationsSection =
+        makeSection(newsSwitch, *modeRows.values.toTypedArray(), channelLabel)
     private val permissionSection = makeSection(permissionTitleLabel, enableLabel).apply {
         isGone = true
     }
@@ -171,6 +204,9 @@ class AgentNewsNotificationsSettingsCell(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         takeCallbacks()
+        settingsObserver = scope.launch {
+            AgentNewsNotificationSettings.shared.state.collect { updateViews() }
+        }
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
@@ -179,6 +215,8 @@ class AgentNewsNotificationsSettingsCell(
     }
 
     override fun onDetachedFromWindow() {
+        settingsObserver?.cancel()
+        settingsObserver = null
         // The wheel settles at once, so a cell that comes back shows it open or closed
         hourWheelAnimator?.end()
         if (model.onChange === updateModelViews) {
@@ -196,13 +234,14 @@ class AgentNewsNotificationsSettingsCell(
             it.backgroundColor = WColor.Background.color
             it.rippleColor = WColor.SecondaryBackground.color
         }
-        titleLabel.setTextColor(WColor.Tint)
+        newsSwitch.updateTheme()
         hourHintLabel.setTextColor(WColor.SecondaryText)
         hourTitleLabel.setTextColor(WColor.PrimaryText)
         updateHourValueColor()
         hourWheel.updateTheme()
         permissionTitleLabel.setTextColor(WColor.PrimaryText)
         enableLabel.setTextColor(WColor.Tint)
+        channelLabel.setTextColor(WColor.Tint)
         modeRows.values.forEach(AgentNewsNotificationModeRow::updateTheme)
     }
 
@@ -218,15 +257,37 @@ class AgentNewsNotificationsSettingsCell(
         hourValueView.text = time
         hourRow.contentDescription = "${LocaleController.getString("\$agent_digest_time")}, $time"
         hourWheel.setTime(model.digestTime, animated = hourWheelContainer.isShown)
-        modeRows.forEach { (mode, row) ->
-            row.configure(hint = model.hint(mode), isSelected = model.mode == mode)
-        }
+        updateModes()
         updatePermissionNotice()
     }
 
+    private fun updateModes() {
+        val enabled = model.mode != AgentNewsNotificationMode.Off
+        newsSwitch.isChecked = enabled
+        if (!enabled && isHourWheelShown) toggleHourWheel()
+        hourSection.isGone = !enabled
+        hourHintLabel.isGone = !enabled
+        newsSwitch.setIsLast(!enabled)
+        modeRows.forEach { (mode, row) ->
+            row.isGone = !enabled
+            row.configure(hint = model.hint(mode), isSelected = model.mode == mode)
+        }
+    }
+
     private fun updatePermissionNotice() {
-        permissionSection.isGone = !model.isPermissionDenied ||
-            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        val enabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        permissionSection.isGone = !model.isPermissionDenied || enabled
+        channelLabel.isGone =
+            model.mode == AgentNewsNotificationMode.Off || !enabled ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            ApplicationContextHolder.isGramWallet
+        if (!channelLabel.isGone) {
+            channelLabel.text = if (NewsExperiment.channelEnabled(context)) {
+                LocaleController.getString("Open Settings")
+            } else {
+                LocaleController.getString("Enable in Settings")
+            }
+        }
     }
 
     /** Opens or closes the time's wheel under its row, the cell growing or shrinking with it */
@@ -291,9 +352,6 @@ class AgentNewsNotificationsSettingsCell(
 
     private companion object {
         // In dp and sp: the settings' section title, rows and footnotes
-        const val TITLE_TEXT_SIZE = 14f
-        const val TITLE_TOP_INSET = 17
-        const val TITLE_BOTTOM_INSET = 9
         const val ROW_HEIGHT = 50
         const val ROW_INSET = 20
         const val ROW_GAP = 16

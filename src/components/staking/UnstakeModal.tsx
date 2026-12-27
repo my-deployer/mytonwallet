@@ -142,7 +142,9 @@ function UnstakeModal({
 
   const isOnlyFullAmount = isNominators;
   const [inputAmount, setInputAmount] = useState<bigint>();
-  const unstakeAmount = isOnlyFullAmount ? unstakeableBalance : inputAmount;
+  // All follows the accruing balance, because the SDK withdraws the whole position only for the exact balance
+  const [isAllAmount, setIsAllAmount] = useState(false);
+  const unstakeAmount = isOnlyFullAmount || isAllAmount ? unstakeableBalance : inputAmount;
   const [successUnstakeAmount, setSuccessUnstakeAmount] = useState<bigint | undefined>(undefined);
 
   const unstakeAssets = useMemo((): ConfirmationAsset[] | undefined => (
@@ -183,15 +185,17 @@ function UnstakeModal({
   const resetInputAmount = useLastCallback(() => {
     if (state === StakingState.UnstakeInitial) {
       setInputAmount(undefined);
+      setIsAllAmount(false);
     }
   });
 
+  // The staked balance accrues while the modal is open, so it must not reset the entered amount
   useEffect(() => {
     if (isOpen) {
       fetchStakingHistory();
       resetInputAmount();
     }
-  }, [isOpen, fetchStakingHistory, isOnlyFullAmount, unstakeableBalance]);
+  }, [isOpen, fetchStakingHistory, isOnlyFullAmount, accountId, stakingState?.id]);
 
   useSyncEffect(() => {
     if (unstakeTime) {
@@ -233,12 +237,13 @@ function UnstakeModal({
     setStakingScreen({ state: StakingState.UnstakeInitial });
   });
 
-  const handleAmountChange = useLastCallback((nextAmount?: bigint) => {
+  const handleAmountChange = useLastCallback((nextAmount?: bigint, isValueReplaced?: boolean) => {
     if (error && state === StakingState.UnstakeInitial) {
       clearStakingError();
     }
 
     setInputAmount(nextAmount);
+    setIsAllAmount(Boolean(isValueReplaced));
   });
 
   const handleStartUnstakeClick = useLastCallback(() => {

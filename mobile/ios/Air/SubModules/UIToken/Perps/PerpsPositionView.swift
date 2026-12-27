@@ -21,6 +21,10 @@ struct PerpsPositionView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    private var equityText: String {
+        data.equity.optionalAmount != nil ? PerpsFormatting.positionValueFormat.format(data.equity) : "—"
+    }
+
     private var hero: some View {
         VStack(spacing: 16) {
             TokenHeroView(token: data.market.token, size: 60, shouldShowChain: false)
@@ -28,7 +32,7 @@ struct PerpsPositionView: View {
             VStack(spacing: 8) {
                 Group {
                     if data.equity.optionalAmount != nil {
-                        AmountText(amount: data.equity, format: .init(preset: .defaultAdaptive),
+                        AmountText(amount: data.equity, format: PerpsFormatting.positionValueFormat,
                                    integerFont: .compactRounded(ofSize: 36, weight: .bold),
                                    fractionFont: .compactRounded(ofSize: 28, weight: .bold),
                                    symbolFont: .compactRounded(ofSize: 32, weight: .bold),
@@ -39,8 +43,11 @@ struct PerpsPositionView: View {
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
+                // Rolls as the balance on Home does, as in another base currency
+                .contentTransition(.numericText())
+                .animation(NumericTransitionLabel.isEnabled ? .default : nil, value: equityText)
                 .accessibilityLabel(lang("Equity"))
-                .accessibilityValue(data.equity.optionalAmount != nil ? data.equity.formatted(.defaultAdaptive) : lang("Unavailable"))
+                .accessibilityValue(data.equity.optionalAmount != nil ? PerpsFormatting.positionValueFormat.format(data.equity) : lang("Unavailable"))
                 .accessibilityIdentifier("futures_position_equity")
                 // Hidden as the balance on a token's page, with the same mask, which hides the spoken value too
                 .heroSensitiveData(maskSize: CGSize(width: 144, height: 36))
@@ -55,7 +62,10 @@ struct PerpsPositionView: View {
                     Text(verbatim: data.profitLoss.text)
                 }
                 .textStyle(.body, content: .technical)
-                .foregroundStyle(data.profitLoss.tone.color)
+                // No change reads gray, as on the Futures total
+                .foregroundStyle(data.profitLoss.tone == .neutral ? Color.air.secondaryLabel : data.profitLoss.tone.color)
+                .contentTransition(.numericText())
+                .animation(NumericTransitionLabel.isEnabled ? .default : nil, value: data.profitLoss.text)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(lang("Profit and Loss"))
                 // The arrow is hidden from VoiceOver, so the value carries the sign
@@ -83,14 +93,14 @@ struct PerpsPositionView: View {
 
     private var metrics: some View {
         InsetSection(dividersTrailingInset: 16, horizontalPadding: 0) {
-            AssetInfoMetricRow(title: lang("Invested"), info: lang("$perps_invested_hint"), value: data.invested, isStale: data.market.isStale,
+            AssetInfoMetricRow(title: lang("Invested"), info: PerpsFormatting.investedHint, value: data.invested, isStale: data.market.isStale,
                                isSensitive: true)
+            AssetInfoMetricRow(title: lang("Position Size"), info: lang("$perps_position_size_details_hint"), value: data.positionSize,
+                               isStale: data.market.isStale, isSensitive: true)
             AssetInfoMetricRow(title: lang("Entry Price"), info: lang("$perps_entry_price_hint"), value: data.entryPrice, isStale: data.market.isStale)
             AssetInfoMetricRow(title: lang("Current Price"), info: lang("$perps_current_price_hint"), value: data.currentPrice,
                                isStale: data.market.isStale || data.isCurrentPriceStale)
             AssetInfoMetricRow(title: lang("Liquidation Price"), info: lang("$perps_liquidation_price_hint"), value: data.liquidationPrice ?? "—", isStale: data.market.isStale)
-            AssetInfoMetricRow(title: lang("Position Size"), info: lang("$perps_position_size_details_hint"), value: data.positionSize,
-                               isStale: data.market.isStale, isSensitive: true)
             AssetInfoMetricRow(title: lang("Funding Payments"), info: lang("$perps_funding_payments_hint"),
                                value: data.fundingPayments.text, valueColor: data.fundingPayments.tone.color, isStale: data.market.isStale,
                                isSensitive: true)

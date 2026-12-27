@@ -100,14 +100,14 @@ func makeRenewDomainsLedgerOperation(
         renewDomainSubmissionLog.fault(
             "Attempted to create a Ledger operation for an empty domain-renewal snapshot"
         )
-        return .custom { _ in
+        return .custom(chain: .ton) { _ in
             .notCommitted(DomainSubmissionError.emptySnapshot)
         }
     }
     let realFeePerNft = snapshot.realFee / BigInt(totalUnitCount)
     var pendingNfts = snapshot.nfts
     var activityIds: [String] = []
-    return .custom { context in
+    return .custom(chain: .ton) { context in
         while let nft = pendingNfts.first {
             let completedUnitCount = totalUnitCount - pendingNfts.count
             context.updateProgress(

@@ -29,13 +29,13 @@ import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
 import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
 import io.mywallet.app_air.walletbasecontext.utils.toBigInteger
-import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.moshi.ApiNft
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.BalanceStore
+import io.mywallet.app_air.walletcore.stores.NftStore
 
 @SuppressLint("ViewConstructor")
 class MiniCardView(context: Context, private val containerWidth: Int) :
@@ -115,7 +115,7 @@ class MiniCardView(context: Context, private val containerWidth: Int) :
     override fun updateTheme() {
         borderPaint.color = WColor.Tint.color
         cardNft?.let {
-            val colors = cardNft?.metadata?.mwCardColors ?: return@let
+            val colors = cardNft?.metadata?.mywalletCardColors ?: return@let
             setLabelColors(colors.first, colors.second, drawGradient = true)
             return
         }
@@ -168,14 +168,13 @@ class MiniCardView(context: Context, private val containerWidth: Int) :
     fun updateCardImage() {
         cardNft =
             account?.accountId?.let { activeAccountId ->
-                WGlobalStorage.getCardBackgroundNft(activeAccountId)
-                    ?.let { ApiNft.fromJson(it) }
+                NftStore.cardBackground(activeAccountId)
             }
         updateTheme()
 
         if (cardNft == null) {
-            val image = if (ApplicationContextHolder.isGramApp) {
-                io.mywallet.app_air.uicomponents.R.drawable.img_card_gram_preview
+            val image = if (ApplicationContextHolder.isGramWallet) {
+                io.mywallet.app_air.uicomponents.R.drawable.img_card_gramwallet_preview
             } else {
                 io.mywallet.app_air.uicomponents.R.drawable.img_card
             }

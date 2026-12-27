@@ -13,6 +13,7 @@ import { processSelfDeeplink } from '../../../util/deeplink';
 import { getHasSecretPhrase, getHasSentSecret } from '../../../util/secretPhrase';
 import { openSite, openWebSearch } from '../../../util/sites';
 import { getUiAddon } from '../../../addons';
+import { getResultKey } from './resultIdentity';
 
 import { getIsHomeToolbarHidden } from '../../../hooks/useHideHomeToolbar';
 
@@ -26,12 +27,18 @@ import { getIsHomeToolbarHidden } from '../../../hooks/useHideHomeToolbar';
  * `getHasSentSecret` finds it, opens nothing. The stored browser history may already hold a link with a whole phrase,
  * so its sites are checked as well, for the whole phrase only: a page seen before may name a few wordlist words in a
  * row.
+ *
+ * The current wallet remembers the opened result, which later ranks higher, unless the query holds a secret. A row that
+ * only acts on the query is not remembered.
  */
-export function openSearchResult(result: SearchResult): SearchResultScreen | undefined {
+export function openSearchResult(result: SearchResult, query: string): SearchResultScreen | undefined {
   if (getHasOutgoingSecretPhrase(result)) return undefined;
 
   const global = getGlobal();
   const actions = getActions();
+
+  const resultKey = getResultKey(result);
+  if (resultKey && !getHasSentSecret(query.trim())) actions.addSearchSelection({ resultKey });
 
   switch (result.kind) {
     case 'token':
@@ -67,7 +74,9 @@ export function openSearchResult(result: SearchResult): SearchResultScreen | und
       // A view wallet shows over the wallet, as a token does. `openTemporaryViewAccount` closes Settings, and in
       // portrait any section, only once the wallet loads, and the search would take that for leaving the result.
       showWallet(global);
-      actions.openTemporaryViewAccount({ addressByChain: { [result.chain]: result.address } });
+      actions.openTemporaryViewAccount({
+        addressByChain: Object.fromEntries(result.chains.map((chain) => [chain, result.address])),
+      });
       // A view wallet in place of another one closes the shown one first, which would read as the return
       return global.currentTemporaryViewAccountId ? undefined : 'viewWallet';
     case 'action':
@@ -94,6 +103,9 @@ export function openSearchResult(result: SearchResult): SearchResultScreen | und
       return openSite(result.url) ? 'browser' : undefined;
     case 'openInApp':
       void processSelfDeeplink(result.url);
+      return undefined;
+    // The panel starts the lookup again itself
+    case 'retryLookup':
       return undefined;
   }
 }
@@ -133,11 +145,13 @@ function openToken(tokenId: string) {
 
 // A market opened over the wallet belongs to it, so Back from the market switches to the wallet, and the suspended
 // search closes as the section changes. So Futures opens first: Back from a market inside it keeps Futures open, and
-// the search comes back. `switchToFutures` also drops a screen that an earlier visit opened from the wallet.
+// the search comes back. `switchToFutures` also drops a screen that an earlier visit opened from the wallet, but
+// over an open list of Futures it is left out, since it would drop that list, and Back from the market returns to it.
 function openFuturesMarket(assetId: string) {
+  const { isFuturesOpen, perps } = getGlobal();
   const actions = getActions();
 
-  actions.switchToFutures();
+  if (!isFuturesOpen || perps.navigation.screen !== 'section') actions.switchToFutures();
   actions.openFuturesMarket({ assetId });
 }
 

@@ -4,11 +4,15 @@
  * State machine per bucket key:
  *   closed -> open (after N consecutive failures)
  *   open -> half-open (after openMs cooldown)
- *   half-open + probe success -> closed
- *   half-open + probe failure -> open (cooldown refreshed)
+ *   half-open + probe success -> closed, a superseded probe's success included
+ *   half-open + probe failure -> open (cooldown refreshed); a superseded probe's failure is ignored
+ *   open + urgent acquire -> probe at once, superseding any probe in flight
  *
- * One probe at a time in the half-open window; concurrent acquire() during the
- * window returns undefined and the caller should fail fast by throwing
+ * A request the user waits for is never refused: it becomes the probe, so a
+ * user retrying after the network returns does not wait out the cooldown.
+ *
+ * One probe at a time in the half-open window; concurrent non-urgent acquire() during
+ * the window returns undefined and the caller should fail fast by throwing
  * CircuitOpenError (exported from this module).
  *
  * CircuitOpenError extends ApiBaseError directly (NOT ApiServerError) - by
@@ -94,6 +98,7 @@ interface BucketState {
   consecutiveFailures: number;
   openedAt: number | undefined;
   currentProbeId: number;
+  firstProbeIdSinceTrip: number;
 }
 
 export interface BreakerSlot {
@@ -139,12 +144,14 @@ export class CircuitBreaker {
     this.now = options.now ?? Date.now;
   }
 
-  acquire(key: string): BreakerSlot | undefined {
+  acquire(key: string, options: { isUrgent?: boolean } = {}): BreakerSlot | undefined {
     const state = this.getState(key);
 
     if (state.openedAt !== undefined) {
-      if (this.now() - state.openedAt < this.openMs) return undefined;
-      if (state.currentProbeId !== 0) return undefined;
+      if (!options.isUrgent) {
+        if (this.now() - state.openedAt < this.openMs) return undefined;
+        if (state.currentProbeId !== 0) return undefined;
+      }
       const probeId = this.nextProbeId++;
       state.currentProbeId = probeId;
       return this.makeSlot(state, probeId);
@@ -160,7 +167,7 @@ export class CircuitBreaker {
   private getState(key: string): BucketState {
     let state = this.buckets.get(key);
     if (!state) {
-      state = { consecutiveFailures: 0, openedAt: undefined, currentProbeId: 0 };
+      state = { consecutiveFailures: 0, openedAt: undefined, currentProbeId: 0, firstProbeIdSinceTrip: 0 };
       this.buckets.set(key, state);
     }
     return state;
@@ -174,17 +181,16 @@ export class CircuitBreaker {
       recordSuccess: () => {
         if (settled) return;
         settled = true;
-        if (isProbe()) {
-          state.currentProbeId = 0;
+        if (state.openedAt === undefined) {
           state.consecutiveFailures = 0;
-          state.openedAt = undefined;
           return;
         }
-        // Non-probe call resolved during an open window: ignore. Only the
-        // designated probe is allowed to verdict the breaker, otherwise a
-        // pre-trip in-flight 2xx could silently close it.
-        if (state.openedAt !== undefined) return;
+        // Any probe of this trip, superseded or not, reached the host after the trip; a call in flight
+        // before the trip, or a probe of an earlier trip, did not, and its 2xx must not close the breaker
+        if (probeId < state.firstProbeIdSinceTrip) return;
+        state.currentProbeId = 0;
         state.consecutiveFailures = 0;
+        state.openedAt = undefined;
       },
 
       recordFailure: () => {
@@ -195,10 +201,11 @@ export class CircuitBreaker {
           state.openedAt = this.now();
           return;
         }
-        if (state.openedAt !== undefined) return;
+        if (probeId !== 0 || state.openedAt !== undefined) return;
         state.consecutiveFailures += 1;
         if (state.consecutiveFailures >= this.failureThreshold) {
           state.openedAt = this.now();
+          state.firstProbeIdSinceTrip = this.nextProbeId;
         }
       },
 

@@ -1,5 +1,6 @@
 import { clamp, lerp } from '../math';
-import { type Point, quintic, randomSequence, smooth, spring } from './surfaceMotion';
+import { type Point, spring } from '../spring';
+import { quintic, randomSequence, smooth } from './surfaceMotion';
 
 interface Dot {
   anchor: Point;

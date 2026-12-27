@@ -20,6 +20,7 @@ import chains from '../chains';
 import { doesAccountHaveChain, fetchStoredAccount, fetchStoredWallet } from '../common/accounts';
 import { callBackendGet } from '../common/backend';
 import { setStakingCommonCache } from '../common/cache';
+import { reportSent } from '../common/walletEvents';
 import { ApiBaseError } from '../errors';
 import {
   buildForeignUnstakeTransactionForProvider,
@@ -79,13 +80,17 @@ export async function submitStake(
 
   if (result.mfaRequest) {
     const mfaResult = await publishSignedMfaRequest(accountId, chain, result.mfaRequest);
-    registerMfaConfirmationHandler(mfaResult.mfaRequestHash, () => staking.poll(accountId));
+    registerMfaConfirmationHandler(mfaResult.mfaRequestHash, (txHash) => {
+      reportSent('stake_sent', accountId, chain, fromAddress, state.tokenId, txHash);
+      staking.poll(accountId);
+    });
     return mfaResult;
   }
 
   if (!result.txId) {
     return { error: ApiCommonError.Unexpected };
   }
+  reportSent('stake_sent', accountId, chain, fromAddress, state.tokenId, result.txId);
 
   const [localActivity] = createLocalTransactions(accountId, chain, [{
     id: result.txId,
@@ -120,13 +125,17 @@ export async function submitUnstake(
 
   if (result.mfaRequest) {
     const mfaResult = await publishSignedMfaRequest(accountId, chain, result.mfaRequest);
-    registerMfaConfirmationHandler(mfaResult.mfaRequestHash, () => staking.poll(accountId));
+    registerMfaConfirmationHandler(mfaResult.mfaRequestHash, (txHash) => {
+      reportSent('unstake_sent', accountId, chain, fromAddress, state.tokenId, txHash);
+      staking.poll(accountId);
+    });
     return mfaResult;
   }
 
   if (!result.txId) {
     return { error: ApiCommonError.Unexpected };
   }
+  reportSent('unstake_sent', accountId, chain, fromAddress, state.tokenId, result.txId);
 
   const [localActivity] = createLocalTransactions(accountId, chain, [{
     id: result.txId,

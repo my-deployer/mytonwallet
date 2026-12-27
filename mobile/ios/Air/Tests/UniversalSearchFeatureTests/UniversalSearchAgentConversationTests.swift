@@ -30,52 +30,74 @@ struct UniversalSearchAgentConversationTests {
         let snapshot = try await source.snapshot(for: context)
 
         #expect(await loader.queries == [nil])
-        #expect(snapshot.documents.map(\.id.rawValue) == ["agent-chat:first", "agent-chat:second"])
-        let document = try #require(snapshot.documents.first)
+        // The latest activity comes first
+        #expect(snapshot.documents.map(\.id.rawValue) == ["agent-chat:second", "agent-chat:first"])
+        #expect(snapshot.lists == [.init(.recent, in: .chats, snapshot.documents.map(\.id))])
+        let document = try #require(snapshot.documents.last)
         #expect(document.fields == [
             SearchField("Portfolio", kind: .title),
             SearchField("Recent portfolio answer", kind: .description),
         ])
         #expect(document.attributeValue(for: UniversalSearchFeatureAttributeKey.title) == first.title)
         #expect(document.attributeValue(for: UniversalSearchFeatureAttributeKey.subtitle) == "Recent portfolio answer")
-        #expect(document.signals.interaction?.lastSelectedAt == date(first.lastActivityAt))
-        #expect(snapshot.documents[1].attributeValue(for: UniversalSearchFeatureAttributeKey.subtitle) == "")
+        #expect(snapshot.documents[0].attributeValue(for: UniversalSearchFeatureAttributeKey.subtitle) == "")
     }
 
-    @Test(arguments: ["validator rewards", "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c"])
-    func `server reply matches survive local filtering and disappear with the query snapshot`(queryText: String) async throws {
-        let listedThread = try makeThread(id: "listed", title: "Portfolio")
+    @Test
+    func `the Agent's matches keep its order, need no matching text and disappear with the query`() async throws {
+        let listedItem = ApiAgentV2ThreadListItem(thread: try makeThread(id: "listed", title: "Portfolio"), preview: "Latest answer")
         let olderThread = try makeThread(id: "older", title: "Staking")
-        let listedItem = ApiAgentV2ThreadListItem(thread: listedThread, preview: "Latest answer")
-        let remoteItems = [listedItem, ApiAgentV2ThreadListItem(thread: olderThread, preview: "Another answer")]
-        let source = UniversalSearchAgentConversationSource(loader: { _ in [listedItem] })
-        let coordinator = UniversalSearchCoordinator(sources: [source])
+        let remoteItems = [ApiAgentV2ThreadListItem(thread: olderThread, preview: "Another answer"), listedItem]
+        let coordinator = UniversalSearchCoordinator(sources: [
+            UniversalSearchAgentConversationSource(loader: { _ in [listedItem] }),
+        ])
         try await coordinator.refresh(context: context)
-        #expect(await coordinator.search(queryText).hits.isEmpty)
 
         let loader = ThreadLoader(items: remoteItems)
-        let querySource = UniversalSearchAgentConversationQuerySource(
-            loader: { query in await loader.load(query: query) },
-            debounce: .zero
+        let source = UniversalSearchAgentConversationQuerySource(
+            hasConsent: { true }, loader: { query in await loader.load(query: query) }, debounce: .zero
         )
-        let query = UniversalSearchQuery(queryText)
-        for try await snapshot in querySource.snapshots(for: query, context: context) {
-            await coordinator.replace(snapshot)
-        }
-        let results = await coordinator.search(queryText)
-        #expect(await loader.queries == [queryText])
-        #expect(Set(results.hits.map(\.id.rawValue)) == ["agent-chat:listed", "agent-chat:older"])
-        #expect(results.hits.allSatisfy { $0.match.fieldKind == .keyword })
+        let query = UniversalSearchQuery(" validator ")
+        #expect(source.lookups(for: query, context: context) == [.matches(.chats)])
+        #expect(UniversalSearchAgentConversationQuerySource(hasConsent: { false }).lookups(for: query, context: context) == [])
+        for await update in source.updates(for: query, context: context) { await coordinator.replace(update.snapshot) }
+        let results = await coordinator.search(query)
+        #expect(await loader.queries == ["validator"])
+        #expect(results.hits.isEmpty)
+
         let presentation = UniversalSearchResultsPresenter().presentation(for: results, context: context)
+        #expect(presentation.sections.map(\.id) == ["chats", "ask-agent", "search-google"])
+        #expect(presentation.sections.first?.items.map(\.id) == ["agent-chat:older", "agent-chat:listed"])
+        // A chat whose text does not match never takes the best match
+        #expect(presentation.preselectedItemID == "web-action:google:validator")
         guard case .agentThread(let selectedThread) = try #require(presentation.routesByItemID["agent-chat:older"]) else {
             Issue.record("Expected the server result to open its thread")
             return
         }
         #expect(selectedThread == olderThread)
 
-        await coordinator.remove(sourceID: querySource.sourceID)
-        #expect(await coordinator.search(queryText).hits.isEmpty)
-        #expect(await coordinator.browse().recentDocuments.map(\.id.rawValue) == ["agent-chat:listed"])
+        await coordinator.remove(sourceID: source.sourceID)
+        #expect(await coordinator.search(query).matchedDocuments.isEmpty)
+        #expect(await coordinator.browse().documents(in: .chats, for: .recent).map(\.id.rawValue) == ["agent-chat:listed"])
+    }
+
+    @Test(arguments: ["EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c", "averylongidentifierwithoutspaces"])
+    func `a long query without spaces is not searched among chats`(text: String) {
+        let source = UniversalSearchAgentConversationQuerySource(loader: { _ in [] })
+
+        #expect(source.lookups(for: UniversalSearchQuery(text), context: context) == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func `source-failed - a failed or slow search of chats gives no answer`(isSlow: Bool) async {
+        let source = UniversalSearchAgentConversationQuerySource(loader: { _ in
+            if isSlow { try await Task.sleep(for: .seconds(30)) }
+            throw URLError(.notConnectedToInternet)
+        }, debounce: .zero, timeout: .milliseconds(30))
+        var updates = 0
+        for await _ in source.updates(for: UniversalSearchQuery("gold"), context: context) { updates += 1 }
+
+        #expect(updates == 0)
     }
 
     @Test
@@ -85,9 +107,9 @@ struct UniversalSearchAgentConversationTests {
             loader: { query in await loader.load(query: query) },
             debounce: .seconds(1)
         )
-        let stream = source.snapshots(for: UniversalSearchQuery("staking"), context: context)
+        let stream = source.updates(for: UniversalSearchQuery("staking"), context: context)
         let consumer = Task {
-            for try await _ in stream {}
+            for await _ in stream {}
         }
         await Task.yield()
         consumer.cancel()
@@ -107,7 +129,6 @@ struct UniversalSearchAgentConversationTests {
         let snapshot = UniversalSearchResultSnapshot(
             query: query,
             hits: hits,
-            totalHitCount: hits.count,
             corpusRevision: 1,
             rankingPolicyVersion: "test",
             generatedAt: Date()
@@ -130,21 +151,11 @@ struct UniversalSearchAgentConversationTests {
     }
 
     @Test
-    func `browse lists pinned threads first, then by activity, ignoring selection history`() throws {
+    func `browse lists pinned threads first, then by activity`() async throws {
         let pinned = try makeThread(id: "pinned", title: "Pinned chat", lastActivityAt: "2026-10-18T10:00:00.250Z", isPinned: true)
         let older = try makeThread(id: "older", title: "Older chat", lastActivityAt: "2026-10-18T10:00:00.500Z")
         let latest = try makeThread(id: "latest", title: "Latest chat", lastActivityAt: "2026-10-18T10:00:00.750Z")
-        var olderDocument = try UniversalSearchAgentConversationSource.document(.init(thread: older))
-        olderDocument.signals.interaction = .init(lastSelectedAt: .distantFuture, selectionCount: 5)
-        let snapshot = UniversalSearchBrowseEngine().snapshot(
-            in: [
-                olderDocument,
-                try UniversalSearchAgentConversationSource.document(.init(thread: latest)),
-                try UniversalSearchAgentConversationSource.document(.init(thread: pinned)),
-            ],
-            corpusRevision: 1
-        )
-        #expect(snapshot.recentDocuments.first?.id == olderDocument.id)
+        let snapshot = try await browseSnapshot([.init(thread: older), .init(thread: latest), .init(thread: pinned)])
 
         let presentation = UniversalSearchResultsPresenter().browsePresentation(for: snapshot, context: context)
         let chats = try #require(presentation.sections.first { $0.id == "chats" })
@@ -164,15 +175,15 @@ struct UniversalSearchAgentConversationTests {
     }
 
     @Test
-    func `browse pages up to nine recent threads`() throws {
-        let documents = try (0..<12).map { index in
-            try UniversalSearchAgentConversationSource.document(.init(thread: makeThread(
+    func `browse pages up to nine recent threads`() async throws {
+        let items = try (0..<12).map { index in
+            ApiAgentV2ThreadListItem(thread: try makeThread(
                 id: "thread-\(index)",
                 title: "Chat \(index)",
                 lastActivityAt: String(format: "2026-10-18T10:00:%02dZ", index)
-            )))
+            ))
         }
-        let snapshot = UniversalSearchBrowseEngine().snapshot(in: documents, corpusRevision: 1)
+        let snapshot = try await browseSnapshot(items)
 
         let presentation = UniversalSearchResultsPresenter().browsePresentation(for: snapshot, context: context)
         let chats = try #require(presentation.sections.first { $0.id == "chats" })
@@ -185,15 +196,15 @@ struct UniversalSearchAgentConversationTests {
     }
 
     @Test
-    func `browse pages from four threads`() throws {
-        let documents = try (0..<4).map { index in
-            try UniversalSearchAgentConversationSource.document(.init(thread: makeThread(
+    func `browse pages from four threads`() async throws {
+        let items = try (0..<4).map { index in
+            ApiAgentV2ThreadListItem(thread: try makeThread(
                 id: "thread-\(index)",
                 title: "Chat \(index)",
                 lastActivityAt: String(format: "2026-10-18T10:00:%02dZ", index)
-            )))
+            ))
         }
-        let snapshot = UniversalSearchBrowseEngine().snapshot(in: documents, corpusRevision: 1)
+        let snapshot = try await browseSnapshot(items)
 
         let presentation = UniversalSearchResultsPresenter().browsePresentation(for: snapshot, context: context)
         let chats = try #require(presentation.sections.first { $0.id == "chats" })
@@ -218,12 +229,9 @@ struct UniversalSearchAgentConversationTests {
     }
 
     @Test
-    func `threads without an emoji keep the default chat symbol`() throws {
+    func `threads without an emoji keep the default chat symbol`() async throws {
         for icon in [nil, "", " "] {
-            let document = try UniversalSearchAgentConversationSource.document(.init(
-                thread: makeThread(id: "plain", title: "Plain chat", icon: icon)
-            ))
-            let snapshot = UniversalSearchBrowseEngine().snapshot(in: [document], corpusRevision: 1)
+            let snapshot = try await browseSnapshot([.init(thread: makeThread(id: "plain", title: "Plain chat", icon: icon))])
 
             let presentation = UniversalSearchResultsPresenter().browsePresentation(for: snapshot, context: context)
             let item = try #require(presentation.sections.first { $0.id == "chats" }?.items.first)
@@ -236,8 +244,8 @@ struct UniversalSearchAgentConversationTests {
     }
 
     @Test
-    func `browse with no chats keeps Ask Agent`() throws {
-        let snapshot = UniversalSearchBrowseEngine().snapshot(in: [], corpusRevision: 1)
+    func `start-conversation - browse with no chats keeps Ask Agent`() throws {
+        let snapshot = UniversalSearchBrowseSnapshot()
         let presentation = UniversalSearchResultsPresenter().browsePresentation(for: snapshot, context: context)
         let chats = try #require(presentation.sections.first { $0.id == "chats" })
         #expect(chats.items.map(\.id) == ["agent-chat:start"])
@@ -263,11 +271,8 @@ struct UniversalSearchAgentConversationTests {
         }
         let suggestionDocuments = try await suggestionSource.snapshot(for: context).documents
         let snapshot = UniversalSearchBrowseSnapshot(
-            recentDocuments: [try UniversalSearchAgentConversationSource.document(.init(thread: thread))],
-            trendingDocuments: suggestionDocuments,
-            corpusRevision: 1,
-            corpusDocumentCount: 2,
-            generatedAt: Date(timeIntervalSince1970: 1)
+            recentDocuments: [.chats: [try UniversalSearchAgentConversationSource.document(.init(thread: thread))]],
+            trendingDocuments: [.chats: suggestionDocuments]
         )
         let presenter = UniversalSearchResultsPresenter()
         let suggestionID = "agent-suggestion:portfolio.performance"
@@ -321,11 +326,7 @@ struct UniversalSearchAgentConversationTests {
                 }
             }
             let snapshot = UniversalSearchBrowseSnapshot(
-                recentDocuments: [],
-                trendingDocuments: try await source.snapshot(for: context).documents,
-                corpusRevision: 1,
-                corpusDocumentCount: titles.count,
-                generatedAt: Date(timeIntervalSince1970: 1)
+                trendingDocuments: [.chats: try await source.snapshot(for: context).documents]
             )
             return UniversalSearchResultsPresenter().browsePresentation(for: snapshot, context: context)
         }
@@ -364,11 +365,8 @@ struct UniversalSearchAgentConversationTests {
     }
 
     @Test
-    func `browse chats without suggestions label the recent list`() throws {
-        let document = try UniversalSearchAgentConversationSource.document(.init(
-            thread: makeThread(id: "chat", title: "Portfolio")
-        ))
-        let snapshot = UniversalSearchBrowseEngine().snapshot(in: [document], corpusRevision: 1)
+    func `browse chats without suggestions label the recent list`() async throws {
+        let snapshot = try await browseSnapshot([.init(thread: makeThread(id: "chat", title: "Portfolio"))])
 
         let presentation = UniversalSearchResultsPresenter().browsePresentation(
             for: snapshot,
@@ -382,6 +380,12 @@ struct UniversalSearchAgentConversationTests {
             return
         }
         #expect(text == lang("$universal_search_recent"))
+    }
+
+    private func browseSnapshot(_ items: [ApiAgentV2ThreadListItem]) async throws -> UniversalSearchBrowseSnapshot {
+        let coordinator = UniversalSearchCoordinator(sources: [UniversalSearchAgentConversationSource(loader: { _ in items })])
+        try await coordinator.refresh(context: context)
+        return await coordinator.browse()
     }
 
     private func makeThread(
@@ -407,11 +411,6 @@ struct UniversalSearchAgentConversationTests {
             ApiAgentV2ThreadSummary.self,
             from: JSONSerialization.data(withJSONObject: value)
         )
-    }
-
-    private func date(_ value: String) -> Date? {
-        (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value))
-            ?? (try? Date.ISO8601FormatStyle().parse(value))
     }
 }
 

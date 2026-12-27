@@ -7,9 +7,9 @@ import { TRX } from '../../../config';
 import { raceWithAbortSignal } from '../../../util/abortSignal';
 import isEmptyObject from '../../../util/isEmptyObject';
 import { logDebugError } from '../../../util/logs';
+import { buildTokenId } from '../../../util/tokenId';
 import { getTronClient } from './util/tronweb';
 import { getKnownAddressInfo } from '../../common/addresses';
-import { buildTokenId } from '../../methods';
 import { isValidAddress } from './address';
 import { NETWORK_CONFIG } from './constants';
 
@@ -22,6 +22,12 @@ import { NETWORK_CONFIG } from './constants';
 export async function getWalletBalance(network: ApiNetwork, address: string) {
   const tronWeb = getTronClient(network);
   return BigInt(await tronWeb.trx.getUnconfirmedBalance(address));
+}
+
+export async function fetchTokenDecimals(network: ApiNetwork, address: string) {
+  const [value] = await callContract(getTronClient(network), address, 'decimals()', [], address);
+  if (!value) throw new Error('Missing TRC-20 decimals');
+  return Number(BigInt(`0x${value}`));
 }
 
 export async function getTrc20Balance(network: ApiNetwork, tokenAddress: string, address: string) {

@@ -15,13 +15,12 @@ import io.mywallet.app_air.walletcore.api.enclaveMigrateAuth
 import io.mywallet.app_air.walletcore.api.enclaveMigrateFromLegacy
 import io.mywallet.app_air.walletcore.api.resetAccounts
 import io.mywallet.app_air.walletcore.helpers.LegacyMigration
-import io.mywallet.app_air.walletcore.helpers.MultichainAccountUpgradeDetector
+import io.mywallet.app_air.walletcore.helpers.MultichainUpgradeMigration
 import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -46,12 +45,7 @@ enum class AuthSessionLifetime(val ms: Long) {
 
 object AuthStore : IStore {
     @Volatile
-    private var cachedMultichainUpgradeAccountIds: List<String>? = null
-
-    private class MultichainUpgrade(val accountIds: List<String>, val job: Job)
-
-    @Volatile
-    private var multichainUpgrade: MultichainUpgrade? = null
+    private var secretMigrationRun: Job? = null
 
     private var failedLoginAttempts: Int
         get() {
@@ -140,18 +134,13 @@ object AuthStore : IStore {
 
         fun performAuth() {
             WalletCore.scope.launch {
-                // Resolved while the passcode is verified; it only sets the session's usage count.
-                val upgradeAccountIds = async { pendingMultichainUpgradeAccountIds() }
-
                 val needsLegacyMigration = LegacyMigration.needsMigration()
                 if (needsLegacyMigration) {
-                    val accountIds = upgradeAccountIds.await()
                     withContext(Dispatchers.Main) {
                         performLegacyMigration(
                             activity,
                             passcode,
-                            1 + extraUsages + accountIds.size,
-                            accountIds,
+                            1 + extraUsages,
                             sessionLifetime,
                             callback
                         )
@@ -169,11 +158,7 @@ object AuthStore : IStore {
                         shouldCreateLongSession,
                         passcode,
                         onAuthenticated = { createSession ->
-                            WalletCore.scope.launch {
-                                createSession.accept(
-                                    1 + extraUsages + upgradeAccountIds.await().size
-                                )
-                            }
+                            createSession.accept(1 + extraUsages)
                         },
                         sessionLifetime = sessionLifetime,
                         onRemembered = if (remembersBeside) {
@@ -194,7 +179,6 @@ object AuthStore : IStore {
                                     longSessionValidUntil = validUntil
                                 }
                                 submitSuccessfulLogin()
-                                startMultichainUpgradeIfNeeded(token, upgradeAccountIds.await())
                                 callback(true, token, null, null)
                             } else if (error != null) {
                                 callback(false, null, null, error)
@@ -238,17 +222,11 @@ object AuthStore : IStore {
 
         WalletCore.doOnBridgeReady {
             WalletCore.scope.launch {
-                val upgradeAccountIds = pendingMultichainUpgradeAccountIds()
-                val usageCount = 1 + extraUsages + upgradeAccountIds.size
+                val usageCount = 1 + extraUsages
 
                 withContext(Dispatchers.Main) {
                     onBridgeReady()
-                    val onAuthorized: (String?) -> Unit = { token ->
-                        if (token != null) {
-                            startMultichainUpgradeIfNeeded(token, upgradeAccountIds)
-                        }
-                        callback(token)
-                    }
+                    val onAuthorized: (String?) -> Unit = callback
 
                     if (WGlobalStorage.isLegacyBiometricActivated()) {
                         LegacyMigration.migrateBiometricsToEnclave(
@@ -281,26 +259,19 @@ object AuthStore : IStore {
         sessionLifetime: AuthSessionLifetime,
         callback: (enclaveToken: String?) -> Unit
     ) {
-        var upgradeAccountIds: List<String> = emptyList()
         EnclaveManager.sharedInstance.authorizeWithBiometrics(
             activity,
             sessionLifetime.ms,
             { createSession ->
                 onAuthenticated()
                 WalletCore.doOnBridgeReady {
-                    WalletCore.scope.launch {
-                        upgradeAccountIds = pendingMultichainUpgradeAccountIds()
-                        withContext(Dispatchers.Main) {
-                            createSession.accept(1 + extraUsages + upgradeAccountIds.size)
-                        }
+                    WalletCore.scope.launch(Dispatchers.Main) {
+                        createSession.accept(1 + extraUsages)
                     }
                 }
             },
             object : EnclaveManager.SessionCallback {
                 override fun onSuccess(token: String?, validUntil: Long) {
-                    if (token != null) {
-                        startMultichainUpgradeIfNeeded(token, upgradeAccountIds)
-                    }
                     callback(token)
                 }
 
@@ -315,7 +286,6 @@ object AuthStore : IStore {
         activity: FragmentActivity,
         passcode: String,
         usageCount: Int,
-        upgradeAccountIds: List<String>,
         sessionLifetime: AuthSessionLifetime,
         callback: (
             success: Boolean,
@@ -372,90 +342,65 @@ object AuthStore : IStore {
                                 "continuing with passcode session"
                         )
                     }
-                    val authorizedToken = newToken ?: token
-                    startMultichainUpgradeIfNeeded(authorizedToken, upgradeAccountIds)
-                    callback(true, authorizedToken, null, null)
+                    callback(true, newToken ?: token, null, null)
                 }
             } else {
-                startMultichainUpgradeIfNeeded(token, upgradeAccountIds)
                 callback(true, token, null, null)
             }
         }
     }
 
-    private suspend fun pendingMultichainUpgradeAccountIds(): List<String> {
-        cachedMultichainUpgradeAccountIds?.let {
-            return it
-        }
+    fun isSecretMigrationPending(): Boolean = MultichainUpgradeMigration.isPending()
 
-        return try {
-            val needsSDKPreparation = MultichainAccountUpgradeDetector.needsSDKPreparation()
-            if (!needsSDKPreparation) {
-                cachedMultichainUpgradeAccountIds = emptyList()
-                return emptyList()
-            }
-
-            WalletCore.call(ApiMethod.Auth.RepairInvalidBip39TonAuthTokens())
-            val encryptedAccountIds = MultichainAccountUpgradeDetector.encryptedAccountIds()
-            WalletCore.call(ApiMethod.Auth.GetMultichainUpgradeCandidateIds(encryptedAccountIds))
-                .toList()
-                .also { cachedMultichainUpgradeAccountIds = it }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (t: Throwable) {
-            Logger.e(
-                Logger.LogTag.WALLET_CORE,
-                "Failed to prepare multichain account upgrade: $t"
-            )
-            emptyList()
-        }
-    }
+    fun isSecretMigrationRunning(): Boolean = secretMigrationRun?.isActive == true
 
     // Short sessions keep unspent reads until they run out; time-based sessions are left as they are.
     fun releaseAuthUsages(enclaveToken: String, count: Int) {
         EnclaveManager.sharedInstance.releaseSessionUsages(enclaveToken, count)
     }
 
-    // The upgrade saves a missing backend auth token from the key read budgeted for it, so a flow that waits spends none
-    suspend fun awaitMultichainUpgrade(accountId: String) {
-        multichainUpgrade?.takeIf { accountId in it.accountIds }?.job?.join()
+    // The run saves a missing backend auth token, so a flow that needs one waits for it
+    suspend fun awaitSecretMigrations() {
+        secretMigrationRun?.join()
     }
 
-    private fun startMultichainUpgradeIfNeeded(enclaveToken: String, accountIds: List<String>) {
-        if (accountIds.isEmpty()) {
+    /**
+     * Hands the token of the app unlock to a pending storage migration. The unlock reads no secret, and the SDK
+     * reads every secret it needs for one use of the token, so the lock screen asks for no extra budget. The run
+     * goes even with no account to upgrade: it is what finishes the migration and lets the SDK's held backend
+     * requests go.
+     */
+    fun runSecretMigrationsIfPending(enclaveToken: String) {
+        if (!isSecretMigrationPending() || secretMigrationRun?.isActive == true) {
             return
         }
 
-        val upgradableAccountIds = accountIds.filter(EnclaveManager.sharedInstance::hasSecret)
-        EnclaveManager.sharedInstance.releaseSessionUsages(
-            enclaveToken,
-            accountIds.size - upgradableAccountIds.size
-        )
-        if (upgradableAccountIds.isEmpty()) {
-            cachedMultichainUpgradeAccountIds = null
-            return
-        }
-
-        cachedMultichainUpgradeAccountIds = emptyList()
-        val job = WalletCore.scope.launch {
+        secretMigrationRun = WalletCore.scope.launch {
             try {
-                WalletCore.call(
-                    ApiMethod.Auth.UpgradeMultichainAccounts(enclaveToken, upgradableAccountIds)
-                )
-                cachedMultichainUpgradeAccountIds = null
-                Logger.i(
-                    Logger.LogTag.WALLET_CORE,
-                    "Upgraded ${upgradableAccountIds.size} multichain accounts"
-                )
+                WalletCore.call(ApiMethod.Auth.RunSecretMigrations(enclaveToken))
+                Logger.i(Logger.LogTag.WALLET_CORE, "Ran the secret migrations")
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
-                cachedMultichainUpgradeAccountIds = null
-                Logger.e(
-                    Logger.LogTag.WALLET_CORE,
-                    "Failed to upgrade multichain accounts: $t"
-                )
+                Logger.e(Logger.LogTag.WALLET_CORE, "Failed to run the secret migrations: $t")
             }
         }
-        multichainUpgrade = MultichainUpgrade(upgradableAccountIds, job)
+    }
+
+    // The caller has no lock screen to run the migration, so nothing else would release the SDK's
+    // held backend requests. The migration stays pending for a later unlock.
+    fun skipSecretMigrationsIfPending() {
+        if (!isSecretMigrationPending()) return
+
+        WalletCore.scope.launch {
+            try {
+                WalletCore.call(ApiMethod.Auth.SkipSecretMigrations())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Logger.e(Logger.LogTag.WALLET_CORE, "Failed to skip the secret migrations: $t")
+            }
+        }
     }
 
     private fun cooldownForNumberOfFailedAttempts(attempts: Int): Long = when (attempts) {
@@ -491,11 +436,8 @@ object AuthStore : IStore {
     }
 
     override fun wipeData() {
-        cachedMultichainUpgradeAccountIds = null
         clearLongSession()
     }
 
-    override fun clearCache() {
-        cachedMultichainUpgradeAccountIds = null
-    }
+    override fun clearCache() = Unit
 }

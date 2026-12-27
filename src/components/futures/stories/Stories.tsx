@@ -1,44 +1,46 @@
-import React, {
-  memo, useEffect, useRef, useState,
-} from '../../../lib/teact/teact';
-import { withGlobal } from '../../../global';
+import type { ElementRef } from '../../../lib/teact/teact';
+import React, { memo, useEffect, useMemo, useRef, useState } from '../../../lib/teact/teact';
+import { getActions, withGlobal } from '../../../global';
 
-import type { ApiPerpsOnboardingStory } from '../../../api/types';
+import type { StorySourceMorph } from '../../common/stories/storyMorph';
+import type { StoryPageId } from './helpers/storyPages';
+import type { StoryControls } from './scenes/StoryParts';
+import type { StageLayout, StoryHandoff } from './StoryScene';
 
 import { APP_NAME } from '../../../config';
 import buildClassName from '../../../util/buildClassName';
-import captureEscKeyListener from '../../../util/captureEscKeyListener';
-import { captureEvents, SwipeDirection } from '../../../util/captureEvents';
-import captureKeyboardListeners from '../../../util/captureKeyboardListeners';
-import trapFocus from '../../../util/trapFocus';
+import useStoryPlayer from '../../common/stories/useStoryPlayer';
+import { STORY_DURATION_S } from './helpers/storyMotion';
 
-import useBackgroundMode from '../../../hooks/useBackgroundMode';
+import useCurrentOrPrev from '../../../hooks/useCurrentOrPrev';
 import useFlag from '../../../hooks/useFlag';
-import useHistoryBack from '../../../hooks/useHistoryBack';
 import useIsMotionDisabled from '../../../hooks/useIsMotionDisabled';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
-import useLongPress from '../../../hooks/useLongPress';
-import useTimeout from '../../../hooks/useTimeout';
 import useUniqueId from '../../../hooks/useUniqueId';
 
-import Portal from '../../ui/Portal';
-import ShowTransition from '../../ui/ShowTransition';
+import StoryFrame from '../../common/stories/StoryFrame';
 import Transition from '../../ui/Transition';
+import { DEFAULT_LEVERAGE } from './scenes/LeverageScene';
+import { formatUsd } from './scenes/StoryParts';
+import StoryScene from './StoryScene';
 
 import styles from './Stories.module.scss';
 
 interface OwnProps {
   isOpen: boolean;
+  /** The button that opens the stories, which they grow out of and go back into */
+  sourceRef?: ElementRef<HTMLElement>;
+  /** The source is drawn of parts, which turn into the first page's own, so that page comes in with them */
+  sourceMorph?: StorySourceMorph;
   onClose: NoneToVoidFunction;
 }
 
 interface StateProps {
-  stories?: ApiPerpsOnboardingStory[];
   animationLevel: number;
 }
 
-const PAGES = [
+const PAGES: { id: StoryPageId; titleKey: string; bodyKey: string }[] = [
   { id: 'intro', titleKey: 'PerpsStoryIntroTitle', bodyKey: 'PerpsStoryIntroBody' },
   { id: 'long', titleKey: 'PerpsStoryLongTitle', bodyKey: 'PerpsStoryLongBody' },
   { id: 'short', titleKey: 'PerpsStoryShortTitle', bodyKey: 'PerpsStoryShortBody' },
@@ -47,250 +49,202 @@ const PAGES = [
   { id: 'funding', titleKey: 'PerpsStoryFundingTitle', bodyKey: 'PerpsStoryFundingBody' },
   { id: 'finale', titleKey: 'PerpsStoryFinaleTitle', bodyKey: 'PerpsStoryFinaleBody' },
 ];
+const PAGE_DURATIONS = PAGES.map(() => STORY_DURATION_S);
 const FINALE_INDEX = PAGES.length - 1;
-// A page without a clip stays as long as on iOS
-const DEFAULT_DURATION_S = 10;
-// The progress waits for the clip this long at most, and then runs without it
-const MEDIA_WAIT_LIMIT_MS = 2000;
-const HOLD_THRESHOLD_MS = 200;
+// The pages whose scenes take the room their tallest copy leaves, so their card groups stand in one place
+const SCENE_PAGES = PAGES.slice(0, FINALE_INDEX);
+const LEVERAGE_INDEX = PAGES.findIndex(({ id }) => id === 'leverage');
+const MARGIN_USD = 10;
+// The leverage text takes the room of a two-digit leverage in each plural form, so the scene stays put as it changes
+const ROOM_LEVERAGES = [31, 34, 40];
 
 function Stories({
-  isOpen, stories, animationLevel, onClose,
+  isOpen, sourceRef, sourceMorph, animationLevel, onClose,
 }: OwnProps & StateProps) {
+  const { openFuturesMarket } = getActions();
   const lang = useLang();
-  const cardRef = useRef<HTMLDivElement>();
   const titleIdPrefix = useUniqueId('perps-story-title-');
 
-  const [index, setIndex] = useState(0);
-  // Grows with every shown page, so going back on the first page plays it again
-  const [pageKey, setPageKey] = useState(0);
-  const [isBuffering, setIsBuffering] = useState(false);
-  const [isHeld, hold, release] = useFlag();
-  const [isInBackground, markInBackground, markInForeground] = useFlag();
+  // The user has set a control of the page, which stays set until the user leaves it
+  const [isControlTaken, takeControl, untakeControl] = useFlag();
+  // The user holds a control of the page, which pauses it meanwhile
+  const [isControlHeld, holdControl, releaseControl] = useFlag();
+  const [leverage, setLeverage] = useState(DEFAULT_LEVERAGE);
+  // The market of a tapped tile, which opens once the stories have closed
+  const selectedAssetIdRef = useRef<string>();
+  // Set when the previous page ran out, so this page starts from its last frame
+  const [handoff, setHandoff] = useState<StoryHandoff>();
+  const lastLayoutRef = useRef<StageLayout>();
   const isMotionDisabled = useIsMotionDisabled(animationLevel);
 
+  const handlePageChange = useLastCallback((isAutoAdvance: boolean) => {
+    const fromLayout = lastLayoutRef.current;
+    setHandoff(isAutoAdvance && fromLayout && !isMotionDisabled
+      ? { fromPageId: page.id, fromLayout, fromLeverage: isControlTaken ? leverage : undefined }
+      : undefined);
+    untakeControl();
+    releaseControl();
+    setLeverage(DEFAULT_LEVERAGE);
+  });
+
+  // Starting over calls off the market a tapped tile was to open once the stories closed
+  const handleStartOver = useLastCallback(() => {
+    selectedAssetIdRef.current = undefined;
+    setHandoff(undefined);
+  });
+
+  const player = useStoryPlayer({
+    isOpen,
+    isMotionDisabled,
+    pageCount: PAGES.length,
+    pageDurations: PAGE_DURATIONS,
+    isPaused: isControlHeld,
+    copyState: leverage,
+    sourceRef,
+    sourceMorph,
+    onPageChange: handlePageChange,
+    onStartOver: handleStartOver,
+    onClose,
+  });
+  const {
+    shouldRender, index, pageKey, isPaused, hasLeftOpeningPage, hasStartedOver,
+  } = player;
   const page = PAGES[index];
-  const story = findStory(stories, index);
-  const isPaused = isHeld || isInBackground || isBuffering;
   // The page that fades out keeps its title, so every shown page gets its own id
   const pageTitleId = `${titleIdPrefix}${pageKey}`;
 
-  const showPage = useLastCallback((nextIndex: number) => {
-    if (nextIndex > FINALE_INDEX) {
-      onClose();
-      return;
-    }
+  // The background pattern flows from the moment the stories open, through every page and the closing
+  const openTime = useMemo(() => (isOpen ? Number(document.timeline.currentTime) : undefined), [isOpen]);
+  const patternStartTime = useCurrentOrPrev(openTime, true);
 
-    const shownIndex = Math.max(0, nextIndex);
-    setIndex(shownIndex);
-    setPageKey((key) => key + 1);
-    setIsBuffering(Boolean(findStory(stories, shownIndex)) && !isMotionDisabled);
+  const handleMarketSelect = useLastCallback((assetId: string) => {
+    selectedAssetIdRef.current = assetId;
+    onClose();
   });
 
-  const showNext = useLastCallback(() => showPage(index + 1));
-  const showPrevious = useLastCallback(() => showPage(index - 1));
-  const stopBuffering = useLastCallback(() => setIsBuffering(false));
-  const startBuffering = useLastCallback(() => setIsBuffering(true));
+  const controls: StoryControls = useMemo(() => ({
+    leverage,
+    isTaken: isControlTaken,
+    isOpen,
+    onLeverageChange: setLeverage,
+    onTake: takeControl,
+    onHold: holdControl,
+    onRelease: releaseControl,
+    onMarketSelect: handleMarketSelect,
+  }), [handleMarketSelect, holdControl, isControlTaken, isOpen, leverage, releaseControl, takeControl]);
 
-  // Every opening starts from the first page, and the pauses of the previous viewing are over
+  const handleLayout = useLastCallback((layout: StageLayout) => {
+    lastLayoutRef.current = layout;
+  });
+
   useEffect(() => {
     if (!isOpen) return;
 
-    release();
-    markInForeground();
-    showPage(0);
-  }, [isOpen, markInForeground, release, showPage]);
+    untakeControl();
+    releaseControl();
+    setLeverage(DEFAULT_LEVERAGE);
+  }, [isOpen, releaseControl, untakeControl]);
 
-  useTimeout(stopBuffering, isBuffering ? MEDIA_WAIT_LIMIT_MS : undefined, [pageKey]);
-  useBackgroundMode(markInBackground, markInForeground, !isOpen);
-  useHistoryBack({ isActive: isOpen, onBack: onClose });
-
-  useEffect(() => (isOpen ? captureEscKeyListener(onClose) : undefined), [isOpen, onClose]);
-
-  // The arrows point at a side of the screen, so in a right-to-left language the left one goes forward
-  useEffect(() => (isOpen ? captureKeyboardListeners({
-    onLeft: lang.isRtl ? showNext : showPrevious,
-    onRight: lang.isRtl ? showPrevious : showNext,
-  }) : undefined), [isOpen, lang.isRtl, showNext, showPrevious]);
-
-  const handleSwipe = useLastCallback((e: Event, direction: SwipeDirection) => {
-    if (direction === SwipeDirection.Down) {
-      onClose();
-      return true;
-    }
-    if (direction === SwipeDirection.Up) return false;
-
-    const isForward = (direction === SwipeDirection.Left) !== lang.isRtl;
-    showPage(isForward ? index + 1 : index - 1);
-    return true;
-  });
-
+  // A tapped market opens once the stories have gone back into their button
   useEffect(() => {
-    if (!isOpen || !cardRef.current) return undefined;
+    if (shouldRender) return;
 
-    return captureEvents(cardRef.current, { excludedClosestSelector: 'button', onSwipe: handleSwipe });
-  }, [isOpen, handleSwipe]);
+    setHandoff(undefined);
+    const assetId = selectedAssetIdRef.current;
+    selectedAssetIdRef.current = undefined;
+    if (assetId) openFuturesMarket({ assetId });
+  }, [openFuturesMarket, shouldRender]);
 
-  // A screen reader announces the dialog once it takes the focus
-  useEffect(() => {
-    if (!isOpen) return undefined;
-
-    const card = cardRef.current!;
-    card.focus();
-
-    return trapFocus(card);
-  }, [isOpen]);
-
-  const handleTap = useLastCallback((e: React.MouseEvent) => {
-    const { left, width } = e.currentTarget.getBoundingClientRect();
-    const isLeftHalf = e.clientX < left + width / 2;
-
-    const isBackward = isLeftHalf !== lang.isRtl;
-    showPage(isBackward ? index - 1 : index + 1);
-  });
-
-  const longPressHandlers = useLongPress({
-    onStart: hold,
-    onEnd: release,
-    onClick: handleTap,
-    threshold: HOLD_THRESHOLD_MS,
-  });
-
-  const handleBackdropClick = useLastCallback((e: React.MouseEvent) => {
-    if (e.target === e.currentTarget) onClose();
-  });
-
-  function renderProgress() {
-    const duration = story?.duration ?? DEFAULT_DURATION_S;
-
-    return (
-      <div className={styles.progress}>
-        {PAGES.map(({ id }, barIndex) => (
-          <span key={id} className={styles.progressBar}>
-            {barIndex < index && <span className={styles.progressFill} />}
-            {barIndex === index && (
-              <span
-                key={pageKey}
-                className={buildClassName(styles.progressFill, styles.progressFillActive, isPaused && styles.paused)}
-                style={`--progress-duration: ${duration}s`}
-                onAnimationEnd={showNext}
-              />
-            )}
-          </span>
-        ))}
-      </div>
-    );
-  }
-
+  // A page that takes over from the previous one shows at once. Its copy stands over the pages, so a page change only
+  // fades the copy, and the page under it keeps the copy's room.
   function renderPage() {
     return (
       <div className={styles.page}>
-        {story && (
-          <StoryVideo
-            story={story}
-            isPlaying={!isHeld && !isInBackground}
-            isMotionDisabled={isMotionDisabled}
-            onReady={stopBuffering}
-            onWaiting={startBuffering}
-          />
-        )}
-        <div className={styles.content}>
-          <div className={styles.copy}>
-            <h2 id={pageTitleId} className={styles.title}>{lang(page.titleKey)}</h2>
-            <p className={styles.body}>{lang(page.bodyKey, { app_name: APP_NAME })}</p>
-          </div>
-          {index === FINALE_INDEX && (
-            <button type="button" className={styles.button} onClick={onClose}>
-              {lang('PerpsStoryViewMarkets')}
-            </button>
-          )}
-        </div>
+        <StoryScene
+          pageId={page.id}
+          isPaused={isPaused}
+          isMotionDisabled={isMotionDisabled}
+          patternStartTime={patternStartTime}
+          handoff={handoff}
+          noEntrance={Boolean(sourceMorph) && !hasLeftOpeningPage}
+          controls={controls}
+          onLayout={handleLayout}
+        />
+        {renderContent(index, leverage, 'room')}
       </div>
     );
   }
 
-  return (
-    <Portal>
-      <ShowTransition
-        className={buildClassName(styles.root, 'opacity-transition')}
-        isOpen={isOpen}
-        onClick={handleBackdropClick}
-      >
-        <div
-          ref={cardRef}
-          className={styles.card}
-          tabIndex={-1}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={pageTitleId}
-        >
-          <div className={styles.tapArea} {...longPressHandlers} />
-          <Transition activeKey={pageKey} name="semiFade" className={styles.pages}>
-            {renderPage()}
-          </Transition>
-          {renderProgress()}
-          <button type="button" className={styles.close} aria-label={lang('Close')} onClick={onClose}>
-            <i className="icon-close" aria-hidden />
-          </button>
+  function renderCopy(pageIndex: number, bodyLeverage: number, isShown: boolean) {
+    return renderContent(pageIndex, bodyLeverage, isShown ? 'shown' : 'leaving');
+  }
+
+  // The copy stands on the bottom edge of the room of the tallest copy. A page keeps the room of its copy unseen, and the
+  // copy shows over it, or fades out there once the page has been left.
+  function renderContent(pageIndex: number, bodyLeverage: number, kind: 'room' | 'leaving' | 'shown') {
+    const { titleKey } = PAGES[pageIndex];
+    const isFinale = pageIndex === FINALE_INDEX;
+    const isShown = kind === 'shown';
+
+    return (
+      <div className={buildClassName(styles.content, kind === 'room' && styles.contentRoom)} aria-hidden={!isShown}>
+        <div className={styles.copyRoom}>
+          {!isFinale && SCENE_PAGES.map((scenePage, i) => (
+            (i === LEVERAGE_INDEX ? ROOM_LEVERAGES : [undefined]).map((roomLeverage) => (
+              <div className={buildClassName(styles.copy, styles.roomCopy)} aria-hidden>
+                <div className={styles.title}>{lang(scenePage.titleKey)}</div>
+                <p className={styles.body}>{renderBody(i, roomLeverage)}</p>
+              </div>
+            ))
+          ))}
+          {isShown ? (
+            <div className={styles.copy}>
+              <h2 id={pageTitleId} className={styles.title} data-story-part="title">{lang(titleKey)}</h2>
+              <p className={styles.body} data-story-part="body">{renderBody(pageIndex, bodyLeverage)}</p>
+            </div>
+          ) : (
+            <div className={styles.copy}>
+              <div className={styles.title}>{lang(titleKey)}</div>
+              <p className={styles.body}>{renderBody(pageIndex, bodyLeverage)}</p>
+            </div>
+          )}
         </div>
-      </ShowTransition>
-    </Portal>
+        {isFinale && (
+          <button type="button" className={styles.button} tabIndex={isShown ? undefined : -1} onClick={onClose}>
+            {lang('PerpsStoryViewMarkets')}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  // The leverage text follows the leverage the user sets
+  function renderBody(pageIndex: number, bodyLeverage = DEFAULT_LEVERAGE) {
+    const { bodyKey } = PAGES[pageIndex];
+    if (pageIndex !== LEVERAGE_INDEX) return lang(bodyKey, { app_name: APP_NAME });
+
+    return lang(bodyKey, {
+      leverage: bodyLeverage,
+      position: formatUsd(MARGIN_USD * bodyLeverage, true),
+    }, undefined, bodyLeverage);
+  }
+
+  if (!shouldRender) return undefined;
+
+  return (
+    <StoryFrame player={player} labelId={pageTitleId} renderCopy={renderCopy}>
+      <Transition
+        activeKey={pageKey}
+        name={handoff || hasStartedOver ? 'none' : 'semiFade'}
+        className={styles.pages}
+        shouldCleanup
+      >
+        {renderPage()}
+      </Transition>
+    </StoryFrame>
   );
 }
 
 export default memo(withGlobal<OwnProps>((global): StateProps => ({
-  stories: global.perps.market?.onboarding?.stories,
   animationLevel: global.settings.animationLevel,
 }))(Stories));
-
-// Each page gets its own player, so the page that fades out keeps its clip while the next one starts
-const StoryVideo = memo(({
-  story, isPlaying, isMotionDisabled, onReady, onWaiting,
-}: {
-  story: ApiPerpsOnboardingStory;
-  isPlaying: boolean;
-  isMotionDisabled: boolean;
-  /** The clip shows frames, or it never will, so the progress need not wait for it */
-  onReady: NoneToVoidFunction;
-  onWaiting: NoneToVoidFunction;
-}) => {
-  const ref = useRef<HTMLVideoElement>();
-  const shouldPlay = isPlaying && !isMotionDisabled;
-
-  useEffect(() => {
-    const video = ref.current!;
-
-    if (shouldPlay) {
-      video.play().catch(onReady);
-    } else {
-      video.pause();
-    }
-  }, [shouldPlay, onReady]);
-
-  // Without motion the clip shows its last frame, where the picture is complete
-  const handleLoadedMetadata = useLastCallback(() => {
-    const video = ref.current!;
-    if (isMotionDisabled) video.currentTime = video.duration;
-  });
-
-  return (
-    <video
-      ref={ref}
-      className={styles.video}
-      src={story.url}
-      poster={story.preview}
-      preload="auto"
-      muted
-      playsInline
-      disablePictureInPicture
-      onLoadedMetadata={handleLoadedMetadata}
-      onPlaying={onReady}
-      onWaiting={onWaiting}
-      onError={onReady}
-    />
-  );
-});
-
-function findStory(stories: ApiPerpsOnboardingStory[] | undefined, index: number) {
-  return stories?.find(({ id }) => id === PAGES[index].id);
-}

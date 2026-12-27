@@ -3,6 +3,7 @@
  */
 
 import type * as tonAuth from '../chains/ton/auth';
+import type { createCardSync } from '../chains/ton/cardSync';
 import type * as tonDomains from '../chains/ton/domains';
 import type * as tonMfa from '../chains/ton/mfa';
 import type * as tonPolling from '../chains/ton/polling';
@@ -41,6 +42,7 @@ import type {
   ApiCheckTransactionDraftOptions,
   ApiCheckTransactionDraftResult,
   ApiFetchEstimateDieselResult,
+  ApiProviderPaymentProof,
   ApiSubmitGasfullTransferOptions,
   ApiSubmitGasfullTransferResult,
   ApiSubmitGaslessTransferOptions,
@@ -86,6 +88,7 @@ export interface ChainMfaSupport {
   installMfaExtension: typeof tonMfa.installMfaExtension;
   createRemoveMfaExtensionPayload: typeof tonMfa.createRemoveMfaExtensionPayload;
   resolveExtensionAddress: typeof tonMfa.resolveExtensionAddress;
+  fetchWalletExtensionState: typeof tonMfa.fetchWalletExtensionState;
   fetchMfaRecoveryState: typeof tonMfa.fetchMfaRecoveryState;
   startOrFinishMfaRecovery: typeof tonMfa.startOrFinishMfaRecovery;
   cancelMfaRecovery: typeof tonMfa.cancelMfaRecovery;
@@ -96,12 +99,15 @@ export interface ChainMfaSupport {
  * format (TON's 24-word scheme); chains using only BIP39 omit it. Method types mirror the TON contract.
  */
 export interface ChainNativeMnemonicSupport {
+  checkStoredWallet: typeof tonAuth.checkStoredWallet;
   generateMnemonic: typeof tonAuth.generateMnemonic;
   validateMnemonic: typeof tonAuth.validateMnemonic;
   getWalletFromMnemonic: typeof tonAuth.getWalletFromMnemonic;
 }
 
 export interface ChainSdk<T extends ApiChain> {
+  createCardSync?: typeof createCardSync;
+
   //
   // Activity history
   //
@@ -156,25 +162,28 @@ export interface ChainSdk<T extends ApiChain> {
   /**
    * Returns the chain-owned default BIP-39 derivation used for newly generated mnemonic wallets.
    * The returned path is a template and may contain `{index}`; callers should pass it back to
-   * `getWalletFromBip39Mnemonic` with `index: 0` for the first wallet. `label`, when present, must match
+   * `getWalletFromBip39Seed` with `index: 0` for the first wallet. `label`, when present, must match
    * the chain's own derivation variant name.
    */
   getDefaultDerivation(): ApiDerivation;
 
   /**
-   * Derives one or more wallets from a BIP-39 mnemonic for this chain.
+   * Derives one or more wallets for this chain from the BIP-39 seed of a mnemonic, which the caller derives once
+   * with `mnemonicToBip39Seed` and passes to every chain. The seed is as secret as the words: implementations
+   * must not keep it, or the keys they derive from it, after they return.
    *
    * When `derivation` is provided, the result is limited to that derivation. When it is omitted, chain
    * implementations may inspect known derivation variants and on-chain activity to find import candidates.
-   * `shouldSkipDiscovery` is only for freshly generated words: implementations should skip discovery/network
+   * `shouldSkipDiscovery` is for freshly generated words, and for seed import after the chain's discovery failed:
+   * it must stay offline. Implementations should skip discovery/network
    * lookups that exist to restore old wallets, including version/balance selection such as TON's
    * `pickBestWalletVersion`, and return the deterministic offline wallet for the supplied derivation.
    * Results are ordered by chain preference/discovery result and never return display errors;
    * unexpected failures are thrown.
    */
-  getWalletFromBip39Mnemonic(
+  getWalletFromBip39Seed(
     network: ApiNetwork,
-    mnemonic: string[],
+    seed: Uint8Array,
     derivation?: ApiDerivation,
     shouldSkipDiscovery?: boolean,
   ): MaybePromise<ApiWalletByChain[T][]>;
@@ -240,6 +249,8 @@ export interface ChainSdk<T extends ApiChain> {
   // Tokens
   //
 
+  /** Reads the precision of an uncatalogued token from its mint or contract */
+  fetchTokenDecimals(network: ApiNetwork, address: string): Promise<number>;
   /** Fetches the token info and only returns it */
   fetchToken(network: ApiNetwork, tokenAddress: string): Promise<ApiToken | { error: ApiAnyDisplayError }>;
 
@@ -422,7 +433,7 @@ export interface ChainSdk<T extends ApiChain> {
   }) => Promise<ApiSubmitNftTransferResult>;
 
   /**
-   * Checks ownership of NFT, currently used in MW NFT-cards flow
+   * Checks ownership of NFT, currently used in the My Wallet Cards flow
    */
   checkNftOwnership: (accountId: string, nftAddress: string) => Promise<boolean>;
 
@@ -451,6 +462,14 @@ export interface ChainSdk<T extends ApiChain> {
    * Chains that take no Perps deposits throw.
    */
   estimatePerpsDepositNetworkFee(network: ApiNetwork, address: string): Promise<bigint>;
+
+  /** Data and operator fees charged on top of execution gas for a direct deposit from a rollup. */
+  estimatePerpsOriginRollupFee?: (
+    accountId: string, to: string, tokenAddress: string | undefined, amount: bigint,
+  ) => Promise<bigint>;
+
+  /** Whether a signed payment recorded by `providerPayment` can still land on chain */
+  isProviderPaymentPending(network: ApiNetwork, proof: ApiProviderPaymentProof): Promise<boolean>;
 
   /** Fetches and parses a single NFT by its address (e.g. for deeplink viewing). Omitted by chains that lack it. */
   fetchNftByAddress?: (network: ApiNetwork, nftAddress: string) => Promise<ApiNft | undefined>;

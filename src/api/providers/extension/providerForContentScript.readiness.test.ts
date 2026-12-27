@@ -1,7 +1,7 @@
 import type { Storage } from '../../storages/types';
 
 import { createExtensionInterface } from '../../../util/createPostMessageInterface';
-import { actualStateVersion } from '../../common/helpers';
+import { actualStateVersion, LAST_STATE_VERSION_WITHOUT_SECRETS } from '../../common/stateVersion';
 import { getProtocolManager } from '../../dappProtocols';
 import { connectSite } from '../../extensionMethods/sites';
 import { withStorage } from '../../storages';
@@ -45,12 +45,20 @@ it('rejects cold restore while migration is incomplete without invoking the adap
 });
 
 it('rejects cold restore after a failed versioned migration without invoking the adapter', async () => {
-  const storage = createMemoryStorage({ stateVersion: actualStateVersion - 1, accounts: {} });
+  const storage = createMemoryStorage({ stateVersion: LAST_STATE_VERSION_WITHOUT_SECRETS - 1, accounts: {} });
 
   await expect(withStorage(storage, () => handler('tonConnect_reconnect', 'https://dapp.example', 2)))
     .rejects.toThrow('Open your wallet to finish updating it, then reconnect.');
   expect(reconnect).not.toHaveBeenCalled();
   expect(storage.setItem).not.toHaveBeenCalled();
+});
+
+it('preserves warm restore while only a migration that needs the secrets is pending', async () => {
+  const storage = createMemoryStorage({ stateVersion: LAST_STATE_VERSION_WITHOUT_SECRETS });
+
+  await expect(withStorage(storage, () => handler('tonConnect_reconnect', 'https://dapp.example', 4)))
+    .resolves.toEqual({ success: true });
+  expect(reconnect).toHaveBeenCalled();
 });
 
 it('preserves warm restore for a migration-ready profile', async () => {

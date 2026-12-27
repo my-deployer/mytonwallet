@@ -3,6 +3,7 @@ import {
   bufferFromBase64,
   bufferFromHex,
   bufferFromString,
+  hexFromArrayBuffer,
   hexFromByteArray,
   stringFromArrayBuffer,
 } from '../util/casting';
@@ -27,4 +28,8 @@ export async function decrypt(encrypted: string, key: CryptoKey, asArrayBuffer =
   const plaintextAb = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertextBuffer);
 
   return asArrayBuffer ? plaintextAb : stringFromArrayBuffer(plaintextAb);
+}
+
+export async function fingerprintEncryptedSecret(encryptedSecret: string) {
+  return hexFromArrayBuffer(await crypto.subtle.digest('SHA-256', bufferFromString(encryptedSecret)));
 }

@@ -88,10 +88,10 @@ build_install_and_launch_air() {
 
   local workspace="$ROOT_DIR/mobile/ios/App/App.xcworkspace"
   local app_bundle="$DERIVED_DATA_PATH/Build/Products/Debug-iphonesimulator/My Wallet_AirOnly.app"
-  echo "Building MyTonWallet_AirOnly for iOS Simulator..."
+  echo "Building MyWallet_AirOnly for iOS Simulator..."
   xcodebuild \
     -workspace "$workspace" \
-    -scheme MyTonWallet_AirOnly \
+    -scheme MyWallet_AirOnly \
     -configuration Debug \
     -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$DERIVED_DATA_PATH" \
@@ -116,7 +116,7 @@ cd "$ROOT_DIR"
   MOBILE_SDK_SKIP_IOS_LOCALIZATIONS=1 \
   npm run mobile:build:dev
 
-IOS_AGENT_BUNDLE="$ROOT_DIR/mobile/ios/App/App/Resources/MyTonWallet/JS/mytonwallet-sdk.js"
+IOS_AGENT_BUNDLE="$ROOT_DIR/mobile/ios/App/App/Resources/MyWallet/JS/mywallet-sdk.js"
 if ! grep -Fq "AGENT_API_URL = \"$AGENT_BASE_URL/api\"" "$IOS_AGENT_BUNDLE"; then
   echo "Air SDK was built without the required local Agent API URL" >&2
   exit 1

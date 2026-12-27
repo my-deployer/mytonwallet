@@ -770,8 +770,14 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
         // direct subviews inherit that mirror and need to counter it themselves.
         let isRTL = collectionView.effectiveUserInterfaceLayoutDirection == .rightToLeft
         let transform = isRTL ? CGAffineTransform(scaleX: -1, y: 1) : .identity
-        if actionsHostView?.transform != transform {
-            actionsHostView?.transform = transform
+        var actionsTransform = transform
+        if isRTL {
+            // Mirroring the inset row around its own center leaves the left and right margins swapped
+            let margins = view.layoutMargins
+            actionsTransform.tx = margins.right - margins.left
+        }
+        if actionsHostView?.transform != actionsTransform {
+            actionsHostView?.transform = actionsTransform
         }
         if headerContainerView.transform != transform {
             headerContainerView.transform = transform
@@ -1344,8 +1350,13 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
         isCommittingAccount = true
         walletAssetsVC?.prepareAccountTransition(animated: animated)
         UIView.performWithoutAnimation {
-            // Scrolling may request offscreen rows from the still-displayed account.
-            scrollToTop(animated: false)
+            if tokensSectionDataProvider.accountId != accountId {
+                // Scrolling may request offscreen rows from the still-displayed account
+                scrollToTop(animated: false)
+            } else if headerViewModel.state == .expanded {
+                // Removing placeholders can clamp the offset before `scrollViewWillEndDragging` applies the inset
+                collectionView.contentInset.top = expansionInset
+            }
             if activatesAccount {
                 AccountStore.activateAccountInteractively(accountId: accountId)
                 AccountThemeObserver.shared.apply(animated: false)

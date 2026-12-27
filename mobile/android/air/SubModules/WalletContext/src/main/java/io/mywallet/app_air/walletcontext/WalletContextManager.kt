@@ -29,6 +29,18 @@ interface WalletContextManagerDelegate {
     fun restartApp()
     fun getAddAccountVC(network: MBlockchainNetwork): Any
     fun getWalletAddedVC(isNew: Boolean, importedAccountsCount: Int = 1): Any
+
+    /**
+     * The first screen of creating a wallet from [words] next to existing ones, with [title] over its passcode check.
+     * [onWalletCreated] runs once the wallet is saved, with the flow still open, and closes it.
+     */
+    fun getCreateWalletVC(
+        network: MBlockchainNetwork,
+        words: Array<String>,
+        title: String,
+        onWalletCreated: (accountId: String) -> Unit
+    ): Any
+
     fun getWordCheckVC(
         network: MBlockchainNetwork,
         words: Array<String>,
@@ -37,6 +49,9 @@ interface WalletContextManagerDelegate {
     ): Any
 
     fun getImportLedgerVC(network: MBlockchainNetwork): Any
+
+    /** Adds the chain's wallet of the connected Ledger to the Ledger account, then calls `onDone` */
+    fun getAddLedgerChainVC(accountId: String, chain: String, onDone: () -> Unit): Any
     fun getAddViewAccountVC(network: MBlockchainNetwork): Any
 
     fun getWalletsTabsVC(viewMode: MWalletSettingsViewMode): Any

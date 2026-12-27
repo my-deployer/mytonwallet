@@ -1,11 +1,12 @@
 import React, { type ElementRef, memo } from '../../../../lib/teact/teact';
 
 import type { ApiBackendConfig } from '../../../../api/types/backend';
+import type { CardController } from '../../../../util/card/types';
 import type { DropdownItem } from '../../../ui/Dropdown';
 
 import buildClassName from '../../../../util/buildClassName';
 
-import NewYearGarland from '../../../mintCard/NewYearGarland';
+import NewYearGarlandAsync from '../../../mintCard/NewYearGarlandAsync';
 import ValentineDecoration from '../../../mintCard/ValentineDecoration';
 import WithContextMenu from '../../../ui/WithContextMenu';
 
@@ -13,6 +14,9 @@ import styles from './Card.module.scss';
 
 interface OwnProps {
   animationLevel: number;
+  isPaused?: boolean;
+  isLightCard?: boolean;
+  controller: CardController;
   seasonalTheme?: ApiBackendConfig['seasonalTheme'];
   isSeasonalThemingDisabled?: boolean;
   seasonalContextMenuItems: DropdownItem<'disable'>[];
@@ -21,6 +25,9 @@ interface OwnProps {
 
 function SeasonalTheming({
   animationLevel,
+  isPaused,
+  isLightCard,
+  controller,
   seasonalTheme,
   isSeasonalThemingDisabled,
   seasonalContextMenuItems,
@@ -40,14 +47,20 @@ function SeasonalTheming({
         items={seasonalContextMenuItems}
         onItemClick={onDisableSeasonalTheming}
       >
-        {(menuProps) => (
+        {(menuProps, isMenuOpen) => (
           <div
             ref={menuProps.ref as ElementRef<HTMLDivElement>}
             onMouseDown={menuProps.onMouseDown}
             onContextMenu={menuProps.onContextMenu}
             className={buildClassName(styles.seasonalGarland, menuProps.className)}
           >
-            <NewYearGarland animationLevel={animationLevel} />
+            <NewYearGarlandAsync
+              animationLevel={animationLevel}
+              isPaused={isPaused}
+              isLightCard={isLightCard}
+              isMenuOpen={isMenuOpen}
+              controller={controller}
+            />
           </div>
         )}
       </WithContextMenu>

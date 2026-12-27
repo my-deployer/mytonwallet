@@ -1,5 +1,6 @@
 import Foundation
 import UIUniversalSearch
+import UniversalSearchCore
 import WalletContext
 import WalletCore
 import WalletCoreTypes
@@ -24,15 +25,16 @@ public enum UniversalSearchFeatureRoute: Sendable {
     case agent(query: String?, entryPoint: ApiAgentV2EntryPoint = .agentTab)
     case agentSupport
     case website(url: URL, title: String?)
+    case appLink(URL)
     case google(query: String)
 }
 
 extension UniversalSearchFeatureRoute {
-    /// The text that opening the route sends to a website
+    /// The text that opening the route sends to a website or an app
     var sentText: String? {
         switch self {
         case .google(let query): query
-        case .website(let url, _), .application(let url, _, _): url.absoluteString
+        case .website(let url, _), .application(let url, _, _), .appLink(let url): url.absoluteString
         default: nil
         }
     }
@@ -43,7 +45,7 @@ public enum UniversalSearchWalletAction: String, CaseIterable, Sendable {
     case send
     case swap
     case earn
-    case buyWithCard = "buy-with-card"
+    case buyWithCard
     case sell
     case scan
 }
@@ -64,15 +66,18 @@ public struct UniversalSearchPresentation {
     public let sections: [UniversalSearchSection]
     public let preselectedItemID: String?
     public let routesByItemID: [String: UniversalSearchFeatureRoute]
+    let failedLookupsByItemID: [String: SearchLookup]
 
-    public init(
+    init(
         sections: [UniversalSearchSection],
         preselectedItemID: String?,
-        routesByItemID: [String: UniversalSearchFeatureRoute]
+        routesByItemID: [String: UniversalSearchFeatureRoute],
+        failedLookupsByItemID: [String: SearchLookup] = [:]
     ) {
         self.sections = sections
         self.preselectedItemID = preselectedItemID
         self.routesByItemID = routesByItemID
+        self.failedLookupsByItemID = failedLookupsByItemID
     }
 
     public static let empty = UniversalSearchPresentation(

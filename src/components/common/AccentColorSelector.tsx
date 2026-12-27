@@ -78,7 +78,7 @@ function AccentColorSelector({
     } else if (colorIndex === undefined) {
       clearAccentColorFromNft();
     } else {
-      installAccentColorFromNft({ nft: nftByColorIndexes[colorIndex] });
+      installAccentColorFromNft({ nft: nftByColorIndexes[colorIndex], accentColorIndex: colorIndex });
     }
   });
 

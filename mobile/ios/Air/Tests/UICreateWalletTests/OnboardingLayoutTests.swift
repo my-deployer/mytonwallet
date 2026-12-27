@@ -33,8 +33,8 @@ final class OnboardingLayoutTests: XCTestCase {
             passcode,
             ConfirmPasscodeVC(onCompletion: { _ in }, setPasscodeVC: passcode, selectedPasscode: "0000"),
             ActivateBiometricVC(biometryType: .face, authorizationToken: "fixture", onCompletion: { _ in }),
-            LedgerAddAccountVC(model: LedgerAddAccountModel(), autoStart: false),
-            LedgerSelectWalletsVC(model: LedgerAddAccountModel()),
+            LedgerAddAccountVC(model: LedgerAddAccountModel(mode: .addAccount(network: .mainnet)), autoStart: false),
+            LedgerSelectWalletsVC(model: LedgerAddAccountModel(mode: .addAccount(network: .mainnet))),
             AppLockUnlockVC(mode: .launch, onDone: { _ in }, onSignOutRequested: {}),
             AppLockUnlockVC(mode: .app, onDone: { _ in }, onSignOutRequested: {}),
         ]

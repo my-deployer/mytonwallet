@@ -235,10 +235,13 @@ let package = Package(
             resources: [.copy("Resources/legacyTokenIds.json")],
             swiftSettings: sharedSwiftSettings
         ),
+        .binaryTarget(name: "NativeDictation", path: ".build/NativeDictation.xcframework"),
         .target(
             name: "WalletCore",
             dependencies: [
+                "NativeDictation",
                 "NativeEnclave",
+                "WReachability",
                 "WalletContext",
                 "WalletCoreTypes",
                 "WalletKeychain",
@@ -292,6 +295,7 @@ let package = Package(
                 .process("AgentEdgeGlow/AgentEdgeGlow.metal"),
                 .process("AgentFieldGlow/AgentFieldGlow.metal"),
                 .process("QuantumOrb/QuantumOrb.metal"),
+                .process("Success/SolidAsset.metal"),
                 .process("TelegramAmount/TelegramAmount.metal"),
                 .process("DustEffect/DustEffectShaders.metal"),
                 .process("DustEffect/DustFluidShaders.metal"),
@@ -538,6 +542,7 @@ let package = Package(
                 "WalletContext",
                 "WalletCore",
                 .product(name: "Perception", package: "swift-perception"),
+                .product(name: "SwiftNavigation", package: "swift-navigation"),
                 .product(name: "GraphKit", package: "GraphKit"),
             ]
         ),
@@ -606,6 +611,9 @@ let package = Package(
                 .product(name: "SwiftNavigation", package: "swift-navigation"),
                 .product(name: "UIKitNavigation", package: "swift-navigation"),
                 .product(name: "SwiftUIIntrospect", package: "swiftui-introspect"),
+            ],
+            resources: [
+                .process("YearRecap/Glass/Glass.metal"),
             ]
         ),
         airTarget(
@@ -681,13 +689,16 @@ let package = Package(
                 "UIHome",
                 "UIBrowser",
                 "UIUniversalSearch",
+                "UniversalSearchCore",
                 "UniversalSearchFeature",
+                "UniversalSearchWalletCore",
                 .product(name: "SwiftNavigation", package: "swift-navigation"),
                 "UIPasscode",
                 "ProtectedAction",
                 "UIProtectedAction",
                 "UIDapp",
                 "UICreateWallet",
+                "Ledger",
             ]
         ),
         airTestTarget(
@@ -714,6 +725,7 @@ let package = Package(
             "AirSearchIntegrationTests",
             dependencies: [
                 .product(name: "Dependencies", package: "swift-dependencies"),
+                .product(name: "IssueReportingTestSupport", package: "xctest-dynamic-overlay"),
                 "AirAsFramework",
                 "UIComponents",
                 "UIAssets",
@@ -743,6 +755,7 @@ let package = Package(
             "UniversalSearchFeatureTests",
             dependencies: [
                 "UIComponents",
+                "UIInAppBrowser",
                 "UIUniversalSearch",
                 "UniversalSearchCore",
                 "UniversalSearchFeature",
@@ -832,6 +845,7 @@ let package = Package(
             dependencies: [
                 "Ledger",
                 "WalletContext",
+                "WalletCore",
                 .product(name: "BleTransport", package: "hw-transport-ios-ble"),
             ]
         ),
@@ -859,6 +873,7 @@ let package = Package(
         airTestTarget(
             "UIPortfolioTests",
             dependencies: [
+                .product(name: "IssueReportingTestSupport", package: "xctest-dynamic-overlay"),
                 "UIPortfolio",
                 "WalletCore",
                 "WalletResources",

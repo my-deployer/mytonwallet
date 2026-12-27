@@ -100,6 +100,8 @@ final class TokenSendModel: Sendable {
     private(set) var maximumFailure: TokenSendMaxFailure?
     private(set) var tokenSelectionSource: TokenSelectionSource
     var didConfirmDomainScamWarning = false
+    /// Turns on as well when a scanned code fills the form
+    private(set) var requiresPasscode: Bool
 
     init(
         accountContext: AccountContext,
@@ -198,6 +200,7 @@ final class TokenSendModel: Sendable {
             configuration.initialComment
         )
         self.binaryPayload = configuration.binaryPayload
+        self.requiresPasscode = configuration.requiresPasscode
         self.maximumAmount = accountContext.balances[initialToken.tokenId]
 
         recipient.onScanResult = { [weak self] result in
@@ -304,8 +307,15 @@ final class TokenSendModel: Sendable {
                 binaryPayload: binaryPayload,
                 isMessageEncrypted: encryptedMessageInput
             ),
-            stateInit: configuration.stateInit
+            stateInit: configuration.stateInit,
+            isAmountExact: isAmountExact
         )
+    }
+
+    /// A provider's amount is sent as it is, so it is never lowered to fit
+    /// the fee, which would underpay the provider
+    private var isAmountExact: Bool {
+        configuration.mode == .sellToMoonpay
     }
 
     var currentDraftSnapshot: TokenSendDraftSnapshot? {
@@ -438,11 +448,14 @@ final class TokenSendModel: Sendable {
         if shouldShowMultisigWarning {
             return .unavailable(.multisigWarning)
         }
+        if balanceStatus == .insufficientFee {
+            if offersMaximum {
+                return .selectMaximum
+            }
+            return .unavailable(.insufficientFee)
+        }
         if shouldShowGasWarning {
             return .unavailable(.gasWarning)
-        }
-        if balanceStatus == .insufficientFee {
-            return .unavailable(.insufficientFee)
         }
         guard snapshot.isAccepted else {
             return .unavailable(.draftRejected)
@@ -451,6 +464,32 @@ final class TokenSendModel: Sendable {
             return .unavailable(.unresolvedRecipient)
         }
         return .continueToReview
+    }
+
+    /// Whether Max is offered in place of a typed amount that fits the
+    /// balance but not together with the fee, where Max is the full balance
+    /// and pays its own fee. The amount stays as typed until the user takes
+    /// the offer, as a full-balance send also takes whatever arrives before
+    /// it executes. A provider's amount and a contract call are never
+    /// offered one.
+    private var offersMaximum: Bool {
+        guard configuration.mode == .send,
+              binaryPayload == nil,
+              configuration.stateInit == nil,
+              let amount = amountInput.amount,
+              amountInput.intent == .exact(amount),
+              let balance = environment.tokenBalance,
+              let maximumAmount,
+              amount < maximumAmount,
+              let fullFee = getFullTransferFee(
+                  currentDraft?.explainedFee?.fullFee?.terms,
+                  tokenId: environment.asset.tokenId
+              ),
+              fullFee < balance,
+              amount + fullFee > balance else {
+            return false
+        }
+        return true
     }
 
     var isAllowSuspiciousActions: Bool {
@@ -823,7 +862,8 @@ final class TokenSendModel: Sendable {
         if case .exact = amountInput.intent {
             isReconcilingMaximum = false
         }
-        if let amount = amountInput.amount,
+        if !isAmountExact,
+           let amount = amountInput.amount,
            amountInput.intent == .exact(amount),
            let balance = environment.tokenBalance,
            let nextMaximum,
@@ -929,6 +969,7 @@ final class TokenSendModel: Sendable {
         case .address(let address, _):
             recipient.textFieldInput = address
         }
+        requiresPasscode = true
     }
 
     private func switchToCompatibleTokenIfNeeded(

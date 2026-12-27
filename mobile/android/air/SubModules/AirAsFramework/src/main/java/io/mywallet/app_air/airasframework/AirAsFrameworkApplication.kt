@@ -32,6 +32,9 @@ import io.mywallet.app_air.walletcontext.secureStorage.WSecureStorage
 import io.mywallet.app_air.walletcontext.sqlStorage.WSQLStorage
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
+import io.mywallet.app_air.walletcore.pushNotifications.AirPushNotifications
+import io.mywallet.app_air.walletcore.pushNotifications.NewsExperiment
+import io.mywallet.app_air.walletcore.pushNotifications.WalletNotificationChannels
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ActivityStore
 import io.mywallet.app_air.walletcore.stores.BalanceStore
@@ -137,6 +140,13 @@ class AirAsFrameworkApplication {
 
             val langCode = WGlobalStorage.getLangCode()
             LocaleController.init(applicationContext, langCode)
+            WalletNotificationChannels.ensure(applicationContext)
+            AirPushNotifications.onStorageReady()
+            if (!ApplicationContextHolder.isGramWallet) {
+                NewsExperiment.ensureChannel(
+                    applicationContext
+                )
+            }
 
             t = System.currentTimeMillis()
             val imageDecoderConfig = ImageDecoderConfig.newBuilder()

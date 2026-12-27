@@ -29,8 +29,10 @@
 
 .tokenActivity {
   width: 100%;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
   background: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .tabsContainer {
@@ -55,9 +57,11 @@
   align-items: center;
   justify-content: flex-start;
 
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   background: var(--color-background-first);
+
+  corner-shape: squircle;
 
   @include mixins.respond-below(xs) {
     @supports (padding-bottom: var(--safe-area-bottom)) {
@@ -212,8 +216,11 @@
   .slides {
     flex: 1 0 auto;
     align-items: stretch;
+
     max-width: v.$landscapeBlockMaxWidth;
-    border-radius: 0 0 var(--border-radius-default) var(--border-radius-default);
+    border-radius: 0 0 var(--border-radius-block) var(--border-radius-block);
+
+    corner-shape: squircle;
 
     @include mixins.adapt-margin-to-scrollbar(1rem);
   }

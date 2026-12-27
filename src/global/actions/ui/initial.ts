@@ -1,8 +1,7 @@
 import type {
   Account, AccountSettings, AccountState, ToastType,
 } from '../../types';
-import { ApiCommonError } from '../../../api/types';
-import { AppState, AuthState } from '../../types';
+import { AppState, AuthState, SwapState, TransferState } from '../../types';
 
 import {
   DEFAULT_TRANSFER_TOKEN_ID,
@@ -15,24 +14,28 @@ import { requestMutation } from '../../../lib/fasterdom/fasterdom';
 import { parseAccountId } from '../../../util/account';
 import { resetAgentV2LocalState } from '../../../util/agent/agentV2LocalState';
 import clearLegacyAgentStorage from '../../../util/agent/clearLegacyAgentStorage';
+import { clearLegacyCaches } from '../../../util/cacheApi';
 import {
   getDeeplinkFromLocation,
   processDeeplink,
   processDeeplinkAfterInit,
   processDeeplinkAfterSignIn,
 } from '../../../util/deeplink';
+import { getIsWalletStorageActive } from '../../../util/electronWalletStorage';
 import { clearIndexedDbLossEvidence } from '../../../util/indexedDbLoss';
 import { omit } from '../../../util/iteratees';
 import { clearPreviousLangpacks, getTranslation, setLanguage } from '../../../util/langProvider';
 import { logDebugError } from '../../../util/logs';
 import { initializeSounds } from '../../../util/notificationSound';
+import { requestPersistentStorage } from '../../../util/storagePersistence';
 import switchAnimationLevel from '../../../util/switchAnimationLevel';
 import switchTheme, { setStatusBarStyle } from '../../../util/switchTheme';
 import { initTelegramWithGlobal } from '../../../util/telegram';
 import { IS_ELECTRON, setupDocumentEnvironment } from '../../../util/windowEnvironment';
 import { callApi, callApiWithThrow } from '../../../api';
 import { enclave } from '../../../enclave';
-import { errorCodeToMessage, errorCodeToTitle } from '../../helpers/errors';
+import { removeAccountsAndSecrets } from '../../helpers/accountSecrets';
+import { errorCodeToMessage, errorCodeToTitle, getWalletSaveErrorMessage } from '../../helpers/errors';
 import { resumeDappConnectAfterWalletCreation } from '../../helpers/resumeDappConnectAfterWalletCreation';
 import { isErrorTransferResult } from '../../helpers/transfer';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
@@ -41,9 +44,10 @@ import {
   removeFuturesActivities,
   updateCurrentAccountId,
   updateCurrentAccountState,
+  updateCurrentSwap,
   updateSettings,
 } from '../../reducers';
-import { createAccountsFromGlobal, updateAuth } from '../../reducers/misc';
+import { createAccountsFromGlobal, omitAccountData, updateAuth } from '../../reducers/misc';
 import {
   selectCurrentAccountId,
   selectCurrentAccountState,
@@ -78,6 +82,7 @@ addActionHandler('afterInit', (global, actions) => {
   setStatusBarStyle();
   void setLanguage(langCode);
   clearPreviousLangpacks();
+  void clearLegacyCaches();
   processDeeplinkAfterInit();
 
   if (IS_TELEGRAM_APP) {
@@ -107,6 +112,8 @@ addActionHandler('afterInit', (global, actions) => {
 });
 
 addActionHandler('afterSignIn', (global, actions) => {
+  void requestPersistentStorage();
+
   const { global: nextGlobal, switchedAccountId } = resumeDappConnectAfterWalletCreation(global);
 
   setGlobal({ ...nextGlobal, appState: AppState.Main });
@@ -122,10 +129,9 @@ addActionHandler('afterSignIn', (global, actions) => {
   }, ANIMATION_DELAY_MS);
 });
 
-addActionHandler('afterSignOut', async (global, actions, payload) => {
+addActionHandler('afterSignOut', (global, actions, payload) => {
   if (payload?.shouldReset) {
     resetAgentV2LocalState();
-    await enclave.reset();
     actions.resetApiSettings({ areAllDisabled: true });
 
     void clearLegacyAgentStorage();
@@ -165,6 +171,8 @@ addActionHandler('selectToken', (global, actions, { tokenId } = {}) => {
 
   const currentActivityToken = selectCurrentAccountState(global)?.currentTokenId;
   const { tokenInId, tokenOutId } = global.currentSwap;
+  const isTransferOpen = global.currentTransfer.state !== TransferState.None;
+  const isSwapOpen = global.currentSwap.state !== SwapState.None;
 
   // The pair of a swap opened from a token screen must not carry over to a swap opened elsewhere
   if (
@@ -172,12 +180,16 @@ addActionHandler('selectToken', (global, actions, { tokenId } = {}) => {
     && currentActivityToken !== tokenId
     && (tokenInId === currentActivityToken || tokenOutId === currentActivityToken)
   ) {
-    actions.setDefaultSwapParams({ withResetAmount: true });
+    if (isSwapOpen) {
+      global = updateCurrentSwap(global, { isPairOutdated: true }, true);
+    } else {
+      actions.setDefaultSwapParams({ withResetAmount: true });
+    }
   }
 
-  if (tokenId) {
+  if (tokenId && !isTransferOpen) {
     actions.changeTransferToken({ tokenId });
-  } else {
+  } else if (!isTransferOpen) {
     const shouldResetTransfer = (
       global.currentTransfer.tokenId === currentActivityToken
       && global.currentTransfer.tokenId !== DEFAULT_TRANSFER_TOKEN_ID
@@ -236,6 +248,8 @@ addActionHandler('dismissToast', (global) => {
 });
 
 addActionHandler('showSuccessToast', (global, actions, payload) => {
+  if (global.isAppLockActive) return undefined;
+
   return {
     ...global,
     successToast: {
@@ -310,21 +324,28 @@ addActionHandler('signOut', async (global, actions, payload) => {
     ? [] : Object.keys(selectNetworkAccountsMemoized(otherNetwork, global.accounts?.byId)!);
 
   if (isFromAllAccounts || accountIds.length === 1) {
+    if (!otherNetworkAccountIds.length && getIsWalletStorageActive()) {
+      const { cleanUpWalletCopiesBeforeExit } = await import('../../../util/electronWalletDesktop');
+      await cleanUpWalletCopiesBeforeExit();
+    }
+
     try {
       if (otherNetworkAccountIds.length) {
-        await callApiWithThrow('removeNetworkAccounts', network);
+        await removeAccountsAndSecrets(accountIds, () => callApiWithThrow('removeNetworkAccounts', network));
       } else {
-        await callApiWithThrow('resetAccounts');
+        const allAccountIds = Object.keys(global.accounts!.byId);
+        await removeAccountsAndSecrets(allAccountIds, () => callApiWithThrow('resetAccounts'), true);
       }
-    } catch {
-      actions.showError({ error: ApiCommonError.Unexpected });
+    } catch (err) {
+      logDebugError('signOut', err);
+      actions.showDialog({
+        message: getWalletSaveErrorMessage(err),
+        isInAppLock: getGlobal().isAppLockActive,
+      });
       return;
     }
-    actions.deleteAllNotificationAccounts({
-      accountIds: otherNetworkAccountIds.length ? accountIds : Object.keys(global.accounts!.byId),
-    });
     if (otherNetworkAccountIds.length) {
-      global = getGlobal();
+      global = omitAccountData(getGlobal(), accountIds);
 
       const nextAccountId = otherNetworkAccountIds[0];
       const accountsById = Object.entries(global.accounts!.byId).reduce((byId, [accountId, account]) => {
@@ -358,13 +379,16 @@ addActionHandler('signOut', async (global, actions, payload) => {
         byAccountId,
         settings: {
           ...global.settings,
+          // `switchAccount` changes nothing when the SDK cannot activate the next account. So the network is set
+          // here, together with the account.
+          isTestnet: otherNetwork === 'testnet',
           byAccountId: settingsById,
         },
       };
 
       setGlobal(global);
 
-      actions.switchAccount({ accountId: nextAccountId, newNetwork: otherNetwork });
+      actions.switchAccount({ accountId: nextAccountId });
       actions.closeSettings();
       actions.afterSignOut();
     } else {
@@ -387,19 +411,18 @@ addActionHandler('signOut', async (global, actions, payload) => {
       : undefined;
 
     try {
-      await callApiWithThrow('removeAccount', removingAccountId, nextAccountId, nextNewestActivityTimestamps);
-    } catch {
-      actions.showError({ error: ApiCommonError.Unexpected });
+      await removeAccountsAndSecrets([removingAccountId], () => (
+        callApiWithThrow('removeAccount', removingAccountId, nextAccountId, nextNewestActivityTimestamps)
+      ));
+    } catch (err) {
+      logDebugError('signOut', err);
+      actions.showError({ error: getWalletSaveErrorMessage(err) });
       return;
     }
-    await enclave.removeSecret(removingAccountId);
-    actions.deleteAllNotificationAccounts({ accountIds: [removingAccountId] });
 
-    global = getGlobal();
+    global = omitAccountData(getGlobal(), [removingAccountId]);
 
     const accountsById = omit(global.accounts!.byId, [removingAccountId]);
-    const byAccountId = omit(global.byAccountId, [removingAccountId]);
-    const settingsByAccountId = omit(global.settings.byAccountId, [removingAccountId]);
 
     if (nextAccountId !== undefined) {
       global = updateCurrentAccountId(global, nextAccountId);
@@ -411,11 +434,6 @@ addActionHandler('signOut', async (global, actions, payload) => {
       accounts: {
         ...global.accounts!,
         byId: accountsById,
-      },
-      byAccountId,
-      settings: {
-        ...global.settings,
-        byAccountId: settingsByAccountId,
       },
     };
 
@@ -471,6 +489,5 @@ async function tryAutoImportTestMnemonic(actions: any) {
   setGlobal(nextGlobal);
 
   void callApi('activateAccount', firstAccount.accountId);
-  actions.tryAddNotificationAccount({ accountId: firstAccount.accountId });
   actions.afterSignIn();
 }

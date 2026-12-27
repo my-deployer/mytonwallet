@@ -3,12 +3,16 @@ import './global/init';
 import './util/handleError';
 import './util/bigintPatch';
 
+import type { VirtualElement } from './lib/teact/teact';
 import React from './lib/teact/teact';
 import TeactDOM from './lib/teact/teact-dom';
-import { getActions, getGlobal } from './global';
+import { getActions, getGlobal, getPromiseActions } from './global';
+
+import type { ElectronStorageNotices } from './util/electronWalletStartup';
 
 import {
   DEBUG, IS_EXPLORER, IS_TELEGRAM_APP, SHOULD_RENDER_TEST_IDS, STRICTERDOM_ENABLED, THEME_DEFAULT,
+  WALLET_STORAGE_MARK_KEY,
 } from './config';
 import { requestMutation } from './lib/fasterdom/fasterdom';
 import { enableStrict } from './lib/fasterdom/stricterdom';
@@ -22,6 +26,7 @@ import { initFocusScrollController } from './util/focusScroll';
 import { forceLoadFonts } from './util/fonts';
 import { probeIndexedDb } from './util/indexedDbLoss';
 import { logDebug, logSelfXssWarnings } from './util/logs';
+import { pause } from './util/schedulers';
 import { checkStorageEngine, flushStorageEngineMark } from './util/storageEngineGuard';
 import switchTheme from './util/switchTheme';
 import { initTelegramApp } from './util/telegram';
@@ -29,7 +34,10 @@ import {
   IS_ELECTRON, IS_ELECTRON_ENGINE, IS_LEDGER_EXTENSION_TAB, setupDocumentEnvironment,
 } from './util/windowEnvironment';
 
+import { preloadCardArtwork } from './hooks/useCardArtwork';
+
 import App from './components/App';
+import ElectronHeader from './components/electron/ElectronHeader';
 import StorageGuardScreen from './components/StorageGuardScreen';
 
 import './styles/index.scss';
@@ -81,25 +89,48 @@ void (async () => {
   const storageEngineCheck = IS_ELECTRON_ENGINE ? await checkStorageEngine() : 'passed';
 
   if (storageEngineCheck !== 'passed') {
-    requestMutation(() => {
-      switchTheme(THEME_DEFAULT);
-      setupDocumentEnvironment();
-
-      // Without `is-rendered` the fallback script takes the page for one that failed to start
-      document.documentElement.classList.add('is-rendered');
-
-      TeactDOM.render(<StorageGuardScreen reason={storageEngineCheck} />, document.getElementById('root')!);
-    });
-
+    renderInsteadOfApp(<StorageGuardScreen reason={storageEngineCheck} />);
     return;
   }
 
   await flushStorageEngineMark();
 
-  await probeIndexedDb(window.electron?.restoreStorage);
+  let electronNotices: ElectronStorageNotices | undefined;
+  if (IS_ELECTRON) {
+    const { startElectronWalletStorage, WalletStorageGuard } = await import('./util/electronWalletDesktop');
+    const electronStart = await startElectronWalletStorage(() => renderInsteadOfApp(<ElectronHeader withTitle />));
 
-  await prepareTokenIdMigration();
-  getActions().init();
+    if ('screen' in electronStart) {
+      const { screen } = electronStart;
+      if (screen.reason === 'walletStorageDamaged') {
+        renderInsteadOfApp(<WalletStorageGuard damagedCopyPaths={screen.damagedCopyPaths} />);
+      } else {
+        renderInsteadOfApp(<StorageGuardScreen reason={screen.reason} />);
+      }
+      return;
+    }
+
+    if ('isSwitchingProfile' in electronStart) return;
+
+    electronNotices = electronStart.notices;
+  } else if (IS_ELECTRON_ENGINE && localStorage.getItem(WALLET_STORAGE_MARK_KEY)) {
+    renderInsteadOfApp(<StorageGuardScreen reason="walletStorageUnavailable" />);
+    return;
+  } else {
+    await probeIndexedDb();
+  }
+
+  try {
+    await prepareTokenIdMigration();
+    await getPromiseActions().init();
+  } catch {
+    renderInsteadOfApp(<StorageGuardScreen reason="walletStorageUnavailable" />);
+    return;
+  }
+
+  const { currentAccountId, settings } = getGlobal();
+  const card = currentAccountId && settings.byAccountId[currentAccountId]?.cardBackgroundNft;
+  const artwork = card && preloadCardArtwork(card);
 
   // Connecting to the API from remote tabs creates excessive polling in the API.
   // The remote tab doesn't need the API anyway.
@@ -113,6 +144,9 @@ void (async () => {
     // eslint-disable-next-line no-console
     console.log('>>> START INITIAL RENDER');
   }
+
+  // Give a cached card a few frames to decode before the first paint. A cache miss must not hold up startup.
+  if (artwork) await Promise.race([artwork, pause(50)]);
 
   requestMutation(() => {
     TeactDOM.render(
@@ -129,6 +163,14 @@ void (async () => {
     console.log('>>> FINISH INITIAL RENDER');
   }
 
+  if (electronNotices?.hasSwitchFailed) {
+    getActions().showError({ error: '$auto_updates_switch_failed' });
+  }
+
+  if (electronNotices?.repairError) {
+    getActions().showError({ error: electronNotices.repairError });
+  }
+
   document.addEventListener('dblclick', () => {
     // eslint-disable-next-line no-console
     console.warn('GLOBAL STATE', getGlobal());
@@ -138,3 +180,15 @@ void (async () => {
     logSelfXssWarnings();
   }
 })();
+
+function renderInsteadOfApp(screen: VirtualElement) {
+  requestMutation(() => {
+    switchTheme(THEME_DEFAULT);
+    setupDocumentEnvironment();
+
+    // Without `is-rendered` the fallback script takes the page for one that failed to start
+    document.documentElement.classList.add('is-rendered');
+
+    TeactDOM.render(screen, document.getElementById('root')!);
+  });
+}

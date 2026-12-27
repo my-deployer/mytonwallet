@@ -26,6 +26,26 @@ public struct SearchSignalContribution: Codable, Hashable, Sendable {
     }
 }
 
+/// Results a source gives in its own order. The documents may come from other sources.
+public struct SearchEntityList: Codable, Hashable, Sendable {
+    public enum Purpose: String, Codable, Hashable, Sendable {
+        case recent
+        case trending
+        /// Matched by the source itself, so their texts need not match the query
+        case matched
+    }
+
+    public let purpose: Purpose
+    public let sectionID: SearchSectionID
+    public let entityIDs: [SearchEntityID]
+
+    public init(_ purpose: Purpose, in sectionID: SearchSectionID, _ entityIDs: [SearchEntityID]) {
+        self.purpose = purpose
+        self.sectionID = sectionID
+        self.entityIDs = entityIDs
+    }
+}
+
 /// A provider's complete current contribution, not a delta.
 ///
 /// A source may contribute authoritative documents, signals for documents owned
@@ -40,6 +60,7 @@ public struct UniversalSearchSourceSnapshot: Codable, Hashable, Sendable {
     public let staleUntil: Date?
     public let documents: [SearchDocument]
     public let signalContributions: [SearchSignalContribution]
+    public let lists: [SearchEntityList]
 
     public init(
         sourceID: SearchSourceID,
@@ -49,7 +70,8 @@ public struct UniversalSearchSourceSnapshot: Codable, Hashable, Sendable {
         expiresAt: Date? = nil,
         staleUntil: Date? = nil,
         documents: [SearchDocument] = [],
-        signalContributions: [SearchSignalContribution] = []
+        signalContributions: [SearchSignalContribution] = [],
+        lists: [SearchEntityList] = []
     ) {
         self.sourceID = sourceID
         self.authority = authority
@@ -59,6 +81,7 @@ public struct UniversalSearchSourceSnapshot: Codable, Hashable, Sendable {
         self.staleUntil = staleUntil
         self.documents = documents
         self.signalContributions = signalContributions
+        self.lists = lists
     }
 
     public func isUsable(at date: Date) -> Bool {
@@ -102,33 +125,10 @@ extension UniversalSearchSource {
     public var scoping: UniversalSearchSourceScoping { .account }
 }
 
-/// Produces query-scoped snapshots that augment the persistent local corpus.
-///
-/// A query source may perform network work and emit multiple complete snapshots
-/// as results arrive. Consumers replace the preceding snapshot from the same
-/// source, cancel the stream when the query changes, and remove its contribution
-/// before starting a different query.
-public protocol UniversalSearchQuerySource: Sendable {
-    var sourceID: SearchSourceID { get }
-    /// Whether the last query's snapshot stays while the next query is typed, until the source's next snapshot replaces
-    /// it, rather than being removed with each change of the query
-    var keepsSnapshotUntilReplaced: Bool { get }
-
-    func snapshots(
-        for query: UniversalSearchQuery,
-        context: UniversalSearchContext
-    ) -> AsyncThrowingStream<UniversalSearchSourceSnapshot, Error>
-}
-
-extension UniversalSearchQuerySource {
-    public var keepsSnapshotUntilReplaced: Bool { false }
-}
-
 /// Replaces complete source snapshots and produces one deduplicated search corpus.
 ///
-/// The highest-authority source owns an entity's searchable fields. Signals from
-/// every live source are merged independently, so recommendation feeds can enrich
-/// local documents without replacing trusted display or routing data.
+/// Documents with the same identifier become one, found by the fields of each. The highest-authority source owns the
+/// display and routing data. Signals from every live source are merged independently.
 public struct UniversalSearchCorpus: Sendable {
     public private(set) var snapshots: [SearchSourceID: UniversalSearchSourceSnapshot]
 
@@ -152,13 +152,15 @@ public struct UniversalSearchCorpus: Sendable {
             .filter { $0.isUsable(at: date) }
             .sorted(by: snapshotPrecedes)
 
-        var authoritativeDocuments: [SearchEntityID: SearchDocument] = [:]
+        var documentsByID: [SearchEntityID: SearchDocument] = [:]
         var signalCandidates: [SearchEntityID: [SignalCandidate]] = [:]
 
         for snapshot in usableSnapshots {
             for document in snapshot.documents {
-                if authoritativeDocuments[document.id] == nil {
-                    authoritativeDocuments[document.id] = document
+                if documentsByID[document.id] == nil {
+                    documentsByID[document.id] = document
+                } else {
+                    documentsByID[document.id]?.merge(document)
                 }
                 signalCandidates[document.id, default: []].append(
                     SignalCandidate(
@@ -181,11 +183,23 @@ public struct UniversalSearchCorpus: Sendable {
             }
         }
 
-        return authoritativeDocuments.values.map { document in
+        return documentsByID.values.map { document in
             var document = document
             document.signals = mergedSignals(signalCandidates[document.id] ?? [])
             return document
         }.sorted { $0.id < $1.id }
+    }
+
+    func listedEntityIDs(_ purpose: SearchEntityList.Purpose, at date: Date) -> [SearchSectionID: [SearchEntityID]] {
+        let lists = snapshots.values
+            .filter { $0.isUsable(at: date) }
+            .sorted(by: snapshotPrecedes)
+            .flatMap(\.lists)
+            .filter { $0.purpose == purpose }
+        return Dictionary(grouping: lists, by: \.sectionID).mapValues { lists in
+            var seen = Set<SearchEntityID>()
+            return lists.flatMap(\.entityIDs).filter { seen.insert($0).inserted }
+        }
     }
 
     /// The corpus projection stays stable through this instant. Snapshots are
@@ -216,17 +230,18 @@ public struct UniversalSearchCorpus: Sendable {
             let signals = candidate.signals
             result.traits.formUnion(signals.traits)
             result.baseCurrencyValue = result.baseCurrencyValue ?? signals.baseCurrencyValue
-            if let interaction = signals.interaction {
-                // Connection and selection history can describe overlapping usage.
-                result.interaction = SearchInteractionSignal(
-                    lastSelectedAt: max(result.interaction?.lastSelectedAt ?? .distantPast, interaction.lastSelectedAt),
-                    selectionCount: max(result.interaction?.selectionCount ?? 0, interaction.selectionCount)
-                )
-            }
-            result.popularity = result.popularity ?? signals.popularity
-            result.recommendation = result.recommendation ?? signals.recommendation
+            result.stablecoinPosition = result.stablecoinPosition ?? signals.stablecoinPosition
+            result.nativePosition = result.nativePosition ?? signals.nativePosition
+            result.sourcePosition = result.sourcePosition ?? signals.sourcePosition
         }
         return result
+    }
+}
+
+private extension SearchDocument {
+    mutating func merge(_ other: SearchDocument) {
+        addTexts(of: other)
+        attributes += other.attributes.filter { attributeValue(for: $0.key) == nil }
     }
 }
 

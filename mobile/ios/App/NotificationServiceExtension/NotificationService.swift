@@ -48,6 +48,13 @@ private enum NotificationContentAdjuster {
             return
         }
 
+        if let body = operationOutcomeBody(alert, userInfo: content.userInfo) {
+            // An operation that ended no longer waits for the confirmation the title asks for
+            content.title = ""
+            content.body = body
+            return
+        }
+
         if let body = adjustedStakingProfitBody(alert, bodyKey: bodyKey) {
             content.body = body
             return
@@ -57,6 +64,19 @@ private enum NotificationContentAdjuster {
             content.body = body
             return
         }        
+    }
+
+    /// How the operation ended, for a push asking to finish an operation the app saw end before the push came. A push
+    /// that names no operation title is left as it is, as no text tells the end without one.
+    private static func operationOutcomeBody(_ alert: NotificationAlert, userInfo: [AnyHashable: Any]) -> String? {
+        guard
+            let key = OperationOutcomeStore().actionPushBodyKey(userInfo: userInfo),
+            let title = alert.bodyLocalizationArgs.first
+        else {
+            return nil
+        }
+
+        return localizedString(forKey: key, stringArguments: [title])
     }
 
     private static func adjustedStakingProfitBody(_ alert: NotificationAlert, bodyKey: String) -> String? {

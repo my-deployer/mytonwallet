@@ -5,16 +5,16 @@ import type { PerpsCurrency, Theme } from '../../../global/types';
 
 import { DEFAULT_PRICE_CURRENCY } from '../../../config';
 import { Big } from '../../../lib/big.js';
+import { isPerpsNumber } from '../../../global/helpers/perps';
 import { selectPerpsPositionsTitle } from '../../../global/selectors';
 import buildClassName from '../../../util/buildClassName';
-import { formatNumber, formatPercent, MISSING_VALUE } from '../../../util/formatNumber';
+import { formatPercent } from '../../../util/formatNumber';
 import {
-  convertPerpsMoney,
-  formatPerpsRoundedNumber,
+  formatPerpsReturnPercent,
+  formatPerpsShownPnl,
   formatPerpsSignedMoney,
-  formatPerpsSignedMoneyRounded,
-  getPerpsCurrencySymbol,
-  getPerpsRatioPercent,
+  getPerpsEquityParts,
+  getPerpsShownPnl,
   getPerpsValueTone,
 } from '../helpers/formatPerps';
 
@@ -27,6 +27,7 @@ import useLastCallback from '../../../hooks/useLastCallback';
 import useTimeout from '../../../hooks/useTimeout';
 
 import PrivacyDust from '../../common/PrivacyDust';
+import AnimatedCounter from '../../ui/AnimatedCounter';
 import { REVEAL_AUTO_HIDE_DELAY } from '../../ui/SensitiveData';
 import Skeleton from '../../ui/Skeleton';
 
@@ -41,7 +42,8 @@ interface OwnProps {
   totalReturnOnEquity?: string;
   /** The currency the dollar totals show in. Without it they stay in dollars. */
   currency?: PerpsCurrency;
-  areTotalsRounded?: boolean;
+  /** The profit or loss as the total shown less what it invests, as a position shows its own, so the two add up */
+  isPnlShownDifference?: boolean;
   /** Some books did not load, so the totals would understate the account */
   isIncomplete?: boolean;
   /** The first snapshot is on its way, so the total is a placeholder of its height */
@@ -63,7 +65,7 @@ function PositionListSummary({
   totalPnl,
   totalReturnOnEquity,
   currency = DOLLARS,
-  areTotalsRounded,
+  isPnlShownDifference,
   isIncomplete,
   isLoading,
   isSensitiveDataHidden,
@@ -77,20 +79,20 @@ function PositionListSummary({
   const isMotionDisabled = useIsMotionDisabled(animationLevel);
   const [isRevealed, reveal, conceal] = useFlag();
   const isHidden = Boolean(isSensitiveDataHidden) && !isRevealed;
-  const equity = totalEquity !== undefined ? convertPerpsMoney(totalEquity, currency) : undefined;
-  const equityText = equity === undefined
-    ? MISSING_VALUE
-    : areTotalsRounded ? formatPerpsRoundedNumber(equity, currency) : formatNumber(equity);
-  const [wholePart, fractionPart] = equityText.split('.');
-  const currencySymbol = getPerpsCurrencySymbol(currency);
-  const pnlPercent = getPerpsRatioPercent(totalReturnOnEquity);
+  const { prefix, wholePart, fractionPart, suffix } = getPerpsEquityParts(totalEquity, currency);
+  const pnlPercent = isPnlShownDifference
+    ? formatPerpsReturnPercent(totalReturnOnEquity)
+    : formatPositionReturn(totalReturnOnEquity);
   // As on iOS, an account with open positions shows its profit and loss even when it is zero
   const isPnlShown = !isIncomplete && totalPnl !== undefined && totalEquity !== undefined && !Big(totalEquity).eq(0);
-  const pnlTone = getPerpsValueTone(totalPnl);
+  const shownPnl = isPnlShownDifference && totalPnl !== undefined && totalEquity !== undefined
+    ? getPerpsShownPnl(totalEquity, Big(totalEquity).minus(totalPnl).toFixed(), currency)
+    : undefined;
+  const pnlTone = getPerpsValueTone(shownPnl ?? totalPnl);
   // A hidden amount must not show by its color whether it is a profit or a loss
   const changeTone = isHidden ? 'neutral' : pnlTone ?? 'neutral';
-  const pnlText = areTotalsRounded
-    ? formatPerpsSignedMoneyRounded(totalPnl, currency)
+  const pnlText = shownPnl !== undefined
+    ? formatPerpsShownPnl(shownPnl, currency)
     : formatPerpsSignedMoney(totalPnl, currency);
 
   useTimeout(conceal, isRevealed ? REVEAL_AUTO_HIDE_DELAY : undefined);
@@ -115,23 +117,34 @@ function PositionListSummary({
     if (isIncomplete) return <p className={styles.incomplete}>{lang('PerpsIncompleteData')}</p>;
 
     return (
-      <PrivacyDust
-        isBalance
-        isHidden={isHidden}
-        isDisabled={isMotionDisabled}
-        controller={controller}
-        revision={appTheme}
-        className={styles.total}
+      <button
+        type="button"
+        className={styles.toggleTotal}
+        aria-label={isHidden ? lang('Tap to reveal') : undefined}
         onClick={handleTotalClick}
       >
-        <span className={buildClassName(styles.amount, 'rounded-font')}>
-          {currencySymbol.length === 1 && <span className={styles.currency}>{currencySymbol}</span>}
-          {wholePart}
-          {fractionPart && <span className={styles.fraction}>.{fractionPart}</span>}
-          {/* A symbol longer than one letter, such as "BTC", follows the amount, as on the wallet card */}
-          {currencySymbol.length > 1 && <span className={styles.fraction}>&nbsp;{currencySymbol}</span>}
-        </span>
-      </PrivacyDust>
+        <PrivacyDust
+          isBalance
+          isHidden={isHidden}
+          isDisabled={isMotionDisabled}
+          controller={controller}
+          revision={appTheme}
+          className={styles.total}
+        >
+          <span className={buildClassName(styles.amount, 'rounded-font')}>
+            {prefix && <span className={styles.currency}>{prefix}</span>}
+            <AnimatedCounter text={wholePart} />
+            {fractionPart && (
+              <span className={styles.fraction}>
+                <AnimatedCounter text={`.${fractionPart}`} />
+              </span>
+            )}
+            {/* A symbol that the currency writes after the amount, as "₽" or "BTC", follows it in the size of the
+                fraction, as on the wallet card */}
+            {suffix && <span className={styles.fraction}>&thinsp;{suffix}</span>}
+          </span>
+        </PrivacyDust>
+      </button>
     );
   }
 
@@ -148,13 +161,18 @@ function PositionListSummary({
           onClick={isSensitiveDataHidden ? handleTotalClick : undefined}
         >
           <div className={buildClassName(styles.change, styles[changeTone])}>
-            {pnlText}
-            {pnlPercent !== undefined && ` · ${formatPercent(Math.abs(pnlPercent))}`}
+            <AnimatedCounter text={pnlText} />
+            {pnlPercent !== undefined && ' · '}
+            {pnlPercent !== undefined && <AnimatedCounter text={pnlPercent} />}
           </div>
         </PrivacyDust>
       )}
     </section>
   );
+}
+
+function formatPositionReturn(ratio?: string) {
+  return isPerpsNumber(ratio) ? formatPercent(Number(Big(ratio).abs().times(100))) : undefined;
 }
 
 export default memo(withGlobal<OwnProps>((global, { title }): StateProps => {

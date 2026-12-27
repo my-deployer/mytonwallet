@@ -1,0 +1,89 @@
+@use "./qr";
+
+$addressInset: calc(0.75rem - 1px);
+
+.viewModeWarning {
+  margin-bottom: 1rem;
+}
+
+.contentTitleLedger {
+  margin-top: 1rem;
+  margin-bottom: 1.25rem;
+  padding-inline: $addressInset;
+  text-align: start;
+}
+
+.qrStage {
+  cursor: var(--qr-stage-cursor);
+  user-select: none;
+
+  position: relative;
+
+  height: qr.$qrZoneHeight;
+  margin-inline: -1rem;
+  padding: qr.$qrTop 0 calc(1rem + #{qr.$qrTop});
+}
+
+.qrItem {
+  position: relative;
+  width: qr.$qrSize;
+  margin: 0 auto;
+}
+
+.qrCode {
+  position: relative;
+
+  overflow: hidden;
+
+  aspect-ratio: 1;
+  width: 100%;
+  max-width: 11rem;
+  margin: 0 auto;
+  border-radius: var(--border-radius-block);
+
+  background-color: var(--color-white);
+
+  corner-shape: squircle;
+
+  canvas {
+    position: absolute;
+    top: 0.5rem;
+    inset-inline-start: 0.5rem;
+
+    display: block;
+
+    width: calc(100% - 1rem);
+    height: calc(100% - 1rem);
+  }
+}
+
+.addressLabel {
+  margin-block-start: 1.25rem;
+  margin-inline-start: $addressInset;
+  color: var(--color-accent);
+}
+
+.addressWrapper {
+  margin: 0 0 0.5rem;
+}
+
+.sendOnlyWarning {
+  margin-bottom: 1.25rem;
+  padding-inline: $addressInset;
+
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--color-gray-2);
+}
+
+.dottedLink {
+  cursor: var(--custom-cursor, pointer);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+
+  &:hover,
+  &:focus-visible {
+    text-decoration: none;
+  }
+}

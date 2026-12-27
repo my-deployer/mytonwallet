@@ -197,9 +197,13 @@ final class AgentComposerView: UIView {
     private let dictationGlowView = AgentFieldGlowView(part: .lights)
     /// Over the field's edge, reaching beyond it for the rim's bloom
     private let dictationRimView = AgentFieldGlowView(part: .rim)
+    /// A recording's text coming into the field where the caret was, as it is heard and once it is recognized
     private var textReveal: TextViewCharacterReveal?
     private let dictationTouchView = AgentDictationTouchView()
     private let dismissPanGestureRecognizer = UIPanGestureRecognizer()
+    /// A tap on the field while the recording's row stands in place of its hidden text, as while it is recognized,
+    /// puts the caret into the field for typing
+    private let fieldTapGestureRecognizer = UITapGestureRecognizer()
     private let microphoneGestureRecognizer = UILongPressGestureRecognizer()
     private var dictationState = AgentDictationState()
     private var isSendEnabled = false
@@ -265,6 +269,9 @@ final class AgentComposerView: UIView {
     private lazy var textBottomConstraint = textView.bottomAnchor.constraint(
         equalTo: inputBackgroundView.contentView.bottomAnchor
     )
+
+    /// The field's insets, as last applied, leave room for the recording's row under its text
+    private var isRecordingRowUnderText = false
 
     /// How far above the field's bottom the text stops: the recording's row while recording into the text
     private var textRecordingRowHeight: CGFloat {
@@ -354,7 +361,7 @@ final class AgentComposerView: UIView {
     /// microphone that isn't yet a tap or a hold shows nothing of its recording, so it adds no question until it is one.
     var showsQuestion: Bool {
         let isTouchUnclassified = dictationState.phase == .holding && !dictationState.isHeld
-        return isDictating && !isTouchUnclassified || textReveal != nil || hasText
+        return isDictating && !isTouchUnclassified || textReveal?.isCommitted == true || hasText
     }
 
     var placeholder: String = lang("Ask anything") {
@@ -363,8 +370,9 @@ final class AgentComposerView: UIView {
         }
     }
 
+    /// The field's text, without what a recording has heard, which isn't the user's until its transcript comes
     var draftText: String? {
-        textView.text
+        textReveal?.typedText ?? textView.text
     }
 
     var isTextInputActive: Bool {
@@ -509,8 +517,8 @@ final class AgentComposerView: UIView {
         return isSupportOffered && !hasText && (!isDictating || isTouchUnclassified)
     }
 
-    /// A dictation into a field that already has text keeps the text in sight, a line up, and the recording's row
-    /// under it: the cross, the hint or the voice, the microphone and Send
+    /// A dictation into a field that has text, a draft or what the recording has heard, keeps the text in sight, a line
+    /// up, and the recording's row under it: the cross, the hint or the voice, the microphone and Send
     private var isDictatingIntoText: Bool {
         isDictating && hasText
     }
@@ -583,7 +591,10 @@ final class AgentComposerView: UIView {
         let reserve = (AgentComposerMetrics.actionCircleSize + AgentComposerMetrics.actionCircleSpacing) * effectiveActionSeparation
             + max(0, fieldTrailingReserve)
         let height = settledInputHeight
-        let width = max(min(height, bounds.width), bounds.width - 2 * horizontalInset - reserve - attachReserve)
+        // Text wrapping determines the height. Using that height as the minimum width can alternate between
+        // two line counts indefinitely as the keyboard retracts.
+        let minimumWidth = min(AgentComposerMetrics.minInputHeight, bounds.width)
+        let width = max(minimumWidth, bounds.width - 2 * horizontalInset - reserve - attachReserve)
         return getDirectionalFrame(CGRect(
             x: horizontalInset + attachReserve,
             y: bounds.maxY - verticalInset - height,
@@ -780,75 +791,105 @@ final class AgentComposerView: UIView {
         textView.selectedRange = NSRange(location: text.utf16.count, length: 0)
     }
 
-    /// Puts a transcript in the field after its text, a space apart, character by character, each out of a blur, as
-    /// `TextViewCharacterReveal` shows them. With Reduce Motion the text fades in. The field takes no typing and
-    /// offers no sending until all of it is in.
+    /// Puts a transcript in the field where the caret was, a space apart from the text around it, character by
+    /// character, each as an answer's character comes in (`AgentStreamedCharacterAppearance`), in place of what the
+    /// recording heard: the characters that text showed stay, and only the letters a correction changes come in. With
+    /// Reduce Motion the text fades in, unless the field showed it as it was heard; with the app's animations off it
+    /// goes in at once. Typing settles it at once.
     func revealDictatedText(_ text: String) {
-        endTextReveal()
-        let prefix = Self.getDictationPrefix(before: textView.text ?? "")
-        guard window != nil, UIView.areAnimationsEnabled else {
-            setDraftText(prefix + text, focus: false)
-            return
+        let isAnimated = canRevealText
+        if textReveal?.isCommitted != false {
+            startTextReveal(isAnimated: isAnimated)
         }
-        guard !UIAccessibility.isReduceMotionEnabled else {
+        guard let textReveal else { return }
+        let wasShown = textReveal.showsHeardText
+        if !isAnimated, !wasShown, window != nil, AppStorageHelper.animations, UIView.areAnimationsEnabled {
             UIView.transition(
                 with: textView,
                 duration: Self.glyphFadeDuration,
                 options: [.transitionCrossDissolve, .allowUserInteraction]
             ) {
-                self.setDraftText(prefix + text, focus: false)
+                textReveal.commit(text)
             }
-            return
+        } else {
+            textReveal.commit(text)
         }
+        updateDictationGlow()
+    }
+
+    /// Characters come in with motion: on screen, with the app's animations on, and without Reduce Motion
+    private var canRevealText: Bool {
+        window != nil && AppStorageHelper.animations && UIView.areAnimationsEnabled
+            && !UIAccessibility.isReduceMotionEnabled
+    }
+
+    /// The recording ended without a transcript: the field keeps what the user typed meanwhile, and only that
+    private func dropHeardText() {
+        guard let textReveal, !textReveal.isCommitted else { return }
+        textReveal.drop()
+    }
+
+    /// Starts bringing a recording's text in at the field's caret, or after its text where it has no focus
+    private func startTextReveal(isAnimated: Bool) {
+        settleTextReveal()
+        dropHeardText()
+        // Told apart from a newer reveal when it finishes
+        weak var startedReveal: TextViewCharacterReveal?
         let reveal = TextViewCharacterReveal(
-            text: text,
-            after: prefix,
             in: textView,
-            onTextGrown: { [weak self] in
-                self?.updatePlaceholderVisibility()
-                self?.updateInputHeightIfNeeded()
+            isAnimated: isAnimated,
+            look: { age, textColor, _, traits in
+                AgentStreamedCharacterAppearance.getTextAttributes(age: age, ownColor: textColor, traits: traits)
+            },
+            onTextChanged: { [weak self] in
+                guard let self else { return }
+                self.updatePlaceholderVisibility()
+                self.updateInputHeightIfNeeded()
+                if self.isDictatingIntoText { self.textView.scrollRangeToVisible(self.textView.selectedRange) }
             },
             onFinished: { [weak self] in
-                guard let self else { return }
-                self.endTextReveal()
+                guard let self, let startedReveal, self.textReveal === startedReveal else { return }
+                self.textReveal = nil
+                self.updateDictationGlow()
                 self.updatePlaceholderVisibility()
                 self.updateInputHeightIfNeeded()
                 self.onDraftTextChanged?()
             }
         )
+        startedReveal = reveal
         textReveal = reveal
-        textView.isInputBlocked = true
-        updateDictationGlow()
-        reveal.start()
     }
 
-    /// The field's text that a transcript goes after: none for blank text, else the text ending in a space
-    static func getDictationPrefix(before text: String) -> String {
-        guard text.contains(where: { !$0.isWhitespace }) else { return "" }
-        return text.last?.isWhitespace == true ? text : text + " "
-    }
-
-    /// A held recording's transcript goes as the question at once, as in the Claude app. One that can't be sent yet
-    /// stays in the field, whose microphone dictates more.
+    /// A held recording's transcript goes as the question at once with the field's text around it, as in the Claude
+    /// app. One that can't be sent yet stays in the field, whose microphone dictates more.
     private func sendDictatedText(_ text: String) {
-        setDraftText(Self.getDictationPrefix(before: textView.text ?? "") + text, focus: false)
+        let question = textReveal?.takeText(with: text)
+            ?? [textView.text ?? "", text].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }.joined(separator: " ")
+        setDraftText(question.trimmingCharacters(in: .whitespacesAndNewlines), focus: false)
         guard isSendEnabled, let onSend else { return }
         onSend()
     }
 
+    /// Ends a transcript's reveal, leaving its text as plain text, or lets what a recording heard go, as the field's
+    /// text is about to be set
     private func endTextReveal() {
         guard let textReveal else { return }
         self.textReveal = nil
-        textReveal.complete()
-        textView.isInputBlocked = isDictating
+        if textReveal.isCommitted {
+            textReveal.complete()
+        } else {
+            textReveal.cancel()
+        }
         updateDictationGlow()
     }
 
-    /// Ends a transcript's reveal at once, as anything that interrupts it does: the field takes focus, its caret or
-    /// selection moves, it is typed in, pasted into, sent or cleared, a new dictation starts, the field leaves the
-    /// screen or the app goes to the background. All of the transcript shows, sharp and in the text colour.
+    /// Ends a transcript's reveal at once, as anything that interrupts it does: the field takes focus, it is typed
+    /// in, pasted into, sent or cleared, a new dictation starts, the field leaves the screen or the app goes to the
+    /// background. All of the transcript shows, sharp and in the text colour. What a recording is hearing stays until
+    /// the recording ends.
     @objc private func settleTextReveal() {
-        guard textReveal != nil else { return }
+        guard textReveal?.isCommitted == true else { return }
         endTextReveal()
         updatePlaceholderVisibility()
         updateInputHeightIfNeeded()
@@ -862,9 +903,11 @@ final class AgentComposerView: UIView {
         }
     }
 
-    /// The field glows once a recording is finished, while it is recognized and while its words come in
+    /// The field glows once a recording is finished, while it is recognized and while its words come in, but not for a
+    /// recording whose text the field showed as it was heard
     private func updateDictationGlow() {
-        let isGlowing = dictationState.phase == .recognizing || textReveal != nil
+        let isGlowing = (dictationState.phase == .recognizing && textReveal?.showsHeardText != true)
+            || (textReveal?.isCommitted == true && !textReveal!.isHeard)
         dictationGlowView.setGlowing(isGlowing, animated: window != nil)
         dictationRimView.setGlowing(isGlowing, animated: window != nil)
     }
@@ -988,6 +1031,7 @@ final class AgentComposerView: UIView {
 
         microphoneButton.translatesAutoresizingMaskIntoConstraints = false
         microphoneButton.accessibilityIdentifier = "agent_microphone"
+        DictationProgressView.attach(to: microphoneButton)
         microphoneButton.onAccessibilityActivate = { [weak self] in
             guard let self, let dictationController = self.dictationController else { return false }
             switch self.dictationState.phase {
@@ -1010,6 +1054,9 @@ final class AgentComposerView: UIView {
 
         dictationStripView.translatesAutoresizingMaskIntoConstraints = false
         dictationStripView.isHidden = true
+        dictationStripView.isPreviewShown = false
+        // Nothing in the strip takes a touch: a tap on it goes to the field under it
+        dictationStripView.isUserInteractionEnabled = false
         dictationTouchView.isHidden = true
         dictationTouchView.onStop = { [weak self] in
             self?.dictationController?.finish()
@@ -1019,6 +1066,10 @@ final class AgentComposerView: UIView {
         dismissPanGestureRecognizer.cancelsTouchesInView = false
         dismissPanGestureRecognizer.delegate = self
         inputBackgroundView.addGestureRecognizer(dismissPanGestureRecognizer)
+        fieldTapGestureRecognizer.addTarget(self, action: #selector(handleFieldTap))
+        fieldTapGestureRecognizer.cancelsTouchesInView = false
+        fieldTapGestureRecognizer.delegate = self
+        inputBackgroundView.addGestureRecognizer(fieldTapGestureRecognizer)
 
         if let glassContainerView {
             addSubview(glassContainerView)
@@ -1392,6 +1443,8 @@ final class AgentComposerView: UIView {
 
     private func updateDictationState(_ state: AgentDictationState) {
         let previousPhase = dictationState.phase
+        let previousPreview = dictationState.preview
+        let previousStableLength = dictationState.previewStableLength
         let wasDictatingIntoText = isDictatingIntoText
         switch state.phase {
         case .holding, .handsFree:
@@ -1412,34 +1465,39 @@ final class AgentComposerView: UIView {
             ? placeholderLabel.snapshotView(afterScreenUpdates: false)
             : nil
         dictationState = state
-        if state.phase == .holding || state.phase == .handsFree {
-            settleTextReveal()
+        // A new recording settles the transcript of the one before, and puts what it hears where the field's caret is
+        let wasRecording = previousPhase == .holding || previousPhase == .handsFree || previousPhase == .recognizing
+        if (state.phase == .holding || state.phase == .handsFree), !wasRecording {
+            startTextReveal(isAnimated: canRevealText)
+        }
+        // What the recording hears comes into the field as it is heard. A recording that ends takes it away unless its
+        // transcript comes in the same turn, as the controller ends the recording before it hands the transcript over.
+        if isRecordingControlsShown || state.phase == .recognizing {
+            if state.preview != previousPreview || state.previewStableLength != previousStableLength {
+                textReveal?.hear(state.preview, stableLength: state.previewStableLength)
+            }
+        } else if wasRecording {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isDictating else { return }
+                self.dropHeardText()
+            }
         }
         let isHoldShown = state.phase == .holding && state.isHeld
         let isDictating = self.isDictating
-        textView.isInputBlocked = isDictating || textReveal != nil
+        // While the microphone is held, typing changes nothing in the field. A hands-free recording, and one being
+        // recognized, takes what the user types beside what it hears.
+        textView.isInputBlocked = state.phase == .holding
         textView.isHidden = isDictating && !isFieldTextShownWhileDictating
         // Shown before its update, so its hint comes in, and hidden after it
         let isStripShown = isDictating
         if isStripShown { dictationStripView.isHidden = false }
+        // The recording's text comes into the field's own line, so the strip shows the voice or the hint
+        dictationStripView.isRecognitionShown = textReveal?.showsHeardText != true
         dictationStripView.update(state)
         if !isStripShown { dictationStripView.isHidden = true }
-        // The field grows a line for the recording's row under its text, and shrinks back after it, on Telegram's
-        // input panel transition, the text riding up and down with the field's top
-        if wasDictatingIntoText != isDictatingIntoText, window != nil, UIView.areAnimationsEnabled,
-           !UIAccessibility.isReduceMotionEnabled {
-            let animator = UIViewPropertyAnimator(duration: 0.4, timingParameters: AgentComposerMetrics.makeTelegramCubicTiming())
-            animator.addAnimations { [weak self] in
-                guard let self else { return }
-                applyTextInsets()
-                (superview ?? self).layoutIfNeeded()
-            }
-            animator.startAnimation()
-        } else {
-            applyTextInsets()
-        }
-        // No caret blinks in the field while it records or recognizes; the field keeps the keyboard
-        textView.tintColor = isDictating ? .clear : nil
+        updateTextInsets(isAnimated: wasDictatingIntoText != isDictatingIntoText)
+        // No caret blinks in the field while the microphone is held; the field keeps the keyboard
+        textView.tintColor = state.phase == .holding ? .clear : nil
         setRecordingCancelShown(isRecordingControlsShown)
         updateDictationTouchPosition()
         dictationTouchView.update(state)
@@ -1501,20 +1559,22 @@ final class AgentComposerView: UIView {
     /// place: in from the trailing side as it fades in, on the strip's timing. With Reduce Motion it fades in.
     private func bringPlaceholderBack() {
         guard window != nil, UIView.areAnimationsEnabled else { return }
-        let isMotionReduced = UIAccessibility.isReduceMotionEnabled
-        let isRightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let curve = AgentComposerMetrics.makeTelegramCurve()
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.duration = AgentDictationStripView.slideDuration
+        fade.timingFunction = curve
+        placeholderLabel.layer.add(fade, forKey: "fadeIn")
+
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
         let distance = (fieldFrame.width - 2 * AgentComposerMetrics.contentHorizontalInset) * 0.3
-        placeholderLabel.alpha = 0
-        placeholderLabel.transform = isMotionReduced ? .identity : CGAffineTransform(translationX: isRightToLeft ? -distance : distance, y: 0)
-        let animator = UIViewPropertyAnimator(
-            duration: AgentDictationStripView.slideDuration,
-            timingParameters: AgentComposerMetrics.makeTelegramCubicTiming()
-        )
-        animator.addAnimations {
-            self.placeholderLabel.alpha = 1
-            self.placeholderLabel.transform = .identity
-        }
-        animator.startAnimation()
+        let slide = CABasicAnimation(keyPath: "position.x")
+        slide.fromValue = effectiveUserInterfaceLayoutDirection == .rightToLeft ? -distance : distance
+        slide.toValue = 0
+        slide.isAdditive = true
+        slide.duration = AgentDictationStripView.slideDuration
+        slide.timingFunction = curve
+        placeholderLabel.layer.add(slide, forKey: "slideIn")
     }
 
     private func updateRecordingCircleVisibility() {
@@ -1689,6 +1749,10 @@ final class AgentComposerView: UIView {
         dictationStripView.stopCenter = dictationStripView.convert(anchor, from: self).x
     }
 
+    @objc private func handleFieldTap() {
+        textView.becomeFirstResponder()
+    }
+
     @objc private func handleDismissPan(_ gestureRecognizer: UIPanGestureRecognizer) {
         guard textView.isFirstResponder else { return }
 
@@ -1704,6 +1768,23 @@ final class AgentComposerView: UIView {
     private func updatePlaceholderVisibility() {
         placeholderLabel.isHidden = !isPlaceholderShown(for: dictationState)
         updateActionButtons()
+    }
+
+    /// The field's insets, with room for the recording's row under its text while it records into text. With
+    /// `isAnimated` the field grows a line for the row, and shrinks back after it, on Telegram's input panel
+    /// transition, the text riding up and down with the field's top.
+    private func updateTextInsets(isAnimated: Bool) {
+        guard isAnimated, window != nil, UIView.areAnimationsEnabled, !UIAccessibility.isReduceMotionEnabled else {
+            applyTextInsets()
+            return
+        }
+        let animator = UIViewPropertyAnimator(duration: 0.4, timingParameters: AgentComposerMetrics.makeTelegramCubicTiming())
+        animator.addAnimations { [weak self] in
+            guard let self else { return }
+            applyTextInsets()
+            (superview ?? self).layoutIfNeeded()
+        }
+        animator.startAnimation()
     }
 
     /// The text's insets: at the leading end past a recording's cross, at the trailing end past the microphone
@@ -1722,6 +1803,7 @@ final class AgentComposerView: UIView {
         // While recording into text, the text keeps a line up, over the recording's row: the text view stops above
         // the row, so a text long enough to scroll shows its end there and nothing under the row
         insets.bottom = AgentComposerMetrics.contentVerticalInset
+        isRecordingRowUnderText = isDictatingIntoText
         let textBottom = -textRecordingRowHeight
         let isTextBottomChanged = textBottomConstraint.constant != textBottom
         textBottomConstraint.constant = textBottom
@@ -1783,6 +1865,13 @@ final class AgentComposerView: UIView {
 
 extension AgentComposerView: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === fieldTapGestureRecognizer {
+            guard isDictating, textView.isHidden, dictationState.phase != .holding, !textView.isFirstResponder else {
+                return false
+            }
+            guard let touchedView = touch.view else { return true }
+            return !(touchedView is UIControl) && !touchedView.isDescendant(of: microphoneButton)
+        }
         guard gestureRecognizer === dismissPanGestureRecognizer else { return true }
         guard textView.isFirstResponder else { return false }
         guard let touchedView = touch.view else { return true }
@@ -1791,8 +1880,9 @@ extension AgentComposerView: UIGestureRecognizerDelegate {
 }
 
 extension AgentComposerView: UITextViewDelegate {
+    // Typing settles a transcript still coming in first (`onWillEdit`), and only then changes the text
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-        !isDictating && textReveal == nil
+        dictationState.phase != .holding && textReveal?.isCommitted != true
     }
 
     func textViewDidBeginEditing(_ textView: UITextView) {
@@ -1802,10 +1892,21 @@ extension AgentComposerView: UITextViewDelegate {
 
     func textViewDidChangeSelection(_ textView: UITextView) {
         guard textView.isFirstResponder, let textReveal, !textReveal.isEditingText else { return }
-        settleTextReveal()
+        if textReveal.isCommitted {
+            settleTextReveal()
+        } else {
+            textReveal.selectionDidChange()
+        }
     }
 
     func textViewDidChange(_ textView: UITextView) {
+        textReveal?.textDidChange()
+        // Typing while the field records or is recognized, as while the service recognizes with no text heard, shows
+        // the text at once, over the recording's row
+        if isDictating {
+            textView.isHidden = !isFieldTextShownWhileDictating
+            if isDictatingIntoText != isRecordingRowUnderText { updateTextInsets(isAnimated: true) }
+        }
         updatePlaceholderVisibility()
         updateInputHeightIfNeeded()
         onDraftTextChanged?()

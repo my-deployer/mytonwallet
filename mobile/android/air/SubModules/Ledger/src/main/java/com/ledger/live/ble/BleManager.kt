@@ -279,6 +279,8 @@ class BleManager internal constructor(
             bluetoothScanner?.stopScan(scanCallback)
         } catch (_: SecurityException) {
             // Permission revoked; nothing to stop on our side.
+        } catch (_: IllegalStateException) {
+            // Bluetooth was turned off, which ended the scan
         }
         isScanning = false
         _bleState.tryEmit(BleState.Idle)

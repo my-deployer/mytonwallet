@@ -9,6 +9,7 @@ import WalletCore
 enum LedgerPresenter {
     static func authorize<HeaderView: ConfirmationContent, Result: MfaProtectedActionResult>(
         makeOperation: () async throws -> HardwareOperation<Result>,
+        network: ApiNetwork,
         confirmation: Confirmation<HeaderView>,
         on presenter: UIViewController,
         completionBehavior: CompletionBehavior,
@@ -30,7 +31,7 @@ enum LedgerPresenter {
         guard isPresentationValid() else {
             return .cancelled(.init(stage: .ledger, reason: .dismissed))
         }
-        let model = LedgerSignModel(operation: operation)
+        let model = LedgerSignModel(operation: operation, network: network)
         let session = ScreenSession<ActionSubmissionResult<Result>>(
             stage: .ledger,
             onDeferredCancellationResolved: { authorizationUI.dismiss() },

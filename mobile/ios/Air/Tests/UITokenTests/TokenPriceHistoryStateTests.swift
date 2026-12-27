@@ -155,6 +155,36 @@ struct TokenPriceHistoryStateTests {
         #expect(TokenStore.cachedPriceHistory(tokenId: fixture.token.tokenId, period: .day) == nil)
     }
 
+    @Test
+    func `switching to a preloaded period shows its history without another request`() async throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        var requests = fixture.requests.makeAsyncIterator()
+        var updates = fixture.delegate.updates.makeAsyncIterator()
+        fixture.model.selectedPeriod = .day
+        #expect(await updates.next() == .loading)
+        try #require(await requests.next()).continuation.resume(returning: fixture.history)
+        #expect(await updates.next() == .loaded)
+
+        let now = Date.now.timeIntervalSince1970
+        let weekHistory = [[now - 3 * 86400, 380.0], [now, 400.0]]
+        fixture.model.prefetchPriceHistory()
+        for _ in 1..<ApiPriceHistoryPeriod.allCases.count {
+            let request = try #require(await requests.next())
+            request.continuation.resume(returning: request.period == .week ? weekHistory : fixture.history)
+        }
+
+        let requestCount = fixture.requestedPeriods.count
+        fixture.model.selectedPeriod = .week
+        // A new request would keep the load pending, so wait for whichever comes first
+        while fixture.model.historyLoadingState != .loaded, fixture.requestedPeriods.count == requestCount {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(fixture.requestedPeriods.count == requestCount)
+        #expect(fixture.model.historyLoadingState == .loaded)
+        #expect(fixture.model.historyData == weekHistory)
+    }
+
     private enum Failure: Error { case offline }
 
     private struct Request {
@@ -164,6 +194,10 @@ struct TokenPriceHistoryStateTests {
         let continuation: CheckedContinuation<ApiHistoryList, Error>
     }
 
+    @MainActor private final class RequestLog {
+        var periods: [ApiPriceHistoryPeriod] = []
+    }
+
     @MainActor private final class Fixture {
         let token = ApiToken(tokenId: "test-chart-\(UUID())", name: "Tesla", symbol: "TSLAx", decimals: 8,
                              chain: .ton, tokenAddress: "EQ_TEST")
@@ -171,6 +205,10 @@ struct TokenPriceHistoryStateTests {
         let delegate = Delegate()
         let requests: AsyncStream<Request>
         let model: TokenVM
+        private let log: RequestLog
+
+        /// The periods requested so far, in order
+        var requestedPeriods: [ApiPriceHistoryPeriod] { log.periods }
 
         init(backfill: ApiPriceHistoryBackfill? = nil) throws {
             let db = try DatabaseQueue()
@@ -178,7 +216,10 @@ struct TokenPriceHistoryStateTests {
             SettingsStore.liveValue.use(db: db)
             let (requests, continuation) = AsyncStream<Request>.makeStream()
             self.requests = requests
+            let log = RequestLog()
+            self.log = log
             model = TokenVM(accountId: "test-mainnet", selectedToken: token, tokenVMDelegate: delegate) { token, period, currency in
+                log.periods.append(period)
                 let points = try await withCheckedThrowingContinuation { response in
                     continuation.yield(Request(token: token, period: period, currency: currency, continuation: response))
                 }

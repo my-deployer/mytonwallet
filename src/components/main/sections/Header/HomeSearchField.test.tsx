@@ -39,8 +39,7 @@ function Harness({
   initialValue = '',
   selectedResultId,
   isClosed,
-  isCollapsed,
-}: { initialValue?: string; selectedResultId?: string; isClosed?: boolean; isCollapsed?: boolean }) {
+}: { initialValue?: string; selectedResultId?: string; isClosed?: boolean }) {
   const inputRef = useRef<HTMLInputElement>();
   const [value, setValue] = useState(initialValue);
 
@@ -53,7 +52,6 @@ function Harness({
       resultsId="results"
       selectedResultId={selectedResultId}
       isSearchOpen={!isClosed}
-      isCollapsed={isCollapsed}
       onChange={setValue}
       onFocus={jest.fn()}
     />
@@ -74,19 +72,20 @@ describe('HomeSearchField combobox', () => {
     root.remove();
   });
 
-  it('keeps the microphone of the field folded into a circle out of reach', async () => {
+  it('shows the microphone only while the empty field of the open search is edited', async () => {
     mockIsDictationAvailable = true;
     TeactDOM.render(<Harness isClosed />, root);
     await pause(FRAME_MS);
     const microphone = root.querySelector<HTMLButtonElement>('button[aria-label="$agent_dictation_start"]')!;
 
-    expect(microphone.tabIndex).toBe(0);
-
-    TeactDOM.render(<Harness isClosed isCollapsed />, root);
-    await pause(FRAME_MS);
-
     expect(microphone.tabIndex).toBe(-1);
     expect(microphone.getAttribute('aria-hidden')).toBe('true');
+
+    TeactDOM.render(<Harness />, root);
+    await pause(FRAME_MS);
+
+    expect(microphone.tabIndex).toBe(0);
+    expect(microphone.getAttribute('aria-hidden')).toBe('false');
   });
 
   it('points at the open list of results and the row selected in it', async () => {

@@ -24,7 +24,10 @@ jest.mock('@walletconnect/core', () => ({ Core: jest.fn() }));
 jest.mock('@walletconnect/utils', () => ({
   buildApprovedNamespaces: () => ({}),
   buildAuthObject: (_payload: unknown, signature: unknown, iss: string) => ({ signature, iss }),
+  getChainsFromRequiredNamespaces: jest.requireActual('@walletconnect/utils').getChainsFromRequiredNamespaces,
   getSdkError: (key: string) => ({ code: 0, message: key }),
+  mergeRequiredAndOptionalNamespaces: jest.requireActual('@walletconnect/utils').mergeRequiredAndOptionalNamespaces,
+  normalizeNamespaces: jest.requireActual('@walletconnect/utils').normalizeNamespaces,
   populateAuthPayload: ({ authPayload }: { authPayload: unknown }) => authPayload,
 }));
 jest.mock('../../../../config', () => ({

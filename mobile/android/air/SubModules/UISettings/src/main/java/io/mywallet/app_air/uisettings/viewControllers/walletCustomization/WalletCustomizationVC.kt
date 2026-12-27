@@ -2,6 +2,7 @@ package io.mywallet.app_air.uisettings.viewControllers.walletCustomization
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Rect
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -12,6 +13,7 @@ import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.LinearLayout
 import androidx.core.animation.doOnEnd
 import androidx.core.graphics.toColorInt
+import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import io.mywallet.app_air.uicomponents.AnimationConstants
 import io.mywallet.app_air.uicomponents.R as UIComponentsR
@@ -24,6 +26,7 @@ import io.mywallet.app_air.uicomponents.helpers.DirectionalTouchHandler
 import io.mywallet.app_air.uicomponents.helpers.adaptiveFontSize
 import io.mywallet.app_air.uicomponents.widgets.WLabel
 import io.mywallet.app_air.uicomponents.widgets.WScrollView
+import io.mywallet.app_air.uicomponents.widgets.WSwitch
 import io.mywallet.app_air.uicomponents.widgets.addRippleEffect
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uicomponents.widgets.updateThemeForChildren
@@ -45,7 +48,7 @@ import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.utils.AnimUtils.Companion.lerp
-import io.mywallet.app_air.walletcore.MW_CARDS_COLLECTION
+import io.mywallet.app_air.walletcore.MYWALLET_CARDS_COLLECTION
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.MAccount
@@ -54,6 +57,7 @@ import io.mywallet.app_air.walletcore.moshi.ApiNft
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.NftStore
 import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import java.lang.ref.WeakReference
 import kotlin.math.abs
@@ -97,7 +101,12 @@ class WalletCustomizationVC private constructor(
     private var selectedAccount =
         accounts.first { it.accountId == defaultSelectedAccountId }
         set(value) {
+            val changed = field.accountId != value.accountId
             field = value
+            if (changed) {
+                updateCardVisibility()
+                NftStore.refreshCard(value.accountId)
+            }
             tintId = WGlobalStorage.getNftAccentColorIndex(value.accountId)
         }
     private var leftIndex = accounts.indexOfFirst {
@@ -202,6 +211,7 @@ class WalletCustomizationVC private constructor(
         ).apply {
             onCardChanged = { accountId, nft ->
                 cardsView.reload(accountId)
+                updateCardVisibility()
                 if (AccountStore.activeAccountId == accountId || isPresentedOverWalletTabs) {
                     WalletCore.notifyEvent(WalletEvent.NftCardUpdated)
                 }
@@ -292,6 +302,77 @@ class WalletCustomizationVC private constructor(
         if (url.isNotEmpty()) WalletCore.notifyEvent(WalletEvent.OpenUrl(url))
     }
 
+    private val savingVisibility = mutableSetOf<String>()
+    private val visibilitySwitch by lazy {
+        WSwitch(context).apply {
+            contentDescription = LocaleController.getString("Show in public profile")
+            setOnCheckedChangeListener { _, checked ->
+                val id = selectedAccount.accountId
+                val card = NftStore.walletCard(id) ?: return@setOnCheckedChangeListener
+                // Rendering a sync update must not send it back to the server.
+                if (card.isPublic == null || card.isPublic == checked || id in savingVisibility) {
+                    return@setOnCheckedChangeListener
+                }
+                val address = WGlobalStorage.getCardBackgroundNftAddress(id)
+                val method = ApiMethod.Nft.ChangeWalletCard(
+                    id,
+                    card.ownerAddress,
+                    "visibility",
+                    address,
+                    checked
+                )
+                savingVisibility.add(id)
+                updateCardVisibility()
+                WalletCore.call(method) { saved, _ ->
+                    post {
+                        savingVisibility.remove(id)
+                        if (!isDestroyed && selectedAccount.accountId == id) {
+                            updateCardVisibility()
+                            if (saved != true) {
+                                showAlert(LocaleController.getString("Unexpected error"), "")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private val visibilityRow by lazy {
+        LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = 50.dp
+            setPaddingLocalized(16.dp, 8.dp, 16.dp, 8.dp)
+            addView(
+                WLabel(context).apply {
+                    text = LocaleController.getString("Show in public profile")
+                    setStyle(16f)
+                    setTextColor(WColor.PrimaryText)
+                },
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+            )
+            addView(visibilitySwitch)
+            setOnClickListener { if (visibilitySwitch.isEnabled) visibilitySwitch.performClick() }
+        }
+    }
+
+    private fun updateCardVisibility() {
+        val id = selectedAccount.accountId
+        val card = NftStore.walletCard(id)
+        val address = WGlobalStorage.getCardBackgroundNftAddress(id)
+        availableCardsView.isVisible = !selectedAccount.isViewOnly
+        hintLabel.isVisible = !selectedAccount.isViewOnly
+        visibilityRow.isVisible = !selectedAccount.isViewOnly && card?.isPublic != null
+        visibilitySwitch.isChecked = card?.isPublic != false
+        visibilitySwitch.isEnabled = id !in savingVisibility && card != null &&
+            if (card.status == "unverified") {
+                address != null && card.isPublic == true
+            } else {
+                card.nft?.address == address
+            }
+        visibilityRow.alpha = if (visibilitySwitch.isEnabled) 1f else 0.55f
+    }
+
     private val contentView by lazy {
         LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -347,27 +428,38 @@ class WalletCustomizationVC private constructor(
                 }
             )
             // Getting cards buys them, as on iOS
-            if (ConfigStore.isRestricted(RestrictedFeature.NFT_PURCHASE)) return@apply
+            if (!ConfigStore.isRestricted(RestrictedFeature.NFT_PURCHASE)) {
+                addView(
+                    getMoreCardsButton,
+                    LinearLayout.LayoutParams(MATCH_PARENT, 50.dp).apply {
+                        topMargin = ViewConstants.GAP.dp
+                        leftMargin = ViewConstants.HORIZONTAL_PADDINGS.dp
+                        rightMargin = ViewConstants.HORIZONTAL_PADDINGS.dp
+                    }
+                )
+                addView(
+                    WLabel(context).apply {
+                        text =
+                            LocaleController.getString(
+                                "Browse My Wallet Cards available for purchase."
+                            )
+                        setTextColor(WColor.SecondaryText)
+                        setStyle(14f)
+                        setLineHeight(TypedValue.COMPLEX_UNIT_SP, 24f)
+                    },
+                    LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                        topMargin = 4.dp
+                        leftMargin = ViewConstants.HORIZONTAL_PADDINGS.dp + 16.dp
+                        rightMargin = ViewConstants.HORIZONTAL_PADDINGS.dp + 16.dp
+                    }
+                )
+            }
             addView(
-                getMoreCardsButton,
-                LinearLayout.LayoutParams(MATCH_PARENT, 50.dp).apply {
+                visibilityRow,
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
                     topMargin = ViewConstants.GAP.dp
                     leftMargin = ViewConstants.HORIZONTAL_PADDINGS.dp
                     rightMargin = ViewConstants.HORIZONTAL_PADDINGS.dp
-                }
-            )
-            addView(
-                WLabel(context).apply {
-                    text =
-                        LocaleController.getString("Browse My Wallet Cards available for purchase.")
-                    setTextColor(WColor.SecondaryText)
-                    setStyle(14f)
-                    setLineHeight(TypedValue.COMPLEX_UNIT_SP, 24f)
-                },
-                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                    topMargin = 4.dp
-                    leftMargin = ViewConstants.HORIZONTAL_PADDINGS.dp + 16.dp
-                    rightMargin = ViewConstants.HORIZONTAL_PADDINGS.dp + 16.dp
                 }
             )
         }
@@ -375,8 +467,19 @@ class WalletCustomizationVC private constructor(
 
     private val scrollView: WScrollView by lazy {
         object : WScrollView(WeakReference(this@WalletCustomizationVC)) {
-            override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
-                touchHandler.dispatchTouch(scrollView, ev) ?: super.dispatchTouchEvent(ev)
+            private val switchBounds = Rect()
+            private var startedOnSwitch = false
+
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                // Keep the carousel from taking horizontal thumb drags away from the switch.
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                    startedOnSwitch = visibilitySwitch.isShown &&
+                        visibilitySwitch.getGlobalVisibleRect(switchBounds) &&
+                        switchBounds.contains(ev.rawX.toInt(), ev.rawY.toInt())
+                }
+                if (startedOnSwitch) return super.dispatchTouchEvent(ev)
+                return touchHandler.dispatchTouch(scrollView, ev) ?: super.dispatchTouchEvent(ev)
+            }
         }.apply {
             addView(
                 contentView,
@@ -420,6 +523,8 @@ class WalletCustomizationVC private constructor(
 
         view.addView(scrollView, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         loadCards(selectedAccount.accountId)
+        updateCardVisibility()
+        NftStore.refreshCard(selectedAccount.accountId)
 
         if ((navigationController?.viewControllers?.size ?: 0) < 2) {
             navigationBar?.addCloseButton()
@@ -436,6 +541,7 @@ class WalletCustomizationVC private constructor(
         getMoreCardsButton.setBackgroundColor(WColor.Background.color, 28f.dp)
         getMoreCardsButton.addRippleEffect(WColor.BackgroundRipple.color, 28f.dp)
         getMoreCardsButton.setTextColor(tintColor)
+        visibilityRow.setBackgroundColor(WColor.Background.color, 24f.dp)
     }
 
     override fun insetsUpdated() {
@@ -499,7 +605,7 @@ class WalletCustomizationVC private constructor(
                     accountId,
                     ApiMethod.Nft.FetchNftsFromCollection.Collection(
                         chain = MBlockchain.ton.name,
-                        address = MW_CARDS_COLLECTION
+                        address = MYWALLET_CARDS_COLLECTION
                     )
                 )
             ) { _, _ -> }
@@ -509,13 +615,15 @@ class WalletCustomizationVC private constructor(
     override fun onWalletEvent(walletEvent: WalletEvent) {
         when (walletEvent) {
             is WalletEvent.BalanceChanged,
-            is WalletEvent.TokensChanged -> {
+            is WalletEvent.TokensChanged,
+            WalletEvent.NftCardUpdated -> {
+                updateCardVisibility()
                 availableCardsView.reload()
                 cardsView.reload()
             }
 
             is WalletEvent.CollectionNftsReceived -> {
-                if (walletEvent.collectionAddress != MW_CARDS_COLLECTION) return
+                if (walletEvent.collectionAddress != MYWALLET_CARDS_COLLECTION) return
                 loadedCards[walletEvent.accountId] = walletEvent.nfts
                 loadingCards.remove(walletEvent.accountId)
                 if (walletEvent.accountId == selectedAccount.accountId) {

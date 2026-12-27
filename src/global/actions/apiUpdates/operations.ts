@@ -1,6 +1,6 @@
 import { getUiAddon } from '../../../addons';
 import { getNewlyCompletedIds, OPERATION_RECENT_COMPLETION_MS } from '../../helpers/operationState';
-import { followPerpsWithdrawalUncertain } from '../../helpers/perpsFeedback';
+import { followPerpsWithdrawalStop } from '../../helpers/perpsFeedback';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import { updateAccountState } from '../../reducers';
 import { selectAccountState } from '../../selectors';
@@ -37,5 +37,5 @@ addActionHandler('apiUpdate', (global, actions, update) => {
   }
 
   setGlobal(global);
-  followPerpsWithdrawalUncertain(update.accountId, previous, update.operations);
+  followPerpsWithdrawalStop(update.accountId, previous, update.operations);
 });

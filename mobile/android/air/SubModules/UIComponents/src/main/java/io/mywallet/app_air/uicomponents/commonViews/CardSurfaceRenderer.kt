@@ -45,7 +45,7 @@ internal class CardSurfaceRenderer(
     private var frameCommitOwner: Any? = null
     private var appearanceStartedAt: Long? = null
     var onTextureReady: (() -> Unit)? = null
-    private val backdropCache = if (profile.gram) {
+    private val backdropCache = if (profile.gramwallet) {
         CardSurfaceBackdropCache(::createShader, ::applyFrame) { onTextureReady?.invoke() }
     } else {
         null
@@ -144,10 +144,10 @@ internal class CardSurfaceRenderer(
         shader.setIntUniform("blobCount", artwork.spots.size)
         shader.setFloatUniform("contrastColor", artwork.contrast?.color ?: -1f)
         shader.setFloatUniform("contrastOpacity", artwork.contrast?.opacity ?: 0f)
-        shader.setFloatUniform("brushStrength", if (profile.gram) .15f else 0f)
-        shader.setFloatUniform("shine", if (profile.gram) .33f else 0f)
+        shader.setFloatUniform("brushStrength", if (profile.gramwallet) .15f else 0f)
+        shader.setFloatUniform("shine", if (profile.gramwallet) .33f else 0f)
         shader.setIntUniform("customSurface", if (profile.custom) 1 else 0)
-        shader.setIntUniform("shineStyle", if (profile.gram) 3 else 0)
+        shader.setIntUniform("shineStyle", if (profile.gramwallet) 3 else 0)
         shader.setIntUniform("materialPreset", profile.material)
         shader.setIntUniform("materialEnvironment", 0)
         shader.setFloatUniform("materialIntensity", profile.intensity)
@@ -179,8 +179,8 @@ internal class CardSurfaceRenderer(
             "touchOpacity",
             ((light.touch?.opacity ?: 0.0) * .7).toFloat()
         )
-        shader.setFloatUniform("gramAngle", light.gram?.rotation?.toFloat() ?: 0f)
-        shader.setFloatUniform("gramEnergy", light.gram?.energy?.toFloat() ?: 1f)
+        shader.setFloatUniform("gramwalletAngle", light.gramwallet?.rotation?.toFloat() ?: 0f)
+        shader.setFloatUniform("gramwalletEnergy", light.gramwallet?.energy?.toFloat() ?: 1f)
     }
 
     fun update(target: CardSurfaceFrame, now: Long) {
@@ -227,7 +227,7 @@ internal class CardSurfaceRenderer(
                 )
                 ).roundToInt()
         } ?: 1
-        if (profile.gram) {
+        if (profile.gramwallet) {
             stars.setInputShader(
                 "backdrop",
                 backdropCache?.shaderFor(
@@ -238,8 +238,8 @@ internal class CardSurfaceRenderer(
             )
             stars.setFloatUniform("size", frame.width, frame.height)
             stars.setFloatUniform("density", frame.density)
-            val angle = frame.light.gram?.rotation ?: 0.0
-            val energy = frame.light.gram?.energy ?: 1.0
+            val angle = frame.light.gramwallet?.rotation ?: 0.0
+            val energy = frame.light.gramwallet?.energy ?: 1.0
             val activity = frame.light.activity
             for (i in 0 until 20) {
                 val p = STAR_POS[i]
@@ -278,7 +278,7 @@ internal class CardSurfaceRenderer(
             }
             stars.setFloatUniform("stars", starValues)
         }
-        paint.shader = if (profile.gram) stars else shader
+        paint.shader = if (profile.gramwallet) stars else shader
     }
 
     fun drawStill(canvas: Canvas, width: Float, height: Float) {

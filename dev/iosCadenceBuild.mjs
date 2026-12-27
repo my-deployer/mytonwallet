@@ -8,6 +8,7 @@ const BUILD_OFFSET = 10_000_000;
 const ATTEMPTS_PER_RUN = 10;
 // The compare API stops listing files here, and the ones it leaves out may be anywhere.
 const COMPARE_FILE_LIMIT = 300;
+const RELEASE_REF_PATTERN = /^refs\/heads\/release\/(\d+\.\d+)$/;
 
 export function computeBuildNumber({ runNumber, runAttempt }) {
   if (!/^\d+$/.test(runNumber ?? '')) throw new Error(`GITHUB_RUN_NUMBER=${runNumber} is not a bare integer`);
@@ -23,15 +24,26 @@ export function pickArchiveRunner({ archiveOnHosted, runsOn }) {
   return archiveOnHosted || !runsOn ? HOSTED_RUNNER : runsOn;
 }
 
+// Gram Wallet from master shares its App Store record with the releases, and once a version is approved Apple refuses
+// it and every lower one, while master keeps such a version until its bump is merged.
+export function pickOpenVersion(masterVersion, releaseVersion) {
+  if (!releaseVersion || compareVersions(masterVersion, releaseVersion) > 0) return masterVersion;
+  const [major, minor, patch] = releaseVersion.split('.');
+  return `${major}.${minor}.${Number(patch) + 1}`;
+}
+
 export function checkRangeTouchesIos(files) {
   return files.length === 0 || files.some((file) => !file.startsWith('mobile/android/'));
 }
 
 export async function planBuild({ github, context, core, env }) {
   if (context.ref !== 'refs/heads/master') {
-    throw new Error(`cadence Preview builds run from master only, not ${context.ref}`);
+    throw new Error(`cadence builds run from master only, not ${context.ref}`);
   }
-  const { version } = JSON.parse(readFileSync(join(env.GITHUB_WORKSPACE, 'package.json'), 'utf8'));
+  const { version: masterVersion } = JSON.parse(readFileSync(join(env.GITHUB_WORKSPACE, 'package.json'), 'utf8'));
+  const version = env.APP_VARIANT === 'gramwallet'
+    ? pickOpenVersion(masterVersion, await readReleaseVersion({ github, context }))
+    : masterVersion;
   const build = computeBuildNumber({ runNumber: env.GITHUB_RUN_NUMBER, runAttempt: env.GITHUB_RUN_ATTEMPT });
   const runner = pickArchiveRunner({ archiveOnHosted: env.ARCHIVE_ON_HOSTED === 'true', runsOn: env.ARCHIVE_RUNS_ON });
   const shouldBuild = await checkIosChangedSince({ github, context, core, since: env.SINCE_SHA });
@@ -40,7 +52,27 @@ export async function planBuild({ github, context, core, env }) {
   core.setOutput('build', build);
   core.setOutput('runner', runner);
   core.setOutput('build_ios', shouldBuild ? 'true' : 'false');
-  core.info(`Preview ${version} (${build}) on ${runner}, ${shouldBuild ? 'building' : 'nothing for iOS in the range'}`);
+  core.info(`${env.APP_VARIANT} ${version} (${build}) on ${runner}, ${shouldBuild ? 'building' : 'nothing for iOS in the range'}`);
+}
+
+async function readReleaseVersion({ github, context }) {
+  const refs = await github.paginate(github.rest.git.listMatchingRefs, {
+    ...context.repo, ref: 'heads/release/', per_page: 100,
+  });
+  const newest = refs
+    .map(({ ref }) => RELEASE_REF_PATTERN.exec(ref)?.[1])
+    .filter(Boolean)
+    .sort(compareVersions)
+    .at(-1);
+  if (!newest) return undefined;
+  const { data } = await github.rest.repos.getContent({
+    ...context.repo, path: 'package.json', ref: `refs/heads/release/${newest}`, mediaType: { format: 'raw' },
+  });
+  return JSON.parse(data).version;
+}
+
+function compareVersions(a, b) {
+  return a.localeCompare(b, 'en', { numeric: true });
 }
 
 async function checkIosChangedSince({ github, context, core, since }) {

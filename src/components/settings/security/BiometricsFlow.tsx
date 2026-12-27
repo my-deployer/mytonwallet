@@ -33,14 +33,14 @@ function BiometricsFlow({
 }: OwnProps) {
   const lang = useLang();
 
-  function renderHeader(title: string, onBack: NoneToVoidFunction) {
+  function renderHeader() {
     return (
       <div className={styles.header}>
-        <Button isSimple isText onClick={onBack} className={styles.headerBack}>
+        <Button isSimple isText onClick={onClose} className={styles.headerBack}>
           <i className={buildClassName(styles.iconChevron, 'icon-chevron-left')} aria-hidden />
           <span>{lang('Back')}</span>
         </Button>
-        <span className={styles.headerTitle}>{lang(title)}</span>
+        <span className={styles.headerTitle}>{lang('Biometric Registration')}</span>
       </div>
     );
   }
@@ -49,7 +49,7 @@ function BiometricsFlow({
     case BiometricsSlide.Registration:
       return (
         <>
-          {renderHeader('Biometric Registration', onClose)}
+          {renderHeader()}
           <div className={buildClassName(styles.content, 'custom-scroll')}>
             <AnimatedIconWithPreview
               tgsUrl={ANIMATED_STICKERS_PATHS.holdTon}
@@ -77,7 +77,7 @@ function BiometricsFlow({
     case BiometricsSlide.Verification:
       return (
         <>
-          {renderHeader('Biometric Registration', onClose)}
+          {renderHeader()}
           <div className={buildClassName(styles.content, 'custom-scroll')}>
             <AnimatedIconWithPreview
               tgsUrl={ANIMATED_STICKERS_PATHS.holdTon}

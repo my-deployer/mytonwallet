@@ -34,7 +34,7 @@ jobs:
         run: bash dev/stripPublicTree.sh
 
       - name: Prepare the Node environment
-        uses: mytonwallet-org/shared-actions/prepare_node@master
+        uses: mywallet-org/shared-actions/prepare_node@master
         with:
           node-version: ${{ vars.NODE_VERSION }}
 
@@ -74,7 +74,7 @@ jobs:
         run: bash dev/stripPublicTree.sh
 
       - name: Prepare the Node environment
-        uses: mytonwallet-org/shared-actions/prepare_node@master
+        uses: mywallet-org/shared-actions/prepare_node@master
         with:
           node-version: ${{ vars.NODE_VERSION }}
 
@@ -101,7 +101,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Prepare the Node environment
-        uses: mytonwallet-org/shared-actions/prepare_node@master
+        uses: mywallet-org/shared-actions/prepare_node@master
         with:
           node-version: ${{ vars.NODE_VERSION }}
 

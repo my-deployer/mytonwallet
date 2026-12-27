@@ -1,7 +1,7 @@
 import type { Storage } from '../storages/types';
 
 import { withStorage } from '../storages';
-import { actualStateVersion } from './helpers';
+import { actualStateVersion, LAST_STATE_VERSION_WITHOUT_SECRETS } from './stateVersion';
 import { isStorageMigrationReady } from './storageReadiness';
 
 function createMemoryStorage(seed: Record<string, unknown>) {
@@ -19,7 +19,8 @@ function createMemoryStorage(seed: Record<string, unknown>) {
 
 it.each([
   ['current profile', { stateVersion: actualStateVersion }, true],
-  ['outdated schema', { stateVersion: actualStateVersion - 1 }, false],
+  ['profile waiting for the password to migrate', { stateVersion: LAST_STATE_VERSION_WITHOUT_SECRETS }, true],
+  ['outdated schema', { stateVersion: LAST_STATE_VERSION_WITHOUT_SECRETS - 1 }, false],
   ['new empty store', {}, false],
   ['incomplete flat migration', { stateVersion: actualStateVersion, address: 'legacy' }, false],
   ['converted flat migration pending UI handoff', {

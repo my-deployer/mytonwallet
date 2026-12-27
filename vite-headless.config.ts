@@ -8,7 +8,7 @@ import { excludeModules } from './plugins/excludeModules';
 import { defineHeadlessEnv, SDK_ENV_DEFAULTS } from './plugins/sdkEnv';
 import { thirdPartyNotices } from './plugins/thirdPartyNotices';
 import { vendoredModules } from './plugins/vendoredModules';
-import { EXCLUDED_MODULES, getModuleSideEffects, LIB_DIR, ROOT_DIR } from './plugins/viteBase';
+import { EXCLUDED_MODULES, getModuleSideEffects, LIB_DIR, ROOT_DIR, TON_CORE_ALIAS } from './plugins/viteBase';
 import { APP_ENV } from './src/config';
 
 /** A build for publishing: only default env values, and source maps kept out of the code */
@@ -50,8 +50,7 @@ export default defineConfig(({ mode }) => ({
     alias: {
       // Removes duplicate copies
       'bn.js': path.join(ROOT_DIR, 'node_modules/bn.js/lib/bn.js'),
-      // Keeps the TL-B preview runtime on the app's TON core copy
-      '@ton/core': path.join(ROOT_DIR, 'node_modules/@ton/core'),
+      ...TON_CORE_ALIAS,
     },
   },
   ssr: {
@@ -96,7 +95,7 @@ export default defineConfig(({ mode }) => ({
 
 function makeEntryExecutable(): Plugin {
   return {
-    name: 'mtw:headless-executable',
+    name: 'mywallet:headless-executable',
     apply: 'build',
     async writeBundle(options) {
       await chmod(path.join(options.dir ?? OUT_DIR, `${ENTRY_NAME}.mjs`), 0o755);

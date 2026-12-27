@@ -34,7 +34,7 @@ jest.mock('../helpers/dictationRecorder', () => ({
 
 // Teact renders state changes on the next frame
 const FRAME_MS = 30;
-const RECORDING: DictationRecording = { audio: 'GkXfow==', format: 'webm', hasSpeech: true };
+const RECORDING: DictationRecording = { id: 'test', audio: 'GkXfow==', format: 'webm', hasSpeech: true };
 
 const callApiMock = jest.mocked(callApi);
 const startRecorderMock = jest.mocked(startDictationRecorder);
@@ -152,15 +152,38 @@ describe('useAgentV2Dictation', () => {
     await pause(FRAME_MS);
     expect(dictation.phase).toBe('recording');
     dictation.finish();
+    dictation.finish();
     await pause(FRAME_MS);
 
-    expect(callApiMock).toHaveBeenCalledWith('transcribeAgentV2Audio', {
-      audio: 'GkXfow==', format: 'webm', lang: 'ru',
+    expect(callApiMock).toHaveBeenCalledTimes(1);
+    expect(callApiMock).toHaveBeenCalledWith('submitDictationFile', 'test', {
+      audio: 'GkXfow==', format: 'webm',
     });
     expect(onTranscript).toHaveBeenCalledWith('Hi');
     expect(dictation.phase).toBe('idle');
     expect(dictation.transcriptCount).toBe(1);
     expect(dictation.notice).toBeUndefined();
+  });
+
+  it('revises a live preview and delivers only the final local text without uploading', async () => {
+    recorder.stop.mockResolvedValue({ ...RECORDING, hasSpeech: false, audio: '', transcript: 'Last three transfers.' });
+    startRecorderMock.mockImplementationOnce((_level, _lang, onPreview) => {
+      onPreview?.('Last three years', 10);
+      onPreview?.('Last three transfers', 10);
+      return Promise.resolve(recorder);
+    });
+
+    dictation.start();
+    await pause(FRAME_MS);
+    expect(dictation.preview).toBe('Last three transfers');
+    // Recognition may still revise the words after "Last three"
+    expect(dictation.previewStableLength).toBe(10);
+    expect(onTranscript).not.toHaveBeenCalled();
+    dictation.finish();
+    await pause(FRAME_MS);
+
+    expect(onTranscript.mock.calls).toEqual([['Last three transfers.']]);
+    expect(callApiMock).not.toHaveBeenCalled();
   });
 
   it('does not send a recording in which no voice was heard', async () => {

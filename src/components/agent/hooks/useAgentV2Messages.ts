@@ -68,12 +68,10 @@ import {
 } from '../../../util/agentV2Updates';
 import { areDeepEqual } from '../../../util/areDeepEqual';
 import { getIsSupportedChain } from '../../../util/chain';
-import {
-  isSelfDeeplink, parseDeeplinkTransferParams, processDeeplink,
-} from '../../../util/deeplink';
+import { parseDeeplinkTransferParams, processDeeplink } from '../../../util/deeplink';
 import { SELF_PROTOCOL } from '../../../util/deeplink/constants';
 import { logDebugError } from '../../../util/logs';
-import { getIsInAppBrowserUrl, openUrl, reserveTab } from '../../../util/openUrl';
+import { getIsInAppBrowserUrl, reserveTab } from '../../../util/openUrl';
 import { findSiteByUrl, openSite } from '../../../util/sites';
 import { normalizeUrl } from '../../../util/url';
 import { IS_WEB } from '../../../util/windowEnvironment';
@@ -251,6 +249,8 @@ export interface UseAgentV2MessagesResult {
   isOpenedWithCachedHistory: boolean;
   /** The history kept from the last visit is still awaiting its refresh. */
   isShowingCachedHistory?: boolean;
+  /** The chat's history has loaded from the server, with the answer still running replayed to it */
+  isHistoryLoaded: boolean;
   /** The question the chat opened with is on screen and not sent yet */
   hasPendingQuestion: boolean;
   /** Suggestions, edits and answering again wait: an answer is being produced, a question queued, or worse */
@@ -347,6 +347,9 @@ export interface UseAgentV2MessagesResult {
 const ERROR_MESSAGE_ID = -1;
 const NEWS_POST_MESSAGE_ID = -2;
 const SUPPORT_ERROR_MESSAGE_ID = -3;
+
+// The SDK writes Send form links under `mtw://` in every app; this app reads them under its own scheme
+const AGENT_SEND_FORM_PROTOCOL = 'mtw://';
 
 // The chats on screen. Across the phone breakpoint the outgoing layout can unmount its chat after the incoming layout
 // has mounted its own, so the chat stays active until the last of them goes.
@@ -512,7 +515,7 @@ export default function useAgentV2Messages({
     if (isUnmountedRef.current) {
       if (action.kind === 'errorSet' && action.error.isHistoryFailure) failOpeningQuestion(action.error);
       if (action.kind === 'hydrationSucceeded') sendPendingQuestion();
-      if (action.kind === 'runSettled') agentV2BackgroundQueueListeners.forEach((listener) => listener());
+      if (action.kind === 'runSettled') agentV2BackgroundQueueListeners.runCallbacks();
       releaseDrainedAgentV2Queues();
     }
   });
@@ -876,7 +879,7 @@ export default function useAgentV2Messages({
         void controllers.hydration.hydrate(true, true);
       }
     });
-    agentV2BackgroundQueueListeners.add(refreshObservedThread);
+    agentV2BackgroundQueueListeners.addCallback(refreshObservedThread);
 
     function refreshObservedThread() {
       const observedThreadId = resolvedThreadIdRef.current;
@@ -910,7 +913,7 @@ export default function useAgentV2Messages({
           forgetPendingDiscussionThread(chatTarget, ownResolution);
         }
         unsubscribe();
-        agentV2BackgroundQueueListeners.delete(refreshObservedThread);
+        agentV2BackgroundQueueListeners.removeCallback(refreshObservedThread);
         controllers.hydration.dispose();
         controllers.run.dispose();
         controllers.stream.dispose();
@@ -981,7 +984,7 @@ export default function useAgentV2Messages({
             || controllers.supportUploads.getHasFailures(),
           dispose,
         });
-        agentV2BackgroundQueueListeners.forEach((listener) => listener());
+        agentV2BackgroundQueueListeners.runCallbacks();
         releaseDrainedAgentV2Queues();
       }
 
@@ -1046,10 +1049,10 @@ export default function useAgentV2Messages({
       });
       controllers.run.sendQueuedMessage();
     }
-    agentV2BackgroundQueueListeners.add(restoreLeftQueue);
+    agentV2BackgroundQueueListeners.addCallback(restoreLeftQueue);
     restoreLeftQueue();
     return () => {
-      agentV2BackgroundQueueListeners.delete(restoreLeftQueue);
+      agentV2BackgroundQueueListeners.removeCallback(restoreLeftQueue);
     };
   }, [controllers, dispatch, isHistoryLoaded, isObservingPendingThreadRef, isUnmountedRef, localState,
     observedThreadResolutionRef, state.run.phase, threadId]);
@@ -1217,11 +1220,11 @@ export default function useAgentV2Messages({
     };
     document.addEventListener('visibilitychange', handleReturn);
     window.addEventListener('focus', handleReturn);
-    agentThreadListListeners.add(handleList);
+    agentThreadListListeners.addCallback(handleList);
     return () => {
       document.removeEventListener('visibilitychange', handleReturn);
       window.removeEventListener('focus', handleReturn);
-      agentThreadListListeners.delete(handleList);
+      agentThreadListListeners.removeCallback(handleList);
       controllers.hydration.cancelLatestRefresh();
     };
   }, [controllers, isActive, markSupportSeen, refreshSupportHistory, stateRef]);
@@ -1619,6 +1622,7 @@ export default function useAgentV2Messages({
     isHistoryCached: state.isHistoryCached,
     isOpenedWithCachedHistory,
     isShowingCachedHistory: state.isShowingCachedHistory,
+    isHistoryLoaded,
     hasPendingQuestion: Boolean(pendingQuestion),
     isInputDisabled,
     isSendDisabled,
@@ -1751,7 +1755,7 @@ export default function useAgentV2Messages({
       takeOpeningQuestion();
       dispatch({ kind: 'messageQueued', message: question });
       controllersRef.current!.run.sendQueuedMessage();
-      agentV2BackgroundQueueListeners.forEach((listener) => listener());
+      agentV2BackgroundQueueListeners.runCallbacks();
       return true;
     }
     if (!isInitialSupportRequest && selectIsAgentV2InputDisabled(current, isComposerBlocked)) return false;
@@ -1793,7 +1797,7 @@ export default function useAgentV2Messages({
         ...(error ? { failureText: error.text } : { error: { code: 'internal_error' as const, retryable: true } }),
       },
     });
-    agentV2BackgroundQueueListeners.forEach((listener) => listener());
+    agentV2BackgroundQueueListeners.runCallbacks();
   }
 
   function redactQuestion(text: string) {
@@ -2027,37 +2031,37 @@ export default function useAgentV2Messages({
         void processDeeplink(buildStakingDeeplink(resolved));
         return;
       }
-      case 'openSwap':
-        if (isSelfDeeplink(resolved.url)) {
-          const global = getGlobal();
-          if (!getAgentV2ActionAvailability(selectAgentV2HostContext(global)).canPrepareSwap) return;
-          const tokensByTokenId = global.swapTokenInfo?.byTokenId;
-          if ((resolved.tokenInId && !tokensByTokenId?.[resolved.tokenInId])
-            || (resolved.tokenOutId && !tokensByTokenId?.[resolved.tokenOutId])) {
-            showError({ error: '$unknown_swap_token' });
-            return;
-          }
-          startSwap({
-            tokenInId: resolved.tokenInId,
-            tokenOutId: resolved.tokenOutId,
-            amountIn: resolved.amountSide === 'source' ? resolved.amount : undefined,
-          });
-          if (resolved.amountSide === 'destination' && resolved.amount) {
-            setSwapAmountOut({ amount: resolved.amount });
-          }
-        } else if (isSafeHttpsUrl(resolved.url)) {
-          void openUrl(resolved.url);
+      case 'openSwap': {
+        const global = getGlobal();
+        if (!getAgentV2ActionAvailability(selectAgentV2HostContext(global)).canPrepareSwap) return;
+        const tokensByTokenId = global.swapTokenInfo?.byTokenId;
+        if ((resolved.tokenInId && !tokensByTokenId?.[resolved.tokenInId])
+          || (resolved.tokenOutId && !tokensByTokenId?.[resolved.tokenOutId])) {
+          showError({ error: '$unknown_swap_token' });
+          return;
+        }
+        startSwap({
+          tokenInId: resolved.tokenInId,
+          tokenOutId: resolved.tokenOutId,
+          amountIn: resolved.amountSide === 'source' ? resolved.amount : undefined,
+        });
+        if (resolved.amountSide === 'destination' && resolved.amount) {
+          setSwapAmountOut({ amount: resolved.amount });
         }
         return;
+      }
       case 'sendForm': {
-        if (resolved.url === 'mtw://send') {
+        if (resolved.url === `${AGENT_SEND_FORM_PROTOCOL}send`) {
           startTransfer({ shouldRequireFreshAuth: true });
           return;
         }
         const url = new URL(resolved.url);
-        if (url.protocol !== 'mtw:' || url.hostname !== 'send') return;
+        if (!resolved.url.startsWith(AGENT_SEND_FORM_PROTOCOL) || url.hostname !== 'send') return;
         const global = getGlobal();
-        const params = parseDeeplinkTransferParams(resolved.url, global);
+        const params = parseDeeplinkTransferParams(
+          `${SELF_PROTOCOL}${resolved.url.slice(AGENT_SEND_FORM_PROTOCOL.length)}`,
+          global,
+        );
         if (!params) return;
         const { error, ...transferParams } = params;
         // The runtime already matched the asset; the parser sees no held tokens until balances load

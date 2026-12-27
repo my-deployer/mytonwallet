@@ -6,7 +6,7 @@ import type { Maybe } from '@ton/core/dist/utils/maybe';
 
 import type { AddrList } from './imports/constants';
 
-import { readCellOpt } from '../util';
+import { readCellOpt } from '../../util/other';
 import { JettonStakingOpCodes } from './imports/constants';
 
 export type LockPeriodsValue = {

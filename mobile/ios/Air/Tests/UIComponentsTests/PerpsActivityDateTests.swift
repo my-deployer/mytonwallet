@@ -7,17 +7,18 @@ import XCTest
 
 @MainActor
 final class PerpsActivityDateTests: XCTestCase {
-    func testTradeDateReformatsAcrossYearsAndTimeZonesFromItsTimestamp() throws {
-        let activity = try makeActivity()
+    func testTradeNamesItsTimeAloneUnderADayHeaderAndItsDateInAShortList() throws {
+        var activity = try makeActivity()
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let locale = Locale(identifier: "en_US_POSIX")
-        let december = Date(timeIntervalSince1970: 1_798_675_200)
-        let january = Date(timeIntervalSince1970: 1_798_761_600)
-        XCTAssertTrue(activity.formatDate(relativeTo: december, calendar: calendar, locale: locale).hasPrefix("Dec 31 · 11:30"))
-        XCTAssertTrue(activity.formatDate(relativeTo: january, calendar: calendar, locale: locale).hasPrefix("Dec 31, 2026 · 11:30"))
-        calendar.timeZone = TimeZone(secondsFromGMT: 2 * 60 * 60)!
-        XCTAssertTrue(activity.formatDate(relativeTo: january, calendar: calendar, locale: locale).hasPrefix("Jan 1 · 1:30"))
+        // The trade was made on Dec 31, 2026 at 23:30 UTC
+        let halfAnHourLater = Date(timeIntervalSince1970: 1_798_761_600)
+        let dayAndAHalfLater = Date(timeIntervalSince1970: 1_798_848_000)
+        XCTAssertFalse(activity.formatDate(relativeTo: dayAndAHalfLater, calendar: calendar, locale: locale).contains("Dec"))
+        activity.timestampDisplayMode = .dateWhenOlderThanTwelveHours
+        XCTAssertFalse(activity.formatDate(relativeTo: halfAnHourLater, calendar: calendar, locale: locale).contains("Dec"))
+        XCTAssertEqual(activity.formatDate(relativeTo: dayAndAHalfLater, calendar: calendar, locale: locale), "Dec 31, 2026")
     }
 
     func testVisibleTradeUpdatesOnlyDateAndAccessibilityAndClearsOnReuse() throws {

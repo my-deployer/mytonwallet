@@ -23,7 +23,6 @@ import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
-import android.widget.Toast
 import androidx.appcompat.widget.AppCompatImageButton
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
 import androidx.core.animation.doOnEnd
@@ -37,6 +36,7 @@ import androidx.core.view.setPadding
 import androidx.core.view.updateLayoutParams
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.mywallet.app_air.uiassets.helpers.DomainExpirationHelpers
 import io.mywallet.app_air.uiassets.viewControllers.CollectionsMenuHelpers
 import io.mywallet.app_air.uiassets.viewControllers.nft.views.NftAttributesView
 import io.mywallet.app_air.uiassets.viewControllers.nft.views.NftHeaderView
@@ -47,6 +47,7 @@ import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.commonViews.ReversedCornerView
 import io.mywallet.app_air.uicomponents.commonViews.cells.HeaderCell
 import io.mywallet.app_air.uicomponents.drawable.RotatableDrawable
+import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.animateTintColor
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.exactly
@@ -60,6 +61,7 @@ import io.mywallet.app_air.uicomponents.helpers.FontManager
 import io.mywallet.app_air.uicomponents.helpers.HapticType
 import io.mywallet.app_air.uicomponents.helpers.Haptics
 import io.mywallet.app_air.uicomponents.helpers.NftActionHelpers
+import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.adaptiveFontSize
 import io.mywallet.app_air.uicomponents.helpers.palette.ImagePaletteHelpers
@@ -239,11 +241,10 @@ class NftVC(
                 ) {
                     if (ClipboardHelpers.copyToClipboard(context, "NFT Description", description)) {
                         Haptics.play(context, HapticType.LIGHT_TAP)
-                        Toast.makeText(
+                        ToastHelper.showCopied(
                             context,
-                            LocaleController.getString("Description Copied"),
-                            Toast.LENGTH_SHORT
-                        ).show()
+                            LocaleController.getString("Description Copied")
+                        )
                     }
                 }
             ),
@@ -256,6 +257,72 @@ class NftVC(
             )
 
         )
+    }
+
+    // Null unless the NFT is one of the account's domains
+    private val domainDaysLeft: Int?
+        get() = DomainExpirationHelpers.daysLeft(showingAccountId, nft)
+
+    private val domainTitleLabel = HeaderCell(context).apply {
+        configure(
+            LocaleController.getString("Domain"),
+            titleColor = WColor.Tint,
+            HeaderCell.TopRounding.NORMAL
+        )
+    }
+    private val domainExpirationLabel: WLabel by lazy {
+        WLabel(context).apply {
+            setStyle(adaptiveFontSize(), WFont.Regular)
+            setTextColor(WColor.PrimaryText)
+        }
+    }
+    private val domainRenewRipple = WRippleDrawable.create(12f.dp)
+    private val domainRenewLabel: WLabel by lazy {
+        WLabel(context).apply {
+            setStyle(adaptiveFontSize(), WFont.Medium)
+            setTextColor(WColor.Tint)
+            text = LocaleController.getString("Renew")
+            setPadding(12.dp, 8.dp, 12.dp, 8.dp)
+            background = domainRenewRipple
+            setOnClickListener { presentRenewModal() }
+        }
+    }
+
+    // The title row leaves room for the floating actions when this section comes first
+    private val domainView: WView by lazy {
+        WView(context).apply {
+            addView(domainTitleLabel)
+            addView(domainExpirationLabel, LayoutParams(0, WRAP_CONTENT))
+            addView(domainRenewLabel, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            setConstraints {
+                toTop(domainTitleLabel)
+                toStart(domainTitleLabel)
+                toStart(domainExpirationLabel, 20f)
+                toTop(domainExpirationLabel, 48f)
+                toBottom(domainExpirationLabel, 16f)
+                toEnd(domainRenewLabel, 8f)
+                centerYToCenterY(domainRenewLabel, domainExpirationLabel)
+            }
+        }
+    }
+
+    private fun updateDomain() {
+        val daysLeft = domainDaysLeft
+        domainView.isGone = daysLeft == null
+        if (daysLeft == null) return
+        domainExpirationLabel.text = DomainExpirationHelpers.text(daysLeft)
+        domainRenewLabel.isVisible = canTransferNft
+        domainView.setConstraints {
+            if (domainRenewLabel.isVisible) {
+                endToStart(domainExpirationLabel, domainRenewLabel, 8f)
+            } else {
+                toEnd(domainExpirationLabel, 20f)
+            }
+        }
+    }
+
+    private fun presentRenewModal() {
+        navigationController?.let { CollectionsMenuHelpers.presentRenewModal(it, nft) }
     }
 
     private val canTransferNft: Boolean
@@ -535,6 +602,10 @@ class NftVC(
         }
     }
 
+    // In the order they appear; the last one anchors the bottom of the content
+    private val sectionViews: List<WView>
+        get() = listOf(ownerView, descriptionView, domainView, attributesView)
+
     private val scrollingContentView: WView by lazy {
         val v = WView(context, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         v.setPadding(
@@ -543,32 +614,18 @@ class NftVC(
             0,
             (navigationController?.getSystemBars()?.bottom ?: 0)
         )
-        v.addView(ownerView, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        v.setConstraints {
-            toStartPx(
-                ownerView,
-                ViewConstants.HORIZONTAL_PADDINGS.dp + additionalTabletPadding
-            )
-            toEnd(ownerView, ViewConstants.HORIZONTAL_PADDINGS.toFloat())
+        sectionViews.forEach { section ->
+            v.addView(section, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            v.setConstraints {
+                toStartPx(
+                    section,
+                    ViewConstants.HORIZONTAL_PADDINGS.dp + additionalTabletPadding
+                )
+                toEnd(section, ViewConstants.HORIZONTAL_PADDINGS.toFloat())
+            }
         }
-
-        v.addView(descriptionView, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        v.setConstraints {
-            toStartPx(
-                descriptionView,
-                ViewConstants.HORIZONTAL_PADDINGS.dp + additionalTabletPadding
-            )
-            toEnd(descriptionView, ViewConstants.HORIZONTAL_PADDINGS.toFloat())
-        }
-
-        v.addView(attributesView, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         v.setConstraints {
             toBottom(attributesView)
-            toStartPx(
-                attributesView,
-                ViewConstants.HORIZONTAL_PADDINGS.dp + additionalTabletPadding
-            )
-            toEnd(attributesView, ViewConstants.HORIZONTAL_PADDINGS.toFloat())
         }
         v
     }
@@ -633,11 +690,7 @@ class NftVC(
             interceptedViews = listOf(headerView.avatarImageView),
             interceptedByVerticalScrollViews = listOf(headerView.avatarCoverFlowView),
             isDirectionalScrollAllowed = { isVertical, _ ->
-                !isVertical ||
-                    (
-                        !nft.description.isNullOrEmpty() || shouldShowOwnerSection ||
-                            nftAttributes.isNotEmpty()
-                        )
+                !isVertical || sectionViews.any { it.isVisible }
             }
         )
     }
@@ -690,7 +743,7 @@ class NftVC(
         }
     }
 
-    private var isShowingWearButton = nft.isMwCard
+    private var isShowingWearButton = nft.isMyWalletCard
     private fun setupNft(isChanged: Boolean) {
         ownerView.isGone = !shouldShowOwnerSection
         if (ownerView.isVisible) updateOwnerAddress()
@@ -698,28 +751,21 @@ class NftVC(
         descriptionLabel.text = nft.description
         descriptionView.isGone = nft.description.isNullOrEmpty()
 
+        updateDomain()
         updateAttributes()
 
         scrollingContentView.setConstraints {
-            if (ownerView.isVisible) {
-                toTop(ownerView)
-            }
-            if (descriptionView.isVisible) {
-                if (ownerView.isVisible) {
-                    topToBottom(descriptionView, ownerView, 16f)
+            var previousView: View? = null
+            sectionViews.forEach { section ->
+                // A hidden bottom anchor still follows the sections above it
+                if (!section.isVisible && section !== attributesView) return@forEach
+                val previous = previousView
+                if (previous == null) {
+                    toTop(section)
                 } else {
-                    toTop(descriptionView)
+                    topToBottom(section, previous, 16f)
                 }
-            }
-            val previousView = when {
-                descriptionView.isVisible -> descriptionView
-                ownerView.isVisible -> ownerView
-                else -> null
-            }
-            if (previousView == null) {
-                toTop(attributesView)
-            } else {
-                topToBottom(attributesView, previousView, 16f)
+                previousView = section
             }
         }
         // Add enough bottom padding to prevent recycler-view scroll before calculating and setting the correct padding
@@ -729,8 +775,13 @@ class NftVC(
             0.unspecified
         )
         if (isAttributesSectionExpandable) {
+            // Stays as the user left it when the page refreshes, which its toggle still says
             attributesContentView.updateLayoutParams {
-                height = attributesContentView.collapsedHeight
+                height = if (isAttributesSectionExpanded) {
+                    attributesContentView.fullHeight
+                } else {
+                    attributesContentView.collapsedHeight
+                }
             }
             attributesContentView.post {
                 updatePadding()
@@ -748,12 +799,12 @@ class NftVC(
         // Update theme and animate actions
         if (isChanged) {
             val hadWearBefore = isShowingWearButton
-            isShowingWearButton = nft.isMwCard
+            isShowingWearButton = nft.isMyWalletCard
             if (isShowingWearButton) {
                 updateWearButtonTheme()
             }
-            val hidingWearButton = hadWearBefore && !nft.isMwCard
-            val showingWearButton = !hadWearBefore && nft.isMwCard
+            val hidingWearButton = hadWearBefore && !nft.isMyWalletCard
+            val showingWearButton = !hadWearBefore && nft.isMyWalletCard
             val startSendTransactionX = sendActionButton.translationX
             val startShareTransactionX = shareActionButton.translationX
             val startShareScale = shareActionButton.scaleX
@@ -873,6 +924,16 @@ class NftVC(
                 reloadNftFromStore()
             }
 
+            // A renewal moves the expiry date
+            WalletEvent.NftDomainDataUpdated -> {
+                setupNft(isChanged = true)
+            }
+
+            // The days left change while the app is away, and no new domain data comes for that
+            WalletEvent.AppForeground -> {
+                updateDomain()
+            }
+
             else -> {}
         }
     }
@@ -881,21 +942,14 @@ class NftVC(
     override fun insetsUpdated() {
         super.insetsUpdated()
         scrollingContentView.setConstraints {
-            toStartPx(
-                ownerView,
-                ViewConstants.HORIZONTAL_PADDINGS.dp + additionalTabletPadding + systemBarStartInset
-            )
-            toEndPx(ownerView, ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarEndInset)
-            toStartPx(
-                descriptionView,
-                ViewConstants.HORIZONTAL_PADDINGS.dp + additionalTabletPadding + systemBarStartInset
-            )
-            toEndPx(descriptionView, ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarEndInset)
-            toStartPx(
-                attributesView,
-                ViewConstants.HORIZONTAL_PADDINGS.dp + additionalTabletPadding + systemBarStartInset
-            )
-            toEndPx(attributesView, ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarEndInset)
+            sectionViews.forEach { section ->
+                toStartPx(
+                    section,
+                    ViewConstants.HORIZONTAL_PADDINGS.dp + additionalTabletPadding +
+                        systemBarStartInset
+                )
+                toEndPx(section, ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarEndInset)
+            }
         }
         view.setConstraints {
             toEndPx(actionsView, ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarEndInset)
@@ -932,24 +986,12 @@ class NftVC(
         } ?: attributesView.height
 
         val spacing = 16.dp
-        val ownerHeight = if (ownerView.isVisible) ownerView.height else 0
-        val descriptionHeight = if (descriptionView.isVisible) descriptionView.height else 0
-        val attributesSectionHeight = if (attributesView.isVisible) attributesHeight else 0
-
+        val sectionHeights = sectionViews
+            .filter { it.isVisible }
+            .map { if (it === attributesView) attributesHeight else it.height }
+            .filter { it > 0 }
         val contentHeight =
-            ownerHeight +
-                (if (ownerHeight > 0 && descriptionHeight > 0) spacing else 0) +
-                descriptionHeight +
-                (
-                    if ((ownerHeight > 0 || descriptionHeight > 0) &&
-                        attributesSectionHeight > 0
-                    ) {
-                        spacing
-                    } else {
-                        0
-                    }
-                    ) +
-                attributesSectionHeight
+            sectionHeights.sum() + spacing * (sectionHeights.size - 1).coerceAtLeast(0)
 
         val parentView = view.parent as? View ?: return
         val systemBars = navigationController?.getSystemBars() ?: return
@@ -972,33 +1014,11 @@ class NftVC(
     private fun updateSectionsBackground(topRadius: Float) {
         val sectionColor = displayedSectionColor ?: effectiveSectionColor
         val fullRadius = ViewConstants.BLOCK_RADIUS.dp
-        val topView = when {
-            ownerView.isVisible -> ownerView
-            descriptionView.isVisible -> descriptionView
-            attributesView.isVisible -> attributesView
-            else -> null
-        }
-
-        if (ownerView.isVisible) {
-            ownerView.setBackgroundColor(
+        val visibleSections = sectionViews.filter { it.isVisible }
+        visibleSections.forEach { section ->
+            section.setBackgroundColor(
                 sectionColor,
-                if (topView === ownerView) topRadius else fullRadius,
-                fullRadius
-            )
-        }
-
-        if (descriptionView.isVisible) {
-            descriptionView.setBackgroundColor(
-                sectionColor,
-                if (topView === descriptionView) topRadius else fullRadius,
-                fullRadius
-            )
-        }
-
-        if (attributesView.isVisible) {
-            attributesView.setBackgroundColor(
-                sectionColor,
-                if (topView === attributesView) topRadius else fullRadius,
+                if (section === visibleSections.first()) topRadius else fullRadius,
                 fullRadius
             )
         }
@@ -1010,7 +1030,7 @@ class NftVC(
 
         currentVal = if (headerView.targetIsCollapsed) ViewConstants.BLOCK_RADIUS.dp else 0f
         if (!headerView.targetIsCollapsed) navigationBar?.setTint(WColor.White, animated = false)
-        if (nft.isMwCard) {
+        if (nft.isMyWalletCard) {
             updateWearButtonTheme()
         }
         applyNftColors(animated = false)
@@ -1145,7 +1165,12 @@ class NftVC(
         }
 
         // Header cells stay transparent so the animating section background shows through
-        listOf(ownerTitleLabel, descriptionTitleLabel, attributesTitleLabel).forEach { cell ->
+        listOf(
+            ownerTitleLabel,
+            descriptionTitleLabel,
+            domainTitleLabel,
+            attributesTitleLabel
+        ).forEach { cell ->
             cell.setBackgroundColor(Color.TRANSPARENT, 0f, 0f)
             if (animationsActive) {
                 cell.titleLabel.animateTextColor(effectiveSectionTitleColor, duration)
@@ -1158,11 +1183,16 @@ class NftVC(
             descriptionLabel.animateTextColor(effectiveContentColor, duration)
             ownerAddressLabel.animateTextColor(effectiveSecondaryColor, duration)
             attributesToggleLabel.animateTextColor(effectiveTintColor, duration)
+            domainExpirationLabel.animateTextColor(effectiveContentColor, duration)
+            domainRenewLabel.animateTextColor(effectiveTintColor, duration)
         } else {
             descriptionLabel.setTextColor(effectiveContentColor)
             ownerAddressLabel.setTextColor(effectiveSecondaryColor)
             attributesToggleLabel.setTextColor(effectiveTintColor)
+            domainExpirationLabel.setTextColor(effectiveContentColor)
+            domainRenewLabel.setTextColor(effectiveTintColor)
         }
+        domainRenewRipple.rippleColor = nftPalette?.rippleColor ?: WColor.TintRipple.color
         if (ownerView.isVisible) updateOwnerAddress()
 
         attributesContentView.applyPalette(palette, animationsActive)
@@ -1263,7 +1293,7 @@ class NftVC(
             io.mywallet.app_air.icons.R.drawable.ic_nft_share
         )?.mutate()
         drawable?.setTint(effectiveActionIconColor)
-        if (!nft.isMwCard && drawable != null) {
+        if (!nft.isMyWalletCard && drawable != null) {
             shareActionButton.setImageDrawable(drawable.resize(context, 34.dp, 34.dp))
         } else {
             shareActionButton.setImageDrawable(drawable)
@@ -1509,16 +1539,23 @@ class NftVC(
                 if (this.isNotEmpty()) {
                     this.last().hasSeparator = true
                 }
+                navigationController?.let {
+                    CollectionsMenuHelpers.buildTestCardReturnItem(showingAccountId, nft, it)
+                        ?.let(::add)
+                }
                 if (nft.canRenew() && canTransferNft) {
                     add(
                         WMenuPopup.Item(
-                            io.mywallet.app_air.icons.R.drawable.ic_renew,
-                            LocaleController.getString("Renew"),
-                            false
+                            WMenuPopup.Item.Config.Item(
+                                WMenuPopup.Item.Config.Icon(
+                                    io.mywallet.app_air.icons.R.drawable.ic_renew,
+                                    tintColor = WColor.SecondaryText
+                                ),
+                                LocaleController.getString("Renew"),
+                                subtitle = domainDaysLeft?.let(DomainExpirationHelpers::text)
+                            )
                         ) {
-                            navigationController?.let {
-                                CollectionsMenuHelpers.presentRenewModal(it, nft)
-                            }
+                            presentRenewModal()
                         }
                     )
                 }
@@ -1654,61 +1691,66 @@ class NftVC(
     private fun presentWearMenu() {
         WMenuPopup.present(
             wearActionButton,
-            mutableListOf(
-                WMenuPopup.Item(
-                    WMenuPopup.Item.Config.Item(
-                        icon = WMenuPopup.Item.Config.Icon(
-                            iconResId = io.mywallet.app_air.icons.R.drawable.ic_card_install,
-                            tintColor = null,
-                            iconSize = 28.dp
+            buildList {
+                if (AccountStore.accountById(showingAccountId)?.isViewOnly == false) {
+                    add(
+                        WMenuPopup.Item(
+                            WMenuPopup.Item.Config.Item(
+                                icon = WMenuPopup.Item.Config.Icon(
+                                    iconResId =
+                                        io.mywallet.app_air.icons.R.drawable.ic_card_install,
+                                    tintColor = null,
+                                    iconSize = 28.dp
+                                ),
+                                title = LocaleController.getString(
+                                    if (nft.isInstalledMyWalletCard) {
+                                        "Reset Card"
+                                    } else {
+                                        "Install Card"
+                                    }
+                                )
+                            ),
+                            false
+                        ) {
+                            if (nft.isInstalledMyWalletCard) {
+                                NftStore.setInstalledCard(showingAccountId, null)
+                                resetPalette()
+                            } else {
+                                NftStore.setInstalledCard(showingAccountId, nft)
+                                if (!nft.isInstalledMyWalletCardPalette) {
+                                    installPalette()
+                                }
+                            }
+                            WalletCore.notifyEvent(WalletEvent.NftCardUpdated)
+                        }
+                    )
+                }
+                add(
+                    WMenuPopup.Item(
+                        WMenuPopup.Item.Config.Item(
+                            icon = WMenuPopup.Item.Config.Icon(
+                                iconResId = io.mywallet.app_air.icons.R.drawable.ic_card_pallete,
+                                tintColor = null,
+                                iconSize = 28.dp
+                            ),
+                            title = LocaleController.getString(
+                                if (nft.isInstalledMyWalletCardPalette) {
+                                    "Reset Palette"
+                                } else {
+                                    "Install Palette"
+                                }
+                            )
                         ),
-                        title = LocaleController.getString(
-                            if (nft.isInstalledMwCard) "Reset Card" else "Install Card"
-                        )
-                    ),
-                    false
-                ) {
-                    if (nft.isInstalledMwCard) {
-                        WGlobalStorage.setCardBackgroundNft(
-                            showingAccountId,
-                            null
-                        )
-                        resetPalette()
-                    } else {
-                        WGlobalStorage.setCardBackgroundNft(
-                            showingAccountId,
-                            nft.toDictionary()
-                        )
-                        if (!nft.isInstalledMwCardPalette) {
+                        false
+                    ) {
+                        if (nft.isInstalledMyWalletCardPalette) {
+                            resetPalette()
+                        } else {
                             installPalette()
                         }
                     }
-                    WalletCore.notifyEvent(WalletEvent.NftCardUpdated)
-                },
-                WMenuPopup.Item(
-                    WMenuPopup.Item.Config.Item(
-                        icon = WMenuPopup.Item.Config.Icon(
-                            iconResId = io.mywallet.app_air.icons.R.drawable.ic_card_pallete,
-                            tintColor = null,
-                            iconSize = 28.dp
-                        ),
-                        title = LocaleController.getString(
-                            if (nft.isInstalledMwCardPalette) {
-                                "Reset Palette"
-                            } else {
-                                "Install Palette"
-                            }
-                        )
-                    ),
-                    false
-                ) {
-                    if (nft.isInstalledMwCardPalette) {
-                        resetPalette()
-                    } else {
-                        installPalette()
-                    }
-                }
-            ),
+                )
+            },
             yOffset = 2.dp,
             popupWidth = WRAP_CONTENT,
             positioning = WMenuPopup.Positioning.BELOW,

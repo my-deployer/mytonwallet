@@ -114,7 +114,9 @@ export function logDebugError(message: string, ...args: any[]) {
   }
   // The `androidApp` bridge is only injected into the Android Air WebView, so its presence is the platform check
   if (IS_AIR_APP && typeof window !== 'undefined') {
-    (window as any).androidApp?.logDebugError(message, JSON.stringify(args, errorReplacer));
+    (window as any).androidApp?.postMessage(
+      `${JSON.stringify(['logDebugError', message])}\n${JSON.stringify(args, errorReplacer)}`,
+    );
   }
 }
 

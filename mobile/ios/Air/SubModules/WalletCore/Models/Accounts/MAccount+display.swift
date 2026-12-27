@@ -41,7 +41,7 @@ public extension MAccount {
 
     var telegramAvatarUrl: URL? {
         guard
-            IS_GRAM_WALLET,
+            IS_GRAMWALLET,
             let domain = byChain[ApiChain.ton.rawValue]?.domain?.nilIfEmpty,
             let username = Self.telegramUsername(fromDomain: domain)
         else {
@@ -116,7 +116,7 @@ public extension MAccount {
             }
         }
 
-        /// Builds NSAttributedString similar to `MwCardAddressLine` (list style)
+        /// Builds NSAttributedString similar to `WalletCardAddressLine` (list style)
         public func attributedString(font: UIFont, color: UIColor, maxChainCount: Int? = nil, multichainAddressCount: Int = 2) -> NSAttributedString {
             let result = NSMutableAttributedString()
             let iconSize: CGFloat = font.pointSize
@@ -193,7 +193,7 @@ public extension MAccount {
         }
     }
 
-    func addressLine(orderedChains: [(ApiChain, AccountChain)], tokenChains: Set<ApiChain>? = nil, isGramWallet: Bool = IS_GRAM_WALLET) -> AddressLine {
+    func addressLine(orderedChains: [(ApiChain, AccountChain)], tokenChains: Set<ApiChain>? = nil, isGramWallet: Bool = IS_GRAMWALLET) -> AddressLine {
         let orderedChains = Self.addressLineChains(
             orderedChains: orderedChains,
             tokenChains: tokenChains,

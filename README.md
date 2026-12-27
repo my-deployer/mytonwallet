@@ -147,7 +147,7 @@ npm run dev:agent:v2:ios
 npm run dev:agent:v2:ios:codex
 ```
 
-Both commands rebuild the embedded Air SDK and the `MyTonWallet_AirOnly` application, install it into an iPhone
+Both commands rebuild the embedded Air SDK and the `MyWallet_AirOnly` application, install it into an iPhone
 Simulator and launch it. If no iPhone is booted, the launcher reopens the last-used available device (or the first
 available iPhone). Stop an existing iOS launcher before switching providers. Set `AGENT_V2_IOS_SIMULATOR_UDID`
 when a specific destination is required; a shutdown destination is booted automatically.

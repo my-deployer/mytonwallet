@@ -2,16 +2,20 @@ import type { ApiAuthImportViewAccountResult, ApiChain, ApiNetwork } from '../..
 import type { GlobalState } from '../types';
 import { AppState } from '../types';
 
-import { TEMPORARY_ACCOUNT_NAME } from '../../config';
+import { IS_EXPLORER, TEMPORARY_ACCOUNT_NAME } from '../../config';
+import { parseAccountId } from '../../util/account';
 import isEmptyObject from '../../util/isEmptyObject';
-import { omit } from '../../util/iteratees';
 import { getTranslation } from '../../util/langProvider';
 import { logDebugError } from '../../util/logs';
 import { callApi, callApiWithThrow } from '../../api';
+import { loadExplorerCard } from '../cache';
 import { getActions, getGlobal, setGlobal } from '../index';
-import { createAccount, markEmptyAccountLoaded, updateAccounts } from '../reducers';
+import {
+  createAccount, markEmptyAccountLoaded, omitAccounts, updateAccounts, updateAccountSettings,
+} from '../reducers';
 import { selectCurrentAccountId, selectNetworkAccounts } from '../selectors';
 import { dropEnclaveSessionHold, holdEnclaveSession } from './enclave';
+import { buildWalletSaveError } from './errors';
 
 /**
  * Adding a wallet stores the secret only at the end of the flow, after the user enters the phrase. The
@@ -82,31 +86,6 @@ async function confirmWorkerLeftPreviewAccount(currentAccountId: string, preview
   }
 }
 
-/** Drops the given accounts from every account-keyed map, clearing `currentAccountId` if it is among them. */
-export function omitAccounts(global: GlobalState, accountIds: string[]): GlobalState {
-  if (!accountIds.length) return global;
-
-  const { accounts, byAccountId, settings, currentAccountId } = global;
-  const removed = new Set(accountIds);
-
-  const newAccountsById = accounts ? omit(accounts.byId, accountIds) : undefined;
-  const newByAccountId = omit(byAccountId, accountIds);
-  const newSettingsByAccountId = omit(settings.byAccountId, accountIds);
-  const orderedAccountIds = settings.orderedAccountIds?.filter((id) => !removed.has(id));
-
-  return {
-    ...global,
-    currentAccountId: currentAccountId && removed.has(currentAccountId) ? undefined : currentAccountId,
-    accounts: accounts && newAccountsById ? { ...accounts, byId: newAccountsById } : accounts,
-    byAccountId: newByAccountId,
-    settings: {
-      ...settings,
-      byAccountId: newSettingsByAccountId,
-      orderedAccountIds,
-    },
-  };
-}
-
 function cleanupTemporaryAccountState(global: GlobalState, accountId: string): GlobalState {
   return {
     ...omitAccounts(global, [accountId]),
@@ -123,7 +102,12 @@ export async function importTemporaryViewAccount(
   global = updateAccounts(global, { isLoading: true });
   setGlobal(global);
 
-  const result = await callApi('importViewAccount', network, addressByChain, true, shouldSkipActivation);
+  // The SDK storage may have lost a saved wallet, whose secret would go once a preview takes its ID
+  const reservedAccountIds = Object.keys(global.accounts?.byId ?? {});
+  const result = await callApiWithThrow(
+    'importViewAccount', network, addressByChain, true, shouldSkipActivation, reservedAccountIds,
+  )
+    .catch((err) => buildWalletSaveError('importTemporaryViewAccount', err));
 
   global = getGlobal();
   global = updateAccounts(global, { isLoading: undefined });
@@ -134,7 +118,7 @@ export async function importTemporaryViewAccount(
 
 export function createAndSetTemporaryAccount(
   result: ApiAuthImportViewAccountResult,
-  additionalUpdates?: Partial<GlobalState>,
+  additionalUpdates: Partial<GlobalState>,
 ): void {
   let global = getGlobal();
   global = createAccount({
@@ -150,6 +134,14 @@ export function createAndSetTemporaryAccount(
 
   if (isEmptyObject(result.byChain)) {
     global = markEmptyAccountLoaded(global, result.accountId);
+  }
+
+  const owner = result.byChain.ton?.address;
+  if (IS_EXPLORER && owner && parseAccountId(result.accountId).network === 'mainnet') {
+    const card = loadExplorerCard(owner);
+    if (card) {
+      global = updateAccountSettings(global, result.accountId, { cardBackgroundNft: card, publicCardOwner: owner });
+    }
   }
 
   global = {

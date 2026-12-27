@@ -77,7 +77,7 @@ class DNSHelpers {
         fun isDnsDomain(value: String): Boolean = getDnsDomainZone(value) != null
 
         fun telegramAvatarUrl(domain: String?): String? {
-            if (!ApplicationContextHolder.isGramApp) return null
+            if (!ApplicationContextHolder.isGramWallet) return null
 
             val normalizedDomain = domain?.trim()?.lowercase() ?: return null
             val match = getDnsDomainZone(normalizedDomain) ?: return null

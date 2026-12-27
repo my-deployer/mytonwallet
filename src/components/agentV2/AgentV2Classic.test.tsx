@@ -3,12 +3,15 @@ import TeactDOM from '../../lib/teact/teact-dom';
 import { getGlobal, setGlobal } from '../../global';
 
 import type { AgentPublicFollowUpV2, AgentThreadSummaryV2 } from '../../api/agentV2/protocol/types';
-import type { AgentHint, AgentMessage } from '../../global/types';
+import type { AgentHint, AgentMessage, GlobalState } from '../../global/types';
 import type { AgentConversation, AgentConversationShellProps } from '../agent/AgentConversationShell';
 import type { UseAgentV2MessagesResult } from '../agent/hooks/useAgentV2Messages';
 
+import { ANIMATION_LEVEL_MAX, ANIMATION_LEVEL_MIN } from '../../config';
 import { INITIAL_STATE } from '../../global/initialState';
-import { getAgentV2LocalState, resetAgentV2LocalState } from '../../util/agent/agentV2LocalState';
+import {
+  AGENT_SNOW_REQUESTS_STORAGE_KEY, dropAgentV2BackgroundQueue, getAgentV2LocalState, resetAgentV2LocalState,
+} from '../../util/agent/agentV2LocalState';
 import Deferred from '../../util/Deferred';
 import { openUrl } from '../../util/openUrl';
 import { pause, rafPromise, waitFor } from '../../util/schedulers';
@@ -2304,6 +2307,448 @@ describe('AgentV2Classic', () => {
       expect(renderLine(latestClosing).props.onRate).toBeUndefined();
     });
   });
+
+  describe('snow', () => {
+    const SNOW_HINT_TEXT = '$agent_snow_start ❄️';
+    const LET_IT_SNOW: AgentMessage = { id: 1, text: 'Let it snow!', isOutgoing: true, timestamp: 1_000 };
+    const ANSWER: AgentMessage = { id: 2, text: 'Done', isOutgoing: false, isComplete: true, timestamp: 2_000 };
+    const THREAD_TIME = '2026-12-17T12:00:00.000Z';
+
+    function buildThread(id: string): AgentThreadSummaryV2 {
+      return {
+        id, revision: 1, messageCount: 2, createdAt: THREAD_TIME, updatedAt: THREAD_TIME, lastActivityAt: THREAD_TIME,
+      };
+    }
+
+    afterEach(() => {
+      resetAgentV2LocalState();
+      localStorage.clear();
+    });
+
+    function renderChat(props: Partial<Parameters<typeof AgentV2Classic>[0]> = {}) {
+      TeactDOM.render(
+        <AgentV2Classic
+          isActive
+          animationLevel={ANIMATION_LEVEL_MAX}
+          target={{ kind: 'thread', threadId: 'thread' }}
+          hasConsent
+          isSnowAvailable
+          {...props}
+        />,
+        root,
+      );
+      return pause(20);
+    }
+
+    function renderConnectedChat(global: Partial<GlobalState>) {
+      setGlobal({
+        ...INITIAL_STATE,
+        settings: { ...INITIAL_STATE.settings, animationLevel: ANIMATION_LEVEL_MAX },
+        ...global,
+      });
+      TeactDOM.render(
+        <ConnectedAgentV2Classic isActive target={{ kind: 'thread', threadId: 'thread' }} hasConsent />,
+        root,
+      );
+      return pause(20);
+    }
+
+    function getShellProps() {
+      return AgentConversationShellMock.mock.calls.at(-1)![0];
+    }
+
+    // Shows the chat of the thread "thread" with the messages and state of `result`
+    function showChat(result: Partial<UseAgentV2MessagesResult>) {
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ thread: buildThread('thread'), ...result }));
+      return renderChat();
+    }
+
+    // Opens the chat anew, as the user leaves it and comes back
+    function reopenChat(result: Partial<UseAgentV2MessagesResult>) {
+      TeactDOM.render(undefined, root);
+      return showChat(result);
+    }
+
+    // The user's question sent at `second` and the Agent's answer a second later
+    function buildExchange(second: number, text: string): AgentMessage[] {
+      return [
+        { id: second, text, isOutgoing: true, timestamp: second * 1_000 },
+        { ...ANSWER, id: second + 1, timestamp: (second + 1) * 1_000 },
+      ];
+    }
+
+    it('offers "Let it snow ❄️" after the starter hints of an empty chat and sends it as typed', async () => {
+      const sendHint = jest.fn();
+      const sendMessage = jest.fn(() => true);
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ hints: [HINT], sendHint, sendMessage }));
+      await renderChat({ target: { kind: 'new' } });
+
+      const { hints, trailingHint } = getShellProps().conversation;
+      expect(hints).toEqual([HINT]);
+      expect(trailingHint?.title).toBe(SNOW_HINT_TEXT);
+      getShellProps().composer!.onSendHint(trailingHint!);
+      expect(sendMessage).toHaveBeenCalledWith(SNOW_HINT_TEXT);
+      expect(sendHint).not.toHaveBeenCalled();
+    });
+
+    it('neither offers "Let it snow ❄️" nor snows with another seasonal theme or none', async () => {
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ hints: [HINT], messages: [] }));
+      await renderChat({ target: { kind: 'new' }, isSnowAvailable: false });
+      expect(getShellProps().conversation.trailingHint).toBeUndefined();
+
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ messages: [LET_IT_SNOW, ANSWER] }));
+      await renderChat({ isSnowAvailable: false });
+      expect(getShellProps().snowfall?.isFalling).toBe(false);
+    });
+
+    it.each([
+      { seasonalTheme: 'newYear', snowHintTitle: SNOW_HINT_TEXT, isFalling: true },
+      { seasonalTheme: 'valentine', snowHintTitle: undefined, isFalling: false },
+      { seasonalTheme: undefined, snowHintTitle: undefined, isFalling: false },
+    ] as const)('offers "Let it snow ❄️" and snows only with the New Year theme: $seasonalTheme', async ({
+      seasonalTheme, snowHintTitle, isFalling,
+    }) => {
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ hints: [HINT], messages: [LET_IT_SNOW, ANSWER] }));
+      await renderConnectedChat({ seasonalTheme });
+
+      expect(getShellProps().conversation.trailingHint?.title).toBe(snowHintTitle);
+      expect(getShellProps().snowfall?.isFalling).toBe(isFalling);
+    });
+
+    it('stills the snow behind the app\'s lock and lets it fall on once unlocked', async () => {
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ messages: [LET_IT_SNOW, ANSWER] }));
+      await renderConnectedChat({ seasonalTheme: 'newYear', isAppLockActive: true });
+      expect(getShellProps().snowfall).toEqual({ isFalling: true, shouldFallIn: false, isPaused: true });
+
+      setGlobal({ ...getGlobal(), isAppLockActive: false });
+      await pause(50);
+      expect(getShellProps().snowfall).toEqual({ isFalling: true, shouldFallIn: false, isPaused: false });
+    });
+
+    // The shell shows no snow then
+    it('does not offer "Let it snow ❄️" with the app\'s animations off', async () => {
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ hints: [HINT], messages: [] }));
+      await renderChat({ target: { kind: 'new' }, animationLevel: ANIMATION_LEVEL_MIN });
+      expect(getShellProps().conversation.trailingHint).toBeUndefined();
+    });
+
+    it('does not offer "Let it snow ❄️" with the system\'s reduced motion on', async () => {
+      const matchMediaImplementation = jest.mocked(window.matchMedia).getMockImplementation()!;
+      jest.mocked(window.matchMedia).mockImplementation((query) => ({
+        ...matchMediaImplementation(query),
+        matches: query === '(prefers-reduced-motion: reduce)',
+      }));
+      try {
+        useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ hints: [HINT], messages: [] }));
+        await renderChat({ target: { kind: 'new' }, animationLevel: ANIMATION_LEVEL_MAX });
+        expect(getShellProps().conversation.trailingHint).toBeUndefined();
+      } finally {
+        jest.mocked(window.matchMedia).mockImplementation(matchMediaImplementation);
+      }
+    });
+
+    it('snows in at the top once the Agent starts on "Let it snow", and a Stop before it wrote ends it', async () => {
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ messages: [LET_IT_SNOW], isRunActive: false }));
+      await renderChat();
+      expect(getShellProps().snowfall).toEqual({ isFalling: false, shouldFallIn: false });
+
+      // The status line shows while no message of the answer has come
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ messages: [LET_IT_SNOW], isRunActive: true }));
+      await renderChat();
+      expect(getShellProps().snowfall).toEqual({ isFalling: true, shouldFallIn: true });
+
+      // Stopped before the Agent wrote anything, its answer goes from the chat
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ messages: [LET_IT_SNOW], isRunActive: false }));
+      await renderChat();
+      expect(getShellProps().snowfall?.isFalling).toBe(false);
+
+      const next: AgentMessage = { id: 3, text: 'How are you?', isOutgoing: true, timestamp: 3_000 };
+      const nextAnswer: AgentMessage = { ...ANSWER, id: 4, timestamp: 4_000 };
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ messages: [LET_IT_SNOW, next, nextAnswer] }));
+      await renderChat();
+      expect(getShellProps().snowfall?.isFalling).toBe(false);
+    });
+
+    it('snows in at the top with an answer to "Let it snow" that comes whole, without the status line', async () => {
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ messages: [LET_IT_SNOW] }));
+      await renderChat();
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ messages: [LET_IT_SNOW, ANSWER] }));
+      await renderChat();
+      expect(getShellProps().snowfall).toEqual({ isFalling: true, shouldFallIn: true });
+    });
+
+    it('keeps the snow falling as the chat swaps the messages it shows for older ones to come', async () => {
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ messages: [LET_IT_SNOW, ANSWER] }));
+      await renderChat();
+      // As when the chat hides its copy of the history while it loads the history anew
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ messages: [], hasOlderMessages: true }));
+      await renderChat();
+      expect(getShellProps().snowfall).toEqual({ isFalling: true, shouldFallIn: false });
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ messages: [LET_IT_SNOW, ANSWER] }));
+      await renderChat();
+      expect(getShellProps().snowfall).toEqual({ isFalling: true, shouldFallIn: false });
+    });
+
+    it('brings no snow with "Let it snow" queued behind an answer until the Agent starts on it', async () => {
+      const question: AgentMessage = { id: 1, text: 'Hi', isOutgoing: true, timestamp: 1_000 };
+      const writing: AgentMessage = { id: 2, text: 'Hel', isOutgoing: false, isStreaming: true, timestamp: 2_000 };
+      const queued: AgentMessage = { ...LET_IT_SNOW, id: 3, timestamp: 3_000 };
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [question, writing, queued], isRunActive: true, queuedMessageCount: 1,
+      }));
+      await renderChat();
+      expect(getShellProps().snowfall?.isFalling).toBe(false);
+
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [question, { ...writing, text: 'Hello', isStreaming: false, isComplete: true }, queued],
+        isRunActive: true,
+      }));
+      await renderChat();
+      expect(getShellProps().snowfall).toEqual({ isFalling: true, shouldFallIn: true });
+    });
+
+    it('opens a chat with its snow already falling, and with none after "Stop the snow"', async () => {
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ messages: [LET_IT_SNOW, ANSWER] }));
+      await renderChat();
+      expect(getShellProps().snowfall).toEqual({ isFalling: true, shouldFallIn: false });
+
+      TeactDOM.render(undefined, root);
+      const stop: AgentMessage = { id: 3, text: 'Stop the snow', isOutgoing: true, timestamp: 3_000 };
+      const stopAnswer: AgentMessage = { ...ANSWER, id: 4, timestamp: 4_000 };
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [LET_IT_SNOW, ANSWER, stop, stopAnswer],
+      }));
+      await renderChat();
+      expect(getShellProps().snowfall?.isFalling).toBe(false);
+    });
+
+    it('keeps the snow of a long chat whose "Let it snow" loads only on scrolling up, once it has shown', async () => {
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [LET_IT_SNOW, ANSWER], thread: buildThread('thread'),
+      }));
+      await renderChat();
+      expect(getShellProps().snowfall?.isFalling).toBe(true);
+      TeactDOM.render(undefined, root);
+
+      const later: AgentMessage = { id: 10, text: 'How are you?', isOutgoing: true, timestamp: 10_000 };
+      const laterAnswer: AgentMessage = { ...ANSWER, id: 11, timestamp: 11_000 };
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [later, laterAnswer], hasOlderMessages: true, thread: buildThread('thread'),
+      }));
+      await renderChat();
+      expect(getShellProps().snowfall).toEqual({ isFalling: true, shouldFallIn: false });
+
+      // The device's copy of the history holds only its latest messages, which leave the older ones to load
+      TeactDOM.render(undefined, root);
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [later, laterAnswer], isHistoryCached: true, thread: buildThread('thread'),
+      }));
+      await renderChat();
+      expect(getShellProps().snowfall).toEqual({ isFalling: true, shouldFallIn: false });
+
+      // A copy of the history may be out of date, so its snow is not kept for the history that loads
+      TeactDOM.render(undefined, root);
+      localStorage.clear();
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [LET_IT_SNOW, ANSWER], isHistoryCached: true, thread: buildThread('cached-thread'),
+      }));
+      await renderChat({ target: { kind: 'thread', threadId: 'cached-thread' } });
+      expect(getShellProps().snowfall?.isFalling).toBe(true);
+      TeactDOM.render(undefined, root);
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [later, laterAnswer], hasOlderMessages: true, thread: buildThread('cached-thread'),
+      }));
+      await renderChat({ target: { kind: 'thread', threadId: 'cached-thread' } });
+      expect(getShellProps().snowfall?.isFalling).toBe(false);
+
+      // Another chat that loads the same messages has shown no snow on this device
+      TeactDOM.render(undefined, root);
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [later, laterAnswer], hasOlderMessages: true, thread: buildThread('other-thread'),
+      }));
+      await renderChat({ target: { kind: 'thread', threadId: 'other-thread' } });
+      expect(getShellProps().snowfall?.isFalling).toBe(false);
+    });
+
+    it('keeps the snow of a long chat whose repeated "Let it snow" is edited into another question', async () => {
+      const request = [LET_IT_SNOW, ANSWER];
+      await reopenChat({ messages: request });
+      const latest = buildExchange(50, 'What\'s new?');
+      const [repeated, repeatedAnswer] = buildExchange(52, 'Let it snow');
+      await reopenChat({ messages: [...latest, repeated, repeatedAnswer], hasOlderMessages: true });
+      expect(getShellProps().snowfall?.isFalling).toBe(true);
+      // The repeated request changes nothing once it too loads only on scrolling up
+      await reopenChat({ messages: buildExchange(56, 'Any news?'), hasOlderMessages: true });
+      expect(getShellProps().snowfall?.isFalling).toBe(true);
+
+      // The repeated request is edited into another question, which the Agent answers anew
+      const edited = [
+        ...latest, { ...repeated, text: 'What\'s the TON price?' }, { ...ANSWER, id: 54, timestamp: 54_000 },
+      ];
+      await reopenChat({ messages: edited, hasOlderMessages: true });
+      expect(getShellProps().snowfall).toEqual({ isFalling: true, shouldFallIn: false });
+      await reopenChat({ messages: [...request, ...edited] });
+      expect(getShellProps().snowfall?.isFalling).toBe(true);
+    });
+
+    it('keeps the snow of an open long chat as its repeated "Let it snow" is edited into a question', async () => {
+      await reopenChat({ messages: [LET_IT_SNOW, ANSWER] });
+      const latest = buildExchange(50, 'What\'s new?');
+      const [repeated, repeatedAnswer] = buildExchange(52, 'Let it snow');
+      await reopenChat({ messages: [...latest, repeated, repeatedAnswer], hasOlderMessages: true });
+      expect(getShellProps().snowfall?.isFalling).toBe(true);
+
+      // The edited question takes the place of the request and the messages after it, and the Agent starts on it
+      const edited: AgentMessage = { ...repeated, text: 'What\'s the TON price?' };
+      await showChat({ messages: [...latest, edited], isRunActive: true, hasOlderMessages: true });
+      expect(getShellProps().snowfall?.isFalling).toBe(true);
+      await showChat({
+        messages: [...latest, edited, { ...ANSWER, id: 54, timestamp: 54_000 }], hasOlderMessages: true,
+      });
+      expect(getShellProps().snowfall).toEqual({ isFalling: true, shouldFallIn: false });
+
+      await reopenChat({ messages: buildExchange(56, 'Any news?'), hasOlderMessages: true });
+      expect(getShellProps().snowfall?.isFalling).toBe(true);
+    });
+
+    it('brings back the snow of a long chat whose "Stop the snow" is edited into another question', async () => {
+      await reopenChat({ messages: [LET_IT_SNOW, ANSWER] });
+      const latest = buildExchange(50, 'What\'s new?');
+      const [stop, stopAnswer] = buildExchange(52, 'Stop the snow');
+      await reopenChat({ messages: [...latest, stop, stopAnswer], hasOlderMessages: true });
+      expect(getShellProps().snowfall?.isFalling).toBe(false);
+      // The stop holds once it too loads only on scrolling up
+      await reopenChat({ messages: buildExchange(56, 'Any news?'), hasOlderMessages: true });
+      expect(getShellProps().snowfall?.isFalling).toBe(false);
+
+      // The stop is edited into another question, which the Agent answers anew
+      await reopenChat({
+        messages: [...latest, { ...stop, text: 'Any news?' }, { ...ANSWER, id: 54, timestamp: 54_000 }],
+        hasOlderMessages: true,
+      });
+      expect(getShellProps().snowfall).toEqual({ isFalling: true, shouldFallIn: false });
+    });
+
+    it.each([
+      { phrase: 'Let it snow', isFallingMeanwhile: true },
+      { phrase: 'Stop the snow', isFallingMeanwhile: false },
+    ])('keeps the snow of a long chat after the Agent was stopped before it wrote anything on "$phrase"', async ({
+      phrase, isFallingMeanwhile,
+    }) => {
+      // The time is saved once the Agent has answered, in the chat that stays open
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [LET_IT_SNOW], isRunActive: true, thread: buildThread('thread'),
+      }));
+      await renderChat();
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [LET_IT_SNOW, ANSWER], thread: buildThread('thread'),
+      }));
+      await renderChat();
+      TeactDOM.render(undefined, root);
+
+      const later: AgentMessage = { id: 10, text: 'How are you?', isOutgoing: true, timestamp: 10_000 };
+      const laterAnswer: AgentMessage = { ...ANSWER, id: 11, timestamp: 11_000 };
+      const stopped: AgentMessage = { id: 12, text: phrase, isOutgoing: true, timestamp: 12_000 };
+      const longChat = { hasOlderMessages: true, thread: buildThread('thread') };
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        ...longChat, messages: [later, laterAnswer, stopped], isRunActive: true,
+      }));
+      await renderChat();
+      expect(getShellProps().snowfall?.isFalling).toBe(isFallingMeanwhile);
+
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        ...longChat, messages: [later, laterAnswer, stopped], isRunActive: false,
+      }));
+      await renderChat();
+      expect(getShellProps().snowfall?.isFalling).toBe(true);
+
+      TeactDOM.render(undefined, root);
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        ...longChat, messages: [later, laterAnswer, stopped],
+      }));
+      await renderChat();
+      expect(getShellProps().snowfall).toEqual({ isFalling: true, shouldFallIn: false });
+    });
+
+    it.each([
+      { phrase: 'Let it snow', earlier: [], isFalling: true },
+      { phrase: 'Stop the snow', earlier: [LET_IT_SNOW, ANSWER], isFalling: false },
+    ])('keeps what "$phrase" does in a long chat left while the Agent writes its answer', async ({
+      phrase, earlier, isFalling,
+    }) => {
+      const thread = buildThread('thread');
+      if (earlier.length) {
+        useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ messages: earlier, thread }));
+        await renderChat();
+        TeactDOM.render(undefined, root);
+      }
+
+      const sent: AgentMessage = { id: 5, text: phrase, isOutgoing: true, timestamp: 5_000 };
+      const writing: AgentMessage = { id: 6, text: 'Do', isOutgoing: false, isStreaming: true, timestamp: 6_000 };
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [...earlier, sent], isRunActive: true, thread,
+      }));
+      await renderChat();
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [...earlier, sent, writing], isRunActive: true, thread,
+      }));
+      await renderChat();
+      TeactDOM.render(undefined, root);
+
+      // The answer comes in meanwhile, and more than the messages the chat loads on opening come after it
+      const later: AgentMessage = { id: 10, text: 'How are you?', isOutgoing: true, timestamp: 10_000 };
+      const laterAnswer: AgentMessage = { ...ANSWER, id: 11, timestamp: 11_000 };
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [later, laterAnswer], hasOlderMessages: true, thread,
+      }));
+      await renderChat();
+      expect(getShellProps().snowfall?.isFalling).toBe(isFalling);
+    });
+
+    it.each([
+      ['a sign-out', () => resetAgentV2LocalState()],
+      ['the deletion of its thread', () => dropAgentV2BackgroundQueue('thread')],
+    ])('saves no snow from a chat left after %s', async (_, leave) => {
+      const sent: AgentMessage = { id: 5, text: 'Let it snow', isOutgoing: true, timestamp: 5_000 };
+      const writing: AgentMessage = { id: 6, text: 'Do', isOutgoing: false, isStreaming: true, timestamp: 6_000 };
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [sent, writing], isRunActive: true, thread: buildThread('thread'),
+      }));
+      await renderChat();
+
+      leave();
+      TeactDOM.render(undefined, root);
+      await pause(20);
+
+      expect(localStorage.getItem(AGENT_SNOW_REQUESTS_STORAGE_KEY)).toBeNull();
+    });
+
+    it('keeps the snow of a long chat that shows the answer being written before its history loads', async () => {
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [LET_IT_SNOW, ANSWER], thread: buildThread('thread'),
+      }));
+      await renderChat();
+      expect(getShellProps().snowfall?.isFalling).toBe(true);
+      TeactDOM.render(undefined, root);
+
+      // The answer still being written shows alone until the history loads
+      const question: AgentMessage = { id: 20, text: 'How are you?', isOutgoing: true, timestamp: 20_000 };
+      const writing: AgentMessage = { id: 21, text: 'Fine', isOutgoing: false, isStreaming: true, timestamp: 21_000 };
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [writing], isHistoryLoaded: false, thread: buildThread('thread'),
+      }));
+      await renderChat();
+
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        messages: [question, writing],
+        hasOlderMessages: true,
+        olderMessagesCursor: 'older',
+        thread: buildThread('thread'),
+      }));
+      await renderChat();
+      expect(getShellProps().snowfall).toEqual({ isFalling: true, shouldFallIn: false });
+    });
+  });
 });
 
 function buildIncomingMessages(count: number) {
@@ -2329,6 +2774,7 @@ function buildMessagesResult(overrides: Partial<UseAgentV2MessagesResult> = {}):
     isInitialLoadComplete: true,
     isHistoryCached: false,
     isOpenedWithCachedHistory: false,
+    isHistoryLoaded: true,
     hasPendingQuestion: false,
     isInputDisabled: false,
     isSendDisabled: false,

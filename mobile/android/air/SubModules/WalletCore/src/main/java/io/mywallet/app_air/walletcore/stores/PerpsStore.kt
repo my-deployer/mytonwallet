@@ -9,15 +9,20 @@ import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.MAccount
+import io.mywallet.app_air.walletcore.models.PerpsRegionAccess
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
+import io.mywallet.app_air.walletcore.moshi.MApiOperation
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsActivityHistory
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsAssetContext
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsCatalogue
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsListedAsset
-import io.mywallet.app_air.walletcore.moshi.MApiPerpsLivePrice
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsLiveContext
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsMarginTopUp
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsMarketSection
-import io.mywallet.app_air.walletcore.moshi.MApiPerpsOnboarding
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsNativePosition
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsOperation
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsQuote
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsSnapshot
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import io.mywallet.app_air.walletcore.moshi.PERPS_BRIDGE_COMPLETED
@@ -26,11 +31,18 @@ import io.mywallet.app_air.walletcore.moshi.PERPS_BRIDGE_UNTRACKED
 import io.mywallet.app_air.walletcore.moshi.PERPS_OPERATION_COMPLETED
 import io.mywallet.app_air.walletcore.moshi.PERPS_OPERATION_PARTIAL
 import io.mywallet.app_air.walletcore.moshi.PERPS_OPERATION_RUNNING
+import io.mywallet.app_air.walletcore.moshi.PERPS_OPERATION_UNKNOWN
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_CLOSE
+import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_INCREASE
+import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_OPEN
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_REDUCE
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_WITHDRAW
+import io.mywallet.app_air.walletcore.moshi.PerpsWithdrawalStop
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
+import io.mywallet.app_air.walletcore.moshi.isPerpsMarginChange
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -50,18 +62,42 @@ import kotlinx.coroutines.launch
 object PerpsStore : IStore, WalletCore.EventObserver {
     private var isAssetsCacheRead = false
     private val snapshotsByAccountId = mutableMapOf<String, MApiPerpsSnapshot>()
+
+    // Concurrent, as the total balance reads it off the main thread
+    private val positionsEquityByAccountId = ConcurrentHashMap<String, PositionsEquity>()
     private val fillsByAccountId = mutableMapOf<String, List<MApiPerpsFill>>()
     private val operationsByAccountId = mutableMapOf<String, List<MApiPerpsOperation>>()
     private val reconciledAccountIds = mutableSetOf<String>()
     private val reconcilingOperationIds = mutableSetOf<String>()
-    private val executingOperationIds = mutableSetOf<String>()
+    private val orderRuns = OrderRuns(
+        object : OrderRuns.Storage {
+            override fun settlePositions(accountId: String) {
+                // Only an account with a Futures address is read again, which ends the wait
+                if (perpsAddress(AccountStore.accountById(accountId)) != null) {
+                    positionsReads.settle(accountId)
+                }
+            }
 
-    // saveOperation drops settled orders
-    private val settledOperations = mutableMapOf<String, MApiPerpsOperation>()
+            override fun saveOperation(operation: MApiPerpsOperation) =
+                this@PerpsStore.saveOperation(operation)
+        }
+    )
+
+    // Orders that ended and left the list, kept for the quotes they were reviewed with, which their result toasts show
+    private val endedOrders = mutableMapOf<String, MApiPerpsOperation>()
+
+    // Kept until told, as the first reconciliation after a launch can answer before a screen can tell of it
+    private val lateOutcomes = mutableListOf<MApiPerpsOperation>()
     private val dismissedOperationIds = mutableSetOf<String>()
     private val checkingBridgeOperationIds = mutableSetOf<String>()
 
     private var _assetsByCoin: Map<String, MApiPerpsListedAsset> = emptyMap()
+
+    /**
+     * How far an order may fill from its reviewed price, as a fraction of it, kept until the app
+     * restarts, as the slippage of a swap is. Null asks for the SDK default.
+     */
+    var slippage: Double? = null
     private var _assetsById: Map<String, MApiPerpsListedAsset> = emptyMap()
 
     val assetsByCoin: Map<String, MApiPerpsListedAsset>
@@ -84,14 +120,6 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         }
     private var _marketSections: List<MApiPerpsMarketSection>? = null
 
-    /** `null` when the backend predates it. */
-    val onboarding: MApiPerpsOnboarding?
-        get() {
-            readAssetsCacheIfNeeded()
-            return _onboarding
-        }
-    private var _onboarding: MApiPerpsOnboarding? = null
-
     private val hasActivityHistoryByAccountId = mutableMapOf<String, Boolean>()
 
     // Completed trades the activity may not list yet
@@ -105,15 +133,41 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         }
     private var snapshotRequestAccountId: String? = null
     private var isSnapshotReloadQueued = false
+    private val otherPositionsRequests = mutableMapOf<String, ApiMethod.Perps.GetSnapshot>()
+    private val positionsReads = PositionsReads(
+        object : PositionsReads.Storage {
+            override fun readPendingAccountIds() =
+                WCacheStorage.getPerpsPositionsPendingAccountIds()
+
+            override fun setPending(accountId: String, isPending: Boolean) =
+                WCacheStorage.setPerpsPositionsPending(accountId, isPending)
+
+            override fun clearPending() = WCacheStorage.clearPerpsPositionsPending()
+        }
+    )
     private var marketRequest: ApiMethod.Perps.GetMarketSnapshot? = null
     private val snapshotErrorsByAccountId = mutableMapOf<String, String>()
     private var fillsRequest: ApiMethod.Perps.GetActivityHistory? = null
     private val failedFillsAccountIds = mutableSetOf<String>()
     private var fillsRequestAccountId: String? = null
     private var isFillsReloadQueued = false
+    private val marginsByAccount = mutableMapOf<String, List<MApiPerpsMarginTopUp>>()
+    private val marginCursors = mutableMapOf<String, String>()
     private val fillsCursorsByAccountId = mutableMapOf<String, String>()
     private val pagedFillsAccountIds = mutableSetOf<String>()
     private val moreFillsRequests = mutableMapOf<String, ApiMethod.Perps.GetActivityHistory>()
+
+    // When each account's history last loaded, and when the wallet feed last asked for it
+    private val fillsLoadedAtByAccountId = mutableMapOf<String, Long>()
+    private val staleFillsRequestedAtByAccountId = mutableMapOf<String, Long>()
+
+    // A row can gain an order ID or change its status without changing its ID
+    private data class TradesByTimeKey(
+        val accountId: String,
+        val fills: List<MApiPerpsFill>,
+        val rows: Map<String, MApiTransaction.Perps>
+    )
+    private var tradesByTimeCache: Pair<TradesByTimeKey, Map<String, MApiPerpsFill>>? = null
 
     private val executionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val cacheScope =
@@ -145,9 +199,22 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         WalletCore.unregisterObserver(this)
         WalletCore.registerObserver(this)
         isAppActive = true
+        resetPriceStream()
+        if (ConfigStore.isFuturesEnabled) reconcileOperationsOnce()
+        readSnapshotsCache()
+        updatePositionsWatch()
         updateWatchLoop()
-        // A new SDK streams nothing until asked again, also after a start that failed with the old one
-        if (isStreamingPrices) startPriceStream() else updatePriceStream()
+        updatePriceStream()
+        loadOtherAccountsPositions()
+    }
+
+    /** The total balance reads positions from memory alone, so the cached ones are read here. */
+    private fun readSnapshotsCache() {
+        val accountIds = WGlobalStorage.accountIds().filter { accountId ->
+            !snapshotsByAccountId.containsKey(accountId) &&
+                (snapshotFor(accountId)?.totalEquityAmount ?: 0.0) != 0.0
+        }
+        if (accountIds.isNotEmpty()) notifyBalanceChanged(accountIds)
     }
 
     /** Hyperliquid account address of a mainnet account; perps share the Arbitrum EVM key. */
@@ -158,6 +225,19 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         ConfigStore.isFuturesEnabled && account?.accountType == MAccount.AccountType.MNEMONIC &&
             perpsAddress(account) != null
 
+    fun canDeposit(accountId: String): Boolean {
+        val account = AccountStore.activeAccount ?: return false
+        if (account.accountId != accountId || !supportsTradeForms(account) ||
+            ConfigStore.perpsRegionAccess != PerpsRegionAccess.AVAILABLE ||
+            snapshotError(accountId) != null
+        ) {
+            return false
+        }
+        val snapshot = snapshotFor(accountId) ?: return false
+        return snapshot.abstractionMode == "unifiedAccount" &&
+            snapshot.tradingAvailability?.isAvailable == true
+    }
+
     fun canTrade(account: MAccount?): Boolean = supportsTradeForms(account) &&
         snapshotFor(account?.accountId)?.tradingAvailability?.isAvailable != false
 
@@ -165,17 +245,53 @@ object PerpsStore : IStore, WalletCore.EventObserver {
     fun snapshotFor(accountId: String?): MApiPerpsSnapshot? {
         accountId ?: return null
         snapshotsByAccountId[accountId]?.let { return it }
+        // The demo's sample account stands in for the saved one
+        if (PerpsDemo.isSampleAccountShown) return null
         return readCache(WCacheStorage.getPerpsPositions(accountId), snapshotAdapter) {
             WCacheStorage.setPerpsPositions(accountId, null)
-        }?.also { snapshotsByAccountId[accountId] = it }
+        }?.also { storeSnapshot(accountId, it) }
     }
 
-    /** Older than a minute, as on iOS. */
+    /**
+     * USD equity of the account's open positions, which its total balance counts while Futures is on; null after an
+     * order settled until a complete read finds the positions it left, as the wallet may hold the proceeds by then.
+     * Read from memory alone: a cache read off the main thread could restore a removed account's snapshot.
+     */
+    fun positionsEquityUsd(accountId: String): Double? {
+        if (!ConfigStore.isFuturesEnabled) return 0.0
+        if (positionsReads.isPending(accountId)) return null
+        return positionsEquityByAccountId[accountId]?.now ?: 0.0
+    }
+
+    /**
+     * [positionsEquityUsd] at the mark prices of a day ago, as the change of the total balance values
+     * the tokens held now at their prices of a day ago.
+     */
+    fun positionsEquity24hUsd(accountId: String): Double? {
+        if (!ConfigStore.isFuturesEnabled) return 0.0
+        if (positionsReads.isPending(accountId)) return null
+        return positionsEquityByAccountId[accountId]?.dayAgo ?: 0.0
+    }
+
+    private fun storeSnapshot(accountId: String, snapshot: MApiPerpsSnapshot) {
+        snapshotsByAccountId[accountId] = snapshot
+        positionsEquityByAccountId[accountId] = positionsEquity(snapshot)
+    }
+
+    /** The price of a day ago comes from the catalogue, which only the main thread reads. */
+    private fun positionsEquity(snapshot: MApiPerpsSnapshot): PositionsEquity = PositionsEquity(
+        now = snapshot.totalEquityAmount,
+        dayAgo = snapshot.totalEquityAtDayAgoPrices { assetsById[it]?.context?.prevDayPx }
+    )
+
+    /** Totals are stale if any book is missing or the snapshot has expired. */
     fun isSnapshotStale(accountId: String?): Boolean {
         val snapshot = snapshotFor(accountId) ?: return false
-        return snapshot.unavailableDexs.isNotEmpty() ||
-            System.currentTimeMillis() - snapshot.timestamp >= SNAPSHOT_MAX_AGE_MS
+        return snapshot.unavailableDexs.isNotEmpty() || isSnapshotExpired(snapshot)
     }
+
+    fun isSnapshotExpired(snapshot: MApiPerpsSnapshot): Boolean =
+        System.currentTimeMillis() - snapshot.timestamp >= SNAPSHOT_MAX_AGE_MS
 
     /** A balance withdrawal is not a trade. */
     fun isNewToFutures(accountId: String?): Boolean {
@@ -212,6 +328,7 @@ object PerpsStore : IStore, WalletCore.EventObserver {
     fun fillsFor(accountId: String?): List<MApiPerpsFill>? {
         accountId ?: return null
         fillsByAccountId[accountId]?.let { return it }
+        if (PerpsDemo.isSampleAccountShown) return null
         return readCache(WCacheStorage.getPerpsActivities(accountId), fillsAdapter) {
             WCacheStorage.setPerpsActivities(accountId, null)
         }?.also { fillsByAccountId[accountId] = it }
@@ -228,15 +345,11 @@ object PerpsStore : IStore, WalletCore.EventObserver {
     fun fillOf(accountId: String, activity: MApiTransaction.Perps): MApiPerpsFill? {
         val operation = activity.operation ?: return null
         val eventKind = operation.fillEventKind ?: return null
-        // An order ID names an order within the book of one market, so the market of the trade has to match as well
-        operation.orderId?.let { orderId ->
-            fillsFor(accountId)
-                ?.firstOrNull { it.oid == orderId && it.asset?.id == operation.assetId }
-                ?.let { return it }
-        }
+        tradeOf(accountId, activity)?.let { return it }
 
         return MApiPerpsFill(
             activityId = activity.parsedTxId.hash,
+            assetId = operation.assetId,
             // The receipt finds the market by its wire name, and names an unknown market by its ticker
             coin = assetsById[operation.assetId]?.name ?: operation.assetId.substringAfterLast(':'),
             oid = operation.orderId,
@@ -249,42 +362,215 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         )
     }
 
+    /**
+     * Finds the wallet row's trade in Futures history by activity ID, then by order ID in the same market.
+     * Without an order ID, an executed deposit or a withdrawal that hasn't failed can take the closest unclaimed
+     * trade of the same kind, market and side within five minutes. A withdrawal can still be pending after the trade fills.
+     */
+    fun tradeOf(accountId: String, activity: MApiTransaction.Perps): MApiPerpsFill? {
+        val operation = activity.operation ?: return null
+        if (operation.fillEventKind == null) return null
+        val fills = fillsFor(accountId) ?: return null
+        namedTradeOf(activity, fills)?.let { return it }
+        if (operation.orderId != null) return null
+        return tradesByTime(accountId, fills, activity)[activity.id]
+    }
+
+    /**
+     * How the withdrawal of the proceeds stopped for a wallet row whose close or reduce traded and brought the wallet
+     * nothing, as the order of this app it comes from tells. The order is found as on iOS and Classic: by its order ID
+     * in its market, or without an order ID on one side, as the order of its kind in its market placed nearest to the
+     * row within five minutes. The row is that close, which tells the stop beside its trade, as Futures does.
+     */
+    fun withdrawalStop(accountId: String, activity: MApiTransaction.Perps): PerpsWithdrawalStop? {
+        if (activity.isDeposit || activity.hasWalletLeg) return null
+        return exitOrderOf(accountId, activity)?.perpsWithdrawalStop
+    }
+
+    /**
+     * The quote this app reviewed the order of a wallet row's close or reduce with, its order found as for
+     * [withdrawalStop], or by the order ID of the row once the order's operation is gone
+     */
+    fun reviewedQuote(accountId: String, activity: MApiTransaction.Perps): MApiPerpsQuote? =
+        exitOrderOf(accountId, activity)?.let { reviewedQuoteOf(accountId, it.id) }
+            ?: reviewedQuote(accountId, activity.operation?.orderId)
+
+    // The long operation of this app's order of a wallet row's close or reduce, as iOS and Classic find it
+    private fun exitOrderOf(accountId: String, activity: MApiTransaction.Perps): MApiOperation? {
+        val trade = activity.operation ?: return null
+        if (trade.kind != PERPS_QUOTE_CLOSE && trade.kind != PERPS_QUOTE_REDUCE) return null
+        val orders = OperationsStore.operations(accountId).filter {
+            it.order?.kind == trade.kind && it.order.assetId == trade.assetId
+        }
+        val distance = { order: MApiOperation -> abs(order.createdAt - activity.timestamp) }
+        return trade.orderId
+            ?.let { orderId -> orders.firstOrNull { it.order?.result?.orderId == orderId } }
+            ?: orders
+                .filter {
+                    (trade.orderId == null || it.order?.result?.orderId == null) &&
+                        distance(it) <= TRADE_BY_TIME_WINDOW_MS
+                }
+                .minByOrNull(distance)
+    }
+
+    /** The trade of an order, by the backend activity it carries or by its order within its market, as Activity finds it */
+    fun tradeOfOrder(
+        accountId: String,
+        activityId: String?,
+        orderId: Long?,
+        assetId: String
+    ): MApiPerpsFill? {
+        if (activityId == null && orderId == null) return null
+        return fillsFor(accountId)?.firstOrNull {
+            (activityId != null && it.activityId == activityId) ||
+                (orderId != null && it.oid == orderId && it.isInMarket(assetId))
+        }
+    }
+
+    private fun namedTradeOf(
+        activity: MApiTransaction.Perps,
+        fills: List<MApiPerpsFill>
+    ): MApiPerpsFill? {
+        val operation = activity.operation ?: return null
+        val activityId = activity.parsedTxId.hash
+        fills.firstOrNull { it.activityId == activityId }?.let { return it }
+        val orderId = operation.orderId ?: return null
+        // An order ID names an order within the book of one market, so the market has to match as well
+        return fills.firstOrNull { it.oid == orderId && it.isInMarket(operation.assetId) }
+    }
+
+    // The trades of the account's rows without an order ID, by row ID, oldest row first
+    private fun tradesByTime(
+        accountId: String,
+        fills: List<MApiPerpsFill>,
+        activity: MApiTransaction.Perps
+    ): Map<String, MApiPerpsFill> {
+        val rows = (ActivityStore.getPerpsActivities(accountId) + activity)
+            .filter { it.operation?.fillEventKind != null }
+            .associateBy { it.id }
+        val key = TradesByTimeKey(accountId, fills, rows)
+        tradesByTimeCache?.takeIf { it.first == key }?.let { return it.second }
+        val taken = rows.values.mapNotNullTo(HashSet()) { namedTradeOf(it, fills)?.identity }
+        val trades = mutableMapOf<String, MApiPerpsFill>()
+        for (row in rows.values.sortedBy { it.timestamp }) {
+            val operation = row.operation ?: continue
+            if (row.isFailed || (row.isDeposit && row.stage != "executed")) continue
+            if (operation.orderId != null || namedTradeOf(row, fills) != null) continue
+            val trade = fills
+                .filter {
+                    !it.isFailed &&
+                        it.identity !in taken &&
+                        it.eventKind == operation.fillEventKind &&
+                        it.positionSide == operation.side &&
+                        it.isInMarket(operation.assetId) &&
+                        abs(it.time - row.timestamp) <= TRADE_BY_TIME_WINDOW_MS
+                }
+                .minByOrNull { abs(it.time - row.timestamp) }
+                ?: continue
+            taken += trade.identity
+            trades[row.id] = trade
+        }
+        tradesByTimeCache = key to trades
+        return trades
+    }
+
+    /**
+     * Loads the first page of the active account's history for perps rows of the wallet feed whose trades it lacks, once
+     * the history is older than five minutes, and at most once a minute
+     */
+    fun loadFillsIfStale(accountId: String) {
+        val account = AccountStore.activeAccount
+        if (accountId != account?.accountId || !ConfigStore.isFuturesEnabled) return
+        // Asking before the history can load would hold the next ask back for a minute
+        if (!WalletCore.isBridgeReady || perpsAddress(account) == null) return
+        val now = System.currentTimeMillis()
+        val loadedAt = fillsLoadedAtByAccountId[accountId]
+        if (loadedAt != null && now - loadedAt < STALE_FILLS_AGE_MS) return
+        val requestedAt = staleFillsRequestedAtByAccountId[accountId]
+        if (requestedAt != null && now - requestedAt < STALE_FILLS_RETRY_MS) return
+        staleFillsRequestedAtByAccountId[accountId] = now
+        loadFills()
+    }
+
     fun operation(accountId: String, id: String): MApiPerpsOperation? =
         operationsFor(accountId).firstOrNull { it.id == id }
 
+    /** How an order that left the list ended, while the app runs */
+    fun endedOperation(accountId: String, id: String): MApiPerpsOperation? =
+        endedOrders[id]?.takeIf { it.accountId == accountId }
+
+    /** The account's orders that ended after their execution returned, each handed out once */
+    fun takeLateOutcomes(accountId: String): List<MApiPerpsOperation> =
+        lateOutcomes.filter { it.accountId == accountId }.also(lateOutcomes::removeAll)
+
+    /** The quote that this app reviewed the order of an operation with, also once the order ended */
+    fun reviewedQuoteOf(accountId: String, operationId: String): MApiPerpsQuote? {
+        val order = operation(accountId, operationId) ?: endedOperation(accountId, operationId)
+        return order?.reviewedQuote
+    }
+
+    /** The quote that this app reviewed an order with, while it keeps the order's operation */
+    fun reviewedQuote(accountId: String?, orderId: Long?): MApiPerpsQuote? {
+        accountId ?: return null
+        orderId ?: return null
+        return (operationsFor(accountId) + orderRuns.reportedOutcomes)
+            .firstOrNull { it.accountId == accountId && it.orderId == orderId }
+            ?.reviewedQuote
+    }
+
     /**
-     * The newest operation that blocks this order. A filled close or reduce awaiting its
-     * withdrawal does not block closing or reducing another asset.
+     * Prefer the newest conflicting operation on this market, then the newest on any market.
+     * The SDK flags deposits that allow opening a position on another market, and orders of unknown outcome that allow
+     * closing one unless it [withdrawsToWallet].
      */
     fun pendingOperation(
         accountId: String?,
         assetId: String? = null,
-        kind: String? = null
+        kind: String? = null,
+        withdrawsToWallet: Boolean = true
     ): MApiPerpsOperation? = operationsFor(accountId ?: return null)
         .filter { operation ->
-            operation.blocksTrading && !(
+            if (!operation.blocksTrading) return@filter false
+            if (assetId == null || operation.assetId == assetId) return@filter true
+            if (kind == PERPS_QUOTE_INCREASE && operation.reservedBalance != null) {
+                return@filter !operation.canOpenOtherMarkets
+            }
+            if (kind == PERPS_QUOTE_OPEN) return@filter !operation.canOpenOtherMarkets
+            if (kind == PERPS_QUOTE_CLOSE && !withdrawsToWallet && operation.canCloseOtherMarkets) {
+                return@filter false
+            }
+            !(
                 operation.state == PERPS_OPERATION_PARTIAL &&
                     operation.orderStatus == "filled" &&
                     operation.orderId != null &&
                     (operation.kind == PERPS_QUOTE_CLOSE || operation.kind == PERPS_QUOTE_REDUCE) &&
-                    assetId != null &&
-                    operation.assetId != assetId &&
                     (kind == PERPS_QUOTE_CLOSE || kind == PERPS_QUOTE_REDUCE)
                 )
         }
-        .maxByOrNull { it.createdAt }
+        .maxWithOrNull(
+            compareBy<MApiPerpsOperation> { it.assetId == assetId }.thenBy { it.createdAt }
+        )
 
     /**
-     * The order to surface on the home screen; hiding it never unblocks trading. A balance
-     * withdrawal has its own banner, [visibleWithdrawal].
+     * The order to surface on the home screen, first one that blocks trading; hiding it never
+     * unblocks trading. A balance withdrawal has its own banner, [visibleWithdrawal].
      */
     fun visibleOperationStatus(accountId: String?): MApiPerpsOperation? =
         operationsFor(accountId ?: return null)
             .filter {
+                if (it.isUnconfirmed) return@filter !it.isStatusDismissed
                 it.kind != PERPS_QUOTE_WITHDRAW &&
                     (it.blocksTrading || it.isUnseenPartialFill) &&
                     it.id !in dismissedOperationIds
             }
+            .maxWithOrNull(
+                compareBy<MApiPerpsOperation> { it.blocksTrading }.thenBy { it.createdAt }
+            )
+
+    /** The market's latest order whose outcome stayed unknown, until the user has seen it */
+    fun unconfirmedOrder(accountId: String?, assetId: String): MApiPerpsOperation? =
+        operationsFor(accountId ?: return null)
+            .filter { it.assetId == assetId && it.isUnconfirmed && !it.isStatusDismissed }
             .maxByOrNull { it.createdAt }
 
     /** The latest balance withdrawal, kept after it settles until dismissed or a day old. */
@@ -352,8 +638,14 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         }
     }
 
-    /** Deletes a seen partial fill; hides others until relaunch. */
+    /** Hides an unconfirmed order for good; deletes a seen partial fill; hides others until relaunch. */
     fun dismissOperationStatus(id: String) {
+        operationsByAccountId.values.flatten().firstOrNull {
+            it.id == id && it.isUnconfirmed
+        }?.let {
+            saveOperation(it.copy(isStatusDismissed = true))
+            return
+        }
         operationsByAccountId.entries
             .firstOrNull { (_, operations) ->
                 operations.any { it.id == id && it.isUnseenPartialFill }
@@ -371,25 +663,16 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         resolveFailure: (current: MApiPerpsOperation, error: Throwable) -> MApiPerpsOperation
     ): Deferred<MApiPerpsOperation> {
         // Not reconciled while running here
-        executingOperationIds.add(initial.id)
-        saveOperation(initial)
+        val run = orderRuns.start(initial)
         return executionScope.async {
-            val result = try {
-                submit().also { check(it.isSameOperation(initial)) }.let { submitted ->
-                    // The SDK goes on following an order it returns as running, so an outcome
-                    // settled meanwhile is newer
-                    if (submitted.state == PERPS_OPERATION_RUNNING) {
-                        settledOperations[initial.id] ?: submitted
-                    } else {
-                        submitted
-                    }
-                }
+            val returned = try {
+                submit().also { check(it.isSameOperation(initial)) }
             } catch (e: Throwable) {
                 // The bridge reports an operation that carries an `error` as a failed call
                 ((e as? JSWebViewBridge.ApiError)?.parsedResult as? MApiPerpsOperation)
                     ?.takeIf { it.isSameOperation(initial) }
                     ?: (
-                        settledOperations[initial.id]
+                        orderRuns.outcome(initial.id)
                             ?: operation(initial.accountId, initial.id)
                             ?: initial
                         ).let { current ->
@@ -402,11 +685,22 @@ object PerpsStore : IStore, WalletCore.EventObserver {
                         }
                     }
             }
-            executingOperationIds.remove(initial.id)
-            settledOperations.remove(initial.id)
-            saveOperation(result)
-            loadSnapshot(force = true)
-            loadFills(force = true)
+            // The SDK goes on following an order that is still running, so an outcome settled meanwhile is newer
+            val result = if (returned.state == PERPS_OPERATION_RUNNING) {
+                orderRuns.outcome(initial.id) ?: returned
+            } else {
+                returned
+            }
+            // Given up when the account is removed, the wallet reset or the order run again
+            if (orderRuns.finish(run, result)) {
+                // The order's account, which another may have replaced as the active one meanwhile
+                reloadPositions(initial.accountId)
+                loadFills(force = true)
+                // The SDK that sent the order may be gone, and a new one follows it only once told of it
+                if (result.state == PERPS_OPERATION_RUNNING && result.isSentFromBalance) {
+                    reconcileOperations(initial.accountId)
+                }
+            }
             result
         }
     }
@@ -433,6 +727,7 @@ object PerpsStore : IStore, WalletCore.EventObserver {
             )
         val saved = operation.copy(
             reviewedQuote = operation.reviewedQuote ?: previous?.reviewedQuote,
+            isStatusDismissed = operation.isStatusDismissed || previous?.isStatusDismissed == true,
             bridgeStatus = operation.bridgeStatus ?: previous?.bridgeStatus,
             finishedAt = operation.finishedAt ?: previous?.finishedAt
                 ?: System.currentTimeMillis().takeIf {
@@ -446,48 +741,114 @@ object PerpsStore : IStore, WalletCore.EventObserver {
                         )
                 }
         )
+        val isKept = saved.isUnresolved || saved.isUnseenPartialFill || isWithdrawal
+        if (!isKept && saved.reviewedQuote != null) endedOrders[saved.id] = saved
         // A settled balance withdrawal stays for its banner; only the latest one is shown
         val operations = current.filter {
             it.id != operation.id &&
                 !(isWithdrawal && it.kind == PERPS_QUOTE_WITHDRAW && !it.isUnresolved)
         } +
-            listOfNotNull(
-                saved.takeIf {
-                    it.isUnresolved || it.isUnseenPartialFill || isWithdrawal
-                }
-            )
+            listOfNotNull(saved.takeIf { isKept })
         setOperations(accountId, operations)
         WalletCore.notifyEvent(WalletEvent.PerpsUpdated)
     }
 
     /**
      * The SDK goes on following an order after its execution returned, and after a restart, so an
-     * update applies to a running operation whenever it comes.
+     * update applies to a running operation whenever it comes. One sent from the balance can also get its outcome
+     * after it became unknown.
      */
     fun receiveOperationUpdate(operation: MApiPerpsOperation) {
         val previous = operation(operation.accountId, operation.id) ?: return
-        if (previous.assetId != operation.assetId ||
-            previous.kind != operation.kind ||
-            previous.state != PERPS_OPERATION_RUNNING
-        ) {
-            return
+        if (!previous.isSameOperation(operation)) return
+        val isPendingMargin = isPerpsMarginChange(previous.kind) && previous.isUnresolved
+        val settlesUnknown = previous.state == PERPS_OPERATION_UNKNOWN &&
+            previous.isSentFromBalance && operation.state != PERPS_OPERATION_UNKNOWN
+        if (previous.state != PERPS_OPERATION_RUNNING && !isPendingMargin && !settlesUnknown) return
+        val isExecuting = orderRuns.isRunning(operation.id)
+        if (!isExecuting && previous.isSentFromBalance && !operation.isUnresolved) {
+            lateOutcomes += operation.copy(
+                reviewedQuote = operation.reviewedQuote ?: previous.reviewedQuote
+            )
         }
-        val isExecuting = operation.id in executingOperationIds
-        val isSettled = operation.state != PERPS_OPERATION_RUNNING
-        if (isExecuting && isSettled) settledOperations[operation.id] = operation
-        saveOperation(operation)
-        // An execution reloads the account when it ends, and an order settling outside one has
-        // nothing else to. Another account loads when it becomes active.
-        if (!isExecuting && isSettled && operation.accountId == AccountStore.activeAccountId) {
-            loadSnapshot(force = true)
+        // A close settles before the withdrawal of its proceeds, which its execution still waits for
+        if (!orderRuns.receive(operation)) return
+        reloadPositions(operation.accountId)
+        // An execution reloads the fills when it ends, and an order settling outside one has
+        // nothing else to
+        if (!isExecuting &&
+            operation.accountId == AccountStore.activeAccountId
+        ) {
             loadFills(force = true)
         }
+    }
+
+    /**
+     * Reads again the positions of an account whose order settled, which [OrderRuns] marked on disk. Its total balance
+     * waits for them, as a close can bring the wallet its proceeds before a read finds the position gone.
+     */
+    private fun reloadPositions(accountId: String) {
+        if (!positionsReads.isPending(accountId)) return
+        notifyBalanceChanged(listOf(accountId))
+        if (accountId == AccountStore.activeAccountId) {
+            updatePositionsWatch()
+            loadSnapshot(force = true)
+        } else {
+            loadOtherAccountPositions(accountId)
+        }
+    }
+
+    private fun positionsAnswer(res: MApiPerpsSnapshot?): PositionsReads.Answer {
+        val isComplete = res?.unavailableDexs?.isEmpty() == true
+        return if (isComplete) PositionsReads.Answer.COMPLETE else PositionsReads.Answer.INCOMPLETE
+    }
+
+    private fun readPositionsAgain(accountId: String) {
+        val isActive = accountId == AccountStore.activeAccountId
+        if (isActive) loadSnapshot() else loadOtherAccountPositions(accountId)
+    }
+
+    /** Returns whether the account's positions have to be read again. */
+    private fun endPositionsRead(
+        read: PositionsReads.Read,
+        answer: PositionsReads.Answer
+    ): Boolean {
+        val end = positionsReads.end(read, answer)
+        if (end.isSettled) notifyBalanceChanged(listOf(read.accountId))
+        return end.readsAgain
     }
 
     /** Reconciles the active account's operations again, for a screen showing their status. */
     fun refreshOperations() {
         AccountStore.activeAccountId?.let(reconciledAccountIds::remove)
         refresh(forceHistory = true)
+    }
+
+    /**
+     * Forgets the accounts' positions and activity read so far, in debug builds, as the demo's sample account comes in
+     * place of every account's own or leaves, and reads the active account's again
+     */
+    fun reloadAccounts() {
+        streamExpiresAt = 0L
+        snapshotsByAccountId.clear()
+        positionsEquityByAccountId.clear()
+        otherPositionsRequests.clear()
+        fillsByAccountId.clear()
+        tradesByTimeCache = null
+        snapshotErrorsByAccountId.clear()
+        failedFillsAccountIds.clear()
+        fillsCursorsByAccountId.clear()
+        pagedFillsAccountIds.clear()
+        hasActivityHistoryByAccountId.clear()
+        fillsLoadedAtByAccountId.clear()
+        staleFillsRequestedAtByAccountId.clear()
+        snapshotRequest = null
+        fillsRequest = null
+        WalletCore.notifyEvent(WalletEvent.PerpsUpdated)
+        notifyBalanceChanged(WGlobalStorage.accountIds().toList())
+        loadSnapshot(force = true)
+        loadFills(force = true)
+        loadOtherAccountsPositions()
     }
 
     /** Refreshes everything the perps screens show for the active account. */
@@ -502,12 +863,17 @@ object PerpsStore : IStore, WalletCore.EventObserver {
     override fun onWalletEvent(walletEvent: WalletEvent) {
         when (walletEvent) {
             is WalletEvent.AccountChanged -> {
+                streamExpiresAt = 0L
                 // Reloads from the skeleton, not the last failure
                 walletEvent.accountId?.let {
                     snapshotErrorsByAccountId.remove(it)
                     failedFillsAccountIds.remove(it)
+                    otherPositionsRequests.remove(it)
                 }
+                updatePositionsWatch()
                 refresh()
+                // Wallets added together become active one by one, the last of them alone
+                loadOtherAccountsPositions()
             }
 
             is WalletEvent.AccountRemoved -> forgetAccount(walletEvent.accountId)
@@ -515,8 +881,10 @@ object PerpsStore : IStore, WalletCore.EventObserver {
             WalletEvent.FuturesAvailabilityChanged -> {
                 updateWatchLoop()
                 updatePriceStream()
+                notifyBalanceChanged(WGlobalStorage.accountIds().toList())
                 if (ConfigStore.isFuturesEnabled) {
                     refresh()
+                    loadOtherAccountsPositions()
                 } else {
                     snapshotRequest = null
                     marketRequest = null
@@ -525,11 +893,24 @@ object PerpsStore : IStore, WalletCore.EventObserver {
                 }
             }
 
-            WalletEvent.NetworkConnected -> refresh()
+            WalletEvent.BridgeDestroyed -> {
+                resetPriceStream()
+                // The next SDK knows none of the orders
+                reconciledAccountIds.clear()
+            }
+
+            WalletEvent.NetworkConnected -> {
+                refresh()
+                loadOtherAccountsPositions()
+            }
 
             WalletEvent.AppForeground -> {
                 isAppActive = true
                 updatePriceStream()
+                // The total counts the open positions, which may have moved or opened elsewhere meanwhile,
+                // even after a fresh read found none and so stopped the positions' watch
+                if (perpsAddress(AccountStore.activeAccount) != null) loadSnapshot()
+                loadOtherAccountsPositions()
             }
 
             WalletEvent.AppBackground -> {
@@ -562,15 +943,17 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         }
     }
 
+    private var streamExpiresAt = 0L
     private var isStreamingPrices = false
     private var priceStreamStopJob: Job? = null
 
     /**
      * Market prices stream while a Futures screen is shown in the foreground. The stream stops a moment after the last
-     * screen leaves, so moving between Futures screens keeps the socket.
+     * screen leaves, so moving between Futures screens keeps the socket. The total balance's own watch of the
+     * positions is no screen.
      */
     private fun updatePriceStream() {
-        if (ConfigStore.isFuturesEnabled && watchers.isNotEmpty() && isAppActive) {
+        if (ConfigStore.isFuturesEnabled && watchers.keys.any { it !== this } && isAppActive) {
             priceStreamStopJob?.cancel()
             priceStreamStopJob = null
             if (isStreamingPrices) return
@@ -581,6 +964,7 @@ object PerpsStore : IStore, WalletCore.EventObserver {
                 priceStreamStopJob = null
                 isStreamingPrices = false
                 WalletCore.call(ApiMethod.Perps.WatchPrices(false)) { _, _ -> }
+                dropLiveContexts()
             }
         }
     }
@@ -594,37 +978,80 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         WalletCore.call(ApiMethod.Perps.WatchPrices(true)) { _, error ->
             if (error == null) return@call
             executionScope.launch {
-                if (start == priceStreamStart && isStreamingPrices) isStreamingPrices = false
+                if (start == priceStreamStart && isStreamingPrices) resetPriceStream()
             }
         }
     }
 
-    /** Puts streamed prices into the catalogue markets and their sections; the saved catalogue keeps its own. */
-    fun applyPrices(prices: Map<String, MApiPerpsLivePrice>) {
-        readAssetsCacheIfNeeded()
-        if (prices.keys.none { it in _assetsById }) return
-        fun MApiPerpsListedAsset.withPrice(): MApiPerpsListedAsset {
-            val price = prices[id] ?: return this
-            val context = (context ?: MApiPerpsAssetContext()).let {
-                it.copy(
-                    markPx = price.markPx,
-                    midPx = price.midPx,
-                    percentChange24h = price.percentChange24h,
-                    openInterestUsd = price.openInterestUsd ?: it.openInterestUsd
-                )
-            }
-            return copy(context = context)
-        }
-        setCatalogue(
-            MApiPerpsCatalogue(
-                _assetsById.values.map { it.withPrice() },
-                _marketSections?.map { section ->
-                    section.copy(assets = section.assets.map { it.withPrice() })
-                },
-                _onboarding
-            )
-        )
+    /** A pending stop and the last marks belong to the SDK that started the stream. */
+    private fun resetPriceStream() {
+        priceStreamStopJob?.cancel()
+        priceStreamStopJob = null
+        isStreamingPrices = false
+        dropLiveContexts()
+    }
+
+    /** The streamed contexts, kept over every catalogue read until the stream stops. */
+    private val liveContextById = mutableMapOf<String, MApiPerpsLiveContext>()
+
+    /** Never combine a saved position from an outdated book with a new market price. */
+    fun displayedPositions(accountId: String?): List<MApiPerpsNativePosition> {
+        val snapshot = snapshotFor(accountId) ?: return emptyList()
+        val positions = snapshot.openPositions
+        if (isSnapshotStale(accountId)) return positions
+        return positions.map { it.withLiveMark(liveContextById[it.assetId]) }
+    }
+
+    /** The catalogue as read, under the streamed contexts. */
+    private var catalogue = MApiPerpsCatalogue()
+
+    /**
+     * The catalogue's data replaces the streamed one, as the SDK publishes its fallback data when the stream stops,
+     * which arrives after the stop and is not taken.
+     */
+    private fun dropLiveContexts() {
+        streamExpiresAt = 0L
+        if (liveContextById.isEmpty()) return
+        liveContextById.clear()
+        setCatalogue(catalogue)
         WalletCore.notifyEvent(WalletEvent.PerpsPricesUpdated)
+    }
+
+    /**
+     * Puts streamed contexts into the markets they changed; the saved catalogue keeps its own. A market the
+     * catalogue doesn't list yet gets its context once it does.
+     */
+    fun applyPrices(prices: Map<String, MApiPerpsLiveContext>) {
+        readAssetsCacheIfNeeded()
+        if (!isStreamingPrices) return
+        liveContextById.putAll(prices)
+        val updated = prices.keys
+            .mapNotNull { _assetsById[it]?.withLiveContext() }
+            .associateBy { it.id }
+        if (updated.isEmpty()) return
+        _assetsById = _assetsById + updated
+        _assetsByCoin = _assetsByCoin + updated.values.associateBy { it.name }
+        _marketSections = _marketSections?.map { section ->
+            if (section.assets.none { it.id in updated }) return@map section
+            section.copy(assets = section.assets.map { updated[it.id] ?: it })
+        }
+        WalletCore.notifyEvent(WalletEvent.PerpsPricesUpdated)
+    }
+
+    private fun MApiPerpsListedAsset.withLiveContext(): MApiPerpsListedAsset {
+        val live = liveContextById[id] ?: return this
+        val context = (context ?: MApiPerpsAssetContext()).let {
+            it.copy(
+                markPx = live.markPx,
+                midPx = live.midPx,
+                percentChange24h = live.percentChange24h,
+                openInterestUsd = live.openInterestUsd ?: it.openInterestUsd,
+                fundingPercent = live.fundingPercent ?: it.fundingPercent,
+                fundingIntervalHours = live.fundingIntervalHours ?: it.fundingIntervalHours,
+                dayNtlVlm = live.dayNtlVlm ?: it.dayNtlVlm
+            )
+        }
+        return copy(context = context, sparkline = live.sparkline ?: sparkline)
     }
 
     private fun updateWatchLoop() {
@@ -649,10 +1076,49 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         }
     }
 
+    /**
+     * Keeps the active account's open positions current while the total balance counts them, as the
+     * SDK polls them on iOS, until a complete read finds none: an absent, failed or incomplete one may
+     * miss some, even when it leaves an earlier empty snapshot in place.
+     */
+    private fun updatePositionsWatch() {
+        val account = AccountStore.activeAccount
+        val accountId = account?.accountId
+        val snapshot = snapshotFor(accountId)
+        val mayHavePositions = snapshot == null || snapshot.unavailableDexs.isNotEmpty() ||
+            snapshot.openPositions.isNotEmpty() || accountId in snapshotErrorsByAccountId ||
+            accountId?.let(positionsReads::isPending) == true
+        if (perpsAddress(account) != null && mayHavePositions) {
+            watch(this)
+        } else {
+            unwatch(this)
+        }
+    }
+
+    fun applyStreamedPositions(accountId: String, snapshot: MApiPerpsSnapshot, expiresAt: Long?) {
+        if (!isStreamingPrices || !ConfigStore.isFuturesEnabled || PerpsDemo.isSampleAccountShown ||
+            accountId != AccountStore.activeAccountId ||
+            perpsAddress(AccountStore.activeAccount) == null
+        ) {
+            return
+        }
+        if (expiresAt == null || expiresAt <= System.currentTimeMillis()) return
+        streamExpiresAt = expiresAt
+        applySnapshot(accountId, snapshot)
+        updatePositionsWatch()
+        WalletCore.notifyEvent(WalletEvent.PerpsUpdated)
+    }
+
     /** A shown screen's periodic refresh of positions, activity and orders; skipped in the background. */
     private fun poll() {
         if (!isAppActive) return
-        loadSnapshot()
+        if (!hasStreamedPositions()) {
+            loadSnapshot()
+        } else if (savedCatalogueVersion == null || isCatalogueOutdated) {
+            loadMarket(force = isCatalogueOutdated)
+        }
+        // The total balance needs only the positions
+        if (watchers.keys.all { it === this }) return
         loadFills()
         AccountStore.activeAccountId?.let {
             reconcileOperations(it)
@@ -710,12 +1176,16 @@ object PerpsStore : IStore, WalletCore.EventObserver {
     fun loadSnapshot(force: Boolean = false): Deferred<MApiPerpsSnapshot?>? {
         if (!ConfigStore.isFuturesEnabled) return null
         val account = AccountStore.activeAccount
+        // The answer for an account that is no longer active is dropped, and may have been read after its order settled
+        val supersededAccountId = snapshotRequestAccountId
+            .takeIf { snapshotRequest != null && it != account?.accountId }
         if (!WalletCore.isBridgeReady) {
             snapshotRequest = null
             return null
         }
         if (account == null || perpsAddress(account) == null) {
             snapshotRequest = null
+            supersededAccountId?.let(::loadOtherAccountPositions)
             loadMarket()
             return null
         }
@@ -725,27 +1195,50 @@ object PerpsStore : IStore, WalletCore.EventObserver {
             return snapshotRequest
         }
         val langCode = WGlobalStorage.getLangCode()
-        val request = ApiMethod.Perps.GetSnapshot(accountId, langCode, isCatalogueOutdated)
+        val previous = snapshotFor(accountId)
+        val read = positionsReads.start(accountId)
+        val request = ApiMethod.Perps.GetSnapshot(
+            accountId,
+            langCode,
+            forceAssets = isCatalogueOutdated,
+            isFresh = read.isFresh
+        )
         val result = CompletableDeferred<MApiPerpsSnapshot?>()
         snapshotRequest = result
         snapshotRequestAccountId = accountId
         isSnapshotReloadQueued = false
+        supersededAccountId?.let(::loadOtherAccountPositions)
         WalletCore.call(request) { res, _ ->
-            if (snapshotRequest !== result) return@call
-            if (res == null) {
+            if (snapshotRequest !== result) {
+                val readsAgain = endPositionsRead(read, PositionsReads.Answer.DROPPED)
+                if (readsAgain) readPositionsAgain(accountId)
+                return@call
+            }
+            // A snapshot pushed meanwhile may have been built before the order a fresh read follows
+            val pushed = snapshotsByAccountId[accountId]?.takeIf {
+                it !== previous && !read.isFresh
+            }
+            if (res == null && pushed == null) {
                 snapshotErrorsByAccountId[accountId] = SNAPSHOT_UNAVAILABLE_ERROR
-            } else {
+            } else if (res != null) {
                 applyCatalogue(
                     langCode,
-                    MApiPerpsCatalogue(res.assets, res.marketSections, res.onboarding),
+                    MApiPerpsCatalogue(res.assets, res.marketSections),
                     res.assetsFetchedAt
                 )
-                if (WGlobalStorage.getAccount(accountId) != null) applySnapshot(accountId, res)
+                if (pushed == null && WGlobalStorage.getAccount(accountId) != null) {
+                    applySnapshot(accountId, res)
+                }
             }
-            result.complete(res)
+            result.complete(pushed ?: res)
             if (snapshotRequest === result) snapshotRequest = null
+            val readsAgain = endPositionsRead(read, positionsAnswer(res))
+            if (accountId == AccountStore.activeAccountId) updatePositionsWatch()
             WalletCore.notifyEvent(WalletEvent.PerpsUpdated)
-            if (isSnapshotReloadQueued) loadSnapshot()
+            when {
+                isSnapshotReloadQueued -> loadSnapshot()
+                readsAgain -> readPositionsAgain(accountId)
+            }
         }
         return result
     }
@@ -754,9 +1247,15 @@ object PerpsStore : IStore, WalletCore.EventObserver {
     private fun applySnapshot(accountId: String, res: MApiPerpsSnapshot) {
         val isComplete = res.unavailableDexs.isEmpty()
         if (isComplete || snapshotFor(accountId) == null) {
-            val snapshot = res.copy(assets = emptyList(), marketSections = null, onboarding = null)
-            snapshotsByAccountId[accountId] = snapshot
-            WCacheStorage.setPerpsPositions(accountId, snapshotAdapter.toJson(snapshot))
+            val previousEquity = positionsEquityByAccountId[accountId]
+            val snapshot = res.copy(assets = emptyList(), marketSections = null)
+            storeSnapshot(accountId, snapshot)
+            if (!PerpsDemo.isSampleAccountShown) {
+                WCacheStorage.setPerpsPositions(accountId, snapshotAdapter.toJson(snapshot))
+            }
+            if (positionsEquityByAccountId[accountId] != previousEquity) {
+                notifyBalanceChanged(listOf(accountId))
+            }
         }
         if (isComplete) {
             snapshotErrorsByAccountId.remove(accountId)
@@ -765,11 +1264,90 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         }
     }
 
-    /** The catalogue alone, for an account without perps. */
-    private fun loadMarket() {
+    /**
+     * Reads once the open positions of the other accounts, which their total balances count, as only
+     * the active account's positions are kept current. An account without cached positions may have
+     * opened some elsewhere; a complete read younger than the SDK's idle polling interval is kept.
+     */
+    private fun loadOtherAccountsPositions() {
+        if (!ConfigStore.isFuturesEnabled || !WalletCore.isBridgeReady) return
+        val now = System.currentTimeMillis()
+        WGlobalStorage.accountIds().filter { accountId ->
+            accountId != AccountStore.activeAccountId &&
+                accountId !in otherPositionsRequests &&
+                perpsAddress(AccountStore.accountById(accountId)) != null &&
+                snapshotFor(accountId).let {
+                    it == null || it.unavailableDexs.isNotEmpty() ||
+                        accountId in snapshotErrorsByAccountId ||
+                        positionsReads.isPending(accountId) ||
+                        now - it.timestamp >= OTHER_SNAPSHOT_MAX_AGE_MS
+                }
+        }.forEach(::loadOtherAccountPositions)
+    }
+
+    /**
+     * Reads the positions of an account other than the active one, whatever their age. A read in flight for the
+     * account is kept, and reads again when it ends if an order settled meanwhile.
+     */
+    private fun loadOtherAccountPositions(accountId: String) {
+        if (!ConfigStore.isFuturesEnabled || !WalletCore.isBridgeReady ||
+            accountId == AccountStore.activeAccountId ||
+            accountId in otherPositionsRequests ||
+            perpsAddress(AccountStore.accountById(accountId)) == null
+        ) {
+            return
+        }
+        val read = positionsReads.start(accountId)
+        val request =
+            ApiMethod.Perps.GetSnapshot(
+                accountId,
+                WGlobalStorage.getLangCode(),
+                isFresh = read.isFresh
+            )
+        otherPositionsRequests[accountId] = request
+        WalletCore.call(request) { res, _ ->
+            val isCurrent = otherPositionsRequests[accountId] === request
+            if (isCurrent) otherPositionsRequests.remove(accountId)
+            val isApplied = isCurrent && ConfigStore.isFuturesEnabled &&
+                WGlobalStorage.getAccount(accountId) != null
+            if (isApplied) {
+                if (res == null) {
+                    snapshotErrorsByAccountId[accountId] = SNAPSHOT_UNAVAILABLE_ERROR
+                } else {
+                    applySnapshot(accountId, res)
+                }
+            }
+            val answer = if (isApplied) positionsAnswer(res) else PositionsReads.Answer.DROPPED
+            if (endPositionsRead(read, answer)) readPositionsAgain(accountId)
+        }
+    }
+
+    /** The total balance counts the positions. */
+    private fun notifyBalanceChanged(accountIds: List<String>) {
+        val activeAccountId = AccountStore.activeAccountId
+        if (activeAccountId in accountIds) WalletCore.notifyEvent(WalletEvent.BalanceChanged)
+        if (accountIds.any { it != activeAccountId }) {
+            WalletCore.notifyEvent(WalletEvent.NotActiveAccountBalanceChanged)
+        }
+    }
+
+    private fun hasStreamedPositions(): Boolean {
+        val accountId = AccountStore.activeAccountId ?: return false
+        // A push does not tell whether it follows a settled order, which the total balance waits for
+        return System.currentTimeMillis() < streamExpiresAt && !PerpsDemo.isSampleAccountShown &&
+            snapshotsByAccountId[accountId] != null && snapshotError(accountId) == null &&
+            !positionsReads.isPending(accountId)
+    }
+
+    /** A catalogue refresh also emits PerpsAssetsUpdated. Avoid a second account read for it. */
+    fun onAssetsUpdated() {
+        if (hasStreamedPositions()) loadMarket() else loadSnapshot(force = true)
+    }
+
+    private fun loadMarket(force: Boolean = false) {
         if (marketRequest != null) return
         val langCode = WGlobalStorage.getLangCode()
-        val request = ApiMethod.Perps.GetMarketSnapshot(langCode)
+        val request = ApiMethod.Perps.GetMarketSnapshot(langCode, force)
         marketRequest = request
         WalletCore.call(request) { res, _ ->
             if (marketRequest !== request) return@call
@@ -777,7 +1355,7 @@ object PerpsStore : IStore, WalletCore.EventObserver {
             res ?: return@call
             applyCatalogue(
                 langCode,
-                MApiPerpsCatalogue(res.assets, res.marketSections, res.onboarding),
+                MApiPerpsCatalogue(res.assets, res.marketSections),
                 res.assetsFetchedAt
             )
             WalletCore.notifyEvent(WalletEvent.PerpsUpdated)
@@ -802,30 +1380,119 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         } else {
             setCatalogue(catalogue)
         }
+        // Its prices of a day ago value the positions read before it, such as those cached from an older session
+        val changedAccountIds = snapshotsByAccountId.mapNotNull { (accountId, snapshot) ->
+            val equity = positionsEquity(snapshot)
+            accountId.takeIf { positionsEquityByAccountId.put(accountId, equity) != equity }
+        }
+        if (changedAccountIds.isNotEmpty()) notifyBalanceChanged(changedAccountIds)
+    }
+
+    private fun mergeMargins(
+        accountId: String,
+        page: MApiPerpsActivityHistory,
+        cursor: String? = null
+    ) {
+        val entries = page.marginTopUps ?: return
+        val merged = marginsByAccount[accountId].orEmpty().associateBy {
+            it.activityId
+        }.toMutableMap()
+        // A refresh that no longer overlaps the loaded journal opens a gap to page through.
+        val shouldAdvance = if (cursor == null) {
+            entries.none { it.activityId in merged }
+        } else {
+            marginCursors[accountId] == cursor
+        }
+        if (shouldAdvance) {
+            page.nextMarginTopUpCursor?.takeIf { it != cursor }
+                ?.let { marginCursors[accountId] = it }
+                ?: marginCursors.remove(accountId)
+        }
+        for (entry in entries) {
+            val previous = merged[entry.activityId]
+            if (previous != null && previous.status != "pending" &&
+                entry.status == "pending"
+            ) {
+                continue
+            }
+            merged[entry.activityId] = entry
+        }
+        marginsByAccount[accountId] = merged.values.toList()
+    }
+
+    fun marginActivities(
+        accountId: String?,
+        market: List<MApiPerpsMarginTopUp>? = null
+    ): List<MApiPerpsFill> {
+        accountId ?: return emptyList()
+        val entries = (market.orEmpty() + marginsByAccount[accountId].orEmpty())
+            .sortedBy { it.status == "pending" }
+            .distinctBy { it.activityId }
+        val ids = entries.filter { it.status != "pending" }.mapTo(mutableSetOf()) { it.activityId }
+        val local = OperationsStore.operations(accountId).mapNotNull { operation ->
+            val order = operation.order ?: return@mapNotNull null
+            if (!isPerpsMarginChange(order.kind) || order.activityId in ids) return@mapNotNull null
+            MApiPerpsMarginTopUp(
+                kind = order.kind,
+                activityId = order.activityId ?: operation.id,
+                assetId = order.assetId,
+                side = order.side ?: return@mapNotNull null,
+                marginAmount = order.amount,
+                leverage = order.leverage ?: return@mapNotNull null,
+                // One that stopped reads as failed, as on iOS and Classic
+                status = when (operation.state) {
+                    "completed" -> "completed"
+                    "failed", "cancelled", "needsAttention" -> "failed"
+                    else -> "pending"
+                },
+                timestamp = operation.createdAt
+            )
+        }
+        val settled = local.filter {
+            it.status != "pending"
+        }.mapTo(mutableSetOf()) { it.activityId }
+        return (entries.filterNot { it.activityId in settled } + local)
+            .distinctBy { it.activityId }
+            .map { it.activity() }
+    }
+
+    fun activitiesFor(accountId: String?): List<MApiPerpsFill>? {
+        val fills = fillsFor(accountId)
+        val margins = marginActivities(accountId)
+        if (margins.isEmpty()) return fills
+        return (fills.orEmpty() + margins).sortedByDescending { it.time }
     }
 
     /** Older activity is available beyond what [fillsFor] returns. */
-    fun hasMoreFills(accountId: String?): Boolean = accountId in fillsCursorsByAccountId
+    fun hasMoreFills(accountId: String?): Boolean =
+        accountId in fillsCursorsByAccountId || accountId in marginCursors
 
     /** Appends the next page of the account's activity; a failure retries on the next call. */
     fun loadMoreFills(accountId: String) {
         if (!ConfigStore.isFuturesEnabled) return
-        val cursor = fillsCursorsByAccountId[accountId] ?: return
+        val cursor = fillsCursorsByAccountId[accountId]
+        val marginCursor = marginCursors[accountId]
+        if (cursor == null && marginCursor == null) return
         if (!WalletCore.isBridgeReady || accountId in moreFillsRequests) return
-        val request = ApiMethod.Perps.GetActivityHistory(accountId, cursor)
+        val request = ApiMethod.Perps.GetActivityHistory(
+            accountId,
+            cursor,
+            marginCursor = marginCursor
+        )
         moreFillsRequests[accountId] = request
         WalletCore.call(request) { res, _ ->
             if (moreFillsRequests[accountId] !== request) return@call
             moreFillsRequests.remove(accountId)
             val history = res ?: return@call
             if (WGlobalStorage.getAccount(accountId) == null) return@call
-            mergeFills(accountId, history.fills)
+            if (marginCursor != null) mergeMargins(accountId, history, marginCursor)
             if (history.hasActivity) hasActivityHistoryByAccountId[accountId] = true
-            pagedFillsAccountIds += accountId
-            if (history.nextCursor == null || history.nextCursor == cursor) {
-                fillsCursorsByAccountId.remove(accountId)
-            } else {
-                fillsCursorsByAccountId[accountId] = history.nextCursor
+            if (cursor != null && fillsCursorsByAccountId[accountId] == cursor) {
+                mergeFills(accountId, history.fills)
+                pagedFillsAccountIds += accountId
+                history.nextCursor?.takeIf { it != cursor }
+                    ?.let { fillsCursorsByAccountId[accountId] = it }
+                    ?: fillsCursorsByAccountId.remove(accountId)
             }
             WalletCore.notifyEvent(WalletEvent.PerpsUpdated)
         }
@@ -836,6 +1503,7 @@ object PerpsStore : IStore, WalletCore.EventObserver {
             .distinctBy { it.identity }
             .sortedByDescending { it.time }
         fillsByAccountId[accountId] = merged
+        if (PerpsDemo.isSampleAccountShown) return
         WCacheStorage.setPerpsActivities(
             accountId,
             fillsAdapter.toJson(merged.take(CACHED_FILLS_COUNT))
@@ -873,6 +1541,7 @@ object PerpsStore : IStore, WalletCore.EventObserver {
             }
             if (WGlobalStorage.getAccount(accountId) == null) return@call
             failedFillsAccountIds.remove(accountId)
+            fillsLoadedAtByAccountId[accountId] = System.currentTimeMillis()
             // A page that doesn't reach the stored activity replaces it, so no gap stays unloadable
             if (res.nextCursor != null && !isContiguousWithStoredFills(accountId, res.fills)) {
                 fillsByAccountId[accountId] = emptyList()
@@ -880,6 +1549,7 @@ object PerpsStore : IStore, WalletCore.EventObserver {
                 moreFillsRequests.remove(accountId)
             }
             mergeFills(accountId, res.fills)
+            mergeMargins(accountId, res)
             hasActivityHistoryByAccountId[accountId] =
                 hasActivityHistoryByAccountId[accountId] == true || res.hasActivity
             // Older pages already loaded keep their own continuation
@@ -913,7 +1583,7 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         if (!WalletCore.isBridgeReady) return
         for (operation in operationsFor(accountId)) {
             if (!operation.isUnresolved ||
-                operation.id in executingOperationIds ||
+                orderRuns.isRunning(operation.id) ||
                 !reconcilingOperationIds.add(operation.id)
             ) {
                 continue
@@ -922,29 +1592,36 @@ object PerpsStore : IStore, WalletCore.EventObserver {
                 reconcilingOperationIds.remove(operation.id)
                 // The bridge reports an operation that carries an `error` as a failed call
                 val reconciled = (res ?: err?.parsedResult as? MApiPerpsOperation)
-                    ?.copy(reviewedQuote = operation.reviewedQuote)
+                    ?.copy(
+                        reviewedQuote = operation.reviewedQuote,
+                        isStatusDismissed = operation.isStatusDismissed
+                    )
                 if (reconciled == null) {
                     reconciledAccountIds.remove(accountId)
                     return@call
                 }
-                if (reconciled.id != operation.id ||
-                    reconciled.accountId != accountId ||
-                    reconciled.assetId != operation.assetId ||
-                    reconciled.kind != operation.kind
+                // The user can dismiss its status meanwhile
+                val current = operation(accountId, operation.id)
+                    ?.copy(isStatusDismissed = operation.isStatusDismissed)
+                if (reconciled.isSameOperation(operation) && reconciled != operation &&
+                    !orderRuns.isRunning(operation.id) && current == operation
                 ) {
-                    return@call
-                }
-                if (reconciled != operation &&
-                    operation.id !in executingOperationIds &&
-                    operation(accountId, operation.id) == operation
-                ) {
-                    saveOperation(reconciled)
+                    // A running order that settled while the app was closed settles as an update would settle it
+                    val canSettleLate =
+                        isPerpsMarginChange(operation.kind) || operation.isSentFromBalance
+                    if (operation.state == PERPS_OPERATION_RUNNING ||
+                        (canSettleLate && !reconciled.isUnresolved)
+                    ) {
+                        receiveOperationUpdate(reconciled)
+                    } else {
+                        saveOperation(reconciled)
+                    }
                 }
             }
         }
     }
 
-    private fun operationsFor(accountId: String): List<MApiPerpsOperation> {
+    fun operationsFor(accountId: String): List<MApiPerpsOperation> {
         operationsByAccountId[accountId]?.let { return it }
         return (
             readCache(WCacheStorage.getPerpsOperations(accountId), operationsAdapter) {
@@ -955,6 +1632,7 @@ object PerpsStore : IStore, WalletCore.EventObserver {
 
     private fun setOperations(accountId: String, operations: List<MApiPerpsOperation>) {
         operationsByAccountId[accountId] = operations
+        if (PerpsDemo.isSampleAccountShown) return
         WCacheStorage.setPerpsOperations(
             accountId,
             operations.takeIf { it.isNotEmpty() }?.let(operationsAdapter::toJson)
@@ -964,8 +1642,15 @@ object PerpsStore : IStore, WalletCore.EventObserver {
     // A new account can reuse the ID
     private fun forgetAccount(accountId: String) {
         snapshotsByAccountId.remove(accountId)
+        positionsEquityByAccountId.remove(accountId)
+        positionsReads.forget(accountId)
+        otherPositionsRequests.remove(accountId)
+        marginsByAccount.remove(accountId)
+        marginCursors.remove(accountId)
         fillsByAccountId.remove(accountId)
+        if (tradesByTimeCache?.first?.accountId == accountId) tradesByTimeCache = null
         operationsByAccountId.remove(accountId)
+        lateOutcomes.removeAll { it.accountId == accountId }
         reconciledAccountIds.remove(accountId)
         snapshotErrorsByAccountId.remove(accountId)
         failedFillsAccountIds.remove(accountId)
@@ -973,9 +1658,13 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         pagedFillsAccountIds.remove(accountId)
         moreFillsRequests.remove(accountId)
         hasActivityHistoryByAccountId.remove(accountId)
+        fillsLoadedAtByAccountId.remove(accountId)
+        staleFillsRequestedAtByAccountId.remove(accountId)
         tradedAccountIds.remove(accountId)
         if (snapshotRequestAccountId == accountId) snapshotRequest = null
         if (fillsRequestAccountId == accountId) fillsRequest = null
+        orderRuns.forget(accountId)
+        updatePositionsWatch()
     }
 
     override fun wipeData() {
@@ -983,14 +1672,25 @@ object PerpsStore : IStore, WalletCore.EventObserver {
     }
 
     override fun clearCache() {
+        streamExpiresAt = 0L
         catalogueWriteJob?.cancel()
         catalogueWriteJob = null
         savedCatalogueVersion = null
         isAssetsCacheRead = false
+        liveContextById.clear()
         setCatalogue(MApiPerpsCatalogue())
         snapshotsByAccountId.clear()
+        positionsEquityByAccountId.clear()
+        positionsReads.clear()
+        otherPositionsRequests.clear()
+        orderRuns.clear()
+        marginsByAccount.clear()
+        marginCursors.clear()
         fillsByAccountId.clear()
+        tradesByTimeCache = null
         operationsByAccountId.clear()
+        endedOrders.clear()
+        lateOutcomes.clear()
         reconciledAccountIds.clear()
         dismissedOperationIds.clear()
         snapshotRequest = null
@@ -1007,6 +1707,7 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         moreFillsRequests.clear()
         hasActivityHistoryByAccountId.clear()
         tradedAccountIds.clear()
+        unwatch(this)
     }
 
     private fun readAssetsCacheIfNeeded() {
@@ -1027,11 +1728,15 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         }
     }
 
+    /** Streamed contexts replace the catalogue's, which can be older. */
     private fun setCatalogue(catalogue: MApiPerpsCatalogue) {
-        _assetsByCoin = catalogue.assets.associateBy { it.name }
-        _assetsById = catalogue.assets.associateBy { it.id }
-        _marketSections = catalogue.marketSections
-        _onboarding = catalogue.onboarding
+        this.catalogue = catalogue
+        val assets = catalogue.assets.map { it.withLiveContext() }
+        _assetsByCoin = assets.associateBy { it.name }
+        _assetsById = assets.associateBy { it.id }
+        _marketSections = catalogue.marketSections?.map { section ->
+            section.copy(assets = section.assets.map { it.withLiveContext() })
+        }
     }
 
     private fun <T> readCache(json: String?, adapter: JsonAdapter<T>, onInvalid: () -> Unit): T? {
@@ -1044,12 +1749,19 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         }
     }
 
+    /** USD equity of the open positions, now and at the mark prices of a day ago. */
+    private data class PositionsEquity(val now: Double, val dayAgo: Double)
+
     private const val POLL_INTERVAL_MS = 20_000L
     private const val PRICE_STREAM_STOP_DELAY_MS = 2_000L
     private const val OPERATION_POLL_INTERVAL_MS = 5_000L
     private const val WITHDRAWAL_BANNER_LIFETIME_MS = 24 * 60 * 60 * 1000L
     private const val CACHED_FILLS_COUNT = 50
+    private const val STALE_FILLS_AGE_MS = 5 * 60_000L
+    private const val STALE_FILLS_RETRY_MS = 60_000L
+    private const val TRADE_BY_TIME_WINDOW_MS = 5 * 60_000L
     private const val SNAPSHOT_MAX_AGE_MS = 60_000L
+    private const val OTHER_SNAPSHOT_MAX_AGE_MS = 5 * 60_000L
     private const val CATALOGUE_MAX_AGE_MS = 60_000L
     private const val SNAPSHOT_UNAVAILABLE_ERROR = "PerpsUnavailable"
     private const val SNAPSHOT_INCOMPLETE_ERROR = "PerpsIncompleteData"

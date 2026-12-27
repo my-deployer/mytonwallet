@@ -6,7 +6,6 @@ import io.mywallet.app_air.uiagent.agentV2.AgentV2Client
 import io.mywallet.app_air.uiagent.agentV2.LiveAgentV2Client
 import io.mywallet.app_air.uiagent.agentV2.loadAgentV2StarterHints
 import io.mywallet.app_air.uiagent.agentV2.localizedAgentV2Hint
-import io.mywallet.app_air.uiagent.agentV2.parseAgentV2Timestamp
 import io.mywallet.app_air.uiagent.agentV2.resolveAgentThreadTitle
 import io.mywallet.app_air.uiagent.viewControllers.agent.AgentHint
 import io.mywallet.app_air.uiagent.viewControllers.agent.isAgentSupportEntryPointVisible
@@ -158,7 +157,7 @@ internal class AgentThreadSearchProvider(
             val orderedThreads = if (isRecent) {
                 sortAgentThreads(distinctThreads).take(MAX_RECENT_AGENT_THREADS)
             } else {
-                distinctThreads.sortedByDescending { parseThreadActivity(it.thread.lastActivityAt) }
+                distinctThreads
             }
             orderedThreads
                 .map { item ->
@@ -180,9 +179,6 @@ internal class AgentThreadSearchProvider(
 private const val THREAD_PAGE_SIZE = 30
 private const val SEARCH_DEBOUNCE_MS = 250L
 private val whitespaceRegex = Regex("\\s+")
-
-private fun parseThreadActivity(value: String?): Long =
-    value?.let(::parseAgentV2Timestamp)?.time ?: Long.MIN_VALUE
 
 private suspend fun <T> runAgentSearchRequest(block: suspend () -> T): T? = try {
     block()

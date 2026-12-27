@@ -310,6 +310,11 @@ class WMenuPopup {
             placement: ((width: Int, height: Int) -> Vec2i)? = null,
             /** Morphs the root menu from [view]; closing root leaf actions run after the source is restored */
             shouldMorphFromSource: Boolean = false,
+            /**
+             * With [shouldMorphFromSource]: keeps the menu open while [view] moves, as when its own items change the
+             * layout under it, and closes it to where [view] is then. Otherwise the menu goes away at once.
+             */
+            isKeptWhileSourceMoves: Boolean = false,
             /** Colors the menu in the dark (true) or light (false) theme whatever the app's, as over a dark screen */
             themeIsDark: Boolean? = null,
             /** Lets a finger slide across the root menu's items, choosing the one it lifts over */
@@ -362,7 +367,8 @@ class WMenuPopup {
                     windowBackgroundStyle,
                     backdropStyle,
                     usePillShadow,
-                    morphSource = view.takeIf { shouldMorphFromSource }
+                    morphSource = view.takeIf { shouldMorphFromSource },
+                    isKeptWhileSourceMoves = isKeptWhileSourceMoves
                 ).apply {
                     setOnDismissListener {
                         view.post {

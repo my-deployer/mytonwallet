@@ -27,7 +27,7 @@ import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.api.enclaveReset
 import io.mywallet.app_air.walletcore.api.resetAccounts
 import io.mywallet.app_air.walletcore.models.MAccount
-import io.mywallet.app_air.walletcore.pushNotifications.AirPushNotifications
+import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.stores.AccountStore
 
 class AccountDialogHelpers {
@@ -76,7 +76,8 @@ class AccountDialogHelpers {
             ).presentOn(presentingVC)
         }
 
-        fun presentSignOut(window: WWindow, account: MAccount) {
+        /** [onRemoving] is told when the removal starts and when it ends or fails; it can take seconds */
+        fun presentSignOut(window: WWindow, account: MAccount, onRemoving: (Boolean) -> Unit = {}) {
             val vc = window.topViewController ?: return
             vc.showAlert(
                 LocaleController.getString("Remove Wallet"),
@@ -84,7 +85,13 @@ class AccountDialogHelpers {
                     .toProcessedSpannableStringBuilder(),
                 LocaleController.getString("Remove"),
                 {
-                    signout(window, account, notifyAccountChange = true)
+                    onRemoving(true)
+                    signout(
+                        window,
+                        account,
+                        notifyAccountChange = true,
+                        onFailure = { onRemoving(false) }
+                    ) { onRemoving(false) }
                 },
                 LocaleController.getString("Cancel"),
                 preferPrimary = false,
@@ -92,7 +99,11 @@ class AccountDialogHelpers {
             )
         }
 
-        fun presentSignOut(window: WWindow, accounts: List<MAccount>) {
+        fun presentSignOut(
+            window: WWindow,
+            accounts: List<MAccount>,
+            onRemoving: (Boolean) -> Unit = {}
+        ) {
             val vc = window.topViewController ?: return
             vc.showAlert(
                 LocaleController.getString("Remove Wallet"),
@@ -115,16 +126,19 @@ class AccountDialogHelpers {
                                     persistedAccountsModified = true
                                 )
                             )
+                            onRemoving(false)
                             return
                         }
                         signout(
                             window,
                             accountsToRemove[index],
-                            notifyAccountChange = false
+                            notifyAccountChange = false,
+                            onFailure = { onRemoving(false) }
                         ) {
                             removeNextAccount(index + 1)
                         }
                     }
+                    onRemoving(true)
                     removeNextAccount()
                 },
                 LocaleController.getString("Cancel"),
@@ -162,14 +176,28 @@ class AccountDialogHelpers {
             window: WWindow,
             removingAccount: MAccount,
             notifyAccountChange: Boolean,
+            onFailure: () -> Unit = {},
             callback: (() -> Unit)? = null
         ) {
+            // A repeated request can name a wallet already removed, and the count below would then reset the
+            // wallets the user kept
+            if (WGlobalStorage.getAccount(removingAccount.accountId) == null) {
+                callback?.invoke()
+                return
+            }
             val accountIds = WGlobalStorage.accountIds()
             if (accountIds.size < 2) {
                 // it is the last account id, delete all data and restart app
-                removeAllWallets(window)
+                removeAllWallets(window.topViewController ?: return)
             } else {
-                removeWallet(window, removingAccount, accountIds, notifyAccountChange, callback)
+                removeWallet(
+                    window,
+                    removingAccount,
+                    accountIds,
+                    notifyAccountChange,
+                    onFailure,
+                    callback
+                )
             }
         }
 
@@ -178,6 +206,7 @@ class AccountDialogHelpers {
             removingAccount: MAccount,
             accountIds: Array<String>,
             notifyAccountChange: Boolean,
+            onFailure: () -> Unit,
             callback: (() -> Unit)?
         ) {
             val removingAccountId = removingAccount.accountId
@@ -185,7 +214,7 @@ class AccountDialogHelpers {
             val switchInstantly =
                 !AccountStore.isPushedTemporary && AccountStore.activeAccountId == removingAccountId
             val replacementAccountId = accountIds.firstOrNull { it != removingAccountId } ?: run {
-                removeAllWallets(window)
+                removeAllWallets(window.topViewController ?: return)
                 return
             }
             val nextAccountId = if (switchInstantly) replacementAccountId else null
@@ -213,22 +242,30 @@ class AccountDialogHelpers {
                         callback?.invoke()
                     } else {
                         window.topViewController?.showError(error)
+                        onFailure()
                     }
                 }
             )
         }
 
-        private fun removeAllWallets(window: WWindow) {
-            val vc = window.topViewController ?: return
-            val view = vc.view
-            view.lockView()
-            AccountStore.activeAccount?.let { acc ->
-                AirPushNotifications.unsubscribe(acc) {}
-            }
+        // A reset clears the active wallet before it can fail, so after an error the app restarts and activates the
+        // wallets still stored
+        fun removeAllWallets(vc: WViewController) {
+            vc.view.lockView()
             WalletCore.resetAccounts { ok, err ->
                 if (ok != true || err != null) {
-                    view.unlockView()
-                    vc.showError(err)
+                    vc.view.unlockView()
+                    val restartApp = { WalletContextManager.delegate?.get()?.restartApp() }
+                    // The lock screen can cover vc while the reset runs, and a covered controller shows no dialog
+                    if (vc.isDisappeared || vc.window == null) {
+                        restartApp()
+                    } else {
+                        vc.showAlert(
+                            LocaleController.getString("Error"),
+                            (err ?: MBridgeError.Type.UNKNOWN).toLocalized
+                        ).setOnDismissListener { restartApp() }
+                    }
+                    return@resetAccounts
                 }
                 Logger.d(Logger.LogTag.ACCOUNT, "removeAllWallets: Resetting accounts")
                 WGlobalStorage.deleteAllWallets()

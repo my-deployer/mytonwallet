@@ -1,7 +1,9 @@
 package io.mywallet.app_air.uifutures.viewControllers.futuresPosition
 
 import io.mywallet.app_air.uicomponents.widgets.chart.WLineChartAnnotations
-import io.mywallet.app_air.uifutures.viewControllers.futures.cells.forActivityCard
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.FuturesActivityEntry
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.FuturesMarketTrades
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.FuturesOperationActivity
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesQuoteResult
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.PERPS_QUOTE_FAILED
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.prepareFuturesQuote
@@ -11,14 +13,12 @@ import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.MToken
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsDraftRequest
-import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsListedAsset
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsNativePosition
 import io.mywallet.app_air.walletcore.moshi.PERPS_UNIT_CURRENCY
-import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
+import io.mywallet.app_air.walletcore.stores.OperationsStore
 import io.mywallet.app_air.walletcore.stores.PerpsStore
 import java.lang.ref.WeakReference
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,7 +35,9 @@ internal fun MApiPerpsNativePosition.closeDraft() = MApiPerpsDraftRequest(
     unit = PERPS_UNIT_CURRENCY,
     leverage = leverage,
     editing = true,
-    close = true
+    close = true,
+    withdrawToWallet = false,
+    slippage = PerpsStore.slippage
 )
 
 class FuturesPositionVM(private val coin: String, accountId: String?, delegate: Delegate) :
@@ -43,7 +45,6 @@ class FuturesPositionVM(private val coin: String, accountId: String?, delegate: 
     interface Delegate {
         fun positionUpdated()
         fun priceDataUpdated()
-        fun chartAnnotationsUpdated()
     }
 
     private val delegate = WeakReference(delegate)
@@ -54,7 +55,10 @@ class FuturesPositionVM(private val coin: String, accountId: String?, delegate: 
     private var isDestroyed = false
     private var chartRefreshJob: Job? = null
     private var closeEstimateJob: Job? = null
-    private var marketHistoryJob: Job? = null
+    private val marketTrades = FuturesMarketTrades(scope) {
+        updateActivities()
+        this.delegate.get()?.positionUpdated()
+    }
 
     var accountId = accountId
         private set
@@ -65,25 +69,27 @@ class FuturesPositionVM(private val coin: String, accountId: String?, delegate: 
     /** The open position in this market, or `null` once the account's positions show there is none. */
     var position: MApiPerpsNativePosition? = null
         private set
-    var activities: List<MApiPerpsFill> = emptyList()
+
+    /**
+     * The account's trades in this market loaded so far, over all its positions, newest first, with the market's orders
+     * that run as long operations or stopped among them by time, as on iOS and Classic
+     */
+    var activities: List<FuturesActivityEntry> = emptyList()
         private set
 
-    /** More activities of this market than the card shows; it ends with Show All. */
-    var hasMoreActivities = false
-        private set
-    private var marketFills: List<MApiPerpsFill> = emptyList()
-
-    private var marketHistory: List<MApiPerpsFill> = emptyList()
+    /** The newest trades of the market are still to come, or older ones are left to load */
+    val hasMoreActivities: Boolean
+        get() = !marketTrades.hasLoaded || marketTrades.hasMore
 
     var historyData: Array<Array<Double>>? = null
         private set
 
+    /** [historyData] is the saved copy, shown until the period's fresh history arrives */
+    var isHistoryRestored = false
+        private set
+
     val chartAnnotations: WLineChartAnnotations?
-        get() = position?.let { position ->
-            val accountFillIds = marketFills.mapTo(HashSet()) { it.identity }
-            val fills = marketFills + marketHistory.filter { it.identity !in accountFillIds }
-            buildPositionChartAnnotations(position, fills)
-        }
+        get() = position?.let { buildPositionChartAnnotations(it, marketTrades.trades()) }
 
     /** Remembered per account, as the token screen remembers its period. */
     var selectedPeriod: MHistoryTimePeriod = accountId
@@ -97,6 +103,7 @@ class FuturesPositionVM(private val coin: String, accountId: String?, delegate: 
                 WGlobalStorage.setCurrentFuturesPeriod(it, value.value)
             }
             historyData = null
+            isHistoryRestored = false
             delegate.get()?.priceDataUpdated()
             loadPriceHistory()
         }
@@ -141,11 +148,6 @@ class FuturesPositionVM(private val coin: String, accountId: String?, delegate: 
         this.accountId = accountId
         position = null
         activities = emptyList()
-        hasMoreActivities = false
-        marketFills = emptyList()
-        marketHistory = emptyList()
-        marketHistoryJob?.cancel()
-        marketHistoryJob = null
         rebuild()
     }
 
@@ -173,25 +175,39 @@ class FuturesPositionVM(private val coin: String, accountId: String?, delegate: 
 
     fun refresh() {
         PerpsStore.refresh()
-        if (marketHistoryJob?.isActive != true) loadMarketHistory()
+        marketTrades.refresh()
     }
 
-    /** Keeps the mark price, P&L and liquidation live while the screen is shown. */
+    /** Keeps the mark price, P&L, liquidation and the market's trades live while the screen is shown. */
     fun startPolling() {
         PerpsStore.watch(this)
+        marketTrades.startPolling()
     }
 
     fun stopPolling() {
         PerpsStore.unwatch(this)
+        marketTrades.stopPolling()
     }
 
     override fun onWalletEvent(walletEvent: WalletEvent) {
         when (walletEvent) {
-            WalletEvent.PerpsUpdated -> rebuild()
+            WalletEvent.PerpsUpdated, WalletEvent.OperationsUpdated -> rebuild()
+
+            // Every amount and the chart's prices are in the base currency
+            WalletEvent.BaseCurrencyChanged -> {
+                rebuild()
+                delegate.get()?.priceDataUpdated()
+            }
 
             // Prices arrive every second, so they redraw the screen without reading its history again
             WalletEvent.PerpsPricesUpdated -> {
-                asset = PerpsStore.assetsByCoin[coin]
+                val asset = PerpsStore.assetsByCoin[coin]
+                val current = PerpsStore.displayedPositions(accountId).firstOrNull {
+                    it.coin == coin
+                }
+                if (asset == this.asset && current == position) return
+                this.asset = asset
+                position = current
                 delegate.get()?.positionUpdated()
             }
 
@@ -204,37 +220,25 @@ class FuturesPositionVM(private val coin: String, accountId: String?, delegate: 
     private fun rebuild() {
         val asset = PerpsStore.assetsByCoin[coin]
         this.asset = asset
-        PerpsStore.snapshotFor(accountId)?.let { snapshot ->
-            position = snapshot.openPositions.firstOrNull { it.coin == coin }
-        }
-        marketFills = PerpsStore.fillsFor(accountId).orEmpty().filter { it.coin == coin }
-        val (fills, hasMoreFills) = marketFills.forActivityCard(VISIBLE_ACTIVITIES)
-        // Older account pages can hold more of this market's trades
-        hasMoreActivities = hasMoreFills || PerpsStore.hasMoreFills(accountId)
-        activities = fills
+        position = PerpsStore.displayedPositions(accountId).firstOrNull { it.coin == coin }
+        accountId?.let(OperationsStore::load)
+        marketTrades.follow(accountId, position?.assetId ?: asset?.id)
+        updateActivities()
         delegate.get()?.positionUpdated()
         if (historyPeriod == null) loadPriceHistory()
-        if (marketHistoryJob == null) loadMarketHistory()
     }
 
-    private fun loadMarketHistory() {
-        val accountId = accountId ?: return
-        val assetId = position?.assetId ?: return
-        marketHistoryJob?.cancel()
-        marketHistoryJob = scope.launch {
-            val fills = try {
-                WalletCore.call(ApiMethod.Perps.GetAssetDetail(accountId, assetId)).history.fills
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                if (marketHistoryJob === coroutineContext[Job]) marketHistoryJob = null
-                return@launch
-            }
-            if (accountId != this@FuturesPositionVM.accountId) return@launch
-            marketHistory = fills
-            delegate.get()?.chartAnnotationsUpdated()
-        }
+    private fun updateActivities() {
+        // The market's trades include the account's, so an order's trade listed in either replaces it
+        val trades = marketTrades.activities()
+        val orders = (position?.assetId ?: asset?.id)
+            ?.let { FuturesOperationActivity.make(accountId, it, trades) }
+            .orEmpty()
+        activities = FuturesActivityEntry.merge(orders, trades)
     }
+
+    /** Loads the market's older trades, as the screen scrolls near the end of those it lists */
+    fun loadMoreActivities() = marketTrades.loadMore()
 
     /** As TokenVM does: a network result schedules the next refresh, which skips the cache. */
     private fun loadPriceHistory(useCache: Boolean = true) {
@@ -247,8 +251,16 @@ class FuturesPositionVM(private val coin: String, accountId: String?, delegate: 
             }
             if (!useCache && isFromCache) return@loadPriceHistory
             if (!isFromCache) scheduleChartRefresh(period)
-            data ?: return@loadPriceHistory
+            if (data == null) {
+                // Without a fresh history the saved one stands for the period
+                if (isHistoryRestored) {
+                    isHistoryRestored = false
+                    delegate.get()?.priceDataUpdated()
+                }
+                return@loadPriceHistory
+            }
             historyData = data
+            isHistoryRestored = isFromCache
             delegate.get()?.priceDataUpdated()
         }
     }
@@ -265,6 +277,5 @@ class FuturesPositionVM(private val coin: String, accountId: String?, delegate: 
         const val CHART_UPDATE_INTERVAL_MS = 15_000L
         const val CHART_TOKEN_ID_PREFIX = "perps:"
         const val CHART_DECIMALS = 9
-        const val VISIBLE_ACTIVITIES = 5
     }
 }

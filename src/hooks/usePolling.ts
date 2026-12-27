@@ -2,11 +2,15 @@ import { useEffect } from '../lib/teact/teact';
 
 import useInterval from './useInterval';
 import useIsInForeground from './useIsInForeground';
+import useIsPageVisible from './useIsPageVisible';
 import useLastCallback from './useLastCallback';
 
 /**
  * Calls `callback` when a screen shows its data, then every `interval` while the screen stays active and the app is
  * in the foreground. Without `interval` the screen loads the data only when it shows.
+ *
+ * With `pauseOn: 'hide'` the polling goes on in a window without focus and pauses only once the page is hidden, as
+ * live trading data must.
  *
  * A change of `dependencies`, such as another market or language, loads the data again right away.
  */
@@ -15,9 +19,11 @@ export default function usePolling(
   isActive?: boolean,
   interval?: number,
   dependencies: readonly unknown[] = [],
+  pauseOn: 'blur' | 'hide' = 'blur',
 ) {
   const isInForeground = useIsInForeground();
-  const isEnabled = Boolean(isActive && isInForeground);
+  const isPageVisible = useIsPageVisible();
+  const isEnabled = Boolean(isActive && (pauseOn === 'hide' ? isPageVisible : isInForeground));
   const refresh = useLastCallback(callback);
 
   useEffect(() => {

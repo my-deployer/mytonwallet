@@ -52,7 +52,6 @@ function makeGlobal(ids: string[] = [MAIN, OTHER, TEST]): GlobalState {
     }])) },
     byAccountId: Object.fromEntries(ids.map((id) => [id, {}])),
     settings: { isTestnet: false, byAccountId: Object.fromEntries(ids.map((id) => [id, { pinnedItemIds: [id] }])) },
-    pushNotifications: { enabledAccounts: ids },
   } as unknown as GlobalState;
 }
 
@@ -75,7 +74,7 @@ beforeEach(() => {
   jest.mocked(getGlobal).mockReturnValue(makeGlobal());
   actions = {
     showError: jest.fn(), afterSignIn: jest.fn(), afterSignOut: jest.fn(), init: jest.fn(),
-    deleteAllNotificationAccounts: jest.fn(), deleteNotificationAccount: jest.fn(), closeSettings: jest.fn(),
+    closeSettings: jest.fn(),
     changeNetwork: jest.fn(), resetAuth: jest.fn(),
     switchAccount: jest.fn(({ accountId, newNetwork }) => switchAccount(getGlobal(), accountId, newNetwork)),
   };

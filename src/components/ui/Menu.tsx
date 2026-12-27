@@ -45,6 +45,13 @@ type OwnProps = {
 
 export const ANIMATION_DURATION = 200;
 
+let openMenuCount = 0;
+
+/** Whether a menu is open anywhere in the app: a menu is no window, so what is not to open over one asks here */
+export function getIsAnyMenuOpen() {
+  return openMenuCount > 0;
+}
+
 const Menu: FC<OwnProps> = ({
   children,
   isOpen,
@@ -104,6 +111,17 @@ const Menu: FC<OwnProps> = ({
     if (isOpen || (!isOpen && prevIsOpen === true)) {
       beginHeavyAnimation(ANIMATION_DURATION);
     }
+  }, [isOpen]);
+
+  // A layout effect, so that the menu counts as open by the time it is painted
+  useLayoutEffect(() => {
+    if (!isOpen) return undefined;
+
+    openMenuCount += 1;
+
+    return () => {
+      openMenuCount -= 1;
+    };
   }, [isOpen]);
 
   useVirtualBackdrop(isOpen && !noBackdrop, containerRef, noCloseOnBackdrop ? undefined : onClose);

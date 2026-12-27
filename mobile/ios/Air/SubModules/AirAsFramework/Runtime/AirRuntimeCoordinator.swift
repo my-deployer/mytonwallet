@@ -2,10 +2,12 @@ import UIKit
 import SwiftUI
 import UserNotifications
 import UIDapp
+import UIHome
 import UIInAppBrowser
 import UIComponents
 import UIAgent
 #if DEBUG
+import Ledger
 import UIQRScan
 #endif
 import UniversalSearchFeature
@@ -13,16 +15,29 @@ import WalletContext
 import WalletCore
 
 private let log = Log("AirRuntimeCoordinator")
+/// How long a futures link or notification waits for the live config from when the app could first open it. When the
+/// config request fails, the next one comes minutes later, and Futures would then open over whatever the user went on
+/// to do.
+private let futuresConfigWait: Duration = .seconds(15)
 
 @MainActor
 final class AirRuntimeCoordinator: NSObject {
     private lazy var deeplinkHandler = DeeplinkHandler(deeplinkNavigator: self)
     private let lockCoordinator = AirAppLockCoordinator()
     private lazy var startupCoordinator = AirStartupCoordinator(lockCoordinator: lockCoordinator)
+    private let tokenLinkRouter = TokenLinkRouter()
     private var universalSearchIndexService: UniversalSearchIndexService?
 
     private var nextDeeplink: (deeplink: Deeplink, source: DeeplinkOpenSource)?
+    /// Until when the futures link waiting in `nextDeeplink` may open once the tabs take the live config. Set when the
+    /// app could first open it, and kept by a later unlock.
+    private var futuresLinkConfigDeadline: ContinuousClock.Instant?
+    private weak var futuresLinkBrowserSheet: UIPresentationController?
+    private var isDismissingFuturesBrowser = false
     private var nextNotification: UNNotification?
+    /// A Futures notification whose wallet is already current. It waits for the live config until `configDeadline`, which
+    /// is nil once the config came in time and only the unlock is left.
+    private var nextFuturesPush: (accountId: String, coin: String?, configDeadline: ContinuousClock.Instant?)?
     private var nextSystemActions: [AirSystemAction] = []
     private var _isWalletReady = false
     private var didSchedulePushPermissionRequest = false
@@ -39,7 +54,11 @@ final class AirRuntimeCoordinator: NSObject {
             TonConnectTrace.record("app unlocked")
             self?.flushPendingActionsIfPossible()
             self?.presentStartupImportErrorIfNeeded()
+            RootStateCoordinator.shared.rootHostViewController
+                .descendantViewController(of: AdaptiveRootViewController.self)?
+                .offerRequiredUpdate()
         }
+        WalletCoreData.addImmediately(eventObserver: self)
     }
 
     func start() {
@@ -58,6 +77,7 @@ final class AirRuntimeCoordinator: NSObject {
         StartupTrace.mark("splash.api.prepare")
         OperationsActivityController.shared.start()
         OperationResultToasts.shared.start()
+        OperationPushController.shared.start()
         #if DEBUG
         setDisplayLogOverlayEnabled(displayLogOverlayEnabled)
         DemoBubble.start()
@@ -74,6 +94,7 @@ final class AirRuntimeCoordinator: NSObject {
         #endif
         
         AgentNewsNotificationSettings.shared.start()
+        await RootStateCoordinator.shared.prepareActiveRoot()
         startupCoordinator.walletCoreBootstrapDidFinish()
         presentStartupImportErrorIfNeeded()
     }
@@ -125,6 +146,7 @@ final class AirRuntimeCoordinator: NSObject {
     }
 
     func handle(systemAction: AirSystemAction) {
+        nextFuturesPush = nil
         if isWalletReady, lockCoordinator.isAppUnlocked {
             perform(systemAction)
         } else {
@@ -139,12 +161,16 @@ final class AirRuntimeCoordinator: NSObject {
         TonConnect.shared.resumeRequests()
 
         if let nextDeeplink {
-            self.nextDeeplink = nil
             if nextDeeplink.deeplink.tonConnectRequestLink != nil {
                 TonConnectTrace.record("dispatches the queued TON Connect deeplink")
             }
             DispatchQueue.main.async {
-                self.handle(deeplink: nextDeeplink.deeplink, source: nextDeeplink.source)
+                self.openNextDeeplink()
+            }
+        }
+        if nextFuturesPush != nil {
+            DispatchQueue.main.async {
+                self.openNextFuturesPush()
             }
         }
         if let nextNotification {
@@ -252,7 +278,7 @@ final class AirRuntimeCoordinator: NSObject {
                 address: address,
                 amount: amountValue,
                 token: prefilledToken?.tokenId,
-                commentOrMemo: comment?.nilIfEmpty
+                commentOrMemo: comment?.nilIfEmpty, requiresPasscode: true
             )
         )
     }
@@ -415,8 +441,120 @@ extension AirRuntimeCoordinator: WalletContextDelegate {
     }
 }
 
+extension AirRuntimeCoordinator: WalletCoreData.EventsObserver {
+    /// `ConfigStore` posts the change of Futures availability, which the tabs and `PerpsStore` take, before this event
+    func walletCore(event: WalletCoreData.Event) {
+        guard case .configChanged = event else { return }
+        // `WalletCoreData` drops observers added while it delivers an event, as the screens opened here add theirs
+        DispatchQueue.main.async {
+            if case .futures = self.nextDeeplink?.deeplink {
+                self.openNextDeeplink()
+            }
+            self.openNextFuturesPush()
+        }
+    }
+
+    /// Whether the Futures tab and `PerpsStore` took the Futures availability of the config the store holds. The cached
+    /// config leaves it out, and the store holds a new config before they take it on the main queue.
+    private var isFuturesAvailabilityApplied: Bool {
+        guard let isEnabled = ConfigStore.shared.config?.isFuturesEnabled else { return false }
+        return AppTabManager.shared.isFuturesEnabled == isEnabled && PerpsStore.shared.isSupported == isEnabled
+    }
+
+    /// Opens the link in `nextDeeplink` as it is when this runs, since a newer link may have taken its place
+    private func openNextDeeplink() {
+        guard let nextDeeplink else { return }
+        if case .futures = nextDeeplink.deeplink, let deadline = futuresLinkConfigDeadline {
+            guard deadline >= .now else {
+                self.nextDeeplink = nil
+                return
+            }
+            // The config came in time, so the link waits for the unlock alone
+            if isFuturesAvailabilityApplied {
+                futuresLinkConfigDeadline = nil
+            }
+        }
+        // A link that comes before the lock screen is gone waits for `onUnlock`
+        guard isWalletReady, isAppUnlocked else { return }
+        if case .futures = nextDeeplink.deeplink {
+            guard isFuturesAvailabilityApplied else {
+                if futuresLinkConfigDeadline == nil {
+                    futuresLinkConfigDeadline = .now + futuresConfigWait
+                }
+                return
+            }
+            guard !isDismissingFuturesBrowser else { return }
+            guard AccountStore.account != nil, PerpsStore.shared.isSupported else {
+                self.nextDeeplink = nil
+                return
+            }
+            if let sheet = futuresLinkBrowserSheet, sheet === InAppBrowserSupport.shared.systemSheetPresentationController {
+                dismissFuturesBrowser(sheet)
+                return
+            }
+        }
+        // Cleared here, as not every link clears it when it opens
+        self.nextDeeplink = nil
+        route(deeplink: nextDeeplink.deeplink, source: nextDeeplink.source)
+    }
+
+    private func openNextFuturesPush() {
+        guard let push = nextFuturesPush else { return }
+        let isExpired = push.configDeadline.map { $0 < .now } ?? false
+        guard !isExpired, AccountStore.accountId == push.accountId else {
+            nextFuturesPush = nil
+            return
+        }
+        guard isFuturesAvailabilityApplied else { return }
+        nextFuturesPush?.configDeadline = nil
+        guard isWalletReady, isAppUnlocked else { return }
+        nextFuturesPush = nil
+        // The position may have closed since the notification was sent.
+        let store = PerpsStore.shared
+        let positionId = push.coin.flatMap { store.asset(named: $0) }.flatMap { asset in
+            store.snapshots[push.accountId]?.positions.first { $0.assetId == asset.id }?.id
+        }
+        AppActions.showPerps(accountId: push.accountId, positionId: positionId)
+    }
+
+    private func dismissFuturesBrowser(_ sheet: UIPresentationController) {
+        isDismissingFuturesBrowser = true
+        // The app may lock or receive a newer link before UIKit finishes. Resume only the current pending link.
+        let resume = { [weak self] in
+            guard let self else { return }
+            self.isDismissingFuturesBrowser = false
+            if let next = self.nextDeeplink, case .futures = next.deeplink {
+                self.openNextDeeplink()
+            }
+        }
+        // A web page can already be dismissing the browser when the config arrives. The window:open bridge leaves it open.
+        let browser = sheet.presentedViewController
+        if browser.isBeingPresented || browser.isBeingDismissed,
+           let transition = browser.transitionCoordinator,
+           transition.animate(alongsideTransition: nil, completion: { _ in
+               DispatchQueue.main.async { resume() }
+           }) {
+            return
+        }
+        futuresLinkBrowserSheet = nil
+        sheet.presentingViewController.dismiss(animated: true, completion: resume)
+    }
+}
+
 extension AirRuntimeCoordinator: DeeplinkNavigator {
     func handle(deeplink: Deeplink, source: DeeplinkOpenSource) {
+        nextFuturesPush = nil
+        if case .futures = deeplink {
+            nextDeeplink = (deeplink, source)
+            futuresLinkConfigDeadline = nil
+            futuresLinkBrowserSheet = source == .inAppBrowser ? InAppBrowserSupport.shared.systemSheetPresentationController : nil
+            openNextDeeplink()
+            return
+        }
+        route(deeplink: deeplink, source: source)
+    }
+
+    private func route(deeplink: Deeplink, source: DeeplinkOpenSource) {
         // Exists to unlock the app, so it cannot wait for the unlock like other links.
         if case .e2eUnlock(let passcode, let next) = deeplink {
             // Only from outside the app: not from a QR scan or the in-app browser.
@@ -447,6 +585,18 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
             }
             return
         }
+        if case .e2eFakeLedger = deeplink {
+            if source == .generic {
+                FakeLedger.enable()
+            }
+            return
+        }
+        if case .e2eYearRecapDate(let date) = deeplink {
+            if source == .generic {
+                E2EYearRecapDate.set(date)
+            }
+            return
+        }
         if case .e2eSendToken(let accountReference, let tokenId, let amount, let recipient, let comment) = deeplink {
             guard source == .generic else { return }
             // Waits in the queue below until the accounts it may name by index are loaded
@@ -467,6 +617,7 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
         if let requestLink = deeplink.tonConnectRequestLink {
             TonConnectTrace.record("deeplink \(TonConnectTrace.describeLink(requestLink)) walletReady=\(isWalletReady) unlocked=\(isAppUnlocked)")
         }
+        tokenLinkRouter.cancelWaitingLink()
         if isWalletReady, isAppUnlocked {
             guard AccountStore.account != nil else {
                 if deeplink.tonConnectRequestLink != nil {
@@ -494,7 +645,7 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
                     jetton: jetton,
                     commentOrMemo: comment,
                     binaryPayload: binaryPayload,
-                    stateInit: stateInit,
+                    stateInit: stateInit, requiresPasscode: true
                 ))
 
             case .tonConnect2(requestLink: let requestLink):
@@ -535,11 +686,18 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
             case .market:
                 AppActions.showMarket()
 
+            case .futures:
+                AppActions.showFutures()
+
             case .mintCard:
                 AppActions.showMintCard(accountContext: accountContext)
 
             case .url(let url, let title, let injectDappConnect):
                 AppActions.openInBrowser(url, title: title, injectDappConnect: injectDappConnect)
+
+            case .send(chain: let chain, address: let address, amount: nil, comment: nil, binaryPayload: nil, tokenId: nil, stateInit: nil)
+                where chain.isValidAddress(address):
+                tokenLinkRouter.openSend(chain: chain, address: address, source: source)
 
             case .send(chain: _, address: let address, amount: let amount, comment: let comment, binaryPayload: let binaryPayload, tokenId: let tokenId, stateInit: let stateInit):
                 AppActions.showSend(accountContext: accountContext, prefilledValues: SendPrefilledValues(
@@ -548,11 +706,11 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
                     token: tokenId.map(TokenStore.resolveTokenLink),
                     commentOrMemo: comment,
                     binaryPayload: binaryPayload,
-                    stateInit: stateInit,
+                    stateInit: stateInit, requiresPasscode: true
                 ))
 
             case .transfer:
-                AppActions.showSend(accountContext: accountContext, prefilledValues: .init())
+                AppActions.showSend(accountContext: accountContext, prefilledValues: .init(requiresPasscode: true))
 
             case .receive:
                 AppActions.showReceive(accountContext: accountContext, chain: nil)
@@ -565,10 +723,13 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
                 }
 
             case .tokenId(tokenId: let tokenId):
-                AppActions.showTokenByTokenId(TokenStore.resolveTokenLink(tokenId))
+                tokenLinkRouter.openToken(tokenId, source: source)
 
             case .tokenAddress(chain: let chain, tokenAddress: let tokenAddress):
-                AppActions.showTokenByAddress(chain: chain, tokenAddress: tokenAddress)
+                tokenLinkRouter.openToken(chain: chain, address: tokenAddress, source: source)
+
+            case .tokenAction(action: let action, identifier: let identifier):
+                tokenLinkRouter.open(action, identifier: identifier, source: source)
 
             case .transaction(let chain, let txId):
                 AppActions.showActivityDetailsById(chain: chain, txId: txId, showError: true)
@@ -582,7 +743,7 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
             case .settings(let section):
                 AppActions.showSettings(section: section)
 
-            case .e2eUnlock, .e2eResetProviderTerms, .e2eScanResult, .e2eSendToken:
+            case .e2eUnlock, .e2eResetProviderTerms, .e2eScanResult, .e2eSendToken, .e2eFakeLedger, .e2eYearRecapDate:
                 break
             }
         } else {
@@ -607,6 +768,7 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
     #endif
 
     func handleNotification(_ notification: UNNotification) {
+        nextFuturesPush = nil
         guard isWalletReady, isAppUnlocked else {
             nextNotification = notification
             return
@@ -662,18 +824,31 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
             address: address,
             amount: amount,
             token: tokenId,
-            commentOrMemo: depositWalletAddressTag
+            commentOrMemo: depositWalletAddressTag, requiresPasscode: true
         ))
     }
 
     @MainActor private func _handleNotification(_ notification: UNNotification) async throws {
+        if let operationId = OperationPush.action.operationId(in: notification.request.content.userInfo) {
+            try await OperationPushController.shared.open(operationId: operationId)
+            return
+        }
         let payload = PushNotificationPayload(userInfo: notification.request.content.userInfo)
         if let threadId = payload.agentSupportThreadId {
             AppActions.showAgentThread(threadId: threadId)
             return
         }
         let accountId = payload.address.flatMap { address in
-            AccountStore.orderedAccounts.first { $0.getAddress(chain: payload.chain) == address }?.id
+            let isFutures = payload.action?.isFutures == true
+            let chain: ApiChain = isFutures ? .arbitrum : payload.chain
+            return AccountStore.orderedAccounts.first { account in
+                if chain.isEvm && account.network != .mainnet { return false }
+                guard let accountAddress = account.getAddress(chain: chain) else { return false }
+                // EVM addresses are hex and arrive in pushes lowercased, as the backend keys them
+                return chain.isEvm
+                    ? accountAddress.caseInsensitiveCompare(address) == .orderedSame
+                    : accountAddress == address
+            }?.id
         }
 
         if payload.action == .openUrl {
@@ -709,6 +884,26 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
             if let domainAddress = payload.domainAddress {
                 AppActions.showRenewDomain(accountSource: .accountId(accountId), nftsToRenew: [domainAddress])
             }
+        case .perpsLiquidation, .perpsLiquidationWarning:
+            try await AccountStore.activateAccount(accountId: accountId)
+            // Both would open Futures on the same config
+            if case .futures = nextDeeplink?.deeplink {
+                nextDeeplink = nil
+            }
+            nextFuturesPush = (accountId, payload.coin, .now + futuresConfigWait)
+            openNextFuturesPush()
+        case .yearRecap:
+            let route = YearRecapPushRoute(pushAccountId: accountId, currentAccountId: AccountStore.accountId)
+            try await AccountStore.activateAccount(accountId: accountId)
+            switch route {
+            case .overScreen:
+                await AccountContext(accountId: accountId).openYearRecapFromPush()
+            case .home:
+                // A form of the wallet before must not stay open to send from this one
+                currentRootContainerRouter().discardSearch()
+                AppActions.showHome(popToRoot: true)
+                await AccountContext(accountId: accountId).hurryYearRecap()
+            }
         default:
             break
         }
@@ -737,6 +932,17 @@ extension AirRuntimeCoordinator: UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         handleNotification(response.notification)
+    }
+
+    /// Only a push asking to finish an operation that may still wait for the user shows while the app is in the
+    /// foreground
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        guard let operationId = OperationPush.action.operationId(in: notification.request.content.userInfo),
+              OperationPushController.shared.shouldPresentActionPush(operationId: operationId) else { return [] }
+        return [.banner, .list, .sound]
     }
 }
 

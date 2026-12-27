@@ -12,20 +12,27 @@ import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.image.Content
 import io.mywallet.app_air.uicomponents.image.WCustomImageView
 import io.mywallet.app_air.uicomponents.widgets.WLabel
+import io.mywallet.app_air.uicomponents.widgets.WProtectedView
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
+import io.mywallet.app_air.walletcore.moshi.MApiOperation
+import io.mywallet.app_air.walletcore.stores.OperationsStore
 
-/** A small card that follows one long operation, as the In Progress sections show it */
+/** A small card that follows one long operation, as an event's page shows it */
 @SuppressLint("ViewConstructor")
 class OperationCardView(
     context: Context,
     private val onTap: (String) -> Unit,
     private val onAction: (String) -> Unit
 ) : WView(context),
-    WThemedView {
+    WThemedView,
+    WProtectedView {
     private var data: OperationDisplayData? = null
+
+    // The operation as last read, which its amounts are made anew from once the store lets it go
+    private var operation: MApiOperation? = null
 
     /** The operation the card follows */
     val operationId: String?
@@ -88,14 +95,19 @@ class OperationCardView(
     }
 
     /** A card that still follows the same operation animates its change, as on iOS */
-    fun configure(data: OperationDisplayData) {
+    fun configure(shown: OperationDisplayData) {
+        // Made anew from the store, or from the operation as last read once the store let it go, so a list made before
+        // amounts were hidden or shown doesn't bring the other form back
+        val operation = OperationsStore.operation(shown.id)?.also { operation = it }
+            ?: operation?.takeIf { it.id == shown.id }
+        val data = operation?.let(OperationDisplayAdapter::make) ?: shown
         val previous = this.data
         if (data == previous) return
         this.data = data
         val isAnimated = previous?.id == data.id && isAttachedToWindow && isLaidOut &&
             isOperationMotionAllowed
         if (previous?.image != data.image) {
-            data.image?.let { imageView.set(Content.ofUrl(it, true)) } ?: imageView.clear()
+            data.image?.let { imageView.set(Content.ofIcon(it, true)) } ?: imageView.clear()
         }
         for ((label, text) in listOf(
             titleLabel to data.title,
@@ -104,7 +116,7 @@ class OperationCardView(
         )) {
             if (isAnimated) crossFadeText(this, label, text) else label.text = text
         }
-        statusView.configure(data.phase, data.progress, isAnimated)
+        statusView.configure(data.shownPhase, data.progress, isAnimated)
         data.actionTitle?.let { actionButton.text = it }
         val isActionChanged = previous?.actionTitle != data.actionTitle
         showAction(data.actionTitle != null, isAnimated && isActionChanged)
@@ -132,20 +144,27 @@ class OperationCardView(
             .start()
     }
 
+    // Amounts hide or show at once when the user toggles them, as the rest of the app's money does, without fading
+    // through the other form
+    override fun updateProtectedView() {
+        val shown = data ?: return
+        data = null
+        configure(shown)
+    }
+
+    // A view put back on screen may have missed a toggle
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        updateProtectedView()
+    }
+
     override fun updateTheme() {
         ripple.backgroundColor = WColor.Background.color
         ripple.rippleColor = WColor.BackgroundRipple.color
         titleLabel.setTextColor(WColor.PrimaryText.color)
         subtitleLabel.setTextColor(WColor.SecondaryText.color)
-        val phase = data?.phase
-        statusLabel.setTextColor(
-            when (phase) {
-                OperationDisplayData.Phase.NEEDS_ACTION -> WColor.Tint.color
-                OperationDisplayData.Phase.COMPLETED -> WColor.Green.color
-                OperationDisplayData.Phase.FAILED -> WColor.Error.color
-                else -> WColor.SecondaryText.color
-            }
-        )
+        val phase = data?.shownPhase
+        statusLabel.setTextColor(operationStatusColor(phase))
         val isFinish = phase == OperationDisplayData.Phase.NEEDS_ACTION
         actionRipple.backgroundColor =
             if (isFinish) WColor.Tint.color else WColor.GroupedBackground.color
@@ -161,4 +180,12 @@ class OperationCardView(
         const val CORNER_RADIUS = 22
         private const val ACTION_MS = 350L
     }
+}
+
+/** The color of an operation's status in [phase], as its glyph shows it: gray while in progress */
+fun operationStatusColor(phase: OperationDisplayData.Phase?): Int = when (phase) {
+    OperationDisplayData.Phase.NEEDS_ACTION -> WColor.Tint.color
+    OperationDisplayData.Phase.COMPLETED -> WColor.Green.color
+    OperationDisplayData.Phase.FAILED -> WColor.Error.color
+    else -> WColor.SecondaryText.color
 }

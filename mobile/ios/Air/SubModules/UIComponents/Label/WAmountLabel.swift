@@ -8,7 +8,7 @@
 import UIKit
 import WalletContext
 
-public class WAmountLabel: UILabel {
+public class WAmountLabel: NumericTransitionLabel {
     
     private static var defaultNumberFont: UIFont {
         WTypography.uiFont(.callout, content: .technical)

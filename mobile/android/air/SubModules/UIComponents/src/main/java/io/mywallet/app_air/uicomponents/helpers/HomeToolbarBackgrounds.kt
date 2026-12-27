@@ -371,12 +371,14 @@ class HomeToolbarBackgrounds(
             this.isVisible = isVisible
         }
 
-        // Unused slots stay shown at no alpha: a glass shown again draws blank for a frame
+        // Unused slots stay shown at no alpha: a glass shown again draws blank for a frame. A transparent glass draws
+        // nothing until its root updates, so a slot crossing zero alpha is a toggle too.
         fun apply(isToolbarShown: Boolean): Boolean {
+            val wasTransparent = view.alpha == 0f
             if (!isShown || alpha <= 0f) {
                 if (view.alpha != 0f) view.alpha = 0f
                 val visibility = if (isToolbarShown) View.VISIBLE else View.GONE
-                if (view.visibility == visibility) return false
+                if (view.visibility == visibility) return !wasTransparent
                 view.visibility = visibility
                 return true
             }
@@ -393,7 +395,7 @@ class HomeToolbarBackgrounds(
             view.rotation = rotation
             view.alpha = alpha
             val visibility = if (isVisible) View.VISIBLE else View.INVISIBLE
-            if (view.visibility == visibility) return false
+            if (view.visibility == visibility) return wasTransparent
             view.visibility = visibility
             return true
         }

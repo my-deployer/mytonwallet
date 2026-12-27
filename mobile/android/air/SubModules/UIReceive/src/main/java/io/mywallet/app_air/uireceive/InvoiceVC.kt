@@ -18,7 +18,6 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.ScrollView
-import android.widget.Toast
 import androidx.constraintlayout.widget.ConstraintLayout
 import io.mywallet.app_air.uicomponents.R as UIComponentsR
 import io.mywallet.app_air.uicomponents.base.WNavigationBar
@@ -31,6 +30,7 @@ import io.mywallet.app_air.uicomponents.helpers.ClipboardHelpers
 import io.mywallet.app_air.uicomponents.helpers.FontManager
 import io.mywallet.app_air.uicomponents.helpers.HapticType
 import io.mywallet.app_air.uicomponents.helpers.Haptics
+import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.uicomponents.helpers.adaptiveFontSize
 import io.mywallet.app_air.uicomponents.viewControllers.selector.TokenSelectorVC
 import io.mywallet.app_air.uicomponents.widgets.WEditText
@@ -371,12 +371,10 @@ class InvoiceVC(context: Context) : WViewController(context) {
                         ) {
                             if (ClipboardHelpers.copyToClipboard(context, "", shareLink)) {
                                 Haptics.play(context, HapticType.LIGHT_TAP)
-                                Toast.makeText(
+                                ToastHelper.showCopied(
                                     context,
-                                    LocaleController.getString("Invoice Link Copied"),
-                                    Toast.LENGTH_SHORT
+                                    LocaleController.getString("Invoice Link Copied")
                                 )
-                                    .show()
                             }
                         },
                         WMenuPopup.Item(

@@ -76,7 +76,7 @@ export class AgentV2SupportPush {
       this.failedRegistrations = 0;
       this.retryAt = 0;
       this.scheduledRetry = undefined;
-      await (push ? this.register() : this.removeRegistered());
+      await this.register();
     });
   }
 
@@ -87,7 +87,9 @@ export class AgentV2SupportPush {
    */
   async removeBeforeReset(timeoutMs: number) {
     this.scheduledRetry = undefined;
-    this.enqueue(() => this.removeRegistered(timeoutMs));
+    this.enqueue(async () => {
+      await this.removeRegistered(timeoutMs);
+    });
     await Promise.race([this.queue, this.dependencies.wait(timeoutMs)]);
     // The server took the token from the identity the reset forgets, not from the next one
     await this.dependencies.storage.removeItem(CONFIRMED_PUSH_TOKEN_STORAGE_KEY);
@@ -107,7 +109,17 @@ export class AgentV2SupportPush {
       this.isPushLoaded = true;
     }
     const { push } = this;
-    if (!push || push.token === this.registeredToken) return;
+    if (!push) {
+      // An opt-out while the runtime was stopped, or a DELETE that did not reach the server.
+      if (await storage.getItem(REGISTERED_PUSH_TOKEN_STORAGE_KEY)) {
+        this.registeredToken = undefined;
+        await storage.removeItem(CONFIRMED_PUSH_TOKEN_STORAGE_KEY);
+        const removed = await this.removeRegistered().catch(() => false);
+        if (!removed && !this.isUnsupported) this.deferRetry();
+      }
+      return;
+    }
+    if (push.token === this.registeredToken) return;
     if (!this.hasOpenSupport) {
       const registeredToken = await storage.getItem(REGISTERED_PUSH_TOKEN_STORAGE_KEY);
       if (!registeredToken || await storage.getItem(CONFIRMED_PUSH_TOKEN_STORAGE_KEY) === push.token) return;
@@ -144,12 +156,13 @@ export class AgentV2SupportPush {
   }
 
   private async removeRegistered(timeoutMs?: number) {
-    if (this.isUnsupported || !await this.dependencies.storage.getItem(REGISTERED_PUSH_TOKEN_STORAGE_KEY)) return;
+    if (this.isUnsupported || !await this.dependencies.storage.getItem(REGISTERED_PUSH_TOKEN_STORAGE_KEY)) return true;
     const status = await this.dependencies.send('DELETE', { protocolVersion: 4 }, timeoutMs);
     if (UNSUPPORTED_STATUSES.has(status)) this.isUnsupported = true;
-    if (status >= 300 && !UNSUPPORTED_STATUSES.has(status)) return;
+    if (status >= 300 && !UNSUPPORTED_STATUSES.has(status)) return false;
     this.registeredToken = undefined;
     await this.dependencies.storage.removeItem(REGISTERED_PUSH_TOKEN_STORAGE_KEY);
     await this.dependencies.storage.removeItem(CONFIRMED_PUSH_TOKEN_STORAGE_KEY);
+    return true;
   }
 }

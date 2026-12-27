@@ -32,7 +32,7 @@ export interface BrowserTonConnectBridgeMethods {
 
 let requestId = 0;
 
-export function buildTonConnectBridgeApi(pageUrl: string): BrowserTonConnectBridgeMethods | undefined {
+export function buildTonConnectBridgeApi(pageUrl: string): BrowserTonConnectBridgeMethods {
   const {
     openLoadingOverlay,
     closeLoadingOverlay,
@@ -46,8 +46,8 @@ export function buildTonConnectBridgeApi(pageUrl: string): BrowserTonConnectBrid
         if (protocolVersion > TONCONNECT_PROTOCOL_VERSION) {
           return buildConnectError(
             requestId,
-            'Unsupported protocol version',
             CONNECT_EVENT_ERROR_CODES.BAD_REQUEST_ERROR,
+            'Unsupported protocol version',
           );
         }
         verifyConnectRequest(request);
@@ -79,8 +79,8 @@ export function buildTonConnectBridgeApi(pageUrl: string): BrowserTonConnectBrid
         if (!response?.success) {
           return buildConnectError(
             requestId,
-            response?.error?.message,
             CONNECT_EVENT_ERROR_CODES.BAD_REQUEST_ERROR,
+            response?.error?.message,
           );
         }
 
@@ -96,8 +96,8 @@ export function buildTonConnectBridgeApi(pageUrl: string): BrowserTonConnectBrid
 
         return buildConnectError(
           requestId,
-          err?.message,
           CONNECT_EVENT_ERROR_CODES.UNKNOWN_ERROR,
+          err?.message,
         );
       }
     },
@@ -113,8 +113,8 @@ export function buildTonConnectBridgeApi(pageUrl: string): BrowserTonConnectBrid
         if (!response?.success) {
           return buildConnectError(
             requestId,
-            response?.error?.message,
             CONNECT_EVENT_ERROR_CODES.BAD_REQUEST_ERROR,
+            response?.error?.message,
           );
         }
 
@@ -130,8 +130,8 @@ export function buildTonConnectBridgeApi(pageUrl: string): BrowserTonConnectBrid
 
         return buildConnectError(
           requestId,
-          err?.message,
           CONNECT_EVENT_ERROR_CODES.UNKNOWN_ERROR,
+          err?.message,
         );
       }
     },
@@ -251,15 +251,15 @@ export function buildTonConnectBridgeApi(pageUrl: string): BrowserTonConnectBrid
 
 function buildConnectError(
   id: number,
-  msg = 'Unknown error.',
-  code?: CONNECT_EVENT_ERROR_CODES,
+  code: CONNECT_EVENT_ERROR_CODES,
+  message = 'Unknown error.',
 ): ConnectEventError {
   return {
     event: 'connect_error',
     id,
     payload: {
-      code: code || CONNECT_EVENT_ERROR_CODES.UNKNOWN_ERROR,
-      message: msg,
+      code,
+      message,
     },
   };
 }

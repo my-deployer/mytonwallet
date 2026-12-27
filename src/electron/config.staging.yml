@@ -1,0 +1,13 @@
+# Identity of every build that is not a production release. Such a build opens DevTools, so it must
+# not open the production profile or ask for its keychain entry. Enforced by `config.test.ts`.
+extends: "./src/electron/config.yml"
+productName: "My Wallet Beta"
+appId: "io.mytonwallet.electron.beta"
+extraMetadata:
+  productName: "My Wallet Beta"
+  # The Windows uninstaller clears `%APPDATA%\<name>`, which for the production name is the production profile
+  name: "mywallet-beta"
+mac:
+  # The production entitlements name the keychain access group that holds the production Touch ID item
+  entitlements: "src/electron/entitlements.staging.mac.plist"
+  provisioningProfile: "src/electron/developerId.staging.provisionprofile"

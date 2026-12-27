@@ -41,5 +41,9 @@ data class ApiDappSessionChain(
     val chain: String,
     val address: String,
     val network: String,
-    val publicKey: String? = null
+    val publicKey: String? = null,
+    /** Set in a connect request only: the dApp can't connect without the chain */
+    val isRequired: Boolean? = null,
+    /** Set when the requested chain must be on the account's network */
+    val requiresMatchingNetwork: Boolean? = null
 )

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import check_lang_cache_bump as bump
 
-LANG_CACHE = "export const LANG_CACHE_NAME = 'mtw-lang-{}';\n"
+LANG_CACHE = "export const LANG_CACHE_NAME = 'mywallet-lang-{}';\n"
 
 
 class LangCacheBumpTests(unittest.TestCase):

@@ -329,7 +329,7 @@ open class HeroAmountField: UITextField, UITextFieldDelegate {
         func fullWidth(scale: CGFloat) -> CGFloat {
             styledNumber(scale: scale).size().width
                 + ceil(NSAttributedString(string: prefixLabel.text ?? "", attributes: attributes(64, secondary, scale: scale)).size().width)
-                + ceil(NSAttributedString(string: suffixLabel.text ?? "", attributes: attributes(32, secondary, scale: scale)).size().width)
+                + ceil(NSAttributedString(string: suffixLabel.text ?? "", attributes: attributes(suffixPointSize, secondary, scale: scale)).size().width)
                 + suffixSpacing
         }
         let availableWidth = max(1, size.width - clearButtonReservedWidth - 4)
@@ -343,9 +343,9 @@ open class HeroAmountField: UITextField, UITextFieldDelegate {
         return AmountFormat(
             font: .roundedNative(ofSize: 72 * scale, weight: .bold),
             prefixFont: .roundedNative(ofSize: 64 * scale, weight: .bold),
-            suffixFont: .roundedNative(ofSize: 32 * scale, weight: .bold),
+            suffixFont: .roundedNative(ofSize: suffixPointSize * scale, weight: .bold),
             prefix: NSAttributedString(string: prefixLabel.text ?? "", attributes: attributes(64, secondary, scale: scale)),
-            suffix: NSAttributedString(string: suffixLabel.text ?? "", attributes: attributes(32, secondary, scale: scale)),
+            suffix: NSAttributedString(string: suffixLabel.text ?? "", attributes: attributes(suffixPointSize, secondary, scale: scale)),
             number: styledNumber(scale: scale),
             defaultAttributes: attributes(72, isError ? .air.error : .label, scale: scale)
         )
@@ -359,7 +359,18 @@ open class HeroAmountField: UITextField, UITextFieldDelegate {
     }
 
     private var clearButtonReservedWidth: CGFloat { !showsClearButton || inputText.isEmpty ? 0 : 52 }
-    private var suffixSpacing: CGFloat { suffixLabel.text?.isEmpty == false ? 18 : 0 }
+    private var suffixSpacing: CGFloat {
+        guard suffixLabel.text?.isEmpty == false else { return 0 }
+        return isSuffixCurrencySign ? 8 : 18
+    }
+
+    /// A currency sign after the amount, as "₽", has the size of the cents it follows; a ticker stays small
+    private var suffixPointSize: CGFloat { isSuffixCurrencySign ? 56 : 32 }
+
+    private var isSuffixCurrencySign: Bool {
+        guard let suffix = suffixLabel.text, !suffix.isEmpty else { return false }
+        return suffix.unicodeScalars.allSatisfy { $0.properties.generalCategory == .currencySymbol }
+    }
 
     public override func editingRect(forBounds bounds: CGRect) -> CGRect { textRect(forBounds: bounds) }
     public override func placeholderRect(forBounds bounds: CGRect) -> CGRect { textRect(forBounds: bounds) }

@@ -5,6 +5,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import io.mywallet.app_air.uicomponents.helpers.SensorRegistration
 import kotlin.math.abs
 import kotlin.math.acos
 
@@ -21,13 +22,15 @@ internal class CardMotionSensor(context: Context) : SensorEventListener {
 
     fun start() {
         if (listening) return
-        val sensor = manager?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
-            ?: manager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) ?: return
-        listening = manager?.registerListener(this, sensor, 16_667) == true
+        val manager = manager ?: return
+        val sensor = manager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+            ?: manager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) ?: return
+        listening = true
+        SensorRegistration.register(manager, this, sensor, 16_667)
     }
 
     fun stop(reset: Boolean) {
-        if (listening) manager?.unregisterListener(this)
+        if (listening && manager != null) SensorRegistration.unregister(manager, this)
         listening = false
         lastTimestamp = 0L
         angularSpeed = 0.0
@@ -35,6 +38,7 @@ internal class CardMotionSensor(context: Context) : SensorEventListener {
     }
 
     override fun onSensorChanged(event: SensorEvent) {
+        if (!listening) return
         SensorManager.getQuaternionFromVector(quaternion, event.values)
         val next = Attitude(
             quaternion[1].toDouble(),

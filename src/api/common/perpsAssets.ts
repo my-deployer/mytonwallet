@@ -17,7 +17,9 @@ const CACHE_KEY = 'perpsAssets';
 const cacheStore = idb.createStore(`${INDEXED_DB_NAME}-perps-assets`, 'catalogue');
 
 let cached: StoredPerpsAssets | undefined;
-let pending: { langCode?: string; promise: Promise<ApiPerpsGetAssetsResult> } | undefined;
+let trading: (StoredPerpsAssets & { requestId: number }) | undefined;
+let pendingTrading: { requestId: number; promise: Promise<ApiPerpsGetAssetsResult> } | undefined;
+let pending: { requestId: number; langCode?: string; promise: Promise<ApiPerpsGetAssetsResult> } | undefined;
 let onUpdate: OnApiUpdate | undefined;
 let requestGeneration = 0;
 
@@ -53,8 +55,39 @@ export function getPerpsAssets(langCode?: string): Promise<ApiPerpsGetAssetsResu
   return refreshPerpsAssets(langCode);
 }
 
+/** Orders and position reads share market metadata and limits without replacing the localized catalogue. */
+export async function getPerpsTradingAssets(maxAgeMs?: number): Promise<ApiPerpsGetAssetsResult> {
+  if (maxAgeMs !== 0) {
+    if (pendingTrading) {
+      try {
+        return await pendingTrading.promise;
+      } catch (err) {
+        if (maxAgeMs !== undefined || (!trading && !cached)) throw err;
+      }
+    }
+    const hit = trading ?? cached;
+    if (hit) {
+      const age = Date.now() - hit.fetchedAt;
+      if (maxAgeMs === undefined || (age >= 0 && age < maxAgeMs)) return hit.result;
+    }
+    if (pending) return pending.promise;
+  }
+
+  const requestId = ++requestGeneration;
+  const promise = requestPerpsAssets({});
+  pendingTrading = { requestId, promise };
+  try {
+    const result = await promise;
+    if (!trading || requestId > trading.requestId) trading = { requestId, result, fetchedAt: Date.now() };
+    return result;
+  } finally {
+    if (pendingTrading?.requestId === requestId) pendingTrading = undefined;
+  }
+}
+
 /** Timestamp of this exact cached catalogue, or zero when its freshness is unknown. */
 export function getPerpsAssetsFetchedAt(result: ApiPerpsGetAssetsResult, langCode?: string): number {
+  if (langCode === undefined && trading?.result === result) return trading.fetchedAt;
   return readCache(langCode) === result && Number.isFinite(cached?.fetchedAt) ? cached!.fetchedAt : 0;
 }
 
@@ -65,7 +98,7 @@ export function refreshPerpsAssets(langCode?: string): Promise<ApiPerpsGetAssets
     if (pending?.promise === promise) pending = undefined;
   });
 
-  pending = { langCode, promise };
+  pending = { requestId, langCode, promise };
 
   return promise;
 }
@@ -86,17 +119,30 @@ function readCache(langCode?: string) {
   return cached.result;
 }
 
-async function fetchPerpsAssets(langCode: string | undefined, requestId: number) {
-  const result = await callBackendGet<ApiPerpsGetAssetsResult>('/perps/assets', langCode ? { langCode } : undefined);
+async function requestPerpsAssets(params?: { langCode?: string }) {
+  const result = await callBackendGet<ApiPerpsGetAssetsResult>('/perps/assets', params);
 
   if (!result?.assetsByChain) {
     throw new Error('Invalid perps assets response');
   }
 
+  // The backend only supplies metadata. Keep the SDK shape even before the first market data arrives.
+  for (const asset of result.assetsByChain.hyperliquid ?? []) asset.context ??= { markPx: '' };
+  for (const section of result.sections ?? []) {
+    for (const asset of section.assets) asset.context ??= { markPx: '' };
+  }
+  return result;
+}
+
+async function fetchPerpsAssets(langCode: string | undefined, requestId: number) {
+  const result = await requestPerpsAssets(langCode ? { langCode } : undefined);
+
   // A newer refresh owns the cache. This caller still receives the response it asked for.
-  if (requestId !== requestGeneration) return result;
+  if (requestId !== pending?.requestId) return result;
 
   cached = { langCode, fetchedAt: Date.now(), result };
+  if (!trading || requestId > trading.requestId) trading = { requestId, ...cached };
+  if (pendingTrading && requestId > pendingTrading.requestId) pendingTrading = undefined;
   publish();
 
   try {

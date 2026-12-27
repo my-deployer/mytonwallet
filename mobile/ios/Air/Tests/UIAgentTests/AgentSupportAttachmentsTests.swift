@@ -105,8 +105,8 @@ final class AgentSupportAttachmentsTests: XCTestCase {
         }
         let defaultName = "\(lang("$agent_support_logs_file")).zip"
 
-        XCTAssertEqual(getName("mtw_logs_1.zip"), "mtw_logs_1.zip")
-        XCTAssertEqual(getName("../../Documents/mtw_logs_1.zip"), "mtw_logs_1.zip")
+        XCTAssertEqual(getName("mywallet_logs_1.zip"), "mywallet_logs_1.zip")
+        XCTAssertEqual(getName("../../Documents/mywallet_logs_1.zip"), "mywallet_logs_1.zip")
         XCTAssertEqual(getName(nil), defaultName)
         XCTAssertEqual(getName(""), defaultName)
         XCTAssertEqual(getName(".."), defaultName)

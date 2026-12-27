@@ -54,11 +54,13 @@ open class NativeTradeEntryView: UIView {
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// Fills `parent` between its side safe areas, one of which holds the navigation buttons on iPhone Duo
     public func install(in parent: UIView) {
         translatesAutoresizingMaskIntoConstraints = false
         parent.addSubview(self)
         NSLayoutConstraint.activate([
-            leadingAnchor.constraint(equalTo: parent.leadingAnchor), trailingAnchor.constraint(equalTo: parent.trailingAnchor),
+            leadingAnchor.constraint(equalTo: parent.safeAreaLayoutGuide.leadingAnchor),
+            trailingAnchor.constraint(equalTo: parent.safeAreaLayoutGuide.trailingAnchor),
             topAnchor.constraint(equalTo: parent.topAnchor), bottomAnchor.constraint(equalTo: parent.bottomAnchor)
         ])
     }
@@ -78,7 +80,7 @@ open class NativeTradeEntryView: UIView {
 
     /// Places the frame for `layout` and returns the amount field's frame in the card.
     @discardableResult
-    public func layoutEntry(_ layout: NativeTradeLayout, amountTrailingInset: CGFloat = 0) -> CGRect {
+    public func layoutEntry(_ layout: NativeTradeLayout, amountTrailingInset: CGFloat = 0, conversionTrailingInset: CGFloat = 0) -> CGRect {
         let width = bounds.width
         TradeMotion.place(scrollView, in: layout.scroll)
         // The card's top runs under the navigation bar. It lies in the top inset, so UIKit takes the card at rest for
@@ -104,7 +106,7 @@ open class NativeTradeEntryView: UIView {
         let fieldHeight = amountField.fittingHeight(forWidth: amountWidth)
         let top = layout.amountTop + max(0, (layout.maximumAmountHeight - fieldHeight) / 2)
         let amountFrame = CGRect(x: 24, y: top + 26, width: amountWidth, height: fieldHeight)
-        placeInCard(conversion, CGRect(x: 24, y: top, width: min(max(0, width - 48), conversion.intrinsicContentSize.width), height: 26))
+        placeInCard(conversion, CGRect(x: 24, y: top, width: min(max(0, width - 48 - conversionTrailingInset), conversion.intrinsicContentSize.width), height: 26))
         placeInCard(amountField, amountFrame)
         return amountFrame
     }

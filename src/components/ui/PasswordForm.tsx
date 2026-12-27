@@ -5,6 +5,7 @@ import { getActions, getGlobal, getPromiseActions, withGlobal } from '../../glob
 import type { AuthType, EnclaveSession, MigrationErrorPresentation } from '../../global/types';
 
 import {
+  ANIMATED_STICKER_SMALL_SIZE_PX,
   PIN_LENGTH,
   SUPPORT_URL,
   SUPPORT_USERNAME,
@@ -15,11 +16,12 @@ import { presentAuthorizeFailure } from '../../global/helpers/authorizeFailure';
 import { formatPasscodeCooldown } from '../../global/helpers/passcodeCooldown';
 import {
   selectHasLegacyBiometrics,
+  selectHasPasscodeNextToBiometrics,
   selectIsBiometricAuthEnabled,
   selectLegacyAuthConfig,
   selectShouldMigrate,
 } from '../../global/selectors';
-import { selectAuthUsageCountRequest, selectEnclaveToken } from '../../global/selectors/enclave';
+import { selectEnclaveToken, selectIsAuthMigrationPending } from '../../global/selectors/enclave';
 import { getDoesUsePinPad, getIsFaceIdAvailable, getIsTouchIdAvailable } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
 import captureKeyboardListeners from '../../util/captureKeyboardListeners';
@@ -29,9 +31,11 @@ import getTestId from '../../util/getTestId';
 import { getTranslation } from '../../util/langProvider';
 import { pause, withTimeout } from '../../util/schedulers';
 import { createSignal } from '../../util/signals';
+import { STORAGE_SPACE_MESSAGES, WALLET_FILE_UNAVAILABLE_MESSAGE } from '../../util/storageSpace';
 import { enclave, type LegacyAuthConfig } from '../../enclave';
 import { getEnclaveErrorCode, getErrorCooldownEnd } from '../../enclave/errors';
 import { PASSWORD_ENTRY_ATTRIBUTE } from '../successToast/helpers/spinClasses';
+import { ANIMATED_STICKERS_PATHS } from './helpers/animatedAssets';
 
 import { useDeviceScreen } from '../../hooks/useDeviceScreen';
 import useEffectOnce from '../../hooks/useEffectOnce';
@@ -47,6 +51,7 @@ import useTimeout from '../../hooks/useTimeout';
 import useToggleClass from '../../hooks/useToggleClass';
 
 import LogOutModal from '../main/modals/LogOutModal';
+import AnimatedIconWithPreview from './AnimatedIconWithPreview';
 import Button from './Button';
 import Input from './Input';
 import PinPad from './PinPad';
@@ -56,7 +61,7 @@ import modalStyles from './Modal.module.scss';
 import styles from './PasswordForm.module.scss';
 
 type OperationType = 'transfer' | 'sending' | 'staking' | 'unstaking' | 'swap'
-  | 'unfreeze' | 'passcode' | 'unlock' | 'claim' | 'turnOnBiometrics' | 'mintCard';
+  | 'unfreeze' | 'passcode' | 'unlock' | 'claim' | 'turnOnBiometrics' | 'turnOffBiometrics' | 'mintCard';
 
 interface OwnProps {
   isActive: boolean;
@@ -76,6 +81,7 @@ interface OwnProps {
   withCloseButton?: boolean;
   isFullWidthButton?: boolean;
   children?: TeactNode;
+  hasSticker?: boolean;
   inputWrapperClassName?: string;
   noBiometrics?: boolean;
   errorClassName?: string;
@@ -101,15 +107,16 @@ interface StateProps {
   isAutoConfirmEnabled: boolean;
   enclaveSessionValidUntil?: number;
   isBiometricAuthEnabled: boolean;
+  hasPasscodeNextToBiometrics: boolean;
   shouldMigrate?: boolean;
   hasLegacyBiometrics?: boolean;
   legacyAuthConfig?: LegacyAuthConfig;
-  authUsageCountRequest?: number;
-  multichainUpgradeAccountIds?: string[];
   isAppLocked?: boolean;
+  isSecretMigrationPending?: boolean;
   hasDialog?: boolean;
 }
 
+const STICKER_SIZE = 180;
 const APPEAR_ANIMATION_DURATION_MS = 300;
 const OTHER_AUTH_CHECK_TIMEOUT = 3000;
 
@@ -151,6 +158,7 @@ function PasswordForm({
   operationTitle,
   isPasswordNumeric,
   isBiometricAuthEnabled: isBiometricAuthEnabledProp,
+  hasPasscodeNextToBiometrics,
   cancelLabel,
   submitLabel,
   placeholder = getDoesUsePinPad() ? 'Enter your passcode' : 'Enter your password',
@@ -163,6 +171,7 @@ function PasswordForm({
   children,
   withCloseButton,
   isFullWidthButton,
+  hasSticker,
   inputWrapperClassName,
   noBiometrics,
   errorClassName,
@@ -173,9 +182,8 @@ function PasswordForm({
   shouldMigrate,
   hasLegacyBiometrics,
   legacyAuthConfig,
-  authUsageCountRequest,
-  multichainUpgradeAccountIds,
   isAppLocked,
+  isSecretMigrationPending,
   hasDialog,
   extraAuthUsages,
   onUpdate,
@@ -188,13 +196,14 @@ function PasswordForm({
     setEnclaveSession,
     migrateLegacyAuth,
     migrateLegacyBiometricAuth,
-    upgradeMultichainAccounts,
     releaseEnclaveSession,
+    runSecretMigrations,
   } = getActions();
 
   const lang = useLang();
 
-  const isBiometricAuthEnabled = isBiometricAuthEnabledProp && !noBiometrics;
+  const [isPasswordChosen, choosePassword, resetPasswordChoice] = useFlag(false);
+  const isBiometricAuthEnabled = isBiometricAuthEnabledProp && !noBiometrics && !isPasswordChosen;
 
   const inputRef = useRef<HTMLInputElement>();
   const [inputValue, setInputValue] = useState<string>('');
@@ -206,8 +215,8 @@ function PasswordForm({
   // The remaining time is counted down on screen, and the message goes away the moment the wait ends
   useInterval(forceUpdate, cooldownText ? SECOND : undefined);
   useTimeout(() => setCooldownEnd(undefined), cooldownEnd ? Math.max(0, cooldownEnd - Date.now()) : undefined);
-  const { isSmallHeight } = useDeviceScreen();
-  const withAutoConfirm = useCanAutoConfirm(enclaveSessionValidUntil, noAutoConfirm);
+  const { isSmallHeight, isPortrait } = useDeviceScreen();
+  const canAutoConfirm = useCanAutoConfirm(enclaveSessionValidUntil, noAutoConfirm);
   /**
    * Whether a passcode or biometric entry on this screen opens the auto-confirm window. This is separate from
    * `noAutoConfirm`, which only decides whether the screen may be skipped while the window is open.
@@ -216,16 +225,24 @@ function PasswordForm({
    * minted here with a single-use biometric one, so the window would be dropped right away.
    */
   const isLongSession = isAutoConfirmEnabled && operationType !== 'turnOnBiometrics';
-  const isSubmitDisabled = !inputValue.length && !withAutoConfirm;
+  const isSubmitDisabled = !inputValue.length && !canAutoConfirm;
   const canUsePinPad = getDoesUsePinPad();
+  // The pin pad takes the passcode next to its biometrics button, and the password field has no such button
+  const canChoosePassword = isBiometricAuthEnabled && hasPasscodeNextToBiometrics && !canUsePinPad;
   const [isLogOutModalOpened, openLogOutModal, closeLogOutModal] = useFlag(false);
   // The biometric screen offers its retry only while something failed, and the dialog paths clear the
   // inline error the retry used to be keyed on, which would leave that screen without a single control
   const [hasMigrationFailed, markMigrationFailed, clearMigrationFailure] = useFlag(false);
   // Once the storage is known to have lost the data, no number of attempts gets past it
   const [isAuthDataMissing, markAuthDataMissing, clearAuthDataMissing] = useFlag(false);
-  const shouldSuggestLogout = useMatchCount(!!error || !!localError, WRONG_ATTEMPTS_BEFORE_LOG_OUT_SUGGESTION)
-    || isAuthDataMissing;
+  const displayedError = error || localError;
+  const isStorageError = displayedError === STORAGE_SPACE_MESSAGES.storageLow
+    || displayedError === STORAGE_SPACE_MESSAGES.storageFull
+    || displayedError === WALLET_FILE_UNAVAILABLE_MESSAGE;
+  const hasRepeatedErrors = useMatchCount(
+    Boolean(displayedError) && !isStorageError, WRONG_ATTEMPTS_BEFORE_LOG_OUT_SUGGESTION,
+  );
+  const shouldSuggestLogout = !isStorageError && (hasRepeatedErrors || isAuthDataMissing);
   const showMigrationFailureDialog = useMigrationFailureDialog(operationType);
   const isAuthorizingRef = useRef(false);
   // Set while the password or biometrics is being checked. The Back and close buttons wait for the check to end:
@@ -311,15 +328,12 @@ function PasswordForm({
 
   // One usage for the operation itself plus the extra usages it asked for
   const operationUsageCount = 1 + (extraAuthUsages ?? 0);
-  const extraUsages = (authUsageCountRequest ?? 0) + (extraAuthUsages ?? 0);
-  const usageCount = extraUsages ? 1 + extraUsages : undefined;
+  // A pending storage migration rides along with the operation and reads all its secrets for one usage
+  const authUsageCount = operationUsageCount + (isSecretMigrationPending ? 1 : 0);
+  const usageCount = authUsageCount > 1 ? authUsageCount : undefined;
 
-  // `upgradeAccountIds` are the accounts `usageCount` budgeted for. The global list may change while the passcode
-  // is checked, and an upgrade run on accounts outside the budget spends the reads the operation itself needs.
-  const handleAuthorized = useLastCallback((enclaveToken: string, upgradeAccountIds?: string[]) => {
-    if (upgradeAccountIds?.length) {
-      upgradeMultichainAccounts({ enclaveToken, accountIds: upgradeAccountIds });
-    }
+  const handleAuthorized = useLastCallback((enclaveToken: string, shouldRunMigrations?: boolean) => {
+    if (shouldRunMigrations) runSecretMigrations({ enclaveToken });
     authorize(enclaveToken);
   });
 
@@ -332,6 +346,16 @@ function PasswordForm({
   useSyncEffect(() => {
     visibilityChangeCountRef.current++;
   }, [isActive]);
+
+  // A biometric check still running when the user picks the password would otherwise confirm in their place
+  const handleChoosePassword = useLastCallback(() => {
+    visibilityChangeCountRef.current++;
+    isAuthorizingRef.current = false;
+    unmarkVerifying();
+    setLocalError('');
+    onError?.(undefined);
+    choosePassword();
+  });
 
   useEffectOnce(() => () => {
     visibilityChangeCountRef.current++;
@@ -383,12 +407,14 @@ function PasswordForm({
     if (isAuthorizingRef.current || isLoading) return;
     isAuthorizingRef.current = true;
 
-    if (withAutoConfirm) {
-      handleAuthorized(selectEnclaveToken(getGlobal())!, multichainUpgradeAccountIds);
+    if (canAutoConfirm) {
+      handleAuthorized(selectEnclaveToken(getGlobal())!, isSecretMigrationPending);
       return;
     }
 
     const password = pin ?? inputValue;
+    // Biometrics the user is turning off are not turned back on, or their setup would race the turn-off
+    const shouldRestoreLegacyBiometrics = hasLegacyBiometrics && operationType !== 'turnOffBiometrics';
 
     // Migration from legacy auth to Enclave
     if (shouldMigrate) {
@@ -396,15 +422,13 @@ function PasswordForm({
       migrateLegacyAuth({
         password,
         isLongSession,
-        // A migration hands its session straight to the operation and never starts the multichain
-        // upgrade, so budgeting for the upgrade would leave those reads unspent - and unspent means
-        // available for good, since a counted session has no expiry. Turning biometrics back on does
+        // A migration hands its session straight to the operation. Turning biometrics back on does
         // read the key, and that read comes out of this same session.
-        usageCount: operationUsageCount + (hasLegacyBiometrics ? 1 : 0),
+        usageCount: operationUsageCount + (shouldRestoreLegacyBiometrics ? 1 : 0),
         onSuccess: async (token) => {
           // The migration has already replaced the legacy auth, so biometrics are turned back on even if the user
           // has left the form
-          const biometricsSetup = hasLegacyBiometrics ? getPromiseActions().enableBiometrics({}) : undefined;
+          const biometricsSetup = shouldRestoreLegacyBiometrics ? getPromiseActions().enableBiometrics({}) : undefined;
 
           if (endCheck()) {
             authorize(token);
@@ -449,7 +473,7 @@ function PasswordForm({
     }
 
     setEnclaveSession(enclaveSession);
-    handleAuthorized(enclaveSession.token, multichainUpgradeAccountIds);
+    handleAuthorized(enclaveSession.token, isSecretMigrationPending);
   });
 
   const handleBiometrics = useLastCallback(async () => {
@@ -477,7 +501,7 @@ function PasswordForm({
     }
 
     setEnclaveSession(enclaveSession);
-    handleAuthorized(enclaveSession.token, multichainUpgradeAccountIds);
+    handleAuthorized(enclaveSession.token, isSecretMigrationPending);
   });
 
   // Handle legacy biometrics migration
@@ -497,7 +521,6 @@ function PasswordForm({
     migrateLegacyBiometricAuth({
       legacyAuthConfig,
       isLongSession,
-      // The upgrade is left out for the same reason as in the passcode migration above
       usageCount: operationUsageCount,
       onSuccess: (token) => {
         if (!endCheck()) {
@@ -517,6 +540,9 @@ function PasswordForm({
 
   // Legacy biometrics while the migration is pending, Enclave biometrics after it
   const handleBiometricsRequest = useLastCallback(() => {
+    // The lock screen asks every unlock form, including one where the user has switched to the password
+    if (!isBiometricAuthEnabled) return;
+
     if (shouldMigrate && hasLegacyBiometrics) {
       handleLegacyBiometricsMigration();
     } else if (!shouldMigrate) {
@@ -525,7 +551,7 @@ function PasswordForm({
   });
 
   useEffect(() => {
-    if (!isActive || !isBiometricAuthEnabled || withAutoConfirm) {
+    if (!isActive || !isBiometricAuthEnabled || canAutoConfirm) {
       return undefined;
     }
 
@@ -539,7 +565,7 @@ function PasswordForm({
     return () => {
       isCancelled = true;
     };
-  }, [isActive, isBiometricAuthEnabled, withAutoConfirm, shouldMigrate, hasLegacyBiometrics, legacyAuthConfig]);
+  }, [isActive, isBiometricAuthEnabled, canAutoConfirm, shouldMigrate, hasLegacyBiometrics, legacyAuthConfig]);
 
   useEffectOnce(() => {
     // The lock screen fires this signal into every mounted form, and only the unlock form may answer it
@@ -549,6 +575,10 @@ function PasswordForm({
   });
 
   useFocusAfterAnimation(inputRef, !isActive || isBiometricAuthEnabled);
+
+  useEffect(() => {
+    if (!isActive) resetPasswordChoice();
+  }, [isActive]);
 
   // The lock screen covers open modals, so only the unlock form should expose ids then
   const shouldRenderTestIds = isActive && (!isAppLocked || operationType === 'unlock');
@@ -585,6 +615,7 @@ function PasswordForm({
         return 'Confirm Unfreezing';
       case 'passcode':
       case 'turnOnBiometrics':
+      case 'turnOffBiometrics':
         return 'Confirm Passcode';
       case 'transfer':
       case 'sending':
@@ -608,6 +639,13 @@ function PasswordForm({
 
   // The success toast starts its transition from this screen, so the form keeps its look while the action is sent
   const isSubmitting = isAccepted || Boolean(isLoading);
+  const isLayoutFrozen = isSubmitting && hasSticker && !noAutoConfirm;
+  const autoConfirmLayoutRef = useRef(canAutoConfirm);
+  if (!isLayoutFrozen) {
+    autoConfirmLayoutRef.current = canAutoConfirm;
+  }
+
+  const withAutoConfirm = autoConfirmLayoutRef.current;
   const shouldRenderFullWidthButton = operationType === 'unlock';
   const hasSubmitButton = !isBiometricAuthEnabled || withAutoConfirm;
   const footerButtonsClassName = buildClassName(
@@ -668,7 +706,6 @@ function PasswordForm({
   }
 
   if (canUsePinPad) {
-    const hasError = Boolean(localError || error);
     const title = operationTitle ?? getPinPadTitle();
     const actionName = lang(
       !isBiometricAuthEnabled
@@ -698,6 +735,16 @@ function PasswordForm({
           className={styles.pinPadHeader}
           {...(!withAutoConfirm && { [PASSWORD_ENTRY_ATTRIBUTE]: true })}
         >
+          {hasSticker && isPortrait && (!isSmallHeight || withAutoConfirm) && (
+            <AnimatedIconWithPreview
+              play={isActive}
+              tgsUrl={ANIMATED_STICKERS_PATHS.guard}
+              previewUrl={ANIMATED_STICKERS_PATHS.guardPreview}
+              size={footerNotice && !withAutoConfirm ? ANIMATED_STICKER_SMALL_SIZE_PX : undefined}
+              noLoop={false}
+              nonInteractive
+            />
+          )}
           {!isSmallHeight && title && <div className={styles.title}>{lang(title)}</div>}
           {children}
         </div>
@@ -706,18 +753,16 @@ function PasswordForm({
         {withAutoConfirm ? renderFooterButtons() : (
           <PinPad
             isActive={isActive}
-            title={cooldownText || lang(hasError
-              ? (localError || error!)
-              : (pinPadTitle || (isSmallHeight && title ? title : actionName)),
+            title={cooldownText || lang(
+              displayedError || pinPadTitle || (isSmallHeight && title ? title : actionName),
             )}
-            type={hasError ? 'error' : undefined}
+            type={displayedError ? 'error' : undefined}
             length={PIN_LENGTH}
             resetStateDelayMs={resetStateDelayMs}
             value={inputValue}
             className={pinPadClassName}
             onBiometricsClick={isBiometricAuthEnabled ? handleBiometricsRequest : undefined}
-            onLogOutClick={operationType === 'unlock' ? openLogOutModal : undefined}
-            isLogOutSuggested={isAuthDataMissing}
+            onLogOutClick={operationType === 'unlock' && shouldSuggestLogout ? openLogOutModal : undefined}
             onChange={setInputValue}
             onClearError={handleClearError}
             onSubmit={handleSubmit}
@@ -765,7 +810,7 @@ function PasswordForm({
           wrapperClassName={inputWrapperClassName}
           errorClassName={errorClassName}
           inputMode={isPasswordNumeric ? 'numeric' : undefined}
-          error={cooldownText || (error ? lang(error) : localError)}
+          error={cooldownText || (displayedError && lang(displayedError))}
           placeholder={lang(placeholder)}
           value={inputValue}
           isDisabled={isSubmitting}
@@ -781,12 +826,37 @@ function PasswordForm({
 
   return (
     <div ref={rootRef} className={buildClassName(modalStyles.transitionContent, containerClassName)}>
+      {hasSticker && (
+        <AnimatedIconWithPreview
+          tgsUrl={ANIMATED_STICKERS_PATHS.holdTon}
+          previewUrl={ANIMATED_STICKERS_PATHS.holdTonPreview}
+          play={isActive}
+          size={STICKER_SIZE}
+          nonInteractive
+          noLoop={false}
+          className={styles.sticker}
+        />
+      )}
+
       {children}
 
       {!withAutoConfirm && (
         <div {...{ [PASSWORD_ENTRY_ATTRIBUTE]: true }}>
           {isBiometricAuthEnabled ? renderBiometricPrompt() : renderPasswordForm()}
         </div>
+      )}
+
+      {!withAutoConfirm && canChoosePassword && (
+        <Button
+          isSimple
+          isText
+          isDisabled={isLayoutFrozen}
+          shouldStopPropagation
+          className={styles.usePasswordButton}
+          onClick={handleChoosePassword}
+        >
+          {lang('Use Password')}
+        </Button>
       )}
 
       {operationType === 'unlock' && (
@@ -856,12 +926,13 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     isAutoConfirmEnabled,
     enclaveSessionValidUntil,
     isBiometricAuthEnabled,
+    hasPasscodeNextToBiometrics: selectHasPasscodeNextToBiometrics(global),
     shouldMigrate,
     hasLegacyBiometrics,
     legacyAuthConfig,
-    authUsageCountRequest: selectAuthUsageCountRequest(global),
-    multichainUpgradeAccountIds: global.multichainUpgradeAccountIds,
     isAppLocked: global.isAppLockActive,
+    // The lock screen hands its own token over
+    isSecretMigrationPending: !global.isAppLockActive && selectIsAuthMigrationPending(global),
     hasDialog: global.dialogs.length > 0,
   };
 })(PasswordForm));

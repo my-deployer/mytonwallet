@@ -189,7 +189,10 @@ addActionHandler('apiUpdate', (global, actions, update) => {
       // Closing the modal would reject that request as if the user had declined it.
       const { state, promiseId } = global.currentDappTransfer;
       if (state !== TransferState.None && promiseId === update.promiseId) {
-        setGlobal(updateCurrentDappTransfer(global, { state: TransferState.Complete }));
+        setGlobal(updateCurrentDappTransfer(global, {
+          state: TransferState.Complete,
+          externalMsgHashNorm: update.externalMsgHashNorm,
+        }));
       }
       break;
     }

@@ -28,8 +28,10 @@ export const airAppCallWindow = <T extends keyof WindowMethods>(methodName: T, .
         });
       } else {
         const [arg0, arg1] = args;
-        // eslint-disable-next-line no-null/no-null -- The Java bridge turns `undefined` into the string "undefined"
-        airWindow.androidApp!.nativeCall(requestNumber, methodName, arg0 ?? null, arg1 ?? null);
+        // The second argument can be a whole stored value, so it goes as the payload, unescaped
+        const header = JSON.stringify(['nativeCall', requestNumber, methodName, arg0]);
+        const payload = arg1 === undefined || typeof arg1 === 'string' ? arg1 : JSON.stringify(arg1);
+        airWindow.androidApp!.postMessage(payload === undefined ? header : `${header}\n${payload}`);
       }
     } catch (error) {
       clearTimeout(timeout);

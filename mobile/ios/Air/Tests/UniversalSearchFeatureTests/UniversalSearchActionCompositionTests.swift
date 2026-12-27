@@ -20,7 +20,7 @@ struct UniversalSearchActionCompositionTests {
             .presentation(for: emptySnapshot(query: "fragment.com/collection"), context: context)
 
         #expect(presentation.sections.map(\.id) == [
-            "open-website", "ask-agent", "search-google",
+            "open-link", "ask-agent", "search-google",
         ])
         #expect(presentation.preselectedItemID?.hasPrefix("web-action:open:") == true)
         let route = try #require(
@@ -34,12 +34,45 @@ struct UniversalSearchActionCompositionTests {
     }
 
     @Test
-    func `unknown text offers unselected agent and Google fallbacks`() {
+    func `agent-and-google - one unknown word offers the Agent and searches Google on Return`() throws {
         let presentation = UniversalSearchResultsPresenter(resolver: { _, _ in nil })
             .presentation(for: emptySnapshot(query: "tondfjnhdjsf"), context: context)
 
         #expect(presentation.sections.map(\.id) == ["ask-agent", "search-google"])
-        #expect(presentation.preselectedItemID == nil)
+        let selectedID = try #require(presentation.preselectedItemID)
+        guard case .google(let query) = presentation.routesByItemID[selectedID] else {
+            Issue.record("Expected Return to search Google")
+            return
+        }
+        #expect(query == "tondfjnhdjsf")
+        guard case .agent(let question, _) = presentation.routesByItemID["agent-action:tondfjnhdjsf"] else {
+            Issue.record("Expected the Agent to stay available")
+            return
+        }
+        #expect(question == "tondfjnhdjsf")
+    }
+
+    @Test(arguments: ["!!!", "javascript:alert(1)"])
+    func `punctuation and scripts are ordinary queries`(text: String) {
+        let presentation = UniversalSearchResultsPresenter(resolver: { _, _ in nil })
+            .presentation(for: emptySnapshot(query: " \(text) "), context: context)
+
+        #expect(presentation.sections.map(\.id) == ["ask-agent", "search-google"])
+        #expect(presentation.preselectedItemID == "web-action:google:\(text)")
+    }
+
+    @Test(arguments: ["mtw://swap", "ton://transfer/UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJKZ"])
+    func `open-in-app - a link of the app opens in the app and never goes to Google`(link: String) throws {
+        let presentation = UniversalSearchResultsPresenter(resolver: { _, _ in nil })
+            .presentation(for: emptySnapshot(query: link), context: context)
+
+        #expect(presentation.sections.map(\.id) == ["open-link", "ask-agent"])
+        let selectedID = try #require(presentation.preselectedItemID)
+        guard case .appLink(let url) = presentation.routesByItemID[selectedID] else {
+            Issue.record("Expected the link to open in the app")
+            return
+        }
+        #expect(url.absoluteString == link)
     }
 
     @Test
@@ -110,20 +143,20 @@ struct UniversalSearchActionCompositionTests {
     }
 
     @Test
-    func `chain DNS name is searched rather than opened as a website`() {
+    func `a bare wallet domain is looked up while a page under it opens`() {
         guard case .searchGoogle(let query) = UniversalSearchWebIntent("mwme.ton") else {
             Issue.record("Expected a chain DNS name to remain a search intent")
             return
         }
         #expect(query == "mwme.ton")
 
-        guard case .searchGoogle(let explicitQuery) = UniversalSearchWebIntent(
-            "https://mwme.ton/path"
-        ) else {
-            Issue.record("Expected a chain DNS URL to remain a search intent")
-            return
+        for page in ["https://mwme.ton/path", "mwme.ton/path?q=1"] {
+            guard case .openWebsite(let url, _) = UniversalSearchWebIntent(page) else {
+                Issue.record("Expected a page under a wallet domain to open")
+                return
+            }
+            #expect(url.absoluteString == (page.hasPrefix("https") ? page : "https://\(page)"))
         }
-        #expect(explicitQuery == "https://mwme.ton/path")
     }
 
     @Test
@@ -175,11 +208,7 @@ struct UniversalSearchActionCompositionTests {
         }
         let sourceSnapshot = try await source.snapshot(for: context)
         let browse = UniversalSearchBrowseSnapshot(
-            recentDocuments: [],
-            trendingDocuments: sourceSnapshot.documents,
-            corpusRevision: 1,
-            corpusDocumentCount: 1,
-            generatedAt: Date(timeIntervalSince1970: 1)
+            trendingDocuments: [.chats: sourceSnapshot.documents]
         )
         let presenter = UniversalSearchResultsPresenter()
         let presentation = presenter.browsePresentation(
@@ -247,11 +276,7 @@ struct UniversalSearchActionCompositionTests {
         let presenter = UniversalSearchResultsPresenter()
         let browse = presenter.browsePresentation(
             for: UniversalSearchBrowseSnapshot(
-                recentDocuments: [],
-                trendingDocuments: sourceSnapshot.documents,
-                corpusRevision: 1,
-                corpusDocumentCount: 1,
-                generatedAt: Date(timeIntervalSince1970: 1)
+                trendingDocuments: [.chats: sourceSnapshot.documents]
             ),
             context: context
         )
@@ -279,7 +304,6 @@ struct UniversalSearchActionCompositionTests {
         UniversalSearchResultSnapshot(
             query: UniversalSearchQuery(query),
             hits: [],
-            totalHitCount: 0,
             corpusRevision: 0,
             rankingPolicyVersion: "test",
             generatedAt: Date(timeIntervalSince1970: 1)
@@ -294,7 +318,6 @@ struct UniversalSearchActionCompositionTests {
         return UniversalSearchResultSnapshot(
             query: searchQuery,
             hits: [makeSearchHit(document)],
-            totalHitCount: 1,
             corpusRevision: 1,
             rankingPolicyVersion: "test",
             generatedAt: Date(timeIntervalSince1970: 1)

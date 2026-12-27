@@ -10,13 +10,13 @@ import org.json.JSONObject
 object EvmConnectHelper {
 
     private val isGramWallet: Boolean
-        get() = ApplicationContextHolder.isGramApp
+        get() = ApplicationContextHolder.isGramWallet
 
     private val installFlag: String
         get() = if (isGramWallet) {
-            "__gramWalletEvmConnectorInstalled"
+            "__gramwalletEvmConnectorInstalled"
         } else {
-            "__mwEvmConnectorInstalled"
+            "__mywalletEvmConnectorInstalled"
         }
 
     private val rdns: String
@@ -74,7 +74,7 @@ object EvmConnectHelper {
         (function() {
             if (window.$installFlag) return;
             window.$installFlag = true;
-            if (!window._mtwAir_invokeFunc) return;
+            if (!window._mywalletAir_invokeFunc) return;
 
             const APP_NAME = $appNameJson;
             const RDNS = $rdnsJson;
@@ -250,7 +250,7 @@ object EvmConnectHelper {
                         send: (payloadOrMethod, paramsOrCallback) => this.send(payloadOrMethod, paramsOrCallback),
                         sendAsync: (payload, callback) => this.sendAsync(payload, callback),
                     };
-                    window._mtwAir_eventListeners.push((event) => {
+                    window._mywalletAir_eventListeners.push((event) => {
                         if (event && event.event === 'disconnect') {
                             this.onDisconnect();
                         }
@@ -296,7 +296,7 @@ object EvmConnectHelper {
                         proxyEvmRpc: 'walletConnect:proxyEvmRpc',
                     }[name];
                     if (!method) return Promise.reject(makeProviderError(-32601, 'Unknown wallet op: ' + name));
-                    return new Promise((resolve, reject) => window._mtwAir_invokeFunc(method, args, resolve, reject));
+                    return new Promise((resolve, reject) => window._mywalletAir_invokeFunc(method, args, resolve, reject));
                 }
 
                 currentChain() {

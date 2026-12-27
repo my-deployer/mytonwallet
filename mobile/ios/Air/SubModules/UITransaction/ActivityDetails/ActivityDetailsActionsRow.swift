@@ -63,12 +63,12 @@ struct ActivityDetailsActionsRow: View {
             let shareUrl = self.shareUrl
             ReceiptActionsView(
                 onDetails: model.detailsCollapseEnabled ? { model.onDetailsExpanded() } : nil,
-                onRepeat: shouldShowRepeat ? { AppActions.repeatActivity(accountContext: model.accountContext, model.activity) } : nil,
+                onRepeat: shouldShowRepeat ? { AppActions.repeatActivity(accountContext: model.accountContext, model.activityToRepeat) } : nil,
                 onShare: shareUrl.map { url in { AppActions.shareUrl(url) } },
                 onWearMenu: model.wearableNft != nil ? {
                     model.refreshWearableNft()
                     guard let nft = model.wearableNft else { return nil }
-                    return MwCardWearMenu.makeConfiguration(
+                    return MyWalletCardWearMenu.makeConfiguration(
                         accountId: model.accountContext.accountId,
                         nft: nft,
                         source: "activityDetails"

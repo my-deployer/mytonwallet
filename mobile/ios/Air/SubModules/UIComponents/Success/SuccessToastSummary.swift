@@ -5,14 +5,12 @@ import WalletCore
 public extension WTextStyle {
     /// The text of the toast after a confirmed action, and its emphasized parts such as amounts and names
     static var successToast: WTextStyle { .supporting }
-    static var successToastEmphasized: WTextStyle { .supportingStrong }
+    static var successToastEmphasized: WTextStyle { .supportingBold }
 }
 
 extension EnvironmentValues {
     /// What the action did, the first line of its toast
     @Entry var successToastTitle: String? = nil
-    /// A tap on the toast opens the details of what it tells, and a chevron ends it
-    @Entry var successToastOpensDetails = false
     /// Where the toast's picture stands, for the header's assets to fly into it
     @Entry var successToastPicture: SuccessToastPicture? = nil
 }
@@ -33,12 +31,10 @@ final class SuccessToastPicture: ObservableObject {
 }
 
 /// What the toast after a confirmed action says, laid out as the Agent's overlay toast with a picture: the picture 16 pt
-/// in, the text 16 pt after it in 14 pt white, and 24 pt to the end, or a chevron 16 pt from it when a tap opens the
-/// details. As Telegram's toast with a title, what the action did comes first in bold and `message`, set in
+/// in, the text 16 pt after it in 14 pt white, and 24 pt to the end, with no chevron, as nothing went wrong. As Telegram's toast with a title, what the action did comes first in bold and `message`, set in
 /// `.successToast`, on the line under it; without a title the message takes both lines.
 public struct SuccessToastSummary<Picture: View>: View {
     @Environment(\.successToastTitle) private var title
-    @Environment(\.successToastOpensDetails) private var opensDetails
     private let message: Text
     private let picture: Picture
 
@@ -66,16 +62,11 @@ public struct SuccessToastSummary<Picture: View>: View {
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if opensDetails {
-                    Image(systemName: "chevron.forward")
-                        .font(.system(size: ToastChevron.pointSize, weight: .semibold))
-                        .foregroundStyle(.white.opacity(ToastChevron.opacity))
-                }
             }
             .modifier(SuccessToastTextReveal())
         }
         .padding(.leading, 16)
-        .padding(.trailing, opensDetails ? ToastChevron.trailingInset : 24)
+        .padding(.trailing, 24)
         // Two lines get a little more room than the toast's least height leaves them
         .padding(.vertical, 10)
         .frame(minHeight: 50)
@@ -93,6 +84,7 @@ public struct SuccessToastAssets: View {
     static let gap: CGFloat = 1.5
 
     private let assets: [ConfirmationAsset]
+    @ObservedObject private var stockArtworkShapes = StockArtworkShapes.shared
 
     public init(_ assets: [ConfirmationAsset]) {
         self.assets = Array(assets.prefix(3))
@@ -135,17 +127,21 @@ public struct SuccessToastAssets: View {
         }
     }
 
-    /// Round for a token, and rounded by 8 pt for an NFT, as the image of Telegram's toast
+    /// Round for a token, a stock's tile where its icon shows one, and rounded by 8 pt for an NFT, as the image of
+    /// Telegram's toast
     private func makeShape(_ asset: ConfirmationAsset, inset: CGFloat) -> RoundedRectangle {
         switch asset {
-        case .token: RoundedRectangle(cornerRadius: getCornerRadius(asset) - inset, style: .circular)
+        case .token(let token):
+            RoundedRectangle(cornerRadius: getCornerRadius(asset) - inset,
+                             style: stockArtworkShapes.showsTile(token) ? .continuous : .circular)
         case .nft: RoundedRectangle(cornerRadius: getCornerRadius(asset) - inset, style: .continuous)
         }
     }
 
     private func getCornerRadius(_ asset: ConfirmationAsset) -> CGFloat {
         switch asset {
-        case .token: Self.size / 2
+        case .token(let token):
+            stockArtworkShapes.showsTile(token) ? Self.size * stockTokenCornerRadiusRatio : Self.size / 2
         case .nft: 8
         }
     }
@@ -182,6 +178,10 @@ private struct SuccessToastPictureTracking: ViewModifier {
                 } else {
                     picture.frame = frame
                 }
+            }
+            // A stock's corners change in place once its round artwork loads
+            .onChange(of: cornerRadius) { cornerRadius in
+                if let index { picture.assetCornerRadii[index] = cornerRadius }
             }
             .opacity(index == nil && picture.isHidden ? 0 : 1)
     }

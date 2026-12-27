@@ -1,6 +1,6 @@
 import type { AgentMessage, AgentMessageAttachment, MediaViewerPictures } from '../../global/types';
 
-import { IS_GRAM_WALLET } from '../../config';
+import { IS_GRAMWALLET } from '../../config';
 import { collectLogs } from '../../global/helpers/logsExport';
 import { withTimeout } from '../../util/schedulers';
 import { safeParseUrl } from '../../util/url';
@@ -96,7 +96,7 @@ export async function prepareAgentSupportLogs(context: Parameters<typeof collect
     const keptCount = Math.min(logs.length - 1, Math.floor(logs.length * keptShare));
     logsDocument.logs = logs.slice(logs.length - keptCount);
   }
-  const brandPrefix = IS_GRAM_WALLET ? 'gramwallet' : 'mytonwallet';
+  const brandPrefix = IS_GRAMWALLET ? 'gramwallet' : 'mywallet';
   const blob = new Blob([archive], { type: LOGS_MIME });
   return createOutgoingAttachment('logs', LOGS_MIME, `${brandPrefix}_logs_${time.getTime()}.zip`, blob);
 }

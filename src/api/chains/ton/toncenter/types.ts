@@ -161,7 +161,7 @@ export type NftTransfersResponse = {
 export type StakingProvider = 'tonstakers' | 'nominators' | (string & {});
 export type DexId = 'stonfi' | 'stonfi_v2' | 'dedust';
 export type MarketplaceId = 'fragment' | 'getgems';
-export type AnyTokenMetadata = NftCollectionMetadata | NftItemMetadata | JettonMasterMetadata;
+export type AnyTokenMetadata = NftCollectionMetadata | NftItemMetadata | JettonMasterMetadata | JettonWalletMetadata;
 
 export type TonTransferAction = BaseAction & {
   type: 'ton_transfer';
@@ -210,6 +210,10 @@ export type NftTransferAction = BaseAction & {
     price: string | null;
     marketplace: MarketplaceId | null;
     payout_amount: string | null;
+    /** Where the sale paid its price out to, which is not always the old owner */
+    payout_address?: string | null;
+    royalty_amount?: string | null;
+    royalty_address?: string | null;
   };
 };
 
@@ -331,6 +335,7 @@ export type NftPutOnAuctionAction = BaseAction & {
     royalty_fee_base: string | null;
     max_bid: string | null;
     min_bid: string | null;
+    /** The beneficiary of a Teleitem auction, who gets its proceeds. A GetGems auction names its fee address here */
     marketplace_fee_address: string | null;
     royalty_address: string | null;
     marketplace: MarketplaceId | null;
@@ -526,6 +531,14 @@ export type JettonMasterMetadata = {
   image?: string;
   extra?: BaseExtra & {
     decimals?: string;
+  };
+};
+
+export type JettonWalletMetadata = {
+  type: 'jetton_wallets';
+  extra?: BaseExtra & {
+    /** Raw address of the wallet that the tokens belong to */
+    owner?: string;
   };
 };
 

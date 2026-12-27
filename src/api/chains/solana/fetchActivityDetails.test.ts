@@ -1,4 +1,5 @@
 import type { ApiSwapActivity } from '../../types';
+import type { SolanaParsedEvent } from './types';
 
 import { fetchJson } from '../../../util/fetch';
 import { fetchActivityDetails } from './activities';
@@ -55,15 +56,35 @@ const cexRow: ApiSwapActivity = {
   },
 };
 
-const tokenTransfer = (toUserAccount: string, tokenAmount: number) => ({
+const tokenTransfer = (toUserAccount: string, rawTokenAmount: number) => ({
   fromUserAccount: WALLET,
   toUserAccount,
   fromTokenAccount: 'wallet-ata',
   toTokenAccount: `${toUserAccount}-ata`,
-  tokenAmount,
+  rawTokenAmount,
+  decimals: 6,
   mint: USDT_MINT,
   tokenStandard: 'Fungible',
 });
+
+const parsedEvent = (parsed: Partial<NonNullable<SolanaParsedEvent['parsed']>>): SolanaParsedEvent => ({
+  signature: SIGNATURE,
+  parserStatus: 'OK',
+  parsed: {
+    blockTime: 1793708030,
+    fee: 5000,
+    feePayer: WALLET,
+    transactionStatus: 'OK',
+    nativeTransfers: [],
+    tokenTransfers: [],
+    // eslint-disable-next-line no-null/no-null -- the API sends `null` for a transaction it does not classify
+    summary: null,
+    instructions: [],
+    ...parsed,
+  },
+});
+
+const unreadEvent: SolanaParsedEvent = { signature: SIGNATURE, parserStatus: 'ERROR' };
 
 describe('fetchActivityDetails', () => {
   afterEach(() => {
@@ -71,7 +92,7 @@ describe('fetchActivityDetails', () => {
   });
 
   it('takes the network fee of a swap row from its transaction', async () => {
-    jest.mocked(fetchJson).mockResolvedValueOnce([{ signature: SIGNATURE, fee: 5020 }]);
+    jest.mocked(fetchJson).mockResolvedValueOnce([parsedEvent({ fee: 5020 })]);
 
     const detailed = await fetchActivityDetails('0-mainnet', swapRow);
 
@@ -80,7 +101,7 @@ describe('fetchActivityDetails', () => {
   });
 
   it('adds nothing when the transaction is not found', async () => {
-    jest.mocked(fetchJson).mockResolvedValueOnce([]);
+    jest.mocked(fetchJson).mockResolvedValueOnce([unreadEvent]);
 
     await expect(fetchActivityDetails('0-mainnet', swapRow)).resolves.toBeUndefined();
   });
@@ -120,12 +141,11 @@ describe('fetchActivityDetails', () => {
   });
 
   it('shows the token the relayer took for a gasless CEX deposit as its fee', async () => {
-    jest.mocked(fetchJson).mockResolvedValueOnce([{
-      signature: SIGNATURE,
+    jest.mocked(fetchJson).mockResolvedValueOnce([parsedEvent({
       fee: 10000,
       feePayer: RELAYER,
-      tokenTransfers: [tokenTransfer(PAYIN, 49.388364), tokenTransfer(RELAYER_FEE_OWNER, 0.503762)],
-    }]);
+      tokenTransfers: [tokenTransfer(PAYIN, 49388364), tokenTransfer(RELAYER_FEE_OWNER, 503762)],
+    })]);
 
     const detailed = await fetchActivityDetails('0-mainnet', cexRow);
 
@@ -139,12 +159,10 @@ describe('fetchActivityDetails', () => {
   });
 
   it('keeps the native fee of a CEX deposit the wallet paid for itself', async () => {
-    jest.mocked(fetchJson).mockResolvedValueOnce([{
-      signature: SIGNATURE,
-      fee: 5000,
+    jest.mocked(fetchJson).mockResolvedValueOnce([parsedEvent({
       feePayer: WALLET,
-      tokenTransfers: [tokenTransfer(PAYIN, 49.388364)],
-    }]);
+      tokenTransfers: [tokenTransfer(PAYIN, 49388364)],
+    })]);
 
     const detailed = await fetchActivityDetails('0-mainnet', cexRow);
 
@@ -152,7 +170,7 @@ describe('fetchActivityDetails', () => {
   });
 
   it('keeps a CEX deposit waiting while its transaction cannot be read', async () => {
-    jest.mocked(fetchJson).mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('HTTP Error 429'));
+    jest.mocked(fetchJson).mockResolvedValueOnce([unreadEvent]).mockRejectedValueOnce(new Error('HTTP Error 429'));
 
     await expect(fetchActivityDetails('0-mainnet', cexRow)).resolves.toBe(cexRow);
     await expect(fetchActivityDetails('0-mainnet', cexRow)).resolves.toBe(cexRow);

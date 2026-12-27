@@ -11,11 +11,12 @@ import styles from './EdgeScrollButton.module.scss';
 
 interface OwnProps {
   isVisible: boolean;
+  isCentered?: boolean;
   direction: 'left' | 'right';
   onClick: (direction: 'left' | 'right') => void;
 }
 
-function EdgeScrollButton({ isVisible, direction, onClick }: OwnProps) {
+function EdgeScrollButton({ isVisible, isCentered, direction, onClick }: OwnProps) {
   const lang = useLang();
 
   const isLeft = direction === 'left';
@@ -30,7 +31,7 @@ function EdgeScrollButton({ isVisible, direction, onClick }: OwnProps) {
       ariaLabel={lang(isLeft ? 'Scroll Left' : 'Scroll Right')}
       className={buildClassName(
         styles.button,
-        isLeft ? styles.buttonLeft : styles.buttonRight,
+        isCentered ? styles.buttonCentered : isLeft ? styles.buttonLeft : styles.buttonRight,
         !isVisible && styles.hidden,
       )}
       onClick={handleClick}

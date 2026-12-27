@@ -4,18 +4,24 @@ import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
-import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonReader
 import com.squareup.moshi.Moshi
@@ -23,6 +29,7 @@ import io.mywallet.app_air.native_enclave.EnclaveManager
 import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.logger.Logger
+import io.mywallet.app_air.walletbasecontext.models.MBaseCurrency
 import io.mywallet.app_air.walletbasecontext.utils.toJSONString
 import io.mywallet.app_air.walletbasecontext.utils.toUriOrNull
 import io.mywallet.app_air.walletcontext.installationStorage.WInstallationStorage
@@ -36,10 +43,12 @@ import io.mywallet.app_air.walletcore.models.MToken
 import io.mywallet.app_air.walletcore.models.readToken
 import io.mywallet.app_air.walletcore.moshi.api.ApiTokenUpdateKind
 import io.mywallet.app_air.walletcore.moshi.api.ApiUpdate
+import io.mywallet.app_air.walletcore.stores.AuthStore
 import io.mywallet.app_air.walletcore.stores.BalanceStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.EnvironmentStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
+import java.io.ByteArrayInputStream
 import java.lang.reflect.Type
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -53,6 +62,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okio.Buffer
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -116,6 +126,37 @@ private fun clientUserAgentToken(context: Context): String {
 // the main `Looper`, which the test stub of `android.jar` does not implement.
 private val detachedHandler by lazy { Handler(Looper.getMainLooper()) }
 
+// The web view hands each message over on the main thread. One serial worker takes the messages of every SDK web view
+// in that order, as the one Java bridge thread did: a native call runs off the main thread and never waits behind
+// update decoding, and a replaced web view's writes are stored before anything its successor sends later.
+private val bridgeInbox by lazy {
+    SerialBridgeEventQueue<() -> Unit>(
+        dispatcher = Dispatchers.IO,
+        process = { it() },
+        onFailure = { _, error ->
+            Logger.w(
+                Logger.LogTag.JS_WEBVIEW_BRIDGE,
+                "bridge message rejected error=${error.javaClass.simpleName}"
+            )
+        }
+    )
+}
+
+/**
+ * Runs [action] on the main thread once every message the SDK web views have sent so far is handled, the storage
+ * writes a closed bridge still makes included, so a wipe in [action] stays a wipe
+ */
+internal fun afterBridgeMessages(action: () -> Unit) {
+    bridgeInbox.trySend { detachedHandler.post(action) }
+}
+
+/** The bundled SDK page, the only document the web view loads */
+private const val SDK_PAGE_URL = "file:///android_asset/js/index.html"
+private const val SDK_PAGE_ORIGIN_RULE = "file://"
+
+/** The page's object for messages to native code */
+private const val BRIDGE_OBJECT_NAME = "androidApp"
+
 @SuppressLint("SetJavaScriptEnabled")
 class JSWebViewBridge(context: Context) : WebView(context) {
     init {
@@ -146,6 +187,8 @@ class JSWebViewBridge(context: Context) : WebView(context) {
         settings.allowFileAccessFromFileURLs = false
         settings.allowUniversalAccessFromFileURLs = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        // `window.open` asks `onCreateWindow`, which refuses, instead of loading into this web view
+        settings.setSupportMultipleWindows(true)
 
         settings.setRenderPriority(WebSettings.RenderPriority.LOW)
         // Every request the SDK makes says which app made it. The web view's default agent
@@ -164,11 +207,17 @@ class JSWebViewBridge(context: Context) : WebView(context) {
             "setupBridge: bridgeId=$id WebViewVersion=$webViewVersion"
         )
 
-        loadUrl("file:///android_asset/js/index.html")
-
-        jsWebInterface = JsWebInterface(this)
-        addJavascriptInterface(requireNotNull(jsWebInterface), "androidApp")
         webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                Logger.w(Logger.LogTag.JS_WEBVIEW_BRIDGE, "onCreateWindow: refused bridgeId=$id")
+                return false
+            }
+
             override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
                 val message = consoleMessage.message()
                 when (consoleMessage.messageLevel()) {
@@ -180,6 +229,65 @@ class JSWebViewBridge(context: Context) : WebView(context) {
             }
         }
         webViewClient = object : WebViewClient() {
+            // `loadUrl` does not ask here, so this refuses only what the page starts: links, scripts and the
+            // frames of other schemes. The web view never calls it for POST requests or for http(s) frames, which
+            // still cannot reach the bridge.
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                Logger.w(
+                    Logger.LogTag.JS_WEBVIEW_BRIDGE,
+                    "shouldOverrideUrlLoading: refused bridgeId=$id " +
+                        "mainFrame=${request?.isForMainFrame} scheme=${request?.url?.scheme} " +
+                        "host=${request?.url?.host}"
+                )
+                return true
+            }
+
+            // Asked about each request that goes out, a POST included. A navigation answered "204 No Content" ends
+            // without replacing the page.
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                if (request?.isForMainFrame != true ||
+                    request.url.toString() == SDK_PAGE_URL
+                ) {
+                    return null
+                }
+                Logger.w(
+                    Logger.LogTag.JS_WEBVIEW_BRIDGE,
+                    "shouldInterceptRequest: refused bridgeId=$id method=${request.method} " +
+                        "scheme=${request.url?.scheme} host=${request.url?.host}"
+                )
+                return WebResourceResponse(
+                    "text/plain",
+                    "utf-8",
+                    204,
+                    "No Content",
+                    emptyMap(),
+                    ByteArrayInputStream(ByteArray(0))
+                )
+            }
+
+            // A POST that makes no request, such as one to about:blank or to a file: page, gets past both checks
+            // above. The web view keeps a frame of another origin from navigating the page, so only the page's own
+            // documents can start one, but the SDK is gone with the document it ran in: the bridge goes as it does
+            // after a renderer crash, once this callback has returned, since that destroys the web view.
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (!isPageStarted && url == SDK_PAGE_URL) {
+                    isPageStarted = true
+                    return
+                }
+                Logger.e(
+                    Logger.LogTag.JS_WEBVIEW_BRIDGE,
+                    "onPageStarted: page replaced bridgeId=$id scheme=${url?.substringBefore(':')}"
+                )
+                post { onSdkGone() }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 post {
@@ -209,39 +317,83 @@ class JSWebViewBridge(context: Context) : WebView(context) {
                         "injected=$injected pendingCallbacks=${callbackRegistry.pendingCount} " +
                         getMemoryStateForLog()
                 )
-                isRenderProcessGone = true
-                injecting = false
-                injected = false
-                disposeJsWebInterface()
-                failPendingCallbacks(MBridgeError.Type.BRIDGE_INTERRUPTED)
-                WalletCore.onBridgeRenderProcessGone(this@JSWebViewBridge)
+                onSdkGone()
                 return true
             }
         }
+
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            // Web views without it are older than the Chrome syntax the SDK is built with
+            Logger.e(
+                Logger.LogTag.JS_WEBVIEW_BRIDGE,
+                "setupBridge: no message listener bridgeId=$id"
+            )
+            return
+        }
+        val jsWebInterface = JsWebInterface(this).also { jsWebInterface = it }
+        // Only documents of the file scheme, the page and the frames it creates itself, get the object, so a remote
+        // frame never does. A file page's origin is opaque, reported as "null", so a message is told apart by what
+        // the web view reports besides: only the main frame showing the bundled page is heard.
+        WebViewCompat.addWebMessageListener(
+            this,
+            BRIDGE_OBJECT_NAME,
+            setOf(SDK_PAGE_ORIGIN_RULE)
+        ) { view, message, sourceOrigin, isMainFrame, _ ->
+            // `data` throws for a message that is not a string, so it is read only once the type is known
+            val isFromPage = isMainFrame && view.url == SDK_PAGE_URL
+            val data = if (isFromPage &&
+                message.type == WebMessageCompat.TYPE_STRING
+            ) {
+                message.data
+            } else {
+                null
+            }
+            if (data == null) {
+                Logger.w(
+                    Logger.LogTag.JS_WEBVIEW_BRIDGE,
+                    "message refused bridgeId=$id mainFrame=$isMainFrame origin=$sourceOrigin"
+                )
+                return@addWebMessageListener
+            }
+            jsWebInterface.receive(data)
+        }
+        loadUrl(SDK_PAGE_URL)
     }
 
+    /** The SDK is gone for good: its renderer ended, or the main frame left the bundled page */
     var isRenderProcessGone: Boolean = false
         private set
 
     private var isDisposed: Boolean = false
+    private var isPageStarted = false
     private var jsWebInterface: JsWebInterface? = null
     private var injecting: Boolean = false
     private val installChannelDeliveryRetry = Runnable(::deliverInstallChannelIfNeeded)
     var injected: Boolean = false
         private set
 
+    /**
+     * Runs [expression] only in the bundled page, so a document that replaced it gets neither a call with its
+     * arguments nor a reply such as an exported secret. The page checks its own address as it runs the script,
+     * which holds even if a navigation commits while the script is on its way.
+     */
+    internal fun evaluateInPage(expression: String, onResult: ValueCallback<String>? = null) {
+        if (isDisposed || isRenderProcessGone) return
+        evaluateJavascript("location.href === '$SDK_PAGE_URL' && ($expression)", onResult)
+    }
+
     private fun injectIfNeeded(onBridgeReady: () -> Unit) {
         if (isRenderProcessGone || isDisposed || injecting || injected) return
         injecting = true
 
         // Inject the init script
-        evaluateJavascript(initScript()) { res ->
+        evaluateInPage(initScript()) { res ->
             if (isRenderProcessGone || isDisposed) {
                 Logger.e(
                     Logger.LogTag.JS_WEBVIEW_BRIDGE,
                     "injectIfNeeded: ignored completion for unavailable bridgeId=$id"
                 )
-                return@evaluateJavascript
+                return@evaluateInPage
             }
             if (res.equals("null")) {
                 injected = true
@@ -257,6 +409,17 @@ class JSWebViewBridge(context: Context) : WebView(context) {
         }
     }
 
+    private fun onSdkGone() {
+        if (isRenderProcessGone) return
+        isRenderProcessGone = true
+        DictationModels.invalidate()
+        injecting = false
+        injected = false
+        disposeJsWebInterface()
+        failPendingCallbacks(MBridgeError.Type.BRIDGE_INTERRUPTED)
+        WalletCore.onBridgeRenderProcessGone(this)
+    }
+
     private fun deliverInstallChannelIfNeeded() {
         if (isDisposed || isRenderProcessGone) return
         val delivered = InstallReferrerChannel.deliver(context, this)
@@ -265,12 +428,14 @@ class JSWebViewBridge(context: Context) : WebView(context) {
 
     private fun initScript(): String = buildInitScript(
         LocaleController.activeLanguage.langCode,
+        WalletCore.baseCurrency,
         ConfigStore.isTransportEnabled
     )
 
     internal fun dispose() {
         if (isDisposed) return
         isDisposed = true
+        DictationModels.invalidate()
         injecting = false
         injected = false
         removeCallbacks(installChannelDeliveryRetry)
@@ -281,9 +446,11 @@ class JSWebViewBridge(context: Context) : WebView(context) {
     }
 
     private fun disposeJsWebInterface() {
-        jsWebInterface?.dispose()
-        jsWebInterface = null
-        removeJavascriptInterface("androidApp")
+        val jsWebInterface = jsWebInterface ?: return
+        this.jsWebInterface = null
+        // Messages the page sends from now on no longer reach the listener
+        WebViewCompat.removeWebMessageListener(this, BRIDGE_OBJECT_NAME)
+        jsWebInterface.dispose()
     }
 
     private fun getMemoryStateForLog(): String {
@@ -323,28 +490,32 @@ class JSWebViewBridge(context: Context) : WebView(context) {
         callIdentifier += 1
         val thisCallIdentifier = callIdentifier
         callbackRegistry.register(thisCallIdentifier, callback)
-        val script = "if (!window.airBridge?.callApi) {\n" +
-            "androidApp.callback($thisCallIdentifier, false, 'airBridge not working!');" +
-            "} else {" +
-            "   let call = window.airBridge.callApi('$methodName',...JSON.parse(" +
+        // `result` may be `undefined`, which the message carries as the text "undefined"
+        val script = "(() => {" +
+            "const reply = (success, result) => $BRIDGE_OBJECT_NAME.postMessage(" +
+            "JSON.stringify(['callback', $thisCallIdentifier, success]) + '\\n' + result);" +
+            "if (!window.airBridge?.callApi) {" +
+            "   reply(false, 'airBridge not working!');" +
+            "   return;" +
+            "}" +
+            "let call = window.airBridge.callApi('$methodName',...JSON.parse(" +
             "$quotedArgs, window.airBridge.bigintReviver));" +
-            "   if (call?.then) {" +
-            "       call.then((res) => {" +
-            "           if (res?.error || res?.err) {" +
-            "               androidApp.callback($thisCallIdentifier, false, JSON.stringify(res))" +
-            "           } else {" +
-            "               androidApp.callback($thisCallIdentifier, true, JSON.stringify(res))" +
-            "       }})" +
-            "       .catch((e) => {" +
+            "if (call?.then) {" +
+            "   call.then((res) => {" +
+            "       if (res?.error || res?.err) {" +
+            "           reply(false, JSON.stringify(res))" +
+            "       } else {" +
+            "           reply(true, JSON.stringify(res))" +
+            "   }})" +
+            "   .catch((e) => {" +
             "console.log(e);" +
-            "androidApp.callback($thisCallIdentifier, false, " +
-            "JSON.stringify(e instanceof Error ? { ...e, message: e.message } : e))" +
+            "reply(false, JSON.stringify(e instanceof Error ? { ...e, message: e.message } : e))" +
             "})" +
-            "   } else {" +
-            "       androidApp.callback($thisCallIdentifier, true, JSON.stringify(call))" +
-            "   }" +
-            "}"
-        evaluateJavascript(script) { }
+            "} else {" +
+            "   reply(true, JSON.stringify(call))" +
+            "}" +
+            "})()"
+        evaluateInPage(script)
     }
 
     class JsWebInterface(val bridge: JSWebViewBridge) {
@@ -355,13 +526,65 @@ class JSWebViewBridge(context: Context) : WebView(context) {
             data class Update(val type: String, val value: String) : BridgeEvent
         }
 
-        @JavascriptInterface
-        fun logDebugError(tag: String, args: String) {
+        private companion object {
+            val STORAGE_WRITES =
+                setOf("airStorageSetItem", "airStorageRemoveItem", "airStorageClear")
+        }
+
+        @Volatile
+        private var isClosed = false
+
+        fun receive(message: String) {
+            bridgeInbox.trySend { dispatch(message) }
+        }
+
+        /**
+         * A message is a JSON array that names the call and holds its short arguments, then, after a line break,
+         * a payload passed on unparsed: an update, a result, or the second argument of a native call, which can be
+         * a whole stored value
+         */
+        private fun dispatch(message: String) {
+            val headerEnd = message.indexOf('\n').takeIf { it >= 0 } ?: message.length
+            val header = JSONArray(message.substring(0, headerEnd))
+            val payload = if (headerEnd < message.length) message.substring(headerEnd + 1) else null
+            val kind = header.getString(0)
+            // What a closed bridge's page asked to store is stored, as when each write returned before the page went
+            // on. Nothing else it sent runs: no Ledger exchange, link or secret export starts for a page that is gone.
+            if (isClosed && !(kind == "nativeCall" && header.getString(2) in STORAGE_WRITES)) {
+                if (kind == "nativeCall") {
+                    Logger.w(
+                        Logger.LogTag.JS_WEBVIEW_BRIDGE,
+                        "dispatch: dropped for a closed bridge method=${header.getString(2)}"
+                    )
+                }
+                return
+            }
+            when (kind) {
+                "nativeCall" -> nativeCall(
+                    header.getInt(1),
+                    header.getString(2),
+                    header.stringOrNull(3),
+                    payload
+                )
+
+                "callback" -> callback(header.getInt(1), header.getBoolean(2), payload.orEmpty())
+
+                "onUpdate" -> onUpdate(header.getString(1), payload.orEmpty())
+
+                "logDebugError" -> logDebugError(header.getString(1), payload.orEmpty())
+
+                else -> Logger.w(Logger.LogTag.JS_WEBVIEW_BRIDGE, "dispatch: unknown kind=$kind")
+            }
+        }
+
+        private fun JSONArray.stringOrNull(index: Int) =
+            if (isNull(index)) null else getString(index)
+
+        private fun logDebugError(tag: String, args: String) {
             Logger.e(Logger.LogTag.JS_DEBUG_ERROR, "[$tag] $args")
         }
 
-        @JavascriptInterface
-        fun callback(identifier: Int, success: Boolean, result: String) {
+        private fun callback(identifier: Int, success: Boolean, result: String) {
             if (!eventQueue.trySend(BridgeEvent.Callback(identifier, success, result))) {
                 Logger.w(
                     Logger.LogTag.JS_WEBVIEW_BRIDGE,
@@ -384,6 +607,7 @@ class JSWebViewBridge(context: Context) : WebView(context) {
         )
 
         fun dispose() {
+            isClosed = true
             eventQueue.dispose()
             scope.cancel()
         }
@@ -609,8 +833,7 @@ class JSWebViewBridge(context: Context) : WebView(context) {
             }
         }
 
-        @JavascriptInterface
-        fun onUpdate(updateType: String, updateString: String) {
+        private fun onUpdate(updateType: String, updateString: String) {
             if (!eventQueue.trySend(BridgeEvent.Update(updateType, updateString))) {
                 Logger.w(Logger.LogTag.JS_WEBVIEW_BRIDGE, "onUpdate: bridge queue is closed")
             }
@@ -636,8 +859,14 @@ class JSWebViewBridge(context: Context) : WebView(context) {
 
             val adapter = WalletCore.moshi.adapter(ApiUpdate::class.java)
             val update = adapter.fromJson(updateString)
-            if (update is ApiUpdate.ApiUpdateAgentV2) {
+            val isPerpsStream = update is ApiUpdate.ApiUpdatePerpsPrices ||
+                update is ApiUpdate.ApiUpdatePerpsPositions
+            if (update != null && (update is ApiUpdate.ApiUpdateAgentV2 || isPerpsStream)) {
+                // A queued stream update must not outlive the bridge that received it.
                 withContext(Dispatchers.Main) {
+                    if (isPerpsStream && WalletCore.bridge !== bridge) {
+                        return@withContext
+                    }
                     WalletCore.notifyApiUpdate(update)
                 }
             } else if (update != null) {
@@ -647,16 +876,19 @@ class JSWebViewBridge(context: Context) : WebView(context) {
             CoreAddon.all.forEach { it.onUpdate(updateType, updateString) }
         }
 
-        @JavascriptInterface
-        fun nativeCall(requestNumber: Int, methodName: String, arg0: String?, arg1: String?) {
+        private fun nativeCall(
+            requestNumber: Int,
+            methodName: String,
+            arg0: String?,
+            arg1: String?
+        ) {
             try {
                 handleNativeCall(requestNumber, methodName, arg0 ?: "", arg1)
             } catch (_: Exception) {
                 bridge.post {
-                    bridge.evaluateJavascript(
+                    bridge.evaluateInPage(
                         "window.airBridge.nativeCallCallbacks[$requestNumber]?.({ok:false})"
-                    ) {
-                    }
+                    )
                 }
             }
         }
@@ -668,6 +900,24 @@ class JSWebViewBridge(context: Context) : WebView(context) {
             arg1: String?
         ) {
             when (methodName) {
+                "prepareLocalDictation", "cancelLocalDictation" -> bridge.post {
+                    if (!bridge.isDisposed && !bridge.isRenderProcessGone) {
+                        if (methodName == "prepareLocalDictation") {
+                            DictationModels.prepare(
+                                bridge.context.applicationContext,
+                                arg0.ifEmpty {
+                                    null
+                                }
+                            )
+                        } else {
+                            DictationModels.invalidate(arg0)
+                        }
+                        bridge.evaluateInPage(
+                            "window.airBridge.nativeCallCallbacks[$requestNumber]?.({ok:true})"
+                        )
+                    }
+                }
+
                 "airInstallationGetPending",
                 "airInstallationSyncWalletAttribution",
                 "airInstallationAcknowledge" -> {
@@ -714,7 +964,7 @@ class JSWebViewBridge(context: Context) : WebView(context) {
                     val script =
                         "window.airBridge.nativeCallCallbacks[$requestNumber]?.({ok: true, result: $resultInJs})"
                     bridge.post {
-                        bridge.evaluateJavascript(script) {}
+                        bridge.evaluateInPage(script)
                     }
                 }
 
@@ -723,7 +973,7 @@ class JSWebViewBridge(context: Context) : WebView(context) {
                     val script =
                         "window.airBridge.nativeCallCallbacks[$requestNumber]?.({ok: true})"
                     bridge.post {
-                        bridge.evaluateJavascript(script) {}
+                        bridge.evaluateInPage(script)
                     }
                 }
 
@@ -732,7 +982,7 @@ class JSWebViewBridge(context: Context) : WebView(context) {
                     val script =
                         "window.airBridge.nativeCallCallbacks[$requestNumber]?.({ok: true})"
                     bridge.post {
-                        bridge.evaluateJavascript(script) {}
+                        bridge.evaluateInPage(script)
                     }
                 }
 
@@ -742,7 +992,7 @@ class JSWebViewBridge(context: Context) : WebView(context) {
                     val script =
                         "window.airBridge.nativeCallCallbacks[$requestNumber]?.({ok: true})"
                     bridge.post {
-                        bridge.evaluateJavascript(script) {}
+                        bridge.evaluateInPage(script)
                     }
                 }
 
@@ -757,7 +1007,7 @@ class JSWebViewBridge(context: Context) : WebView(context) {
                     val script =
                         "window.airBridge.nativeCallCallbacks[$requestNumber]?.({ok: true, result: $resultInJs})"
                     bridge.post {
-                        bridge.evaluateJavascript(script) {}
+                        bridge.evaluateInPage(script)
                     }
                 }
 
@@ -775,7 +1025,7 @@ class JSWebViewBridge(context: Context) : WebView(context) {
                     val script =
                         "window.airBridge.nativeCallCallbacks[$requestNumber]?.({ok: true, result: $didOpen})"
                     bridge.post {
-                        bridge.evaluateJavascript(script) {}
+                        bridge.evaluateInPage(script)
                     }
                 }
 
@@ -785,7 +1035,7 @@ class JSWebViewBridge(context: Context) : WebView(context) {
                             val script =
                                 "window.airBridge.nativeCallCallbacks[$requestNumber]?.({ok: true, result: $responseJsonObject})"
                             bridge.post {
-                                bridge.evaluateJavascript(script) {}
+                                bridge.evaluateInPage(script)
                             }
                         }
                     )
@@ -798,7 +1048,7 @@ class JSWebViewBridge(context: Context) : WebView(context) {
                             val script =
                                 "window.airBridge.nativeCallCallbacks[$requestNumber]?.({ok: true, result: $quotedResponse})"
                             bridge.post {
-                                bridge.evaluateJavascript(script) {}
+                                bridge.evaluateInPage(script)
                             }
                         }
                     )
@@ -812,14 +1062,43 @@ class JSWebViewBridge(context: Context) : WebView(context) {
                         val script =
                             "window.airBridge.nativeCallCallbacks[$requestNumber]?.({ok: true, result: $quotedResult})"
                         bridge.post {
-                            bridge.evaluateJavascript(script) {}
+                            bridge.evaluateInPage(script)
                         }
                     } catch (e: Exception) {
                         val errMsg = JSONObject.quote("exportSecret failed: ${e.message}")
                         val script =
                             "window.airBridge.nativeCallCallbacks[$requestNumber]?.({ok: false, error: $errMsg})"
                         bridge.post {
-                            bridge.evaluateJavascript(script) {}
+                            bridge.evaluateInPage(script)
+                        }
+                    }
+                }
+
+                "exportSecrets" -> {
+                    // The ids and the secrets travel as JSON: the bridge passes only strings
+                    try {
+                        // Only the migration reads every account at once,
+                        // so the bulk read exists only during a run the app has started
+                        if (!AuthStore.isSecretMigrationRunning()) {
+                            throw IllegalStateException("No migration needs the secrets")
+                        }
+                        val token = arg1 ?: throw IllegalArgumentException("Missing token")
+                        val idsJson = JSONArray(arg0)
+                        val ids = List(idsJson.length()) { idsJson.getString(it) }
+                        val secrets = EnclaveManager.sharedInstance.exportSecrets(ids, token)
+                        val secretsJson = JSONObject(secrets as Map<*, *>).toString()
+                        val quotedResult = JSONObject.quote(secretsJson)
+                        val script =
+                            "window.airBridge.nativeCallCallbacks[$requestNumber]?.({ok: true, result: $quotedResult})"
+                        bridge.post {
+                            bridge.evaluateInPage(script)
+                        }
+                    } catch (e: Exception) {
+                        val errMsg = JSONObject.quote("exportSecrets failed: ${e.message}")
+                        val script =
+                            "window.airBridge.nativeCallCallbacks[$requestNumber]?.({ok: false, error: $errMsg})"
+                        bridge.post {
+                            bridge.evaluateInPage(script)
                         }
                     }
                 }
@@ -834,9 +1113,9 @@ class JSWebViewBridge(context: Context) : WebView(context) {
             fun respond(response: String) {
                 bridge.post {
                     if (!bridge.isDisposed && !bridge.isRenderProcessGone) {
-                        bridge.evaluateJavascript(
+                        bridge.evaluateInPage(
                             "window.airBridge.nativeCallCallbacks[$requestNumber]?.($response)"
-                        ) {}
+                        )
                     }
                 }
             }
@@ -985,9 +1264,14 @@ internal fun <T> parseBridgeResult(
 }
 
 /** [isTransportEnabled]: the SDK makes its first requests through the source the app chose */
-internal fun buildInitScript(langCode: String, isTransportEnabled: Boolean) =
-    "window.airBridge.initApi((data) => {" +
-        "androidApp.onUpdate(data.type, JSON.stringify(data))}, {" +
-        "isAndroidApp: true, " +
-        "isTransportEnabled: $isTransportEnabled, " +
-        "langCode: '$langCode'})"
+internal fun buildInitScript(
+    langCode: String,
+    baseCurrency: MBaseCurrency,
+    isTransportEnabled: Boolean
+) = "window.airBridge.initApi((data) => {" +
+    "$BRIDGE_OBJECT_NAME.postMessage(" +
+    "JSON.stringify(['onUpdate', data.type]) + '\\n' + JSON.stringify(data))}, {" +
+    "isAndroidApp: true, " +
+    "baseCurrency: '${baseCurrency.currencyCode}', " +
+    "isTransportEnabled: $isTransportEnabled, " +
+    "langCode: '$langCode'})"

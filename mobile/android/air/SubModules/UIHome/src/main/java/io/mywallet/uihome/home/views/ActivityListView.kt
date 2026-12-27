@@ -24,6 +24,7 @@ import androidx.dynamicanimation.animation.SpringForce
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import io.mywallet.app_air.uiagent.viewControllers.agent.MarkdownParser
+import io.mywallet.app_air.uiassets.viewControllers.token.TokenVC
 import io.mywallet.app_air.uiassets.viewControllers.views.MultisigWalletWarningView
 import io.mywallet.app_air.uicomponents.AnimationConstants
 import io.mywallet.app_air.uicomponents.R as UIComponentsR
@@ -34,6 +35,7 @@ import io.mywallet.app_air.uicomponents.base.WActionBar.TitleAnimationMode
 import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WRecyclerViewAdapter
 import io.mywallet.app_air.uicomponents.base.WViewController
+import io.mywallet.app_air.uicomponents.base.WWindow
 import io.mywallet.app_air.uicomponents.base.executeWithLowPriority
 import io.mywallet.app_air.uicomponents.commonViews.HeaderActionsView
 import io.mywallet.app_air.uicomponents.commonViews.InfoBannerStackView
@@ -56,12 +58,19 @@ import io.mywallet.app_air.uicomponents.widgets.WCell
 import io.mywallet.app_air.uicomponents.widgets.WFrameLayout
 import io.mywallet.app_air.uicomponents.widgets.WRecyclerView
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
-import io.mywallet.app_air.uicomponents.widgets.menu.WMenuPopup
-import io.mywallet.app_air.uifutures.viewControllers.operations.OperationDisplayData
-import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsCarouselView
+import io.mywallet.app_air.uicomponents.widgets.menu.presentActivitiesTopLimitMenu
+import io.mywallet.app_air.uicomponents.widgets.stories.StoriesPresentationSource
+import io.mywallet.app_air.uifutures.viewControllers.demo.DemoMenu
+import io.mywallet.app_air.uifutures.viewControllers.futuresPositions.FuturesPositionsHomeSectionView
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationBannersView
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationResultToasts
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationSamples
 import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsKeepAlive
 import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsPresentation
-import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsRouter
+import io.mywallet.app_air.uifutures.viewControllers.operations.TokenOperationBannersView
+import io.mywallet.app_air.uifutures.viewControllers.swapRoute.SwapRouteFlows
+import io.mywallet.app_air.uisettings.viewControllers.debugMenu.DebugMenuVC
+import io.mywallet.app_air.uiswap.screens.swap.SwapRouteHandoff
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
@@ -75,11 +84,14 @@ import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.helpers.ActivityLoader
 import io.mywallet.app_air.walletcore.helpers.IActivityLoader
 import io.mywallet.app_air.walletcore.moshi.ApiPromotion
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
+import io.mywallet.app_air.walletcore.moshi.PerpsWithdrawalStop
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.BalanceStore
 import io.mywallet.app_air.walletcore.stores.NftStore
 import io.mywallet.app_air.walletcore.stores.OperationsStore
+import io.mywallet.app_air.walletcore.stores.PerpsStore
 import io.mywallet.app_air.walletcore.stores.StakingStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import io.mywallet.uihome.home.activities.AllActivitiesVC
@@ -90,7 +102,10 @@ import io.mywallet.uihome.home.cells.HomeTabletAssetsCell
 import io.mywallet.uihome.home.cells.HomeTabletAssetsSkeletonCell
 import io.mywallet.uihome.home.cells.HomeTokensCell
 import io.mywallet.uihome.home.cells.IHomeAssetsCell
+import io.mywallet.uihome.home.getHomeInfoBannerTestViewIds
 import io.mywallet.uihome.home.views.header.HomeHeaderView
+import io.mywallet.uihome.yearRecap.YearRecapDemo
+import io.mywallet.uihome.yearRecap.YearRecapStore
 import java.lang.ref.WeakReference
 import java.util.Date
 import java.util.concurrent.Executors
@@ -143,24 +158,28 @@ class ActivityListView<T>(
         val EXPLORE_CELL = WCell.Type(17)
         val OPERATIONS_CELL = WCell.Type(18)
         val ADDON_CELL = WCell.Type(19)
+        val POSITIONS_CELL = WCell.Type(20)
 
         const val HEADER_SECTION = 0
-        const val PROMOTIONS_SECTION = 1
-        const val MULTISIG_WARNING_SECTION = 2
-        const val OPERATIONS_SECTION = 3
+
+        // The banners of long operations, under the actions, as on iOS
+        const val OPERATIONS_SECTION = 1
+        const val PROMOTIONS_SECTION = 2
+        const val MULTISIG_WARNING_SECTION = 3
         const val ASSETS_SECTION = 4
 
-        // An addon's section, after the assets
-        const val ADDON_SECTION = 5
-        const val TRANSACTION_SECTION = 6
-        const val EMPTY_VIEW_SECTION = 7
-        const val LOADING_SECTION = 8
-        const val EXPLORE_SECTION = 9
-        private const val SECTION_COUNT = 10
+        // The open Futures positions, after the assets and before an addon's section, as on iOS
+        const val POSITIONS_SECTION = 5
+
+        // An addon's section, after the positions
+        const val ADDON_SECTION = 6
+        const val TRANSACTION_SECTION = 7
+        const val EMPTY_VIEW_SECTION = 8
+        const val LOADING_SECTION = 9
+        const val EXPLORE_SECTION = 10
+        private const val SECTION_COUNT = 11
 
         const val LARGE_INT = 10000
-
-        private val HOME_ACTIVITIES_TOP_LIMITS = listOf(5, 10, 30)
 
         // Cache reads for accounts other than the active one stay off the main thread.
         private val collectiblesExecutor = Executors.newSingleThreadExecutor()
@@ -211,7 +230,11 @@ class ActivityListView<T>(
         fun onHeaderAction(identifier: HeaderActionsView.Identifier)
 
         fun onTopItemHorizontalScroll()
-        fun onInfoBannerAction(accountId: String, promotion: ApiPromotion) {}
+        fun onInfoBannerAction(
+            accountId: String,
+            promotion: ApiPromotion,
+            storiesSource: StoriesPresentationSource?
+        ) {}
         fun onInfoBannerDismiss(accountId: String, promotion: ApiPromotion) {}
     }
 
@@ -229,7 +252,9 @@ class ActivityListView<T>(
         this.showingAccountId = if (shouldLoadNewWallets) accountId else null
         configureInfoBanners(animated = isInitialConfiguration)
         this.showingAccountId?.let(OperationsStore::load)
-        operationCards = OperationsPresentation.makeCards(this.showingAccountId)
+        operationStatuses = OperationsStore.activityStatuses(this.showingAccountId)
+        perpsWithdrawalStops = OperationsStore.perpsWithdrawalStops(this.showingAccountId)
+        showsPositionsSection = positionsSection.update(this.showingAccountId)
         showsAddonSection = addonSection?.update(this.showingAccountId) == true
 
         childrenFadeAnimator?.cancel()
@@ -391,6 +416,13 @@ class ActivityListView<T>(
         rvAdapter.invalidateCellType(TRANSACTION_SMALL_CELL)
         reloadData()
         rvSkeletonAdapter.reloadData()
+    }
+
+    // During a swipe between wallets the lists are layers already. A single one takes the alpha of this view as it is.
+    override fun hasOverlappingRendering(): Boolean {
+        val isSingleLayer = horizontalSwipeInProgress && !skeletonView.isVisible &&
+            !(recyclerView.isVisible && skeletonRecyclerView.isVisible)
+        return !isSingleLayer
     }
 
     private var animationsPaused = false
@@ -777,13 +809,9 @@ class ActivityListView<T>(
     }
 
     private val activitySectionBackgroundDecoration = ActivitySectionBackgroundDecoration(
+        // Runs on every frame: the adapter keeps the counts above, and the warning section reads the account
         firstPosition = {
-            recyclerViewNumberOfItems(recyclerView, HEADER_SECTION) +
-                recyclerViewNumberOfItems(recyclerView, PROMOTIONS_SECTION) +
-                recyclerViewNumberOfItems(recyclerView, MULTISIG_WARNING_SECTION) +
-                recyclerViewNumberOfItems(recyclerView, OPERATIONS_SECTION) +
-                recyclerViewNumberOfItems(recyclerView, ASSETS_SECTION) +
-                recyclerViewNumberOfItems(recyclerView, ADDON_SECTION) +
+            rvAdapter.indexPathToPosition(IndexPath(TRANSACTION_SECTION, 0)) +
                 if (usesCardSections) {
                     0
                 } else {
@@ -925,6 +953,7 @@ class ActivityListView<T>(
                 ACTIONS_CELL,
                 MULTISIG_WARNING_CELL,
                 OPERATIONS_CELL,
+                POSITIONS_CELL,
                 ADDON_CELL,
                 ASSETS_CELL,
                 TRANSACTION_CELL,
@@ -956,6 +985,7 @@ class ActivityListView<T>(
                 MarkdownParser.parse(text, WColor.SecondaryText.color, null, detectsUrls = false)
             }
             bottomSpacing = ViewConstants.GAP.dp
+            testViewIds = ::getHomeInfoBannerTestViewIds
             onTransitionFinished = {
                 val shouldShow = infoBanners.isNotEmpty() || isPresenting
                 if (showsInfoBanners != shouldShow) {
@@ -988,11 +1018,19 @@ class ActivityListView<T>(
         }
     }
 
+    /** The front banner of the list, for the stories it invites to to grow out of. */
+    fun makeInfoBannerStoriesSource(): StoriesPresentationSource? =
+        promotionStackView.makeStoriesSource()
+
     private fun configureInfoBanners(animated: Boolean = true) {
         val accountId = showingAccountId
         promotionStackView.onAction = { promotion ->
             if (accountId != null && accountId == showingAccountId) {
-                delegate?.onInfoBannerAction(accountId, promotion)
+                delegate?.onInfoBannerAction(
+                    accountId,
+                    promotion,
+                    promotionStackView.makeStoriesSource()
+                )
             }
         }
         promotionStackView.onDismiss = { promotion ->
@@ -1090,7 +1128,7 @@ class ActivityListView<T>(
                 )
                 setCounter(null)
                 onTap = { openAllActivities() }
-                onMenuTap = { anchorView -> presentActivitiesTopLimitMenu(anchorView) }
+                onMenuTap = { anchorView -> presentHomeActivitiesTopLimitMenu(anchorView) }
             }
             addView(showAllView, LayoutParams(LayoutParams.MATCH_PARENT, SHOW_ALL_ROW_HEIGHT.dp))
             setConstraints {
@@ -1183,39 +1221,22 @@ class ActivityListView<T>(
         window.present(navVC)
     }
 
-    private fun presentActivitiesTopLimitMenu(anchorView: View) {
+    private fun presentHomeActivitiesTopLimitMenu(anchorView: View) {
         val accountId = showingAccountId ?: return
         homeActivitiesLimit = WGlobalStorage.getHomeActivitiesTopLimit(accountId)
-        val items = HOME_ACTIVITIES_TOP_LIMITS.map { option ->
-            WMenuPopup.Item(
-                WMenuPopup.Item.Config.SelectableItem(
-                    title = LocaleController.getString("Top $option"),
-                    subtitle = null,
-                    isSelected = homeActivitiesLimit == option
-                ),
-                hasSeparator = false
-            ) {
-                setHomeActivitiesTopLimit(option)
-            }.apply {
-                testViewId = when (option) {
+        presentActivitiesTopLimitMenu(
+            anchorView,
+            WGlobalStorage.ACTIVITIES_TOP_LIMITS,
+            homeActivitiesLimit,
+            testViewIdFor = { option ->
+                when (option) {
                     5 -> UIComponentsR.id.activity_menu_top_5
                     10 -> UIComponentsR.id.activity_menu_top_10
                     30 -> UIComponentsR.id.activity_menu_top_30
                     else -> null
                 }
-            }
-        }
-        WMenuPopup.present(
-            anchorView,
-            items,
-            popupWidth = LayoutParams.WRAP_CONTENT,
-            positioning = WMenuPopup.Positioning.ALIGNED,
-            centerHorizontally = true,
-            windowBackgroundStyle = WMenuPopup.BackgroundStyle.Cutout.fromView(
-                anchorView,
-                roundRadius = 16f.dp
-            ),
-            usePillShadow = true
+            },
+            onSelect = ::setHomeActivitiesTopLimit
         )
     }
 
@@ -1233,16 +1254,12 @@ class ActivityListView<T>(
         if (isReducing) scrollAssetsCellToVisible(activityTitleCell)
     }
 
-    // The shown account's operations in progress, of every kind
-    private var operationCards = emptyList<OperationDisplayData>()
-    private val operationsCarousel by lazy {
-        OperationsCarouselView(
-            context,
-            onTap = { id -> dataSource?.let { OperationsRouter.open(it, id) } },
-            onAction = { id -> dataSource?.let { OperationsRouter.performAction(it, id) } },
-            // The list already pads its sections
-            contentInset = { 0 }
-        ).apply { id = generateViewId() }
+    // The account whose banners show, which appear at once for another account
+    private var operationsAccountId: String? = null
+    private val operationsBanners by lazy {
+        OperationBannersView(context, { dataSource }, ViewConstants.GAP).apply {
+            id = generateViewId()
+        }
     }
     private val operationsCell: WCell by lazy {
         WCell(
@@ -1250,16 +1267,25 @@ class ActivityListView<T>(
             ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         ).apply {
             addView(
-                operationsCarousel,
+                operationsBanners,
                 LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             )
             setConstraints {
-                toTop(operationsCarousel, 16f)
-                toCenterX(operationsCarousel)
-                toBottom(operationsCarousel, ViewConstants.GAP.toFloat())
+                toTop(operationsBanners)
+                toCenterX(operationsBanners)
+                toBottom(operationsBanners)
             }
         }
     }
+
+    // The transfers that started long operations, which their rows follow
+    private var operationStatuses = emptyMap<String, OperationsStore.ActivityStatus>()
+
+    // How the closes of the perps rows stopped at sending their proceeds, which the rows tell
+    private var perpsWithdrawalStops = emptyMap<String, PerpsWithdrawalStop>()
+
+    // The Futures history whose trades the perps rows show
+    private var perpsFills: List<MApiPerpsFill>? = null
 
     private val operationsObserver = object : WalletCore.EventObserver {
         override fun onWalletEvent(walletEvent: WalletEvent) {
@@ -1276,7 +1302,31 @@ class ActivityListView<T>(
             ) {
                 reloadTransactions()
             }
+            if (walletEvent == WalletEvent.PerpsUpdated) updatePerpsTrades()
+            if (positionsSection.refreshesOn(walletEvent)) updatePositionsSection()
+            if (walletEvent is WalletEvent.ByChainUpdated &&
+                walletEvent.accountId == showingAccountId
+            ) {
+                reloadData()
+            }
             if (addonSection?.refreshesOn(walletEvent) == true) updateAddonSection()
+        }
+    }
+
+    private val positionsSection by lazy {
+        FuturesPositionsHomeSectionView(context) { dataSource as? WViewController }
+    }
+    private var showsPositionsSection = false
+    private val positionsCell: WCell by lazy { makeSectionCell(positionsSection) }
+
+    // A section that comes or goes reloads the list; one that stays updates in place
+    private fun updatePositionsSection() {
+        val shows = positionsSection.update(showingAccountId)
+        if (shows != showsPositionsSection) {
+            showsPositionsSection = shows
+            reloadData()
+        } else if (shows) {
+            positionsSection.render()
         }
     }
 
@@ -1287,10 +1337,12 @@ class ActivityListView<T>(
         }
     }
     private var showsAddonSection = false
-    private val addonCell: WCell by lazy {
-        val view = addonSection!!.view
+    private val addonCell: WCell by lazy { makeSectionCell(addonSection!!.view) }
+
+    // A card of its own after the assets, with the gap under it
+    private fun makeSectionCell(view: View): WCell {
         if (view.id == NO_ID) view.id = generateViewId()
-        WCell(
+        return WCell(
             context,
             ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         ).apply {
@@ -1314,16 +1366,33 @@ class ActivityListView<T>(
         }
     }
 
-    // A section that comes or goes reloads the list; one that stays updates its cards in place
+    // A section that comes or goes reloads the list; one that stays updates its banners in place
     private fun updateOperations() {
-        val cards = OperationsPresentation.makeCards(showingAccountId)
-        val wasShown = operationCards.isNotEmpty()
-        operationCards = cards
-        if (wasShown != cards.isNotEmpty()) {
-            rvAdapter.reloadData()
-        } else if (wasShown) {
-            operationsCarousel.configure(cards)
-        }
+        val statuses = OperationsStore.activityStatuses(showingAccountId)
+        val stops = OperationsStore.perpsWithdrawalStops(showingAccountId)
+        val areStatusesChanged = statuses != operationStatuses || stops != perpsWithdrawalStops
+        operationStatuses = statuses
+        perpsWithdrawalStops = stops
+        configureOperationBanners()
+        if (areStatusesChanged) reloadTransactions()
+    }
+
+    // Perps rows show their trades as the Futures history loads them
+    private fun updatePerpsTrades() {
+        val fills = PerpsStore.fillsFor(showingAccountId)
+        if (fills == perpsFills) return
+        perpsFills = fills
+        reloadTransactions()
+    }
+
+    private fun configureOperationBanners() {
+        val isSameAccount = operationsAccountId == showingAccountId
+        operationsAccountId = showingAccountId
+        // A rebind after amounts were hidden must not restore a cached withdrawal title.
+        operationsBanners.configure(
+            OperationsPresentation.makeBanners(showingAccountId),
+            animated = isSameAccount
+        )
     }
 
     private val showMultisigWarning: Boolean
@@ -1331,6 +1400,7 @@ class ActivityListView<T>(
             val account = AccountStore.accountById(showingAccountId) ?: return false
             return account.isMultisig && !account.isViewOnly
         }
+    private val multisigWarningView by lazy { MultisigWalletWarningView(context) }
     private val multisigWarningCell: WCell by lazy {
         WCell(
             context,
@@ -1339,7 +1409,11 @@ class ActivityListView<T>(
                 LayoutParams.WRAP_CONTENT
             )
         ).apply {
-            val banner = MultisigWalletWarningView(context)
+            val banner = android.widget.LinearLayout(context).apply {
+                id = generateViewId()
+                orientation = android.widget.LinearLayout.VERTICAL
+                addView(multisigWarningView)
+            }
             addView(
                 banner,
                 LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
@@ -1459,10 +1533,19 @@ class ActivityListView<T>(
 
     init {
         WalletCore.registerObserver(operationsObserver)
-        // Home loads the operations at launch, so it starts what keeps them running off screen
+        // Home loads the operations at launch, so it starts what keeps them running off screen and what tells their
+        // results
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             OperationsKeepAlive.start(context)
         }
+        OperationResultToasts.start(context as? WWindow)
+        YearRecapStore.start()
+        DebugMenuVC.operationSamples = OperationSamples.debugMenuEntries
+        // A token's page shows the banners of its long operations above the chart, as Home does above the activity
+        TokenVC.makeOperationBanners = ::TokenOperationBannersView
+        SwapRouteHandoff.current = SwapRouteFlows
+        DemoMenu.makeHomeSections = { YearRecapDemo.makeSections() }
+        (context as? WWindow)?.let(DemoMenu::start)
         addView(recyclerView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(
             skeletonRecyclerView,
@@ -1837,18 +1920,26 @@ class ActivityListView<T>(
         pendingTransactionsUpdate = true
     }
 
+    /** Applies what a list that was not the current one put off, as it becomes the current one */
+    fun refreshIfOutdated() {
+        if (pendingTransactionsUpdate) transactionsUpdated(isUpdateEvent = false)
+    }
+
+    private var isAggregatedVisible = false
+
+    // A list that shows again refreshes at once, even while other updates wait for a transition to end
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
-        if (isVisible && pendingTransactionsUpdate) {
-            transactionsUpdated(isUpdateEvent = false)
-        }
+        val hasAppeared = isVisible && !isAggregatedVisible
+        isAggregatedVisible = isVisible
+        if (hasAppeared && pendingTransactionsUpdate) applyTransactionsUpdate(isUpdateEvent = false)
     }
 
     private var hasHeldUpdateEvent = false
 
     fun transactionsUpdated(isUpdateEvent: Boolean) {
         // The first activities replace the skeleton at once; later refreshes wait for a reveal to end.
-        if (!isShowingRecyclerView) {
+        if (!isShowingRecyclerView || !RevealUpdates.isHeld(this)) {
             applyTransactionsUpdate(isUpdateEvent)
             return
         }
@@ -1856,7 +1947,12 @@ class ActivityListView<T>(
         RevealUpdates.runOrHold(this, this) {
             val isHeldUpdateEvent = hasHeldUpdateEvent
             hasHeldUpdateEvent = false
-            applyTransactionsUpdate(isHeldUpdateEvent)
+            // The reveal may have hidden the list since, as a swipe to another wallet does
+            if (isAggregatedVisible) {
+                applyTransactionsUpdate(isHeldUpdateEvent)
+            } else {
+                markTransactionsDirty()
+            }
         }
     }
 
@@ -1935,6 +2031,7 @@ class ActivityListView<T>(
                 recyclerViewNumberOfItems(recyclerView, MULTISIG_WARNING_SECTION) +
                 recyclerViewNumberOfItems(recyclerView, OPERATIONS_SECTION) +
                 recyclerViewNumberOfItems(recyclerView, ASSETS_SECTION) +
+                recyclerViewNumberOfItems(recyclerView, POSITIONS_SECTION) +
                 recyclerViewNumberOfItems(recyclerView, ADDON_SECTION)
         val count =
             recyclerViewNumberOfItems(recyclerView, TRANSACTION_SECTION) +
@@ -1975,7 +2072,9 @@ class ActivityListView<T>(
 
                     MULTISIG_WARNING_SECTION -> if (showMultisigWarning) 1 else 0
 
-                    OPERATIONS_SECTION -> if (operationCards.isEmpty()) 0 else 1
+                    OPERATIONS_SECTION -> 1
+
+                    POSITIONS_SECTION -> if (showsPositionsSection) 1 else 0
 
                     ADDON_SECTION -> if (showsAddonSection) 1 else 0
 
@@ -2045,6 +2144,8 @@ class ActivityListView<T>(
                     }
 
                     OPERATIONS_SECTION -> OPERATIONS_CELL
+
+                    POSITIONS_SECTION -> POSITIONS_CELL
 
                     ADDON_SECTION -> ADDON_CELL
 
@@ -2152,6 +2253,8 @@ class ActivityListView<T>(
                     }
 
                     OPERATIONS_CELL -> operationsCell
+
+                    POSITIONS_CELL -> positionsCell
 
                     ADDON_CELL -> addonCell
 
@@ -2307,10 +2410,19 @@ class ActivityListView<T>(
                     }
 
                     MULTISIG_WARNING_SECTION -> {
-                        (cellHolder.cell.getChildAt(0) as? WThemedView)?.updateTheme()
+                        multisigWarningView.visibility = if (showMultisigWarning) VISIBLE else GONE
+                        multisigWarningView.updateTheme()
                     }
 
-                    OPERATIONS_SECTION -> operationsCarousel.configure(operationCards)
+                    OPERATIONS_SECTION -> {
+                        configureOperationBanners()
+                        operationsBanners.updateTheme()
+                    }
+
+                    POSITIONS_SECTION -> {
+                        positionsSection.render()
+                        positionsSection.updateTheme()
+                    }
 
                     ADDON_SECTION -> {
                         addonSection?.render()
@@ -2515,6 +2627,8 @@ class ActivityListView<T>(
                     PROMOTIONS_SECTION -> "home_promotions"
 
                     OPERATIONS_SECTION -> "home_operations"
+
+                    POSITIONS_SECTION -> "home_positions"
 
                     ADDON_SECTION -> addonSection?.itemId
 

@@ -5,7 +5,11 @@ import android.text.SpannableStringBuilder
 import android.text.style.RelativeSizeSpan
 import android.util.AttributeSet
 import android.util.TypedValue
+import android.view.View
 import androidx.appcompat.widget.AppCompatTextView
+import io.mywallet.app_air.uicomponents.commonViews.confirmation.ConfirmationAsset
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToast
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastSpinningAssets
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.adaptiveFontSize
@@ -30,7 +34,8 @@ class ConfirmStakingHeaderView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
     defStyle: Int = 0
 ) : WCell(context, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)),
-    WThemedView {
+    WThemedView,
+    SuccessToastSpinningAssets {
 
     private val sizeSpan = RelativeSizeSpan(28f / 36f)
     private val colorSpan = WForegroundColorSpan()
@@ -40,6 +45,10 @@ class ConfirmStakingHeaderView @JvmOverloads constructor(
         chainSize = 30.dp
         chainSizeGap = 2f.dp
     }
+
+    // The coin turns three times as it flies into the toast after the action
+    override val spinningAssets: List<Pair<View, Int>>
+        get() = listOf(tokenIconView to COIN_TURNS)
 
     private val amountTextView = AppCompatTextView(context).apply {
         id = generateViewId()
@@ -90,24 +99,18 @@ class ConfirmStakingHeaderView @JvmOverloads constructor(
         showPositiveSignForAmount: Boolean,
         messageString: String
     ) {
-        val unstakedToken = TokenStore.getToken(token.unstakedTokenId)
-        val displayToken = unstakedToken ?: token
-        tokenIconView.set(Content.of(displayToken, true))
+        tokenIconView.set(Content.of(displayToken(token), true))
 
-        val amount = amountInCrypto.toString(
-            decimals = token.decimals,
-            currency = unstakedToken?.symbol ?: "",
-            currencyDecimals = amountInCrypto.smartDecimalsCount(
-                token.decimals,
-                displayToken.amountPrecision
-            ),
-            showPositiveSign = showPositiveSignForAmount,
-            rounding = RoundingMode.DOWN
+        val amount = formatAmount(
+            token,
+            amountInCrypto,
+            TokenStore.getToken(token.unstakedTokenId)?.symbol ?: "",
+            showPositiveSignForAmount
         )
         amountTextView.text = amount.let {
             val ssb = SpannableStringBuilder(it)
             CoinUtils.setSpanToFractionalPart(ssb, sizeSpan)
-            CoinUtils.setSpanToSymbolPart(ssb, colorSpan)
+            CoinUtils.setSpanToFractionalPart(ssb, colorSpan)
             ssb
         }
 
@@ -118,5 +121,47 @@ class ConfirmStakingHeaderView @JvmOverloads constructor(
         colorSpan.color = WColor.SecondaryText.color
         amountTextView.setTextColor(WColor.PrimaryText.color)
         messageTextView.setTextColor(WColor.PrimaryText.color)
+    }
+
+    companion object {
+        private const val COIN_TURNS = 3
+
+        /** What the toast after a confirmed stake, unstake or claim says: the amount in the token it shows */
+        fun successToast(
+            token: MToken,
+            amountInCrypto: BigInteger,
+            tint: SuccessToast.Tint,
+            title: String
+        ) = SuccessToast(
+            tint,
+            title,
+            formatAmount(
+                token,
+                amountInCrypto,
+                displayToken(token).symbol,
+                showPositiveSign = false
+            ),
+            listOf(ConfirmationAsset.Token(displayToken(token)))
+        )
+
+        // A staking token shows as the token it holds
+        private fun displayToken(token: MToken): MToken =
+            TokenStore.getToken(token.unstakedTokenId) ?: token
+
+        private fun formatAmount(
+            token: MToken,
+            amountInCrypto: BigInteger,
+            currency: String,
+            showPositiveSign: Boolean
+        ): String = amountInCrypto.toString(
+            decimals = token.decimals,
+            currency = currency,
+            currencyDecimals = amountInCrypto.smartDecimalsCount(
+                token.decimals,
+                displayToken(token).amountPrecision
+            ),
+            showPositiveSign = showPositiveSign,
+            rounding = RoundingMode.DOWN
+        )
     }
 }

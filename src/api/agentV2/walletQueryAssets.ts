@@ -54,6 +54,6 @@ export function resolveAsset(
     ?? dependencies.session.snapshot().host?.assetCatalog?.find((asset) => asset.tokenId === tokenId);
 }
 
-export function assetKey(asset?: { chain: string; tokenId: string; tokenAddress?: string }) {
-  return asset ? `${asset.chain}\0${asset.tokenId}\0${asset.tokenAddress ?? ''}` : '';
+export function assetKey(asset: { chain: string; tokenId: string; tokenAddress?: string }) {
+  return `${asset.chain}\0${asset.tokenId}\0${asset.tokenAddress ?? ''}`;
 }

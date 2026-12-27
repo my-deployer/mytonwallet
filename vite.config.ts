@@ -16,7 +16,9 @@ import { emittedFiles } from './plugins/emittedFiles';
 import { defineEnv } from './plugins/env';
 import { htmlTemplate } from './plugins/htmlTemplate';
 import { iconFont } from './plugins/iconFont';
-import { defaultLangPack, getLangPackFiles, writeJsonLangPack } from './plugins/langPacks';
+import {
+  defaultLangPack, getLangPackFiles, writeJsonAgentSnowPhrases, writeJsonLangPack,
+} from './plugins/langPacks';
 import { preloadAssets } from './plugins/preloadAssets';
 import { createBaseConfig, ROOT_DIR } from './plugins/viteBase';
 import {
@@ -38,15 +40,18 @@ import {
   IS_EXPLORER,
   IS_EXTENSION,
   IS_FIREFOX_EXTENSION,
-  IS_GRAM_WALLET,
+  IS_GRAMWALLET,
   IS_HEADLESS,
+  IS_NEAR_INTENTS_DEPOSIT_SUPPORTED,
   IS_OPERA_EXTENSION,
   IS_PACKAGED_ELECTRON,
   IS_PERPS_SUPPORTED,
   IS_TELEGRAM_APP,
   LANG_LIST,
   MFA_API_BASE_URL,
-  MW_STATIC_BASE_URL,
+  MYWALLET_CARD_IMAGES_HOST_URL,
+  MYWALLET_STATIC_BASE_URL,
+  NEAR_INTENTS_STATUS_URL,
   PORTFOLIO_API_URL,
   PROXY_API_BASE_URL,
   SOLANA_MAINNET_API_URL,
@@ -55,6 +60,7 @@ import {
   SOLANA_TESTNET_RPC_URL,
   SSE_BRIDGE_URL,
   SUBPROJECT_URL_MASK,
+  TINY_ASR_MODELS_URL,
   TON_CONNECT_ANALYTICS_URL,
   TONAPIIO_MAINNET_URL,
   TONAPIIO_TESTNET_URL,
@@ -105,12 +111,17 @@ const cspFrameSrcExtra = Array.from(new Set([
   SUBPROJECT_URL_MASK,
 ])).join(' ');
 
+// The Gram Wallet receiver requires the exact Chrome CSP even when Futures are disabled.
+const includePerpsInCsp = IS_PERPS_SUPPORTED
+  || (IS_GRAMWALLET && APP_ENV === 'production' && IS_EXTENSION && !IS_FIREFOX_EXTENSION && !IS_OPERA_EXTENSION);
+
 const cspConnectSrcHosts = Array.from(new Set([
   BRILLIANT_API_BASE_URL,
   ...getAddonConnectSrc(ROOT_DIR),
   BRILLIANT_API_BASE_URL.replace(/^http(s?):/, 'ws$1:'),
   ensureTrailingSlash(PROXY_API_BASE_URL),
-  MW_STATIC_BASE_URL,
+  MYWALLET_CARD_IMAGES_HOST_URL,
+  MYWALLET_STATIC_BASE_URL,
   TONCENTER_MAINNET_URL,
   TONCENTER_MAINNET_URL.replace(/^http(s?):/, 'ws$1:'),
   TONCENTER_TESTNET_URL,
@@ -128,6 +139,7 @@ const cspConnectSrcHosts = Array.from(new Set([
   WALLET_CONNECT_BRIDGE_PATTERNS,
   ...WALLET_CONNECT_PAY_CONNECT_ORIGINS,
   AGENT_API_URL ? new URL(AGENT_API_URL).origin : undefined,
+  ...(TINY_ASR_MODELS_URL ? [TINY_ASR_MODELS_URL] : []),
   EVM_MAINNET_RPC_URL,
   EVM_TESTNET_RPC_URL,
   EVM_MAINNET_RPC_URL.replace(/^http(s?):/, 'ws$1:'),
@@ -137,7 +149,8 @@ const cspConnectSrcHosts = Array.from(new Set([
   UTXO_MAINNET_RPC_URL.replace(/^http(s?):/, 'ws$1:'),
   UTXO_TESTNET_RPC_URL.replace(/^http(s?):/, 'ws$1:'),
 
-  ...(IS_PERPS_SUPPORTED ? [new URL(HYPERLIQUID_INFO_URL).origin, new URL(HYPERLIQUID_WS_URL).origin] : []),
+  ...(includePerpsInCsp ? [new URL(HYPERLIQUID_INFO_URL).origin, new URL(HYPERLIQUID_WS_URL).origin] : []),
+  ...(IS_PERPS_SUPPORTED && IS_NEAR_INTENTS_DEPOSIT_SUPPORTED ? [new URL(NEAR_INTENTS_STATUS_URL).origin] : []),
   ensureTrailingSlash(IPFS_GATEWAY_BASE_URL),
   ensureTrailingSlash(SSE_BRIDGE_URL),
   MFA_API_BASE_URL,
@@ -165,7 +178,7 @@ const agentAttachmentOrigins = !AGENT_API_URL ? []
     : [AGENT_PRODUCTION_ATTACHMENT_ORIGIN, AGENT_STAGING_ATTACHMENT_ORIGIN, AGENT_LOCAL_ATTACHMENT_ORIGIN];
 
 const cspImageSrcHosts = [
-  MW_STATIC_BASE_URL,
+  MYWALLET_STATIC_BASE_URL,
   // Operator photos and support files come from the agent and its bucket; `https:` already admits those over https,
   // so only local http ones are listed
   ...(AGENT_API_URL?.startsWith('http:') ? [new URL(AGENT_API_URL).origin] : []),
@@ -179,9 +192,9 @@ const cspImageSrcHosts = [
 ].join(' ');
 
 const cspMediaSrcHosts = [
-  ensureTrailingSlash(MW_STATIC_BASE_URL),
+  ensureTrailingSlash(MYWALLET_STATIC_BASE_URL),
   // The clips of the Perps onboarding stories
-  ...(IS_PERPS_SUPPORTED ? ['https://s3.mywallet.io/public/perps/'] : []),
+  ...(includePerpsInCsp ? ['https://s3.mywallet.io/public/perps/'] : []),
   // The videos of support chats, whose links on the agent redirect to its bucket
   ...(AGENT_API_URL ? [new URL(AGENT_API_URL).origin] : []),
   ...agentAttachmentOrigins,
@@ -240,7 +253,7 @@ const ENV_DEFAULTS = {
   IS_FIREFOX_EXTENSION: 'false',
   IS_OPERA_EXTENSION: 'false',
   IS_AIR_APP: 'false',
-  IS_GRAM_WALLET: 'false',
+  IS_GRAMWALLET: 'false',
   IS_TELEGRAM_APP: 'false',
   IS_EXPLORER: 'false',
   IS_HEADLESS: '', // Empty string for the same reason as IS_EXTENSION above
@@ -273,9 +286,6 @@ const ENV_DEFAULTS = {
 const ALIASES = {
   // Removes duplicate copies
   'bn.js': path.join(ROOT_DIR, 'node_modules/bn.js/lib/bn.js'),
-  // Keeps the TL-B preview runtime on the app's TON core copy. `@ton-community/tlb-runtime` depends
-  // on `@ton/core` ^0.61, while the app bundles 0.60.x.
-  '@ton/core': path.join(ROOT_DIR, 'node_modules/@ton/core'),
   // The package entry point is the Node build
   tronweb: path.join(ROOT_DIR, 'node_modules/tronweb/dist/TronWeb.js'),
 };
@@ -319,6 +329,8 @@ export default defineConfig(({ command, mode }) => {
   const sourcemap = IS_EXTENSION || !(APP_ENV === 'production' && !isWebApp);
   const banner = IS_EXTENSION ? EXTENSION_BANNER : undefined;
   const define = defineEnv({ ...ENV_DEFAULTS, ...getAddonEnvDefaults(ROOT_DIR) });
+  // Exclude the worker and worklet at their import sites, before Vite emits either asset.
+  define['process.env.NO_TINY_ASR'] = JSON.stringify(TINY_ASR_MODELS_URL ? '0' : '1');
   const bundleStats = process.env.BUNDLE_STATS === '1'
     ? createBundleStatsPlugins(process.env.BUNDLE_STATS_BASELINE_PATH)
     : undefined;
@@ -362,7 +374,7 @@ export default defineConfig(({ command, mode }) => {
       // `card-image` names them in three modules, each JPEG twice, and every name would carry its own copy of the file
       // into the stylesheet that blocks the first render.
       assetsInlineLimit: (file: string) => (
-        file.endsWith('.bin') || /\/account_button(_gram)?_bg(@2x)?\.(jpg|avif)$/.test(file) ? false : undefined
+        file.endsWith('.bin') || /\/account_button(_gramwallet)?_bg(@2x)?\.(jpg|avif)$/.test(file) ? false : undefined
       ),
       rolldownOptions: {
         input: { main: path.resolve(ROOT_DIR, 'src/index.html') },
@@ -380,21 +392,22 @@ export default defineConfig(({ command, mode }) => {
     plugins: [
       defaultLangPack(I18N_DIR, () => {
         writeJsonLangPack(path.join(I18N_DIR, 'en.yaml'), path.join(I18N_DIR, 'en.json'), isProductionMode);
+        writeJsonAgentSnowPhrases(I18N_DIR, path.join(I18N_DIR, 'agentSnowPhrases.json'), isProductionMode);
       }),
       iconFont(path.resolve(ROOT_DIR, 'src/assets/font-icons')),
       htmlTemplate({
         CACHE_KEY: GLOBAL_STATE_CACHE_KEY,
         TITLE: APP_NAME,
-        HOMEPAGE: IS_GRAM_WALLET ? 'https://wallet.ton.org' : 'https://mywallet.io',
-        ASSETS_PREFIX: IS_GRAM_WALLET ? 'gramWallet/' : '',
-        GRAM_WELCOME_FONTS: IS_GRAM_WALLET && isWebApp
+        HOMEPAGE: IS_GRAMWALLET ? 'https://wallet.ton.org' : 'https://mywallet.io',
+        ASSETS_PREFIX: IS_GRAMWALLET ? 'gramWallet/' : '',
+        GRAMWALLET_WELCOME_FONTS: IS_GRAMWALLET && isWebApp
           ? '<link href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@600'
           + '&family=Nunito+Sans:wght@400;500&display=swap" rel="stylesheet">'
           : '',
         CSP: csp,
         MANIFEST_LINK: IS_EXTENSION
           ? ''
-          : `<link rel="manifest" href="./${IS_GRAM_WALLET ? 'gramWallet/' : ''}site.webmanifest">`,
+          : `<link rel="manifest" href="./${IS_GRAMWALLET ? 'gramWallet/' : ''}site.webmanifest">`,
         TELEGRAM_SCRIPT: IS_TELEGRAM_APP ? '<script src="https://telegram.org/js/telegram-web-app.js"></script>' : '',
       }),
       preloadAssets([
@@ -403,8 +416,8 @@ export default defineConfig(({ command, mode }) => {
         /theme_.*?\.png/, // Theme icons
         /chain_.*?\.png/, // Chain icons
         /settings_.*?\.svg/, // Settings icons (svg)
-        ...(IS_GRAM_WALLET ? [
-          /gram_wallet_.*?\.png/, // Lottie thumbs for Gram Wallet
+        ...(IS_GRAMWALLET ? [
+          /gramwallet_.*?\.png/, // Lottie thumbs for Gram Wallet
         ] : []),
       ]),
       emittedFiles(() => getEmittedFiles(csp, isProductionMode)),
@@ -456,7 +469,7 @@ function buildExtensionManifest(csp: string) {
     extension_pages: csp,
   };
   manifest.action = { default_title: APP_NAME };
-  manifest.icons = IS_GRAM_WALLET
+  manifest.icons = IS_GRAMWALLET
     ? {
       192: 'gramWallet/icon-192x192.png',
       256: 'gramWallet/icon-256x256.png',
@@ -490,9 +503,9 @@ function buildHeaders(template: string, csp: string) {
   // Consolidate the retiring mytonwallet.app brand host onto mywallet.io in search. The app
   // keeps serving on .app (installed PWAs and deeplinks pin it), so this is a canonical
   // header rather than a redirect; the same site also answers on web(.beta).mywallet.io, which
-  // self-canonicalizes. Omitted for Gram: it is a different brand
+  // self-canonicalizes. Omitted for Gram Wallet: it is a different brand
   // (wallet.ton.org ships to ton-blockchain/ton-wallet) and must never point at mywallet.io.
-  const canonical = IS_GRAM_WALLET ? undefined
+  const canonical = IS_GRAMWALLET ? undefined
     : APP_ENV === 'staging' ? 'https://web-beta.mywallet.io/'
       : 'https://web.mywallet.io/';
   return canonical
@@ -513,7 +526,7 @@ function buildExtensionScripts({ mode, define, shouldMinify, sourcemap }: {
   let outDir: string;
 
   return {
-    name: 'mw:extension-scripts',
+    name: 'mywallet:extension-scripts',
     apply: 'build',
 
     configResolved(config) {

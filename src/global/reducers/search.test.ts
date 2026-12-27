@@ -1,8 +1,12 @@
 import type { Account, AccountState, GlobalState } from '../types';
 
 import { BROWSER_HISTORY_LIMIT } from '../../config';
+import { DAY } from '../../util/dateFormat';
 import { INITIAL_STATE } from '../initialState';
-import { addRecentTokenId, addSearchHistoryQuery, addSiteToBrowserHistory } from './search';
+import {
+  addRecentPerpsAssetId, addRecentTokenId, addSearchHistoryQuery, addSearchSelection, addSiteToBrowserHistory,
+  clearSearchHistory,
+} from './search';
 import { switchAccountAndClearGlobal } from './wallet';
 
 const ACCOUNT_ID = '0-mainnet';
@@ -42,6 +46,60 @@ describe('addRecentTokenId', () => {
   });
 });
 
+describe('addRecentPerpsAssetId', () => {
+  it('keeps the 9 markets opened last, each once, the newest first', () => {
+    let global = buildGlobal();
+
+    for (const assetId of [...buildList(10, (index) => `market-${index}`), 'market-5']) {
+      global = addRecentPerpsAssetId(global, assetId);
+    }
+
+    expect(global.byAccountId[ACCOUNT_ID].recentPerpsAssetIds).toEqual([
+      'market-5', 'market-9', 'market-8', 'market-7', 'market-6', 'market-4', 'market-3', 'market-2', 'market-1',
+    ]);
+  });
+});
+
+describe('addSearchSelection', () => {
+  const NOW = 1_700_000_000_000;
+
+  function getSelections(global: GlobalState, accountId = ACCOUNT_ID) {
+    return global.byAccountId[accountId]?.searchSelections;
+  }
+
+  it('keeps the date of each selection younger than 30 days, and forgets a result left without one', () => {
+    const searchSelections = {
+      'token:a': [NOW - 30 * DAY, NOW - 30 * DAY + 1, NOW - DAY],
+      'token:b': [NOW - 30 * DAY],
+    };
+
+    expect(getSelections(addSearchSelection(buildGlobal({ searchSelections }), 'token:a', NOW))).toEqual({
+      'token:a': [NOW - 30 * DAY + 1, NOW - DAY, NOW],
+    });
+  });
+
+  it('keeps the 100 results selected last, the smaller id first among equal dates', () => {
+    const searchSelections = Object.fromEntries([
+      ...buildList(98, (index) => `token:${index}`).map((key) => [key, [NOW - DAY]]),
+      // Only the IDs are compared, not the kinds
+      ['wallet:late-a', [NOW - 2 * DAY]],
+      ['app:late-b', [NOW - 2 * DAY]],
+    ]);
+    const selections = getSelections(addSearchSelection(buildGlobal({ searchSelections }), 'token:new', NOW))!;
+
+    expect(Object.keys(selections)).toHaveLength(100);
+    expect(selections).toHaveProperty(['token:new']);
+    expect(selections).toHaveProperty(['wallet:late-a']);
+    expect(selections).not.toHaveProperty(['app:late-b']);
+  });
+
+  it('belongs to the current wallet alone', () => {
+    const global = { ...buildGlobal(), byAccountId: { [ACCOUNT_ID]: {}, other: {} } };
+
+    expect(getSelections(addSearchSelection(global, 'token:a', NOW), 'other')).toBeUndefined();
+  });
+});
+
 describe('addSearchHistoryQuery', () => {
   it('replaces the same query typed in another case with the new one', () => {
     const global = buildGlobal({
@@ -65,6 +123,18 @@ describe('addSearchHistoryQuery', () => {
       { query: 'new', date: 10 },
       ...searchHistory.slice(0, 9),
     ]);
+  });
+});
+
+describe('clearSearchHistory', () => {
+  it('forgets the queries also as opened results, and keeps the other opened results', () => {
+    const { searchHistory, searchSelections } = clearSearchHistory(buildGlobal({
+      searchHistory: [{ query: 'What is TON', date: 1 }],
+      searchSelections: { 'recentSearch:what is ton': [1, 2], 'recentSearch:an older query': [1], 'token:ton:a': [3] },
+    })).byAccountId[ACCOUNT_ID];
+
+    expect(searchHistory).toBeUndefined();
+    expect(searchSelections).toEqual({ 'token:ton:a': [3] });
   });
 });
 

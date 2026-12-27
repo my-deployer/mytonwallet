@@ -56,15 +56,18 @@ describe('trapFocus', () => {
     release();
   });
 
-  it('moves the focus past the buttons of an inert slide', () => {
+  it.each(['inert', 'aria-hidden'])('skips a slide marked %s in both directions', (attribute) => {
     const modal = renderDialog(['Continue']);
     const outgoingSlide = renderDialog(['Ledger']);
-    outgoingSlide.setAttribute('inert', '');
+    outgoingSlide.setAttribute(attribute, 'true');
     modal.prepend(outgoingSlide);
     const releaseModal = trapFocus(modal);
 
     pressTab();
 
+    expect(document.activeElement?.textContent).toBe('Continue');
+
+    pressTab(true);
     expect(document.activeElement?.textContent).toBe('Continue');
 
     releaseModal();
@@ -85,6 +88,6 @@ function renderDialog(labels: string[]) {
   return element;
 }
 
-function pressTab() {
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+function pressTab(isShiftPressed = false) {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: isShiftPressed, bubbles: true }));
 }

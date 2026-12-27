@@ -289,8 +289,11 @@ final class AgentThreadListTests: XCTestCase {
         await model.loadMore()
         XCTAssertEqual(model.items.count, 60)
 
+        var publishedCounts: [Int] = []
+        model.onChange = { [unowned model] in publishedCounts.append(model.items.count) }
         await model.refresh()
 
+        XCTAssertEqual(publishedCounts, [45])
         XCTAssertEqual(model.items.count, 45)
         XCTAssertEqual(Set(model.items.map(\.thread.id)), Set(current.map(\.thread.id)))
         XCTAssertTrue(model.items.allSatisfy { $0.preview == "Fresh answer" })

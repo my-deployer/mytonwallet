@@ -51,6 +51,7 @@ jest.mock('../../common/accounts', () => ({
 }));
 
 jest.mock('../../common/addresses', () => ({
+  ...jest.requireActual('../../common/addresses'),
   getNftSuperCollectionsByCollectionAddress: jest.fn(),
 }));
 
@@ -183,6 +184,26 @@ describe('fetchDomains', () => {
 
     expect(result.linkedAddressByAddress).toEqual({ [fixtures[0].address]: LINKED_ADDRESS });
     expect(callRpc).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps the expiration and linked address of a domain that the backend sends without its NFT', async () => {
+    fixtures = makeFixtures(2);
+    const data = makeDomainData(fixtures, LINKED_ADDRESS);
+    delete data[fixtures[1].address].nft;
+    mockedCallBackendGet.mockResolvedValue(data);
+    mockedParseTonapiioNft.mockImplementation(
+      jest.requireActual<typeof import('./util/metadata')>('./util/metadata').parseTonapiioNft,
+    );
+
+    const result = await fetchDomains(ACCOUNT_ID);
+
+    expect(result.expirationByAddress[fixtures[1].address]).toBe(Date.parse('2027-01-01T00:00:00.000Z'));
+    expect(Object.keys(result.expirationByAddress)).toEqual([fixtures[0].address, fixtures[1].address]);
+    expect(result.linkedAddressByAddress).toEqual({
+      [fixtures[0].address]: LINKED_ADDRESS,
+      [fixtures[1].address]: LINKED_ADDRESS,
+    });
+    expect(Object.keys(result.nfts)).toEqual([fixtures[0].address]);
   });
 
   it('rejects a zone resolver pointing to another NFT without persisting immutable metadata', async () => {
@@ -362,7 +383,7 @@ describe('fetchDomains', () => {
   });
 
   it.each(['get_nft_data', 'wallet'])('retries a %s network error in the same worker', async (stage) => {
-    const error = new Error('DNS unavailable');
+    const error = new Error('DNS response missing exit_code');
     callRpc.mockImplementationOnce((_method, params: RpcParams) => {
       if (stage === 'get_nft_data') return Promise.reject(error);
       return Promise.resolve(respondToDnsRequest(fixtures, params));
@@ -388,6 +409,19 @@ describe('fetchDomains', () => {
     expect((await fetchDomains(ACCOUNT_ID)).linkedAddressByAddress)
       .toEqual({ [fixtures[0].address]: LINKED_ADDRESS });
     expect(callRpc).toHaveBeenCalledTimes(stage === 'get_nft_data' ? 4 : 2);
+  });
+
+  it('retries a DNS response without an exit code immediately', async () => {
+    callRpc.mockImplementation((_method, params: RpcParams) => {
+      if (params.method === 'dnsresolve') return Promise.resolve({ gas_used: 0, stack: [] });
+      return Promise.resolve(respondToDnsRequest(fixtures, params));
+    });
+
+    expect((await fetchDomains(ACCOUNT_ID)).linkedAddressByAddress).toEqual({});
+
+    callRpc.mockImplementation((_method, params) => Promise.resolve(respondToDnsRequest(fixtures, params)));
+    expect((await fetchDomains(ACCOUNT_ID)).linkedAddressByAddress)
+      .toEqual({ [fixtures[0].address]: LINKED_ADDRESS });
   });
 
   it('keeps a DNS exit code unverified for one minute without persisting immutable metadata', async () => {

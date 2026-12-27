@@ -232,6 +232,44 @@ class AgentNewChatLoaderTest {
     fun deferredDigestDiscussionCanRequestMenuSupport() = verifyDeferredMenuSupport(true)
 
     @Test
+    fun confirmedDiscussionSupportFollowsTheServersChatsAsTheyAreNow() = runBlocking {
+        ConfigStore.init(ApiUpdate.ApiUpdateConfig(isAgentSupportEnabled = true))
+        val waiting = AgentV2ThreadSummary("support", 1, support = AgentV2ThreadSupport("waiting"))
+        val closed = waiting.copy(support = AgentV2ThreadSupport("closed"))
+        for (isDigest in listOf(false, true)) {
+            val client = FakeNewsClient(createDiscussionThread(isDigest))
+            val opening = createDeferredDiscussionOpening(client, isDigest)
+            val opened = mutableListOf<AgentV2ThreadSummary>()
+            var failures = 0
+            opening.loadSupportThreads()
+            opening.readConsent()
+            assertTrue(opening.canRequestSupport)
+
+            // Support called in another chat after the chats were read opens that chat
+            client.onListThreads =
+                { AgentV2ThreadListResponse(listOf(AgentV2ThreadListItem(waiting))) }
+            assertFalse(opening.requestSupport({ failures++ }) { opened += it })
+            assertEquals(listOf(waiting), opened)
+            assertFalse(opening.hasStagedMessage)
+
+            // A list that fails to load drops the request
+            client.onListThreads = { error("Unavailable") }
+            assertFalse(opening.requestSupport({ failures++ }) { opened += it })
+            assertEquals(1, failures)
+            assertEquals(1, opened.size)
+            assertFalse(opening.hasStagedMessage)
+
+            // Support closed after the chats were read takes a new request
+            client.onListThreads =
+                { AgentV2ThreadListResponse(listOf(AgentV2ThreadListItem(closed))) }
+            assertTrue(opening.requestSupport({ failures++ }) { fail("Unexpected support chat") })
+            assertTrue(opening.hasStagedMessage)
+            assertEquals(1, failures)
+            assertTrue(client.sent.isEmpty())
+        }
+    }
+
+    @Test
     fun deferredDiscussionsOfferNoSupportUntilConfigEnablesIt() =
         testDeferredDiscussions { isDigest ->
             val client = FakeNewsClient(createDiscussionThread(isDigest))

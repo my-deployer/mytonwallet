@@ -293,6 +293,16 @@ public final class SettingsStore: Sendable {
             $0.homeActivityLimit = limit.rawValue
         }
     }
+
+    public var futuresActivityVisibleItemsLimit: HomeActivityVisibleItemsLimit {
+        HomeActivityVisibleItemsLimit(rawValue: _row.withLock { $0.futuresActivityLimit }) ?? .futuresDefaultValue
+    }
+
+    public func setFuturesActivityVisibleItemsLimit(_ limit: HomeActivityVisibleItemsLimit) {
+        update {
+            $0.futuresActivityLimit = limit.rawValue
+        }
+    }
     
     public var walletSettingsListLayout: String? {
         _row.withLock { $0.walletSettingsListLayout }

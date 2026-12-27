@@ -5,6 +5,7 @@ import type { JettonMasterMetadata, MetadataMap } from './toncenter/types';
 import type { JettonMetadata, TonTransferParams } from './types';
 import {
   type ApiBalanceByTokenId,
+  ApiCommonError,
   type ApiNetwork,
   type ApiToken,
   type ApiTokenWithMaybePrice,
@@ -19,9 +20,9 @@ import { compact } from '../../../util/iteratees';
 import { logDebugError } from '../../../util/logs';
 import { buildTokenId } from '../../../util/tokenId';
 import withCacheAsync from '../../../util/withCacheAsync';
+import { buildTokenTransferBody } from './util';
 import { fetchJettonMetadata, fixBase64ImageData, parsePayloadBase64 } from './util/metadata';
 import {
-  buildTokenTransferBody,
   fetchTokenAddress,
   fetchTokenWalletAddress,
   getTokenBalance,
@@ -458,11 +459,25 @@ async function fetchMintlessTokenWalletData(
   } | undefined;
 }
 
+export async function fetchTokenDecimals(network: ApiNetwork, address: string) {
+  const metadata = await fetchJettonMetadata(network, address);
+  if ('error' in metadata) throw new Error(metadata.error);
+  return readJettonDecimals(metadata);
+}
+
 export async function fetchToken(network: ApiNetwork, address: string) {
+  let tokenAddress: string;
+  try {
+    // A transfer compares this spelling with the minter address that the token wallet reports
+    tokenAddress = toBase64Address(address, true, network);
+  } catch {
+    return { error: ApiCommonError.InvalidAddress };
+  }
+
   const [metadata, toncenterMetadata] = await Promise.all([
-    fetchJettonMetadata(network, address),
+    fetchJettonMetadata(network, tokenAddress),
     // The image is the only thing taken from here, so a failure must not fail the import
-    fetchMetadata(network, [address]).catch((error) => {
+    fetchMetadata(network, [tokenAddress]).catch((error) => {
       logDebugError('fetchMetadata', error);
       return {};
     }),
@@ -470,11 +485,15 @@ export async function fetchToken(network: ApiNetwork, address: string) {
   if ('error' in metadata) return metadata;
 
   const tokenMetadata = extractMetadata<JettonMasterMetadata>(
-    toRawAddress(address), toncenterMetadata, 'jetton_masters',
+    toRawAddress(tokenAddress), toncenterMetadata, 'jetton_masters',
   );
 
-  jettonMetadataCache.set(`${network}:${toBase64Address(address, true, network)}`, { metadata, fetchedAt: Date.now() });
-  return buildTokenByMetadata(address, metadata, getProxiedImage(tokenMetadata));
+  jettonMetadataCache.set(`${network}:${tokenAddress}`, { metadata, fetchedAt: Date.now() });
+  return buildTokenByMetadata(tokenAddress, metadata, getProxiedImage(tokenMetadata));
+}
+
+function readJettonDecimals({ decimals }: JettonMetadata) {
+  return decimals === undefined ? DEFAULT_DECIMALS : Number(decimals);
 }
 
 function buildTokenByMetadata(address: string, metadata: JettonMetadata, imageUrl?: string): ApiToken {
@@ -482,7 +501,6 @@ function buildTokenByMetadata(address: string, metadata: JettonMetadata, imageUr
     name,
     symbol,
     image_data: imageData,
-    decimals,
     custom_payload_api_uri: customPayloadApiUrl,
   } = metadata;
 
@@ -490,7 +508,7 @@ function buildTokenByMetadata(address: string, metadata: JettonMetadata, imageUr
     tokenId: buildTokenId('ton', address),
     name: name ?? UNKNOWN_TOKEN.symbol,
     symbol: symbol ?? name ?? UNKNOWN_TOKEN.symbol,
-    decimals: decimals === undefined ? DEFAULT_DECIMALS : Number(decimals),
+    decimals: readJettonDecimals(metadata),
     chain: 'ton',
     tokenAddress: address,
     image: imageUrl || (imageData && fixBase64ImageData(imageData)) || undefined,

@@ -18,6 +18,7 @@ import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.TONCOIN_TOKEN_ID
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
+import io.mywallet.app_air.walletcore.api.StakingOperation
 import io.mywallet.app_air.walletcore.balanceDecimalsCount
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.models.MBridgeError
@@ -27,14 +28,13 @@ import io.mywallet.app_air.walletcore.moshi.ApiForeignUnstakeDraft
 import io.mywallet.app_air.walletcore.moshi.ApiPromotion
 import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
 import io.mywallet.app_air.walletcore.moshi.StakingState
-import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.BalanceStore
-import io.mywallet.app_air.walletcore.stores.StakingStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import io.mywallet.app_air.walletcore.tokenIdToStakingTokenId
 import java.math.BigInteger
 import java.math.RoundingMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -76,7 +76,6 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
     val token = TokenStore.getToken(tokenId)
     val tokenSymbol = token?.symbol ?: ""
     var tokenPrice = token?.price // Updates on events
-    val isNativeToken = token?.isBlockchainNative == true
 
     // `null` until the staking chain has loaded: each of its balance updates carries the native
     // coin, while a token missing from a loaded chain is a zero balance.
@@ -114,6 +113,8 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
 
     var isInputListenerLocked = false
     private var restakeAmount: BigInteger? = null
+    var isUnstakeMax = false
+        private set
 
     //
     var accountId = AccountStore.activeAccountId
@@ -154,9 +155,6 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
     val realFee: BigInteger =
         checkNotNull(tonOperationFees) { "Missing TON staking fees" }.real
 
-    //
-    var amount = BigInteger.valueOf(0)
-
     // Input State
     private val _inputStateFlow =
         MutableSharedFlow<InputState>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -168,7 +166,17 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
         val isInputCurrencyCrypto: Boolean,
         val amountInCrypto: BigInteger?,
         val amountInBaseCurrency: BigInteger?
-    )
+    ) {
+        fun switchCurrency(isUnstakeMax: Boolean): InputState {
+            // A blank fiat field would still submit the full token balance.
+            if (isUnstakeMax && isInputCurrencyCrypto &&
+                (amountInBaseCurrency?.signum() ?: 0) <= 0
+            ) {
+                return this
+            }
+            return copy(isInputCurrencyCrypto = !isInputCurrencyCrypto)
+        }
+    }
 
     fun onForeignUnstakeCompleted(accountId: String, chain: String, draft: ApiForeignUnstakeDraft) {
         if (!draft.isInstant || !isStake() ||
@@ -178,27 +186,37 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
             return
         }
         restakeAmount = draft.amountNative
-        applyRestakeAmount()
+        applyPrefilledAmount()
     }
 
     fun clearRestakeAmount() {
         restakeAmount = null
     }
 
-    private fun applyRestakeAmount() {
-        val restake = restakeAmount ?: return
-        val amountInCrypto = tokenBalance?.let { restake.min(it) }
-            ?.takeIf { it > BigInteger.ZERO }
+    fun selectUnstakeMax() {
+        isUnstakeMax = true
+        applyPrefilledAmount()
+    }
+
+    // Keep Max in exact token units even when the fiat field rounds its equivalent.
+    private fun applyPrefilledAmount() {
+        val amountInCrypto = tokenBalance?.let { balance ->
+            restakeAmount?.min(balance) ?: balance
+        }?.takeIf { it > BigInteger.ZERO }
+        val input = inputStateValue()
+        val fiatAmount = PriceConversionUtils.convertTokenToBaseCurrency(
+            amountInCrypto ?: BigInteger.ZERO,
+            currentToken.decimals,
+            tokenPrice ?: 0.0,
+            WalletCore.baseCurrency.decimalsCount
+        )
+        val showTokens = isUnstakeMax && fiatAmount.signum() <= 0
         isInputListenerLocked = true
         _inputStateFlow.tryEmit(
-            inputStateValue().copy(
+            input.copy(
+                isInputCurrencyCrypto = input.isInputCurrencyCrypto || showTokens,
                 amountInCrypto = amountInCrypto,
-                amountInBaseCurrency = PriceConversionUtils.convertTokenToBaseCurrency(
-                    amountInCrypto ?: BigInteger.ZERO,
-                    currentToken.decimals,
-                    tokenPrice,
-                    WalletCore.baseCurrency.decimalsCount
-                )
+                amountInBaseCurrency = fiatAmount
             )
         )
         updateViewStateOnInputChanged()
@@ -206,6 +224,12 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
 
     //
     fun onAmountInputChanged(inputAmount: CharSequence?) {
+        clearRestakeAmount()
+        isUnstakeMax = false
+        updateInputAmount(inputAmount)
+    }
+
+    private fun updateInputAmount(inputAmount: CharSequence?) {
         val state = inputStateValue()
         val amountInCrypto: BigInteger?
         val amountInBaseCurrency: BigInteger?
@@ -245,17 +269,14 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
     }
 
     fun onEquivalentClicked() {
+        val input = inputStateValue()
+        val switched = input.switchCurrency(isUnstakeMax)
+        if (switched == input) return
+
         clearRestakeAmount()
-        val isInputCurrencyCrypto = inputStateValue().isInputCurrencyCrypto
-
         isInputListenerLocked = true
-        _inputStateFlow.tryEmit(
-            inputStateValue().copy(
-                isInputCurrencyCrypto = !isInputCurrencyCrypto
-            )
-        )
-
-        updateViewStateOnInputChanged() // explicit update
+        _inputStateFlow.tryEmit(switched)
+        updateViewStateOnInputChanged()
     }
 
     private fun updateViewStateOnInputChanged() {
@@ -325,10 +346,7 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
         val balance = nativeBalance ?: return false
 
         return (!isStake() || (isStake() && inputAmount >= minRequiredAmount)) &&
-            (
-                balance < networkFee ||
-                    (isNativeToken && balance < amount + networkFee)
-                ) &&
+            balance < networkFee &&
             (tokenId != TONCOIN_TOKEN_ID || !shouldRenderBalanceWithSmallFee)
     }
 
@@ -425,110 +443,39 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
         return "$estimatedEarningStr $estimatedEarningsSymbol"
     }
 
-    fun canProceedToConfirm(): Boolean {
-        // TODO validate amount
-        return true
-    }
-
     fun getAmountInCrypto(): BigInteger? = inputStateValue().amountInCrypto
 
-    fun onStakeConfirmed(enclaveToken: String) {
-        if (mode == Mode.STAKE) submitStake(enclaveToken) else submitUnstake(enclaveToken)
-    }
-
-    private fun submitStake(enclaveToken: String) {
-        val stakingState = stakingState ?: run {
+    fun onStakeConfirmed(enclaveToken: String, operation: StakingOperation) {
+        if (operation.accountId != AccountStore.activeAccountId) {
             _eventsFlow.tryEmit(VmToVcEvents.SubmitFailure(null))
             return
         }
-        val accountId = accountId ?: run {
-            _eventsFlow.tryEmit(VmToVcEvents.SubmitFailure(null))
-            return
-        }
-
         viewModelScope.launch {
             try {
-                val result = WalletCore.call(
-                    ApiMethod.Staking.SubmitStake(
-                        accountId,
-                        amount = inputStateValue().amountInCrypto ?: BigInteger.ZERO,
-                        stakingState,
-                        enclaveToken = enclaveToken,
-                        realFee = realFee
-                    )
-                )
-                result.error?.let { error ->
-                    _eventsFlow.tryEmit(
-                        VmToVcEvents.SubmitFailure(
-                            MBridgeError.fromErrorName(error) ?: MBridgeError.Type.UNEXPECTED_ERROR
-                        )
-                    )
-                    return@launch
-                }
+                val result = operation.submit(enclaveToken)
                 val mfaHash = result.mfaRequestHash
-                if (mfaHash != null) {
-                    _eventsFlow.tryEmit(VmToVcEvents.MfaRequested(mfaHash, isStake = true))
-                } else {
-                    _eventsFlow.tryEmit(VmToVcEvents.SubmitSuccess(accountId, result.activityId))
-                }
-            } catch (e: JSWebViewBridge.ApiError) {
-                e.printStackTrace()
-                _eventsFlow.tryEmit(VmToVcEvents.SubmitFailure(e.parsed))
-            } catch (e: Throwable) {
-                e.printStackTrace()
-                _eventsFlow.tryEmit(VmToVcEvents.SubmitFailure(null))
-            }
-        }
-    }
-
-    private fun submitUnstake(enclaveToken: String) {
-        val stakingState = stakingState ?: run {
-            _eventsFlow.tryEmit(VmToVcEvents.SubmitFailure(null))
-            return
-        }
-        val accountId = accountId ?: run {
-            _eventsFlow.tryEmit(VmToVcEvents.SubmitFailure(null))
-            return
-        }
-
-        val amount = inputStateValue().amountInCrypto ?: BigInteger.ZERO
-        val estimatedPayoutAt = stakingState.getEstimatedUnstakePayoutAt(amount)
-        viewModelScope.launch {
-            try {
-                val result = StakingStore.submitUnstake(
-                    accountId,
-                    amount = amount,
-                    stakingState,
-                    enclaveToken = enclaveToken,
-                    realFee = realFee
-                )
-                result.error?.let { error ->
-                    _eventsFlow.tryEmit(
-                        VmToVcEvents.SubmitFailure(
-                            MBridgeError.fromErrorName(error) ?: MBridgeError.Type.UNEXPECTED_ERROR
-                        )
-                    )
-                    return@launch
-                }
-                val mfaHash = result.mfaRequestHash
-                if (mfaHash != null) {
-                    _eventsFlow.tryEmit(
+                _eventsFlow.tryEmit(
+                    if (mfaHash != null) {
                         VmToVcEvents.MfaRequested(
                             mfaHash,
-                            isStake = false,
-                            estimatedUnstakePayoutAt = estimatedPayoutAt
+                            operation.isStake,
+                            operation.amount,
+                            operation.estimatedUnstakePayoutAt
                         )
-                    )
-                } else {
-                    _eventsFlow.tryEmit(
-                        VmToVcEvents.SubmitSuccess(accountId, result.activityId, estimatedPayoutAt)
-                    )
-                }
+                    } else {
+                        VmToVcEvents.SubmitSuccess(
+                            operation.accountId,
+                            result.activityId,
+                            operation.amount,
+                            operation.estimatedUnstakePayoutAt
+                        )
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: JSWebViewBridge.ApiError) {
-                e.printStackTrace()
                 _eventsFlow.tryEmit(VmToVcEvents.SubmitFailure(e.parsed))
-            } catch (e: Throwable) {
-                e.printStackTrace()
+            } catch (_: Exception) {
                 _eventsFlow.tryEmit(VmToVcEvents.SubmitFailure(null))
             }
         }
@@ -565,12 +512,14 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
         data class SubmitSuccess(
             val accountId: String,
             val activityId: String?,
+            val amount: BigInteger,
             val estimatedUnstakePayoutAt: Long? = null
         ) : VmToVcEvents()
         data class SubmitFailure(val error: MBridgeError?) : VmToVcEvents()
         data class MfaRequested(
             val requestHash: String,
             val isStake: Boolean,
+            val amount: BigInteger,
             val estimatedUnstakePayoutAt: Long? = null
         ) : VmToVcEvents()
         object InitialState : VmToVcEvents()
@@ -714,7 +663,7 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
                 }
                 if (isUnstake()) {
                     updateBalance()
-                    updateViewStateOnInputChanged()
+                    if (isUnstakeMax) applyPrefilledAmount() else updateViewStateOnInputChanged()
                 }
             }
 
@@ -722,7 +671,10 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
             WalletEvent.BalanceChanged,
             WalletEvent.TokensChanged,
             WalletEvent.BaseCurrencyChanged -> {
-                if (accountId != AccountStore.activeAccountId) clearRestakeAmount()
+                if (accountId != AccountStore.activeAccountId) {
+                    clearRestakeAmount()
+                    isUnstakeMax = false
+                }
                 accountId = AccountStore.activeAccountId
                 updateBalance()
                 currentToken =
@@ -730,11 +682,6 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
                         ?: currentToken
                 tokenPrice = TokenStore.getToken(tokenId)?.price
                 _walletStateFlow.value = createWalletState()
-
-                if (restakeAmount != null) {
-                    applyRestakeAmount()
-                    return
-                }
 
                 if (walletEvent == WalletEvent.BaseCurrencyChanged &&
                     !inputStateValue().isInputCurrencyCrypto
@@ -746,6 +693,11 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
                             amountInBaseCurrency = null
                         )
                     )
+                }
+
+                if (restakeAmount != null || isUnstakeMax) {
+                    applyPrefilledAmount()
+                    return
                 }
 
                 val inputValue = inputStateValue().run {
@@ -764,7 +716,7 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
                 }
 
                 isInputListenerLocked = true
-                onAmountInputChanged(inputValue) // explicit update
+                updateInputAmount(inputValue)
             }
 
             else -> {}

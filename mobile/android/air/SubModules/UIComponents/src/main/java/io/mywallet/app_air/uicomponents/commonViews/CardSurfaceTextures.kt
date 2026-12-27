@@ -23,8 +23,8 @@ import kotlin.math.sqrt
 
 internal object CardSurfaceTextures {
     val transparent = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-    fun default(context: Context, gram: Boolean): CardBackgroundArtwork.Artwork {
-        val base = if (!gram) {
+    fun default(context: Context, gramwallet: Boolean): CardBackgroundArtwork.Artwork {
+        val base = if (!gramwallet) {
             BitmapFactory.decodeResource(
                 context.resources,
                 io.mywallet.app_air.uicomponents.R.drawable.img_card
@@ -57,7 +57,7 @@ internal object CardSurfaceTextures {
                 c.drawRect(0f, 0f, 400f, 232f, p)
             }
         }
-        val spots = if (gram) {
+        val spots = if (gramwallet) {
             emptyList()
         } else {
             listOf(

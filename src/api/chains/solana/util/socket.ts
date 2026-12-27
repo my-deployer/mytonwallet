@@ -17,13 +17,23 @@ import { NETWORK_CONFIG, SOLANA_PROGRAM_IDS } from '../constants';
 type Subscription = {
   type: 'native' | 'token-legacy' | 'token-2022' | 'nft';
   address: string;
-  watcherId: number;
+  requestedAt: number;
   subId?: number;
+};
+
+const UNSUBSCRIBE_METHODS: Record<Subscription['type'], UnsubscribeMethod> = {
+  native: 'accountUnsubscribe',
+  'token-legacy': 'programUnsubscribe',
+  'token-2022': 'programUnsubscribe',
+  nft: 'logsUnsubscribe',
 };
 
 const PING_INTERVAL = 60 * SEC;
 
 const PONG_TIMEOUT = 5 * SEC;
+
+// Helius leaves `ping` unanswered, but answers an unsubscribe from a subscription that does not exist
+const UNKNOWN_SUBSCRIPTION_ID = Number.MAX_SAFE_INTEGER;
 
 class HeliusSocket extends AbstractWebsocketClient<
   ClientSocketMessage,
@@ -44,13 +54,17 @@ class HeliusSocket extends AbstractWebsocketClient<
   protected handleSocketMessage: InMessageCallback<ServerSocketMessage> = (message) => {
     this.#cancelReconnect?.();
 
-    if ('result' in message) {
+    if ('id' in message) {
       const sub = this.#subscriptions.get(message.id);
-      if (sub) {
-        this.#subscriptions.set(message.id, { ...sub, subId: message.result });
+      if (!sub || sub.subId !== undefined) return;
 
-        this.#handleSubscriptionSet(sub);
+      if ('error' in message) {
+        this.#subscriptions.delete(message.id);
+      } else if (typeof message.result === 'number') {
+        sub.subId = message.result;
+        this.#syncSubscription(message.id, sub);
       }
+      return;
     }
 
     if (message.method === 'accountNotification') {
@@ -107,17 +121,8 @@ class HeliusSocket extends AbstractWebsocketClient<
         continue;
       }
 
-      for (const wallet of watcher.wallets) {
-        if (wallet.address !== walletAddress) {
-          continue;
-        }
-
-        safeExec(() => onBalanceUpdate({
-          address: wallet.address,
-          tokenAddress,
-          balance,
-          finality: 'confirmed',
-        }));
+      if (watcher.wallets.some((wallet) => wallet.address === walletAddress)) {
+        safeExec(() => onBalanceUpdate({ address: walletAddress, tokenAddress, balance, finality: 'confirmed' }));
       }
     }
   }
@@ -125,31 +130,36 @@ class HeliusSocket extends AbstractWebsocketClient<
   #notifyNftsUpdate(walletAddress: string, signature: string) {
     for (const watcher of this.walletWatchers) {
       const { onNftUpdated } = watcher;
-
-      if (!this.isWatcherReady(watcher) || !onNftUpdated) {
-        continue;
-      }
-
-      for (const wallet of watcher.wallets) {
-        if (wallet.address !== walletAddress) {
-          continue;
-        }
-
+      if (this.isWatcherReady(watcher) && onNftUpdated && watcher.wallets.some((w) => w.address === walletAddress)) {
         safeExec(() => onNftUpdated({ signature }));
       }
     }
   }
 
-  #handleSubscriptionSet(sub: Subscription) {
-    for (const watcher of this.walletWatchers) {
-      if (watcher.id !== sub.watcherId) {
-        continue;
-      }
+  #syncSubscription(requestId: string, sub: Subscription) {
+    // Keep pending requests until we can unsubscribe by server id, even if the last watcher has gone.
+    if (sub.subId === undefined) return;
 
+    let isNeeded = false;
+    for (const watcher of this.walletWatchers) {
+      const callback = sub.type === 'nft' ? watcher.onNftUpdated : watcher.onBalanceUpdate;
+      if (!callback || !watcher.wallets.some((wallet) => wallet.address === sub.address)) continue;
+
+      isNeeded = true;
       if (!watcher.isConnected) {
         watcher.isConnected = true;
         if (watcher.onConnect) safeExec(watcher.onConnect);
       }
+    }
+
+    if (!isNeeded) {
+      this.socket!.send({
+        jsonrpc: '2.0',
+        id: `${requestId}-unsubscribe`,
+        method: UNSUBSCRIBE_METHODS[sub.type],
+        params: [sub.subId],
+      });
+      this.#subscriptions.delete(requestId);
     }
   }
 
@@ -161,6 +171,8 @@ class HeliusSocket extends AbstractWebsocketClient<
 
   protected handleSocketDisconnect = () => {
     this.#stopPing?.();
+    this.#cancelReconnect?.();
+    this.#subscriptions.clear();
 
     for (const watcher of this.walletWatchers) {
       if (watcher.isConnected) {
@@ -168,19 +180,26 @@ class HeliusSocket extends AbstractWebsocketClient<
         if (watcher.onDisconnect) safeExec(watcher.onDisconnect);
       }
     }
-    this.#subscriptions = new Map();
   };
 
   #startPing() {
     this.#stopPing?.();
 
-    // Send random payload that returns error from Helius, but ignore error.
-    // Returning of this error keeps connection alive anyway.
     const pingIntervalId = setInterval(() => {
+      // Retrying without an ACK could leave a duplicate subscription with an unknown server id.
+      for (const sub of this.#subscriptions.values()) {
+        if (sub.subId === undefined && Date.now() - sub.requestedAt >= 2 * PING_INTERVAL) {
+          this.socket?.reconnect();
+          return;
+        }
+      }
+
+      this.sendWatchedWalletsToSocket();
       this.socket?.send({
         jsonrpc: '2.0',
-        method: 'ping',
         id: 'pingId',
+        method: 'accountUnsubscribe',
+        params: [UNKNOWN_SUBSCRIPTION_ID],
       });
 
       this.#cancelReconnect?.();
@@ -193,82 +212,33 @@ class HeliusSocket extends AbstractWebsocketClient<
   }
 
   protected sendWatchedWalletsToSocket = () => {
-    // Find wallets that are in subscriptions but not in watchedWallets list and unsubscribe
-    const aggregatedAddresses = new Set(this.walletWatchers.map((e) => e.wallets.map((e) => e.address)).flat());
-
-    const staleSubscribes = [...this.#subscriptions].filter((e) =>
-      e[1].subId && !aggregatedAddresses.has(e[1].address),
-    );
-
-    for (const [reqId, sub] of staleSubscribes) {
-      let method: UnsubscribeMethod = 'accountUnsubscribe';
-      if (sub.type === 'token-legacy' || sub.type === 'token-2022') {
-        method = 'programUnsubscribe';
-      }
-      if (sub.type === 'nft') {
-        method = 'logsUnsubscribe';
-      }
-
-      this.socket!.send({
-        jsonrpc: '2.0',
-        id: `${reqId}-unsubscribe`,
-        method,
-        params: [
-          sub.subId!,
-        ],
-      });
-
-      this.#subscriptions.delete(reqId);
+    const subscribed = new Set<string>();
+    for (const [requestId, sub] of this.#subscriptions) {
+      this.#syncSubscription(requestId, sub);
+      subscribed.add(`${sub.address}:${sub.type}`);
     }
 
-    const subscribedAddresses = new Set([...this.#subscriptions].map((e) => e[1].address));
+    const subscribe = (address: string, type: Subscription['type']) => {
+      const key = `${address}:${type}`;
+      if (subscribed.has(key)) return;
+
+      const requestId = `${this.currentUniqueId++}-${type}`;
+      const sub = { address, type, requestedAt: Date.now() };
+      subscribed.add(key);
+      this.#subscriptions.set(requestId, sub);
+      this.socket!.send(buildSocketSubscribeMessage(requestId, sub));
+    };
 
     for (const watcher of this.walletWatchers) {
-      for (const wallet of watcher.wallets) {
-        const requestId = this.currentUniqueId++;
-
-        // Init subscription only on watcher w/ corresponding callbacks
+      for (const { address } of watcher.wallets) {
         if (watcher.onBalanceUpdate) {
-          this.#subscriptions.set(`${requestId}-native`, {
-            type: 'native',
-            address: wallet.address,
-            watcherId: watcher.id,
-          });
-
-          this.socket!.send(buildSocketSubscribeMessage({ type: 'account', requestId, address: wallet.address }));
-
-          let isLegacySubscribed = false;
-
-          for (const tokenProgram of SOLANA_PROGRAM_IDS.token) {
-            const type = !isLegacySubscribed ? 'token-legacy' : 'token-2022';
-
-            this.#subscriptions.set(`${requestId}-${type}`, {
-              type,
-              address: wallet.address,
-              watcherId: watcher.id,
-            });
-
-            this.socket!.send(buildSocketSubscribeMessage({
-              type,
-              requestId,
-              address: wallet.address,
-              tokenProgram,
-            }));
-
-            isLegacySubscribed = true;
-          }
+          subscribe(address, 'native');
+          subscribe(address, 'token-legacy');
+          subscribe(address, 'token-2022');
         }
         if (watcher.onNftUpdated) {
-          this.#subscriptions.set(`${requestId}-nft`, {
-            type: 'nft',
-            address: wallet.address,
-            watcherId: watcher.id,
-          });
-
-          this.socket!.send(buildSocketSubscribeMessage({ type: 'nft', requestId, address: wallet.address }));
+          subscribe(address, 'nft');
         }
-
-        subscribedAddresses.add(wallet.address);
       }
     }
   };
@@ -276,17 +246,14 @@ class HeliusSocket extends AbstractWebsocketClient<
 
 export type { HeliusSocket };
 
-function buildSocketSubscribeMessage(params:
-  | { type: 'account' | 'nft'; requestId: number; address: string }
-  | { type: 'token-legacy' | 'token-2022'; requestId: number; address: string; tokenProgram: string },
-): ClientSocketMessage {
-  if (params.type === 'account') {
+function buildSocketSubscribeMessage(id: string, { address, type }: Subscription): ClientSocketMessage {
+  if (type === 'native') {
     return {
       jsonrpc: '2.0',
-      id: `${params.requestId}-native`,
+      id,
       method: 'accountSubscribe',
       params: [
-        params.address,
+        address,
         {
           encoding: 'jsonParsed',
           commitment: 'confirmed',
@@ -294,14 +261,14 @@ function buildSocketSubscribeMessage(params:
       ],
     };
   }
-  if (params.type === 'nft') {
+  if (type === 'nft') {
     return {
       jsonrpc: '2.0',
-      id: `${params.requestId}-nft`,
+      id,
       method: 'logsSubscribe',
       params: [
         {
-          mentions: [params.address],
+          mentions: [address],
         },
         {
           commitment: 'confirmed',
@@ -309,13 +276,13 @@ function buildSocketSubscribeMessage(params:
       ],
     };
   }
-  if (params.type === 'token-legacy' || params.type === 'token-2022') {
+  if (type === 'token-legacy' || type === 'token-2022') {
     return {
       jsonrpc: '2.0',
-      id: `${params.requestId}-${params.type}`,
+      id,
       method: 'programSubscribe',
       params: [
-        params.tokenProgram,
+        SOLANA_PROGRAM_IDS.token[type === 'token-legacy' ? 0 : 1],
         {
           encoding: 'jsonParsed',
           commitment: 'confirmed',
@@ -323,7 +290,7 @@ function buildSocketSubscribeMessage(params:
             {
               memcmp: {
                 offset: 32,
-                bytes: params.address,
+                bytes: address,
               },
             },
           ],

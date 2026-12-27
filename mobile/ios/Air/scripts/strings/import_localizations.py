@@ -189,6 +189,10 @@ PLACEHOLDER_TYPE_OVERRIDES: dict[str, dict[str, ParameterKind]] = {
     "push_domain_expired_days_ago_number": {
         "domain": ParameterKind.STRING,
     },
+    "PerpsStoryLeverageBody": {
+        # Plain in English, but the leverage chooses the plural form in other languages.
+        "leverage": ParameterKind.INTEGER,
+    },
 }
 
 MAIN_APP_LOCALIZATION_KEYS = {

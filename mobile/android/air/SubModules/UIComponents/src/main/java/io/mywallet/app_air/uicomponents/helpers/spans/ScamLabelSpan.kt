@@ -4,13 +4,23 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.style.ReplacementSpan
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.sp
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.typeface
+import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
+
+/** Appends the label over its own word, which screen readers and tests read */
+fun SpannableStringBuilder.appendScamLabel() {
+    val text = LocaleController.getString("Scam").uppercase()
+    append(text, ScamLabelSpan(text), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    append(" ")
+}
 
 class ScamLabelSpan(private val text: String) : ReplacementSpan() {
     private val paddingTopPx = 0.5f.dp

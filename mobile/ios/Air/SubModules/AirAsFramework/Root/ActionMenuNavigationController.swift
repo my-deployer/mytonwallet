@@ -39,7 +39,9 @@ final class ActionMenuNavigationController: WNavigationController {
         guard let menu = topViewController as? any ContextMenuSheetContent,
               let targetNavigation = viewControllerToPresent as? WNavigationController,
               targetNavigation.viewControllers.count == 1,
-              let target = targetNavigation.topViewController else {
+              let target = targetNavigation.topViewController,
+              // Futures Home comes full screen over the menu, which its Close goes back to
+              !(target is PerpsTabVC) else {
             super.present(viewControllerToPresent, animated: flag, completion: completion)
             return
         }

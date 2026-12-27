@@ -59,7 +59,7 @@ struct IntroView: View {
     
     @ViewBuilder
     var iconAndEffect: some View {
-        if IS_GRAM_WALLET {
+        if IS_GRAMWALLET {
             GramDiamondWithParticles(diamondSize: 124)
         } else {
             Image.mainBundle("IntroLogo")
@@ -82,8 +82,8 @@ struct IntroView: View {
 
     var title: some View {
         Text(APP_NAME)
-            .font(IS_GRAM_WALLET ? .system(size: 32, weight: .semibold) : .calSans(size: 32))
-            .tracking(IS_GRAM_WALLET ? 0.4 : 0.096)
+            .font(IS_GRAMWALLET ? .system(size: 32, weight: .semibold) : .calSans(size: 32))
+            .tracking(IS_GRAMWALLET ? 0.4 : 0.096)
             .frame(minHeight: 40)
             .accessibilityAddTraits(.isHeader)
     }

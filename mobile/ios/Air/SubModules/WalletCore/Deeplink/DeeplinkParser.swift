@@ -20,7 +20,7 @@ public extension Deeplink {
             case let scheme? where compatibleWalletConnectWrapperProtocolSchemes.contains(scheme):
                 parseWalletConnectWrapperUrl(url)
             case let scheme? where compatibleSelfProtocolSchemes.contains(scheme):
-                parseMtwUrl(url)
+                parseSelfUrl(url)
             case "https", "http":
                 switch url.host?.lowercased() {
                 case let host? where isWalletConnectUniversalUrl(host: host, path: url.path):
@@ -34,7 +34,7 @@ public extension Deeplink {
                         nil
                     }
                 case let host? where compatibleSelfUniversalHosts.contains(host):
-                    parseMtwUrl(url)
+                    parseSelfUrl(url)
                 default:
                     nil
                 }
@@ -50,8 +50,8 @@ public extension Deeplink {
     }
 }
 
-private let gramLegacySelfProtocolScheme = "mtw"
-private let gramLegacySelfUniversalHosts: Set<String> = ["my.tt", "go.mytonwallet.org"]
+private let gramwalletLegacySelfProtocolScheme = "mtw"
+private let gramwalletLegacySelfUniversalHosts: Set<String> = ["my.tt", "go.mytonwallet.org"]
 private let compatibleWalletConnectSelfProtocolSchemes: Set<String> = ["mtw", "gramwallet"]
 private let compatibleWalletConnectWrapperProtocolSchemes: Set<String> = ["mw", "mywallet-wc", "gramwallet-wc"]
 private let compatibleWalletConnectUniversalHosts: Set<String> = [
@@ -65,16 +65,16 @@ private var compatibleSelfProtocolSchemes: Set<String> {
     if IS_PREVIEW_APP {
         schemes.insert("mtw-preview")
     }
-    if IS_GRAM_WALLET {
-        schemes.insert(gramLegacySelfProtocolScheme)
+    if IS_GRAMWALLET {
+        schemes.insert(gramwalletLegacySelfProtocolScheme)
     }
     return schemes
 }
 
 private var compatibleSelfUniversalHosts: Set<String> {
     var hosts = SELF_UNIVERSAL_URL_HOSTS
-    if IS_GRAM_WALLET {
-        hosts.formUnion(gramLegacySelfUniversalHosts)
+    if IS_GRAMWALLET {
+        hosts.formUnion(gramwalletLegacySelfUniversalHosts)
     }
     return hosts
 }
@@ -233,7 +233,7 @@ private func parseTonInvoiceUrl(_ url: URL) -> Deeplink? {
     )
 }
 
-private func parseMtwUrl(_ url: URL) -> Deeplink? {
+private func parseSelfUrl(_ url: URL) -> Deeplink? {
 
     let isUniversalLink = ["http", "https"].contains(url.scheme?.lowercased())
     var url = url
@@ -251,6 +251,10 @@ private func parseMtwUrl(_ url: URL) -> Deeplink? {
 
     if let normalizedUrl = normalizeSelfUniversalUrl(url) {
         url = normalizedUrl
+    }
+
+    if let tokenAction = parseTokenActionUrl(url) {
+        return tokenAction
     }
 
     switch url.host {
@@ -323,6 +327,23 @@ private func parseMtwUrl(_ url: URL) -> Deeplink? {
         return nil
         #endif
 
+    case "e2e-fake-ledger":
+        #if DEBUG
+        return isUniversalLink ? nil : .e2eFakeLedger
+        #else
+        return nil
+        #endif
+
+    case "e2e-year-recap-date":
+        #if DEBUG
+        guard !isUniversalLink else { return nil }
+        let day = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "date" })?.value
+        let format = Date.ISO8601FormatStyle(timeZone: .current).year().month().day()
+        return day.flatMap { try? Date($0, strategy: format) }.map { .e2eYearRecapDate($0) }
+        #else
+        return nil
+        #endif
+
     case "wc":
         return parseWalletConnectWrapperUrl(url)
         
@@ -384,6 +405,9 @@ private func parseMtwUrl(_ url: URL) -> Deeplink? {
     case "market":
         return .market
 
+    case "futures":
+        return .futures
+
     case "nft-card", "mint":
         return .mintCard
 
@@ -425,7 +449,7 @@ private func parseMtwUrl(_ url: URL) -> Deeplink? {
         let url = URL(string: urlString)!
         return .url(url: url, title: "Checkin", injectDappConnect: true)
         
-    case "receive":
+    case "receive", "fund":
         return .receive
         
     case "explore":
@@ -483,16 +507,31 @@ private func parseMtwUrl(_ url: URL) -> Deeplink? {
     }
 }
 
+/// Reads `{action}/{token}` and `token/{token}/{action}`. The target of a send link can also be a recipient, which
+/// `parseSendUrl` tells from a token.
+private func parseTokenActionUrl(_ url: URL) -> Deeplink? {
+    let pathComponents = url.pathComponents.filter { $0 != "/" }
+
+    if url.host == "token" {
+        guard pathComponents.count == 2, let action = Deeplink.TokenAction(rawValue: pathComponents[1]) else { return nil }
+        return .tokenAction(action: action, identifier: pathComponents[0])
+    }
+
+    guard pathComponents.count == 1, let action = url.host.flatMap(Deeplink.TokenAction.init(rawValue:)),
+          action != .send else { return nil }
+    return .tokenAction(action: action, identifier: pathComponents[0])
+}
+
+/// Reads `send/{chain}:{address}`, with parameters, and `send/{token}`
 private func parseSendUrl(_ url: URL) -> Deeplink? {
     let pathComponents = url.pathComponents.filter { $0 != "/" }
     guard let target = pathComponents.first else { return nil }
 
-    guard let colonIndex = target.firstIndex(of: ":") else { return nil }
-    let chainString = String(target[target.startIndex..<colonIndex])
-    let address = String(target[target.index(after: colonIndex)...])
-
-    guard let chain = ApiChain(rawValue: chainString), chain.isSupported else { return nil }
-    guard address.isEmpty || chain.isValidAddressOrDomain(address) else { return nil }
+    let name = LinkTokenName(target)
+    let address = name.value
+    guard let chain = name.chain, chain.isSupported, address.isEmpty || chain.isValidAddressOrDomain(address) else {
+        return .tokenAction(action: .send, identifier: target)
+    }
 
     let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
     var amount: BigInt?

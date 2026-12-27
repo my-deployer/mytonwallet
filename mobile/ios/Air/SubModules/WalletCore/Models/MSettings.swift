@@ -14,6 +14,7 @@ public struct MSettings: Equatable, Hashable, Codable, Sendable, FetchableRecord
     public static let defaultCurrentTokenPeriod = "1D"
     public static let defaultWalletTokensLimit = HomeWalletVisibleTokensLimit.defaultValue.rawValue
     public static let defaultHomeActivityLimit = HomeActivityVisibleItemsLimit.defaultValue.rawValue
+    public static let defaultFuturesActivityLimit = HomeActivityVisibleItemsLimit.futuresDefaultValue.rawValue
 
     public let id: Int64
     public var theme: String
@@ -37,6 +38,8 @@ public struct MSettings: Equatable, Hashable, Codable, Sendable, FetchableRecord
     public var currentTokenPeriod: String
     public var walletTokensLimit: Int
     public var homeActivityLimit: Int
+    /// How many of their latest actions Futures home, a market and a position list, one choice for the three
+    public var futuresActivityLimit: Int
     public var walletSettingsListLayout: String?
     public var walletSettingsCurrentFilter: String?
     public var walletSettingsFilterOrder: [String]
@@ -66,6 +69,7 @@ public struct MSettings: Equatable, Hashable, Codable, Sendable, FetchableRecord
         currentTokenPeriod: String = defaultCurrentTokenPeriod,
         walletTokensLimit: Int = defaultWalletTokensLimit,
         homeActivityLimit: Int = defaultHomeActivityLimit,
+        futuresActivityLimit: Int = defaultFuturesActivityLimit,
         walletSettingsListLayout: String? = nil,
         walletSettingsCurrentFilter: String?  = nil,
         walletSettingsFilterOrder: [String] = [],
@@ -93,6 +97,8 @@ public struct MSettings: Equatable, Hashable, Codable, Sendable, FetchableRecord
         self.currentTokenPeriod = currentTokenPeriod
         self.walletTokensLimit = HomeWalletVisibleTokensLimit(storedValue: walletTokensLimit).rawValue
         self.homeActivityLimit = HomeActivityVisibleItemsLimit(storedValue: homeActivityLimit).rawValue
+        self.futuresActivityLimit = HomeActivityVisibleItemsLimit(rawValue: futuresActivityLimit)?.rawValue
+            ?? Self.defaultFuturesActivityLimit
         self.walletSettingsListLayout = walletSettingsListLayout
         self.walletSettingsCurrentFilter = walletSettingsCurrentFilter
         self.walletSettingsFilterOrder = walletSettingsFilterOrder

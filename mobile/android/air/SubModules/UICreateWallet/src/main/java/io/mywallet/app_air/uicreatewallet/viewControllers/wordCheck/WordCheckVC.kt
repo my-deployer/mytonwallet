@@ -60,6 +60,8 @@ class WordCheckVC(
     @Suppress("PropertyName")
     override val TAG = "WordCheck"
 
+    override val protectFromScreenRecord = true
+
     override val isContentWidthCapped = true
 
     private val walletCreationVM by lazy {
@@ -329,7 +331,12 @@ class WordCheckVC(
                 viewController = this,
                 account = createdAccount
             )
-            window?.dismissLastNav()
+            val onWalletCreated = (mode as? WordCheckMode.CheckAndImport)?.onWalletCreated
+            if (onWalletCreated != null) {
+                onWalletCreated(createdAccount.accountId)
+            } else {
+                window?.dismissLastNav()
+            }
         }
     }
 

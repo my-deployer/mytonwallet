@@ -47,7 +47,7 @@ interface ThirdPartyNoticesOptions {
  */
 export function thirdPartyNotices(options: ThirdPartyNoticesOptions): Plugin {
   return {
-    name: 'mtw:third-party-notices',
+    name: 'mywallet:third-party-notices',
     apply: 'build',
     generateBundle(_, bundle) {
       const moduleIds = new Set<string>();

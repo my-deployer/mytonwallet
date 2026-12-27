@@ -1,0 +1,9 @@
+.ring {
+  pointer-events: none;
+
+  position: absolute;
+  transform: rotate(-90deg);
+
+  width: 1.875rem;
+  height: 1.875rem;
+}

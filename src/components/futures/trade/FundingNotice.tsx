@@ -9,6 +9,8 @@ import { ARBITRUM, ARBITRUM_USDC_MAINNET } from '../../../config';
 import { Big } from '../../../lib/big.js';
 import { formatNumber } from '../../../util/formatNumber';
 import { toNativeDigits } from '../../../util/nativeDigits';
+import { isolateLtr } from '../../../util/stringFormat';
+import { getPerpsUsdcShortfall } from '../../../api/common/perpsPresentation';
 import { formatPerpsMoneyRounded } from '../helpers/formatPerps';
 
 import useLang from '../../../hooks/useLang';
@@ -20,6 +22,9 @@ const AMOUNT_FRACTION_DIGITS = 2;
 
 interface OwnProps {
   block: PerpsFundingBlock;
+  isSwapDisabled: boolean;
+  /** The requirements are being estimated anew for a changed amount, so the amount to buy is not known yet */
+  isUpdating?: boolean;
 }
 
 type PerpsFundingBlock = {
@@ -27,30 +32,32 @@ type PerpsFundingBlock = {
   description: string;
   /** The text of the main button of the form */
   buttonText: string;
-  action: 'receive' | 'swap';
+  action: 'receive' | 'buy';
+  buyUsdc?: string;
   tokenId: string;
   tokenSymbol: string;
 };
 
-function FundingNotice({ block }: OwnProps) {
-  const { openReceiveModal, startSwap } = getActions();
+function FundingNotice({ block, isSwapDisabled, isUpdating }: OwnProps) {
+  const shouldReceive = block.action === 'receive' || isSwapDisabled;
+  const { openReceiveModal, startTokenTrade } = getActions();
   const lang = useLang();
 
   const handleAction = useLastCallback(() => {
-    if (block.action === 'receive') {
+    if (shouldReceive) {
       openReceiveModal({ chain: ARBITRUM.chain });
     } else {
-      startSwap({ tokenOutId: block.tokenId });
+      startTokenTrade({ tokenId: block.tokenId, direction: 'buy', buyUsdc: block.buyUsdc });
     }
   });
 
-  const labelKey = block.action === 'receive' ? 'PerpsReceiveToken' : 'Buy %token%';
+  const labelKey = shouldReceive ? 'PerpsReceiveToken' : 'Buy %token%';
 
   return (
     <TradeNotice
       title={block.title}
       message={block.description}
-      actionTitle={lang(labelKey, { token: block.tokenSymbol })}
+      actionTitle={shouldReceive || !isUpdating ? lang(labelKey, { token: block.tokenSymbol }) : undefined}
       onActionClick={handleAction}
     />
   );
@@ -67,35 +74,41 @@ export function getPerpsFundingBlock(
   funding: ApiPerpsFundingRequirements,
   currency: PerpsCurrency,
   isEdit: boolean,
+  requiredUsdc?: string,
+  walletBalance = funding.usdcBalance,
 ): PerpsFundingBlock | undefined {
   if (!funding.needsUsdc && !funding.needsEth) return undefined;
 
   // A wallet without ETH pays the network fee in USDC, so buying only the deposit would leave the fee unpaid
-  const minUsdc = formatAmountRoundedUp(Big(funding.requiredUsdc).plus(funding.requiredGasUsdc));
+  const minimum = Big(funding.requiredUsdc).plus(funding.requiredGasUsdc);
+  const required = requiredUsdc && minimum.lt(requiredUsdc) ? requiredUsdc : minimum.toFixed();
+  const minUsdc = formatAmountRoundedUp(required);
+  const buyUsdc = funding.needsUsdc ? getPerpsUsdcShortfall(required, walletBalance) : undefined;
   const feeEth = formatAmountRoundedUp(funding.requiredEth);
-  const isWalletEmpty = !isEdit && Big(funding.usdcBalance).eq(0) && Big(funding.ethBalance).eq(0);
 
-  if (funding.needsUsdc && (isWalletEmpty || funding.needsEth)) {
+  if (!buyUsdc && !funding.needsEth) return undefined;
+
+  if (buyUsdc && funding.needsEth) {
     return {
       title: lang('PerpsFundingMissingTitle'),
-      description: funding.needsEth
-        ? lang('$perps_funding_missing', { minUSDC: minUsdc, feeETH: feeEth }) as string
-        : lang('$perps_funding_usdc', { minUSDC: minUsdc }) as string,
+      description: lang('$perps_funding_missing', { minUSDC: minUsdc, feeETH: feeEth }) as string,
       buttonText: lang('Not Enough Funds'),
-      action: 'receive',
+      action: 'buy',
+      buyUsdc,
       tokenId: ARBITRUM_USDC_MAINNET.tokenId,
       tokenSymbol: ARBITRUM_USDC_MAINNET.symbol,
     };
   }
 
-  if (funding.needsUsdc) {
+  if (buyUsdc) {
     return {
       title: lang('$not_enough_symbol_lowercase', { symbol: ARBITRUM_USDC_MAINNET.symbol }) as string,
       description: lang(isEdit ? '$perps_funding_usdc_increase' : '$perps_funding_usdc', {
         minUSDC: minUsdc,
       }) as string,
       buttonText: lang('Not Enough %symbol%', { symbol: ARBITRUM_USDC_MAINNET.symbol }) as string,
-      action: 'swap',
+      action: 'buy',
+      buyUsdc,
       tokenId: ARBITRUM_USDC_MAINNET.tokenId,
       tokenSymbol: ARBITRUM_USDC_MAINNET.symbol,
     };
@@ -105,7 +118,7 @@ export function getPerpsFundingBlock(
     title: lang('PerpsFundingGasTitle'),
     description: lang('$perps_funding_gas', {
       feeETH: feeEth,
-      feeFiat: formatPerpsMoneyRounded(funding.requiredEthUsd, currency),
+      feeFiat: isolateLtr(lang, formatPerpsMoneyRounded(funding.requiredEthUsd, currency)),
     }) as string,
     buttonText: lang('Not Enough %symbol%', { symbol: ARBITRUM.symbol }) as string,
     action: 'receive',

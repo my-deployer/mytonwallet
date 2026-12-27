@@ -15,8 +15,7 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
     private let isAccountSwitchingAllowed: Bool
     /// A line under the token fields that says why this swap opened
     private let notice: String?
-    /// Whether a swap went out from this screen, even one that may not have completed
-    public private(set) var isSwapSent = false
+    private let dismissal = SwapDismissal()
     private var tradeModel: TokenTradeModel?
     private var tradeMenuInteraction: ContextMenuInteraction?
     
@@ -35,6 +34,7 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
     }
     private let bottomButtonBackgroundView = EdgeGradientView()
     private var bottomButtonBackgroundBottomConstraint: NSLayoutConstraint?
+    private var keyboardFrameBeforeConfirmation: CGRect?
     private var isKeyboardVisible = false
     private var keyboardFrameInScreen: CGRect?
     private weak var keyboardScreen: UIScreen?
@@ -50,10 +50,11 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
     public init(
         accountContext: AccountContext,
         defaults: ApiSwapDefaults,
-        defaultSellingAmount: Double? = nil,
+        defaultSellingAmount: MDouble? = nil,
         defaultBuyingAmount: Double? = nil,
         isAccountSwitchingAllowed: Bool = true,
         tradeDirection: TokenTradeDirection? = nil,
+        buyUsdc: String? = nil,
         notice: String? = nil
     ) {
         self._account = accountContext
@@ -69,12 +70,19 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
         )
         if let tradeDirection, let token = tradeDirection == .buy ? swapModel.input.buyingToken : swapModel.input.sellingToken {
             self.tradeModel = TokenTradeModel(swap: swapModel, direction: tradeDirection, token: token, accountContext: _account)
+            if let buyUsdc {
+                tradeModel?.prefillUsdc(buyUsdc, preferCard: defaults.preferCard == true)
+            }
         }
         WalletCoreData.add(eventObserver: self)
     }
     
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    public func makeDismissalHandler(_ onDismiss: @escaping (Bool) -> Void) -> () -> Void {
+        { [dismissal] in dismissal.report(to: onDismiss) }
     }
     
     public override func viewDidLoad() {
@@ -97,6 +105,31 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
         }
         swapModel.refreshBalances()
         prepareBottomButtonForPresentation()
+    }
+
+    public override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        guard swapModel.isSubmitting, let continueButton,
+              let coordinator = transitionCoordinator, coordinator.isAnimated,
+              coordinator.viewController(forKey: .to) === self,
+              let frame = keyboardFrameBeforeConfirmation, frame.height > 0,
+              frame.width == view.bounds.width, frame.maxY == view.bounds.maxY else { return }
+
+        swapModel.input.focusInitialInput()
+        guard swapModel.input.sellingFocused else { return }
+
+        // The keyboard guide catches up after the pop starts. Reserve its space until the transition ends.
+        let spacer = UIView(frame: frame)
+        spacer.backgroundColor = view.backgroundColor
+        guard coordinator.animate(alongsideTransition: nil, completion: { [weak self] _ in
+            spacer.removeFromSuperview()
+            self?.continueButtonConstraint?.isActive = true
+        }) else { return }
+        view.insertSubview(spacer, belowSubview: bottomButtonContainer)
+        continueButtonConstraint?.isActive = false
+        continueButton.bottomAnchor.constraint(
+            equalTo: spacer.topAnchor, constant: -BottomButtonLayout.keyboardSpacing
+        ).isActive = true
     }
 
     public override func viewWillLayoutSubviews() {
@@ -237,6 +270,7 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
             bottomButtonContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         let continueButton = WButton(style: .primary)
+        continueButton.surfaceColor = .air.sheetBackground
         bottomButton = continueButton
         self.continueButton = continueButton
         continueButton.accessibilityIdentifier = "swap_continue"
@@ -255,6 +289,12 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
         observe { [weak self] in
             guard let self, let buttonPresentationController = self.buttonPresentationController else { return }
             buttonPresentationController.apply(swapModel.currentButtonConfiguration)
+            // Legacy UIKit fades the title during layout and can leave the previous pair or limit visible
+            if !IOS_26_MODE_ENABLED {
+                UIView.performWithoutAnimation {
+                    self.continueButton?.layoutIfNeeded()
+                }
+            }
         }
         
         let constraint = continueButton.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
@@ -340,12 +380,17 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
     }
     
     @objc func continuePressed() {
+        keyboardFrameBeforeConfirmation = keyboardIntersectsContent ? view.keyboardLayoutGuide.layoutFrame : nil
         view.endEditing(true)
 
         if let tradeModel, let currency = tradeModel.cardCurrency {
             guard tradeModel.canContinue else { return }
             if tradeModel.isBuying {
-                guard let vc = BuyWithCardVC(accountContext: _account, chain: tradeModel.token.chain, selectedCurrency: currency) else { return }
+                let amount = tradeModel.typedTokenAmount
+                let buyUsdc = tradeModel.token.isOnRampToken
+                    ? bigIntToDoubleString(amount.amount, decimals: amount.decimals) : nil
+                guard let vc = BuyWithCardVC(accountContext: _account, chain: tradeModel.token.chain,
+                                             selectedCurrency: currency, buyUsdc: buyUsdc) else { return }
                 navigationController?.pushViewController(vc, animated: true)
             } else {
                 AppActions.showTokenTradeOfframp(accountContext: _account, amount: tradeModel.typedTokenAmount, currency: currency)
@@ -377,7 +422,7 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
     }
 
     private var cexProviderDocuments: ProviderDocuments? {
-        guard let estimate = swapModel.estimateState.cexEstimate else { return nil }
+        guard let estimate = swapModel.estimateState.exchangeEstimate else { return nil }
         return ProviderDocuments(
             providerName: estimate.resolvedProviderName,
             termsOfUseUrl: URL.sanitizedHttpUrl(from: estimate.termsOfUseUrl),
@@ -432,16 +477,20 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
         authorizationPresenter: UIViewController? = nil
     ) async {
         guard !swapModel.isSubmitting else { return }
+        if swapModel.makeConfirmationSnapshot(payoutAddress: payoutAddress)?.estimateState.routeQuote != nil {
+            await startSwapRoute()
+            return
+        }
         guard let protectedAction = ProtectedAction.swap(
             model: swapModel,
             presentCrosschainResult: presentCrosschain,
             payoutAddress: payoutAddress,
-            // The flow can close before `execute` returns, and the sheet's dismissal reads this
-            onSubmitted: { [weak self] in self?.isSwapSent = true }
+            onSubmitted: { [dismissal] in dismissal.resolve(isSent: true) }
         ) else {
             swapLog.info("Swap confirmation is no longer available")
             return
         }
+        dismissal.beginConfirmation()
         swapModel.setStage(.confirming)
         let context = ExecutionContext(
             authorizationPresenter: authorizationPresenter ?? self,
@@ -453,7 +502,37 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
             swapModel.setStage(.complete)
         case .cancelled, .failed:
             swapModel.setStage(failureStage)
+            dismissal.resolve(isSent: false)
         }
+    }
+
+    /// The SDK keeps the authorization for the hops after the first, and the toast follows the route once the swap closes
+    private func startSwapRoute() async {
+        guard let snapshot = swapModel.makeConfirmationSnapshot(), let quote = snapshot.estimateState.routeQuote else {
+            swapLog.info("Swap route confirmation is no longer available")
+            return
+        }
+        let accountId = snapshot.account.id
+        let action = ProtectedAction.startSwapRoute(snapshot: snapshot, quote: quote) { [weak self] operation in
+            self?.closeSwap()
+            AppActions.followOperation(operation)
+        }
+        swapModel.setStage(.confirming)
+        OperationsPresentation.shared.beginStart(accountId: accountId)
+        let outcome = await ProtectedActionExecutor.execute(action, in: ExecutionContext(self))
+        OperationsPresentation.shared.endStart(accountId: accountId)
+        switch outcome {
+        case .completed, .partiallyCommitted, .indeterminate:
+            swapModel.setStage(.complete)
+        case .cancelled, .failed:
+            swapModel.setStage(.editing)
+        }
+    }
+
+    /// Closes the sheet the swap is in, as a swap that completed closes it
+    private func closeSwap() {
+        guard let navigationController, navigationController.presentingViewController != nil else { return }
+        navigationController.dismiss(animated: true)
     }
 
     private func updateLeftNavigationItem() {

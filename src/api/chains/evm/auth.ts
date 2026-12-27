@@ -1,4 +1,4 @@
-import { HDNodeWallet, Mnemonic, Wallet } from 'ethers';
+import { HDNodeWallet, Wallet } from 'ethers';
 
 import type {
   ApiAccountWithChain,
@@ -17,9 +17,8 @@ import { logDebugError } from '../../../util/logs';
 import { pause } from '../../../util/schedulers';
 import { fetchStoredAccount } from '../../common/accounts';
 import { getKnownAddressInfo } from '../../common/addresses';
-import { getMnemonic } from '../../common/mnemonic';
+import { getMnemonic, mnemonicToBip39Seed } from '../../common/mnemonic';
 import { bytesToHex } from '../../common/utils';
-import { isWalletDiscoveryRecoverableTransportError } from '../../errors';
 import { isValidAddress } from './address';
 import { EVM_DERIVATION_PATHS } from './constants';
 import { getWalletBalance, getWalletLastTransaction } from './wallet';
@@ -50,7 +49,7 @@ function createWalletFromPrivateKey(privateKeyBytes: Uint8Array): EvmWalletRaw {
 }
 
 function getWalletVariantForPath(
-  mnemonic: Mnemonic,
+  root: HDNodeWallet,
   pathTemplate: string,
   index: number,
   label?: string,
@@ -59,7 +58,7 @@ function getWalletVariantForPath(
     ? pathTemplate.replace('{index}', String(index))
     : pathTemplate;
 
-  const hdNode = HDNodeWallet.fromMnemonic(mnemonic, path);
+  const hdNode = root.derivePath(path);
   const privateKeyBytes = new Uint8Array(Buffer.from(hdNode.privateKey.slice(2), 'hex'));
 
   return {
@@ -93,7 +92,7 @@ export async function fetchPrivateKeyString(
 
     const derivation = account.byChain[chain]?.derivation;
 
-    const raw = await getRawWalletFromBip39Mnemonic(network, chain, mnemonic, derivation);
+    const raw = await getRawWalletFromBip39Seed(network, chain, mnemonicToBip39Seed(mnemonic), derivation);
 
     return bytesToHex(raw.privateKeyBytes);
   } catch (err) {
@@ -102,19 +101,18 @@ export async function fetchPrivateKeyString(
   }
 }
 
-export async function getWalletFromBip39Mnemonic(
+export async function getWalletFromBip39Seed(
   chain: EVMChain,
   network: ApiNetwork,
-  mnemonic: string[],
+  seed: Uint8Array,
   derivation?: ApiDerivation,
   shouldSkipDiscovery?: boolean,
 ): Promise<ApiEVMWallet[]> {
-  const phrase = mnemonic.join(' ');
-  const mnemonicObj = Mnemonic.fromPhrase(phrase);
+  const root = HDNodeWallet.fromSeed(seed);
 
   if (derivation) {
     const raw = getWalletVariantForPath(
-      mnemonicObj,
+      root,
       derivation.path,
       derivation.index,
       derivation.label,
@@ -128,7 +126,7 @@ export async function getWalletFromBip39Mnemonic(
     }];
   }
 
-  const raws = await pickBestWallets(network, chain, mnemonicObj, shouldSkipDiscovery);
+  const raws = await pickBestWallets(network, chain, root, shouldSkipDiscovery);
 
   return raws.map((raw) => ({
     address: raw.address,
@@ -188,7 +186,7 @@ export async function createSubWalletFromDerivation<C extends EVMChain>(
   const pathTemplate = derivation?.path ?? EVM_DERIVATION_PATHS[defaultLabel];
   const startIndex = derivation?.index ?? 0;
 
-  const mnemonicObj = Mnemonic.fromPhrase(mnemonic.join(' '));
+  const root = HDNodeWallet.fromSeed(mnemonicToBip39Seed(mnemonic));
 
   let offset = startIndex + 1;
   let scannedNonEmptyWallets = 0;
@@ -198,7 +196,7 @@ export async function createSubWalletFromDerivation<C extends EVMChain>(
   while (emptySubwallet === undefined) {
     const batch = Array.from({ length: SETTINGS_MULTIWALLET_BY_PATH_COUNT }, (_, indexInBatch) =>
       getWalletVariantForPath(
-        mnemonicObj,
+        root,
         pathTemplate,
         offset + indexInBatch,
         derivation?.label ?? defaultLabel,
@@ -245,22 +243,20 @@ export async function createSubWalletFromDerivation<C extends EVMChain>(
   };
 }
 
-async function getRawWalletFromBip39Mnemonic(
+async function getRawWalletFromBip39Seed(
   network: ApiNetwork,
   chain: EVMChain,
-  mnemonic: string[],
+  seed: Uint8Array,
   derivation?: ApiDerivation,
   shouldSkipDiscovery?: boolean,
 ): Promise<EvmWalletRaw> {
-  const phrase = mnemonic.join(' ');
-
-  const mnemonicObj = Mnemonic.fromPhrase(phrase);
+  const root = HDNodeWallet.fromSeed(seed);
 
   if (derivation) {
-    return getWalletVariantForPath(mnemonicObj, derivation.path, derivation.index, derivation.label);
+    return getWalletVariantForPath(root, derivation.path, derivation.index, derivation.label);
   }
 
-  return await pickBestWallet(network, chain, mnemonicObj, shouldSkipDiscovery);
+  return await pickBestWallet(network, chain, root, shouldSkipDiscovery);
 }
 
 /**
@@ -269,10 +265,10 @@ async function getRawWalletFromBip39Mnemonic(
 async function pickBestWallets(
   network: ApiNetwork,
   chain: EVMChain,
-  mnemonic: Mnemonic,
+  root: HDNodeWallet,
   shouldSkipDiscovery?: boolean,
 ): Promise<EvmWalletRaw[]> {
-  const variants = getWalletVariantsByPath(mnemonic);
+  const variants = getWalletVariantsByPath(root);
 
   const defaultWallet = variants.find((v) => v.path === EVM_DERIVATION_PATHS.default);
   if (!defaultWallet) {
@@ -283,43 +279,31 @@ async function pickBestWallets(
     return [defaultWallet];
   }
 
-  try {
-    const withBalances = await Promise.all(
-      variants.map(async (v) => ({
-        ...v,
-        balance: await getWalletBalance(chain, network, v.address),
-      })),
-    );
+  const withBalances = await Promise.all(
+    variants.map(async (v) => ({
+      ...v,
+      balance: await getWalletBalance(chain, network, v.address),
+    })),
+  );
 
-    const withPositive = withBalances.filter((v) => v.balance > 0n);
+  const withPositive = withBalances.filter((v) => v.balance > 0n);
 
-    if (withPositive.length > 0) {
-      return withPositive.map(({ balance, ...v }) => v);
-    }
-
-    return [defaultWallet];
-  } catch (err) {
-    if (!isWalletDiscoveryRecoverableTransportError(err)) throw err;
-
-    logDebugError(`evm:${chain}:pickBestWallets`, err);
-    return [defaultWallet];
+  if (withPositive.length > 0) {
+    return withPositive.map(({ balance, ...v }) => v);
   }
+
+  return [defaultWallet];
 }
 
-function getWalletVariantsByPath(
-  mnemonic: Mnemonic,
-  count: number = MULTIWALLET_BY_PATH_DEFAULT_COUNT,
-  offset: number = 0,
-): EvmWalletRaw[] {
+function getWalletVariantsByPath(root: HDNodeWallet): EvmWalletRaw[] {
   return Object.entries(EVM_DERIVATION_PATHS).flatMap(([label, pathTemplate]) => {
     const hasIndexPlaceholder = pathTemplate.includes('{index}');
-    const iterations = hasIndexPlaceholder ? count : 1;
+    const iterations = hasIndexPlaceholder ? MULTIWALLET_BY_PATH_DEFAULT_COUNT : 1;
 
     const acc: EvmWalletRaw[] = [];
 
-    for (let i = 0; i < iterations; i++) {
-      const index = offset + i;
-      acc.push(getWalletVariantForPath(mnemonic, pathTemplate, index, label));
+    for (let index = 0; index < iterations; index++) {
+      acc.push(getWalletVariantForPath(root, pathTemplate, index, label));
     }
 
     return acc;
@@ -329,10 +313,10 @@ function getWalletVariantsByPath(
 export async function pickBestWallet(
   network: ApiNetwork,
   chain: EVMChain,
-  mnemonic: Mnemonic,
+  root: HDNodeWallet,
   shouldSkipDiscovery?: boolean,
 ): Promise<EvmWalletRaw> {
-  const variants = getWalletVariantsByPath(mnemonic);
+  const variants = getWalletVariantsByPath(root);
 
   const defaultWallet
     = variants.find((v) => v.path === EVM_DERIVATION_PATHS.default)!;

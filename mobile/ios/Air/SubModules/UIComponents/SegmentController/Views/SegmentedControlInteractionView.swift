@@ -139,7 +139,7 @@ final class SegmentedControlInteractionView: UIView, UIGestureRecognizerDelegate
             triggers: menuTriggers,
             sourcePortal: contextMenuProvider.sourcePortal,
             // Keep the activation view's geometry stable while its contents shrink. The same view
-            // supplies the context-menu anchor and backdrop cutout, so transforming the view itself
+            // supplies the context-menu anchor and the replica's mask, so transforming the view itself
             // would make a long-press menu hug it more tightly than a tap-opened menu.
             pressAnimation: .default(transformMode: .sublayerTransform),
             activationViewProvider: { [weak segmentedControl] _ in

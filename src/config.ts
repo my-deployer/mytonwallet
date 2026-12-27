@@ -14,18 +14,23 @@ import type { TOKEN_CARD_COLORS } from './components/main/helpers/cardColors';
 import type { AutolockValueType, LangCode, LangItem } from './global/types';
 
 import { parseAgentOverride } from './util/agent/agentOverride';
+import { baseUrl as tinyAsrBaseUrl } from './api/dictation/catalog.json';
 
 export const APP_ENV = process.env.APP_ENV || 'production';
 
-export const IS_GRAM_WALLET = process.env.IS_GRAM_WALLET === '1';
-export const APP_NAME = process.env.APP_NAME || (IS_GRAM_WALLET ? 'Gram Wallet' : 'My Wallet');
+export const IS_GRAMWALLET = process.env.IS_GRAMWALLET === '1';
+export const APP_NAME = process.env.APP_NAME || (IS_GRAMWALLET ? 'Gram Wallet' : 'My Wallet');
 export const APP_VERSION = process.env.APP_VERSION!;
+
+// The SDK storage version (`stateVersion`) from which a client may start without asking for the password. Below it a
+// storage migration that needs the secrets is pending. Keep in sync with `Config.swift` and `WSecureStorage.kt`
+export const MIN_STORAGE_VERSION_FOR_AUTH_BYPASS = 24;
 // Identifies the JS bundle itself, which ships and updates separately from the app around it.
 export const SDK_BUILD_STAMP = process.env.SDK_BUILD_STAMP || 'unstamped';
 export const APP_COMMIT_HASH = process.env.APP_COMMIT_HASH!;
 export const APP_ENV_MARKER = APP_ENV === 'staging' ? 'Beta' : APP_ENV === 'development' ? 'Dev' : undefined;
-export const EXTENSION_NAME = IS_GRAM_WALLET ? 'Gram Wallet' : 'My Wallet • Crypto & Web3';
-export const EXTENSION_DESCRIPTION = IS_GRAM_WALLET
+export const EXTENSION_NAME = IS_GRAMWALLET ? 'Gram Wallet' : 'My Wallet • Crypto & Web3';
+export const EXTENSION_DESCRIPTION = IS_GRAMWALLET
   ? 'Set up your own Gram Wallet on The Open Network'
   : 'Self-custodial wallet for Bitcoin, Ethereum, Solana, TON & more. '
     + 'Connect to dapps, track your portfolio, swap tokens and buy crypto.';
@@ -54,8 +59,8 @@ export const IS_HEADLESS = process.env.IS_HEADLESS === '1';
 
 export const ELECTRON_HOST_URL = 'https://dumb-host';
 export const INACTIVE_MARKER = '[Inactive]';
-export const PRODUCTION_URL = IS_GRAM_WALLET ? 'https://wallet.ton.org' : 'https://web.mywallet.io';
-export const BETA_URL = IS_GRAM_WALLET ? 'https://beta.wallet.ton.org' : 'https://beta.mywallet.io';
+export const PRODUCTION_URL = IS_GRAMWALLET ? 'https://wallet.ton.org' : 'https://web.mywallet.io';
+export const BETA_URL = IS_GRAMWALLET ? 'https://beta.wallet.ton.org' : 'https://beta.mywallet.io';
 // Beta desktop auto-update feed base. This is BOTH the staging gate poll base and the value baked
 // into app-update.yml by the generic electron-builder provider - the two must agree.
 export const BETA_UPDATE_URL = 'https://s3.mywallet.io/public/desktop-beta';
@@ -68,13 +73,19 @@ export const LEGACY_APP_HOSTS = ['mytonwallet.app'];
 // the wallet context (addresses included) and open it in the in-app iframe browser - where the site renders blank
 // under `X-Frame-Options: Deny`. `utm_source` attributes the migrated traffic.
 export const NEW_APP_URL = `${PRODUCTION_URL}?utm_source=legacy_web`;
-export const APP_INSTALL_URL = IS_GRAM_WALLET ? 'https://get.gramwallet.io/' : 'https://get.mywallet.io/';
+export const APP_INSTALL_URL = IS_GRAMWALLET ? 'https://get.gramwallet.io/' : 'https://get.mywallet.io/';
+export const APP_STORE_URL = IS_GRAMWALLET
+  ? 'https://gramwallet.io/ios-store'
+  : 'https://get.mywallet.io/ios-store';
+export const GOOGLE_PLAY_URL = IS_GRAMWALLET
+  ? 'https://gramwallet.io/android-store'
+  : 'https://get.mywallet.io/android-store';
 export const APP_REPO_URL = 'https://github.com/mytonwallet-org/mytonwallet';
 export const SELF_UNIVERSAL_HOST_URL = 'https://my.tt';
-export const APP_WEBSITE_URL = IS_GRAM_WALLET ? 'https://gramwallet.io' : 'https://mywallet.io';
+export const APP_WEBSITE_URL = IS_GRAMWALLET ? 'https://gramwallet.io' : 'https://mywallet.io';
 // The static asset host, not the website: site rebuilds do not preserve paths the app links to. The TON Connect
 // wallets-list points at the same files.
-export const APP_ICON_URL = IS_GRAM_WALLET
+export const APP_ICON_URL = IS_GRAMWALLET
   ? 'https://static.gramwallet.io/gramwallet/icon-288.png'
   : 'https://static.mywallet.io/mywallet/icon-288.png';
 
@@ -145,11 +156,12 @@ export const MAX_PRICE_IMPACT_VALUE = 5;
 export const GLOBAL_STATE_CACHE_DISABLED = false;
 // Gram Wallet Web serves the existing wallet.ton.org population, so it must keep reading
 // the storage keys the users' state is saved under - changing them would orphan it.
-export const GLOBAL_STATE_CACHE_KEY = IS_GRAM_WALLET
+export const GLOBAL_STATE_CACHE_KEY = IS_GRAMWALLET
   ? 'tonwallet-global-state'
   : IS_EXPLORER
     ? 'explorer-global-state'
     : 'mytonwallet-global-state';
+export const TOKEN_MIGRATION_JOURNAL_KEY = `${GLOBAL_STATE_CACHE_KEY}:token-id-migration`;
 
 export const ANIMATION_LEVEL_MIN = 0;
 export const ANIMATION_LEVEL_MED = 1;
@@ -215,15 +227,13 @@ export const UTXO_TESTNET_RPC_URL = process.env.UTXO_TESTNET_RPC_URL || 'https:/
 export const FRACTION_DIGITS = 9;
 export const SHORT_FRACTION_DIGITS = 2;
 
-export const MAX_PUSH_NOTIFICATIONS_ACCOUNT_COUNT = 3;
-
 export const SUPPORT_USERNAME = 'mysupport';
 export const SUPPORT_URL = `https://t.me/${SUPPORT_USERNAME}`;
-export const MW_NEWS_CHANNEL_NAME: Partial<Record<LangCode, string>> = {
+export const MYWALLET_NEWS_CHANNEL_NAME: Partial<Record<LangCode, string>> = {
   en: 'MyWalletEng',
   ru: 'MyWalletRus',
 };
-export const MW_TIPS_CHANNEL_NAME: Partial<Record<LangCode, string>> = {
+export const MYWALLET_TIPS_CHANNEL_NAME: Partial<Record<LangCode, string>> = {
   en: 'MyWalletTips',
   ru: 'MyWalletTipsRu',
 };
@@ -233,27 +243,29 @@ export const NFT_MARKETPLACE_TITLES: Record<ApiNftMarketplace, string> = {
   opensea: 'OpenSea',
 };
 // The release repository of Gram Wallet accepts only this exact host in the CSP
-export const MW_STATIC_BASE_URL = IS_GRAM_WALLET ? 'https://static.mytonwallet.org' : 'https://static.mywallet.io';
-export const MW_CARDS_BASE_URL = `${MW_STATIC_BASE_URL}/cards/v2/cards/`;
-export const MW_CARDS_MINT_BASE_URL = `${MW_STATIC_BASE_URL}/mint-cards/`;
+export const MYWALLET_STATIC_BASE_URL = IS_GRAMWALLET ? 'https://static.mytonwallet.org' : 'https://static.mywallet.io';
+export const MYWALLET_CARDS_FALLBACK_BASE_URL = `${MYWALLET_STATIC_BASE_URL}/cards/v2/cards/`;
+export const MYWALLET_CARD_IMAGES_HOST_URL = IS_GRAMWALLET ? MYWALLET_STATIC_BASE_URL : 'https://card-images.mywallet.io';
+export const MYWALLET_CARDS_BASE_URL = `${MYWALLET_CARD_IMAGES_HOST_URL}/cards/v2/cards/`;
+export const MYWALLET_CARDS_MINT_BASE_URL = `${MYWALLET_STATIC_BASE_URL}/mint-cards/`;
 // Every outbound link the app puts in front of a user follows its brand. The blog and the help center stay on the
 // My Wallet domain for all brands, since that is the only place they are published (Air links them the same way).
-export const APP_PROMO_URL = IS_GRAM_WALLET ? 'https://gramwallet.io/' : 'https://mywallet.io/';
-export const APP_WEBSITE_HOST = IS_GRAM_WALLET ? 'gramwallet.io' : 'mywallet.io';
-export const APP_TERMS_OF_USE_URL = IS_GRAM_WALLET
+export const APP_PROMO_URL = IS_GRAMWALLET ? 'https://gramwallet.io/' : 'https://mywallet.io/';
+export const APP_WEBSITE_HOST = IS_GRAMWALLET ? 'gramwallet.io' : 'mywallet.io';
+export const APP_TERMS_OF_USE_URL = IS_GRAMWALLET
   ? 'https://gramwallet.io/terms-of-use/'
   : 'https://mywallet.io/terms-of-use';
-export const APP_PRIVACY_POLICY_URL = IS_GRAM_WALLET
+export const APP_PRIVACY_POLICY_URL = IS_GRAMWALLET
   ? 'https://gramwallet.io/privacy-policy/'
   : 'https://mywallet.io/privacy-policy';
 // Increasing it asks every user to accept the third-party provider terms again
 export const THIRD_PARTY_PROVIDERS_TERMS_VERSION = 1;
 // Increasing it asks every user to accept the Futures risks again before the next opening, increase or leverage change
 export const FUTURES_TERMS_VERSION = 1;
-export const APP_THIRD_PARTY_PROVIDERS_URL = IS_GRAM_WALLET
+export const APP_THIRD_PARTY_PROVIDERS_URL = IS_GRAMWALLET
   ? 'https://gramwallet.io/third-party-providers/'
   : 'https://mywallet.io/third-party-providers/';
-export const MY_WALLET_BLOG: Partial<Record<LangCode, string>> = {
+export const MYWALLET_BLOG: Partial<Record<LangCode, string>> = {
   en: 'https://mywallet.io/en/blog/',
   ru: 'https://mywallet.io/ru/blog/',
 };
@@ -262,6 +274,9 @@ export const MULTISEND_DAPP_URL = process.env.MULTISEND_DAPP_URL || 'https://mul
 export const PORTFOLIO_DAPP_URL = process.env.PORTFOLIO_DAPP_URL || 'https://portfolio.mywallet.io/';
 export const PORTFOLIO_API_URL = process.env.PORTFOLIO_API_URL || 'https://api-portfolio.mywallet.io/api';
 export const AGENT_API_URL = process.env.AGENT_API_URL || 'https://agent.mywallet.io/api';
+export const IS_TINY_ASR_SUPPORTED = !IS_EXTENSION && !IS_TELEGRAM_APP && !IS_EXPLORER && !IS_HEADLESS
+  && (!IS_GRAMWALLET || IS_AIR_APP) && process.env.NO_EXTRA_FEATURES !== '1';
+export const TINY_ASR_MODELS_URL = IS_TINY_ASR_SUPPORTED ? tinyAsrBaseUrl : '';
 export const AGENT_OVERRIDE = parseAgentOverride(process.env.AGENT_OVERRIDE);
 
 export const NFT_MARKETPLACE_URL = 'https://opensea.io/';
@@ -285,6 +300,7 @@ export const SUBPROJECT_URL_MASK = 'https://*.mywallet.io';
 export const CEX_WAITING_DEADLINE = 3 * 60 * 60 * 1000; // 3 hours
 export const CHANGELLY_TRACKING_URL = 'https://changelly.com/track/';
 export const NEAR_INTENTS_EXPLORER_URL = 'https://explorer.near-intents.org/transactions/';
+export const RELAY_EXPLORER_URL = 'https://relay.link/transaction/';
 
 export const PROXY_HOSTS = process.env.PROXY_HOSTS;
 
@@ -292,7 +308,7 @@ export const TINY_TRANSFER_MAX_COST = 0.01;
 export const TOKEN_CHANGE_THRESHOLDS = [0, 0.5, 1, 2, 5];
 export const DEFAULT_TOKEN_CHANGE_THRESHOLD = 2;
 
-export const IMAGE_CACHE_NAME = IS_EXPLORER ? 'explorer-image' : 'mtw-image';
+export const IMAGE_CACHE_NAME = IS_EXPLORER ? 'explorer-image' : 'mywallet-image';
 
 export const LANG_LIST: LangItem[] = [{
   langCode: 'en',
@@ -382,12 +398,16 @@ export const NO_UTXO = process.env.NO_UTXO === '1';
  */
 export const NO_EXTRA_FEATURES = process.env.NO_EXTRA_FEATURES === '1';
 export const NO_LEDGER = process.env.NO_LEDGER === '1';
-// Gram Wallet's web and extension builds leave Futures out, while its native apps follow `enabledFeatures`
-export const IS_PERPS_SUPPORTED = !NO_EXTRA_FEATURES && !NO_EVM && (!IS_GRAM_WALLET || IS_AIR_APP) && !IS_EXPLORER;
+export const IS_PERPS_SUPPORTED = !NO_EXTRA_FEATURES && !NO_EVM && !IS_EXPLORER;
+export const IS_YEAR_RECAP_SUPPORTED = !NO_EXTRA_FEATURES && !IS_EXPLORER;
 /** Hyperliquid `/info`. Position and activity reads call it directly; the host rate-limits by IP. */
 export const HYPERLIQUID_INFO_URL = process.env.HYPERLIQUID_INFO_URL || 'https://api.hyperliquid.xyz/info';
 /** Hyperliquid WebSocket API, which streams the order books of the markets an order form prices. */
 export const HYPERLIQUID_WS_URL = new URL('/ws', HYPERLIQUID_INFO_URL).href.replace(/^http/, 'ws');
+/** 1Click `/status`, which a Futures deposit reads directly, so that its address is not taken on the backend's word. */
+export const NEAR_INTENTS_STATUS_URL = 'https://1click.chaindefuser.com/v0/status';
+/** The receiver of the Gram Wallet production web and extension builds refuses a CSP that lists 1Click */
+export const IS_NEAR_INTENTS_DEPOSIT_SUPPORTED = IS_AIR_APP || !IS_GRAMWALLET || !IS_PRODUCTION;
 export const VALIDATION_PERIOD_MS = 65_536_000; // 18.2 h.
 export const ONE_TON = 1_000_000_000n;
 export const DEFAULT_FEE = 15_000_000n; // 0.015 TON
@@ -425,7 +445,7 @@ export const MIN_ACTIVE_STAKING_REWARDS = 100_000_000n; // 0.1 MY
 export const STAKING_POSITION_ID_PREFIX = 'staking-';
 
 export const TONCONNECT_PROTOCOL_VERSION = 2;
-export const TONCONNECT_WALLET_JSBRIDGE_KEY = IS_GRAM_WALLET ? 'gramwallet' : 'mytonwallet';
+export const TONCONNECT_WALLET_JSBRIDGE_KEY = IS_GRAMWALLET ? 'gramwallet' : 'mytonwallet';
 export const EMBEDDED_DAPP_BRIDGE_CHANNEL = 'embedded-dapp-bridge';
 
 export const NFT_FRAGMENT_COLLECTIONS = [
@@ -435,9 +455,9 @@ export const NFT_FRAGMENT_COLLECTIONS = [
 export const NFT_FRAGMENT_GIFT_IMAGE_TO_URL_REGEX = /^https?:\/\/nft\.(fragment\.com\/gift\/[\w-]+-\d+)\.\w+$/i;
 export const TELEGRAM_GIFTS_SUPER_COLLECTION = 'super:telegram-gifts';
 
-export const MW_CARDS_WEBSITE = 'https://cards.mytonwallet.io';
+export const MYWALLET_CARDS_WEBSITE = 'https://cards.mytonwallet.io';
 export const TEST_CARD_RESERVE_ADDRESS = 'EQBZ_a1Jzr-HQCXsMN1JTSzdrh0aGHJ1V5BchkSq5a9kYol2';
-export const MW_CARDS_COLLECTION = 'EQCQE2L9hfwx1V8sgmF9keraHx1rNK9VmgR1ctVvINBGykyM';
+export const MYWALLET_CARDS_COLLECTION = 'EQCQE2L9hfwx1V8sgmF9keraHx1rNK9VmgR1ctVvINBGykyM';
 
 export const TON_DNS_RENEWAL_WARNING_DAYS = 14;
 export const TON_DNS_RENEWAL_NFT_WARNING_DAYS = 30;
@@ -933,11 +953,13 @@ export const SWAP_DEX_LABELS: Record<ApiSwapDexLabel, string> = {
   ston: 'STON.fi',
 };
 
-export const ACTIVE_TAB_STORAGE_KEY = IS_GRAM_WALLET
+export const ACTIVE_TAB_STORAGE_KEY = IS_GRAMWALLET
   ? 'tw-active-tab'
   : IS_EXPLORER
     ? 'explorer-active-tab'
     : 'mtw-active-tab';
+
+export const WALLET_STORAGE_MARK_KEY = 'mtw-wallet-in-file';
 
 // All are repeated in `public/storageEngineGuard.js`, which runs before the bundle and cannot import them
 export const IDB_ENGINE_STORAGE_KEY = 'mtw-idb-engine';
@@ -949,7 +971,7 @@ export const INDEXED_DB_NAME = IS_EXPLORER ? 'explorer-keyval-store' : 'keyval-s
 export const INDEXED_DB_STORE_NAME = 'keyval';
 
 export const WINDOW_PROVIDER_CHANNEL = 'windowProvider';
-export const WINDOW_PROVIDER_PORT = `${IS_GRAM_WALLET ? 'GramWallet' : 'MyWallet'}_popup_reversed`;
+export const WINDOW_PROVIDER_PORT = `${IS_GRAMWALLET ? 'GramWallet' : 'MyWallet'}_popup_reversed`;
 
 export const DEFAULT_PRICE_CURRENCY = 'USD';
 export const CURRENCIES: Record<
@@ -984,6 +1006,7 @@ export const CURRENCIES: Record<
     decimals: 2,
     amountDecimals: 0,
     shortSymbol: '₽',
+    shortSymbolPosition: 'end',
     fallbackRate: '84.49824600',
   },
   CNY: {
@@ -1019,6 +1042,9 @@ export const DEFAULT_RETRIES = 3;
 export const DEFAULT_ERROR_PAUSE = 500;
 
 export const BROWSER_HISTORY_LIMIT = 10;
+
+/** The numbers of the newest activities a menu of a short Activity offers, as Activity on the iOS wallet screen */
+export const ACTIVITY_PREVIEW_LIMITS = [1, 3, 5, 10, 30];
 
 export const NFT_BATCH_SIZE = 4;
 export const NOTCOIN_VOUCHERS_ADDRESS = 'EQDmkj65Ab_m0aZaW8IpKw4kYqIgITw_HRstYEkVQ6NIYCyW';
@@ -1118,7 +1144,7 @@ export const STAKED_TOKEN_IDS = new Set([
 ]);
 
 export const DEFAULT_OUR_SWAP_FEE = 0.875;
-export const MW_AGGREGATOR_QUERY_ID = '4246015164496276000';
+export const MYWALLET_AGGREGATOR_QUERY_ID = '4246015164496276000';
 
 export const DEFAULT_STAKING_STATE: ApiLiquidStakingState = {
   type: 'liquid',
@@ -1236,6 +1262,9 @@ export const MFA_EXTENSION_CODE_HASH = '701eede652337f699550cc51cb15263259aae6fc
 export const MFA_RECOVERY_FINISH_MARGIN_SEC = 60;
 // Keep enough gas for the finish cascade: clearing the countdown alone must not look like successful removal
 export const MFA_RECOVERY_GAS_THRESHOLD = 20000000n;
+
+/** A feature the backend turns on by its name in `enabledFeatures`; one it does not name stays hidden */
+export type BackendFeature = 'mobileStoreLinks';
 
 export function getIsFuturesEnabled(enabledFeatures?: string[]) {
   return IS_PERPS_SUPPORTED && (enabledFeatures?.includes('futures') ?? false);

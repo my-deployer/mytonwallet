@@ -7,7 +7,7 @@ let mockReconnect: () => void;
 let mockIsGramWallet = true;
 jest.mock('../../../config', () => ({
   ...jest.requireActual('../../../config'),
-  get IS_GRAM_WALLET() { return mockIsGramWallet; },
+  get IS_GRAMWALLET() { return mockIsGramWallet; },
 }));
 jest.mock('../../../util/PostMessageConnector', () => ({
   createConnector: () => ({ init: mockInit, request: mockRequest }),
@@ -90,6 +90,22 @@ it('restores once, then awaits durable resume on every reconnect', async () => {
   expect(mockRequest.mock.calls.filter(([request]) => (
     request.name === 'resumeCurrentAccountAfterWorkerStart'
   ))).toHaveLength(1);
+});
+
+it.each([true, false])('reconnects with current display settings (Gram Wallet: %s)', async (isGramWallet) => {
+  mockIsGramWallet = isGramWallet;
+  const connector = loadConnector();
+  connector.initApi(jest.fn(), { langCode: 'en', baseCurrency: 'USD' }, () => ({
+    current: descriptor,
+    preferences: { langCode: 'zh-Hant', baseCurrency: 'TON' },
+  }));
+  await connector.callApiWithThrow('waitDataPreload');
+  mockReconnect();
+  await connector.callApiWithThrow('waitDataPreload');
+  expect(mockInit.mock.calls.map(([args]) => args)).toEqual([
+    { langCode: 'en', baseCurrency: 'USD' },
+    { langCode: 'zh-Hant', baseCurrency: 'TON' },
+  ]);
 });
 
 it('retries a lost resume acknowledgment and ignores the retired attempt', async () => {
@@ -188,7 +204,7 @@ it('does not let an old initialization mark its replacement restored', async () 
   ))).toHaveLength(1);
 });
 
-it('preserves My Wallet direct initialization without the Gram restore contract', async () => {
+it('preserves My Wallet direct initialization without the Gram Wallet restore contract', async () => {
   mockIsGramWallet = false;
   const connector = loadConnector();
   connector.initApi(jest.fn(), {});
@@ -205,7 +221,7 @@ it('preserves My Wallet direct initialization without the Gram restore contract'
   expect(mockRequest.mock.calls.map(([request]) => request.name)).toEqual(Array(3).fill('resetAccounts'));
 });
 
-it('preserves non-extension initialization without the Gram restore contract', async () => {
+it('preserves non-extension initialization without the Gram Wallet restore contract', async () => {
   process.env.IS_EXTENSION = '';
   const connector = loadConnector();
   connector.initApi(jest.fn(), {});

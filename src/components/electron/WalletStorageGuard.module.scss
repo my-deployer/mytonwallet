@@ -1,0 +1,16 @@
+.path {
+  user-select: text;
+
+  max-width: 26rem;
+  margin: 1rem 1rem 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--border-radius-default);
+
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  color: var(--color-black);
+  text-align: start;
+  overflow-wrap: anywhere;
+
+  background-color: var(--color-background-second);
+}

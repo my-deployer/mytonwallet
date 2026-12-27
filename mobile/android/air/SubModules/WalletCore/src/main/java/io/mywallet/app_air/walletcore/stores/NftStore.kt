@@ -9,7 +9,7 @@ import io.mywallet.app_air.walletcontext.cacheStorage.WCacheStorage
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.models.MCollectionTab
 import io.mywallet.app_air.walletcontext.utils.ensureMainThread
-import io.mywallet.app_air.walletcore.MW_CARDS_COLLECTION
+import io.mywallet.app_air.walletcore.MYWALLET_CARDS_COLLECTION
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.helpers.shouldHideNft
@@ -18,6 +18,7 @@ import io.mywallet.app_air.walletcore.models.NftCollection
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiNft
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
+import io.mywallet.app_air.walletcore.moshi.api.ApiUpdate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -44,9 +45,24 @@ object NftStore : IStore {
     private val cachedHasUnverifiedNfts = ConcurrentHashMap<String, Boolean>()
     private val ignoredExpiringAddressesByAccount = ConcurrentHashMap<String, MutableSet<String>>()
 
-    // Accumulates new My Wallet cards across the batches of a streamed NFT polling round.
-    // Drained on the round's final batch (`streamedAddresses != null` on `setNfts`).
-    private val pendingNewMwCardsByAccount = ConcurrentHashMap<String, MutableList<ApiNft>>()
+    private val walletCards = ConcurrentHashMap<String, ApiUpdate.ApiUpdateWalletCard>()
+
+    fun walletCard(accountId: String): ApiUpdate.ApiUpdateWalletCard? =
+        walletCards[accountId]?.takeIf {
+            it.ownerAddress == AccountStore.accountById(accountId)?.tonAddress
+        }
+
+    fun cardBackground(accountId: String): ApiNft? {
+        val account = AccountStore.accountById(accountId)
+        if (account?.isViewOnly != true) {
+            return WGlobalStorage.getCardBackgroundNft(accountId)?.let { ApiNft.fromJson(it) }
+        }
+        val owner = account.tonAddress ?: return null
+        walletCard(accountId)?.let { return it.nft }
+        return WGlobalStorage.getPublicCard(accountId)
+            ?.takeIf { it.optString("ownerAddress") == owner }
+            ?.let { ApiNft.fromJson(it) }
+    }
 
     private val mintingAccountIds = ConcurrentHashMap.newKeySet<String>()
 
@@ -211,6 +227,18 @@ object NftStore : IStore {
         ?.cachedNfts
         ?.firstOrNull { it.address == nftAddress }
 
+    fun getReturnableTestCard(accountId: String, nft: ApiNft): ApiNft? {
+        val account = AccountStore.activeAccount ?: return null
+        if (accountId != AccountStore.activeAccountId || accountId != account.accountId) return null
+        if (nft.collectionAddress != MYWALLET_CARDS_COLLECTION) return null
+        val grant = WGlobalStorage.getTestCardReturns(accountId) ?: return null
+        val now = System.currentTimeMillis()
+        if (!nft.canReturnTestCard(account, grant, now)) return null
+        return getCachedNft(accountId, nft.address)?.takeIf {
+            it.canReturnTestCard(account, grant, now)
+        }
+    }
+
     fun isHiddenByUser(accountId: String, nft: ApiNft): Boolean {
         val entries = nftData
             ?.takeIf { it.accountId == accountId }
@@ -242,10 +270,20 @@ object NftStore : IStore {
         )
     }
 
+    fun setAreUnverifiedNftsHidden(areHidden: Boolean) {
+        WGlobalStorage.setAreUnverifiedNftsHidden(areHidden)
+        nftData?.let { notifyVisibilityChanged(it.accountId) }
+    }
+
     private fun notifyVisibilityChanged(accountId: String) {
-        if (nftData?.accountId == accountId) {
-            WalletCore.notifyEvent(WalletEvent.NftsUpdated)
+        if (nftData?.accountId != accountId) return
+        // The cached collections leave out hidden NFTs, so they are rebuilt
+        cachedNftCollections.remove(accountId)
+        cacheExecutor.execute {
+            val activeData = nftData?.takeIf { it.accountId == accountId } ?: return@execute
+            writeToCache(accountId, activeData.cachedNfts, shouldWriteNfts = false)
         }
+        WalletCore.notifyEvent(WalletEvent.NftsUpdated)
     }
 
     fun setNfts(
@@ -271,21 +309,6 @@ object NftStore : IStore {
             }
         val incomingNfts = if (streamPruneContext == null) nfts.orEmpty() else emptyList()
         val mergeMode = if (shouldAppend) NftsMergeMode.APPEND else NftsMergeMode.PREPEND
-
-        // Streamed NFT polling: accumulate per-batch new My Wallet cards, then drain on the final
-        // batch (`streamedAddresses != null`) to auto-install the rarest one. Diff against
-        // the persistent `ownedMwCardAddresses` so cards the user removed are not re-installed
-        // each polling round.
-        if (!isReorder && chain != null && !nfts.isNullOrEmpty()) {
-            val ownedSet = WGlobalStorage.getOwnedMwCardAddresses(accountId)
-            val newMwCards = nfts.filter {
-                it.collectionAddress == MW_CARDS_COLLECTION && !ownedSet.contains(it.address)
-            }
-            if (newMwCards.isNotEmpty()) {
-                pendingNewMwCardsByAccount.getOrPut(accountId) { mutableListOf() }
-                    .addAll(newMwCards)
-            }
-        }
 
         cacheExecutor.execute {
             val currentData = nftData
@@ -362,8 +385,11 @@ object NftStore : IStore {
             }
             writeToCache(accountId, currentData.cachedNfts, shouldWriteNftsToCache)
 
-            if (streamedAddresses != null) {
-                drainPendingMwCardsOnStreamComplete(accountId, currentData.cachedNfts.orEmpty())
+            if (streamedAddresses != null && chain == MBlockchain.ton) {
+                applyMyWalletCardInventory(
+                    accountId,
+                    currentData.cachedNfts.orEmpty()
+                )
             }
             onComplete?.invoke()
         }
@@ -372,17 +398,21 @@ object NftStore : IStore {
     // On the final batch of a streamed NFT round: sync the ownership snapshot from the
     // authoritative cached list and auto-install the rarest just-arrived card if the
     // account has none set. "Rarest" = lowest `mtwCardId` (earlier mints are typically rarer).
-    private fun drainPendingMwCardsOnStreamComplete(accountId: String, currentNfts: List<ApiNft>) {
-        val candidates = pendingNewMwCardsByAccount.remove(accountId).orEmpty()
-
-        syncOwnedMwCardAddresses(accountId, currentNfts)
-
-        if (candidates.isEmpty()) return
-        if (WGlobalStorage.getCardBackgroundNft(accountId) != null) return
-
-        val rarest = candidates.minByOrNull { it.metadata?.mtwCardId ?: Int.MAX_VALUE } ?: return
-        installMwCard(accountId, rarest)
+    private fun applyMyWalletCardInventory(accountId: String, currentNfts: List<ApiNft>) {
+        val isInitialScan = !WGlobalStorage.hasMyWalletCardInventory(accountId)
+        val owned = WGlobalStorage.getOwnedMyWalletCardAddresses(accountId)
+        syncOwnedMyWalletCardAddresses(accountId, currentNfts)
+        val rarest = bestCard(currentNfts, owned) ?: return
+        // Cache updates run off the main thread. Recheck the selection where UI edits and SDK updates run.
+        ensureMainThread {
+            installMyWalletCard(accountId, rarest, isInitialScan = isInitialScan)
+        }
     }
+
+    private fun bestCard(cards: List<ApiNft>, previous: Set<String>): ApiNft? = cards.filter {
+        it.collectionAddress == MYWALLET_CARDS_COLLECTION && !it.isOnSale &&
+            it.address !in previous
+    }.minByOrNull { it.metadata?.mtwCardId ?: it.index?.toInt() ?: Int.MAX_VALUE }
 
     private fun resolveExistingNftsForSetNfts(
         accountId: String,
@@ -563,65 +593,156 @@ object NftStore : IStore {
     // has one installed or has historically owned this card (see `ownedMwCardAddresses`).
     // The `ownedMwCardAddresses` snapshot is what prevents re-installing a card the user
     // previously removed if the activity history is replayed after a cache clear.
-    fun applyIncomingMwCard(accountId: String, nft: ApiNft) {
-        if (nft.collectionAddress != MW_CARDS_COLLECTION) return
-        val owned = WGlobalStorage.getOwnedMwCardAddresses(accountId)
-        val alreadyOwned = owned.contains(nft.address)
-        if (!alreadyOwned) {
-            WGlobalStorage.setOwnedMwCardAddresses(accountId, owned + nft.address)
-        }
-        if (alreadyOwned) return
-        if (WGlobalStorage.getCardBackgroundNft(accountId) != null) return
+    fun applyIncomingMyWalletCard(accountId: String, nft: ApiNft) {
+        if (nft.collectionAddress != MYWALLET_CARDS_COLLECTION) return
+        if (!recordNewCard(accountId, nft.address)) return
 
-        installMwCard(accountId, nft)
+        installMyWalletCard(accountId, nft)
     }
 
     // Replaces the installed card with the NFT's current state when it is the same card.
-    fun applyChangedMwCard(accountId: String, nft: ApiNft) {
-        if (nft.collectionAddress != MW_CARDS_COLLECTION) return
+    fun applyChangedMyWalletCard(accountId: String, nft: ApiNft) {
+        if (nft.collectionAddress != MYWALLET_CARDS_COLLECTION) return
         val installedCard = WGlobalStorage.getCardBackgroundNft(accountId) ?: return
         if (installedCard.optString("address") != nft.address) return
         WGlobalStorage.setCardBackgroundNft(accountId, nft.toDictionary())
         WalletCore.notifyEvent(WalletEvent.NftCardUpdated)
     }
 
-    fun applyMintedMwCard(accountId: String, nft: ApiNft) {
-        if (nft.chain != MBlockchain.ton || nft.collectionAddress != MW_CARDS_COLLECTION) return
-        if (WGlobalStorage.getAccount(accountId) == null) return
-        val owned = WGlobalStorage.getOwnedMwCardAddresses(accountId)
-        if (!owned.contains(nft.address)) {
-            WGlobalStorage.setOwnedMwCardAddresses(accountId, owned + nft.address)
+    fun applyMintedMyWalletCard(accountId: String, nft: ApiNft) {
+        if (nft.chain != MBlockchain.ton ||
+            nft.collectionAddress != MYWALLET_CARDS_COLLECTION
+        ) {
+            return
         }
+        if (WGlobalStorage.getAccount(accountId) == null) return
+        recordNewCard(accountId, nft.address)
         add(accountId, nft, allowInactive = true)
-        installMwCard(accountId, nft)
+        installMyWalletCard(accountId, nft, isMinted = true)
     }
 
-    fun syncOwnedMwCardAddresses(accountId: String, nfts: List<ApiNft>) {
+    // Only the first full inventory can establish the baseline for receipts. A mint installs independently.
+    private fun recordNewCard(accountId: String, address: String): Boolean {
+        if (!WGlobalStorage.hasMyWalletCardInventory(accountId)) return false
+        val owned = WGlobalStorage.getOwnedMyWalletCardAddresses(accountId)
+        if (address in owned) return false
+        WGlobalStorage.setOwnedMyWalletCardAddresses(accountId, owned + address)
+        return true
+    }
+
+    fun syncOwnedMyWalletCardAddresses(accountId: String, nfts: List<ApiNft>) {
         val owned = nfts
-            .filter { it.collectionAddress == MW_CARDS_COLLECTION }
+            .filter { it.collectionAddress == MYWALLET_CARDS_COLLECTION }
             .map { it.address }
-        WGlobalStorage.setOwnedMwCardAddresses(accountId, owned)
+        WGlobalStorage.setOwnedMyWalletCardAddresses(accountId, owned)
     }
 
-    fun pruneOwnedMwCardAddress(accountId: String, nftAddress: String) {
-        val owned = WGlobalStorage.getOwnedMwCardAddresses(accountId)
+    fun pruneOwnedMyWalletCardAddress(accountId: String, nftAddress: String) {
+        val owned = WGlobalStorage.getOwnedMyWalletCardAddresses(accountId)
         if (!owned.contains(nftAddress)) return
-        WGlobalStorage.setOwnedMwCardAddresses(accountId, owned - nftAddress)
+        WGlobalStorage.setOwnedMyWalletCardAddresses(accountId, owned - nftAddress)
+    }
+
+    fun applyWalletCard(update: ApiUpdate.ApiUpdateWalletCard) {
+        val accountId = update.accountId
+        val account = AccountStore.accountById(accountId) ?: return
+        if (account.tonAddress != update.ownerAddress) return
+        if (account.isViewOnly) {
+            if (update.revision != 0L || update.isPublic != null ||
+                update.status == "unverified"
+            ) {
+                return
+            }
+            val cached = cardBackground(accountId)
+            walletCards[accountId] = update
+            if (cached != update.nft) {
+                WGlobalStorage.setPublicCard(accountId, update.nft?.toDictionary())
+                WalletCore.notifyEvent(WalletEvent.NftCardUpdated)
+            }
+            return
+        }
+        val previous = walletCards.put(accountId, update)
+        val syncedOwner = update.ownerAddress.takeIf { update.revision > 0L }
+        if (WGlobalStorage.getSyncedCardOwner(accountId) != syncedOwner) {
+            WGlobalStorage.setSyncedCardOwner(accountId, syncedOwner)
+        }
+        val local = WGlobalStorage.getCardBackgroundNft(accountId)
+        val replaceBackground = update.revision > 0L && update.status != "unverified" &&
+            local?.optString("address") != update.nft?.address
+        if (replaceBackground) {
+            WGlobalStorage.setCardBackgroundNft(accountId, update.nft?.toDictionary())
+        }
+        if (replaceBackground || update.isPublic != previous?.isPublic ||
+            update.status != previous?.status || update.nft?.address != previous?.nft?.address
+        ) {
+            WalletCore.notifyEvent(WalletEvent.NftCardUpdated)
+        }
+        if (update.revision == 0L) {
+            val nft = local?.let { ApiNft.fromJson(it) }
+            if (nft?.collectionAddress == MYWALLET_CARDS_COLLECTION) {
+                changeWalletCard(accountId, "adopt", nft.address)
+            } else if (local == null && MBlockchain.ton in getFullyLoadedChains(accountId)) {
+                // An import can finish loading the inventory before it registers the account.
+                val cards = nftData?.takeIf { it.accountId == accountId }?.cachedNfts ?: return
+                val best = bestCard(cards, emptySet()) ?: return
+                installMyWalletCard(accountId, best, isInitialScan = true)
+            }
+        }
+    }
+
+    fun refreshCard(accountId: String) {
+        if (AccountStore.accountById(accountId)?.isViewOnly == false) {
+            changeWalletCard(accountId, "refresh", null)
+        }
+    }
+
+    fun setInstalledCard(accountId: String, nft: ApiNft?) {
+        if (AccountStore.accountById(accountId)?.isViewOnly != false) return
+        WGlobalStorage.setCardBackgroundNft(accountId, nft?.toDictionary())
+        changeWalletCard(accountId, if (nft == null) "clear" else "install", nft?.address)
+    }
+
+    private fun changeWalletCard(accountId: String, action: String, nftAddress: String?) {
+        val owner = AccountStore.accountById(accountId)?.tonAddress ?: return
+        val method = ApiMethod.Nft.ChangeWalletCard(accountId, owner, action, nftAddress)
+        ensureMainThread { WalletCore.call(method) { _, _ -> } }
     }
 
     fun removeAccount(accountId: String) {
+        walletCards.remove(accountId)
         cachedHasUnverifiedNfts.remove(accountId)
         pendingCacheWrites.remove(accountId)
         cacheReads.remove(accountId)
-        pendingNewMwCardsByAccount.remove(accountId)
         mintingAccountIds.remove(accountId)
         fullyLoadedChainsByAccount.remove(accountId)
         synchronized(checkOwnershipAccountIds) { checkOwnershipAccountIds.remove(accountId) }
     }
 
-    private fun installMwCard(accountId: String, nft: ApiNft) {
+    private fun installMyWalletCard(
+        accountId: String,
+        nft: ApiNft,
+        isMinted: Boolean = false,
+        isInitialScan: Boolean = false
+    ) {
+        if (nft.isOnSale || AccountStore.accountById(accountId)?.isViewOnly != false) return
+        val syncedOwner = WGlobalStorage.getSyncedCardOwner(accountId)
+        val isSynced = syncedOwner != null &&
+            syncedOwner == AccountStore.accountById(accountId)?.tonAddress
+        // Preserve an unsynced local choice. The SDK refreshes a synced selection before handling a receipt.
+        if (!isMinted && !isSynced && WGlobalStorage.getCardBackgroundNft(accountId) != null) return
+        if (!isMinted && !isInitialScan && WalletCore.isBridgeReady) {
+            changeWalletCard(accountId, "receive", nft.address)
+        }
+        if (!isMinted && isSynced) return
         val nftJson = nft.toDictionary()
-        WGlobalStorage.setCardBackgroundNft(accountId, nftJson)
+        if (isMinted) {
+            setInstalledCard(accountId, nft)
+        } else {
+            WGlobalStorage.setCardBackgroundNft(accountId, nftJson)
+            if (isInitialScan && walletCard(accountId)?.revision == 0L) {
+                changeWalletCard(accountId, "adopt", nft.address)
+            }
+        }
         WGlobalStorage.setNftAccentColor(accountId, null, nftJson)
         ensureMainThread {
             if (AccountStore.activeAccountId == accountId) {
@@ -653,6 +774,7 @@ object NftStore : IStore {
     }
 
     override fun clearCache() {
+        walletCards.clear()
         clearActiveNftData()
         collectionsPreloadExecutor.shutdownNow()
         collectionsPreloadExecutor = Executors.newSingleThreadExecutor()
@@ -661,7 +783,6 @@ object NftStore : IStore {
         cachedHasHiddenNfts.clear()
         cachedHasUnverifiedNfts.clear()
         ignoredExpiringAddressesByAccount.clear()
-        pendingNewMwCardsByAccount.clear()
         mintingAccountIds.clear()
         fullyLoadedChainsByAccount.clear()
         checkOwnershipHandler.removeCallbacks(checkOwnershipRunnable)
@@ -821,7 +942,9 @@ object NftStore : IStore {
                 )
             ) { res, err ->
                 if (err != null) return@call
-                if (res == false) {
+                if (res == false &&
+                    WGlobalStorage.getCardBackgroundNftAddress(accountId) == nft.address
+                ) {
                     WGlobalStorage.setCardBackgroundNft(accountId, null)
                     if (AccountStore.activeAccountId == accountId) {
                         WalletCore.notifyEvent(WalletEvent.NftCardUpdated)
@@ -911,6 +1034,10 @@ object NftStore : IStore {
         // Try to read from local cache, for some reason shared preferences may return slowly.
         cachedNftCollections[accountId]?.let {
             return it
+        }
+        // The disk cache may be older than the last visibility change, so loaded NFTs come first
+        nftData?.takeIf { it.accountId == accountId }?.cachedNfts?.let {
+            return getCollectionsFromNfts(it)
         }
         // Try to read from cache
         WCacheStorage.getNftCollections(accountId)?.let {

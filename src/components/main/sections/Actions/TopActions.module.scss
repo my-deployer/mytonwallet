@@ -31,6 +31,8 @@
 
   background-color: var(--color-background-first);
 
+  corner-shape: squircle;
+
   @include mixins.transition('background-color 200ms');
 
   @media (hover: hover) {

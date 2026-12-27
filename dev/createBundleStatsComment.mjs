@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const COMMENT_MARKER = '<!-- mytonwallet-bundle-stats-comment -->';
+const COMMENT_MARKER = '<!-- mywallet-bundle-stats-comment -->';
 const COMMENT_TITLE = '**Bundle stats diff with master**';
 const DEFAULT_CURRENT_STATS_PATH = 'dist/bundle-stats/baseline.json';
 const DEFAULT_BASELINE_STATS_PATH = 'reference-bundle-stats/baseline.json';

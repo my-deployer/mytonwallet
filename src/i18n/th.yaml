@@ -240,7 +240,6 @@ Total: รวม
 Zoom Out: ช่วงเวลาทั้งหมด
 Yesterday: เมื่อวาน
 Now: ตอนนี้
-$receive_description: สแกนรหัส QR นี้หรือแชร์ที่อยู่เพื่อเติมยอดเงินในกระเป๋าเงิน
 Wrong password, please try again.: รหัสผ่านไม่ถูกต้อง, โปรดลองอีกครั้ง.
 Appearance: คุณลักษณะ
 Light: ไลค์
@@ -386,6 +385,10 @@ Add: เพิ่ม
 Try Again: ลองอีกครั้ง
 Driver: ไดรเวอร์
 Unlock it and open the %chain% App: ปิดล็อกและเปิดแอป %chain%
+"Add more networks?": "เพิ่มเครือข่ายอื่นไหม?"
+"%chain% is added. You can also add other networks of this Ledger. Each one asks you to open its app on the device.": "เพิ่ม %chain% แล้ว คุณสามารถเพิ่มเครือข่ายอื่นของ Ledger นี้ได้ด้วย แต่ละเครือข่ายต้องเปิดแอปของเครือข่ายนั้นบนอุปกรณ์"
+"Ledger can't sign messages on %chain%.": "Ledger ไม่สามารถลงนามข้อความบน %chain% ได้"
+Added: "เพิ่มแล้ว"
 Maybe you need to check the password or change the driver.: บางทีคุณอาจต้องตรวจสอบรหัสผ่านหรือเปลี่ยนเวอร์ชันของไดรเวอร์.
 Confirm via Ledger: ยืนยันด้วย Ledger
 $ledger_confirm_progress: "ยืนยัน %current% จาก %total%"
@@ -864,6 +867,14 @@ Reset Palette: รีเซ็ตพาเลต
 Notifications & Sounds: การแจ้งเตือนและเสียง
 Sounds: เสียง
 Push Notifications: การแจ้งเตือนแบบพุช
+Wallet Notifications: "การแจ้งเตือนกระเป๋าเงิน"
+Transactions: "ธุรกรรม"
+Staking Rewards: "รางวัลจากการสเตก"
+Domain Expiry: "โดเมนหมดอายุ"
+Support Replies: "คำตอบจากฝ่ายสนับสนุน"
+Product News & Offers: "ข่าวสารและข้อเสนอ"
+Changes haven’t synced yet: "ยังไม่ได้ซิงค์การเปลี่ยนแปลง"
+Enable Notifications: "เปิดการแจ้งเตือน"
 Select up to %count% wallets for notifications: เลือกกระเป๋าเงินได้สูงสุด %count% ใบสำหรับการแจ้งเตือน
 Accumulated Rewards: รางวัลที่สะสม
 $swap_reverse_prohibited: การตั้งค่าจำนวนซื้อเป็นไปไม่ได้สำหรับคู่โทเค็นนี้
@@ -959,6 +970,10 @@ $buy_nft_action: การซื้อ NFT
 Sold NFT: ขาย NFT แล้ว
 Selling NFT: กำลังขาย NFT
 $sell_nft_action: ขาย NFT
+Proceeds Recipient: ผู้รับรายได้
+$auction_beneficiary_warning: รายได้จากการประมูลนี้จะไปยังที่อยู่อื่น ไม่ใช่กระเป๋าเงินนี้
+$auction_third_party_proceeds: "หลังจากดำเนินการนี้ บุคคลที่สามจะได้รับรายได้"
+$dangerous_transaction_warning: "ธุรกรรมนี้น่าจะเป็นการหลอกลวง"
 Receiving: กำลังรับ
 $receive_action: การรับ
 Change Palette: เปลี่ยนพาเลต
@@ -1197,6 +1212,7 @@ No Ledger wallets yet: ยังไม่มีวอลเล็ต Ledger
 No view wallets yet: ยังไม่มีวอลเล็ตสำหรับดู
 View wallets can receive assets, but you cannot use them to send or sign transactions.: กระเป๋าเงินสำหรับดูสามารถรับสินทรัพย์ได้ แต่ไม่สามารถใช้เพื่อส่งหรือเซ็นธุรกรรมได้
 Add the first one to track balances and activity for any address.: เพิ่มวอลเล็ตแรกเพื่อติดตามยอดเงินและกิจกรรมของที่อยู่ใด ๆ
+Show in public profile: แสดงในโปรไฟล์สาธารณะ
 Customize Wallet: ปรับแต่งกระเป๋าเงิน
 "Select the card stored in this wallet:": "เลือกการ์ดที่เก็บไว้ในกระเป๋าเงินนี้:"
 This card will be installed for this wallet and will be displayed on the home screen and in the wallets list.: การ์ดนี้จะถูกติดตั้งให้กับกระเป๋าเงินนี้และจะแสดงบนหน้าหลักและในรายการกระเป๋าเงิน
@@ -1228,7 +1244,7 @@ Sell on Card: ขายเข้าบัตร
 Sell %symbol%: ขาย %symbol%
 $connect_dapp_description: แอปที่เชื่อมต่อจะเห็นได้เฉพาะที่อยู่กระเป๋าเงินของคุณ และไม่สามารถย้ายสินทรัพย์ของคุณได้หากไม่ได้รับอนุญาต
 $connect_dapp_title: เชื่อมต่อกับ %name%?
-$connect_dapp_no_compatible_wallets_found: การเชื่อมต่อนี้ต้องใช้กระเป๋าเงินแบบมัลติเชน กระเป๋าเงินปัจจุบันของคุณรองรับเฉพาะ TON และคุณไม่มีกระเป๋าเงินแบบมัลติเชนอื่น แตะปุ่มด้านล่างเพื่อสร้างกระเป๋าเงินแบบมัลติเชนใหม่
+$connect_dapp_no_compatible_wallets_found: การเชื่อมต่อนี้ต้องใช้กระเป๋าเงินแบบมัลติเชน กระเป๋าเงินปัจจุบันของคุณไม่มีเครือข่ายที่แอปนี้ต้องการ และคุณไม่มีกระเป๋าเงินแบบมัลติเชนที่เชื่อมต่อกับแอปนี้ได้ แตะปุ่มด้านล่างเพื่อสร้างกระเป๋าเงินแบบมัลติเชนใหม่
 Choose Wallet: เลือกกระเป๋าเงิน
 Wallet to use on %host%: กระเป๋าเงินสำหรับ %host%
 Selected Wallet: กระเป๋าเงินที่เลือก
@@ -1239,6 +1255,8 @@ Connect Wallet: เชื่อมต่อวอลเล็ต
 Create Multichain Wallet: สร้างกระเป๋าเงินแบบมัลติเชน
 Select multichain wallet: เลือกวอลเล็ตมัลติเชน
 Connect Anyway: เชื่อมต่อต่อไป
+Send Anyway: ส่งอยู่ดี
+Confirm Anyway: ยืนยันอยู่ดี
 Insufficient Fee: ค่าธรรมเนียมไม่เพียงพอ
 Waiting for a View deeplink to display a wallet address.: กำลังรอลิงก์ลึก View เพื่อแสดงที่อยู่วอลเล็ต
 Adding wallets is not available in explorer mode: การเพิ่มวอลเล็ตไม่สามารถใช้ได้ในโหมดสำรวจ
@@ -1430,6 +1448,10 @@ $agent_error_transcription_unavailable: "การป้อนข้อมูล
 $agent_dictation_start: "พูดเพื่อพิมพ์"
 $agent_dictation_finish: "เสร็จสิ้นการพูด"
 $agent_dictation_recognizing: "กำลังจดจำเสียง…"
+$agent_dictation_downloading: "กำลังดาวน์โหลดโมเดลรู้จำเสียงพูด…"
+$agent_dictation_progress: "กำลังดาวน์โหลดโมเดลรู้จำเสียงพูด — %percent% (%size% MB)"
+$agent_dictation_waiting: "กำลังรอการเชื่อมต่อ…"
+$agent_dictation_interrupted: "การป้อนด้วยเสียงหยุดลง โปรดตรวจสอบข้อความก่อนส่ง"
 $agent_dictation_no_speech: "ไม่ได้ยินเสียงพูด โปรดพูดใกล้ไมโครโฟนมากขึ้นแล้วลองอีกครั้ง"
 $agent_dictation_time_left: "เหลือ %seconds% วินาที"
 $agent_dictation_time_left_short: "%seconds% วิ"
@@ -1824,7 +1846,6 @@ State init supplied without message body: ส่งการตั้งค่�
 Swap Failed: การแลกไม่สำเร็จ
 The wallet is ready: กระเป๋าพร้อมใช้งานแล้ว
 Unexpected error. Please let the support know.: เกิดข้อผิดพลาดที่ไม่คาดคิด โปรดแจ้งฝ่ายสนับสนุน
-Unlock it and open the TON App: ปลดล็อกและเปิดแอป TON
 Use 4-digit Passcode: ใช้รหัส 4 หลัก
 Use 6-digit Passcode: ใช้รหัส 6 หลัก
 $authorize_token_fee_capitalized: อนุมัติค่าธรรมเนียม %token%
@@ -1914,14 +1935,14 @@ $relative_today: วันนี้
 $relative_tomorrow: พรุ่งนี้
 P&L Change: การเปลี่ยนแปลงกำไร/ขาดทุน
 $swap_cex_support: "หากมีบางอย่างผิดพลาด โปรดติดต่อ %support% และแจ้ง **ID การแลกเปลี่ยนภายนอก** นี้:"
-$swap_cex_hold_support: "โปรดติดต่อ %support% และแจ้ง **ID การแลกเปลี่ยนภายนอก** นี้เพื่อผ่านการตรวจสอบของผู้ให้บริการ:"
+$swap_cex_hold_support: "ผู้ให้บริการระงับการแลกเปลี่ยนนี้ไว้เพื่อตรวจสอบ โปรดติดต่อ %support% และแจ้ง **ID การแลกเปลี่ยนภายนอก** นี้:"
 $swap_cex_provider_support: "ฝ่ายสนับสนุน %provider%"
 External Exchange ID Copied: คัดลอก ID การแลกเปลี่ยนภายนอกแล้ว
 Email: อีเมล
 $swap_cex_support_footer_email: "หากมีบางอย่างผิดพลาด โปรดติดต่อ %support% ที่ %email% และแจ้ง ID การแลกเปลี่ยน"
-$swap_cex_hold_support_footer_email: "โปรดติดต่อ %support% ที่ %email% และแจ้ง ID การแลกเปลี่ยนเพื่อผ่านการตรวจสอบของผู้ให้บริการ"
+$swap_cex_hold_support_footer_email: "ผู้ให้บริการระงับการแลกเปลี่ยนนี้ไว้เพื่อตรวจสอบ โปรดติดต่อ %support% ที่ %email% และแจ้ง ID การแลกเปลี่ยน"
 $swap_cex_support_footer: "หากมีบางอย่างผิดพลาด โปรดติดต่อ %support% และแจ้ง ID การแลกเปลี่ยน"
-$swap_cex_hold_support_footer: "โปรดติดต่อ %support% และแจ้ง ID การแลกเปลี่ยนเพื่อผ่านการตรวจสอบของผู้ให้บริการ"
+$swap_cex_hold_support_footer: "ผู้ให้บริการระงับการแลกเปลี่ยนนี้ไว้เพื่อตรวจสอบ โปรดติดต่อ %support% และแจ้ง ID การแลกเปลี่ยน"
 Choose Token: เลือกโทเคน
 You don't have any eligible tokens for this payment: คุณไม่มีโทเคนที่ใช้ได้สำหรับการชำระเงินนี้
 Buy, swap, or receive a supported token to continue.: ซื้อ แลกเปลี่ยน หรือรับโทเคนที่รองรับเพื่อดำเนินการต่อ
@@ -1987,15 +2008,15 @@ $enclave_migration_damaged_title: ข้อมูลกระเป๋าเง�
 $enclave_migration_damaged_message: |
   ปัญหานี้ไม่ได้เกิดจากรหัสผ่าน ข้อมูลที่บันทึกไว้ของกระเป๋าเงินหนึ่งใบของคุณไม่สามารถอ่านได้ การอัปเดตจึงหยุดลง และกระเป๋าเงินอื่นของคุณยังคงอยู่ในรูปแบบเดิม
 
-  อย่าติดตั้งแอปใหม่และอย่าล้างข้อมูลของแอป เพราะจะเป็นการลบกระเป๋าเงินที่ยังสมบูรณ์อยู่ กรุณาติดต่อ %support_link% แล้วเราจะช่วยกู้คืนให้
-$enclave_recovery_required_tooltip: ข้อมูลที่บันทึกไว้ของกระเป๋าเงินนี้ไม่สามารถอ่านได้ อย่าลบกระเป๋าเงินนี้และอย่าล้างข้อมูลของแอป กรุณาติดต่อฝ่ายสนับสนุนเพื่อกู้คืน
+  อย่าติดตั้งแอปใหม่และอย่าล้างข้อมูลของแอป เพราะจะเป็นการลบทั้งกระเป๋าเงินที่ยังสมบูรณ์อยู่และข้อมูลที่เสียหายซึ่งเรายังลองอ่านได้อยู่ ติดต่อ %support_link% แล้วเราจะตรวจดูว่าเกิดอะไรขึ้นและแจ้งให้คุณทราบว่าทำอะไรได้บ้าง
+$enclave_recovery_required_tooltip: ข้อมูลที่บันทึกไว้ของกระเป๋าเงินนี้ไม่สามารถอ่านได้ อย่าลบกระเป๋าเงินนี้และอย่าล้างข้อมูลของแอป กรุณาติดต่อฝ่ายสนับสนุน
 $logout_recovery_required_warning: ข้อมูลที่บันทึกไว้ของกระเป๋าเงินนี้ไม่สามารถอ่านได้ จึงไม่สามารถแสดงคำลับของกระเป๋าเงินนี้ การลบจะทำลายสำเนาเดียวที่เหลืออยู่บนอุปกรณ์นี้ และหากไม่มีคำลับจะกู้คืนไม่ได้
 $logout_recovery_required_accounts_warning: ข้อมูลที่บันทึกไว้ของ %links% ไม่สามารถอ่านได้ จึงไม่สามารถแสดงคำลับ การลบจะทำลายสำเนาเดียวของกระเป๋าเงินเหล่านี้ที่เหลืออยู่บนอุปกรณ์นี้ และหากไม่มีคำลับจะกู้คืนไม่ได้
 $enclave_migration_interrupted_title: การอัปเดตถูกขัดจังหวะ
 $enclave_migration_interrupted_message: |
   ความพยายามอัปเดตข้อมูลกระเป๋าเงินก่อนหน้านี้หยุดกลางคัน และไม่สามารถดำเนินต่อจากหน้าจอนี้ได้ การลองใหม่ที่นี่จะไม่ช่วยอะไร
 
-  อย่าติดตั้งแอปใหม่และอย่าล้างข้อมูลของแอป กระเป๋าเงินของคุณยังคงถูกเก็บไว้ในอุปกรณ์นี้ กรุณาติดต่อ %support_link% แล้วเราจะช่วยดำเนินการอัปเดตให้เสร็จ
+  อย่าติดตั้งแอปใหม่และอย่าล้างข้อมูลของแอป กระเป๋าเงินของคุณยังคงถูกเก็บไว้ในอุปกรณ์นี้ ส่งออกบันทึกด้วยปุ่มด้านล่างแล้วส่งให้ %support_link% บันทึกนี้ช่วยให้เราเห็นว่าเกิดอะไรขึ้น แล้วเราจะแจ้งให้คุณทราบว่าทำอะไรได้บ้าง
 Insufficient %token% for fee.%fee%: มี %token% ไม่เพียงพอสำหรับค่าธรรมเนียม%fee%
 EIP-712 typed data: ข้อมูลแบบระบุชนิด EIP-712
 Primary type: ประเภทหลัก
@@ -2213,6 +2234,7 @@ $perps_open_interest_hint: "มูลค่ารวมของสัญญา�
 "Position Opened": "เปิดสถานะแล้ว"
 "Fees": "ค่าธรรมเนียม"
 "Transfer ID": "รหัสการโอน"
+"Operation ID": "รหัสการดำเนินการ"
 
 "Equity": "มูลค่าสุทธิ"
 "Profit and Loss": "กำไรและขาดทุน"
@@ -2222,7 +2244,7 @@ $perps_open_interest_hint: "มูลค่ารวมของสัญญา�
 "Close Position": "ปิดสถานะ"
 "PerpsEditPositionAction": "แก้ไขสถานะ"
 "PerpsClosePositionAction": "ปิดสถานะ"
-"$perps_invested_hint": "จำนวนเงินของคุณเองที่ใช้สำหรับสถานะนี้ ตัวอย่างเช่น หากคุณลงทุน $100 ด้วยเลเวอเรจ 5x จำนวนเงินที่ลงทุนคือ $100 และขนาดสถานะคือ $500"
+"$perps_invested_hint": "เงินของคุณที่ใส่ในสถานะนี้ หลังหักค่าธรรมเนียมการโอนและการเปิด ตัวอย่างเช่น หากคุณลงทุน %amount% ด้วยเลเวอเรจ 5x ขนาดสถานะจะเป็น %size%"
 "$perps_entry_price_hint": "ราคาเฉลี่ยที่เปิดสถานะนี้"
 "$perps_funding_payments_hint": "การชำระเงินเป็นระยะระหว่างผู้ถือสถานะ Long และ Short คุณอาจต้องจ่ายหรือได้รับเงินทุนขณะที่สถานะยังเปิดอยู่ ขึ้นอยู่กับอัตราเงินทุน"
 
@@ -2246,10 +2268,15 @@ $perps_open_interest_hint: "มูลค่ารวมของสัญญา�
 "You Received": "คุณได้รับแล้ว"
 "Position Increased": "เพิ่มสถานะแล้ว"
 "Position Reduced": "ลดสถานะแล้ว"
+"Position Partially Closed": "ปิดสถานะบางส่วนแล้ว"
+"Close the Rest": "ปิดส่วนที่เหลือ"
+"$perps_partial_close_rest_open": "สถานะส่วนที่เหลือยังเปิดอยู่"
 "Position Closed": "ปิดสถานะแล้ว"
 "Position Liquidated": "ถูกบังคับปิดสถานะแล้ว"
 "Profit": "กำไร"
 "Loss": "ขาดทุน"
+"Est. Profit": "กำไรที่คาด"
+"Est. Loss": "ขาดทุนที่คาด"
 "$perps_current_value_hint": "มูลค่าปัจจุบันของจำนวนเงินที่ลงทุน รวมกำไรหรือขาดทุนของสถานะ"
 "$perps_price_when_opened": "ราคา %asset% เมื่อเปิด"
 "$perps_price_now": "ราคา %asset% ตอนนี้"
@@ -2288,6 +2315,7 @@ $perps_open_interest_hint: "มูลค่ารวมของสัญญา�
 "PerpsSwitchesToUnifiedAccount": "คำสั่งนี้จะเปลี่ยนบัญชี Hyperliquid ของคุณเป็น Unified ด้วย เพื่อให้ยอดคงเหลือ USDC เดียวครอบคลุมทุกตลาด"
 "PerpsAmountTooSmall": "จำนวนนี้ต่ำกว่าขั้นต่ำของตลาด"
 "$perps_minimum_amount": "จำนวนเงินขั้นต่ำ: %amount% %symbol%"
+"$perps_minimum_value": "จำนวนขั้นต่ำ: %amount%"
 "$perps_minimum_reduction": "ลดจำนวนเงินลงมากกว่า %amount% USDC เพื่อให้ครอบคลุมค่าธรรมเนียมบริดจ์"
 "$perps_required_balance": "ต้องใช้ %required% USDC รวมค่าธรรมเนียมแล้ว ยอดคงเหลือฟิวเจอร์สที่ใช้ได้: %available% USDC"
 "$perps_available_balance": "ยอดคงเหลือฟิวเจอร์สที่ใช้ได้: %available% USDC ลดจำนวนลงเพื่อเผื่อค่าธรรมเนียมการซื้อขาย"
@@ -2350,6 +2378,7 @@ Could not save the image. Please try again.: ไม่สามารถบั�
 "Unsupported Token": "ไม่รองรับโทเคนนี้"
 "PerpsReviewUpdated": "ราคาได้รับการอัปเดตแล้ว ตรวจสอบคำสั่งอีกครั้งก่อนยืนยัน"
 "PerpsOrderTooSmall": "มูลค่าคำสั่งขั้นต่ำคือ 10 ดอลลาร์สหรัฐ"
+"$perps_order_too_small": "มูลค่าคำสั่งขั้นต่ำคือ %amount%"
 "PerpsOrderNotFilled": "ไม่สามารถดำเนินการคำสั่งตามราคาที่ตรวจสอบได้ รีเฟรชแล้วลองอีกครั้ง"
 "PerpsInsufficientMargin": "หลักประกันไม่เพียงพอสำหรับคำสั่งนี้ รีเฟรชสถานะและปรับจำนวน"
 "PerpsOrderRejected": "ตลาดซื้อขายปฏิเสธคำสั่งนี้ รีเฟรชสถานะและตรวจสอบคำสั่งอีกครั้ง"
@@ -2371,21 +2400,21 @@ Could not save the image. Please try again.: ไม่สามารถบั�
 "PerpsReviewPositionSizeHint": "มูลค่ารวมของสถานะของคุณโดยคำนึงถึงเลเวอเรจ\n\nตัวอย่างเช่น หากคุณลงทุน %collateral% ด้วยเลเวอเรจ %leverage%x ขนาดสถานะของคุณจะเป็น %position_size%\n\nขนาดสุดท้ายอาจแตกต่างเล็กน้อย: ตลาดจะปัดเศษขนาดและดำเนินการคำสั่งที่ราคาปัจจุบัน"
 "PerpsPositionSizeEstimateHint": "ขนาดโพซิชันเป็นค่าประมาณ ตลาดจะปัดเศษขนาดคำสั่งซื้อขาย ขนาดโพซิชันสุดท้ายจึงอาจแตกต่างกัน"
 "PerpsUnallocatedCollateralHint": "การปัดเศษตามขนาดการซื้อขายของตลาดอาจทำให้ USDC บางส่วนอยู่นอกสถานะ เงินนี้ยังอยู่ในบัญชีฟิวเจอร์สของคุณและไม่ใช่ค่าธรรมเนียม"
-"PerpsOnboardingTitle": "ฟิวเจอร์ส\nใน %app_name%!"
-"PerpsOnboardingDescription": "เปิด Long หรือ Short ได้ในไม่กี่แตะ"
+"PerpsOnboardingTitle": "เพิ่งเริ่มเทรดฟิวเจอร์ส?"
+"PerpsOnboardingDescription": "เรียนรู้พื้นฐานก่อนเทรดครั้งแรก"
 "PerpsOnboardingOpen": "ดูวิธีการทำงาน"
 "PerpsStoryIntroTitle": "รู้จักกับเพอร์เพทชวลฟิวเจอร์ส"
-"PerpsStoryIntroBody": "เปิดสถานะได้ทั้งเมื่อคาดว่าราคาสินทรัพย์จะขึ้นหรือลง"
+"PerpsStoryIntroBody": "ทำกำไรได้ทั้งตอนราคาขึ้น — และราคาลง"
 "PerpsStoryLongTitle": "คาดว่าราคาจะขึ้น? เปิด Long"
-"PerpsStoryLongBody": "เมื่อราคาขึ้น คุณได้กำไร เมื่อราคาลง คุณขาดทุน"
+"PerpsStoryLongBody": "ราคาขึ้น — คุณได้กำไร\nราคาลง — คุณขาดทุน"
 "PerpsStoryShortTitle": "คาดว่าราคาจะลง? เปิด Short"
-"PerpsStoryShortBody": "เมื่อราคาลง คุณได้กำไร เมื่อราคาขึ้น คุณขาดทุน"
-"PerpsStoryLeverageTitle": "เลเวอเรจขยายผลลัพธ์"
-"PerpsStoryLeverageBody": "มาร์จินคือเงินของคุณในสถานะ เมื่อใช้เลเวอเรจ 5× เงิน $10 จะควบคุมสถานะมูลค่า $50 — กำไรและขาดทุนจะเพิ่มเป็น 5 เท่าด้วย"
-"PerpsStoryLiquidationTitle": "สถานะของคุณอาจถูกปิดอัตโนมัติ"
-"PerpsStoryLiquidationBody": "นี่คือการบังคับปิดสถานะ: หากขาดทุนจนเหลือมาร์จินไม่เพียงพอ สถานะของคุณอาจถูกปิด โปรดติดตามราคาบังคับปิดสถานะ"
-"PerpsStoryFundingTitle": "ฟันดิงคือการชำระเงินระหว่างผู้เทรด"
-"PerpsStoryFundingBody": "เมื่ออัตราฟันดิงเป็นบวก ผู้ถือสถานะ Long จ่ายให้ผู้ถือสถานะ Short เมื่อเป็นลบ ผู้ถือสถานะ Short จ่ายให้ผู้ถือสถานะ Long"
+"PerpsStoryShortBody": "ราคาลง — คุณได้กำไร\nราคาขึ้น — คุณขาดทุน"
+"PerpsStoryLeverageTitle": "เลเวอเรจทวีคูณผลลัพธ์"
+"PerpsStoryLeverageBody": "ด้วย %leverage%× เงิน $10 ควบคุมสถานะมูลค่า %position%\nกำไรและขาดทุนก็เพิ่มขึ้น %leverage%× เช่นกัน"
+"PerpsStoryLiquidationTitle": "ความเสี่ยงถูกบังคับปิด"
+"PerpsStoryLiquidationBody": "หากขาดทุนจนเงินของคุณหมด สถานะจะถูกบังคับปิด โปรดติดตามราคาบังคับปิดสถานะ"
+"PerpsStoryFundingTitle": "อัตราฟันดิง"
+"PerpsStoryFundingBody": "เมื่อเป็นบวก ฝั่ง Long จ่ายให้ฝั่ง Short\nเมื่อเป็นลบ ฝั่ง Short จ่ายให้ฝั่ง Long"
 "PerpsStoryStart": "เริ่ม"
 
 "Withdrawal": "ถอน"
@@ -2410,7 +2439,7 @@ $enclave_data_missing_message: |
 
   หากคุณมีคำลับของกระเป๋าเงิน คุณสามารถออกจากกระเป๋าทั้งหมดแล้วนำเข้าใหม่อีกครั้ง
 
-Install the TON App on your Ledger and try again.: ติดตั้งแอป TON บน Ledger ของคุณ แล้วลองอีกครั้ง.
+Install the %chain% App on your Ledger and try again.: ติดตั้งแอป %chain% บน Ledger ของคุณ แล้วลองอีกครั้ง.
 Liked: ถูกใจแล้ว
 Disliked: ไม่ถูกใจแล้ว
 $agent_feedback_liked_toast: "ผู้ช่วยจะตอบแบบนี้มากขึ้น"
@@ -2423,12 +2452,13 @@ $agent_chats_unavailable: "ไม่สามารถโหลดแชตไ�
 "PerpsAvailable": "พร้อมใช้"
 "PerpsWithdraw": "ถอน"
 "PerpsBalanceWithdrawalTitle": "ถอนเข้ากระเป๋า"
-"PerpsWithdrawalFromHyperliquid": "จาก Hyperliquid"
+"PerpsWithdrawalFromHyperliquid": "จากยอดคงเหลือฟิวเจอร์ส"
 "PerpsWithdrawalToWallet": "ไปยังกระเป๋า Arbitrum"
 "PerpsWithdrawalDestinationWallet": "ไปยังกระเป๋า"
 "PerpsWithdrawalComplete": "ถอนเสร็จสมบูรณ์"
 "PerpsWithdrawalInWallet": "%amount% อยู่ในกระเป๋าของคุณบน Arbitrum แล้ว"
-"PerpsBalanceWithdrawalNote": "USDC จะเข้ากระเป๋า Arbitrum ของคุณภายในไม่กี่นาที 0.03 USDC จะอยู่บน Hyperliquid เพื่อเป็นค่าแก๊สของการถอน"
+"PerpsBalanceWithdrawalNote": "USDC จะเข้ากระเป๋า Arbitrum ของคุณภายในไม่กี่นาที 0.03 USDC จะอยู่ในยอดคงเหลือฟิวเจอร์ส เพื่อเป็นค่าแก๊สของการถอน"
+"PerpsBalanceDepositUpdated": "ยอดชำระเปลี่ยนแปลงแล้ว ตรวจสอบจำนวนก่อนยืนยัน"
 "PerpsBalanceWithdrawalUpdated": "ยอดคงเหลือฟิวเจอร์สของคุณเปลี่ยนแปลงแล้ว ตรวจสอบจำนวนก่อนยืนยัน"
 "PerpsWithdrawalStatus": "สถานะการถอน"
 "PerpsWithdrawalCompleted": "ส่งคำขอถอนแล้ว"
@@ -2450,8 +2480,11 @@ $agent_support_waiting: "กำลังรอเจ้าหน้าที่"
 $agent_support_label: "ฝ่ายสนับสนุน"
 $agent_support_placeholder: "ข้อความ"
 "PerpsStoryFinaleTitle": "พร้อมลองเทรดฟิวเจอร์สหรือยัง?"
-"PerpsStoryFinaleBody": "เลือกตลาด เปิดสถานะ และติดตามได้โดยตรงใน %app_name%!"
+"PerpsStoryFinaleBody": "เลือกตลาดและเปิดสถานะ\nได้โดยตรงใน %app_name%"
 "PerpsStoryViewMarkets": "ดูตลาด"
+"Positive Rate": "อัตราเป็นบวก"
+"Negative Rate": "อัตราเป็นลบ"
+"Liquidation": "บังคับปิด"
 Unlink Wallet: ยกเลิกการเชื่อมโยงกระเป๋าเงิน
 Confirm Unlinking: ยืนยันการยกเลิกการเชื่อมโยง
 Domain Unlinked: ยกเลิกการเชื่อมโยงโดเมนเรียบร้อยแล้ว
@@ -2470,12 +2503,6 @@ $send_only_chain_and_token: ส่งเฉพาะ %symbol%, %tokenSymbol% ห
 $agent_digest_unavailable: "สรุปนี้ไม่พร้อมใช้งานอีกต่อไป"
 $agent_digest_title: "ข่าวเด่นประจำวัน"
 $agent_digest_discussion_title: "ข่าววันที่ %date%"
-$agent_digest_meta:
-  otherValue: "%count% ข่าว"
-$agent_digest_more:
-  otherValue: "และอีก %count% ข่าว — อยู่ด้านบนในฟีด"
-$agent_digest_more_count:
-  otherValue: "และอีก %count% ข่าว"
 $agent_digest_time: "เวลาสรุปข่าว"
 $agent_digest_time_hint: "สรุปข่าวจะแสดงในฟีดของคุณเวลานี้ แม้ปิดการแจ้งเตือนไว้"
 $agent_digest_notifications_off: "ปิด"
@@ -2485,7 +2512,7 @@ $agent_digest_notifications_every: "ทุกข่าว"
 $agent_dictation_microphone_denied_device: "อนุญาตให้เข้าถึงไมโครโฟนในการตั้งค่าอุปกรณ์เพื่อพูดเพื่อพิมพ์"
 "$perps_funding_usdc_fees": "คุณต้องมีอย่างน้อย %minUSDC% USDC บน Arbitrum เพื่อเปิดสถานะ: %amount% USDC และค่าธรรมเนียม %fees% USDC"
 "$perps_funding_usdc_increase_fees": "คุณต้องมีอย่างน้อย %minUSDC% USDC บน Arbitrum เพื่อเพิ่มสถานะนี้: %amount% USDC และค่าธรรมเนียม %fees% USDC"
-"PerpsOrderNotPlaced": "ไม่ได้ส่งคำสั่งซื้อขาย USDC ที่โอนไปสำหรับคำสั่งนี้ยังอยู่ในยอดคงเหลือ Hyperliquid"
+"PerpsOrderNotPlaced": "ไม่ได้ส่งคำสั่งซื้อขาย USDC ที่โอนไปสำหรับคำสั่งนี้ยังอยู่ในยอดคงเหลือฟิวเจอร์ส"
 $agent_feedback_support_liked_toast: "ขอบคุณ! คะแนนของคุณจะถูกส่งไปยังทีมสนับสนุน"
 $agent_feedback_support_disliked_toast: "ทีมสนับสนุนจะตรวจสอบคำตอบนี้"
 $agent_support_contact: "ติดต่อฝ่ายสนับสนุน"
@@ -2595,8 +2622,6 @@ $search_request_blocked_by_security_policy: "ไม่สามารถดำ�
 "Futures Balance": "ยอดคงเหลือฟิวเจอร์ส"
 "$perps_funding_not_enough": "ไม่เพียงพอ"
 "PerpsBalanceHint": "USDC ที่พร้อมใช้งานในบัญชีฟิวเจอร์สของคุณ ยอดนี้ไม่ได้ใช้ในสถานะใด คุณจึงใช้เปิดการซื้อขายใหม่หรือถอนออกได้"
-$agent_digest_more_below:
-  otherValue: "และอีก %count% ข่าว — อยู่ด้านล่างในฟีด"
 $agent_news_all_caught_up: "🎉 คุณอ่านข่าวใหม่ครบแล้ว"
 $news_explore: "ข่าวคริปโตและสรุปข่าว"
 "PerpsAddingAmount": "กำลังเพิ่ม %amount%"
@@ -2609,6 +2634,8 @@ $news_explore: "ข่าวคริปโตและสรุปข่าว"
 "$perps_status_restricted": "ฟิวเจอร์สไม่พร้อมใช้งานในภูมิภาคของคุณ"
 "PerpsRegionCloseOnly": "การเปิดและเพิ่มสถานะไม่พร้อมใช้งานในภูมิภาคของคุณ คุณยังปิดสถานะและถอนเงินได้"
 "PerpsRegionRestricted": "การเทรดฟิวเจอร์สไม่พร้อมใช้งานในภูมิภาคของคุณ คุณยังถอนยอดคงเหลือฟิวเจอร์สได้"
+"PerpsDeposit": "ฝากเงิน"
+"PerpsDepositRequiresUnified": "การฝากเงินต้องใช้บัญชีแบบรวมของ Hyperliquid"
 "PerpsBalance": "ยอดคงเหลือฟิวเจอร์ส"
 "PerpsBalanceHelp": "USDC ที่ใช้ได้ในบัญชีฟิวเจอร์สของคุณ ส่วนนี้ไม่ได้ใช้ในสถานะใด คุณสามารถใช้เปิดสถานะใหม่หรือถอนได้"
 "PerpsTooLittleToWithdraw": "ยอดไม่พอสำหรับการถอน"
@@ -2763,6 +2790,33 @@ $try_again_in_seconds:
 $try_again_in_minutes:
   zeroValue: "ลองอีกครั้งในอีก %count% นาที"
   otherValue: "ลองอีกครั้งในอีก %count% นาที"
+
+"Potential Scam Wallet": "กระเป๋าเงินนี้อาจเป็นกลโกง"
+"Unknown Extension Connected": "เชื่อมต่อส่วนขยายที่ไม่รู้จักอยู่"
+"$wallet_extension_warning_text": "ส่วนขยายนี้ส่งเงินได้โดยไม่ต้องให้คุณยืนยัน หากคุณเชื่อมต่อเอง ให้ปิดใช้งานในบริการที่ใช้เชื่อมต่อ หากไม่ใช่ อย่าเก็บเงินไว้ที่นี่ %extension_warning_link%"
+"$wallet_extension_signature_disabled_warning_text": "ส่วนขยายที่ไม่รู้จักควบคุมกระเป๋านี้ — คุณ **ไม่สามารถถอนเงิน** ผ่าน %app_name% ได้ อย่าเติมเงินเข้ากระเป๋านี้ หากเป็นกระเป๋าของคุณ ให้ปิดส่วนขยายในบริการที่ใช้เชื่อมต่อ %extension_warning_link%"
+"PerpsToFuturesBalance": "เข้ายอดคงเหลือฟิวเจอร์ส"
+"PerpsKeepFundsOnExchange": "เก็บเงินไว้ในบัญชีบนแพลตฟอร์มซื้อขาย"
+"Position Margin": "มาร์จิ้นของสถานะ"
+"PerpsOpenSwapFeesHint": "รวมค่าธรรมเนียมการซื้อขายและเครือข่ายแล้ว ส่วนค่าแปลงสกุลเงินรวมอยู่ในอัตราแลกเปลี่ยนแล้ว"
+"PerpsFreeRemainder": "ยอดคงเหลือที่ใช้ได้"
+"PerpsFreeRemainderHint": "ส่วนของจำนวนเงินที่ระบุซึ่งจะยังคงใช้ได้ในยอดคงเหลือฟิวเจอร์สของคุณหลังเปิดสถานะ"
+"$perps_fee_changed_size": "ค่าธรรมเนียมเครือข่ายเพิ่มขึ้น ขนาดสถานะเปลี่ยนจาก %previous% เป็น %current%"
+$storage_low_space: พื้นที่ดิสก์เหลือน้อย โปรดเพิ่มพื้นที่ว่างแล้วลองอีกครั้ง
+$wallet_storage_full: พื้นที่ว่างไม่เพียงพอสำหรับข้อมูลกระเป๋าเงิน
+push_perps_position_liquidated: "สถานะ %symbol% ของคุณถูกบังคับปิดแล้ว"
+push_perps_position_partially_liquidated: "สถานะ %symbol% ของคุณถูกบังคับปิดบางส่วนแล้ว"
+"Add Margin": "เพิ่มมาร์จิ้น"
+"Margin Added": "เพิ่มมาร์จิ้นแล้ว"
+"Position": "สถานะ"
+"Margin": "มาร์จิ้น"
+"Remove Margin": "ลดมาร์จิ้น"
+"Margin Removed": "ลดมาร์จิ้นแล้ว"
+"Max Removable": "ถอนได้สูงสุด"
+"PerpsMarginRemovalWarning": "การลดมาร์จิ้นจะทำให้ราคาบังคับปิดสถานะใกล้กับราคาปัจจุบันมากขึ้น"
+"$perps_margin_minimum": "คงมาร์จิ้นไว้อย่างน้อย %amount%"
+"$perps_margin_removable": "ถอนได้สูงสุด %amount%"
+"PerpsMarginRemovalUnavailable": "ไม่สามารถลดมาร์จิ้นของสถานะนี้ได้"
 $qday_foreign_keys_error: "ธุรกรรมนี้ลงทะเบียนคีย์สำรองที่กระเป๋าเงินของคุณไม่ได้สร้าง จึงไม่ได้ลงนาม"
 $qday_signing_data: "การเผยแพร่คีย์สำรอง"
 $qday_bound_wallet: "กระเป๋าเงินที่ผูกกับคีย์เหล่านี้"
@@ -2804,13 +2858,21 @@ $qp_added: "เพิ่มเมื่อ"
 $qp_reason: "สาเหตุ"
 $qp_needed_balance: "ยอดคงเหลือที่ต้องมี"
 Add Funds: "เติมเงิน"
-$wallet_storage_full: พื้นที่ว่างไม่เพียงพอสำหรับข้อมูลกระเป๋าเงิน
 $qp_pending: "กำลังรอ TON"
 $qp_ml_hash_info: "ลายนิ้วมือของกุญแจสำรองดอกแรก ใช้ตรวจสอบความถูกต้องของกุญแจได้"
 $qp_slh_hash_info: "ลายนิ้วมือของกุญแจสำรองดอกที่สอง เพื่อความน่าเชื่อถือยิ่งขึ้น กุญแจนี้สร้างด้วยอัลกอริทึมอีกแบบหนึ่ง"
 $qp_history_added: "เพิ่มบันทึกแล้ว"
 $qp_history_not_added: "ไม่ได้เพิ่มบันทึก"
 $qp_history_added_short: "เพิ่มแล้ว"
+push_operation_title: "ยืนยันเพื่อดำเนินการให้เสร็จ"
+push_operation_needs_confirmation: "%title% กำลังรอการยืนยันจากคุณ"
+push_operation_completed: "%title% เสร็จสิ้นแล้ว"
+push_operation_stopped: "%title% ต้องการให้คุณดำเนินการในแอป"
+push_operation_cancelled: "%title% ถูกยกเลิกแล้ว"
+"PerpsNetworkFeeChanged": "ค่าธรรมเนียมเครือข่ายเพิ่มขึ้น"
+$auto_updates_switch_failed: "ไม่สามารถเปลี่ยนการตั้งค่าการอัปเดตอัตโนมัติได้ โปรดลองอีกครั้งภายหลัง"
+$wallet_save_unavailable: ไม่ได้บันทึกการเปลี่ยนแปลงนี้ เนื่องจากขณะนี้แอปไม่สามารถอ่านสำเนาที่บันทึกไว้ของกระเป๋าเงินของคุณได้ โปรดรีสตาร์ทแอปแล้วลองอีกครั้ง
+$wallet_file_unavailable: "ขณะนี้แอปไม่สามารถอ่านสำเนาที่บันทึกไว้ของกระเป๋าเงินของคุณได้ โปรดรีสตาร์ทแอปแล้วลองอีกครั้ง"
 $qp_mismatch: "คีย์สำรองบนเครือข่ายไม่ตรงกับวลีกู้คืนของกระเป๋าเงินนี้"
 $qp_unsupported_version: "กระเป๋าเงินนี้ไม่รองรับรูปแบบของคีย์สำรองที่เผยแพร่บนเครือข่าย"
 "$mint_countdown_years": " ปี"
@@ -2826,3 +2888,97 @@ Black Card: บัตรสีดำ
 "$mint_card_awaiting_previous_fee": "การโอนครั้งก่อนที่ชำระค่าธรรมเนียมด้วยโทเค็นยังดำเนินการอยู่ โปรดลองอีกครั้งเมื่อเสร็จสิ้น"
 "$mint_card_insufficient_for_gasless_fee": "ยอดคงเหลือของคุณพอสำหรับบัตร แต่ไม่พอสำหรับค่าธรรมเนียมเครือข่าย %fee% เพิ่มเติม"
 $mint_card_top_up_token: หากต้องการมิ้นต์การ์ด ให้เติมยอด %token% ของคุณ
+"Withdraw to": "ถอนไปยัง"
+"$perps_direction_leverage": "%direction% %leverage%x"
+"PerpsBalanceDepositInvalid": "รายละเอียดการชำระเงินไม่สามารถใช้ได้อีกต่อไป โปรดตรวจสอบการฝากเงินอีกครั้ง"
+"PerpsBalanceDepositRefreshed": "อัปเดตราคาแล้ว โปรดตรวจสอบรายละเอียดการชำระเงินก่อนยืนยัน"
+$swap_route_description: "ไม่มีผู้ให้บริการรายใดแลกคู่นี้โดยตรง การแลกจึงผ่าน %route% เป็นขั้นตอน และทุกขั้นตอนลงนามด้วยการยืนยันนี้"
+$swap_route_gas_reserve: "สำรองไว้เป็นค่าแก๊ส"
+$swap_route_finish_description: "การแลกจะดำเนินต่อในขั้นตอนถัดไปเมื่อคุณยืนยัน"
+$swap_route_title_in_progress: "กำลังแลก %from% เป็น %to%"
+$swap_route_title_completed: "แลก %from% เป็น %to% แล้ว"
+$swap_route_title_failed: "การแลก %from% เป็น %to% หยุดลง"
+$swap_route_needs_confirmation: "ยืนยันเพื่อแลกต่อ"
+$swap_route_hop_in_progress: "ขั้นตอน %from% → %to%"
+$swap_route_funds: "%amount% อยู่ในกระเป๋าของคุณ"
+$swap_route_stopped: "การแลกหยุดลง"
+$swap_route_not_sent: "ไม่มีการแลกใด ๆ"
+$swap_route_price_moved: "ราคาขยับเกินค่า slippage"
+$swap_route_no_quote: "ไม่มีผู้ให้บริการเสนอราคาสำหรับขั้นตอนถัดไป"
+$swap_route_hop_not_sent: "ขั้นตอนถัดไปไม่ได้ถูกส่ง"
+$swap_route_hop_not_arrived: "เหรียญสำหรับขั้นตอนถัดไปยังไม่เข้ามาหรือถูกใช้ไปแล้ว"
+$swap_route_hop_failed: "ขั้นตอนหนึ่งของการแลกล้มเหลว"
+$swap_route_hop_short: "ขั้นตอนหนึ่งได้รับน้อยกว่าที่คาดไว้"
+$swap_route_hop_uncertain: "ยังไม่ทราบผลของขั้นตอนหนึ่ง โปรดตรวจสอบกิจกรรมของคุณ"
+$swap_route_hop_expired: "ไม่มีใครยืนยันขั้นตอนถัดไปภายในหนึ่งวัน"
+$futures_route_finish_description: "สถานะจะเปิดเมื่อคุณยืนยัน"
+$futures_route_price_moved: "ราคาขยับมากเกินไปนับตั้งแต่คุณยืนยัน"
+$futures_route_open_not_sent: "คำสั่งไม่ได้ถูกส่ง"
+$futures_route_open_expired: "ไม่มีใครยืนยันคำสั่งภายในหนึ่งวัน"
+$futures_route_swap: "การสับเปลี่ยน"
+$futures_route_gas_reserve: "กันไว้สำหรับค่าธรรมเนียมเครือข่าย"
+$futures_route_gas_reserve_hint: "%coin% จำนวนนี้จะคงอยู่ในกระเป๋าของคุณเพื่อจ่ายค่าธรรมเนียมเครือข่ายของการฝาก ส่วนที่ค่าธรรมเนียมไม่ได้ใช้จะยังอยู่ในกระเป๋าของคุณ"
+$futures_route_notice: "ระบบจะสับเปลี่ยน %from% เป็น %to% ก่อน แล้วจึงเปิดสถานะ หากราคา %asset% เปลี่ยนแปลงมากกว่า %percent% ก่อนถึงตอนนั้น หรือสถานะจะได้รับน้อยกว่าที่แสดงไว้ที่นี่ คำสั่งจะไม่ถูกส่งและ %to% จะคงอยู่ในกระเป๋าของคุณ"
+$futures_route_size_hint: "ขนาดขึ้นอยู่กับจำนวน %to% ที่ได้จากการสับเปลี่ยน"
+$futures_route_increase_notice: "ระบบจะสับเปลี่ยน %from% เป็น %to% ก่อน แล้วจึงเพิ่มสถานะ หากราคา %asset% เปลี่ยนแปลงมากกว่า %percent% ก่อนถึงตอนนั้น หรือสถานะจะได้รับน้อยกว่าที่แสดงไว้ที่นี่ คำสั่งจะไม่ถูกส่งและ %to% จะคงอยู่ในกระเป๋าของคุณ"
+$futures_route_increase_finish_description: "สถานะจะเพิ่มขึ้นเมื่อคุณยืนยัน"
+"PerpsRouteUnavailable": "ขณะนี้ไม่สามารถชำระด้วยโทเค็นนี้ได้ เลือกโทเค็นอื่น"
+Open Saved Wallets: เปิดกระเป๋าเงินที่บันทึกไว้
+$agent_snow_start: "ให้หิมะตก"
+$agent_snow_stop: "หยุดหิมะ"
+$swap_safety_check_failed: "ระบบระงับการแลกเปลี่ยนนี้เพื่อความปลอดภัย ไม่มีการส่งเงินออกไป"
+$year_recap_banner_title: "สรุปปี %year% ของคุณ"
+$year_recap_banner_text: "การแลกเปลี่ยน การโอน การสเต็ก และอื่น ๆ"
+$year_recap_banner_button: "ดูเลย"
+$year_recap_heading: "สรุปประจำปี"
+$year_recap_cover_title: "12 เดือนที่ผ่านมา\nจบในหนึ่งนาที"
+$year_recap_cover_picture_title: "แล้วปีของคุณ\nเป็นยังไงบ้าง?"
+$year_recap_swaps_title_top_volume: "ติดท็อป %percent% ของผู้ใช้\nด้านมูลค่าการแลกเปลี่ยน!"
+$year_recap_swaps_title_top_count: "ติดท็อป %percent% ของผู้ใช้\nด้านจำนวนการแลกเปลี่ยน!"
+$year_recap_swaps_title_one: "คิดหลายตลบ\nแลกครั้งเดียวจบ"
+$year_recap_swaps_title_few: "คุณคือเทรดเดอร์\nสายรอบคอบ"
+$year_recap_swaps_title_many: "สิ่งเดียวที่แน่นอน\nคือการแลกเปลี่ยน"
+$year_recap_swaps_title_most: "วัฏจักรของเหรียญ\nวนไปไม่รู้จบ!"
+$year_recap_transfers_title_received: "เข้ามากกว่าออก\nมาถูกทางแล้ว!"
+$year_recap_transfers_title_sent: "เหรียญก็ต้องออกไป\nเปิดหูเปิดตาบ้าง"
+$year_recap_transfers_title_equal: "จบปีด้วยผลเสมอ\nมิตรภาพคือผู้ชนะ!"
+$year_recap_transfers_title_only_received: "ว่าจะแวะมาแป๊บเดียว\nสุดท้ายอยู่ยาว"
+$year_recap_transfers_title_only_sent: "สถิติแบบนี้\nสายเปย์ตัวจริง!"
+$year_recap_favorite_chain: "เครือข่ายโปรด"
+$year_recap_favorite_chain_title: "ปีนี้คุณเลือก\nเครือข่ายนี้บ่อยที่สุด"
+$year_recap_staking_income: "รายได้จากการสเต็ก"
+$year_recap_staking_title_top: "ติดท็อป %percent% ของผู้ใช้\nด้านรายได้จากการสเต็ก!"
+$year_recap_staking_title_few: "ถึงจะน้อย\nก็ยังดีกว่าไม่มีเลย!"
+$year_recap_staking_title_many: "พอเป็นค่าหมูกระทะ\nฉลองปีใหม่แน่นอน!"
+$year_recap_staking_title_most: "อยู่เฉยๆ ให้เป็น\nก็ต้องใช้ฝีมือ!"
+$year_recap_stars_bought: "ดาวที่ซื้อ"
+$year_recap_stars_title_top: "ติดท็อป %percent% ของผู้ใช้\nด้านจำนวนดาวที่ซื้อ!"
+$year_recap_stars_title_few: "กลุ่มดาวเล็กๆ\nแต่เป็นของคุณเอง!"
+$year_recap_stars_title_many: "ปีนี้ดวงดาว\nเข้าข้างคุณเต็มๆ!"
+$year_recap_stars_title_most: "เยอะกว่าดาว\nที่เห็นบนฟ้าอีก!"
+$year_recap_gifts_received: "ของขวัญที่ได้รับ"
+$year_recap_gifts_title_top: "ติดท็อป %percent% ของผู้ใช้\nด้านจำนวนของขวัญที่ได้รับ!"
+$year_recap_gifts_title_one: "ของขวัญแห่งปี\nไร้คู่แข่ง!"
+$year_recap_gifts_title_few: "รู้จักทุกชิ้น\nเป็นการส่วนตัว"
+$year_recap_gifts_title_many: "เรื่องของขวัญ\nยิ่งเยอะยิ่งดี!"
+$year_recap_peak_portfolio: "มูลค่าพอร์ตสูงสุด"
+$year_recap_peak_title: "คุณรวยที่สุด\nเมื่อวันที่ %date%"
+$year_recap_finale_heading: "แล้วเจอกัน\nปี %year%!"
+$year_recap_next: "ถัดไป"
+$year_recap_choose_picture: "เลือกรูปภาพ"
+$year_recap_share_picture: "แชร์รูปภาพนี้"
+$year_recap_save_all: "บันทึกทั้งหมด"
+$year_recap_saved: "บันทึกแล้ว"
+$year_recap_photos_denied: "อนุญาตให้เข้าถึงรูปภาพในการตั้งค่าเพื่อบันทึกรูปภาพ"
+$year_recap_summary_heading: "ปีของฉัน"
+$year_recap_summary_title: "ปีของฉันกับ %app_name%"
+$year_recap_swaps: "การแลกเปลี่ยน"
+$year_recap_transfers: "การโอน"
+$year_recap_stars: "ดาว"
+$year_recap_gifts: "ของขวัญ"
+$import_discovery_incomplete: "เครือข่ายเหล่านี้ไม่ตอบสนองระหว่างการนำเข้า: %chains% หากคุณมีเงินอยู่ที่นั่นและตอนนี้มองไม่เห็น ให้นำเข้ากระเป๋าเงินอีกครั้ง"
+"$perps_payment_token_unavailable": "ขณะนี้ไม่สามารถชำระด้วย %token% ได้ เลือกโทเค็นอื่น"
+"PerpsOrderSizeRounding": "จำนวนเงินนี้ไม่ตรงกับขนาดล็อตของตลาด โปรดลองใช้จำนวนเงินอื่น"
+push_year_recap_title: "สรุปปี %year% ของคุณ"
+push_year_recap_body: "การแลกเปลี่ยน การโอน การสเต็ก และอื่น ๆ"
+"PerpsOrderNotSigned": "ไม่ได้ลงนามคำสั่งซื้อขายนี้ เนื่องจากข้อมูลไม่ผ่านการตรวจสอบ ไม่มีการส่งข้อมูลหรือเงินออกไป"

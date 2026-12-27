@@ -16,6 +16,11 @@ import { updateFetchedTokens } from '../../common/tokens';
 import { isValidAddress } from './address';
 import { NETWORK_CONFIG, SOLANA_DERIVATION_PATHS, SOLANA_PROGRAM_IDS } from './constants';
 
+export async function fetchTokenDecimals(network: ApiNetwork, address: string) {
+  const { value } = await getSolanaClient(network).getTokenSupply(address as Address).send();
+  return value.decimals;
+}
+
 export async function getWalletBalance(network: ApiNetwork, address: string, signal?: AbortSignal) {
   const client = getSolanaClient(network);
 

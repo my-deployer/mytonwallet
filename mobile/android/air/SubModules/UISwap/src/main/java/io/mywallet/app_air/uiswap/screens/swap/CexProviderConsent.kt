@@ -24,7 +24,7 @@ fun WViewController.requestCexProviderConsent(
 }
 
 private fun cexProviderDocuments(estimate: SwapEstimateResponse?): ProviderDocuments? {
-    val cex = estimate?.cex ?: return null
+    val cex = estimate?.exchange ?: return null
     return ProviderDocuments(
         providerName = cex.resolvedProviderName,
         termsOfUseUrl = cex.termsOfUseUrl,
@@ -37,9 +37,12 @@ private fun cexProviderDocuments(estimate: SwapEstimateResponse?): ProviderDocum
 // NEAR Intents screens the swap addresses instead of verifying the user's identity
 private fun isAmlScreeningOnlyCexLabel(cexLabel: String?) = cexLabel == "near-intents"
 
-// No label, or an empty one, means Changelly, and a label this build does not know is named as it is
 val MApiSwapCexEstimateResponse.resolvedProviderName: String
-    get() = providerName?.takeIf { it.isNotBlank() } ?: when (val label = cexLabel?.trim()) {
+    get() = cexProviderName(cexLabel, providerName)
+
+// No label, or an empty one, means Changelly, and a label this build does not know is named as it is
+fun cexProviderName(cexLabel: String?, providerName: String?): String =
+    providerName?.takeIf { it.isNotBlank() } ?: when (val label = cexLabel?.trim()) {
         null, "", "changelly" -> "Changelly"
         "near-intents" -> "NEAR Intents"
         else -> label

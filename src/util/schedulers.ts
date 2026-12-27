@@ -224,9 +224,12 @@ export function onBeforeUnload(callback: NoneToVoidFunction, isLast = false) {
   if (!beforeUnloadCallbacks) {
     beforeUnloadCallbacks = [];
 
-    self.addEventListener('beforeunload', () => {
+    const runCallbacks = () => {
       beforeUnloadCallbacks!.forEach((cb) => cb());
-    });
+    };
+    self.addEventListener('beforeunload', runCallbacks);
+    // iOS never fires `beforeunload`
+    self.addEventListener('pagehide', runCallbacks);
   }
 
   if (isLast) {

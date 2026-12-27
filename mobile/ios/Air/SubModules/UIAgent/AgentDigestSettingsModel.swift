@@ -6,6 +6,7 @@ import WalletCore
 @MainActor
 protocol AgentDigestNotificationSettings: AnyObject {
     var mode: AgentNewsNotificationSettings.Mode { get }
+    var lastEnabledMode: AgentNewsNotificationSettings.Mode { get }
     var digestHour: Int { get }
     var digestMinute: Int { get }
     func setMode(_ mode: AgentNewsNotificationSettings.Mode) async -> AgentNewsNotificationSettings.Outcome
@@ -18,12 +19,13 @@ extension AgentNewsNotificationSettings: AgentDigestNotificationSettings {}
 /// once. A choice or a time picked while another is applied goes next, also after Settings opens again, the last one
 /// picked winning; a choice the settings turn down gives way to the one they keep.
 @MainActor
-final class AgentDigestSettingsModel {
+package final class AgentDigestSettingsModel {
     static let hours = Array(0..<24)
     static let minutes = AgentNewsNotificationSettings.digestMinutes
-    static let modes: [AgentNewsNotificationSettings.Mode] = [.off, .digest, .news]
-
-    var mode: AgentNewsNotificationSettings.Mode { pendingState.queuedMode ?? pendingMode ?? settings.mode }
+    package static let deliveryModes: [AgentNewsNotificationSettings.Mode] = [.digest, .news]
+    package var mode: AgentNewsNotificationSettings.Mode { pendingState.queuedMode ?? pendingMode ?? settings.mode }
+    package var formattedTime: String { Self.formatTime(digestTime) }
+    var isEnabled: Bool { mode != .off }
     var digestTime: DigestTime {
         pendingState.queuedTime ?? pendingState.time ?? DigestTime(hour: settings.digestHour, minute: settings.digestMinute)
     }
@@ -36,6 +38,11 @@ final class AgentDigestSettingsModel {
 
     private let settings: AgentDigestNotificationSettings
     private let pendingState: PendingState
+    private let showError: () -> Void
+
+    package convenience init() {
+        self.init(settings: AgentNewsNotificationSettings.shared)
+    }
 
     init(
         settings: AgentDigestNotificationSettings,
@@ -44,17 +51,25 @@ final class AgentDigestSettingsModel {
     ) {
         self.settings = settings
         self.pendingState = pendingState
-        self.pendingState.owner = self
-        self.pendingState.showError = showError
+        self.showError = showError
+        takeCallbacks()
     }
 
-    func clearCallbacks() {
+    package func takeCallbacks() {
+        pendingState.owner = self
+    }
+
+    package func clearCallbacks() {
         guard pendingState.owner === self else { return }
         pendingState.owner = nil
-        pendingState.showError = nil
     }
 
-    func selectMode(_ mode: AgentNewsNotificationSettings.Mode) async {
+    package func setEnabled(_ isEnabled: Bool) async {
+        guard isEnabled != self.isEnabled else { return }
+        await selectMode(isEnabled ? settings.lastEnabledMode : .off)
+    }
+
+    package func selectMode(_ mode: AgentNewsNotificationSettings.Mode) async {
         guard mode != self.mode else { return }
         guard pendingMode == nil else {
             pendingState.queuedMode = mode
@@ -67,7 +82,7 @@ final class AgentDigestSettingsModel {
             let outcome = await settings.setMode(mode)
             nextMode = pendingState.queuedMode
             // Only the last choice's failure is told: an earlier one is already replaced
-            if nextMode == nil, outcome == .failed { pendingState.showError?() }
+            if nextMode == nil, outcome == .failed { pendingState.owner?.showError() }
         }
         pendingState.mode = nil
     }
@@ -94,7 +109,7 @@ final class AgentDigestSettingsModel {
             pendingState.time = time
             let outcome = await settings.setDigestTime(hour: time.hour, minute: time.minute)
             nextTime = pendingState.queuedTime
-            if nextTime == nil, outcome == .failed { pendingState.showError?() }
+            if nextTime == nil, outcome == .failed { pendingState.owner?.showError() }
         }
         pendingState.time = nil
     }
@@ -108,7 +123,7 @@ final class AgentDigestSettingsModel {
         String(format: "%02d", value)
     }
 
-    static func title(of mode: AgentNewsNotificationSettings.Mode) -> String {
+    package static func title(of mode: AgentNewsNotificationSettings.Mode) -> String {
         switch mode {
         case .off: lang("$agent_digest_notifications_off")
         case .digest: lang("$agent_digest_notifications_daily")
@@ -117,7 +132,7 @@ final class AgentDigestSettingsModel {
     }
 
     /// Only the digest's choice has a hint, which tells its time
-    func hint(of mode: AgentNewsNotificationSettings.Mode) -> String? {
+    package func hint(of mode: AgentNewsNotificationSettings.Mode) -> String? {
         switch mode {
         case .digest: L10n.agentDigestNotificationsDailyHint(time: Self.formatTime(digestTime))
         case .off, .news: nil
@@ -140,6 +155,5 @@ final class AgentDigestSettingsModel {
         var time: DigestTime?
         var queuedTime: DigestTime?
         @PerceptionIgnored weak var owner: AgentDigestSettingsModel?
-        @PerceptionIgnored var showError: (() -> Void)?
     }
 }

@@ -44,6 +44,7 @@ jest.mock('./mfa', () => ({
 import type { ApiEthenaStakingState, ApiJettonStakingState, ApiStakingState } from '../types';
 import { ApiCommonError } from '../types';
 
+import { reportSent } from '../common/walletEvents';
 import { checkStakeDraft, submitStake, submitStakingClaimOrUnlock, submitUnstake } from './staking';
 
 const ACCOUNT_ID = '0-ton-mainnet';
@@ -167,5 +168,57 @@ describe.each([
 
     expect(mockTonPoll).toHaveBeenCalledTimes(1);
     expect(mockTonPoll).toHaveBeenCalledWith(ACCOUNT_ID);
+  });
+});
+
+describe.each([
+  {
+    eventType: 'stake_sent',
+    submit: () => submitStake(ACCOUNT_ID, undefined, 1n, buildState('ton:native')),
+    mockSubmit: mockTonSubmitStake,
+  },
+  {
+    eventType: 'unstake_sent',
+    submit: () => submitUnstake(ACCOUNT_ID, undefined, 1n, buildState('ton:native')),
+    mockSubmit: mockTonSubmitUnstake,
+  },
+])('usage report of $eventType', ({ eventType, submit, mockSubmit }) => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockSubmit.mockReset();
+    mockFetchStoredWallet.mockResolvedValue({ address: 'wallet-address' });
+    mockCreateLocalTransactions.mockReturnValue([{ id: 'local-activity-id' }]);
+    mockPublishMfa.mockResolvedValue({ mfaRequestHash: 'mfa-request-hash' });
+  });
+
+  it('names the wallet, the token and the transaction once it is sent', async () => {
+    mockSubmit.mockResolvedValue({ txId: 'transaction-id' });
+
+    await submit();
+
+    expect(jest.mocked(reportSent).mock.calls).toEqual([
+      [eventType, ACCOUNT_ID, 'ton', 'wallet-address', 'ton:native', 'transaction-id'],
+    ]);
+  });
+
+  it('waits for the MFA confirmation, which brings the transaction', async () => {
+    mockSubmit.mockResolvedValue({ mfaRequest: { boc: 'signed-request' } });
+
+    await submit();
+    expect(reportSent).not.toHaveBeenCalled();
+
+    (mockRegisterMfa.mock.calls[0][1] as (txHash: string) => void)('confirmed-transaction-id');
+    expect(jest.mocked(reportSent).mock.calls).toEqual([
+      [eventType, ACCOUNT_ID, 'ton', 'wallet-address', 'ton:native', 'confirmed-transaction-id'],
+    ]);
+  });
+
+  it('stays silent when nothing was sent', async () => {
+    mockSubmit.mockResolvedValueOnce({ error: 'Submission failed' }).mockResolvedValueOnce({});
+
+    await submit();
+    await submit();
+
+    expect(reportSent).not.toHaveBeenCalled();
   });
 });

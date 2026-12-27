@@ -6,14 +6,17 @@ import { normalizeAddress } from './address';
 import {
   fetchPrivateKeyString,
   getWalletFromAddress,
-  getWalletFromBip39Mnemonic,
+  getWalletFromBip39Seed,
   getWalletFromPrivateKey,
 } from './auth';
 import { TRON_BIP39_PATH } from './constants';
+import { getIsLedgerAppOpen, getWalletsFromLedgerAndLoadBalance, verifyLedgerWalletAddress } from './hardware';
 import { setupActivePolling, setupInactivePolling } from './polling';
 import { fetchTransactionById } from './transactionInfo';
-import { checkTransactionDraft, fetchEstimateDiesel, submitGasfullTransfer } from './transfer';
-import { getAddressInfo, getWalletAssets, getWalletBalance } from './wallet';
+import {
+  checkTransactionDraft, fetchEstimateDiesel, isProviderPaymentPending, submitGasfullTransfer,
+} from './transfer';
+import { fetchTokenDecimals, getAddressInfo, getWalletAssets, getWalletBalance } from './wallet';
 
 function notSupported(): never {
   throw new Error('Not supported in Tron');
@@ -26,16 +29,15 @@ const tronSdk: ChainSdk<'tron'> = {
   decryptComment: notSupported,
   normalizeAddress,
   getDefaultDerivation: () => ({ path: TRON_BIP39_PATH, index: 0 }),
-  getWalletFromBip39Mnemonic,
+  getWalletFromBip39Seed,
   getWalletFromPrivateKey,
   getWalletFromAddress,
   // A note for the future implementation:
   // In contrast to TON, Tron doesn't allow loading balances of multiple wallets in 1 request. Loading a wallet from
-  // Ledger is relatively slow. So, to parallelize and speed up the loading, each balance should be loaded as soon as
-  // the corresponding wallet is loaded from Ledger.
-  getWalletsFromLedgerAndLoadBalance: notSupported,
+  getWalletsFromLedgerAndLoadBalance,
   setupActivePolling,
   setupInactivePolling,
+  fetchTokenDecimals,
   fetchToken: notSupported,
   importToken: notSupported,
   checkTransactionDraft,
@@ -49,9 +51,9 @@ const tronSdk: ChainSdk<'tron'> = {
   getAddressInfo,
   getWalletBalance,
   getWalletAssets,
-  verifyLedgerWalletAddress: notSupported,
+  verifyLedgerWalletAddress,
   fetchPrivateKeyString,
-  getIsLedgerAppOpen: notSupported,
+  getIsLedgerAppOpen,
   fetchTransactionById,
   dapp: undefined,
   getAccountNfts: notSupported,
@@ -62,6 +64,7 @@ const tronSdk: ChainSdk<'tron'> = {
   fetchWalletPermissions: notSupported,
   revokeWalletPermission: notSupported,
   fetchWalletPlugins: notSupported,
+  isProviderPaymentPending,
   estimatePerpsDepositNetworkFee: notSupported,
 };
 

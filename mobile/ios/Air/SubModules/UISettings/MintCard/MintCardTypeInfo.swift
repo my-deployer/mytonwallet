@@ -11,10 +11,10 @@ extension ApiCardInfo {
 }
 
 struct MintCardTypeInfo: Identifiable, Sendable {
-    let type: ApiMwCardType
+    let type: ApiMyWalletCardType
     let displayNameKey: String
 
-    var id: ApiMwCardType { type }
+    var id: ApiMyWalletCardType { type }
 
     static let ordered: [Self] = [
         .init(type: .standard, displayNameKey: "Standard Card"),
@@ -29,11 +29,11 @@ struct MintCardTypeInfo: Identifiable, Sendable {
     }
 
     var videoURL: URL? {
-        URL(string: "\(MW_CARDS_MINT_BASE_URL)mtw_card_\(type.rawValue).h264.mp4")
+        URL(string: "\(MYWALLET_CARDS_MINT_BASE_URL)mtw_card_\(type.rawValue).h264.mp4")
     }
 
     var posterURL: URL? {
-        URL(string: "\(MW_CARDS_MINT_BASE_URL)mtw_card_\(type.rawValue).avif")
+        URL(string: "\(MYWALLET_CARDS_MINT_BASE_URL)mtw_card_\(type.rawValue).avif")
     }
 
     @MainActor

@@ -3,32 +3,25 @@ import type {
   InMessageCallback,
 } from '../../../common/websocket/abstractWsClient';
 import type { ApiNetwork, UTXOChain } from '../../../types';
-import type {
-  UtxoActivitiesUpdate,
-  UtxoSocketAddressEvent,
-  UtxoSocketClientMessage,
-  UtxoSocketServerMessage,
-  UtxoSocketSubscribeResult,
-  UtxoWatchedWallet,
-} from '../types';
+import type { UtxoSocketClientMessage, UtxoSocketServerMessage, UtxoWatchedWallet } from '../types';
 
 import safeExec from '../../../../util/safeExec';
 import withCache from '../../../../util/withCache';
 import { AbstractWebsocketClient } from '../../../common/websocket/abstractWsClient';
-import { parseUtxoTransaction } from '../activities';
 import { isSameUtxoAddress, toUtxoApiAddress } from '../address';
 import { UTXO_RPC_URLS } from '../constants';
-import { getWalletBalance } from '../wallet';
 
 class UtxoSocket extends AbstractWebsocketClient<
   UtxoSocketClientMessage,
   UtxoSocketServerMessage,
   UtxoWatchedWallet,
-  UtxoActivitiesUpdate,
+  void,
   DefaultNftUpdateArgument
 > {
   #network: ApiNetwork;
   #chain: UTXOChain;
+  #pendingId?: string;
+  #confirmedId?: string;
 
   constructor(network: ApiNetwork, chain: UTXOChain) {
     super(getSocketUrl(network, chain));
@@ -36,17 +29,32 @@ class UtxoSocket extends AbstractWebsocketClient<
     this.#chain = chain;
   }
 
-  protected handleSocketMessage: InMessageCallback<UtxoSocketServerMessage> = (message) => {
-    if (isSubscribeResult(message)) {
-      this.#handleSubscriptionReady();
+  protected handleSocketMessage: InMessageCallback<UtxoSocketServerMessage> = ({ id, data, error }) => {
+    if (id !== undefined && id !== this.#pendingId && id !== this.#confirmedId) return;
+    if (error || data?.error || data?.subscribed === false) {
+      if (id === undefined || id === this.#pendingId) this.#pendingId = undefined;
+      this.#invalidateSubscription();
       return;
     }
-
-    if (!isAddressEvent(message)) {
-      return;
+    if (id === undefined) return;
+    if (data?.subscribed === true && id === this.#pendingId) {
+      this.#pendingId = undefined;
+      this.#confirmedId = id;
+      for (const watcher of this.walletWatchers) {
+        if (watcher.isConnected || watcher.id > Number(id)) continue;
+        watcher.isConnected = true;
+        if (watcher.onConnect) safeExec(watcher.onConnect);
+      }
+    } else if (id === this.#confirmedId && data?.address && data.tx) {
+      const { address } = data;
+      for (const watcher of this.walletWatchers) {
+        if (watcher.isConnected && watcher.onNewActivities && watcher.wallets.some((wallet) => (
+          isSameUtxoAddress(this.#chain, this.#network, wallet.address, address)
+        ))) {
+          safeExec(watcher.onNewActivities);
+        }
+      }
     }
-
-    return this.#handleAddressEvent(message);
   };
 
   protected handleSocketConnect = () => {
@@ -54,103 +62,36 @@ class UtxoSocket extends AbstractWebsocketClient<
   };
 
   protected handleSocketDisconnect = () => {
+    this.#pendingId = undefined;
+    this.#invalidateSubscription();
+  };
+
+  #invalidateSubscription() {
+    this.#confirmedId = undefined;
     for (const watcher of this.walletWatchers) {
       if (watcher.isConnected) {
         watcher.isConnected = false;
         if (watcher.onDisconnect) safeExec(watcher.onDisconnect);
       }
     }
-  };
+  }
 
   protected sendWatchedWalletsToSocket = () => {
-    if (!this.socket?.isConnected) {
-      return;
-    }
-
+    if (!this.socket?.isConnected) return;
     const addresses = [...new Set(
-      this.walletWatchers
-        .filter((watcher) => watcher.onBalanceUpdate || watcher.onNewActivities)
-        .flatMap((watcher) => watcher.wallets.map((wallet) => (
-          toUtxoApiAddress(this.#chain, this.#network, wallet.address)
-        ))),
+      this.walletWatchers.flatMap((watcher) => watcher.wallets.map((wallet) => (
+        toUtxoApiAddress(this.#chain, this.#network, wallet.address)
+      ))),
     )];
 
-    if (!addresses.length) {
-      return;
-    }
-
-    const requestId = String(this.currentUniqueId++);
-
+    if (!addresses.length) return;
+    this.#pendingId = String(this.currentUniqueId++);
     this.socket.send({
-      id: requestId,
+      id: this.#pendingId,
       method: 'subscribeAddresses',
-      params: {
-        addresses,
-      },
+      params: { addresses },
     });
   };
-
-  #handleSubscriptionReady() {
-    for (const watcher of this.walletWatchers) {
-      if (watcher.isConnected || (!watcher.onBalanceUpdate && !watcher.onNewActivities)) {
-        continue;
-      }
-
-      watcher.isConnected = true;
-      if (watcher.onConnect) safeExec(watcher.onConnect);
-    }
-  }
-
-  async #handleAddressEvent(message: UtxoSocketAddressEvent) {
-    const { address, tx } = message.data;
-    const finality = (tx.confirmations ?? 0) > 0 ? 'confirmed' as const : 'pending' as const;
-
-    for (const watcher of this.walletWatchers) {
-      if (!this.isWatcherReady(watcher)) {
-        continue;
-      }
-
-      for (const wallet of watcher.wallets) {
-        if (!isSameUtxoAddress(this.#chain, this.#network, wallet.address, address)) {
-          continue;
-        }
-
-        if (watcher.onNewActivities) {
-          const activity = parseUtxoTransaction(this.#chain, this.#network, wallet.address, tx);
-
-          if (!activity.shouldHide) {
-            safeExec(() => watcher.onNewActivities!({
-              address: wallet.address,
-              activities: [activity],
-            }));
-          }
-        }
-
-        if (!watcher.onBalanceUpdate) {
-          continue;
-        }
-
-        try {
-          const balance = await getWalletBalance(this.#chain, this.#network, wallet.address);
-          watcher.onBalanceUpdate({
-            address: wallet.address,
-            balance,
-            finality,
-          });
-        } catch {
-          // Balance re-fetch failed; fallback polling will reconcile.
-        }
-      }
-    }
-  }
-}
-
-function isSubscribeResult(message: UtxoSocketServerMessage): message is UtxoSocketSubscribeResult {
-  return 'data' in message && 'subscribed' in message.data;
-}
-
-function isAddressEvent(message: UtxoSocketServerMessage): message is UtxoSocketAddressEvent {
-  return 'data' in message && 'address' in message.data && 'tx' in message.data;
 }
 
 function getSocketUrl(network: ApiNetwork, chain: UTXOChain) {

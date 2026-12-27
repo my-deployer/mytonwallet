@@ -16,8 +16,28 @@ import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import io.mywallet.app_air.walletcore.TRON_USDT_TOKEN_ID
 import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
+import io.mywallet.app_air.walletcore.pushNotifications.OPERATION_ACTION_PUSH_TYPE
+import io.mywallet.app_air.walletcore.pushNotifications.PUSH_OPERATION_ID_KEY
+import io.mywallet.app_air.walletcore.pushNotifications.PUSH_TYPE_KEY
 
 private const val AGENT_SUPPORT_REPLY_PUSH_TYPE = "agentSupportReply"
+
+/** What a link that names a token does with it, by the paths that ask for it */
+enum class TokenLinkAction(private vararg val paths: String) {
+    SEND("send"),
+    RECEIVE("receive", "fund"),
+    BUY("buy"),
+    SELL("sell"),
+    SWAP("swap"),
+    STAKE("stake"),
+    LONG("long"),
+    SHORT("short");
+
+    companion object {
+        fun fromPath(path: String?): TokenLinkAction? = entries.firstOrNull { path in it.paths }
+    }
+}
+
 sealed class Deeplink {
     abstract val accountAddress: String?
 
@@ -52,6 +72,29 @@ sealed class Deeplink {
         val init: String?,
         val expiry: Long?,
         val hasUnsupportedParams: Boolean
+    ) : Deeplink() {
+        /**
+         * The target of a link without parameters, whose address can be the contract of a token. Coins sent to it are
+         * lost, so such a link names the token.
+         */
+        val possibleTokenId: String?
+            get() {
+                val hasParams = hasUnsupportedParams || expiry != null ||
+                    listOf(amount, comment, binary, tokenId, init).any { it != null }
+                if (chain == null || address == null || hasParams) return null
+                if (MBlockchain.valueOfOrNull(chain)?.isValidAddress(address) != true) return null
+                return "$chain:$address"
+            }
+    }
+
+    /**
+     * `{action}/{token}` and `token/{token}/{action}`. The token is its ID, `{ticker}` or `{chain}:{ticker}`, found
+     * when the link is handled, as the stores can load after it is parsed.
+     */
+    data class TokenAction(
+        override val accountAddress: String?,
+        val action: TokenLinkAction,
+        val identifier: String
     ) : Deeplink()
 
     data class Swap(
@@ -89,6 +132,7 @@ sealed class Deeplink {
     data class Multisend(override val accountAddress: String?) : Deeplink()
     data class Portfolio(override val accountAddress: String?) : Deeplink()
     data class Market(override val accountAddress: String?) : Deeplink()
+    data class Futures(override val accountAddress: String?) : Deeplink()
     data class MintCard(override val accountAddress: String?) : Deeplink()
     data class Explore(override val accountAddress: String?, val targetUri: Uri?) : Deeplink()
 
@@ -113,6 +157,9 @@ sealed class Deeplink {
     // UI tests, debug builds only; the next QR scanner to open returns `data` as its scan
     data class E2EScanResult(override val accountAddress: String?, val data: String) : Deeplink()
 
+    // UI tests, debug builds only; Ledger connections reach the fake device of `tests/fakeLedger` until the app stops
+    data class E2EFakeLedger(override val accountAddress: String?) : Deeplink()
+
     data class Url(override val accountAddress: String?, val config: InAppBrowserConfig) :
         Deeplink()
 
@@ -130,8 +177,8 @@ sealed class Deeplink {
         val isPushNotification: Boolean
     ) : Deeplink()
 
-    data class TokenByTokenId(override val accountAddress: String?, val tokenId: String) :
-        Deeplink()
+    /** [identifier] is a token ID, a legacy one included, `{ticker}` or `{chain}:{ticker}` */
+    data class Token(override val accountAddress: String?, val identifier: String) : Deeplink()
     data class TokenByAddress(
         override val accountAddress: String?,
         val chain: String,
@@ -139,7 +186,15 @@ sealed class Deeplink {
     ) : Deeplink()
 
     data class StakeTx(override val accountAddress: String?) : Deeplink()
+
+    /** The recap of the wallet's year, asked for before the backend had counted it, is counted now */
+    data class YearRecap(override val accountAddress: String?) : Deeplink()
     data class MfaRecovery(override val accountAddress: String?) : Deeplink()
+
+    /** The Futures position or market of the venue [coin], as a liquidation push opens it */
+    data class FuturesPosition(override val accountAddress: String?, val coin: String) :
+        Deeplink()
+
     data class ExpiringDns(override val accountAddress: String?, val domainAddress: String) :
         Deeplink()
 
@@ -159,6 +214,10 @@ sealed class Deeplink {
         val network: MBlockchainNetwork,
         val nftAddress: String
     ) : Deeplink()
+
+    /** An operation a push asks the user to finish, of whichever account it belongs to */
+    data class Operation(override val accountAddress: String?, val operationId: String) :
+        Deeplink()
 }
 
 interface DeeplinkNavigator {
@@ -207,7 +266,7 @@ class DeeplinkParser {
 
                 "wc" -> handleWalletConnect(uri)
 
-                APP_SCHEME -> handleMTW(uri)
+                APP_SCHEME -> handleSelfUrl(uri)
 
                 "https" -> handleHttpsDeeplinks(uri)
 
@@ -224,6 +283,11 @@ class DeeplinkParser {
             if (getExtra("type") == AGENT_SUPPORT_REPLY_PUSH_TYPE) {
                 return getExtra("threadId")?.let {
                     Deeplink.Agent(accountAddress = null, threadId = it)
+                }
+            }
+            if (getExtra(PUSH_TYPE_KEY) == OPERATION_ACTION_PUSH_TYPE) {
+                return getExtra(PUSH_OPERATION_ID_KEY)?.let {
+                    Deeplink.Operation(accountAddress = null, operationId = it)
                 }
             }
             val address = getExtra("address")
@@ -261,7 +325,14 @@ class DeeplinkParser {
                     return Deeplink.StakeTx(accountAddress = address)
                 }
 
+                "yearRecap" -> return Deeplink.YearRecap(accountAddress = address)
+
                 "mfaRecovery" -> return Deeplink.MfaRecovery(accountAddress = address)
+
+                "perpsLiquidation", "perpsLiquidationWarning" -> {
+                    val coin = getExtra("coin") ?: return null
+                    return Deeplink.FuturesPosition(accountAddress = address, coin = coin)
+                }
 
                 "expiringDns" -> {
                     val domainAddress = getExtra("domainAddress") ?: return null
@@ -368,13 +439,13 @@ class DeeplinkParser {
         }
 
         private fun handleHttpsDeeplinks(uri: Uri): Deeplink? {
-            val isGram = ApplicationContextHolder.isGramApp
-            val universalHosts = if (isGram) {
+            val isGramWallet = ApplicationContextHolder.isGramWallet
+            val universalHosts = if (isGramWallet) {
                 setOf("go.gramwallet.io", "my.tt", "go.mytonwallet.org")
             } else {
                 setOf("my.tt", "go.mytonwallet.org")
             }
-            val tonconnectHosts = if (isGram) {
+            val tonconnectHosts = if (isGramWallet) {
                 setOf("connect.gramwallet.io", "connect.mytonwallet.org")
             } else {
                 setOf("connect.mytonwallet.org")
@@ -391,7 +462,7 @@ class DeeplinkParser {
                     val pathSegments = path.split('/')
                     if (pathSegments.firstOrNull() == "news") return parseNewsLink(uri, "/news/")
 
-                    val mtwUri = Uri.Builder()
+                    val selfUri = Uri.Builder()
                         .scheme(APP_SCHEME)
                         .authority(pathSegments.firstOrNull() ?: "")
                         .apply {
@@ -403,7 +474,7 @@ class DeeplinkParser {
                         }
                         .encodedQuery(uri.encodedQuery)
                         .build()
-                    return handleMTW(mtwUri, isUniversalLink = true)
+                    return handleSelfUrl(selfUri, isUniversalLink = true)
                 }
 
                 host != null && host in tonconnectHosts -> {
@@ -418,10 +489,8 @@ class DeeplinkParser {
                     if (uri.path == "/pay" || uri.path?.startsWith("/pay/") == true) {
                         return handleWalletConnectPay(uri)
                     }
-                    if (uri.path ==
-                        "/wc"
-                    ) {
-                        handleWalletConnectWrapper(uri) ?: handleWalletConnect(uri)
+                    if (uri.path == "/wc") {
+                        return handleWalletConnectWrapper(uri) ?: handleWalletConnect(uri)
                     }
                 }
             }
@@ -431,8 +500,12 @@ class DeeplinkParser {
         private fun handleWalletConnectPay(uri: Uri): Deeplink =
             Deeplink.WalletConnectPay(accountAddress = null, requestUri = uri)
 
-        private fun handleMTW(uri: Uri, isUniversalLink: Boolean = false): Deeplink? {
+        private fun handleSelfUrl(uri: Uri, isUniversalLink: Boolean = false): Deeplink? {
             mintCardDeeplink(uri.host)?.let { return it }
+            // `send/{chain}:{address}` names a recipient, which `handleSend` tells from a token
+            if (uri.host != "send") {
+                parseTokenActionLink(uri.host, uri.pathSegments)?.let { return it }
+            }
             return when (uri.host) {
                 "e2e-unlock" -> uri.getQueryParameter("passcode")
                     ?.takeIf { DEBUG_MODE && !isUniversalLink && it.isNotEmpty() }
@@ -448,6 +521,10 @@ class DeeplinkParser {
 
                 "e2e-reset-provider-terms" ->
                     Deeplink.E2EResetProviderTerms(accountAddress = null)
+                        .takeIf { DEBUG_MODE && !isUniversalLink }
+
+                "e2e-fake-ledger" ->
+                    Deeplink.E2EFakeLedger(accountAddress = null)
                         .takeIf { DEBUG_MODE && !isUniversalLink }
 
                 "e2e-scan-result" -> parseE2EScanResultLink(
@@ -476,7 +553,10 @@ class DeeplinkParser {
                                 }
                         }?.toMap() ?: emptyMap()
 
-                        components["amountIn"]?.toDoubleOrNull()?.let { amountIn = it }
+                        if ("amountIn" in components && "amountOut" in components) return null
+                        components["amountIn"]?.toDoubleOrNull()
+                            ?.takeIf { it.isFinite() && it > 0 }
+                            ?.let { amountIn = it }
                         components["amountOut"]?.let { value ->
                             amountOut = value.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
                                 ?: return null
@@ -484,8 +564,6 @@ class DeeplinkParser {
                         components["in"]?.let { from = LegacyTokenReference.resolve(it) }
                         components["out"]?.let { to = LegacyTokenReference.resolve(it) }
                     }
-
-                    if (amountIn != null && amountOut != null) return null
 
                     if (uri.host == "buy-with-crypto") {
                         if (to == null && from != "ton:native") to = "ton:native"
@@ -507,7 +585,7 @@ class DeeplinkParser {
 
                 "send" -> handleSend(uri)
 
-                "receive" -> receiveDeeplink(uri.getQueryParameter("chain"))
+                "receive", "fund" -> receiveDeeplink(uri.getQueryParameter("chain"))
 
                 "buy-with-card" -> Deeplink.BuyWithCard(accountAddress = null)
 
@@ -533,6 +611,8 @@ class DeeplinkParser {
                 "portfolio" -> Deeplink.Portfolio(accountAddress = null)
 
                 "market" -> Deeplink.Market(accountAddress = null)
+
+                "futures" -> Deeplink.Futures(accountAddress = null)
 
                 "explore" -> Deeplink.Explore(
                     accountAddress = null,
@@ -586,12 +666,7 @@ class DeeplinkParser {
                         val tokenAddress = pathParts[1]
                         return Deeplink.TokenByAddress(null, chain, tokenAddress)
                     } else {
-                        pathParts.firstOrNull()?.let { tokenId ->
-                            return Deeplink.TokenByTokenId(
-                                null,
-                                LegacyTokenReference.resolve(tokenId)
-                            )
-                        }
+                        pathParts.firstOrNull()?.let { return Deeplink.Token(null, it) }
                     }
                 }
 
@@ -677,7 +752,7 @@ class DeeplinkParser {
 
         private fun handleSend(uri: Uri): Deeplink? {
             // Format: mtw://send/{chain}:{address}?amount=...&token=...&text=...
-            // Without a target, opens an empty send screen.
+            // Without a target, opens an empty send screen. Any other target names a token.
             val target = uri.pathSegments.firstOrNull()
                 ?: return Deeplink.Send(
                     accountAddress = null,
@@ -691,21 +766,8 @@ class DeeplinkParser {
                     expiry = null,
                     hasUnsupportedParams = false
                 )
-            val colonIndex = target.indexOf(':')
-            if (colonIndex == -1) return null
-
-            val chain = target.substring(0, colonIndex)
-            val address = target.substring(colonIndex + 1).takeIf { it.isNotBlank() }
-
-            val blockchain = MBlockchain.valueOfOrNull(chain) ?: return null
-            if (!blockchain.isSupported) return null
-            if (
-                address != null &&
-                !blockchain.isValidAddress(address) &&
-                !blockchain.isValidDNS(address)
-            ) {
-                return null
-            }
+            val (blockchain, address) = parseSendRecipient(target)
+                ?: return Deeplink.TokenAction(null, TokenLinkAction.SEND, target)
 
             var amount: String? = null
             var comment: String? = null
@@ -742,6 +804,28 @@ class DeeplinkParser {
                 expiry = expiry,
                 hasUnsupportedParams = hasUnsupportedParams
             )
+        }
+
+        /** The chain and the address, if any, of `{chain}:{address}`, or null when [target] names no recipient */
+        internal fun parseSendRecipient(target: String): Pair<MBlockchain, String?>? {
+            val chain = target.substringBefore(':', missingDelimiterValue = "").lowercase()
+            val blockchain =
+                MBlockchain.valueOfOrNull(chain)?.takeIf { it.isSupported } ?: return null
+            val address = target.substringAfter(':').takeIf { it.isNotBlank() }
+            val isValid = address == null || blockchain.isValidAddress(address) ||
+                blockchain.isValidDNS(address)
+            return if (isValid) blockchain to address else null
+        }
+
+        /** Reads `{action}/{token}` and `token/{token}/{action}` */
+        internal fun parseTokenActionLink(
+            command: String?,
+            pathParts: List<String>
+        ): Deeplink.TokenAction? {
+            val isTokenFirst = command == "token" && pathParts.size == 2
+            if (!isTokenFirst && pathParts.size != 1) return null
+            val action = TokenLinkAction.fromPath(if (isTokenFirst) pathParts[1] else command)
+            return action?.let { Deeplink.TokenAction(null, it, pathParts[0]) }
         }
 
         /** Debug builds only, and only from a link opened outside the app */

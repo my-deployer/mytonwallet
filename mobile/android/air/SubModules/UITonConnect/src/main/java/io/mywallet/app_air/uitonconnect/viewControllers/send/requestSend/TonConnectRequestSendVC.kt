@@ -29,10 +29,11 @@ import io.mywallet.app_air.uicomponents.commonViews.SkeletonView
 import io.mywallet.app_air.uicomponents.commonViews.cells.SkeletonCell
 import io.mywallet.app_air.uicomponents.commonViews.cells.SkeletonContainer
 import io.mywallet.app_air.uicomponents.commonViews.cells.SkeletonHeaderCell
+import io.mywallet.app_air.uicomponents.commonViews.successToast.ActivityWaiter
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastOverlay
 import io.mywallet.app_air.uicomponents.extensions.collectFlow
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.startActivityCatching
-import io.mywallet.app_air.uicomponents.image.Content
 import io.mywallet.app_air.uicomponents.widgets.WBaseView
 import io.mywallet.app_air.uicomponents.widgets.WButton
 import io.mywallet.app_air.uicomponents.widgets.WLabel
@@ -50,9 +51,12 @@ import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeCo
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeViewState
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.views.PasscodeScreenView
 import io.mywallet.app_air.uitonconnect.viewControllers.TonConnectRequestSendViewModel
+import io.mywallet.app_air.uitonconnect.viewControllers.hasScamRecipient
 import io.mywallet.app_air.uitonconnect.viewControllers.send.adapter.Adapter
 import io.mywallet.app_air.uitonconnect.viewControllers.send.adapter.TonConnectItem
 import io.mywallet.app_air.uitonconnect.viewControllers.send.adapter.holder.CellHeaderSendRequest
+import io.mywallet.app_air.uitonconnect.viewControllers.send.commonViews.DappLineView
+import io.mywallet.app_air.uitonconnect.viewControllers.send.commonViews.DappTransferSummary
 import io.mywallet.app_air.uitonconnect.viewControllers.send.commonViews.SignDataPasscodeHeaderView
 import io.mywallet.app_air.uitonconnect.viewControllers.send.requestSendDetails.TonConnectRequestSendDetailsVC
 import io.mywallet.app_air.uitonconnect.viewControllers.signed.SignedVC
@@ -65,12 +69,14 @@ import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.helpers.DappDeeplinkReturnTracker
-import io.mywallet.app_air.walletcore.models.MBridgeError
+import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiConnectionType
 import io.mywallet.app_air.walletcore.moshi.ApiDappUrlTrustStatus
+import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.moshi.api.ApiUpdate
 import io.mywallet.app_air.walletcore.stores.AccountStore
+import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.lang.ref.WeakReference
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -441,6 +447,15 @@ class TonConnectRequestSendVC(
                 return@setOnClickListener
             }
             if (AccountStore.activeAccount?.isHardware == true) {
+                val refusal = (update as? ApiUpdate.ApiUpdateDappSignData)
+                    ?.let { LedgerConnectVC.messageSigningRefusal(it.operationChain) }
+                if (refusal != null) {
+                    window?.topViewController?.showAlert(
+                        LocaleController.getString("Error"),
+                        refusal
+                    )
+                    return@setOnClickListener
+                }
                 recordAcceptance()
                 confirmHardware()
             } else {
@@ -502,7 +517,7 @@ class TonConnectRequestSendVC(
         }
         collectFlow(viewModel.insufficientTokensFlow, ::updateInsufficientTokens)
 
-        confirmButtonView.isEnabled = insufficientTokens == null
+        updateConfirmButtonEnabled()
         updateConfirmButtonStyle()
     }
 
@@ -517,16 +532,34 @@ class TonConnectRequestSendVC(
             )
         }
         errorLabel.visibility = if (symbols == null) View.GONE else View.VISIBLE
-        confirmButtonView.isEnabled = symbols == null
+        updateConfirmButtonEnabled()
         insetsUpdated()
     }
 
+    private fun updateConfirmButtonEnabled() {
+        val hasScamRecipient =
+            (update as? ApiUpdate.ApiUpdateDappSendTransactions)?.let(::hasScamRecipient) == true
+        confirmButtonView.isEnabled = !hasScamRecipient && insufficientTokens == null
+    }
+
     private fun updateConfirmButtonStyle() {
-        val isDangerous =
+        // A dangerous request is most likely a scam, and so is a request of a dangerous site
+        val isDangerousRequest =
+            (update as? ApiUpdate.ApiUpdateDappSendTransactions)?.isDangerous == true
+        val isDangerousSite =
             update?.dapp?.resolvedUrlTrustStatus == ApiDappUrlTrustStatus.DANGEROUS
-        confirmButtonView.type = if (isDangerous) WButton.Type.DESTRUCTIVE else WButton.Type.PRIMARY
+        confirmButtonView.type = if (isDangerousRequest || isDangerousSite) {
+            WButton.Type.DESTRUCTIVE
+        } else {
+            WButton.Type.PRIMARY
+        }
+        // A dangerous request's title is the one Classic and iOS give it
         confirmButtonView.text = LocaleController.getString(
-            if (isDangerous) "Confirm Anyway" else "Confirm"
+            when {
+                isDangerousRequest -> "Send Anyway"
+                isDangerousSite -> "Confirm Anyway"
+                else -> "Confirm"
+            }
         )
     }
 
@@ -549,6 +582,7 @@ class TonConnectRequestSendVC(
     private var didAccept = false
 
     private fun recordAcceptance() {
+        confirmedAt = System.currentTimeMillis()
         update?.let {
             didAccept = true
             WalletCore.recordTonConnectEvent(acceptedEventName, it.promiseId)
@@ -556,6 +590,9 @@ class TonConnectRequestSendVC(
     }
 
     private var isAutoConfirmSubmitting = false
+
+    // When the transfer was confirmed, which its activity comes after
+    private var confirmedAt: Long? = null
 
     private fun stopAutoConfirmProgress() {
         if (!isAutoConfirmSubmitting) return
@@ -745,9 +782,7 @@ class TonConnectRequestSendVC(
                             if (shouldReturnToDapp) window?.moveTaskToBack(true)
                         })
                     } else {
-                        navigationController?.window?.dismissLastNav {
-                            if (shouldReturnToDapp) window?.moveTaskToBack(true)
-                        }
+                        finishTransfer(shouldReturnToDapp)
                     }
                 } else {
                     if (isAutoConfirmSubmitting) {
@@ -802,6 +837,8 @@ class TonConnectRequestSendVC(
                     .MfaActionConfirmVC(
                         context,
                         requestHash = event.requestHash,
+                        successToast = (update as? ApiUpdate.ApiUpdateDappSendTransactions)
+                            ?.let { DappTransferSummary(it).successToast() },
                         onConfirmed = { _ ->
                             confirmMfaRequest()
                         },
@@ -945,14 +982,40 @@ class TonConnectRequestSendVC(
         }
     }
 
+    // A transfer ends in a toast over the app, unless the app goes back to the dapp that asked for it
+    private fun finishTransfer(shouldReturnToDapp: Boolean) {
+        val navigationController = navigationController ?: return
+        val update = update as? ApiUpdate.ApiUpdateDappSendTransactions
+        if (shouldReturnToDapp || update == null) {
+            navigationController.window.dismissLastNav {
+                if (shouldReturnToDapp) window?.moveTaskToBack(true)
+            }
+            return
+        }
+        // A tap opens the first transfer the request can have sent from the moment it was confirmed, as the row of that
+        // transfer in Activity does
+        val since = (confirmedAt ?: System.currentTimeMillis()) - CONFIRMATION_SLACK_MS
+        val activity = ActivityWaiter(update.accountId) { update.matchesSentActivity(it, since) }
+        SuccessToastOverlay.play(
+            navigationController,
+            DappTransferSummary(update).successToast(),
+            onCovered = { navigationController.window.dismissNav(navigationController) },
+            onTap = activity::open,
+            // A remembered passcode skips its screen, whose header comes up in the flight instead
+            makeHeader = { confirmHeaderView }
+        )
+    }
+
     private fun confirmHardware() {
+        confirmedAt = System.currentTimeMillis()
         val account = AccountStore.activeAccount ?: return
-        val tonAddress = account.tonAddress ?: return
+        val signData = ledgerSignDataObject
+        val address = account.byChain[signData.appChain.name]?.address ?: return
         val ledgerConnectVC = LedgerConnectVC(
             context,
             LedgerConnectVC.Mode.ConnectToSubmitTransfer(
-                tonAddress,
-                signData = ledgerSignDataObject,
+                address,
+                signData = signData,
                 onDone = {
                     viewModel?.notifyDone(true, null)
                 }
@@ -1014,17 +1077,24 @@ class TonConnectRequestSendVC(
             val maximumHeight =
                 ((window?.windowView?.height ?: 0) * PasscodeScreenView.TOP_HEADER_MAX_HEIGHT_RATIO)
                     .roundToInt()
+            val update = update as? ApiUpdate.ApiUpdateDappSendTransactions
+                ?: return PasscodeHeaderSendView(WeakReference(this), maximumHeight)
+            // As iOS shows a dapp's transfer: the assets, what they come to and the dapp they go to
+            val summary = DappTransferSummary(update)
             return PasscodeHeaderSendView(
                 WeakReference(this),
-                maximumHeight
+                maximumHeight,
+                summary.titleSize
             ).apply {
-                config(
-                    Content.ofUrl(update?.dapp?.iconUrl ?: ""),
-                    title ?: "",
-                    update?.dapp?.host ?: "",
-                    Content.Rounding.Radius(12f.dp)
+                config(summary.assets, summary.title, "")
+                setSubtitleView(
+                    DappLineView(
+                        context,
+                        LocaleController.getString("to").takeIf { update.transactions.size > 1 },
+                        summary.dappName,
+                        update.dapp.iconUrl
+                    )
                 )
-                setSubtitleColor(WColor.Tint)
             }
         }
 
@@ -1060,4 +1130,30 @@ class TonConnectRequestSendVC(
         transferTitleSkeletonView to SkeletonCell.TITLE_SKELETON_RADIUS,
         transferSubtitleSkeletonView to SkeletonCell.SUBTITLE_SKELETON_RADIUS
     )
+
+    private companion object {
+        // The transfer's activity is stamped a moment apart from the device's clock
+        const val CONFIRMATION_SLACK_MS = 5_000L
+    }
+}
+
+/**
+ * Whether [activity] can be what this request sent: an outgoing transfer on its chain dated from [since] on. A request
+ * of one transfer without a payload or StateInit also gives the amount, so an earlier transfer isn't taken for it, as on
+ * iOS; any other request shows in Activity as what its payloads do.
+ */
+private fun ApiUpdate.ApiUpdateDappSendTransactions.matchesSentActivity(
+    activity: MApiTransaction,
+    since: Long
+): Boolean {
+    val transfer = activity as? MApiTransaction.Transaction ?: return false
+    if (transfer.shouldHide == true || transfer.isIncoming) return false
+    if (transfer.timestamp < since) return false
+    val chain = TokenStore.getToken(transfer.tokenId)?.chain
+    if (chain != null && chain != operationChain) return false
+    val sent = transactions.singleOrNull()
+        ?.takeIf { it.payload == null && it.rawPayload == null && it.stateInit == null }
+        ?: return true
+    return transfer.tokenId == MBlockchain.valueOfOrNull(operationChain)?.nativeTokenId &&
+        transfer.amount == -sent.amount
 }

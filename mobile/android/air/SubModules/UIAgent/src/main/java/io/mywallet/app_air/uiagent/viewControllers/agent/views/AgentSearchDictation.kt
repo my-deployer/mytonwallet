@@ -103,7 +103,7 @@ internal class AgentSearchDictation(
     // A recording started at rest, as in a token picker, leaves the keyboard away as it ends
     private var wasFocusedAtStart = false
 
-    private val microphone = ImageView(context).apply {
+    private val microphone = AgentDictationMicrophone(context).apply {
         scaleType = ImageView.ScaleType.CENTER
         isClickable = true
         isFocusable = true
@@ -360,7 +360,15 @@ internal class AgentSearchDictation(
     /** A recording produced no transcript: the circle turns red, and TalkBack hears why */
     private fun showFailure(failure: AgentDictationFailure) {
         Haptics.play(this, HapticType.ERROR)
-        if (isAccessibilityEnabled()) {
+        if (failure is AgentDictationFailure.Error &&
+            failure.code?.startsWith("dictation_") == true
+        ) {
+            android.widget.Toast.makeText(
+                context,
+                getAgentDictationFailureText(failure),
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        } else if (isAccessibilityEnabled()) {
             @Suppress("DEPRECATION")
             announceForAccessibility(getAgentDictationFailureText(failure))
         }

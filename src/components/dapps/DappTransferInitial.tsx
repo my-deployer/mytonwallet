@@ -8,6 +8,7 @@ import type {
   ApiChain,
   ApiCurrencyRates,
   ApiDappTransfer,
+  ApiDappTransferDangerTitle,
   ApiEmulationResult,
   ApiNft,
   ApiStakingState,
@@ -39,6 +40,7 @@ import {
   isNftTransferPayload,
   isTokenTransferPayload,
 } from '../../util/ton/transfer';
+import { getDangerWarningText } from './helpers/getDangerWarningText';
 
 import useAppTheme from '../../hooks/useAppTheme';
 import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
@@ -72,7 +74,9 @@ interface StateProps {
   totalAmountInBaseCurrency?: string;
   emulation?: Pick<ApiEmulationResult, 'activities' | 'realFee'>;
   isScam: boolean;
+  isUnknown: boolean;
   isDangerous: boolean;
+  dangerTitle?: ApiDappTransferDangerTitle;
   hasStateInit: boolean;
   dapp?: StoredDappConnection;
   isLoading?: boolean;
@@ -117,7 +121,9 @@ function DappTransferInitial({
   totalAmountInBaseCurrency,
   emulation,
   isScam,
+  isUnknown,
   isDangerous,
+  dangerTitle,
   hasStateInit,
   dapp,
   isLoading,
@@ -188,7 +194,7 @@ function DappTransferInitial({
   );
 
   const tokenToDisplay = useMemo(() => (
-    calculateTokenToDisplay(chain || DEFAULT_CHAIN, totalAmountsByTokenId, balancesByTokenId, tokensByTokenId)
+    calculateTokenToDisplay(chain || DEFAULT_CHAIN, totalAmountsByTokenId, tokensByTokenId, balancesByTokenId)
   ), [chain, totalAmountsByTokenId, balancesByTokenId, tokensByTokenId]);
 
   const excess = useMemo(() => calculateExcess(emulation?.activities), [emulation]);
@@ -205,6 +211,10 @@ function DappTransferInitial({
         />
         {renderTotalAmount()}
         {isDangerous ? (
+          <div className={buildClassName(styles.transferWarning, styles.warning, styles.warningDanger)}>
+            {renderText(getDangerWarningText(lang, dangerTitle))}
+          </div>
+        ) : isUnknown ? (
           <div className={buildClassName(styles.transferWarning, styles.warning)}>
             {renderText(lang('$hardware_payload_warning'))}
           </div>
@@ -259,12 +269,15 @@ function DappTransferInitial({
           <Button className={modalStyles.button} onClick={onClose}>{lang('Cancel')}</Button>
           <Button
             isPrimary
+            isDestructive={isDangerous}
             isLoading={isLoading}
             isDisabled={isDappLoading || isScam || !hasSufficientBalance}
             className={modalStyles.button}
             onClick={canSubmit ? submitDappTransferConfirm : undefined}
           >
-            {hasSufficientBalance ? lang('Send') : lang('Insufficient Balance')}
+            {!hasSufficientBalance
+              ? lang('Insufficient Balance')
+              : lang(isDangerous ? 'Send Anyway' : 'Send')}
           </Button>
         </div>
       </ModalFooter>
@@ -303,7 +316,7 @@ function DappTransferInitial({
       >
         {transaction.isScam && <img src={scamImg} alt={lang('Scam')} className={styles.scamImage} />}
         <span className={buildClassName(styles.transactionRowAmount, transaction.isScam && styles.scam)}>
-          {amountText.join(' + ')}
+          <bdi dir="ltr">{amountText.join(' + ')}</bdi>
         </span>
         {' '}
         <span className={buildClassName(styles.transactionRowAddress, transaction.isScam && styles.scam)}>
@@ -395,7 +408,7 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
   const accounts = selectNetworkAccounts(global);
 
   const {
-    amountsByTokenId: totalAmountsByTokenId, isScam, isDangerous, hasStateInit,
+    amountsByTokenId: totalAmountsByTokenId, isScam, isUnknown, isDangerous, dangerTitle, hasStateInit,
   } = selectCurrentDappTransferTotals(global);
 
   return {
@@ -404,7 +417,9 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     totalAmountInBaseCurrency: selectCurrentDappTransferTotalInBaseCurrency(global),
     emulation,
     isScam,
+    isUnknown,
     isDangerous,
+    dangerTitle,
     hasStateInit,
     dapp,
     isLoading,
@@ -450,15 +465,15 @@ interface TokenDisplayInfo {
 
 function calculateTokenToDisplay(
   chain: ApiChain,
-  totalAmountsByTokenId?: Record<string, bigint>,
+  totalAmountsByTokenId: Record<string, bigint>,
+  tokensByTokenId: Record<string, ApiTokenWithPrice>,
   balancesByTokenId?: Record<string, bigint>,
-  tokensByTokenId?: Record<string, ApiTokenWithPrice>,
 ): TokenDisplayInfo {
   const nativeToken = getChainConfig(chain || DEFAULT_CHAIN).nativeToken;
   // Default to this operation native coin if no data
-  if (!totalAmountsByTokenId || !balancesByTokenId || !tokensByTokenId) {
+  if (!balancesByTokenId) {
     return {
-      balance: balancesByTokenId?.[nativeToken.tokenId] ?? 0n,
+      balance: 0n,
       symbol: nativeToken.symbol,
       decimals: nativeToken.decimals,
     };

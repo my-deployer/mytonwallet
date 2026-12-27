@@ -64,7 +64,23 @@ enum PortfolioPalette {
             return "#00CA48"
         case .optimism:
             return "#FF4F4F"
-        default:
+        case .polygon:
+            return "#8247E5"
+        case .monad:
+            return "#5F51AA"
+        case .avalanche:
+            return "#A32F22"
+        case .bitcoin:
+            return "#F7931A"
+        case .litecoin:
+            return "#345D9D"
+        case .bitcoincash:
+            return "#0AC18E"
+        case .dogecoin:
+            return "#C2A633"
+        case .zcash:
+            return "#D89E0D"
+        case .other:
             return color(at: 0)
         }
     }

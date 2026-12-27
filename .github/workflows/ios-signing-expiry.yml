@@ -32,17 +32,17 @@ jobs:
           PUBLISH_REPO: ${{ vars.PUBLISH_REPO }}
           IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          IOS_GRAM_CERTIFICATE_BASE64: ${{ secrets.IOS_GRAM_CERTIFICATE_BASE64 }}
-          IOS_GRAM_CERTIFICATE_PASSWORD: ${{ secrets.IOS_GRAM_CERTIFICATE_PASSWORD }}
+          IOS_GRAMWALLET_CERTIFICATE_BASE64: ${{ secrets.IOS_GRAMWALLET_CERTIFICATE_BASE64 || secrets.IOS_GRAM_CERTIFICATE_BASE64 }} # legacy fallback
+          IOS_GRAMWALLET_CERTIFICATE_PASSWORD: ${{ secrets.IOS_GRAMWALLET_CERTIFICATE_PASSWORD || secrets.IOS_GRAM_CERTIFICATE_PASSWORD }} # legacy fallback
           IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
           IOS_PROVISION_PROFILE_WIDGET_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_WIDGET_BASE64 }}
           IOS_PROVISION_PROFILE_NOTIFICATION_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_NOTIFICATION_BASE64 }}
           IOS_PREVIEW_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PREVIEW_PROVISION_PROFILE_BASE64 }}
           IOS_PREVIEW_PROVISION_PROFILE_WIDGET_BASE64: ${{ secrets.IOS_PREVIEW_PROVISION_PROFILE_WIDGET_BASE64 }}
           IOS_PREVIEW_PROVISION_PROFILE_NOTIFICATION_BASE64: ${{ secrets.IOS_PREVIEW_PROVISION_PROFILE_NOTIFICATION_BASE64 }}
-          IOS_GRAM_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_GRAM_PROVISION_PROFILE_BASE64 }}
-          IOS_GRAM_PROVISION_PROFILE_WIDGET_BASE64: ${{ secrets.IOS_GRAM_PROVISION_PROFILE_WIDGET_BASE64 }}
-          IOS_GRAM_PROVISION_PROFILE_NOTIFICATION_BASE64: ${{ secrets.IOS_GRAM_PROVISION_PROFILE_NOTIFICATION_BASE64 }}
+          IOS_GRAMWALLET_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_GRAMWALLET_PROVISION_PROFILE_BASE64 || secrets.IOS_GRAM_PROVISION_PROFILE_BASE64 }} # legacy fallback
+          IOS_GRAMWALLET_PROVISION_PROFILE_WIDGET_BASE64: ${{ secrets.IOS_GRAMWALLET_PROVISION_PROFILE_WIDGET_BASE64 || secrets.IOS_GRAM_PROVISION_PROFILE_WIDGET_BASE64 }} # legacy fallback
+          IOS_GRAMWALLET_PROVISION_PROFILE_NOTIFICATION_BASE64: ${{ secrets.IOS_GRAMWALLET_PROVISION_PROFILE_NOTIFICATION_BASE64 || secrets.IOS_GRAM_PROVISION_PROFILE_NOTIFICATION_BASE64 }} # legacy fallback
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -77,9 +77,9 @@ jobs:
               ("IOS_PROVISION_PROFILE_BASE64", "My Wallet", "My Wallet app"),
               ("IOS_PROVISION_PROFILE_WIDGET_BASE64", "My Wallet", "My Wallet widget"),
               ("IOS_PROVISION_PROFILE_NOTIFICATION_BASE64", "My Wallet", "My Wallet notification"),
-              ("IOS_GRAM_PROVISION_PROFILE_BASE64", "Gram Wallet", "Gram Wallet app"),
-              ("IOS_GRAM_PROVISION_PROFILE_WIDGET_BASE64", "Gram Wallet", "Gram Wallet widget"),
-              ("IOS_GRAM_PROVISION_PROFILE_NOTIFICATION_BASE64", "Gram Wallet", "Gram Wallet notification"),
+              ("IOS_GRAMWALLET_PROVISION_PROFILE_BASE64", "Gram Wallet", "Gram Wallet app"),
+              ("IOS_GRAMWALLET_PROVISION_PROFILE_WIDGET_BASE64", "Gram Wallet", "Gram Wallet widget"),
+              ("IOS_GRAMWALLET_PROVISION_PROFILE_NOTIFICATION_BASE64", "Gram Wallet", "Gram Wallet notification"),
           ]
           if not os.environ.get("PUBLISH_REPO"):
               PROFILES.extend([
@@ -88,19 +88,19 @@ jobs:
                   ("IOS_PREVIEW_PROVISION_PROFILE_NOTIFICATION_BASE64", "My Wallet", "Preview notification"),
               ])
           # What signs a build is a pair, and the packaging step resolves its two halves
-          # independently: the Gram variant takes the Gram certificate if that secret is set and the
-          # shared one otherwise, and likewise the Gram password or the shared one. So a Gram
-          # password set against the shared certificate is a real configuration in which a stale
-          # password breaks only the Gram build. Checking the secrets one by one would miss it, so
-          # each variant's effective pair is resolved the same way and opened as a pair. The profiles
-          # carry no such fallback - the Gram ones are installed only for the Gram variant - so the
-          # variant each one belongs to is fixed by its secret name.
+          # independently: the Gram Wallet variant takes the Gram Wallet certificate if that secret is
+          # set and the shared one otherwise, and likewise the Gram Wallet password or the shared one.
+          # So a Gram Wallet password set against the shared certificate is a real configuration in
+          # which a stale password breaks only the Gram Wallet build. Checking the secrets one by one
+          # would miss it, so each variant's effective pair is resolved the same way and opened as a
+          # pair. The profiles carry no such fallback - the Gram Wallet ones are installed only for the
+          # Gram Wallet variant - so the variant each one belongs to is fixed by its secret name.
           PAIRS = [
               ("My Wallet", ["IOS_CERTIFICATE_BASE64"], ["IOS_CERTIFICATE_PASSWORD"]),
               (
                   "Gram Wallet",
-                  ["IOS_GRAM_CERTIFICATE_BASE64", "IOS_CERTIFICATE_BASE64"],
-                  ["IOS_GRAM_CERTIFICATE_PASSWORD", "IOS_CERTIFICATE_PASSWORD"],
+                  ["IOS_GRAMWALLET_CERTIFICATE_BASE64", "IOS_CERTIFICATE_BASE64"],
+                  ["IOS_GRAMWALLET_CERTIFICATE_PASSWORD", "IOS_CERTIFICATE_PASSWORD"],
               ),
           ]
 

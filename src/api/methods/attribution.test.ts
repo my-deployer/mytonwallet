@@ -71,6 +71,24 @@ describe('claimInstallAttribution', () => {
     expect(storage._map.get('installAttribution')).toMatchObject({ claimed: true });
   });
 
+  it('keeps the first explicit Desktop source on a previously empty client', async () => {
+    const storage = makeStorage({ clientId: '0123456789abcdefabcd:' });
+    mockCallBackendPost.mockResolvedValue({ ok: true });
+    mockGetEnvironment.mockReturnValueOnce({ isIosApp: false, isAndroidApp: false, isElectron: true });
+
+    await claimInstallAttribution({}, storage);
+    await claimInstallAttribution({ channel: 'partner', utmCampaign: 'launch' }, storage);
+    await claimInstallAttribution({ channel: 'later', utmCampaign: 'other' }, storage);
+
+    expect(mockCallBackendPost).toHaveBeenCalledTimes(1);
+    expect(mockCallBackendPost).toHaveBeenCalledWith('/attribution/claim', {
+      channel: 'partner', attributionKind: 'utm', platform: 'electron', utmCampaign: 'launch',
+    });
+    expect(storage._map.get('installAttribution')).toMatchObject({
+      channel: 'partner', utmCampaign: 'launch', claimed: true,
+    });
+  });
+
   it('malformed channel is neither persisted nor POSTed', async () => {
     const storage = makeStorage();
 

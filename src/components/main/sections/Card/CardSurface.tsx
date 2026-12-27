@@ -31,7 +31,7 @@ interface OwnProps {
   nft?: ApiNft;
   /** Already decoded artwork of `nft`, or the default artwork without it */
   imageUrl?: string;
-  isGram: boolean;
+  isGramWallet: boolean;
   isDark: boolean;
   isDisabled: boolean;
   noSwitchAnimation?: boolean;
@@ -43,7 +43,7 @@ interface OwnProps {
 function CardSurface({
   nft,
   imageUrl,
-  isGram,
+  isGramWallet,
   isDark,
   isDisabled,
   noSwitchAnimation,
@@ -59,10 +59,10 @@ function CardSurface({
   const presentedKeyRef = useRef<string>();
   const [readyArtworkKey, setReadyArtworkKey] = useState<string>();
   const border = useMemo(() => nft && getCardBorder(nft, isDark), [nft, isDark]);
-  const profile = useMemo(() => getCardSurfaceProfile(nft, isGram), [nft, isGram]);
+  const profile = useMemo(() => getCardSurfaceProfile(nft, isGramWallet), [nft, isGramWallet]);
   const isBlack = nft?.metadata.mtwCardType === 'black';
   const artworkKey = `${nft?.address ?? 'default'}:${imageUrl ?? ''}:${JSON.stringify(profile)}`;
-  const getArtwork = useLastCallback(() => ({ nft, imageUrl, profile, isGram }));
+  const getArtwork = useLastCallback(() => ({ nft, imageUrl, profile, isGramWallet }));
   const getIsDisabled = useLastCallback(() => isDisabled);
 
   const getBackdrop = useLastCallback(() => {
@@ -74,7 +74,7 @@ function CardSurface({
   });
 
   const handlePresent = useLastCallback((tilt: readonly number[], width: number, height: number) => {
-    // NFT and Gram cards keep drawing at rest with the same tilt, and every write restyles the whole card
+    // NFT and Gram Wallet cards keep drawing at rest with the same tilt, and every write restyles the whole card
     const key = `${tilt[0]}:${tilt[1]}:${width}:${height}`;
     if (key === presentedKeyRef.current) return;
 
@@ -129,7 +129,7 @@ function CardSurface({
   }, [artworkKey, noSwitchAnimation]);
 
   useEffect(() => {
-    const { nft, imageUrl, profile, isGram } = getArtwork();
+    const { nft, imageUrl, profile, isGramWallet } = getArtwork();
     if (!imageUrl) return undefined;
 
     const layers = nft
@@ -139,7 +139,7 @@ function CardSurface({
         contrastColor: -1,
         contrastOpacity: 0,
       })
-      : loadDefaultCardArtwork(isGram);
+      : loadDefaultCardArtwork(isGramWallet);
     const loop = startCardSurface({
       canvas: canvasRef.current!,
       card: controller.cardRef.current!,
@@ -223,7 +223,11 @@ function CardSurface({
     <>
       <img
         ref={artworkRef}
-        className={buildClassName(styles.artwork, isSurfaceReady && styles.fallbackCovered)}
+        className={buildClassName(
+          styles.artwork,
+          !imageUrl && styles.loadingArtwork,
+          isSurfaceReady && styles.fallbackCovered,
+        )}
         src={imageUrl}
         alt=""
         aria-hidden

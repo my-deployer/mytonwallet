@@ -23,9 +23,12 @@ import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.adaptiveFontSize
 import io.mywallet.app_air.uicomponents.helpers.spans.ScamLabelSpan
 import io.mywallet.app_air.uicomponents.helpers.spans.WTypefaceSpan
+import io.mywallet.app_air.uicomponents.helpers.toFuturesAmountString
+import io.mywallet.app_air.uicomponents.helpers.toFuturesMoneyString
 import io.mywallet.app_air.uicomponents.helpers.typeface
 import io.mywallet.app_air.uicomponents.image.Content
 import io.mywallet.app_air.uicomponents.image.WCustomImageView
+import io.mywallet.app_air.uicomponents.widgets.WEvaporateLabel
 import io.mywallet.app_air.uicomponents.widgets.WLabel
 import io.mywallet.app_air.uicomponents.widgets.WProtectedView
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
@@ -48,7 +51,12 @@ import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.balanceDecimalsCount
 import io.mywallet.app_air.walletcore.moshi.ApiTransactionStatus
 import io.mywallet.app_air.walletcore.moshi.ApiTransactionType
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsActivityType
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
+import io.mywallet.app_air.walletcore.moshi.PerpsWithdrawalStop
+import io.mywallet.app_air.walletcore.stores.OperationsStore
+import io.mywallet.app_air.walletcore.stores.PerpsStore
 import io.mywallet.app_air.walletcore.stores.StakingStore
 import java.math.BigInteger
 import java.math.RoundingMode
@@ -86,6 +94,11 @@ class ActivityMainContentView(context: Context) :
         gravity = Gravity.CENTER_VERTICAL
     }
 
+    // The side and the leverage of a Futures trade beside its title, as in the Futures history
+    private val perpsBadgeLabel = PerpsBadgeLabel(context).apply {
+        isGone = true
+    }
+
     private val scamLabelSpan by lazy {
         ScamLabelSpan(LocaleController.getString("Scam").uppercase())
     }
@@ -112,6 +125,24 @@ class ActivityMainContentView(context: Context) :
                 Gravity.END or Gravity.CENTER_VERTICAL
             )
         )
+    }
+
+    // A Futures trade's amount, in the base currency, which changes as token rows change theirs
+    private val perpsAmountLabel = WSensitiveDataContainer(
+        WEvaporateLabel(context).apply {
+            setStyle(adaptiveFontSize())
+            setSingleLine()
+            minHeight = 24.dp
+            gravity = Gravity.CENTER_VERTICAL
+        },
+        WSensitiveDataContainer.MaskConfig(
+            0,
+            2,
+            Gravity.END or Gravity.CENTER_VERTICAL
+        )
+    ).apply {
+        id = generateViewId()
+        isGone = true
     }
 
     private val bottomLeftLabel = WLabel(context).apply {
@@ -160,9 +191,11 @@ class ActivityMainContentView(context: Context) :
             )
         )
         addView(topLeftLabel, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        addView(perpsBadgeLabel, LayoutParams(WRAP_CONTENT, PerpsBadgeLabel.HEIGHT.dp))
         addView(bottomLeftLabel, LayoutParams(0, WRAP_CONTENT))
         addView(topRightIconView, LayoutParams(18.dp, 18.dp))
         addView(topRightLabel, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        addView(perpsAmountLabel, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         addView(bottomRightLabel)
         addView(activitySwapIconsView)
         addVerticalGuideline(endGuideline)
@@ -181,17 +214,26 @@ class ActivityMainContentView(context: Context) :
             setHorizontalBias(topLeftLabel.id, 0f)
             toStart(topLeftLabel, ApplicationContextHolder.adaptiveContentStart)
             toTop(topLeftLabel, 8f)
+            startToEnd(perpsBadgeLabel, topLeftLabel, 4f)
+            centerYToCenterY(perpsBadgeLabel, topLeftLabel)
 
             // Top Right View
             setHorizontalBias(topRightLabel.id, 1f)
             constrainedWidth(topRightLabel.id, true)
-            startToEnd(topRightLabel, topLeftLabel, 4f)
+            startToEnd(topRightLabel, perpsBadgeLabel, 4f)
             toTop(topRightLabel, 8f)
             endToStart(topRightIconView, activitySwapIconsView)
             endToStart(topRightLabel, topRightIconView, 4f)
             topToTop(topRightIconView, topRightLabel)
             bottomToBottom(topRightIconView, topRightLabel)
             setGoneMargin(topRightLabel.id, ConstraintSet.END, 0)
+            // A trade's amount stands where the amount does
+            setHorizontalBias(perpsAmountLabel.id, 1f)
+            constrainedWidth(perpsAmountLabel.id, true)
+            startToEnd(perpsAmountLabel, perpsBadgeLabel, 4f)
+            toTop(perpsAmountLabel, 8f)
+            endToStart(perpsAmountLabel, topRightIconView, 4f)
+            setGoneMargin(perpsAmountLabel.id, ConstraintSet.END, 0)
 
             // Bottom Views
             endToStart(bottomRightLabel, activitySwapIconsView)
@@ -209,18 +251,38 @@ class ActivityMainContentView(context: Context) :
 
     private var transaction: MApiTransaction? = null
 
+    // The status of the long operation the transfer started, which its icon and subtitle show
+    private var operationStatus: OperationsStore.ActivityStatus? = null
+
+    // The trade of the Futures history a perps row made, which the row shows as that history does
+    private var perpsTrade: MApiPerpsFill? = null
+
+    // How a perps row's close or reduce sent its proceeds to the wallet no further
+    private var perpsWithdrawalStop: PerpsWithdrawalStop? = null
+
     // When set, the subtitle carries the date instead of relying on day headers around the cell.
     var showsInlineDate = false
 
     private fun formatSubtitleTime(dt: Date): String =
         if (showsInlineDate) dt.formatTimeOrDate() else dt.formatTime()
 
+    // Whether the trade's amount being set replaces the one of the same operation, which it then animates to
+    private var animatesPerpsAmount = false
+
     fun configure(transaction: MApiTransaction, accountId: String, isMultichain: Boolean) {
-        if (this.transaction?.id != transaction.id) {
+        val isSameOperation = this.transaction?.id == transaction.id
+        if (!isSameOperation) {
             topRightLabel.resetReveal()
             bottomRightLabel.resetReveal()
+            perpsAmountLabel.resetReveal()
         }
+        animatesPerpsAmount = isSameOperation && isAttachedToWindow
         this.transaction = transaction
+        perpsTrade = null
+        perpsWithdrawalStop = null
+        perpsBadgeLabel.isGone = true
+        topRightLabel.isGone = false
+        perpsAmountLabel.isGone = true
         topRightLabel.isSensitiveData = !transaction.isPreparedReserveKeyRecord
         when (transaction) {
             is MApiTransaction.Transaction -> {
@@ -232,7 +294,7 @@ class ActivityMainContentView(context: Context) :
             }
 
             is MApiTransaction.Perps -> {
-                configureFutures(transaction)
+                configureFutures(transaction, accountId)
             }
         }
         bottomLeftLabel.isGone = transaction.isEmulation
@@ -245,13 +307,22 @@ class ActivityMainContentView(context: Context) :
         topLeftLabel.updateTheme()
         bottomLeftLabel.updateTheme()
         topRightLabel.contentView.updateTheme()
+        perpsAmountLabel.contentView.updateTheme()
         bottomRightLabel.contentView.updateTheme()
         activitySwapIconsView.updateTheme()
+        perpsBadgeLabel.updateTheme()
         iconView.updateTheme()
+        // The pending clock is picked for the theme, so a theme change configures the icon again
         when (val transaction = transaction) {
-            is MApiTransaction.Transaction -> iconView.config(transaction)
-            is MApiTransaction.Perps -> iconView.config(transaction)
-            is MApiTransaction.Swap, null -> Unit
+            is MApiTransaction.Transaction ->
+                iconView.config(transaction, operationStatus = operationStatus)
+
+            is MApiTransaction.Perps ->
+                iconView.config(transaction, perpsTrade, perpsWithdrawalStop)
+
+            is MApiTransaction.Swap -> iconView.config(transaction)
+
+            null -> Unit
         }
     }
 
@@ -261,7 +332,8 @@ class ActivityMainContentView(context: Context) :
 
     private fun configureTransaction(accountId: String, isMultichain: Boolean) {
         val transaction = transaction as MApiTransaction.Transaction
-        iconView.config(transaction)
+        operationStatus = OperationsStore.activityStatus(transaction, accountId)
+        iconView.config(transaction, operationStatus = operationStatus)
         setTopLeftTitle(transaction.title)
         activitySwapIconsView.isGone = true
         with(bottomRightLabel) {
@@ -342,6 +414,7 @@ class ActivityMainContentView(context: Context) :
 
     private fun configureSwap() {
         val swap = transaction as MApiTransaction.Swap
+        operationStatus = null
         iconView.config(swap)
         setTopLeftTitle(swap.title)
         activitySwapIconsView.isVisible = true
@@ -397,21 +470,34 @@ class ActivityMainContentView(context: Context) :
     }
 
     /**
-     * A perps operation that moves the wallet's money. The row reads as the operation the wallet asked for, and
-     * shows the amount the wallet sends or receives while there is, or may still be, such a transfer. Under it stand
-     * the market of the trade, and what a reduce or a close realized.
+     * A perps operation that moves the wallet's money. A trade lists as the Futures history lists it: its title with
+     * its side and leverage on a badge, and what it put in or realized in dollars. A bare transfer shows the amount the
+     * wallet sends or receives while there is, or may still be, such a transfer. A close or a reduce whose proceeds
+     * didn't reach the wallet tells that before its time, as Futures does, and as on iOS and Classic.
      */
-    private fun configureFutures(perps: MApiTransaction.Perps) {
-        iconView.config(perps)
-        setTopLeftTitle(perps.title)
+    private fun configureFutures(perps: MApiTransaction.Perps, accountId: String) {
+        val operation = perps.operation
+        val trade = operation?.let { PerpsStore.tradeOf(accountId, perps) }
+        val withdrawalStop = PerpsStore.withdrawalStop(accountId, perps)
+        perpsTrade = trade
+        perpsWithdrawalStop = withdrawalStop
+        iconView.config(perps, trade, withdrawalStop)
+        setTopLeftTitle(trade?.title ?: perps.title)
+        perpsBadgeLabel.text = trade?.badgeText ?: operation?.badgeText
+        perpsBadgeLabel.isGone = operation == null
         activitySwapIconsView.isGone = true
-        configureFuturesSubtitle(perps)
-        configureFuturesRealizedPnl(perps)
-        configureFuturesTopRight(perps)
+        configureFuturesSubtitle(perps, withdrawalStop)
+        if (operation == null) {
+            configureFuturesTransfer(perps)
+        } else {
+            configureFuturesTrade(perps, trade, accountId)
+        }
     }
 
-    private fun configureFuturesTopRight(perps: MApiTransaction.Perps) {
+    private fun configureFuturesTransfer(perps: MApiTransaction.Perps) {
         topRightLabel.contentView.setStyle(adaptiveFontSize())
+        bottomRightLabel.contentView.text = ""
+        bottomRightLabel.setMaskCols(0)
 
         val token = perps.token
         val amount = perps.amount.toBigDecimalOrNull()
@@ -445,22 +531,99 @@ class ActivityMainContentView(context: Context) :
         topRightIconView.set(Content.of(token, showChain = false))
     }
 
-    // The market of the trade, then how the operation went and when it was made, as a transfer names its address
-    private fun configureFuturesSubtitle(perps: MApiTransaction.Perps) {
+    /**
+     * Until the history has the trade, show the expected investment or closing result while the order runs.
+     * A swap without a known USDC credit still shows the transfer in its original token.
+     */
+    private fun configureFuturesTrade(
+        perps: MApiTransaction.Perps,
+        trade: MApiPerpsFill?,
+        accountId: String
+    ) {
+        topRightIconView.isGone = true
+        topRightIconView.clear()
+        topRightLabel.contentView.setStyle(adaptiveFontSize())
+        with(bottomRightLabel) {
+            contentView.setStyle(13f)
+            contentView.setTextColor(WColor.SecondaryText)
+            maskView.skin = null
+        }
+        if (trade == null) {
+            expectedProfitLoss(perps, accountId)?.let { pnl ->
+                setFuturesTradeAmount(
+                    PerpsActivityRow.profitLossText(pnl),
+                    PerpsActivityRow.profitLossColor(pnl),
+                    perps.id
+                )
+                setFuturesTradeCaption(PerpsActivityRow.expectedProfitLossCaptionKey(pnl), perps.id)
+                return
+            }
+            val invested = PerpsActivityRow.expectedInvested(perps, accountId)
+            // Invested keeps its cents, as on the position
+            val amountText = invested?.toFuturesMoneyString()
+                ?: PerpsActivityRow.transferUsd(perps)?.toFuturesAmountString()
+                ?: return configureFuturesTransfer(perps)
+            setFuturesTradeAmount(amountText, WColor.PrimaryText, perps.id)
+            setFuturesTradeCaption(invested?.let { "Invested" }, perps.id)
+            return
+        }
+        setFuturesTradeAmount(
+            PerpsActivityRow.amount(trade),
+            PerpsActivityRow.amountColor(trade),
+            trade.identity
+        )
+        setFuturesTradeCaption(PerpsActivityRow.captionKey(trade), trade.identity)
+    }
+
+    // The quote reports the entire position's unrealized P&L. A reduction needs its fill.
+    private fun expectedProfitLoss(perps: MApiTransaction.Perps, accountId: String): Double? {
+        val type = perps.operation?.tradeType
+        if (type != MApiPerpsActivityType.CLOSED || !perps.isUnderWay) return null
+        return PerpsStore.reviewedQuote(accountId, perps)
+            ?.profitLoss
+            ?.toDoubleOrNull()
+    }
+
+    private fun setFuturesTradeAmount(text: String?, color: WColor, maskSeed: String) {
+        topRightLabel.isGone = true
+        perpsAmountLabel.isGone = false
+        val label = perpsAmountLabel.contentView
+        label.setTextColor(color.color)
+        val shownText = text.orEmpty()
+        val isChanged = label.text?.toString() != shownText
+        when {
+            !animatesPerpsAmount -> label.animateText(shownText, false)
+            isChanged -> label.animateText(shownText, label.text.isNotEmpty())
+        }
+        val maskCols = if (text.isNullOrEmpty()) 0 else 4 + abs(maskSeed.hashCode() % 8)
+        perpsAmountLabel.setMaskCols(maskCols)
+        // A hidden amount doesn't tell a profit from a loss, as in Futures and on iOS and Classic
+        perpsAmountLabel.maskView.skin = null
+    }
+
+    // Hidden balances hide the caption with its own bar, as the amount above it
+    private fun setFuturesTradeCaption(key: String?, maskSeed: String) {
+        bottomRightLabel.contentView.text = key?.let(LocaleController::getString).orEmpty()
+        bottomRightLabel.setMaskCols(key?.let { PerpsActivityRow.captionMaskCols(maskSeed) } ?: 0)
+    }
+
+    // How the operation went, then when it was made
+    private fun configureFuturesSubtitle(
+        perps: MApiTransaction.Perps,
+        withdrawalStop: PerpsWithdrawalStop?
+    ) {
+        val statusKey = when {
+            perps.isFailed -> "Failed"
+
+            withdrawalStop != null -> withdrawalStop.statusKey
+
+            // A trade under way reads as an order under way in the Futures history
+            perps.operation != null && perps.isUnderWay -> "In Progress"
+
+            else -> null
+        }
         val builder = SpannableStringBuilder()
-        perps.operation?.let { operation ->
-            builder.append(operation.positionLabel)
-            builder.append(if (LocaleController.isRTL) " \u200F· " else " · ")
-            builder.setSpan(
-                WTypefaceSpan(WFont.Medium.typeface),
-                0,
-                builder.length,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
-        }
-        if (perps.isFailed) {
-            builder.append(LocaleController.getString("Failed")).append(" · ")
-        }
+        statusKey?.let { builder.append(LocaleController.getString(it)).append(" · ") }
         builder.append(formatSubtitleTime(perps.dt))
         builder.setSpan(
             ForegroundColorSpan(WColor.PrimaryLightText.color),
@@ -469,35 +632,6 @@ class ActivityMainContentView(context: Context) :
             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
         )
         bottomLeftLabel.text = builder
-    }
-
-    // What a reduce or a close realized, named as a profit or a loss: a bare signed amount under the transfer
-    // would read as its value in the base currency
-    private fun configureFuturesRealizedPnl(perps: MApiTransaction.Perps) {
-        bottomRightLabel.contentView.setStyle(13f)
-        val realizedPnl = perps.operation?.realizedPnl?.toDoubleOrNull()?.takeIf { it != 0.0 }
-        if (realizedPnl == null) {
-            bottomRightLabel.contentView.text = ""
-            bottomRightLabel.setMaskCols(0)
-            return
-        }
-
-        val isProfit = realizedPnl > 0
-        val amount = abs(realizedPnl).toString(
-            decimals = PERPS_PNL_DECIMALS,
-            currency = "$",
-            currencyDecimals = PERPS_PNL_DECIMALS,
-            smartDecimals = false
-        )
-        bottomRightLabel.contentView.text =
-            "${LocaleController.getString(if (isProfit) "Profit" else "Loss")} $amount"
-        bottomRightLabel.contentView.setTextColor(if (isProfit) WColor.Green else WColor.Red)
-        bottomRightLabel.maskView.skin = if (isProfit) {
-            SensitiveDataMaskView.Skin.GREEN
-        } else {
-            SensitiveDataMaskView.Skin.RED
-        }
-        updateBottomRightLabelMaskCols()
     }
 
     private fun configureTransactionEquivalentAmount() {
@@ -555,7 +689,18 @@ class ActivityMainContentView(context: Context) :
         val token = transaction.token
         val timeStr = formatSubtitleTime(transaction.dt)
         val builder = SpannableStringBuilder()
-        if (transaction.status == ApiTransactionStatus.FAILED) {
+        val operationStatus = operationStatus
+        if (operationStatus != null) {
+            builder.append(
+                LocaleController.getString(
+                    if (operationStatus == OperationsStore.ActivityStatus.FAILED) {
+                        "Failed"
+                    } else {
+                        "In Progress"
+                    }
+                )
+            ).append(" · ")
+        } else if (transaction.status == ApiTransactionStatus.FAILED) {
             builder.append(
                 LocaleController.getString("Failed")
             ).append(" · ")
@@ -709,6 +854,5 @@ class ActivityMainContentView(context: Context) :
 
     companion object {
         val END_MARGIN_PX = 16.dp
-        private const val PERPS_PNL_DECIMALS = 2
     }
 }

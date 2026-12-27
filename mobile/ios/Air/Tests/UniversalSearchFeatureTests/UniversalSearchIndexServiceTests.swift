@@ -27,8 +27,8 @@ struct UniversalSearchIndexServiceTests {
         service.walletCore(event: .tokensChanged)
         service.walletCore(event: .tokensChanged)
 
-        try await waitUntil { await coordinator.search("token").hits.count == 1 }
-        let result = await coordinator.search("token")
+        try await waitUntil { await coordinator.search(UniversalSearchQuery("token")).hits.count == 1 }
+        let result = await coordinator.search(UniversalSearchQuery("token"))
         #expect(result.hits.map(\.id.rawValue) == ["token:account-a"])
         #expect(await source.contexts == [context("account-a")])
     }
@@ -51,9 +51,9 @@ struct UniversalSearchIndexServiceTests {
         service.setWalletReady(true)
         defer { service.stop() }
 
-        try await waitUntil { await coordinator.search("token").hits.count == 1 }
+        try await waitUntil { await coordinator.search(UniversalSearchQuery("token")).hits.count == 1 }
         #expect(await source.contexts == [context("account-b")])
-        #expect(await coordinator.search("token").hits.map(\.id.rawValue) == ["token:account-b"])
+        #expect(await coordinator.search(UniversalSearchQuery("token")).hits.map(\.id.rawValue) == ["token:account-b"])
     }
 
     @Test
@@ -78,7 +78,7 @@ struct UniversalSearchIndexServiceTests {
         await source.releaseSnapshot()
 
         try await waitUntil {
-            await coordinator.search("token").hits.map(\.id.rawValue) == ["token:account-b"]
+            await coordinator.search(UniversalSearchQuery("token")).hits.map(\.id.rawValue) == ["token:account-b"]
         }
         #expect(await source.contexts == [context("account-a"), context("account-b")])
     }
@@ -125,7 +125,7 @@ struct UniversalSearchIndexServiceTests {
         service.start()
         service.setWalletReady(true)
         defer { service.stop() }
-        try await waitUntil { await coordinator.browse().recentDocuments.count == 2 }
+        try await waitUntil { await coordinator.browse().documents(in: .chats, for: .recent).count == 2 }
 
         // An open search session keeps the server's matches for its query as a query snapshot
         let querySource = UniversalSearchAgentConversationQuerySource(
@@ -133,25 +133,25 @@ struct UniversalSearchIndexServiceTests {
             debounce: .zero
         )
         let query = UniversalSearchQuery(queryText)
-        for try await snapshot in querySource.snapshots(for: query, context: context("account-a")) {
-            await coordinator.replace(snapshot)
+        for await update in querySource.updates(for: query, context: context("account-a")) {
+            await coordinator.replace(update.snapshot)
         }
-        let openQueryHits = await coordinator.search(queryText).hits.map(\.id.rawValue)
-        #expect(Set(openQueryHits) == ["agent-chat:deleted", "agent-chat:kept"])
+        let openQueryMatches = await coordinator.search(UniversalSearchQuery(queryText)).matchedDocuments[.chats]?.map(\.id.rawValue)
+        #expect(openQueryMatches == ["agent-chat:deleted", "agent-chat:kept"])
 
         await loader.setItems([keptItem])
         service.walletCore(event: .agentThreadDeleted(threadId: "deleted"))
 
         let deletedID = SearchEntityID("agent-chat:deleted")
         try await waitUntil { recorder.removedIDs == [deletedID] }
-        #expect(await coordinator.search(queryText).hits.map(\.id.rawValue) == ["agent-chat:kept"])
-        #expect(await coordinator.browse().recentDocuments.map(\.id) == [SearchEntityID("agent-chat:kept")])
+        #expect(await coordinator.search(UniversalSearchQuery(queryText)).matchedDocuments[.chats]?.map(\.id.rawValue) == ["agent-chat:kept"])
+        #expect(await coordinator.browse().documents(in: .chats, for: .recent).map(\.id) == [SearchEntityID("agent-chat:kept")])
 
         await coordinator.remove(sourceID: querySource.sourceID)
-        for try await snapshot in querySource.snapshots(for: query, context: context("account-a")) {
-            await coordinator.replace(snapshot)
+        for await update in querySource.updates(for: query, context: context("account-a")) {
+            await coordinator.replace(update.snapshot)
         }
-        #expect(await coordinator.search(queryText).hits.map(\.id.rawValue) == ["agent-chat:kept"])
+        #expect(await coordinator.search(UniversalSearchQuery(queryText)).matchedDocuments[.chats]?.map(\.id.rawValue) == ["agent-chat:kept"])
     }
 
     @Test
@@ -225,6 +225,23 @@ struct UniversalSearchIndexServiceTests {
         try await waitUntil { await markets.count == 1 }
         service.walletCore(event: .configChanged)
         try await waitUntil { await markets.count == 2 }
+    }
+
+    @Test
+    func `visited pages take the names of the catalogue again once it has loaded`() async throws {
+        let catalogue = CountingSource(sourceID: WalletCoreExploreAppSearchSource.id, scoping: .global)
+        let history = CountingSource(sourceID: UniversalSearchBrowserHistorySource.id, scoping: .account)
+        let service = UniversalSearchIndexService(
+            coordinator: UniversalSearchCoordinator(sources: [catalogue, history]),
+            contextProvider: { context("account-a") },
+            timing: .init(debounce: .zero, maxPostpone: .zero, loopPacing: .zero)
+        )
+        service.start()
+        service.setWalletReady(true)
+        defer { service.stop() }
+
+        try await waitUntil { await history.count == 2 }
+        #expect(await catalogue.count == 1)
     }
 
     @Test
@@ -346,45 +363,6 @@ struct UniversalSearchIndexServiceTests {
         )
         store.walletCore(event: .updatePerpsAssets(update))
         try await waitUntil { store.market?.assetsFetchedAt == market.assetsFetchedAt }
-    }
-
-    /// A slow source's matches stay while the next query is typed only when it keeps them, so its section doesn't empty
-    /// and fill again with every key
-    @Test(arguments: [true, false])
-    func `a query source keeping its matches shows them while the next query loads`(keeps: Bool) async throws {
-        let coordinator = UniversalSearchCoordinator(sources: [])
-        try await coordinator.refresh(context: WalletCoreUniversalSearchFactory.currentContext())
-        let gameID = SearchEntityID("query:game")
-        let presenter = UniversalSearchResultsPresenter { document, _ in
-            guard document.id == gameID else { return nil }
-            return UniversalSearchResolvedResult(
-                item: UniversalSearchItem(id: gameID.rawValue, content: .chat(UniversalSearchChatResult(title: "Lakers vs. Pelicans", subtitle: ""))),
-                route: .futuresMarket(accountID: "account-a", assetID: "game")
-            )
-        }
-        let screen = UniversalSearchScreenViewController()
-        screen.loadViewIfNeeded()
-        let results = try #require(screen.children.first as? UniversalSearchViewController)
-        let session = UniversalSearchFeatureSession(
-            screen: screen, coordinator: coordinator, presenter: presenter,
-            querySources: [FirstQueryOnlySource(documentID: gameID, keepsSnapshotUntilReplaced: keeps)]
-        )
-        session.start(initialQuery: "lak")
-        defer { session.stop() }
-        let isShown = { results.sections.flatMap(\.items).contains { $0.id == gameID.rawValue } }
-        try await waitUntil { isShown() }
-        // The next query's answer doesn't come in this test
-        session.updateQuery("lake")
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(isShown() == keeps)
-    }
-
-    private func waitUntil(_ condition: () async -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(2)
-        while !(await condition()), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(await condition(), "Search refresh did not make progress")
     }
 }
 
@@ -554,28 +532,5 @@ private actor RecordingSource: UniversalSearchSource {
                 fields: [SearchField("Token", kind: .title)]
             )]
         )
-    }
-}
-
-/// Answers only the first query, with a game whose title the next query still matches
-private struct FirstQueryOnlySource: UniversalSearchQuerySource {
-    let sourceID = SearchSourceID("test:first-query-only")
-    let documentID: SearchEntityID
-    let keepsSnapshotUntilReplaced: Bool
-
-    func snapshots(
-        for query: UniversalSearchQuery,
-        context: UniversalSearchContext
-    ) -> AsyncThrowingStream<UniversalSearchSourceSnapshot, Error> {
-        AsyncThrowingStream { continuation in
-            guard query.text == "lak" else { return }
-            continuation.yield(UniversalSearchSourceSnapshot(
-                sourceID: sourceID,
-                authority: 80,
-                generatedAt: Date(),
-                documents: [SearchDocument(id: documentID, kind: .futuresMarket, fields: [.init("Lakers vs. Pelicans", kind: .title)])]
-            ))
-            continuation.finish()
-        }
     }
 }

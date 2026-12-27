@@ -1,13 +1,13 @@
-import type { ApiBaseCurrency, ApiChain } from '../../api/types';
+import type { ApiBaseCurrency, ApiChain, ApiCountryCode } from '../../api/types';
 import type { Account, GlobalState } from '../types';
 
-import { getChainConfig, getTrustedUsdtTokenIds } from '../../util/chain';
-import { CHAIN_ORDER } from '../../util/chain';
+import { CHAIN_ORDER, getChainConfig, getTrustedUsdtTokenIds } from '../../util/chain';
 import { getMaxTransferAmount } from '../../util/fee/transferFee';
 import { getPreferredChainForAddress, isValidAddressOrDomain } from '../../util/isValidAddress';
 import { orderByPattern } from '../../util/iteratees';
 import memoize from '../../util/memoize';
 import {
+  getIsRubSupported,
   getOffRampBaselineCurrencies,
   getOnRampBaselineCurrencies,
   hasEffectiveRampCurrency,
@@ -138,6 +138,24 @@ export function selectIsOnRampAllowed(
 
   return getIsOnRampAllowed(chain, isTestnet, isOnRampDisabled, allowedOnOffRampCurrencies, provider);
 }
+
+export function selectFundOnRampChains(global: GlobalState) {
+  const { isOnRampDisabled, allowedOnOffRampCurrencies, countryCode } = global.restrictions;
+
+  return selectFundOnRampChainsMemoized(
+    global.settings.isTestnet, isOnRampDisabled, allowedOnOffRampCurrencies, countryCode,
+  );
+}
+
+const selectFundOnRampChainsMemoized = memoize((
+  isTestnet: boolean | undefined,
+  isOnRampDisabled: boolean,
+  allowedOnOffRampCurrencies: ApiBaseCurrency[] | undefined,
+  countryCode: ApiCountryCode | undefined,
+) => new Set(CHAIN_ORDER.filter((chain) => (
+  (countryCode !== 'RU' || getIsRubSupported(chain))
+  && getIsOnRampAllowed(chain, isTestnet, isOnRampDisabled, allowedOnOffRampCurrencies)
+))));
 
 function getIsOnRampAllowed(
   chain: ApiChain,

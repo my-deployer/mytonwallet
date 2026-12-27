@@ -11,11 +11,13 @@ public struct ApiCheckTransactionDraftOptions: ApiTransactionCommonOptions, Equa
     public var payload: AnyTransferPayload?
     public var stateInit: String?
     public var tokenAddress: String?
+    /// The recipient gets the full amount, even when it equals the balance, which otherwise sends the full balance with the fee taken from it
+    public var isAmountExact: Bool?
     
     // specific to ApiCheckTransactionDraftOptions
     public var allowGasless: Bool?
     
-    public init(accountId: String, toAddress: String, amount: BigInt?, payload: AnyTransferPayload?, stateInit: String?, tokenAddress: String?, allowGasless: Bool?) {
+    public init(accountId: String, toAddress: String, amount: BigInt?, payload: AnyTransferPayload?, stateInit: String?, tokenAddress: String?, allowGasless: Bool?, isAmountExact: Bool? = nil) {
         self.accountId = accountId
         self.toAddress = toAddress
         self.amount = amount
@@ -23,5 +25,6 @@ public struct ApiCheckTransactionDraftOptions: ApiTransactionCommonOptions, Equa
         self.stateInit = stateInit
         self.tokenAddress = tokenAddress
         self.allowGasless = allowGasless
+        self.isAmountExact = isAmountExact
     }
 }

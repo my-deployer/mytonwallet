@@ -11,8 +11,8 @@ export type PossibleWalletVersion = keyof typeof LEDGER_WALLET_VERSIONS;
 
 export const tonTransport = new TonTransport(ledgerTransport);
 
-export function getLedgerAccountPathByWallet(network: ApiNetwork, wallet: ApiTonWallet, workchain?: Workchain) {
-  return getLedgerAccountPathByIndex(wallet.index, network !== 'mainnet', workchain);
+export function getLedgerAccountPathByWallet(network: ApiNetwork, wallet: ApiTonWallet) {
+  return getLedgerAccountPathByIndex(wallet.index, network !== 'mainnet');
 }
 
 export function getLedgerAccountPathByIndex(index: number, isTestnet: boolean, workchain = WORKCHAIN) {

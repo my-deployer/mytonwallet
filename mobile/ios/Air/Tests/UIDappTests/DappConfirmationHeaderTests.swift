@@ -37,11 +37,13 @@ struct DappConfirmationHeaderTests {
     }
 
     @Test(arguments: [false, true])
-    func hiddenOrDangerousRequestsDoNotDisplayMisleadingAssets(dangerous: Bool) {
-        var transaction = transfer()
-        transaction.isDangerous = dangerous
-        let header = makeHeader(transactions: [transaction], hidden: !dangerous)
-        #expect(header.assets.isEmpty)
+    func hiddenUnknownOrDangerousRequestsDoNotDisplayMisleadingAssets(dangerous: Bool) {
+        var unknown = transfer()
+        unknown.isUnknown = true
+        var flagged = transfer()
+        flagged.isDangerous = dangerous
+        #expect(makeHeader(transactions: [unknown]).assets.isEmpty)
+        #expect(makeHeader(transactions: [flagged], hidden: !dangerous).assets.isEmpty)
     }
 
     @Test
@@ -60,9 +62,12 @@ struct DappConfirmationHeaderTests {
 
     @Test
     func hiddenDangerousOrMultipleTransfersDoNotBecomeASwapSummary() throws {
-        var transaction = try swapTransfer()
-        transaction.isDangerous = true
-        #expect(makeHeader(transactions: [transaction], activities: try swapActivities()).swapPayload == nil)
+        var unknown = try swapTransfer()
+        unknown.isUnknown = true
+        var dangerous = try swapTransfer()
+        dangerous.isDangerous = true
+        #expect(makeHeader(transactions: [unknown], activities: try swapActivities()).swapPayload == nil)
+        #expect(makeHeader(transactions: [dangerous], activities: try swapActivities()).swapPayload == nil)
         #expect(makeHeader(transactions: [try swapTransfer()], hidden: true).swapPayload == nil)
         #expect(makeHeader(transactions: [try swapTransfer(), transfer()]).swapPayload == nil)
     }

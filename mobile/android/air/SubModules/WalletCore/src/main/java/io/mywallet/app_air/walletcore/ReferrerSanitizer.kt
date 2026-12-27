@@ -4,6 +4,7 @@ import android.content.Context
 import io.mywallet.app_air.walletcontext.DeeplinkOpenSource
 import io.mywallet.app_air.walletcontext.installationStorage.SourceSnapshot
 import io.mywallet.app_air.walletcontext.installationStorage.WInstallationStorage
+import io.mywallet.app_air.walletcontext.installationStorage.isOwnedAttributionDomain
 import io.mywallet.app_air.walletcore.deeplink.Deeplink
 import java.net.URI
 import java.net.URLDecoder
@@ -32,34 +33,47 @@ private val CANONICAL_SLUG_PATTERN = Regex("^[a-z0-9_]{1,30}$")
 private const val ORGANIC_UTM_SOURCE = "google-play"
 private const val ORGANIC_UTM_MEDIUM = "organic"
 
-fun sanitizeInstallAttribution(raw: String?): SourceSnapshot {
+internal data class ParsedPlayReferrer(
+    val source: SourceSnapshot,
+    val invalidSourceReason: String? = null
+)
+
+fun sanitizeInstallAttribution(raw: String?): SourceSnapshot = parsePlayReferrer(raw).source
+
+internal fun parsePlayReferrer(raw: String?): ParsedPlayReferrer {
     if (raw.isNullOrEmpty()) {
-        return SourceSnapshot("", "direct", "empty_referrer")
+        return ParsedPlayReferrer(SourceSnapshot("", "direct", "empty_referrer"))
     }
 
-    var hasSource = false
+    var reason: String? = null
     var utmSource: String? = null
     var utmMedium: String? = null
     var referrer: SourceSnapshot? = null
     var attributionKind: String? = null
     val details = mutableMapOf<String, String>()
+    val seen = mutableSetOf<String>()
     for (pair in raw.split("&")) {
-        val separator = pair.indexOf('=')
-        if (separator < 0) continue
         val key = runCatching {
-            URLDecoder.decode(pair.substring(0, separator), "UTF-8")
+            URLDecoder.decode(pair.substringBefore('='), "UTF-8")
         }.getOrNull() ?: continue
-        if (key !in REFERRER_PARSE_KEYS) continue
-        if (key == "utm_source" || key == "attribution_referrer") hasSource = true
+        // Match URLSearchParams.get even if a later duplicate decodes to a valid value.
+        if (key !in REFERRER_PARSE_KEYS || !seen.add(key)) continue
         val value = try {
-            URLDecoder.decode(pair.substring(separator + 1), "UTF-8")
+            URLDecoder.decode(pair.substringAfter('=', ""), "UTF-8")
         } catch (_: Exception) {
+            if (key == "utm_source" || key == "attribution_referrer") reason = "malformed_encoding"
             continue
         }
         if (key == "attribution_referrer") {
             val domain = value.lowercase().removeSuffix(".")
-            runCatching { SourceSnapshot("", "referrer", "external_referrer", domain) }
-                .onSuccess { referrer = it }
+            if (isOwnedAttributionDomain(domain)) {
+                reason = "owned_referrer"
+            } else {
+                referrer = runCatching {
+                    SourceSnapshot("", "referrer", "external_referrer", domain)
+                }.getOrNull()
+                if (referrer == null) reason = "invalid_referrer"
+            }
             continue
         }
         if (key in setOf("utm_medium", "utm_campaign", "utm_content")) {
@@ -70,11 +84,19 @@ fun sanitizeInstallAttribution(raw: String?): SourceSnapshot {
                 details[key] = text
             }
         }
-        if (!REFERRER_VALUE_PATTERN.matches(value.trim())) continue
+        val text = value.trim()
+        if (key == "utm_source") {
+            reason = when {
+                text.isEmpty() -> "empty_source"
+                text.length > 30 -> "source_too_long"
+                else -> "invalid_slug"
+            }
+        }
+        if (!REFERRER_VALUE_PATTERN.matches(text)) continue
         when (key) {
-            "attribution_kind" -> attributionKind = value.trim().lowercase()
-            "utm_source" -> utmSource = value.trim().lowercase()
-            "utm_medium" -> utmMedium = value.trim().lowercase()
+            "attribution_kind" -> attributionKind = text.lowercase()
+            "utm_source" -> utmSource = text.lowercase()
+            "utm_medium" -> utmMedium = text.lowercase()
         }
     }
 
@@ -82,30 +104,32 @@ fun sanitizeInstallAttribution(raw: String?): SourceSnapshot {
     // "google-play" passes REFERRER_VALUE_PATTERN (hyphen allowed) but fails
     // CANONICAL_SLUG_PATTERN (hyphen rejected).
     if (utmSource == ORGANIC_UTM_SOURCE && utmMedium == ORGANIC_UTM_MEDIUM) {
-        return SourceSnapshot("", "direct", "organic")
+        return ParsedPlayReferrer(SourceSnapshot("", "direct", "organic"))
     }
 
     if (utmSource == "referral" && attributionKind == "referral") {
-        return SourceSnapshot("", "referral", "referral")
+        return ParsedPlayReferrer(SourceSnapshot("", "referral", "referral"))
     }
 
     val source = utmSource
     if (source != null && CANONICAL_SLUG_PATTERN.matches(source)) {
-        return SourceSnapshot(
-            source,
-            "utm",
-            "utm",
-            utmMedium = details["utm_medium"],
-            utmCampaign = details["utm_campaign"],
-            utmContent = details["utm_content"]
+        return ParsedPlayReferrer(
+            SourceSnapshot(
+                source,
+                "utm",
+                "utm",
+                utmMedium = details["utm_medium"],
+                utmCampaign = details["utm_campaign"],
+                utmContent = details["utm_content"]
+            )
         )
     }
-    return referrer
-        ?: SourceSnapshot(
-            "",
-            "direct",
-            sourceOutcome = if (hasSource) "invalid_source" else "missing_source"
-        )
+    referrer?.let { return ParsedPlayReferrer(it) }
+    if (source == ORGANIC_UTM_SOURCE) reason = "google_play_non_organic"
+    return ParsedPlayReferrer(
+        SourceSnapshot("", "direct", if (reason != null) "invalid_source" else "missing_source"),
+        reason
+    )
 }
 
 data class AttributionDeeplink(

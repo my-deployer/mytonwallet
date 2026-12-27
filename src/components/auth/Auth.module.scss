@@ -43,6 +43,7 @@ $footerPaddingBottomMin: 1rem;
 }
 
 .container {
+  overflow-x: hidden;
   overflow-y: scroll;
   display: flex;
   flex-direction: column;
@@ -636,6 +637,11 @@ $footerPaddingBottomMin: 1rem;
   margin: 1.5rem 0 0;
 }
 
+.storeLinks {
+  flex-shrink: 0;
+  margin-bottom: 1.5rem;
+}
+
 .buttons {
   display: flex;
   flex-direction: column;
@@ -733,11 +739,11 @@ $footerPaddingBottomMin: 1rem;
   }
 }
 
-.transitionContainer.gramWelcome {
+.transitionContainer.gramwalletWelcome {
   max-width: 50rem;
 }
 
-.gramAboutSlide {
+.gramwalletAboutSlide {
   position: relative !important;
   max-width: v.$landscapeAuthContentMaxWidth;
   margin-inline: auto;

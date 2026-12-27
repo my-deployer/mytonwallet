@@ -4,6 +4,7 @@ import { getActions, withGlobal } from '../../../global';
 import type { ApiNft, ApiNftAttribute } from '../../../api/types';
 import {
   type Account,
+  type GlobalState,
   type IAnchorPosition,
   MediaType,
   type SavedAddress,
@@ -11,7 +12,12 @@ import {
 } from '../../../global/types';
 
 import { IS_EXPLORER } from '../../../config';
-import { selectCurrentAccountId, selectCurrentAccountState, selectNetworkAccounts } from '../../../global/selectors';
+import {
+  selectCurrentAccountId,
+  selectCurrentAccountNftOnChain,
+  selectCurrentAccountState,
+  selectNetworkAccounts,
+} from '../../../global/selectors';
 import buildClassName from '../../../util/buildClassName';
 import { getChainTitle } from '../../../util/chain';
 import { getCountDaysToDate } from '../../../util/dateFormat';
@@ -40,9 +46,12 @@ import noImageSrcLight from '../../../assets/nftNoImageLight.svg';
 
 interface StateProps {
   nft?: ApiNft;
+  isNftFetched?: true;
+  /** The account holds this NFT on its chain, so the viewer, which shows the account's list, can open it */
+  isNftHeld?: boolean;
+  ownerAddress?: string;
   theme: Theme;
   dnsExpiration?: Record<string, number>;
-  shouldShowOwnerInNftAttributes?: true;
   accounts?: Record<string, Account>;
   currentAccountId: string;
   savedAddresses?: SavedAddress[];
@@ -53,12 +62,14 @@ const ANIMATED_ICON_SIZE = 250; // Preview size (500px) / 2
 
 function NftAttributesModal({
   nft,
+  isNftFetched,
+  isNftHeld,
+  ownerAddress,
   theme,
   dnsExpiration,
   accounts,
   currentAccountId,
   savedAddresses,
-  shouldShowOwnerInNftAttributes,
 }: StateProps) {
   const { closeNftAttributesModal, openMediaViewer, openNftCollection } = getActions();
 
@@ -70,10 +81,12 @@ function NftAttributesModal({
 
   const isOpen = !!nft;
   const renderedNft = useCurrentOrPrev(nft, true);
-  const renderedWithNftOwner = useCurrentOrPrev(shouldShowOwnerInNftAttributes || IS_EXPLORER, true);
+  // Kept while closing, so the closing content shows the owner of its own NFT
+  const renderedOwnerAddressRef = useRef<string>();
+  if (isOpen) renderedOwnerAddressRef.current = ownerAddress;
+  const renderedOwnerAddress = renderedOwnerAddressRef.current;
   const {
     chain,
-    ownerAddress,
     isScam,
     thumbnail,
     metadata: { lottie, attributes },
@@ -84,23 +97,23 @@ function NftAttributesModal({
   const tonDnsExpiration = getDnsExpirationDate(renderedNft, dnsExpiration);
   const dnsExpireInDays = tonDnsExpiration ? getCountDaysToDate(tonDnsExpiration) : undefined;
   const list = attributes?.slice(0, isFolded ? FOLD_LIMIT : undefined) || [];
-  const isNoData = !renderedWithNftOwner && !renderedNft?.description && list.length === 0;
+  const isNoData = !renderedOwnerAddress && !renderedNft?.description && list.length === 0;
 
   useEffect(() => {
     setHasImage(Boolean(thumbnail));
   }, [thumbnail]);
 
   const ownerAddressName = useMemo(() => {
-    if (!renderedWithNftOwner || !chain || !ownerAddress) return undefined;
+    if (!chain || !renderedOwnerAddress) return undefined;
 
     return getLocalAddressName({
-      address: ownerAddress,
+      address: renderedOwnerAddress,
       chain,
       currentAccountId,
       accounts,
       savedAddresses,
     });
-  }, [accounts, chain, currentAccountId, ownerAddress, savedAddresses, renderedWithNftOwner]);
+  }, [accounts, chain, currentAccountId, renderedOwnerAddress, savedAddresses]);
 
   useSyncEffect(() => {
     setIsFolded(attributesCount > FOLD_LIMIT + 1);
@@ -136,7 +149,14 @@ function NftAttributesModal({
   });
 
   const handleNftClick = useLastCallback(() => {
-    openMediaViewer({ mediaId: renderedNft!.address, mediaType: MediaType.Nft });
+    // The viewer finds the NFT by address alone, which can be another chain's NFT
+    if (!isNftHeld) return;
+
+    openMediaViewer({
+      mediaId: renderedNft!.address,
+      mediaType: MediaType.Nft,
+      fetchedNft: isNftFetched ? renderedNft : undefined,
+    });
   });
 
   const handleCollectionClick = useLastCallback((e: React.MouseEvent<HTMLDivElement>) => {
@@ -193,6 +213,7 @@ function NftAttributesModal({
       </button>
       <NftMenu
         nft={renderedNft}
+        isNftFetched={isNftFetched}
         ref={menuButtonRef}
         dnsExpireInDays={dnsExpireInDays}
         menuAnchor={menuAnchor}
@@ -258,13 +279,13 @@ function NftAttributesModal({
       </div>
 
       <div className={buildClassName(styles.content, isNoData && styles.noData)}>
-        {renderedWithNftOwner && (
+        {renderedOwnerAddress && (
           <>
             <h3 className={styles.label}>{lang('Owner')}</h3>
             <InteractiveTextField
               chain={chain}
               addressName={ownerAddressName}
-              address={ownerAddress}
+              address={renderedOwnerAddress}
               copyNotification={lang('%chain% Address Copied', { chain: chain ? getChainTitle(chain) : '' }) as string}
               className={styles.copyButtonWrapper}
               textClassName={isScam ? styles.scamAddress : undefined}
@@ -312,14 +333,28 @@ export default memo(withGlobal((global): StateProps => {
 
   const { currentNftForAttributes, shouldShowOwnerInNftAttributes, nfts, savedAddresses } = accountState || {};
   const { dnsExpiration } = nfts || {};
+  const ownerAddress = currentNftForAttributes
+    && selectOwnerAddress(global, currentNftForAttributes, shouldShowOwnerInNftAttributes);
 
   return {
     currentAccountId,
     nft: currentNftForAttributes,
+    isNftFetched: shouldShowOwnerInNftAttributes,
+    isNftHeld: Boolean(
+      currentNftForAttributes
+      && selectCurrentAccountNftOnChain(global, currentNftForAttributes.chain, currentNftForAttributes.address),
+    ),
+    ownerAddress,
     theme: global.settings.theme,
     dnsExpiration,
     accounts,
     savedAddresses,
-    shouldShowOwnerInNftAttributes,
   };
 })(NftAttributesModal));
+
+// An activity's NFT keeps the owner it had then, so the current owner comes from a fresh fetch or the account's list
+function selectOwnerAddress(global: GlobalState, nft: ApiNft, isFetchedWithOwner?: true) {
+  if (isFetchedWithOwner) return nft.ownerAddress;
+
+  return IS_EXPLORER ? selectCurrentAccountNftOnChain(global, nft.chain, nft.address)?.ownerAddress : undefined;
+}

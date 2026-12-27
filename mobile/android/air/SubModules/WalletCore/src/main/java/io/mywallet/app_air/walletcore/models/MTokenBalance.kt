@@ -78,7 +78,7 @@ data class MTokenBalance(
     }
 
     companion object {
-        private val GRAM_PRIORITY_ORDER = listOf(
+        private val GRAMWALLET_PRIORITY_ORDER = listOf(
             TONCOIN_TOKEN_ID,
             TON_USDT_TOKEN_ID,
             TON_USDT_TESTNET_TOKEN_ID
@@ -89,8 +89,8 @@ data class MTokenBalance(
         }
 
         private val PRIORITY_ORDER: List<String> by lazy {
-            if (ApplicationContextHolder.isGramApp) {
-                GRAM_PRIORITY_ORDER
+            if (ApplicationContextHolder.isGramWallet) {
+                GRAMWALLET_PRIORITY_ORDER
             } else {
                 MYWALLET_PRIORITY_ORDER
             }

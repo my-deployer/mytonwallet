@@ -303,7 +303,7 @@ struct MintCardTests {
     @Test
     func purchaseTracksSelectionAndCannotRepeatWhileSubmitting() {
         let view = MintCardView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        var purchases: [ApiMwCardType] = []
+        var purchases: [ApiMyWalletCardType] = []
         view.onUpgrade = { type, _ in purchases.append(type) }
         #expect(!view.upgradeButton.isEnabled)
         view.configure(cardsInfo: DebugPromotionPreset.cardMintingCardsInfo, tokens: tokens)
@@ -331,7 +331,7 @@ struct MintCardTests {
         let view = MintCardView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         view.configure(cardsInfo: nil, tokens: tokens)
         view.select(offset: 2, animated: false)
-        var purchases: [ApiMwCardType] = []
+        var purchases: [ApiMyWalletCardType] = []
         view.onUpgrade = { type, _ in purchases.append(type) }
         #expect(!view.upgradeButton.isEnabled)
         view.upgradeButton.sendActions(for: .touchUpInside)

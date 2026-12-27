@@ -2,6 +2,7 @@ import XCTest
 import UIKit
 @testable import UIAgent
 import UIComponents
+import WalletCore
 import WalletResources
 
 /// The area the composer and the keyboard cover changes here as the keyboard changes it: the composer moves inside an
@@ -175,8 +176,7 @@ final class AgentChatKeyboardTests: XCTestCase {
     /// A message to support, which no typing row follows, flies out of the field into its bubble at the chat's end
     func testMessageToSupportFliesOutOfTheField() async throws {
         try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "Reduce Motion shows the bubble without a flight")
-        let chat = makeChat()
-        chat.backend.supportState = .operator(nil)
+        let chat = try await makeSupportChat()
         try await chat.waitForStableLayout()
         let controller = chat.controller
         controller.composerView.setDraftText("Where is my transfer?", focus: false)
@@ -184,6 +184,9 @@ final class AgentChatKeyboardTests: XCTestCase {
         let shownViews = Set(controller.view.subviews.map { ObjectIdentifier($0) })
 
         controller.composerView.onSend?()
+        // The message goes once the check for a recovery phrase and private keys has passed
+        let messageCheck = try XCTUnwrap(controller.supportMessageCheck)
+        await messageCheck.value
         XCTAssertNotNil(controller.suggestionMorph, "The field's text turns into the bubble")
         XCTAssertNotNil(
             controller.view.subviews.last {
@@ -435,6 +438,43 @@ final class AgentChatKeyboardTests: XCTestCase {
         let visibleBottom = chat.collectionView.contentOffset.y + chat.collectionView.bounds.height
             - chat.controller.occlusionBottomInset
         return visibleBottom - lastFrame.maxY
+    }
+
+    /// A chat an operator of support has, whose messages stay on their way
+    private func makeSupportChat() async throws -> AgentTestChat {
+        let threadId = "support-\(UUID().uuidString)"
+        let date = "2026-10-02T00:00:00.000Z"
+        let thread: [String: Any] = [
+            "id": threadId, "revision": 1, "createdAt": date, "updatedAt": date, "lastActivityAt": date,
+            "messageCount": 30, "support": ["state": "operator"],
+        ]
+        let messages: [[String: Any]] = (0..<30).map { index in
+            [
+                "id": "message-\(index)", "threadId": threadId,
+                "role": index.isMultiple(of: 2) ? "user" : "assistant", "status": "complete",
+                "content": ["kind": "markdown", "text": "Message \(index) about the wallet"],
+                "createdAt": String(format: "2026-10-02T00:%02d:00.000Z", index),
+            ]
+        }
+        let hydration = try JSONDecoder().decode(
+            ApiAgentV2ThreadHydration.self,
+            from: JSONSerialization.data(withJSONObject: ["thread": thread, "messages": messages])
+        )
+        let client = FakeAgentV2Client(hydrationResult: hydration)
+        client.blocksRunStart = true
+        // The support poll stays out of the test
+        let model = AgentV2Model(client: client, thread: hydration.thread, supportPollingInterval: 3600)
+        await model.waitForInitialLoad()
+        let chat = AgentTestChat(model: model)
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                client.resumeRunStart()
+                model.stop()
+                chat.close()
+                forgetChatReadState(threadId: threadId)
+            }
+        }
+        return chat
     }
 
     private func makeChat() -> AgentTestChat {

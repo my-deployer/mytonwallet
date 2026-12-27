@@ -38,6 +38,36 @@ export function dropEnclaveSessionHold(token: string) {
   return true;
 }
 
+type SecretMigrationRun = { enclaveToken: string };
+
+let secretMigrationRun: SecretMigrationRun | undefined;
+// Apart from the current run: an SDK that is still starting makes the app forget a run it is about to answer
+const startedSecretMigrationRuns = new Set<SecretMigrationRun>();
+
+/** Starts a run of the storage migrations that need the secrets, unless one is in flight */
+export function beginSecretMigrationRun(enclaveToken: string) {
+  if (secretMigrationRun) return undefined;
+
+  secretMigrationRun = { enclaveToken };
+  startedSecretMigrationRuns.add(secretMigrationRun);
+  return secretMigrationRun;
+}
+
+/** Whether the app has handed this token to a run that has not ended */
+export function getIsSecretMigrationToken(enclaveToken: string) {
+  return [...startedSecretMigrationRuns].some((run) => run.enclaveToken === enclaveToken);
+}
+
+export function endSecretMigrationRun(run: SecretMigrationRun) {
+  startedSecretMigrationRuns.delete(run);
+  if (secretMigrationRun === run) secretMigrationRun = undefined;
+}
+
+/** A restarted SDK never answers the run sent to the one before it, which would block every later run */
+export function forgetSecretMigrationRun() {
+  secretMigrationRun = undefined;
+}
+
 /**
  * Wraps an operation that authorizes so the secret reads it does not take are given back once the
  * last flow on that session is done, however it ended. A flow has to name its budget before it

@@ -81,8 +81,7 @@ function AnimatedIconWithPreview(props: OwnProps & StateProps) {
       data-status={testStatus}
     >
       {thumbDataUri && !previewUrl && !isAnimationReady && (
-        // eslint-disable-next-line jsx-a11y/alt-text
-        <img src={thumbDataUri} className={styles.preview} />
+        <img src={thumbDataUri} alt="" className={styles.preview} />
       )}
       {previewUrl && !isAnimationReady && (color ? (
         // `AnimatedSticker` paints every pixel of the animation with `color` and keeps the alpha,
@@ -92,9 +91,9 @@ function AnimatedIconWithPreview(props: OwnProps & StateProps) {
           style={buildStyle(`--preview-url: url("${previewUrl}")`, `background-color: ${color}`)}
         />
       ) : (
-        // eslint-disable-next-line jsx-a11y/alt-text
         <img
           src={previewUrl}
+          alt=""
           className={styles.preview}
           onLoad={handlePreviewLoad}
         />

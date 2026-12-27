@@ -67,6 +67,23 @@ describe('selectLastActivityTimestamp', () => {
     expect(selectLastActivityTimestamp(global, ACCOUNT_ID)).toBe(900_000);
   });
 
+  it('does not continue from a sent transfer whose Futures deposit still waits', () => {
+    let global = buildGlobal();
+    const deposit = {
+      ...makeActivity('deposit-1', 500_000),
+      isIncoming: false,
+      extra: {
+        perpsDeposit: {
+          source: 'nearIntents' as const, swapId: 'swap-1', depositAddress: 'vault', status: 'pending' as const,
+        },
+      },
+    };
+
+    global = addPastActivities(global, ACCOUNT_ID, undefined, [makeActivity('plain-1', 900_000), deposit], false);
+
+    expect(selectLastActivityTimestamp(global, ACCOUNT_ID)).toBe(900_000);
+  });
+
   it('has no anchor before anything is stored', () => {
     expect(selectLastActivityTimestamp(buildGlobal(), ACCOUNT_ID)).toBeUndefined();
   });

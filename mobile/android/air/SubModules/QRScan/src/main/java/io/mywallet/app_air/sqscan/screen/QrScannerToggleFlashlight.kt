@@ -86,6 +86,10 @@ class QrScannerToggleFlashlight @JvmOverloads constructor(
         }
     }
 
+    fun reset() {
+        isEnabled.forcedValue = false
+    }
+
     fun toggle(): Boolean {
         isEnabled.changeValue(!isEnabled.value, isAttachedToWindow)
         return isEnabled.value

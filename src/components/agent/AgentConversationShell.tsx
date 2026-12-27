@@ -26,6 +26,7 @@ import animateScroll, {
 } from '../../util/animateScroll';
 import { animate } from '../../util/animation';
 import buildClassName from '../../util/buildClassName';
+import { getBorderRadii } from '../../util/clipCornerRadius';
 import { processDeeplink } from '../../util/deeplink';
 import { SELF_PROTOCOL } from '../../util/deeplink/constants';
 import { stopEvent } from '../../util/domEvents';
@@ -42,7 +43,6 @@ import {
 import { AGENT_LIVE_TAIL_RESERVE_ATTRIBUTE, getAgentV2LaidOutBottomScrollTop } from '../agentV2/inputBarSpacing';
 import {
   getBezierProgress,
-  getBorderRadii,
   getLayerRect,
   getQuestionSpringProgress,
   getTelegramProgress,
@@ -50,6 +50,7 @@ import {
   QUESTION_SPRING_DURATION,
   TELEGRAM_EASING,
 } from './helpers/agentMotion';
+import { createAgentSnowfallLayers } from './helpers/agentSnowfallLayers';
 import buildMessageIds, { DATE_ITEM_ID_PREFIX, UNREAD_ITEM_ID_PREFIX } from './helpers/buildMessageIds';
 import buildMessageRunJoins from './helpers/buildMessageRunJoins';
 import buildMessageTurnIds from './helpers/buildMessageTurnIds';
@@ -77,6 +78,7 @@ import useForceUpdate from '../../hooks/useForceUpdate';
 import useHistoryBack from '../../hooks/useHistoryBack';
 import { useHotkeys } from '../../hooks/useHotkeys';
 import useInfiniteScroll from '../../hooks/useInfiniteScroll';
+import useIsMotionDisabled from '../../hooks/useIsMotionDisabled';
 import useLastCallback from '../../hooks/useLastCallback';
 import usePrevious2 from '../../hooks/usePrevious2';
 import useScrolledState from '../../hooks/useScrolledState';
@@ -98,6 +100,8 @@ import AgentHints from './AgentHints';
 import AgentInputBar from './AgentInputBar';
 import AgentLoadFailure from './AgentLoadFailure';
 import AgentMessagesSkeleton, { PLACEHOLDER_MORPH_DURATION } from './AgentMessagesSkeleton';
+import AgentSnowfall from './AgentSnowfall';
+import AgentSnowMirror from './AgentSnowMirror';
 import AgentUnreadDivider from './AgentUnreadDivider';
 import { MESSAGE_LIST_ITEM_SELECTOR } from './MessageBubble';
 import ReportAgentProblemModal from './ReportAgentProblemModal';
@@ -192,6 +196,8 @@ export interface AgentConversationComposerProps {
   isDisabled: boolean;
   /** The stop button stands in place of send and the microphone while an answer is being produced */
   canStop?: boolean;
+  /** Lies over the composer's backdrop, under the field, as the snow does */
+  backdrop?: TeactNode;
   onStop?: NoneToVoidFunction;
   onInput: (value: string) => void;
   onKeyDown: (event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
@@ -221,6 +227,8 @@ interface AgentConversationLoadFailure {
 export interface AgentConversation {
   messages: AgentMessage[];
   hints?: AgentHint[];
+  /** Ends the hints, as "Let it snow ❄️" does while the snow can fall */
+  trailingHint?: AgentHint;
   isInitialLoadComplete: boolean;
   /**
    * The chat opens with the question it was started with, which stands under the header with its answer below it, as
@@ -316,6 +324,16 @@ export interface AgentConversationSlots {
 
 export type AgentProblemReportOutcome = 'sent' | 'rateLimited' | 'failed';
 
+/** The snow the user asked for in the chat */
+export interface AgentConversationSnowfall {
+  /** Once false, no more flakes come in, and those in sight fall out and fade away */
+  isFalling: boolean;
+  /** Snow that begins falls in at the top, as the user's phrase brings it, rather than showing already falling */
+  shouldFallIn: boolean;
+  /** The snow stands still and is not drawn, as behind the app's lock */
+  isPaused?: boolean;
+}
+
 /** What the header shows for a chat among several; a single chat keeps the plain "Agent" header */
 export interface AgentConversationHeader {
   title?: string;
@@ -400,6 +418,8 @@ export interface AgentConversationShellProps {
    * with space reserved for its answer, and the list follows new messages while it is at its end
    */
   noLiveTail?: boolean;
+  /** Snow falls behind the messages, over the backdrops of the header and the composer, unless motion is off */
+  snowfall?: AgentConversationSnowfall;
 }
 
 /**
@@ -477,9 +497,10 @@ function AgentConversationShell({
   actions,
   session,
   noLiveTail = false,
+  snowfall,
 }: AgentConversationShellProps) {
   const {
-    messages, hints, isInitialLoadComplete, hasOpeningQuestion = false, hasHistoryPlaceholder = false,
+    messages, hints, trailingHint, isInitialLoadComplete, hasOpeningQuestion = false, hasHistoryPlaceholder = false,
     historyPlaceholderLayout, unreadMessageId,
     loadFailure, emptyText, isRunActive = false, queuedMessageCount = 0, textRevealPresentations, dissolvingMessageIds,
     isFooterDissolving = false, onDissolveStart, renderMessage,
@@ -632,6 +653,31 @@ function AgentConversationShell({
 
   const shouldAnimate = useShouldAnimateText(animationLevel);
   const scrollDuration = shouldAnimate ? undefined : 0;
+
+  // The snow shows from when it begins until its last flakes are gone after it stops. Without motion it shows not at
+  // all, and snow that stops then has no flakes left to fall out.
+  const isSnowMotionDisabled = useIsMotionDisabled(animationLevel);
+  const isSnowFalling = Boolean(snowfall?.isFalling);
+  const [isSnowShown, setIsSnowShown] = useState(isSnowFalling);
+  useEffect(() => {
+    if (isSnowFalling || isSnowMotionDisabled) setIsSnowShown(isSnowFalling);
+  }, [isSnowFalling, isSnowMotionDisabled]);
+  const handleSnowEnd = useLastCallback(() => {
+    if (!isSnowFalling) setIsSnowShown(false);
+  });
+  // The loading bubbles' layer would hide the snow, which shows once they are gone
+  const shouldRenderSnow = isSnowShown && !isSnowMotionDisabled && (!hasHistoryPlaceholder || isPlaceholderGone);
+  // Snow that shows again as motion comes back is already falling, rather than falling in at the top once more
+  const isSnowFallInSpentRef = useRef(false);
+  if (!isSnowFalling) {
+    isSnowFallInSpentRef.current = false;
+  } else if (isSnowMotionDisabled) {
+    isSnowFallInSpentRef.current = true;
+  }
+  const shouldSnowFallIn = Boolean(snowfall?.shouldFallIn) && !isSnowFallInSpentRef.current;
+  const snowLayers = useMemo(createAgentSnowfallLayers, []);
+  const snowHeaderMirror = useMemo(() => <AgentSnowMirror layers={snowLayers} />, [snowLayers]);
+  const snowComposerMirror = useMemo(() => <AgentSnowMirror layers={snowLayers} isComposerBackdrop />, [snowLayers]);
   const { isScrolled, handleScroll: handleMessagesScroll, update: updateScrolledState } = useScrolledState();
 
   const allIds = useMemo(
@@ -2099,6 +2145,7 @@ function AgentConversationShell({
     inputValue,
     isDisabled: isInputDisabled || isEditWaiting,
     canStop,
+    backdrop: shouldRenderSnow ? snowComposerMirror : undefined,
     onStop,
     onInput: handleInput,
     onKeyDown: handleKeyDown,
@@ -2230,8 +2277,15 @@ function AgentConversationShell({
   }
 
   return (
-    <div ref={rootRef} className={styles.root} data-agent-conversation>
+    <div
+      ref={rootRef}
+      className={styles.root}
+      data-agent-conversation
+      // The settling text of an answer covers none of the snow behind it
+      data-agent-see-through={shouldRenderSnow || undefined}
+    >
       <AgentHeader
+        backdrop={shouldRenderSnow ? snowHeaderMirror : undefined}
         isScrolled={isScrolled}
         isMenuVisible={header?.hasMenu}
         title={header?.title}
@@ -2246,6 +2300,17 @@ function AgentConversationShell({
         onCloseSupport={onCloseSupport}
         onDelete={onDelete}
       />
+
+      {shouldRenderSnow && (
+        <AgentSnowfall
+          layers={snowLayers}
+          isActive={isActive}
+          isPaused={snowfall?.isPaused}
+          isFalling={isSnowFalling}
+          shouldFallIn={shouldSnowFallIn}
+          onEnd={handleSnowEnd}
+        />
+      )}
 
       {hasHistoryPlaceholder && (
         <AgentMessagesSkeleton
@@ -2266,6 +2331,7 @@ function AgentConversationShell({
           !isReadyToShow && styles.hidden,
           areMessagesDissolving && styles.messagesDissolving,
           !hasComposer && styles.messagesWithoutComposer,
+          shouldRenderSnow && styles.messagesOverSnow,
           'custom-scroll',
         )}
         items={viewportIds}
@@ -2294,6 +2360,7 @@ function AgentConversationShell({
           key="hints"
           isOpen={areHintsVisible}
           hints={hints}
+          trailingHint={trailingHint}
           leavingFrame={leavingHintsFrame}
           onHintClick={handleHintClick}
         />

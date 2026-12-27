@@ -13,6 +13,8 @@ import UICreateWallet
 protocol RootContainerRouting {
     func isHomeRootSelected() -> Bool
     func pushOnHome(_ viewController: UIViewController) -> Bool
+    /// Selects Wallet, leaves its stack at Home and pushes `viewController` there, so Back returns to Home
+    func pushOnHomeRoot(_ viewController: UIViewController)
     func showAddWallet(network: ApiNetwork, sourceView: UIView?)
     func showAgent(query: String?, entryPoint: ApiAgentV2EntryPoint?)
     func showAgentNewsChat(_ controller: UIViewController)
@@ -22,6 +24,8 @@ protocol RootContainerRouting {
     func showAssets(accountSource: AccountSource, selectedTab: DisplayAssetTab, collectionsFilter: NftCollectionFilter, initialPosition: AssetListInitialPosition?)
     func showExplore()
     func showHome(popToRoot: Bool)
+    /// Closes the open search, which `showHome` leaves over Home where Wallet is selected already
+    func discardSearch()
     func showRootAfterAccountSwitch()
     func showImportWalletVersion()
     func showSettings(path: [UIViewController])
@@ -103,6 +107,12 @@ struct TopTabsRootContainerRouter: RootContainerRouting {
         return true
     }
 
+    func pushOnHomeRoot(_ viewController: UIViewController) {
+        // Leaves the shared stack at Home without animation, so the push runs at once
+        showHome(popToRoot: true)
+        _ = pushOnHome(viewController)
+    }
+
     func showAddWallet(network: ApiNetwork, sourceView: UIView?) {
         presentAddWalletModally(network: network, sourceView: sourceView)
     }
@@ -140,6 +150,10 @@ struct TopTabsRootContainerRouter: RootContainerRouting {
 
     func showHome(popToRoot: Bool) {
         topTabsVC?.switchToHome(popToRoot: popToRoot)
+    }
+
+    func discardSearch() {
+        topTabsVC?.discardSearch()
     }
 
     func showRootAfterAccountSwitch() {
@@ -189,6 +203,13 @@ struct SplitRootContainerRouter: RootContainerRouting {
         splitVC?.pushOnHome(viewController) == true
     }
 
+    func pushOnHomeRoot(_ viewController: UIViewController) {
+        // Without animation, as a push is dropped while a pop of the same stack still animates
+        splitVC?.setNavigationPath([], for: .wallet)
+        showHome(popToRoot: false)
+        _ = pushOnHome(viewController)
+    }
+
     func showAddWallet(network: ApiNetwork, sourceView: UIView?) {
         presentAddWalletModally(network: network, sourceView: sourceView)
     }
@@ -228,6 +249,10 @@ struct SplitRootContainerRouter: RootContainerRouting {
         } else {
             showTab(.wallet, popToRoot: popToRoot)
         }
+    }
+
+    func discardSearch() {
+        splitVC?.searchController.discardSearch()
     }
 
     func showRootAfterAccountSwitch() {

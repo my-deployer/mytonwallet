@@ -37,4 +37,8 @@
   <string name="push_domain_expires_today">Twoja domena %1$s wygaśnie dzisiaj. Odnów ją, aby nie utracić dostępu</string>
   <string name="push_domain_expires_tomorrow">Twoja domena %1$s wygaśnie jutro. Odnów ją, aby nie utracić dostępu</string>
   <string name="push_domain_expires_in_days">Twoja domena %1$s wygaśnie za %2$s dni. Odnów ją, aby nie utracić dostępu</string>
+  <string name="push_perps_position_liquidated">Twoja pozycja %1$s została zlikwidowana</string>
+  <string name="push_perps_position_partially_liquidated">Część Twojej pozycji %1$s została zlikwidowana</string>
+  <string name="push_year_recap_title">Twoje podsumowanie %1$s</string>
+  <string name="push_year_recap_body">Wymiany, przelewy, staking i nie tylko.</string>
 </resources>

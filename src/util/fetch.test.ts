@@ -15,6 +15,8 @@ import {
   isNegativeCacheableStatus,
   resetFetchStateForTests,
 } from './fetch';
+import { createUrgentFetchDemand } from './fetchDemand';
+import { withFetchDemandCacheAsync } from './withCacheAsync';
 
 // Pauses between retries are irrelevant to what we assert (call counts, classification, caching)
 // and would otherwise make the retry tests wall-clock slow. Everything else stays real.
@@ -373,5 +375,38 @@ describe('fetchWithRetry breaker classification', () => {
       const upstreamCalls = fetchMock.mock.calls.length;
       await expect(fetchWithRetry(VENDOR_URL)).rejects.toBeInstanceOf(CircuitOpenError);
       expect(fetchMock).toHaveBeenCalledTimes(upstreamCalls);
+    });
+
+  it('lets a request the user waits for through the open breaker, and its success lets background requests through',
+    async () => {
+      fetchMock.mockResolvedValue(mockResponse(403, {}));
+      for (let i = 0; i < BREAKER_FAILURE_THRESHOLD; i++) {
+        await expect(fetchWithRetry(VENDOR_URL)).rejects.toMatchObject({ statusCode: 403 });
+      }
+      await expect(fetchWithRetry(VENDOR_URL)).rejects.toBeInstanceOf(CircuitOpenError);
+      fetchMock.mockResolvedValue(mockResponse(200));
+      const upstreamCalls = fetchMock.mock.calls.length;
+
+      await expect(fetchWithRetry(VENDOR_URL, undefined, { demand: createUrgentFetchDemand() }))
+        .resolves.toMatchObject({ status: 200 });
+      await expect(fetchWithRetry(VENDOR_URL)).resolves.toMatchObject({ status: 200 });
+      expect(fetchMock).toHaveBeenCalledTimes(upstreamCalls + 2);
+    });
+
+  it('lets a request the user waits for through when it joins cached work the open breaker has just refused',
+    async () => {
+      fetchMock.mockResolvedValue(mockResponse(403, {}));
+      for (let i = 0; i < BREAKER_FAILURE_THRESHOLD; i++) {
+        await expect(fetchWithRetry(VENDOR_URL)).rejects.toMatchObject({ statusCode: 403 });
+      }
+      fetchMock.mockResolvedValue(mockResponse(200));
+      const upstreamCalls = fetchMock.mock.calls.length;
+      const cached = withFetchDemandCacheAsync((demand) => fetchWithRetry(VENDOR_URL, undefined, { demand }), 'never');
+
+      await Promise.all([
+        expect(cached()).rejects.toBeInstanceOf(CircuitOpenError),
+        expect(cached(createUrgentFetchDemand())).resolves.toMatchObject({ status: 200 }),
+      ]);
+      expect(fetchMock).toHaveBeenCalledTimes(upstreamCalls + 1);
     });
 });

@@ -8,6 +8,7 @@ import io.mywallet.app_air.walletcore.moshi.MSignDataPayload
 import io.mywallet.app_air.walletcore.moshi.api.ApiUpdate
 import java.math.BigInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,14 +24,20 @@ class TonConnectRequestSendViewModelTest {
 
     private fun transfer(
         stateInit: String? = null,
+        isUnknown: Boolean = false,
+        parsedStateInit: ApiParsedStateInit? = null,
+        isScam: Boolean? = null,
         isDangerous: Boolean = false,
-        parsedStateInit: ApiParsedStateInit? = null
+        dangerTitle: String? = null
     ) = ApiDappTransfer(
         toAddress = "message-address",
         amount = BigInteger.ONE,
         stateInit = stateInit,
         parsedStateInit = parsedStateInit,
+        isScam = isScam,
+        isUnknown = isUnknown,
         isDangerous = isDangerous,
+        dangerTitle = dangerTitle,
         normalizedAddress = "message-address",
         displayedToAddress = "message-address",
         networkFee = BigInteger.ZERO
@@ -49,12 +56,43 @@ class TonConnectRequestSendViewModelTest {
     fun `request with a state init warns about signing unless the payload warning is shown`() {
         val stateInit = transfer(stateInit = "te6cckEBAQEAAgAAAEysuc0=")
 
-        assertEquals("\$signature_warning", requestWarningKey(request(transfer(), stateInit)))
         assertEquals(
-            "\$hardware_payload_warning",
-            requestWarningKey(request(transfer(isDangerous = true), stateInit))
+            DappRequestWarning("\$signature_warning"),
+            requestWarning(request(transfer(), stateInit))
         )
-        assertNull(requestWarningKey(request(transfer(), transfer(stateInit = ""))))
+        assertEquals(
+            DappRequestWarning("\$hardware_payload_warning"),
+            requestWarning(request(transfer(isUnknown = true), stateInit))
+        )
+        assertNull(requestWarning(request(transfer(), transfer(stateInit = ""))))
+    }
+
+    @Test
+    fun `a dangerous request is warned of in red under the heading the SDK gave it`() {
+        val auction = transfer(isDangerous = true, dangerTitle = "\$auction_third_party_proceeds")
+        val expected = DappRequestWarning(
+            "\$dangerous_transaction_warning",
+            "\$auction_third_party_proceeds",
+            isDanger = true
+        )
+
+        assertEquals(expected, requestWarning(request(transfer(isUnknown = true), auction)))
+        assertEquals(expected, messageWarning(auction))
+    }
+
+    @Test
+    fun `an unknown message only asks for care`() {
+        assertEquals(
+            DappRequestWarning("\$hardware_payload_warning"),
+            messageWarning(transfer(isUnknown = true))
+        )
+        assertNull(messageWarning(transfer()))
+    }
+
+    @Test
+    fun `request with any recipient on the scam list is told apart`() {
+        assertTrue(hasScamRecipient(request(transfer(), transfer(isScam = true))))
+        assertFalse(hasScamRecipient(request(transfer(), transfer(isScam = false))))
     }
 
     @Test
@@ -73,12 +111,12 @@ class TonConnectRequestSendViewModelTest {
         assertTrue(items.filterIsInstance<Item.Alert>().isEmpty())
         assertTrue(stateInitUiItems(transfer()).isEmpty())
 
-        assertEquals("\$signature_warning", messageWarningKey(stateInit))
+        assertEquals(DappRequestWarning("\$signature_warning"), messageWarning(stateInit))
         assertEquals(
-            "\$hardware_payload_warning",
-            messageWarningKey(transfer(stateInit = "te6cckEBAQEAAgAAAEysuc0=", isDangerous = true))
+            DappRequestWarning("\$hardware_payload_warning"),
+            messageWarning(transfer(stateInit = "te6cckEBAQEAAgAAAEysuc0=", isUnknown = true))
         )
-        assertNull(messageWarningKey(transfer(stateInit = "")))
+        assertNull(messageWarning(transfer(stateInit = "")))
     }
 
     @Test

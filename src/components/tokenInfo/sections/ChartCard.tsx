@@ -18,6 +18,7 @@ import useLastCallback from '../../../hooks/useLastCallback';
 
 import TimeRangeSelector from '../../common/TimeRangeSelector';
 import TokenIcon from '../../common/TokenIcon';
+import AnimatedCounter from '../../ui/AnimatedCounter';
 import Spinner from '../../ui/Spinner';
 import TabList from '../../ui/TabList';
 import Transition from '../../ui/Transition';
@@ -119,7 +120,9 @@ function ChartCard({
           {initialPoint && formatShortDay(lang.code!, initialPoint[0] * SECOND)}
         </span>
         <span className={styles.summaryValue}>
-          {initialPoint && formatCurrency(initialPoint[1], currencySymbol, PRICE_FRACTION_DIGITS, true)}
+          {initialPoint && (
+            <AnimatedCounter text={formatCurrency(initialPoint[1], currencySymbol, PRICE_FRACTION_DIGITS, true)} />
+          )}
         </span>
       </div>
     );
@@ -184,11 +187,17 @@ function ChartCard({
                 {selectedPoint ? formatChartDate(lang.code!, selectedPoint[0] * SECOND) : lang('Now')}
               </span>
               <span className={styles.summaryValue}>
-                {price !== undefined && formatCurrency(
-                  price,
-                  currencySymbol,
-                  selectedPoint ? SELECTED_PRICE_FRACTION_DIGITS : PRICE_FRACTION_DIGITS,
-                  true,
+                {/* The price under the pointer follows it without the roll */}
+                {price !== undefined && (
+                  <AnimatedCounter
+                    isDisabled={Boolean(selectedPoint)}
+                    text={formatCurrency(
+                      price,
+                      currencySymbol,
+                      selectedPoint ? SELECTED_PRICE_FRACTION_DIGITS : PRICE_FRACTION_DIGITS,
+                      true,
+                    )}
+                  />
                 )}
                 {stockSymbol ? (
                   <span className={buildClassName(styles.change, styles.changeStock)}>

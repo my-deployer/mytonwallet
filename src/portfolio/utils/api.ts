@@ -16,7 +16,7 @@ function computeChartParams() {
   return { from: from.toISOString(), to: to.toISOString(), density: '1d' };
 }
 
-async function fetchWithRetry(url: string, onProgress?: (attempt: number, maxRetries: number) => void) {
+async function fetchWithRetry(url: string, onProgress: (attempt: number, maxRetries: number) => void) {
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
       const res = await fetch(url);
@@ -25,7 +25,7 @@ async function fetchWithRetry(url: string, onProgress?: (attempt: number, maxRet
       throw new Error(body || `HTTP ${res.status}`);
     } catch (err) {
       if (err instanceof TypeError && attempt < MAX_RETRIES) {
-        onProgress?.(attempt + 1, MAX_RETRIES);
+        onProgress(attempt + 1, MAX_RETRIES);
         continue;
       }
       if (err instanceof TypeError) {
@@ -39,7 +39,7 @@ async function fetchWithRetry(url: string, onProgress?: (attempt: number, maxRet
 export function fetchNetWorthHistory(
   wallets: string,
   baseCurrency: string,
-  onProgress?: (attempt: number, maxRetries: number) => void,
+  onProgress: (attempt: number, maxRetries: number) => void,
 ) {
   return fetchChartHistory('net-worth-history', wallets, baseCurrency, onProgress);
 }
@@ -47,7 +47,7 @@ export function fetchNetWorthHistory(
 export function fetchPnlCumulativeHistory(
   wallets: string,
   baseCurrency: string,
-  onProgress?: (attempt: number, maxRetries: number) => void,
+  onProgress: (attempt: number, maxRetries: number) => void,
 ) {
   return fetchChartHistory('pnl-cumulative-history', wallets, baseCurrency, onProgress);
 }
@@ -55,7 +55,7 @@ export function fetchPnlCumulativeHistory(
 export function fetchPnlHistory(
   wallets: string,
   baseCurrency: string,
-  onProgress?: (attempt: number, maxRetries: number) => void,
+  onProgress: (attempt: number, maxRetries: number) => void,
 ) {
   return fetchChartHistory('pnl-history', wallets, baseCurrency, onProgress);
 }
@@ -64,7 +64,7 @@ async function fetchChartHistory(
   endpoint: string,
   wallets: string,
   baseCurrency: string,
-  onProgress?: (attempt: number, maxRetries: number) => void,
+  onProgress: (attempt: number, maxRetries: number) => void,
 ) {
   const { from, to, density } = computeChartParams();
   const params = new URLSearchParams({

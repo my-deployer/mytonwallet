@@ -1,5 +1,5 @@
 import type { AgentNewsFeedLocaleV2 } from '../api/agentV2/protocol/types';
-import type { ApiChain, ApiNft, ApiToken } from '../api/types';
+import type { ApiChain, ApiNft } from '../api/types';
 import type { LangCode } from '../global/types';
 import type { ExplorerConfig } from './chain';
 
@@ -7,10 +7,10 @@ import {
   DEFAULT_CHAIN,
   EMPTY_HASH_VALUE,
   IFRAME_WHITELIST,
-  MW_CARDS_BASE_URL,
-  MW_NEWS_CHANNEL_NAME,
-  MW_TIPS_CHANNEL_NAME,
-  MY_WALLET_BLOG,
+  MYWALLET_BLOG,
+  MYWALLET_CARDS_BASE_URL,
+  MYWALLET_NEWS_CHANNEL_NAME,
+  MYWALLET_TIPS_CHANNEL_NAME,
   SELF_UNIVERSAL_HOST_URL,
 } from '../config';
 import { base64ToHex } from './base64toHex';
@@ -88,8 +88,8 @@ export function getHostnameFromUrl(url: string) {
   return safeParseUrl(url)?.hostname ?? url;
 }
 
-export function getMarketplaceName(chain: ApiChain = DEFAULT_CHAIN, id?: string) {
-  return getMarketplace(chain, id).name;
+export function getMarketplaceName(chain: ApiChain) {
+  return getMarketplace(chain).name;
 }
 
 export function getExplorerName(chain: ApiChain = DEFAULT_CHAIN, explorerId?: string) {
@@ -159,7 +159,7 @@ function getMessageHashExplorer(chain: ApiChain, explorerId?: string) {
 }
 
 export function getExplorerAddressUrl(
-  chain: ApiChain = DEFAULT_CHAIN,
+  chain: ApiChain,
   address?: string,
   isTestnet?: boolean,
   explorerId?: string,
@@ -225,16 +225,15 @@ export function getExplorerTokenUrl(
 }
 
 export function getMarketplaceNftCollectionUrl(
-  chain: ApiChain = DEFAULT_CHAIN,
-  nftCollectionAddress?: string,
+  chain: ApiChain,
+  nftCollectionAddress: string,
   isTestnet?: boolean,
-  marketplaceId?: string,
 ) {
   if (!nftCollectionAddress) return undefined;
 
-  const marketplace = getMarketplace(chain, marketplaceId);
+  const marketplace = getMarketplace(chain);
   if (!marketplace.nftCollection) return undefined;
-  const { parsedBaseUrl, parsedUrlParam } = parseBaseUrl(chain, 'marketplace', isTestnet, marketplaceId);
+  const { parsedBaseUrl, parsedUrlParam } = parseBaseUrl(chain, 'marketplace', isTestnet);
 
   return marketplace.nftCollection
     .replace('{base}', parsedBaseUrl)
@@ -288,19 +287,19 @@ export function isInIframeWhitelist(url: string) {
 }
 
 export function getCardNftImageUrl(nft: ApiNft, format: 'svg' | 'webp' = 'svg'): string {
-  return `${MW_CARDS_BASE_URL}${nft.metadata.mtwCardId}.${format}`;
+  return `${MYWALLET_CARDS_BASE_URL}${nft.metadata.mtwCardId}.${format}`;
 }
 
 export function getBlogUrl(lang: LangCode): string {
-  return MY_WALLET_BLOG[lang] || MY_WALLET_BLOG.en!;
+  return MYWALLET_BLOG[lang] || MYWALLET_BLOG.en!;
 }
 
 export function getTelegramNewsChannelUrl(lang: LangCode): string {
-  return `https://t.me/${MW_NEWS_CHANNEL_NAME[lang] ?? MW_NEWS_CHANNEL_NAME.en}`;
+  return `https://t.me/${MYWALLET_NEWS_CHANNEL_NAME[lang] ?? MYWALLET_NEWS_CHANNEL_NAME.en}`;
 }
 
 export function getTelegramTipsChannelUrl(lang: LangCode): string {
-  return `https://t.me/${MW_TIPS_CHANNEL_NAME[lang] ?? MW_TIPS_CHANNEL_NAME.en}`;
+  return `https://t.me/${MYWALLET_TIPS_CHANNEL_NAME[lang] ?? MYWALLET_TIPS_CHANNEL_NAME.en}`;
 }
 
 export function getViewTransactionUrl(chain: ApiChain, txId: string, isTestnet?: boolean): string {
@@ -347,15 +346,8 @@ export function getViewNftUrl(nftAddress: string, isTestnet?: boolean): string {
   return isTestnet ? `${url}?testnet=true` : url;
 }
 
-// The contract address keeps the link valid when the token's tokenId changes. Native coins have no address,
-// so their links use the tokenId.
-export function getViewTokenUrl(
-  { chain, tokenId, tokenAddress }: Pick<ApiToken, 'chain' | 'tokenId' | 'tokenAddress'>,
-  isTestnet?: boolean,
-): string {
-  const url = tokenAddress
-    ? `${SELF_UNIVERSAL_HOST_URL}/token/${chain}/${tokenAddress}`
-    : `${SELF_UNIVERSAL_HOST_URL}/token/${tokenId}`;
+export function getViewTokenUrl(tokenId: string, isTestnet?: boolean): string {
+  const url = `${SELF_UNIVERSAL_HOST_URL}/token/${tokenId}`;
 
   return isTestnet ? `${url}?testnet=true` : url;
 }

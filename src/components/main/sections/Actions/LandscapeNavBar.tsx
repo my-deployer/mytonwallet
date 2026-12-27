@@ -16,7 +16,8 @@ import {
 import { ACCENT_COLORS } from '../../../../util/accentColor/constants';
 import buildClassName from '../../../../util/buildClassName';
 import getTestId from '../../../../util/getTestId';
-import { getNavigationTabShift, resolveNavigationTabOrder } from '../../../../util/navigationTabOrder';
+import { resolveNavigationTabOrder } from '../../../../util/navigationTabOrder';
+import { getTabShift, moveTab } from '../../../../util/tabReorder';
 import { IS_TOUCH_ENV } from '../../../../util/windowEnvironment';
 import { getUiAddon, isAddonTab, selectIsAddonEnabled } from '../../../../addons';
 import { ANIMATED_STICKERS_PATHS } from '../../../ui/helpers/animatedAssets';
@@ -25,7 +26,7 @@ import useAppTheme from '../../../../hooks/useAppTheme';
 import useFlag from '../../../../hooks/useFlag';
 import useLang from '../../../../hooks/useLang';
 import useLastCallback from '../../../../hooks/useLastCallback';
-import useNavigationTabDrag from '../../../../hooks/useNavigationTabDrag';
+import useTabReorder from '../../../../hooks/useTabReorder';
 
 import AnimatedIconWithPreview from '../../../ui/AnimatedIconWithPreview';
 import Button from '../../../ui/Button';
@@ -99,12 +100,11 @@ function LandscapeNavBar({
   );
   const {
     drag, isSettling, consumeDragEndClick, pointerHandlers,
-  } = useNavigationTabDrag({
+  } = useTabReorder({
     rootRef,
     tabClassName: styles.button,
     axis: 'y',
-    order,
-    onReorder: (newOrder) => setNavigationTabOrder({ order: newOrder }),
+    onReorder: (fromIndex, toIndex) => setNavigationTabOrder({ order: moveTab(order, fromIndex, toIndex) }),
   });
 
   const activeTabs: Record<BuiltInTab, boolean | undefined> = {
@@ -173,7 +173,7 @@ function LandscapeNavBar({
             isActive={isActive}
             isDragged={drag?.fromIndex === index}
             shouldAnimateShift={!isSettling}
-            shift={getNavigationTabShift(index, drag)}
+            shift={getTabShift(index, drag)}
             label={lang(addonTab ? addonTab.label : TAB_LABELS[tab as BuiltInTab])}
             tgsUrl={addonIcons ? (isActive ? addonIcons.solid : addonIcons.icon) : stickerPaths[variant]}
             previewUrl={addonIcons

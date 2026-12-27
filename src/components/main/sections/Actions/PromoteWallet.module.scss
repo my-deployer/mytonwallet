@@ -3,8 +3,11 @@
 .root {
   margin-top: 0.75rem;
   padding: 1rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
+
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .button {

@@ -204,8 +204,8 @@ type SignatureParams = {
   hashType: number;
 };
 
-function getAmountsDigest(ins: ZcashTxInput[], sigParams?: SignatureParams): Uint8Array {
-  if (sigParams && (sigParams.hashType & 0x80)) {
+function getAmountsDigest(ins: ZcashTxInput[], sigParams: SignatureParams): Uint8Array {
+  if (sigParams.hashType & 0x80) {
     return zcashBlake2b(new Uint8Array(0), zcashPersonalization('ZTxTrAmountsHash'));
   }
 
@@ -217,8 +217,8 @@ function getAmountsDigest(ins: ZcashTxInput[], sigParams?: SignatureParams): Uin
   return zcashBlake2b(writer.end(), zcashPersonalization('ZTxTrAmountsHash'));
 }
 
-function getScriptsDigest(ins: ZcashTxInput[], sigParams?: SignatureParams): Uint8Array {
-  if (sigParams && (sigParams.hashType & 0x80)) {
+function getScriptsDigest(ins: ZcashTxInput[], sigParams: SignatureParams): Uint8Array {
+  if (sigParams.hashType & 0x80) {
     return zcashBlake2b(new Uint8Array(0), zcashPersonalization('ZTxTrScriptsHash'));
   }
 
@@ -263,10 +263,10 @@ function getOrchardDigest(): Uint8Array {
   return zcashBlake2b(new Uint8Array(0), zcashPersonalization('ZTxIdOrchardHash'));
 }
 
-function getSignatureDigest(tx: ZcashTx, sigParams: SignatureParams): Uint8Array {
+function getTxDigest(tx: ZcashTx, transparentDigest: Uint8Array): Uint8Array {
   const writer = new BufferWriter();
   writer.writeSlice(getHeaderDigest(tx));
-  writer.writeSlice(getTransparentSigDigest(tx, sigParams));
+  writer.writeSlice(transparentDigest);
   writer.writeSlice(getSaplingDigest());
   writer.writeSlice(getOrchardDigest());
 
@@ -381,20 +381,26 @@ export function signZcashTransaction(
   privateKey: Uint8Array,
   expiryHeight: number,
   consensusBranchId: number,
-): Uint8Array {
+) {
   const publicKey = secp256k1.getPublicKey(privateKey, true);
   const tx = transactionFromBtcSigner(btcTx, network, expiryHeight, consensusBranchId);
 
   for (let i = 0; i < tx.ins.length; i++) {
-    const digest = getSignatureDigest(tx, {
+    const digest = getTxDigest(tx, getTransparentSigDigest(tx, {
       inIndex: i,
       hashType: SIGHASH_ALL,
-    });
+    }));
     const signature = secp256k1.sign(digest, privateKey, { lowS: true }).toDERRawBytes();
     tx.ins[i].script = concatScriptSig(signature, publicKey);
   }
 
-  return serializeZcashV5(tx);
+  // ZIP-244 T.2 for this wallet's transparent-only transactions
+  const transparent = new BufferWriter();
+  transparent.writeSlice(getPrevoutsDigest(tx.ins));
+  transparent.writeSlice(getSequenceDigest(tx.ins));
+  transparent.writeSlice(getOutputsDigest(tx.outs));
+  const digest = getTxDigest(tx, zcashBlake2b(transparent.end(), zcashPersonalization('ZTxIdTranspaHash')));
+  return { txId: bytesToHexLower(digest.reverse()), rawTx: serializeZcashV5(tx) };
 }
 
 export function bytesToHexLower(bytes: Uint8Array): string {

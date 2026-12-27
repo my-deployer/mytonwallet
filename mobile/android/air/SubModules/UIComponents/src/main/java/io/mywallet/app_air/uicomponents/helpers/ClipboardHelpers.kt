@@ -3,7 +3,6 @@ package io.mywallet.app_air.uicomponents.helpers
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.widget.Toast
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 
 object ClipboardHelpers {
@@ -27,6 +26,6 @@ object ClipboardHelpers {
         copyToClipboard(context, ClipData.newPlainText(label, text))
 
     private fun showErrorToast(context: Context) {
-        Toast.makeText(context, LocaleController.getString("Error"), Toast.LENGTH_SHORT).show()
+        ToastHelper.show(context, LocaleController.getString("Error"))
     }
 }

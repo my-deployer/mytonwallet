@@ -6,6 +6,30 @@ import WalletContext
 
 @Suite("Account Store Activation")
 struct AccountStoreActivationTests {
+    @Test
+    func extensionWarningsSurviveRestartClearAndStayAccountScoped() async throws {
+        let db = try makeDatabase()
+        for id in ["risk-mainnet", "other-mainnet"] {
+            let account = MAccount(id: id, title: id, type: .mnemonic,
+                                   byChain: [.ton: AccountChain(address: "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c")])
+            try await db.write { try account.insert($0) }
+        }
+        for state in [(true, true), (true, false), (false, true)] {
+            let store = _AccountStore(db: db)
+            _ = try await store.accountForActivation(accountId: "risk-mainnet")
+            let update = try JSONDecoder().decode(ApiUpdate.UpdateAccount.self, from: Data(
+                "{\"type\":\"updateAccount\",\"accountId\":\"risk-mainnet\",\"chain\":\"ton\",\"extensionState\":{\"hasUnknownExtension\":\(state.0),\"isSignatureAllowed\":\(state.1)}}".utf8
+            ))
+            await store.handleUpdateAccount(update: update)
+            let restarted = _AccountStore(db: db)
+            let cached = try await restarted.accountForActivation(accountId: "risk-mainnet")
+            #expect(cached.getChainInfo(chain: .ton)?.extensionState?.hasUnknownExtension == state.0)
+            #expect(cached.getChainInfo(chain: .ton)?.extensionState?.isSignatureAllowed == state.1)
+            let other = try await restarted.accountForActivation(accountId: "other-mainnet")
+            #expect(other.getChainInfo(chain: .ton)?.extensionState == nil)
+        }
+    }
+
     @Test(arguments: [ApiMfaRecoveryState.Phase.inProgress, .readyToFinish])
     func cachedRecoverySurvivesRelaunchAndAcceptsCancellation(phase: ApiMfaRecoveryState.Phase) async throws {
         let db = try makeDatabase()
@@ -38,6 +62,35 @@ struct AccountStoreActivationTests {
         #expect(restarted.getChainInfo(chain: .ton)?.mfaRecovery?.phase == .cooldown)
         #expect(restarted.getChainInfo(chain: .ton)?.mfaRecovery?.isRunning == false)
         #expect(restarted.supportsSend)
+    }
+
+    /// Adding a chain from Receive preselects the device's wallet at the account's Ledger index, so a rewrite of the
+    /// account's chains must not drop it
+    @Test
+    func `Ledger index of an added chain survives later updates of the chain and a relaunch`() async throws {
+        let db = try makeDatabase()
+        let account = MAccount(
+            id: "ledger-mainnet", title: "Ledger", type: .hardware,
+            byChain: [.ton: AccountChain(address: "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c")]
+        )
+        try await db.write { try account.insert($0) }
+        func update(_ fields: String) throws -> ApiUpdate.UpdateAccount {
+            try JSONDecoder().decode(ApiUpdate.UpdateAccount.self, from: Data(
+                "{\"type\":\"updateAccount\",\"accountId\":\"ledger-mainnet\",\"chain\":\"solana\",\(fields)}".utf8
+            ))
+        }
+        let store = _AccountStore(db: db)
+        _ = try await store.accountForActivation(accountId: account.id)
+        await store.handleUpdateAccount(update: try update(
+            "\"address\":\"6uNmWh4xDP2iPCeQpvYmMMmx5Xjpi9zJsvcKyftLy8ri\",\"ledgerIndex\":3"
+        ))
+        // A later update of the chain carries no Ledger index
+        await store.handleUpdateAccount(update: try update("\"domain\":\"ledger.sol\""))
+
+        let restarted = try await _AccountStore(db: db).accountForActivation(accountId: account.id)
+        #expect(restarted.getChainInfo(chain: .solana)?.ledgerIndex == 3)
+        #expect(restarted.getChainInfo(chain: .solana)?.domain == "ledger.sol")
+        #expect(restarted.getChainInfo(chain: .ton)?.ledgerIndex == nil)
     }
 
     @Test(arguments: [ApiMfaRecoveryState.Phase.inProgress, .removed])

@@ -1,6 +1,8 @@
-import type { SignedMfaRequest } from '../chains/ton/util/signer';
-import type { ApiAccountAny, ApiChain, ApiMfa, ApiMfaRecoveryState, ApiTonWallet, OnApiUpdate } from '../types';
+import type {
+  ApiAccountAny, ApiMfa, ApiMfaRecoveryState, ApiTonExtensionState, ApiTonWallet, OnApiUpdate,
+} from '../types';
 
+import { throwIfAborted } from '../../util/abortSignal';
 import { parseAccountId } from '../../util/account';
 import { logDebugError } from '../../util/logs';
 import chains from '../chains';
@@ -19,6 +21,7 @@ import {
   getTelegramAccount,
   upsertTelegramAccount,
 } from '../common/mfa';
+import { isBackendTransportEnabled } from '../transport/config';
 import { getBackendAuthToken, getStoredBackendAuthToken } from './other';
 
 let onUpdate: OnApiUpdate;
@@ -78,25 +81,7 @@ export async function publishInstallMfaRequest(accountId: string) {
   return reqId;
 }
 
-export async function publishSignedMfaRequest(
-  accountId: string,
-  chain: ApiChain,
-  mfaRequest: SignedMfaRequest,
-) {
-  const walletAddress = await fetchStoredAddress(accountId, chain);
-  const { payload, signature, mfaRefillAmount } = mfaRequest;
-  const authToken = mfaRefillAmount === undefined ? undefined : await getStoredBackendAuthToken(accountId);
-
-  const { reqId } = await createMfaRequest({
-    walletAddress,
-    payload: payload.toBoc(),
-    signature,
-    mfaRefillAmount: authToken ? mfaRefillAmount : undefined,
-    authToken,
-  });
-
-  return { mfaRequestHash: reqId };
-}
+export { publishSignedMfaRequest } from '../common/mfa';
 
 export async function installMfaFromRequest(
   accountId: string,
@@ -155,15 +140,19 @@ export async function confirmMfaRemovalRequest(accountId: string) {
   });
 }
 
-export async function refreshMfaState(accountId: string, enclaveToken?: string): Promise<{
-  changed: boolean;
-  mfa?: ApiTonWallet['mfa'];
-}> {
+export async function refreshMfaState(
+  accountId: string,
+  enclaveToken?: string,
+  signal?: AbortSignal,
+): Promise<{
+    changed: boolean;
+    mfa?: ApiTonWallet['mfa'];
+  }> {
   const account = await fetchStoredChainAccount(accountId, 'ton');
   const { network } = parseAccountId(accountId);
   const { address: walletAddress, mfa: currentMfa } = account.byChain.ton;
 
-  const mfaAddress = await resolveMfa().resolveExtensionAddress(network, walletAddress);
+  const mfaAddress = await resolveMfa().resolveExtensionAddress(network, walletAddress, signal);
   let nextMfa: ApiTonWallet['mfa'] | undefined = mfaAddress ? {
     address: mfaAddress,
     user: currentMfa?.user,
@@ -190,6 +179,7 @@ export async function refreshMfaState(accountId: string, enclaveToken?: string):
     }
   }
 
+  throwIfAborted(signal);
   const changed = !isSameMfa(currentMfa, nextMfa);
 
   if (changed) {
@@ -205,28 +195,60 @@ const lastRecoveryByAccountId = new Map<string, string>();
  * Reports the MFA state when it changes the storage or differs from `reportedMfa`, the state this caller reported
  * before. The UI may lack MFA that the storage already has, so a comparison with the storage alone would never report
  * it, while other flows write the storage without this caller knowing.
+ * Extension state is also compared with the last snapshot reported by this polling session.
  */
-export async function refreshMfaStateAndNotify(accountId: string, reportedMfa?: ApiMfa | false) {
-  const { changed, mfa } = await refreshMfaState(accountId);
-  const account = await fetchStoredChainAccount(accountId, 'ton');
-  const mfaRecovery = account.type === 'ton' || account.type === 'bip39'
-    ? (mfa ? await resolveMfa().fetchMfaRecoveryState(accountId, mfa.address).catch(() => undefined) : false as const)
-    : false as const;
-  const serialized = mfaRecovery === undefined ? undefined : JSON.stringify(mfaRecovery);
-  const isRecoveryChanged = serialized !== undefined && serialized !== lastRecoveryByAccountId.get(accountId);
-  if (serialized !== undefined) lastRecoveryByAccountId.set(accountId, serialized);
-  const isMfaChanged = changed || reportedMfa === undefined || !isSameMfa(reportedMfa || undefined, mfa);
-  if (isRecoveryChanged || isMfaChanged) {
-    onUpdate({
-      type: 'updateAccount',
-      accountId,
-      chain: 'ton',
-      ...(isMfaChanged && { mfa: mfa ?? false }),
-      mfaRecovery,
-    });
+export async function refreshMfaStateAndNotify(
+  accountId: string, reportedMfa?: ApiMfa | false, reportedExtensionState?: ApiTonExtensionState, signal?: AbortSignal,
+) {
+  let nextReportedMfa = reportedMfa;
+  let nextReportedExtensionState = reportedExtensionState;
+  try {
+    const { changed, mfa } = await refreshMfaState(accountId, undefined, signal);
+    const account = await fetchStoredChainAccount(accountId, 'ton');
+    const mfaRecovery = account.type === 'ton' || account.type === 'bip39'
+      ? (mfa ? await resolveMfa().fetchMfaRecoveryState(accountId, mfa.address).catch(() => undefined) : false as const)
+      : false as const;
+    throwIfAborted(signal);
+    const serialized = mfaRecovery === undefined ? undefined : JSON.stringify(mfaRecovery);
+    const isRecoveryChanged = serialized !== undefined && serialized !== lastRecoveryByAccountId.get(accountId);
+    if (serialized !== undefined) lastRecoveryByAccountId.set(accountId, serialized);
+    const isMfaChanged = changed || reportedMfa === undefined || !isSameMfa(reportedMfa || undefined, mfa);
+    if (isRecoveryChanged || isMfaChanged) {
+      onUpdate({
+        type: 'updateAccount',
+        accountId,
+        chain: 'ton',
+        ...(isMfaChanged && { mfa: mfa ?? false }),
+        mfaRecovery,
+      });
+    }
+    nextReportedMfa = mfa ?? false;
+  } catch (err) {
+    throwIfAborted(signal);
+    logDebugError('refreshMfaStateAndNotify:mfa', err);
   }
 
-  return mfa ?? false;
+  // The transport owns this field; inactive accounts keep their cached snapshot until activated.
+  if (isBackendTransportEnabled()) {
+    return { mfa: nextReportedMfa, extensionState: nextReportedExtensionState };
+  }
+
+  try {
+    const { network } = parseAccountId(accountId);
+    const walletAddress = await fetchStoredAddress(accountId, 'ton');
+    const extensionState = await resolveMfa().fetchWalletExtensionState(network, walletAddress, signal);
+    throwIfAborted(signal);
+    if (extensionState.hasUnknownExtension !== reportedExtensionState?.hasUnknownExtension
+      || extensionState.isSignatureAllowed !== reportedExtensionState?.isSignatureAllowed) {
+      onUpdate({ type: 'updateAccount', accountId, chain: 'ton', extensionState });
+    }
+    nextReportedExtensionState = extensionState;
+  } catch (err) {
+    throwIfAborted(signal);
+    logDebugError('refreshMfaStateAndNotify:extensions', err);
+  }
+
+  return { mfa: nextReportedMfa, extensionState: nextReportedExtensionState };
 }
 
 function isSameMfa(first?: ApiMfa, second?: ApiMfa) {

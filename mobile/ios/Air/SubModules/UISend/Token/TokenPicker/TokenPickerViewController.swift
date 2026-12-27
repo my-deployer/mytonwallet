@@ -171,8 +171,8 @@ final class TokenPickerViewController: WViewController {
         contentView.updateCategories(TokenPickerCategory.getAvailableCategories(
             tokenIds: selectableWalletTokens(walletTokens + hiddenWalletTokens).map(\.tokenId)
         ))
-        let normalizedKeyword = keyword.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedKeyword.isEmpty else {
+        let trimmedKeyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKeyword.isEmpty else {
             showingTokenIds = selectableWalletTokens(walletTokens).map(\.tokenId)
             showingHiddenTokenIds = []
             applySnapshot(animated: false)
@@ -191,7 +191,7 @@ final class TokenPickerViewController: WViewController {
             )
             tokenSearchNeedsUpdate = false
         }
-        let rankedTokenIds = tokenSearch.search(normalizedKeyword)
+        let rankedTokenIds = tokenSearch.search(trimmedKeyword)
         showingTokenIds = rankedTokenIds.filter { visibleTokenIds.contains($0) }
         showingHiddenTokenIds = rankedTokenIds.filter { hiddenTokenIds.contains($0) && !visibleTokenIds.contains($0) }
         applySnapshot(animated: false)

@@ -1,0 +1,20 @@
+@use "./qr";
+
+.qrSide {
+  position: absolute;
+  top: 0;
+  width: calc((100% - #{qr.$qrSize}) / 2);
+  height: calc(2 * #{qr.$qrTop} + #{qr.$qrSize});
+
+  @media (hover: none) {
+    display: none;
+  }
+}
+
+.qrSideLeft {
+  left: 0;
+}
+
+.qrSideRight {
+  right: 0;
+}

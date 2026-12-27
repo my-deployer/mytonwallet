@@ -3,24 +3,24 @@ import windowStateKeeper from 'electron-window-state';
 import path from 'path';
 
 import type { AppLayout } from '../global/types';
+import type { Log } from '../util/logs';
 import { ElectronAction } from './types';
 
 import {
   BASE_URL, DEFAULT_LANDSCAPE_WINDOW_SIZE, DEFAULT_PORTRAIT_WINDOW_SIZE, IS_PRODUCTION, IS_STAGING,
 } from '../config';
-import { withTimeout } from '../util/schedulers';
-import { AUTO_UPDATE_SETTING_KEY, getIsAutoUpdateEnabled, setupAutoUpdates } from './autoUpdates';
-import { processDeeplink } from './deeplink';
+import { unique } from '../util/iteratees';
+import { getLogs } from '../util/logs';
+import { AUTO_UPDATE_SETTING_KEY, setupAutoUpdates } from './autoUpdates';
 import { validateIpcSender } from './ipcSecurity';
 import { handlePermissionRequest, handleWindowOpen, preventDisallowedRedirect } from './navigationGuards';
 import { collectDiskStorageSnapshot } from './storageDiagnostics';
-import { captureStorage, flushStorageToDisk, restoreStorage } from './storageUtils';
+import { flushStorageToDisk } from './storageUtils';
 import tray from './tray';
 import { shouldStartUpdater } from './updateChannel';
 import {
   checkIsWebContentsUrlAllowed,
   forceQuit,
-  IS_FIRST_RUN,
   IS_LINUX,
   IS_MAC_OS,
   IS_PREVIEW,
@@ -30,15 +30,10 @@ import {
   store,
   WINDOW_STATE_FILE,
 } from './utils';
+import { getIsHostedProfile, openInitialProfile, switchAutoUpdates } from './walletProfiles';
+import { closeWalletStorage } from './walletStorage';
 
 const ALLOWED_DEVICE_ORIGINS = ['http://localhost:4321', 'file://', BASE_URL];
-const BASE_URL_ORIGIN = new URL(BASE_URL).origin;
-const FOREIGN_CODE_CLEANUP_TIMEOUT = 2000;
-
-let windowUrlLoadId = 0;
-
-// Picks the origin, so it is saved only once the page there has taken the wallets
-let pendingAutoUpdateSetting: boolean | undefined;
 
 function maybeSetupAutoUpdates() {
   if (shouldStartUpdater({
@@ -116,66 +111,13 @@ export function createWindow() {
     tray.create();
   }
 
-  mainWindow.webContents.once('dom-ready', async () => {
-    processDeeplink();
-
+  mainWindow.webContents.once('dom-ready', () => {
     maybeSetupAutoUpdates();
-
-    if (!IS_FIRST_RUN && getIsAutoUpdateEnabled() === undefined && await captureStorage()) {
-      switchAutoUpdateSetting(true);
-    }
 
     mainWindow.show();
   });
 
-  loadWindowUrl();
-}
-
-function switchAutoUpdateSetting(isAutoUpdateEnabled: boolean) {
-  pendingAutoUpdateSetting = isAutoUpdateEnabled;
-  loadWindowUrl(isAutoUpdateEnabled);
-}
-
-function loadWindowUrl(isAutoUpdateEnabled = getIsAutoUpdateEnabled()): void {
-  windowUrlLoadId++;
-
-  if (!app.isPackaged) {
-    void mainWindow.loadURL('http://localhost:4321');
-    mainWindow.webContents.openDevTools();
-  } else if (isAutoUpdateEnabled) {
-    void loadBaseUrl(mainWindow);
-  } else if (isAutoUpdateEnabled === undefined && IS_FIRST_RUN) {
-    store.set(AUTO_UPDATE_SETTING_KEY, true);
-    void loadBaseUrl(mainWindow);
-  } else {
-    void mainWindow.loadURL(`file://${__dirname}/index.html`);
-  }
-}
-
-async function loadBaseUrl(window: BrowserWindow) {
-  const loadId = windowUrlLoadId;
-
-  await clearForeignCode(window.webContents.session);
-
-  // The auto-update toggle can pick another page while the cleanup runs, and the latest choice must win
-  if (loadId === windowUrlLoadId && !window.isDestroyed()) {
-    void window.loadURL(BASE_URL);
-  }
-}
-
-// Anyone who can write to userData can plant a service worker or a compiled code cache entry that would run in
-// the wallet origin. The app registers no service worker of its own. `storages` must stay limited to service
-// workers: without it the call also wipes IndexedDB and localStorage, which hold the encrypted keys.
-// A cleanup that fails or hangs still lets the window open, so a broken profile cannot lock the user out.
-function clearForeignCode(session: Electron.Session) {
-  return withTimeout<unknown>(
-    Promise.all([
-      session.clearStorageData({ origin: BASE_URL_ORIGIN, storages: ['serviceworkers'] }),
-      session.clearCodeCaches({}),
-    ]),
-    FOREIGN_CODE_CLEANUP_TIMEOUT,
-    undefined,
-  );
+  openInitialProfile();
 }
 
 export function setupElectronActionHandlers() {
@@ -230,26 +172,26 @@ export function setupElectronActionHandlers() {
     return tray.isEnabled;
   });
 
-  ipcMain.handle(ElectronAction.SET_IS_AUTO_UPDATE_ENABLED, async (event, isAutoUpdateEnabled: boolean) => {
+  ipcMain.handle(ElectronAction.SET_IS_AUTO_UPDATE_ENABLED, (
+    event, isAutoUpdateEnabled: unknown, isAutomatic: unknown = false,
+  ) => {
+    validateIpcSender(event);
+
+    if (typeof isAutoUpdateEnabled !== 'boolean' || typeof isAutomatic !== 'boolean') {
+      throw new Error('Invalid Auto-Updates choice');
+    }
+
+    return switchAutoUpdates(event.senderFrame, isAutoUpdateEnabled, isAutomatic);
+  });
+
+  ipcMain.handle(ElectronAction.GET_IS_AUTO_UPDATE_ENABLED, (event) => {
     validateIpcSender(event);
 
     if (IS_PREVIEW) {
       return false;
     }
 
-    if (!await captureStorage()) {
-      return false;
-    }
-
-    switchAutoUpdateSetting(isAutoUpdateEnabled);
-
-    return true;
-  });
-
-  ipcMain.handle(ElectronAction.GET_IS_AUTO_UPDATE_ENABLED, (event) => {
-    validateIpcSender(event);
-
-    return store.get(AUTO_UPDATE_SETTING_KEY, true);
+    return app.isPackaged ? getIsHostedProfile(event.senderFrame) : store.get(AUTO_UPDATE_SETTING_KEY, true);
   });
 
   ipcMain.handle(ElectronAction.CHANGE_APP_LAYOUT, (event, layout: AppLayout) => {
@@ -258,13 +200,10 @@ export function setupElectronActionHandlers() {
     mainWindow.setBounds(layout === 'portrait' ? DEFAULT_PORTRAIT_WINDOW_SIZE : DEFAULT_LANDSCAPE_WINDOW_SIZE);
   });
 
-  ipcMain.handle(ElectronAction.RESTORE_STORAGE, async (event) => {
+  // Bundles that keep the wallet in IndexedDB call this method at startup and do not start without it. It has nothing
+  // to restore, because both profiles read the same wallet file.
+  ipcMain.handle(ElectronAction.RESTORE_STORAGE, (event) => {
     validateIpcSender(event);
-
-    if (await restoreStorage() && pendingAutoUpdateSetting !== undefined) {
-      store.set(AUTO_UPDATE_SETTING_KEY, pendingAutoUpdateSetting);
-      pendingAutoUpdateSetting = undefined;
-    }
   });
 
   // The page asks for it right after marking which engine opens its storage, and waits before it opens IndexedDB
@@ -279,11 +218,26 @@ export function setupElectronActionHandlers() {
 
     return collectDiskStorageSnapshot(app.getPath('userData'));
   });
+
+  ipcMain.handle(ElectronAction.GET_SHELL_LOGS, (event): Log[] => {
+    validateIpcSender(event);
+
+    const homeForms = getHomeFolderForms(app.getPath('home'));
+    // Log arguments are JSON texts, where each backslash of a Windows path is escaped
+    const serializedHomeForms = homeForms.map((form) => JSON.stringify(form).slice(1, -1));
+
+    return getLogs().map((log) => ({
+      ...log,
+      message: replaceHomeFolder(log.message, homeForms),
+      args: log.args.map((argument) => replaceHomeFolder(argument, serializedHomeForms)),
+    }));
+  });
 }
 
 export function setupCloseHandlers() {
   mainWindow.on('close', (event: Electron.Event) => {
     if (forceQuit.isEnabled) {
+      closeWalletStorage();
       app.exit(0);
       return;
     }
@@ -299,6 +253,8 @@ export function setupCloseHandlers() {
       mainWindow.hide();
     }
   });
+
+  app.on('will-quit', closeWalletStorage);
 
   app.on('window-all-closed', () => {
     if (!IS_MAC_OS) {
@@ -356,4 +312,14 @@ function setupWindowsTitleBar() {
 
     return mainWindow.isMaximized();
   });
+}
+
+function getHomeFolderForms(home: string) {
+  const slashed = home.replaceAll('\\', '/');
+
+  return unique([home, slashed, encodeURI(slashed)]);
+}
+
+function replaceHomeFolder<T>(text: T, homeForms: string[]) {
+  return typeof text === 'string' ? homeForms.reduce((result, form) => result.split(form).join('~'), text) : text;
 }

@@ -59,6 +59,9 @@ struct NftActivityMovesTests {
         #expect(addresses(in: store) == ["auctioned", "withdrawn", "domain", "failed"])
         #expect(store.getNft(accountId: accountId, nftId: "auctioned")?.nft.isOnSale == true)
         #expect(store.getNft(accountId: accountId, nftId: "withdrawn")?.nft.isOnSale == false)
+        let shown = try #require(store.getAccountShownNfts(accountId: accountId))
+        #expect(shown["auctioned"]?.nft.isOnSale == true)
+        #expect(shown["withdrawn"]?.nft.isOnSale == false)
     }
 
     @Test @MainActor
@@ -91,9 +94,9 @@ struct NftActivityMovesTests {
         let store = _NftStore(cacheUrl: URL.temporaryDirectory.appending(path: "\(UUID().uuidString).json"))
         await store.use(db: db, accountIds: [accountId])
         store._nfts.withLock {
-            $0[accountId] = OrderedDictionary(uniqueKeysWithValues: gallery.map {
+            $0[accountId] = .init(OrderedDictionary(uniqueKeysWithValues: gallery.map {
                 ($0.id, DisplayNft(nft: $0, isHiddenByUser: false))
-            })
+            }))
         }
         return store
     }

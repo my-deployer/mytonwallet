@@ -1,4 +1,3 @@
-import type { TeactNode } from '../../lib/teact/teact';
 import React, {
   memo, useEffect, useRef, useState,
 } from '../../lib/teact/teact';
@@ -16,6 +15,7 @@ import getChainNetworkName from '../../util/swap/getChainNetworkName';
 import { getIsMobileTelegramApp, IS_CLIPBOARDS_SUPPORTED, IS_IOS } from '../../util/windowEnvironment';
 import { callApi } from '../../api';
 import { ANIMATED_STICKERS_PATHS } from '../ui/helpers/animatedAssets';
+import renderSwapPair from './helpers/renderSwapPair';
 
 import { useDeviceScreen } from '../../hooks/useDeviceScreen';
 import useFlag from '../../hooks/useFlag';
@@ -230,11 +230,7 @@ function SwapBlockchain({
     );
   }
 
-  const title = lang('$swap_from_to', {
-    from: tokenIn?.symbol,
-    icon: <i className={buildClassName('icon-chevron-right', styles.swapArrowIcon)} aria-hidden />,
-    to: tokenOut?.symbol,
-  }) as TeactNode[];
+  const title = renderSwapPair(lang, tokenIn?.symbol, tokenOut?.symbol);
 
   return (
     <>

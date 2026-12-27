@@ -10,7 +10,7 @@ struct StoriesPresentationSourceTests {
     @Test func hiddenSourceRemainsResolvableAndRestoresOnlyWhenRequested() throws {
         let (window, container, card, button) = makeSourceViews()
         defer { window.isHidden = true }
-        let source = StoriesPresentationSource(view: card, button: button)
+        let source = StoriesPresentationSource(view: card)
         let anchor = try #require(source.resolve(in: container))
         let snapshot = source.makeSnapshot(anchor)
         source.hide(anchor)
@@ -18,7 +18,6 @@ struct StoriesPresentationSourceTests {
         #expect(!button.isHidden)
         let hiddenAnchor = try #require(source.resolve(in: container))
         #expect(hiddenAnchor.frame == anchor.frame)
-        #expect(hiddenAnchor.buttonFrame == anchor.buttonFrame)
         #expect(source.makeSnapshot(hiddenAnchor) === snapshot)
         #expect(card.isHidden)
         source.hide(hiddenAnchor)
@@ -28,13 +27,40 @@ struct StoriesPresentationSourceTests {
         #expect(!card.isHidden)
     }
 
+    /// A source that changes its size under the stories, as a banner does as an iPad turns, is pictured anew at its
+    /// new size for the close, without the pictures of its parts from before
+    @Test func sourceResizedUnderTheStoriesIsPicturedAnewWithoutItsOldPictures() throws {
+        let (window, container, card, _) = makeSourceViews()
+        defer { window.isHidden = true }
+        // On a screen of its own under the stories, as a banner is, so the screen's picture of it is taken
+        let screen = UIView(frame: window.bounds)
+        window.insertSubview(screen, belowSubview: container)
+        screen.addSubview(card)
+        let parts = PartsProbe()
+        let source = StoriesPresentationSource(view: card)
+        source.morph = parts
+        let anchor = try #require(source.resolve(in: container))
+        _ = source.makeSnapshot(anchor)
+        source.hide(anchor)
+        #expect(source.morphPictures?.isEmpty == false)
+        #expect(source.screenPicture != nil)
+        card.frame.size.width = 720
+        let resized = try #require(source.resolve(in: container))
+        let snapshot = try #require(source.makeSnapshot(resized))
+        #expect(snapshot.bounds.size == card.bounds.size)
+        #expect(source.morphPictures == nil)
+        // The window shows the screen's picture over the source's own: one of the old size would stretch over the new
+        #expect(source.screenPicture == nil)
+        #expect(card.isHidden)
+    }
+
     @Test func cancelledDismissalKeepsSourceHiddenUntilStoriesDisappears() throws {
-        let (window, container, card, button) = makeSourceViews()
+        let (window, container, card, _) = makeSourceViews()
         defer { window.isHidden = true }
         let controller = StoriesViewController(pages: [
             .init(id: "intro", title: "Title", body: "Body", buttonTitle: "Next"),
         ])
-        controller.presentationSource = StoriesPresentationSource(view: card, button: button)
+        controller.presentationSource = StoriesPresentationSource(view: card)
         controller.view.frame = container.bounds
         container.addSubview(controller.view)
         controller.view.layoutIfNeeded()
@@ -51,11 +77,11 @@ struct StoriesPresentationSourceTests {
     }
 
     @Test func pressedSourceResetsOnlyAfterHidingAndStaysResetWhenPresentationIsCancelled() throws {
-        let (window, container, card, button) = makeSourceViews()
+        let (window, container, card, _) = makeSourceViews()
         defer { window.isHidden = true }
         let restingFrame = card.frame
         var resetCount = 0
-        let source = StoriesPresentationSource(view: card, button: button, prepareForPresentation: {
+        let source = StoriesPresentationSource(view: card, prepareForPresentation: {
             card.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
             return {
                 #expect(card.isHidden)
@@ -79,10 +105,10 @@ struct StoriesPresentationSourceTests {
     }
 
     @Test func unusedSourcesDoNotPrepareAndAbortedPresentationRestoresAppearance() throws {
-        let (window, container, card, button) = makeSourceViews()
+        let (window, container, card, _) = makeSourceViews()
         defer { window.isHidden = true }
         var prepareCount = 0
-        let source = StoriesPresentationSource(view: card, button: button, prepareForPresentation: {
+        let source = StoriesPresentationSource(view: card, prepareForPresentation: {
             prepareCount += 1
             card.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
             return { card.transform = .identity }
@@ -100,10 +126,10 @@ struct StoriesPresentationSourceTests {
     }
 
     @Test func reusedSourceIsNotResolvedOrUnhiddenByTheOldPresentation() throws {
-        let (window, container, card, button) = makeSourceViews()
+        let (window, container, card, _) = makeSourceViews()
         defer { window.isHidden = true }
         var valid = true
-        let source = StoriesPresentationSource(view: card, button: button, isValid: { valid })
+        let source = StoriesPresentationSource(view: card, isValid: { valid })
         source.hide(try #require(source.resolve(in: container)))
         valid = false
         #expect(source.resolve(in: container) == nil)
@@ -112,9 +138,9 @@ struct StoriesPresentationSourceTests {
     }
 
     @Test func hiddenOffscreenSourceFallsBackAndCanBeRestoredForLaterReuse() throws {
-        let (window, container, card, button) = makeSourceViews()
+        let (window, container, card, _) = makeSourceViews()
         defer { window.isHidden = true }
-        let source = StoriesPresentationSource(view: card, button: button)
+        let source = StoriesPresentationSource(view: card)
         source.hide(try #require(source.resolve(in: container)))
         card.frame.origin.y = container.bounds.maxY + 100
         #expect(source.resolve(in: container) == nil)
@@ -125,9 +151,9 @@ struct StoriesPresentationSourceTests {
     }
 
     @Test func sourceHiddenByItsOwnerCannotBecomeAPresentationAnchor() {
-        let (window, container, card, button) = makeSourceViews()
+        let (window, container, card, _) = makeSourceViews()
         defer { window.isHidden = true }
-        let source = StoriesPresentationSource(view: card, button: button)
+        let source = StoriesPresentationSource(view: card)
         card.isHidden = true
         #expect(source.resolve(in: container) == nil)
         source.restore()
@@ -174,4 +200,12 @@ struct StoriesPresentationSourceTests {
         container.addSubview(card)
         return (window, container, card, button)
     }
+}
+
+@MainActor private final class PartsProbe: StoriesMorphSource {
+    func morphPictures(in view: UIView) -> [StoriesMorphPicture] {
+        [StoriesMorphPicture(name: .title, frame: CGRect(x: 20, y: 30, width: 120, height: 24), image: UIImage(), fontSize: 20)]
+    }
+
+    func makeMorphCard(in view: UIView) -> StoriesMorphCard? { nil }
 }

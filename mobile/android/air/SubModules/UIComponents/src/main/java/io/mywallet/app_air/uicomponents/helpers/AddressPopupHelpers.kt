@@ -11,7 +11,6 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
-import android.widget.Toast
 import androidx.core.widget.addTextChangedListener
 import io.mywallet.app_air.uicomponents.R
 import io.mywallet.app_air.uicomponents.base.WViewController
@@ -119,12 +118,11 @@ class AddressPopupHelpers {
                 return
             }
             Haptics.play(context, HapticType.LIGHT_TAP)
-            Toast.makeText(
+            ToastHelper.showCopied(
                 context,
                 LocaleController.getString("%chain% Address Copied")
-                    .replace("%chain%", blockchain.displayName),
-                Toast.LENGTH_SHORT
-            ).show()
+                    .replace("%chain%", blockchain.displayName)
+            )
         }
 
         fun presentMenu(
@@ -213,16 +211,21 @@ class AddressPopupHelpers {
                             removeAddressPressed(address, viewController)
                         }
                     },
-                    WMenuPopup.Item(
-                        io.mywallet.app_air.icons.R.drawable.ic_world_30,
-                        LocaleController.getString("View on Explorer")
-                    ) {
-                        val config = ExplorerHelpers.createAddressExplorerConfig(
-                            blockchain,
-                            network,
-                            address
-                        ) ?: return@Item
-                        WalletCore.notifyEvent(WalletEvent.OpenUrlWithConfig(config))
+                    // Not offered for a chain the app has no address explorer for, where it would do nothing
+                    if (blockchain.addressExplorers().isNotEmpty()) {
+                        WMenuPopup.Item(
+                            io.mywallet.app_air.icons.R.drawable.ic_world_30,
+                            LocaleController.getString("View on Explorer")
+                        ) {
+                            val config = ExplorerHelpers.createAddressExplorerConfig(
+                                blockchain,
+                                network,
+                                address
+                            ) ?: return@Item
+                            WalletCore.notifyEvent(WalletEvent.OpenUrlWithConfig(config))
+                        }
+                    } else {
+                        null
                     }
                 ),
                 popupWidth = WRAP_CONTENT,

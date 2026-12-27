@@ -7,6 +7,7 @@ import android.view.View.generateViewId
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.constraintlayout.widget.ConstraintLayout
 import com.facebook.drawee.backends.pipeline.Fresco
@@ -67,6 +68,11 @@ import kotlinx.coroutines.withContext
 class DebugMenuVC(context: Context) : WViewController(context) {
     @Suppress("PropertyName")
     override val TAG = "DebugMenu"
+
+    companion object {
+        /** The sample long operations by their titles, which Futures provides as Home loads */
+        var operationSamples: List<Pair<String, () -> Unit>> = emptyList()
+    }
 
     override val shouldDisplayBottomBar = true
 
@@ -344,7 +350,7 @@ class DebugMenuVC(context: Context) : WViewController(context) {
             "Futures Region",
             "",
             KeyValueRowView.Mode.PRIMARY,
-            isLast = true
+            isLast = !DEBUG_MODE
         ).apply {
             perpsRegionDropdown?.let { setValueView(it) }
             setOnMenuClickListener { presentPerpsRegionOverrideMenu() }
@@ -353,10 +359,98 @@ class DebugMenuVC(context: Context) : WViewController(context) {
         null
     }
 
+    // The demo menu: Futures states and the end of an action or of a long operation on sample data, in debug builds
+    // only, as its sample account stands in for the real one on the order form
+    private val successAnimationsRow: KeyValueRowView? = if (DEBUG_MODE) {
+        KeyValueRowView(
+            context,
+            "Demo Menu",
+            "",
+            KeyValueRowView.Mode.PRIMARY,
+            isLast = false
+        ).apply {
+            setOnClickListener { window?.let(DemoBubble::openMenu) }
+        }
+    } else {
+        null
+    }
+
+    // A bubble over every screen that opens the demo menu, in debug builds
+    private val demoBubbleRow: SwitchCell? = if (DEBUG_MODE) {
+        SwitchCell(
+            context,
+            "Demo Bubble",
+            DemoBubble.isEnabled(context),
+            isLast = true
+        ) { checked ->
+            DemoBubble.setEnabled(context, checked)
+        }
+    } else {
+        null
+    }
+
+    // Section 6: Sample long operations (debug builds only), each state of them without moving funds: in progress,
+    // stopped and completing, with their banners, Activity rows and toasts
+    private val operationSamplesTitleLabel: HeaderCell? =
+        if (DEBUG_MODE && operationSamples.isNotEmpty()) {
+            HeaderCell(context).apply {
+                configure(
+                    "Long Operations",
+                    titleColor = WColor.Tint,
+                    HeaderCell.TopRounding.NORMAL
+                )
+            }
+        } else {
+            null
+        }
+
+    private val operationSampleRows: List<KeyValueRowView> =
+        if (operationSamplesTitleLabel == null) {
+            emptyList()
+        } else {
+            operationSamples.mapIndexed { index, (title, start) ->
+                KeyValueRowView(
+                    context,
+                    title,
+                    "",
+                    KeyValueRowView.Mode.PRIMARY,
+                    isLast = index == operationSamples.lastIndex
+                ).apply {
+                    setOnClickListener { startOperationSample(start) }
+                }
+            }
+        }
+
+    private val operationSamplesView: LinearLayout? = operationSamplesTitleLabel?.let { title ->
+        LinearLayout(context).apply {
+            id = generateViewId()
+            orientation = LinearLayout.VERTICAL
+            addView(
+                WBaseView(context),
+                LinearLayout.LayoutParams(MATCH_PARENT, ViewConstants.GAP.dp)
+            )
+            addView(title, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            operationSampleRows.forEach {
+                addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }
+        }
+    }
+
+    // The menu closes first, so what the sample shows is in sight
+    private fun startOperationSample(start: () -> Unit) {
+        val navigation = navigationController
+        if (navigation?.viewControllers?.size == 1) {
+            window?.dismissNav(navigation)
+        } else {
+            navigation?.pop()
+        }
+        start()
+    }
+
     // Optional features' own sections, each after a gap
     private val addonDebugSections: List<Pair<View, View>> = if (isDebugSectionVisible) {
         UiAddon.all.mapNotNull { addon ->
-            addon.makeDebugMenuSection(context)?.let { section ->
+            addon.makeDebugMenuSection(this)?.let { section ->
                 WBaseView(context) to
                     section.apply { if (id == View.NO_ID) id = View.generateViewId() }
             }
@@ -373,9 +467,12 @@ class DebugMenuVC(context: Context) : WViewController(context) {
         val backendTransportRow = backendTransportRow
         val seasonalThemeRow = seasonalThemeRow
         val perpsRegionRow = perpsRegionRow
+        val successAnimationsRow = successAnimationsRow
+        val demoBubbleRow = demoBubbleRow
         val showDebugSection = spacer4 != null && debugTitleLabel != null &&
             experimentalFeaturesRow != null && soldOutMintCardRow != null &&
             backendTransportRow != null && seasonalThemeRow != null && perpsRegionRow != null
+        val operationSamplesView = operationSamplesView
         WView(context).apply {
             // Section 1: Logs
             addView(logsTitleLabel, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -410,10 +507,21 @@ class DebugMenuVC(context: Context) : WViewController(context) {
                 addView(backendTransportRow, ConstraintLayout.LayoutParams(MATCH_PARENT, 50.dp))
                 addView(seasonalThemeRow, ConstraintLayout.LayoutParams(MATCH_PARENT, 50.dp))
                 addView(perpsRegionRow, ConstraintLayout.LayoutParams(MATCH_PARENT, 50.dp))
+                // Demo menu
+                for (row in listOfNotNull(successAnimationsRow, demoBubbleRow)) {
+                    addView(row, ConstraintLayout.LayoutParams(MATCH_PARENT, 50.dp))
+                }
                 for ((spacer, section) in addonDebugSections) {
                     addView(spacer, ViewGroup.LayoutParams(MATCH_PARENT, ViewConstants.GAP.dp))
                     addView(section, ConstraintLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
                 }
+            }
+            // Section 6: Sample long operations
+            if (operationSamplesView != null) {
+                addView(
+                    operationSamplesView,
+                    ConstraintLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+                )
             }
             setConstraints {
                 // Logs
@@ -454,19 +562,30 @@ class DebugMenuVC(context: Context) : WViewController(context) {
                     toCenterX(backendTransportRow)
                     topToBottom(seasonalThemeRow, backendTransportRow)
                     topToBottom(perpsRegionRow, seasonalThemeRow)
-                    var last: View = perpsRegionRow
-                    for ((spacer, section) in addonDebugSections) {
-                        topToBottom(spacer, last)
-                        topToBottom(section, spacer)
-                        toCenterX(section)
-                        last = section
+                    // Demo menu
+                    successAnimationsRow?.let { topToBottom(it, perpsRegionRow) }
+                    if (demoBubbleRow != null && successAnimationsRow != null) {
+                        topToBottom(demoBubbleRow, successAnimationsRow)
                     }
-                    toBottomPx(last, navigationController?.bottomInset ?: 0)
+                }
+                // Optional features' sections, then sample long operations or bottom
+                var lastRow: View = if (showDebugSection) {
+                    demoBubbleRow ?: successAnimationsRow ?: perpsRegionRow
                 } else {
-                    toBottomPx(
-                        performanceClassRow,
-                        navigationController?.bottomInset ?: 0
-                    )
+                    performanceClassRow
+                }
+                for ((spacer, section) in addonDebugSections) {
+                    topToBottom(spacer, lastRow)
+                    topToBottom(section, spacer)
+                    toCenterX(section)
+                    lastRow = section
+                }
+                if (operationSamplesView != null) {
+                    topToBottom(operationSamplesView, lastRow)
+                    toCenterX(operationSamplesView)
+                    toBottomPx(operationSamplesView, navigationController?.bottomInset ?: 0)
+                } else {
+                    toBottomPx(lastRow, navigationController?.bottomInset ?: 0)
                 }
             }
         }
@@ -549,8 +668,18 @@ class DebugMenuVC(context: Context) : WViewController(context) {
             backendTransportRow?.setBackgroundColor(WColor.Background.color)
             seasonalThemeRow?.setBackgroundColor(WColor.Background.color)
             perpsRegionRow?.setBackgroundColor(WColor.Background.color)
+            // Demo menu
+            successAnimationsRow?.setBackgroundColor(WColor.Background.color)
+            demoBubbleRow?.updateTheme()
             addonDebugSections.forEach { (_, section) -> (section as? WThemedView)?.updateTheme() }
         }
+        // Sample long operations
+        operationSamplesTitleLabel?.setBackgroundColor(
+            WColor.Background.color,
+            ViewConstants.BLOCK_RADIUS.dp,
+            0f
+        )
+        operationSampleRows.forEach { it.setBackgroundColor(WColor.Background.color) }
     }
 
     override fun insetsUpdated() {

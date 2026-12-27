@@ -4,7 +4,7 @@ import { getActions, withGlobal } from '../../global';
 import type { GlobalState } from '../../global/types';
 import { AuthState } from '../../global/types';
 
-import { IS_EXPLORER, IS_GRAM_WALLET } from '../../config';
+import { IS_EXPLORER, IS_GRAMWALLET } from '../../config';
 import { selectIsBiometricAuthEnabled } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
 import { pick } from '../../util/iteratees';
@@ -30,17 +30,17 @@ import AuthImportViewAccount from './AuthImportViewAccount';
 import AuthSafetyRules from './AuthSafetyRules';
 import AuthSecretWords from './AuthSecretWords';
 import AuthStart from './AuthStart';
-import GramAuthStart from './GramAuthStart';
+import GramWalletAuthStart from './GramWalletAuthStart';
 
 import styles from './Auth.module.scss';
 
 type StateProps = Pick<GlobalState['auth'], (
   'state' | 'error' | 'mnemonic' | 'mnemonicCheckIndexes' | 'isLoading' | 'method'
   | 'hardwareSelectedIndices'
-)> & { isBiometricAuthEnabled?: boolean };
+)> & { isWalletCreated: boolean; isBiometricAuthEnabled?: boolean };
 
 const RENDER_COUNT = Object.keys(AuthState).length / 2;
-const IS_GRAM_WEB = IS_GRAM_WALLET && IS_WEB && !IS_EXPLORER;
+const IS_GRAMWALLET_WEB = IS_GRAMWALLET && IS_WEB && !IS_EXPLORER;
 
 const Auth = ({
   state,
@@ -50,6 +50,7 @@ const Auth = ({
   mnemonicCheckIndexes,
   hardwareSelectedIndices,
   method,
+  isWalletCreated,
   isBiometricAuthEnabled,
 }: StateProps) => {
   const {
@@ -76,8 +77,8 @@ const Auth = ({
   function renderAuthScreen(isActive: boolean, isFrom: boolean, currentKey: AuthState) {
     switch (currentKey) {
       case AuthState.none:
-        return IS_GRAM_WEB
-          ? <GramAuthStart isActive={isActive} />
+        return IS_GRAMWALLET_WEB
+          ? <GramWalletAuthStart isActive={isActive} />
           : <AuthStart isActive={isActive} />;
       case AuthState.createWallet:
         return <AuthCreatingWallet isActive={isActive} />;
@@ -100,7 +101,7 @@ const Auth = ({
           ? <AuthChooseProtection isActive={isActive} isLoading={isLoading} error={error} />
           : <AuthCreateBiometrics isActive={isActive} isLoading={isLoading} error={error} />;
       case AuthState.createPassword:
-        return <AuthCreatePassword isActive={isActive} isLoading={isLoading} method="createAccount" />;
+        return <AuthCreatePassword isActive={isActive} isLoading={isLoading} method="createAccount" error={error} />;
       case AuthState.importWallet:
         return <AuthImportMnemonic isActive={isActive} />;
       case AuthState.importWalletCreatePin:
@@ -122,17 +123,17 @@ const Auth = ({
           ? <AuthChooseProtection isActive={isActive} isLoading={isLoading} isImporting error={error} />
           : <AuthCreateBiometrics isActive={isActive} isLoading={isLoading} error={error} />;
       case AuthState.importWalletCreatePassword:
-        return <AuthCreatePassword isActive={isActive} isLoading={isLoading} method={method} />;
+        return <AuthCreatePassword isActive={isActive} isLoading={isLoading} method={method} error={error} />;
       case AuthState.about:
         return (
           <SettingsAbout
             isActive={isActive}
-            slideClassName={IS_GRAM_WEB ? styles.gramAboutSlide : undefined}
+            slideClassName={IS_GRAMWALLET_WEB ? styles.gramwalletAboutSlide : undefined}
             onBackClick={closeAbout}
           />
         );
       case AuthState.safetyRules:
-        return <AuthSafetyRules isActive={isActive} />;
+        return <AuthSafetyRules isActive={isActive} isLoading={isLoading} isWalletCreated={isWalletCreated} />;
       case AuthState.mnemonicPage:
         return <AuthSecretWords isActive={isActive} mnemonic={mnemonic} />;
       case AuthState.checkWords:
@@ -165,10 +166,10 @@ const Auth = ({
       activeKey={renderingAuthState}
       renderCount={RENDER_COUNT}
       shouldCleanup
-      cleanupExceptionKey={IS_GRAM_WEB ? AuthState.none : undefined}
+      cleanupExceptionKey={IS_GRAMWALLET_WEB ? AuthState.none : undefined}
       shouldWrap
       className={buildClassName(styles.transitionContainer,
-        IS_GRAM_WEB && styles.gramWelcome)}
+        IS_GRAMWALLET_WEB && styles.gramwalletWelcome)}
       slideClassName={styles.transitionSlide}
       prevKey={prevKey}
       nextKey={nextKey}
@@ -187,6 +188,7 @@ export default memo(withGlobal((global): StateProps => {
   const isBiometricAuthEnabled = selectIsBiometricAuthEnabled(global);
   return {
     ...authProps,
+    isWalletCreated: Boolean(global.auth.accounts),
     isBiometricAuthEnabled,
   };
 })(Auth));

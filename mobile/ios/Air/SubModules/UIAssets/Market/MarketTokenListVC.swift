@@ -3,8 +3,14 @@ import UIKit
 import WalletContext
 import WalletCore
 
-public final class MarketTokenListVC: WViewController, UICollectionViewDelegate {
+public final class MarketTokenListVC: WViewController, UICollectionViewDelegate, SharedBottomToolbarContentProviding {
     public var onVisibilityChanged: ((Bool) -> Void)?
+    public let searchOrigin: SearchOrigin?
+    public var sharedBottomToolbarActions: [SharedBottomToolbarAction] { [] }
+    public var sharedBottomToolbarSearchAccessibilityIdentifier: String? {
+        searchOrigin == .futures ? "futures_list_search_input" : "market_list_search_input"
+    }
+    public var onSharedBottomToolbarActionsChange: (() -> Void)?
     private enum Section {
         case main
     }
@@ -16,13 +22,21 @@ public final class MarketTokenListVC: WViewController, UICollectionViewDelegate 
     private var dataSource: UICollectionViewDiffableDataSource<Section, String>!
 
     convenience init(title: String, tokens: [MarketToken]) {
-        self.init(title: title, tokens: tokens.map(\.presentation)) { AppActions.showTokenByTokenId($0.token.tokenId) }
+        self.init(title: title, tokens: tokens.map(\.presentation), searchOrigin: .tokens) {
+            AppActions.showTokenByTokenId($0.token.tokenId)
+        }
     }
 
-    public init(title: String, tokens: [MarketItemDisplayData], onSelect: @escaping (MarketItemDisplayData) -> Void) {
+    public init(
+        title: String,
+        tokens: [MarketItemDisplayData],
+        searchOrigin: SearchOrigin,
+        onSelect: @escaping (MarketItemDisplayData) -> Void
+    ) {
         self.screenTitle = title
         var ids = Set<String>()
         self.tokens = tokens.filter { ids.insert($0.id).inserted }
+        self.searchOrigin = searchOrigin
         self.onSelect = onSelect
         super.init(nibName: nil, bundle: nil)
     }
@@ -42,7 +56,11 @@ public final class MarketTokenListVC: WViewController, UICollectionViewDelegate 
         configuration.backgroundColor = .air.background
         configuration.showsSeparators = true
         configuration.separatorConfiguration.bottomSeparatorInsets.leading = 62
-        let layout = UICollectionViewCompositionalLayout.list(using: configuration)
+        let layout = UICollectionViewCompositionalLayout { _, environment in
+            let section = NSCollectionLayoutSection.list(using: configuration, layoutEnvironment: environment)
+            section.contentInsetsReference = .safeArea
+            return section
+        }
 
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
@@ -82,6 +100,9 @@ public final class MarketTokenListVC: WViewController, UICollectionViewDelegate 
         dataSource.apply(snapshot, animatingDifferences: false)
     }
 
+    public func setSharedBottomToolbarHosted(_ isHosted: Bool) {}
+    public func performSharedBottomToolbarAction(id: String) {}
+
     public override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); onVisibilityChanged?(true) }
     public override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); onVisibilityChanged?(false) }
 
@@ -98,3 +119,5 @@ public final class MarketTokenListVC: WViewController, UICollectionViewDelegate 
         onSelect(token)
     }
 }
+
+extension MarketTokenListVC: SearchOriginProviding {}

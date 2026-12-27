@@ -33,15 +33,21 @@ import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import io.mywallet.app_air.ledger.LedgerManager
 import io.mywallet.app_air.ledger.connectionManagers.LedgerBleManager
+import io.mywallet.app_air.ledger.connectionManagers.LedgerE2eManager
 import io.mywallet.app_air.ledger.screens.ledgerConnect.views.LedgerConnectStepStatusView
 import io.mywallet.app_air.ledger.screens.ledgerConnect.views.LedgerConnectStepView
 import io.mywallet.app_air.ledger.screens.ledgerWallets.LedgerWalletsVC
 import io.mywallet.app_air.uicomponents.R as UIComponentsR
 import io.mywallet.app_air.uicomponents.base.WNavigationBar
+import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.base.WWindow
 import io.mywallet.app_air.uicomponents.base.showAlert
 import io.mywallet.app_air.uicomponents.commonViews.ReversedCornerViewUpsideDown
+import io.mywallet.app_air.uicomponents.commonViews.successToast.ActivityWaiter
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToast
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastHeaderSource
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastOverlay
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingDp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
@@ -69,6 +75,7 @@ import io.mywallet.app_air.walletcontext.utils.VerticalImageSpan
 import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
+import io.mywallet.app_air.walletcore.api.StakingOperation
 import io.mywallet.app_air.walletcore.helpers.ActivityHelpers
 import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
@@ -94,7 +101,7 @@ import io.mywallet.app_air.walletcore.moshi.api.ApiMethod.Transfer.SignDappTrans
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod.Transfer.SignDappTransfers.Options
 import io.mywallet.app_air.walletcore.moshi.api.ApiUpdate
 import io.mywallet.app_air.walletcore.stores.AccountStore
-import io.mywallet.app_air.walletcore.stores.StakingStore
+import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.lang.ref.WeakReference
 import java.math.BigInteger
 import kotlin.math.max
@@ -111,36 +118,65 @@ class LedgerConnectVC(
     private val onCancel: (() -> Unit)? = null
 ) : WViewController(context),
     WThemedView,
-    WalletCore.EventObserver {
+    WalletCore.EventObserver,
+    SuccessToastHeaderSource {
     @Suppress("ktlint:standard:property-naming")
     override val TAG = "LedgerConnect"
 
+    override val successToastHeader: View?
+        get() = headerView
+
     override val isContentWidthCapped = true
 
+    companion object {
+        /** Why the device can't sign a dApp's message on the chain, which the user learns before connecting it */
+        fun messageSigningRefusal(operationChain: String): String? {
+            val chain = MBlockchain.valueOfOrNull(operationChain) ?: return null
+            if (chain.isLedgerMessageSigningSupported) return null
+
+            return LocaleController.getString("Ledger can't sign messages on %chain%.")
+                .replace("%chain%", chain.displayName)
+        }
+    }
+
     sealed class Mode {
+        /** Imports wallets of the device as new accounts, from the chain the user picks on the screen */
         data class AddAccount(val network: MBlockchainNetwork) : Mode()
-        data class ConnectToSubmitTransfer(
-            val address: String,
-            val signData: SignData,
+
+        /** Adds a wallet of the chain, which the user picks from the device's wallets, to a Ledger account */
+        data class AddChain(
+            override val accountId: String,
+            val chain: MBlockchain,
             val onDone: () -> Unit
         ) : Mode()
 
-        val accountId: String?
-            get() {
-                return when (this) {
-                    is AddAccount -> {
-                        null
-                    }
+        data class ConnectToSubmitTransfer(
+            val address: String,
+            val signData: SignData,
+            /**
+             * The end of the action once signed: the header flies into this toast, and [onDone] runs as the flow
+             * closes under it
+             */
+            val successToast: SuccessToast? = null,
+            val onDone: () -> Unit
+        ) : Mode() {
+            override val accountId: String
+                get() = signData.accountId
+        }
 
-                    is ConnectToSubmitTransfer -> {
-                        signData.accountId
-                    }
-                }
-            }
+        open val accountId: String?
+            get() = null
     }
 
     sealed class SignData {
         abstract val accountId: String
+
+        protected fun operationAppChain(operationChain: String) =
+            MBlockchain.valueOfOrNull(operationChain) ?: MBlockchain.ton
+
+        /** The chain whose Ledger app signs the data */
+        open val appChain: MBlockchain
+            get() = MBlockchain.ton
 
         data class SignTransfer(
             override val accountId: String,
@@ -148,27 +184,38 @@ class LedgerConnectVC(
             val tokenId: String,
             val localActivityParams: LocalActivityParams? = null,
             val payload: JSONObject? = null
-        ) : SignData()
+        ) : SignData() {
+            override val appChain: MBlockchain
+                get() = TokenStore.getToken(tokenId)?.mBlockchain ?: MBlockchain.ton
+        }
 
         data class SignDappTransfers(
             override val accountId: String,
             val update: ApiUpdate.ApiUpdateDappSendTransactions
-        ) : SignData()
+        ) : SignData() {
+            override val appChain get() = operationAppChain(update.operationChain)
+        }
 
         data class SignDappData(
             override val accountId: String,
             val update: ApiUpdate.ApiUpdateDappSignData
-        ) : SignData()
+        ) : SignData() {
+            override val appChain get() = operationAppChain(update.operationChain)
+        }
 
         data class SignWalletConnectPayTransfers(
             override val accountId: String,
             val update: ApiUpdate.ApiUpdateWalletConnectPaySignTransaction
-        ) : SignData()
+        ) : SignData() {
+            override val appChain get() = operationAppChain(update.operationChain)
+        }
 
         data class SignWalletConnectPaySignData(
             override val accountId: String,
             val update: ApiUpdate.ApiUpdateWalletConnectPaySignData
-        ) : SignData()
+        ) : SignData() {
+            override val appChain get() = operationAppChain(update.operationChain)
+        }
 
         data class SignLedgerProof(
             override val accountId: String,
@@ -184,20 +231,12 @@ class LedgerConnectVC(
             val comment: String?,
             val realFee: BigInteger?,
             val isNftBurn: Boolean
-        ) : SignData()
-
-        data class Staking(
-            val isStaking: Boolean,
-            override val accountId: String,
-            val amount: BigInteger,
-            val stakingState: StakingState,
-            val realFee: BigInteger
         ) : SignData() {
-            val estimatedUnstakePayoutAt = if (isStaking) {
-                null
-            } else {
-                stakingState.getEstimatedUnstakePayoutAt(amount)
-            }
+            override val appChain get() = nfts.firstOrNull()?.chain ?: MBlockchain.ton
+        }
+
+        data class Staking(val operation: StakingOperation) : SignData() {
+            override val accountId get() = operation.accountId
         }
 
         data class ForeignUnstake(
@@ -241,10 +280,21 @@ class LedgerConnectVC(
         state = LedgerConnectStepStatusView.State.IN_PROGRESS
     }
 
-    private val openTonAppStep = LedgerConnectStepView(
-        context,
-        LocaleController.getString("Unlock it and open the TON App")
-    )
+    /** The chain whose app the device must have open; an import lets the user change it */
+    private var chain: MBlockchain = when (mode) {
+        is Mode.AddAccount -> MBlockchain.ton
+        is Mode.AddChain -> mode.chain
+        is Mode.ConnectToSubmitTransfer -> mode.signData.appChain
+    }
+
+    /** The network whose app of the chain the device opens, which differs for some chains, such as Bitcoin Test */
+    private val network: MBlockchainNetwork = when (mode) {
+        is Mode.AddAccount -> mode.network
+        is Mode.AddChain -> MBlockchainNetwork.ofAccountId(mode.accountId)
+        is Mode.ConnectToSubmitTransfer -> MBlockchainNetwork.ofAccountId(mode.accountId)
+    }
+
+    private val openAppStep = LedgerConnectStepView(context, openAppStepText())
 
     private val signOnDeviceStep: LedgerConnectStepView by lazy {
         LedgerConnectStepView(
@@ -265,7 +315,7 @@ class LedgerConnectVC(
         id = UIComponentsR.id.ledger_connect_steps
         orientation = LinearLayout.VERTICAL
         addView(connectLedgerStep, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        addView(openTonAppStep, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        addView(openAppStep, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         if (mode is Mode.ConnectToSubmitTransfer) {
             addView(signOnDeviceStep, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
@@ -273,6 +323,7 @@ class LedgerConnectVC(
     }
 
     private val tryAgainButton = WButton(context, WButton.Type.PRIMARY).apply {
+        id = UIComponentsR.id.ledger_connect_try_again
         visibility = View.INVISIBLE
     }
 
@@ -288,6 +339,7 @@ class LedgerConnectVC(
             ledgerImage.setPaddingDp(16)
             setPadding(0, 0, 0, 16.dp)
             addView(stepsView, ViewGroup.LayoutParams(0, WRAP_CONTENT))
+            chainView?.let { addView(it, ViewGroup.LayoutParams(0, 48.dp)) }
             addView(connectionTypeView, ViewGroup.LayoutParams(0, 48.dp))
             setConstraints {
                 toTop(ledgerImage)
@@ -296,8 +348,51 @@ class LedgerConnectVC(
                 topToBottom(stepsView, ledgerImage)
                 toCenterX(stepsView, 48f)
                 toCenterX(connectionTypeView, 40f)
-                topToBottom(connectionTypeView, stepsView, 16f)
+                chainView?.let {
+                    toCenterX(it, 40f)
+                    topToBottom(it, stepsView, 16f)
+                    topToBottom(connectionTypeView, it, 8f)
+                } ?: topToBottom(connectionTypeView, stepsView, 16f)
                 toBottom(connectionTypeView)
+            }
+        }
+    }
+
+    private val chainLabel = WLabel(context).apply {
+        text = LocaleController.getString("Blockchain")
+        setStyle(adaptiveFontSize(), WFont.Medium)
+    }
+
+    private val chainValue = WLabel(context).apply {
+        id = UIComponentsR.id.ledger_connect_chain
+        setStyle(adaptiveFontSize(), WFont.Medium)
+    }
+
+    /** Present in an import only, when Ledger is supported in more than one chain */
+    private val chainView: WView? by lazy {
+        if (mode !is Mode.AddAccount || MBlockchain.ledgerChains.size < 2) return@lazy null
+
+        WView(context).apply {
+            addView(chainLabel)
+            addView(chainValue)
+            setConstraints {
+                toStart(chainLabel, 16f)
+                toCenterY(chainLabel)
+                toEnd(chainValue, 16f)
+                toCenterY(chainValue)
+            }
+            chainValue.setOnMenuClickListener {
+                WMenuPopup.present(
+                    this,
+                    MBlockchain.ledgerChains.map { ledgerChain ->
+                        WMenuPopup.Item(null, ledgerChain.displayName, false) {
+                            selectChain(ledgerChain)
+                        }
+                    },
+                    xOffset = width - 116.dp,
+                    popupWidth = WRAP_CONTENT,
+                    positioning = WMenuPopup.Positioning.ALIGNED
+                )
             }
         }
     }
@@ -327,7 +422,8 @@ class LedgerConnectVC(
     private val contentView: WView by lazy {
         WView(context).apply {
             headerView?.let {
-                headerView.id = View.generateViewId()
+                // A header that lays its children out against its own id keeps it
+                if (headerView.id == View.NO_ID) headerView.id = View.generateViewId()
                 addView(headerView, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             }
             addView(informationView, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -398,7 +494,7 @@ class LedgerConnectVC(
         LedgerManager.init(context.applicationContext)
 
         title = when (mode) {
-            is Mode.AddAccount -> {
+            is Mode.AddAccount, is Mode.AddChain -> {
                 LocaleController.getString("Add Wallet")
             }
 
@@ -467,6 +563,10 @@ class LedgerConnectVC(
         connectionTypeLabel.setTextColor(WColor.PrimaryText.color)
         connectionTypeValue.setTextColor(WColor.SecondaryText.color)
         updateConnectionTypeView()
+        chainView?.setBackgroundColor(WColor.SecondaryBackground.color, 16f.dp)
+        chainLabel.setTextColor(WColor.PrimaryText.color)
+        chainValue.setTextColor(WColor.SecondaryText.color)
+        chainValue.text = withMenuArrow(chain.displayName)
     }
 
     override fun insetsUpdated() {
@@ -509,7 +609,7 @@ class LedgerConnectVC(
             }
         )
 
-        val txt =
+        connectionTypeValue.text = withMenuArrow(
             LocaleController.getString(
                 if (
                     (
@@ -521,8 +621,12 @@ class LedgerConnectVC(
                 } else {
                     "USB"
                 }
-            ) + " "
-        val ss = SpannableStringBuilder(txt)
+            )
+        )
+    }
+
+    private fun withMenuArrow(text: String): CharSequence {
+        val ss = SpannableStringBuilder("$text ")
         context.getDrawableCompat(
             io.mywallet.app_air.icons.R.drawable.ic_arrow_bottom_8
         )?.let { drawable ->
@@ -534,11 +638,22 @@ class LedgerConnectVC(
             val imageSpan = VerticalImageSpan(drawable)
             ss.append(" ", imageSpan, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        connectionTypeValue.text = ss
+        return ss
     }
 
-    // Bluetooth adapter (turn on bluetooth if required)
-    private lateinit var bluetoothAdapter: BluetoothAdapter
+    private fun openAppStepText() = LocaleController.getString("Unlock it and open the %chain% App")
+        .replace("%chain%", chain.ledgerAppName)
+
+    private fun selectChain(newChain: MBlockchain) {
+        if (newChain == chain) return
+        chain = newChain
+        openAppStep.setStepText(openAppStepText())
+        chainValue.text = withMenuArrow(chain.displayName)
+        tryAgain(LedgerManager.activeMode)
+    }
+
+    // Bluetooth adapter (turn on bluetooth if required), null on a device without Bluetooth
+    private var bluetoothAdapter: BluetoothAdapter? = null
     private val bluetoothStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
@@ -571,7 +686,7 @@ class LedgerConnectVC(
     private fun initBluetooth() {
         val bluetoothManager =
             context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return
-        bluetoothAdapter = bluetoothManager.adapter
+        bluetoothAdapter = bluetoothManager.adapter ?: return
 
         if (!bluetoothReceiverRegistered) {
             ContextCompat.registerReceiver(
@@ -611,6 +726,11 @@ class LedgerConnectVC(
         val defaultMode = LedgerManager.ConnectionMode.BLE
         val activeMode = connectionMode ?: defaultMode
         LedgerManager.activeMode = activeMode
+        // The fake device of the E2E cases needs neither Bluetooth nor its permission
+        if (LedgerE2eManager.isEnabled) {
+            startBleConnection()
+            return
+        }
         when (activeMode) {
             LedgerManager.ConnectionMode.BLE -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -661,38 +781,45 @@ class LedgerConnectVC(
 
     @SuppressLint("MissingPermission")
     private fun checkAndEnableBluetooth() {
+        val bluetoothAdapter = bluetoothAdapter ?: run {
+            showBluetoothError("Bluetooth unavailable")
+            return
+        }
         if (!bluetoothAdapter.isEnabled) {
             val enableBtIntent = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
             enableBtIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
                 window?.startActivity(enableBtIntent)
             } catch (_: SecurityException) {
-                onEnableBluetoothFailed()
+                showBluetoothError("\$bluetooth_enable_guide")
             } catch (_: ActivityNotFoundException) {
-                onEnableBluetoothFailed()
+                showBluetoothError("\$bluetooth_enable_guide")
             }
         } else {
             startBleConnection()
         }
     }
 
-    private fun onEnableBluetoothFailed() {
-        onUpdate(
-            LedgerManager.ConnectionState.Error(
-                step = LedgerManager.ConnectionState.Error.Step.CONNECT,
-                shortMessage = LocaleController.getString("\$bluetooth_enable_guide")
+    private fun showBluetoothError(messageKey: String) {
+        // Posted, as the step measures the message by its own width, which is 0 before the first layout
+        view.post {
+            onUpdate(
+                LedgerManager.ConnectionState.Error(
+                    step = LedgerManager.ConnectionState.Error.Step.CONNECT,
+                    shortMessage = LocaleController.getString(messageKey)
+                )
             )
-        )
+        }
     }
 
     private fun startBleConnection() {
-        LedgerManager.startConnection(LedgerManager.ConnectionMode.BLE, onUpdate = {
+        LedgerManager.startConnection(LedgerManager.ConnectionMode.BLE, chain, network, onUpdate = {
             onUpdate(it)
         })
     }
 
     private fun startUsbConnection() {
-        LedgerManager.startConnection(LedgerManager.ConnectionMode.USB, onUpdate = {
+        LedgerManager.startConnection(LedgerManager.ConnectionMode.USB, chain, network, onUpdate = {
             onUpdate(it)
         })
     }
@@ -705,12 +832,15 @@ class LedgerConnectVC(
                     try {
                         val id = WalletCore.call(
                             ApiMethod.Transfer.SubmitTransfer(
-                                MBlockchain.ton,
+                                signData.appChain,
                                 options = signData.transferOptions
                             )
                         ).activityId
                         signedActivityId = id?.let { ActivityHelpers.getTxIdFromId(it) }
                         Handler(Looper.getMainLooper()).post {
+                            if (finishWithSuccessToast(signedActivityId, closesFlow = true)) {
+                                return@post
+                            }
                             mode.onDone()
                             receivedLocalActivities?.firstOrNull {
                                 it.getTxHash() ==
@@ -906,6 +1036,9 @@ class LedgerConnectVC(
                         signedActivityId = lastActivityId
                         Handler(Looper.getMainLooper()).post {
                             signOnDeviceStep.setSubtitle(null)
+                            if (finishWithSuccessToast(signedActivityId, closesFlow = true)) {
+                                return@post
+                            }
                             mode.onDone()
                             receivedLocalActivities?.firstOrNull {
                                 it.getTxHash() ==
@@ -924,28 +1057,14 @@ class LedgerConnectVC(
 
                 is SignData.Staking -> {
                     try {
-                        val result = if (signData.isStaking) {
-                            WalletCore.call(
-                                ApiMethod.Staking.SubmitStake(
-                                    accountId = signData.accountId,
-                                    enclaveToken = "",
-                                    amount = signData.amount,
-                                    stakingState = signData.stakingState,
-                                    realFee = signData.realFee
-                                )
-                            )
-                        } else {
-                            StakingStore.submitUnstake(
-                                accountId = signData.accountId,
-                                enclaveToken = "",
-                                amount = signData.amount,
-                                stakingState = signData.stakingState,
-                                realFee = signData.realFee
-                            )
-                        }
+                        check(signData.accountId == AccountStore.activeAccountId)
+                        val result = signData.operation.submit(enclaveToken = "")
                         signedActivityId =
                             result.activityId?.let { ActivityHelpers.getTxIdFromId(it) }
                         Handler(Looper.getMainLooper()).post {
+                            if (finishWithSuccessToast(signedActivityId, closesFlow = true)) {
+                                return@post
+                            }
                             mode.onDone()
                             receivedLocalActivities?.firstOrNull {
                                 it.getTxHash() ==
@@ -1007,7 +1126,11 @@ class LedgerConnectVC(
                                     signData.chain,
                                     signData.providerName
                                 )
-                                mode.onDone()
+                                val txHash = result.activityIds?.firstOrNull()
+                                    ?.let(ActivityHelpers::getTxIdFromId)
+                                if (!finishWithSuccessToast(txHash, closesFlow = false)) {
+                                    mode.onDone()
+                                }
                             }
                         }
                     } catch (e: Exception) {
@@ -1017,7 +1140,7 @@ class LedgerConnectVC(
 
                 is SignData.ClaimRewards -> {
                     try {
-                        WalletCore.call(
+                        val result = WalletCore.call(
                             SubmitStakingClaimOrUnlock(
                                 accountId = signData.accountId,
                                 enclaveToken = "",
@@ -1026,7 +1149,8 @@ class LedgerConnectVC(
                             )
                         )
                         Handler(Looper.getMainLooper()).post {
-                            mode.onDone()
+                            val txHash = result.activityId?.let(ActivityHelpers::getTxIdFromId)
+                            if (!finishWithSuccessToast(txHash, closesFlow = false)) mode.onDone()
                         }
                     } catch (e: Exception) {
                         handleSigningFailure("claim-staking-rewards", e)
@@ -1035,19 +1159,52 @@ class LedgerConnectVC(
 
                 is SignData.RenewNfts -> {
                     try {
-                        WalletCore.call(
-                            SubmitDnsRenewal(
-                                accountId = signData.accountId,
-                                enclaveToken = "",
-                                nfts = signData.nfts,
-                                realFee = signData.realFee
-                            )
-                        )
+                        val nfts = signData.nfts
+                        val realFeePerNft = signData.realFee / nfts.size.toBigInteger()
+                        // A Ledger transaction renews one domain, so the domains go one by one, the first failure
+                        // stops them, and Try Again skips the renewed ones instead of paying for them again
+                        nfts.forEachIndexed { index, nft ->
+                            if (renewedNftAddresses.contains(nft.address)) return@forEachIndexed
+                            Handler(Looper.getMainLooper()).post {
+                                signOnDeviceStep.setSubtitle(
+                                    LocaleController.getStringWithKeyValues(
+                                        $$"$ledger_confirm_progress",
+                                        listOf(
+                                            "%current%" to (index + 1).toString(),
+                                            "%total%" to nfts.size.toString()
+                                        )
+                                    )
+                                )
+                            }
+                            val result = WalletCore.call(
+                                SubmitDnsRenewal(
+                                    accountId = signData.accountId,
+                                    enclaveToken = "",
+                                    nfts = listOf(nft),
+                                    realFee = realFeePerNft
+                                )
+                            ).single()
+                            // A failed renewal comes back as a result, not thrown
+                            result.error?.let {
+                                throw JSWebViewBridge.ApiError(
+                                    "submitDnsRenewal",
+                                    it,
+                                    MBridgeError.fromErrorName(it)
+                                        ?: MBridgeError.Type.UNEXPECTED_ERROR
+                                )
+                            }
+                            // The Ledger flow has no screen to wait for an MFA confirmation
+                            check(result.mfaRequestHash == null) { "Unexpected MFA request" }
+                            renewedNftAddresses.add(nft.address)
+                        }
                         Handler(Looper.getMainLooper()).post {
+                            signOnDeviceStep.setSubtitle(null)
                             mode.onDone()
                         }
                     } catch (e: Exception) {
-                        handleSigningFailure("renew-nfts", e)
+                        handleSigningFailure("renew-nfts", e) {
+                            signOnDeviceStep.setSubtitle(null)
+                        }
                     }
                 }
 
@@ -1125,13 +1282,13 @@ class LedgerConnectVC(
             LedgerManager.ConnectionState.Connecting -> {
                 connectLedgerStep.state =
                     LedgerConnectStepStatusView.State.IN_PROGRESS
-                openTonAppStep.state = LedgerConnectStepStatusView.State.WAITING
+                openAppStep.state = LedgerConnectStepStatusView.State.WAITING
                 signOnDeviceStep.state = LedgerConnectStepStatusView.State.WAITING
             }
 
-            is LedgerManager.ConnectionState.ConnectingToTonApp -> {
+            is LedgerManager.ConnectionState.ConnectingToApp -> {
                 connectLedgerStep.state = LedgerConnectStepStatusView.State.DONE
-                openTonAppStep.state = LedgerConnectStepStatusView.State.IN_PROGRESS
+                openAppStep.state = LedgerConnectStepStatusView.State.IN_PROGRESS
                 signOnDeviceStep.state = LedgerConnectStepStatusView.State.WAITING
             }
 
@@ -1140,20 +1297,20 @@ class LedgerConnectVC(
 
                 when (mode) {
                     is Mode.AddAccount -> {
-                        openTonAppStep.state =
+                        openAppStep.state =
                             LedgerConnectStepStatusView.State.IN_PROGRESS
                         WalletCore.call(
                             ApiMethod.Auth.GetLedgerWallets(
-                                MBlockchain.ton,
+                                chain,
                                 mode.network,
                                 0,
-                                5
+                                LedgerWalletsVC.WALLETS_BATCH_SIZE
                             )
                         ) { res, err ->
                             res?.let {
                                 shouldDestroyLedgerManager = false
                                 push(
-                                    LedgerWalletsVC(context, mode.network, res.toList()),
+                                    LedgerWalletsVC(context, mode.network, chain, res.toList()),
                                     onCompletion = {
                                         navigationController?.removePrevViewControllers()
                                     }
@@ -1164,8 +1321,13 @@ class LedgerConnectVC(
                         }
                     }
 
+                    is Mode.AddChain -> {
+                        openAppStep.state = LedgerConnectStepStatusView.State.IN_PROGRESS
+                        openWalletPicker(mode)
+                    }
+
                     is Mode.ConnectToSubmitTransfer -> {
-                        openTonAppStep.state = LedgerConnectStepStatusView.State.DONE
+                        openAppStep.state = LedgerConnectStepStatusView.State.DONE
                         signOnDeviceStep.state =
                             LedgerConnectStepStatusView.State.IN_PROGRESS
                         finalizeValidation()
@@ -1178,20 +1340,20 @@ class LedgerConnectVC(
                     LedgerManager.ConnectionState.Error.Step.CONNECT -> {
                         connectLedgerStep.state = LedgerConnectStepStatusView.State.ERROR
                         connectLedgerStep.setError(state.shortMessage)
-                        openTonAppStep.state = LedgerConnectStepStatusView.State.WAITING
+                        openAppStep.state = LedgerConnectStepStatusView.State.WAITING
                         signOnDeviceStep.state = LedgerConnectStepStatusView.State.WAITING
                     }
 
-                    LedgerManager.ConnectionState.Error.Step.TON_APP -> {
+                    LedgerManager.ConnectionState.Error.Step.APP -> {
                         connectLedgerStep.state = LedgerConnectStepStatusView.State.DONE
-                        openTonAppStep.state = LedgerConnectStepStatusView.State.ERROR
-                        openTonAppStep.setError(state.shortMessage)
+                        openAppStep.state = LedgerConnectStepStatusView.State.ERROR
+                        openAppStep.setError(state.shortMessage)
                         signOnDeviceStep.state = LedgerConnectStepStatusView.State.WAITING
                     }
 
                     LedgerManager.ConnectionState.Error.Step.SIGN -> {
                         connectLedgerStep.state = LedgerConnectStepStatusView.State.DONE
-                        openTonAppStep.state = LedgerConnectStepStatusView.State.DONE
+                        openAppStep.state = LedgerConnectStepStatusView.State.DONE
                         signOnDeviceStep.state = LedgerConnectStepStatusView.State.ERROR
                         signOnDeviceStep.setError(state.shortMessage)
                     }
@@ -1203,7 +1365,7 @@ class LedgerConnectVC(
                         ) {
                             showAlert(
                                 LocaleController.getString("Error"),
-                                it.toLocalized.replace("%chain%", MBlockchain.ton.displayName)
+                                it.toLocalized.replace("%chain%", chain.ledgerAppName)
                             )
                             return@let
                         }
@@ -1214,19 +1376,65 @@ class LedgerConnectVC(
 
             LedgerManager.ConnectionState.None -> {
                 connectLedgerStep.state = LedgerConnectStepStatusView.State.WAITING
-                openTonAppStep.state = LedgerConnectStepStatusView.State.WAITING
+                openAppStep.state = LedgerConnectStepStatusView.State.WAITING
                 signOnDeviceStep.state = LedgerConnectStepStatusView.State.WAITING
             }
         }
     }
 
-    private fun finalizeFailed() {
+    /** Replaces this screen with the device's wallets of the chain, which list the account's own Ledger index */
+    private fun openWalletPicker(mode: Mode.AddChain) {
+        val ledgerIndex = AccountStore.accountById(mode.accountId)?.byChain?.values
+            ?.firstNotNullOfOrNull { it.ledgerIndex }
+        if (ledgerIndex != null) {
+            openWalletPicker(mode, ledgerIndex)
+            return
+        }
+        // The app's copy of the account may lack the index, which the SDK keeps
+        WalletCore.call(ApiMethod.Auth.FetchStoredAccountSummary(mode.accountId)) { res, _ ->
+            openWalletPicker(mode, res?.byChain?.values?.firstNotNullOfOrNull { it.ledgerIndex })
+        }
+    }
+
+    private fun openWalletPicker(mode: Mode.AddChain, ledgerIndex: Int?) {
+        val network = MBlockchainNetwork.ofAccountId(mode.accountId)
+        WalletCore.call(
+            ApiMethod.Auth.GetLedgerWallets(
+                mode.chain,
+                network,
+                0,
+                maxOf(LedgerWalletsVC.WALLETS_BATCH_SIZE, (ledgerIndex ?: 0) + 1)
+            )
+        ) { res, err ->
+            if (res == null) {
+                finalizeFailed(err?.parsed)
+                return@call
+            }
+            openAppStep.state = LedgerConnectStepStatusView.State.DONE
+            shouldDestroyLedgerManager = false
+            push(
+                LedgerWalletsVC(
+                    context,
+                    network,
+                    mode.chain,
+                    res.toList(),
+                    LedgerWalletsVC.AddChainTarget(mode.accountId, ledgerIndex, mode.onDone)
+                ),
+                onCompletion = {
+                    navigationController?.removePrevViewControllerOnly()
+                }
+            )
+        }
+    }
+
+    private fun finalizeFailed(bridgeError: MBridgeError? = null) {
         Handler(Looper.getMainLooper()).post {
             view.unlockView()
             onUpdate(
                 LedgerManager.ConnectionState.Error(
-                    step = LedgerManager.ConnectionState.Error.Step.TON_APP,
-                    shortMessage = null
+                    step = LedgerManager.ConnectionState.Error.Step.APP,
+                    shortMessage = null,
+                    bridgeError = bridgeError
                 )
             )
         }
@@ -1281,7 +1489,8 @@ class LedgerConnectVC(
         super.viewWillAppear()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             configureTryAgainButton(
-                toOpenSettings = LedgerManager.activeMode == LedgerManager.ConnectionMode.BLE &&
+                toOpenSettings = !LedgerE2eManager.isEnabled &&
+                    LedgerManager.activeMode == LedgerManager.ConnectionMode.BLE &&
                     !LedgerBleManager.isPermissionGranted() &&
                     window?.let {
                         ActivityCompat.shouldShowRequestPermissionRationale(
@@ -1295,8 +1504,42 @@ class LedgerConnectVC(
         }
     }
 
+    /**
+     * Plays the mode's toast once the action is sent, if it has one, and returns whether it did. [onDone] runs as the
+     * flow closes under the toast, which this screen closes when [closesFlow]; a tap opens the activity of [txHash].
+     */
+    private fun finishWithSuccessToast(txHash: String?, closesFlow: Boolean): Boolean {
+        val mode = mode as? Mode.ConnectToSubmitTransfer ?: return false
+        val toast = mode.successToast ?: return false
+        val flow = navigationController ?: return false
+        signedActivityId = null
+        WalletCore.unregisterObserver(this)
+        val accountId = mode.accountId
+        // A request to unstake opens with its payout time, as the staking flow's toast does
+        val payoutAt = (mode.signData as? SignData.Staking)?.operation?.estimatedUnstakePayoutAt
+        val activity = if (accountId != null && txHash != null) {
+            ActivityWaiter(accountId, payoutAt, isUnstakeResult = payoutAt != null) {
+                it is MApiTransaction.Transaction &&
+                    it.getTxHash() == txHash
+            }
+        } else {
+            null
+        }
+        SuccessToastOverlay.play(
+            flow,
+            toast,
+            onCovered = {
+                mode.onDone()
+                if (closesFlow && !isDestroyed) navigationController?.closeFlow()
+            },
+            onTap = activity?.let { it::open }
+        )
+        return true
+    }
+
     private var signedActivityId: String? = null
     private val sentNftAddresses = HashSet<String>()
+    private val renewedNftAddresses = HashSet<String>()
     private var receivedLocalActivities: ArrayList<MApiTransaction>? = null
     private fun checkReceivedActivity(receivedActivity: MApiTransaction) {
         if (signedActivityId == null) {
@@ -1324,14 +1567,10 @@ class LedgerConnectVC(
             )
             return
         }
-        if (window?.topNavigationController != navigationController) {
-            window?.dismissNav(navigationController)
-            return
-        }
         val staking = (mode as? Mode.ConnectToSubmitTransfer)?.signData as? SignData.Staking
-        val payoutAt = staking?.estimatedUnstakePayoutAt
-        val openActivity: () -> Unit = {
-            if (staking == null || payoutAt != null) {
+        val payoutAt = staking?.operation?.estimatedUnstakePayoutAt
+        navigationController?.closeFlow { wasOnTop ->
+            if (wasOnTop && (staking == null || payoutAt != null)) {
                 WalletCore.notifyEvent(
                     WalletEvent.OpenActivity(
                         accountId,
@@ -1341,11 +1580,6 @@ class LedgerConnectVC(
                     )
                 )
             }
-        }
-        if ((window?.navigationControllers?.size ?: 0) > 1) {
-            window?.dismissLastNav(onCompletion = openActivity)
-        } else {
-            navigationController?.popToRoot { openActivity() }
         }
     }
 

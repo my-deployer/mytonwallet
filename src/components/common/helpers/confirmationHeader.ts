@@ -25,14 +25,15 @@ export type ConfirmationRecipient =
  * Lists what a dApp request sends, one asset per message.
  *
  * A request with hidden transfers, or with a message whose payload could not be parsed, gets no assets at all.
- * Showing only the parsed messages would misrepresent what the request does.
+ * Showing only the parsed messages would misrepresent what the request does. A dangerous request gets none either,
+ * so nothing draws the eye from its warning.
  */
 export function getDappTransferAssets(
   transactions: ApiDappTransfer[],
   shouldHideTransfers: boolean | undefined,
   tokensByTokenId: Record<string, ApiToken>,
 ): ConfirmationAsset[] {
-  if (shouldHideTransfers || transactions.some((transaction) => transaction.isDangerous)) {
+  if (shouldHideTransfers || transactions.some(({ isUnknown, isDangerous }) => isUnknown || isDangerous)) {
     return [];
   }
 

@@ -18,12 +18,13 @@ struct AssetInfoExpandableDescription: View {
     let text: String
     let color: Color
     let expansionProgress: CGFloat
+    var animatesChanges = true
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            AssetInfoDescriptionText(text: text, color: color, lineLimit: nil)
+            AssetInfoSwappingText(text: text, color: color, lineLimit: nil, animatesChanges: animatesChanges)
                 .opacity(expansionProgress)
-            AssetInfoDescriptionText(text: text, color: color, lineLimit: 1)
+            AssetInfoSwappingText(text: text, color: color, lineLimit: 1, animatesChanges: animatesChanges)
                 .padding(.trailing, 24)
                 .opacity(1 - expansionProgress)
         }

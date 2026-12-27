@@ -6,7 +6,7 @@ inputs:
     description: ios, android, chromium or firefox
   variant:
     required: true
-    description: mytonwallet or gram
+    description: mywallet or gramwallet
   ssh-key:
     required: true
     description: Read-only deploy key for the private listing repository

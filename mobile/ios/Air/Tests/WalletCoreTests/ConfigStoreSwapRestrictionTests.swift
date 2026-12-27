@@ -30,10 +30,42 @@ final class ConfigStoreSwapRestrictionTests {
         #expect(restored.isAgentSupportEnabled == isEnabled)
     }
 
+    @Test func `backend features are off until named and are never cached`() throws {
+        try setConfig(json: #"{}"#)
+        #expect(ApiChain.availableLedgerChains == [.ton])
+
+        try setConfig(json: #"{"enabledFeatures":["unknown"]}"#)
+        #expect(ApiChain.availableLedgerChains == [.ton])
+
+        try setConfig(json: #"{"enabledFeatures":["ledgerChains"]}"#)
+        #expect(ApiChain.availableLedgerChains.count > 1)
+
+        let config = try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: Data(#"{"enabledFeatures":["ledgerChains"]}"#.utf8))
+        #expect(ConfigStore.cacheableConfig(config).enabledFeatures == nil)
+    }
+
     @Test func futuresEnablementIsLiveOnly() throws {
         let config = try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: Data(#"{"isFuturesEnabled":true}"#.utf8))
         #expect(config.isFuturesEnabled == true)
         #expect(ConfigStore.cacheableConfig(config).isFuturesEnabled == nil)
+    }
+
+    @Test(arguments: [
+        (#"{"futuresFootnote":{"en":"Risk"}}"#, ["en": "Risk"] as [String: String]?),
+        (#"{"futuresFootnote":"Risk"}"#, nil as [String: String]?),
+        (#"{}"#, nil as [String: String]?),
+    ])
+    func `Futures footnote reads only texts by language and is live only`(json: String, texts: [String: String]?) throws {
+        let config = try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: Data(json.utf8))
+        #expect(config.futuresFootnote == texts)
+        #expect(ConfigStore.cacheableConfig(config).futuresFootnote == nil)
+    }
+
+    /// The answer belongs to the version that asked, and the next launch may be of the updated app
+    @Test func requiredUpdateIsLiveOnly() throws {
+        let config = try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: Data(#"{"isAppUpdateRequired":true}"#.utf8))
+        #expect(config.isAppUpdateRequired == true)
+        #expect(ConfigStore.cacheableConfig(config).isAppUpdateRequired == nil)
     }
 
     /// The SDK starts with what the config said the last time, so the answer is kept across a relaunch
@@ -67,6 +99,38 @@ final class ConfigStoreSwapRestrictionTests {
         #expect(config.addonFlags["isLimited"] == nil)
         #expect(ConfigStore.cacheableConfig(config).addonFlags.isEmpty)
         #expect(try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: JSONEncoder().encode(config)).addonFlags.isEmpty)
+    }
+
+    @Test func configReadsDoNotWaitForDefaultsObservers() throws {
+        let store = ConfigStore.shared
+        let marker = UUID().uuidString
+        let firstWrite = DispatchSemaphore(value: 0)
+        let readable = DispatchSemaphore(value: 0)
+        let token = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: nil
+        ) { _ in
+            guard let data = UserDefaults.standard.data(forKey: "cache.updateConfig"),
+                  let cached = try? JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: data),
+                  cached.restrictedFeatures == [marker],
+                  firstWrite.wait(timeout: .now()) == .success else { return }
+
+            // SwiftUI can be rendering a view that reads config while the defaults observer waits for it.
+            let read = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                if store.config?.restrictedFeatures == [marker] {
+                    read.signal()
+                }
+            }
+            if read.wait(timeout: .now() + 2) == .success {
+                readable.signal()
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        // Only the first change with this marker can satisfy the test.
+        firstWrite.signal()
+        try setConfig(json: #"{"restrictedFeatures":["\#(marker)"]}"#)
+        #expect(readable.wait(timeout: .now() + 4) == .success)
     }
 
     @MainActor @Test func repeatedConfigOnlyAnnouncesFuturesTransitions() async throws {

@@ -14,7 +14,14 @@ import org.json.JSONObject
 object WSecureStorage {
     private var secureStorage: WSecureStorageProvider? = null
     private const val STATE_VERSION_KEY = "stateVersion"
-    private const val STATE_VERSION_VAL = 23
+    private const val STATE_VERSION_VAL = 24
+
+    /**
+     * The SDK storage version from which the app may start without the passcode; below it a storage
+     * migration that needs the secrets is pending. Keep in sync with `MIN_STORAGE_VERSION_FOR_AUTH_BYPASS`
+     * in `src/config.ts`
+     */
+    const val MIN_STORAGE_VERSION_FOR_AUTH_BYPASS = 24
 
     fun init(context: Context) {
         secureStorage =
@@ -48,6 +55,8 @@ object WSecureStorage {
     private val storageOperationLock = Any()
 
     fun allAccounts(): String = getSecValue(ACCOUNTS)
+
+    fun getStateVersion(): String = getSecValue(STATE_VERSION_KEY)
 
     fun getAccounts(): JSONObject {
         val accountsData = getSecValue("accounts")

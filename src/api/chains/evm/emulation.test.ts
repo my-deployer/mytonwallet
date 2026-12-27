@@ -120,7 +120,7 @@ describe.each([WALLET, getAddress(WALLET)])('EVM previews for wallet %s', (walle
 
     const result = await parseTransactionForPreview('ethereum', rawTx, walletAddress, 'mainnet');
 
-    expect(result.transfers[0].isDangerous).toBe(false);
+    expect(result.transfers[0].isUnknown).toBe(false);
     expect(result.emulation?.activities).toEqual([
       expect.objectContaining({ kind: 'transaction', amount: -ETH_AMOUNT, tokenId: nativeTokenId }),
     ]);
@@ -139,7 +139,7 @@ describe.each([WALLET, getAddress(WALLET)])('EVM previews for wallet %s', (walle
       }),
     ], walletAddress);
 
-    expect(result.transfers).toEqual([expect.objectContaining({ isDangerous: false })]);
+    expect(result.transfers).toEqual([expect.objectContaining({ isUnknown: false })]);
     expect(result.emulation?.activities).toEqual([
       expect.objectContaining({
         id: '0', kind: 'transaction', amount: -USDC_AMOUNT, tokenId: usdcTokenId, isIncoming: false,
@@ -169,7 +169,7 @@ describe.each([WALLET, getAddress(WALLET)])('EVM previews for wallet %s', (walle
       }),
     ], walletAddress);
 
-    expect(result.transfers).toEqual([expect.objectContaining({ isDangerous: false })]);
+    expect(result.transfers).toEqual([expect.objectContaining({ isUnknown: false })]);
     expect(result.emulation?.activities).toEqual([
       expect.objectContaining({
         id: '0', kind: 'transaction', amount: USDC_AMOUNT, tokenId: usdcTokenId, isIncoming: true,
@@ -183,7 +183,7 @@ describe.each([WALLET, getAddress(WALLET)])('EVM previews for wallet %s', (walle
     expect(updateTokensMetadataByAddress).toHaveBeenCalledWith('mainnet', 'ethereum', [USDC, USDT]);
   });
 
-  it.each(['sent', 'received'] as const)('marks a swap with multiple %s assets as dangerous', async (side) => {
+  it.each(['sent', 'received'] as const)('marks a swap with multiple %s assets as unknown', async (side) => {
     const changes = [
       change(),
       change({
@@ -196,13 +196,13 @@ describe.each([WALLET, getAddress(WALLET)])('EVM previews for wallet %s', (walle
     const result = await preview(changes, walletAddress);
 
     expect(result.emulation).toBeUndefined();
-    expect(result.transfers).toEqual([expect.objectContaining({ isDangerous: true })]);
+    expect(result.transfers).toEqual([expect.objectContaining({ isUnknown: true })]);
     expect(await parseTokenOperation('mainnet', 'ethereum', simulation(changes), walletAddress)).toBeUndefined();
   });
 
   it.each([
     ['ERC721', false], ['ERC721', true], ['ERC1155', false], ['ERC1155', true],
-  ] as const)('marks outgoing %s as dangerous (with ERC20: %s)', async (assetType, withErc20) => {
+  ] as const)('marks outgoing %s as unknown (with ERC20: %s)', async (assetType, withErc20) => {
     const changes = [change({
       assetType, contractAddress: RECIPIENT, tokenId: '1', rawAmount: '1', amount: '1', decimals: 0,
       from: walletAddress === WALLET ? getAddress(WALLET) : WALLET,
@@ -216,11 +216,11 @@ describe.each([WALLET, getAddress(WALLET)])('EVM previews for wallet %s', (walle
     const result = await preview(changes, walletAddress);
 
     expect(result.emulation).toBeUndefined();
-    expect(result.transfers).toEqual([expect.objectContaining({ isDangerous: true })]);
+    expect(result.transfers).toEqual([expect.objectContaining({ isUnknown: true })]);
     expect(await parseTokenOperation('mainnet', 'ethereum', simulation(changes), walletAddress)).toBeUndefined();
   });
 
-  it('previews ETH paid for an incoming NFT without marking the mint as dangerous', async () => {
+  it('previews ETH paid for an incoming NFT without marking the mint as unknown', async () => {
     const result = await preview([
       change(),
       change({
@@ -229,14 +229,14 @@ describe.each([WALLET, getAddress(WALLET)])('EVM previews for wallet %s', (walle
       }),
     ], walletAddress);
 
-    expect(result.transfers).toEqual([expect.objectContaining({ isDangerous: false })]);
+    expect(result.transfers).toEqual([expect.objectContaining({ isUnknown: false })]);
     expect(result.emulation?.activities).toEqual([
       expect.objectContaining({ kind: 'transaction', amount: -ETH_AMOUNT, tokenId: nativeTokenId, isIncoming: false }),
     ]);
   });
 });
 
-it('marks an outgoing SPECIAL_NFT alongside USDC as dangerous', async () => {
+it('marks an outgoing SPECIAL_NFT alongside USDC as unknown', async () => {
   const changes = [
     change({
       assetType: 'SPECIAL_NFT', contractAddress: RECIPIENT, from: getAddress(WALLET),
@@ -250,11 +250,11 @@ it('marks an outgoing SPECIAL_NFT alongside USDC as dangerous', async () => {
   const result = await preview(changes, WALLET);
 
   expect(result.emulation).toBeUndefined();
-  expect(result.transfers).toEqual([expect.objectContaining({ isDangerous: true })]);
+  expect(result.transfers).toEqual([expect.objectContaining({ isUnknown: true })]);
   expect(await parseTokenOperation('mainnet', 'ethereum', simulation(changes), WALLET)).toBeUndefined();
 });
 
-it('marks a sent-only token transfer to different recipients as dangerous', async () => {
+it('marks a sent-only token transfer to different recipients as unknown', async () => {
   const changes = [
     change({
       assetType: 'ERC20', contractAddress: USDC,
@@ -268,7 +268,7 @@ it('marks a sent-only token transfer to different recipients as dangerous', asyn
   const result = await preview(changes, WALLET);
 
   expect(result.emulation).toBeUndefined();
-  expect(result.transfers).toEqual([expect.objectContaining({ isDangerous: true })]);
+  expect(result.transfers).toEqual([expect.objectContaining({ isUnknown: true })]);
   expect(await parseTokenOperation('mainnet', 'ethereum', simulation(changes), WALLET)).toBeUndefined();
 });
 
@@ -284,7 +284,7 @@ it('sums sent-only token transfers to the same normalized recipient into one saf
     }),
   ], WALLET);
 
-  expect(result.transfers).toEqual([expect.objectContaining({ isDangerous: false })]);
+  expect(result.transfers).toEqual([expect.objectContaining({ isUnknown: false })]);
   expect(result.emulation?.activities).toEqual([
     expect.objectContaining({
       kind: 'transaction', amount: -1_001_000_000n, tokenId: usdcTokenId,

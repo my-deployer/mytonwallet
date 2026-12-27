@@ -106,6 +106,9 @@ class FuturesPositionsVC(context: Context) :
         rvAdapter.reloadData()
     }
 
+    // Positions don't show streamed prices
+    override fun marketPricesUpdated() {}
+
     private fun openPosition(position: MApiPerpsNativePosition) {
         navigationController?.push(FuturesPositionVC(context, position.coin))
     }

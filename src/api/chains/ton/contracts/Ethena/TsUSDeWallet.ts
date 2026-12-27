@@ -1,6 +1,9 @@
 import type { Address, Cell, ContractProvider } from '@ton/core';
 import { beginCell } from '@ton/core';
 
+import { TonGetMethodError } from '../../util/TonClient';
+import { MISSING_CONTRACT_EXIT_CODE } from '../../constants';
+
 import { JettonWallet } from '../JettonWallet';
 
 enum OpCode {
@@ -25,8 +28,8 @@ export class TsUSDeWallet extends JettonWallet {
       const lockedUsdeBalance = stack.readBigNumber();
       const unlockTime = stack.readNumber();
       return { lockedUsdeBalance, unlockTime };
-    } catch (err: any) {
-      if (err.message?.includes('exit_code: -13')) {
+    } catch (err) {
+      if (err instanceof TonGetMethodError && err.exitCode === MISSING_CONTRACT_EXIT_CODE) {
         return { lockedUsdeBalance: 0n };
       } else {
         throw err;

@@ -15,6 +15,10 @@ import Dependencies
 public final class SensitiveData: Sendable {
     
     static let shared = SensitiveData()
+
+    /// Whether amounts are hidden, read so that what observes it follows when they're shown or hidden, also where no
+    /// dependency is set up
+    public static var isHidden: Bool { shared.isHidden }
     
     public var isHidden: Bool {
         get {

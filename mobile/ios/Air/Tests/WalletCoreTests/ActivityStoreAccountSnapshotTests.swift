@@ -33,6 +33,30 @@ struct ActivityStoreAccountSnapshotTests {
         #expect(result.isMainHistoryEndReached == true)
     }
 
+    @Test("A restored Futures deposit waits for conversion across chain snapshots and keeps a refund")
+    func restoredDepositWaitsForConversion() async throws {
+        func deposit(_ outcome: String, status: String) throws -> ApiActivity {
+            try decode("""
+            {"kind":"transaction","id":"payment","timestamp":1000,"amount":"1000000000","fee":"0",
+             "fromAddress":"from","toAddress":"to","tokenId":"ton:native","isIncoming":false,"status":"\(status)",
+             "type":"perps_deposit","extra":{"perpsDeposit":{"swapId":"conversion","depositAddress":"to","status":"\(outcome)"}}}
+            """)
+        }
+        let pending = try deposit("pending", status: "completed")
+        let store = try await makeStore(makeState(history: [pending]))
+        let payment = try transfer("payment", timestamp: 1_000)
+        await store.addInitialAccountActivities(accountId: accountId, mainActivities: [payment], hasMore: false)
+        let restored = await store.getActivity(accountId: accountId, activityId: payment.id)
+        #expect(getIsActivityPendingForUser(try #require(restored)))
+
+        let refund = try deposit("refunded", status: "failed")
+        let patch = ApiActivitiesPatch(accountId: accountId, upsert: [refund], removeIds: [])
+        _ = await store.applyFetchedCexSwaps(accountId: accountId, result: .init(nonExistentIds: [], swaps: [], patch: patch))
+        await store.addInitialAccountActivities(accountId: accountId, mainActivities: [payment], hasMore: false)
+        let settled = await store.getActivity(accountId: accountId, activityId: payment.id)
+        #expect(settled == refund)
+    }
+
     @Test("A settled activity a lagging page calls pending stays settled and survives the next page")
     func settledActivityALaggingPageCallsPendingIsKept() async throws {
         let store = try await makeStore(makeState(history: [
@@ -339,12 +363,19 @@ struct ActivityStoreAccountSnapshotTests {
             perps("journal-2::local", timestamp: 1_400, status: "pending", direction: "withdraw"),
             transfer("sent::local", timestamp: 1_300, status: "pending"),
         ]
-        var held = try makeState(history: [transfer("old-1", timestamp: 1_000)])
-        for row in localRows {
-            held.byId?[row.id] = row
-        }
-        held.localActivityIds = localRows.map(\.id)
-        let store = try await makeStore(held, requests: requests)
+        let store = try await makeStore(
+            makeState(history: [transfer("old-1", timestamp: 1_000)]),
+            requests: requests,
+            reconcile: { accountId, _, confirmed, _, _, _ in
+                .init(confirmedActivities: confirmed, patch: .init(accountId: accountId, upsert: [], removeIds: []))
+            }
+        )
+        // The cache a launch reads keeps no local rows, so the running app adds them
+        await store.applyActivitiesPatch(
+            accountId: accountId,
+            patch: ApiActivitiesPatch(accountId: accountId, upsert: localRows, removeIds: []),
+            visibleChain: nil
+        )
         let page = try [transfer("new-1", timestamp: 2_000), transfer("old-1", timestamp: 1_000)]
 
         await store.handleInitialAccountActivities(update: .init(accountId: accountId, activities: page, hasMore: true))
@@ -509,6 +540,7 @@ struct ActivityStoreAccountSnapshotTests {
         _ cached: _ActivityStore.AccountState,
         requests: HeldRefreshRequests = .init(),
         isTransportEnabled: Bool = true,
+        reconcile: @escaping _ActivityStore.ReconcileActivityUpdate = Api.reconcileActivityUpdate,
         pendingCardMints: PendingCardMints? = nil
     ) async throws -> _ActivityStore {
         let db = try DatabaseQueue()
@@ -522,6 +554,7 @@ struct ActivityStoreAccountSnapshotTests {
                 requests.add(.init(accountId: accountId, activityIds: activities.map(\.id)))
             },
             isTransportEnabled: { isTransportEnabled },
+            reconcileActivityUpdate: reconcile,
             // At a time close to the test activities
             pendingCardMints: pendingCardMints ?? PendingCardMints(defaults: cardMintStorage.defaults, now: { Date(timeIntervalSince1970: 60) })
         )

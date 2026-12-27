@@ -9,14 +9,13 @@ import buildClassName from '../../../util/buildClassName';
 import { MISSING_VALUE } from '../../../util/formatNumber';
 import { vibrate } from '../../../util/haptics';
 import { toLatinDigits, toNativeDigits } from '../../../util/nativeDigits';
-import { formatLeverage, formatPerpsMoney } from '../helpers/formatPerps';
+import { estimatePerpsOpenLiquidationPrice } from '../../../api/common/perpsPresentation';
+import { formatLeverage, formatPerpsPrice } from '../helpers/formatPerps';
 import { buildLeverageScale, leverageToPosition, positionToLeverage } from '../helpers/leverageScale';
 
-import useCurrentOrPrev from '../../../hooks/useCurrentOrPrev';
 import { useDeviceScreen } from '../../../hooks/useDeviceScreen';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
-import useTimeout from '../../../hooks/useTimeout';
 
 import TradeSheetModal from '../../swap/TradeSheetModal';
 import Button from '../../ui/Button';
@@ -25,7 +24,6 @@ import WarningMessage from '../../ui/WarningMessage';
 import DetailRow from '../DetailRow';
 
 import modalStyles from '../../ui/Modal.module.scss';
-import futuresStyles from '../Futures.module.scss';
 import styles from './LeverageModal.module.scss';
 
 interface OwnProps {
@@ -37,7 +35,6 @@ interface OwnProps {
 }
 
 const MIN_LEVERAGE = 1;
-const ESTIMATE_DEBOUNCE_MS = 250;
 
 /** The leverage of a new position */
 function LeverageModal({
@@ -63,7 +60,7 @@ interface LeverageFormProps extends Omit<OwnProps, 'isOpen'> {
 const LeverageForm = memo(({
   trade, asset, currency, isSheet, onClose,
 }: LeverageFormProps) => {
-  const { setPerpsTradeLeverage, loadPerpsLeverageEstimate } = getActions();
+  const { setPerpsTradeLeverage } = getActions();
   const lang = useLang();
 
   const [value, setValue] = useState(trade.leverage);
@@ -74,24 +71,11 @@ const LeverageForm = memo(({
   const maxLeverage = Math.max(asset.maxLeverage, MIN_LEVERAGE);
   const scale = useMemo(() => buildLeverageScale(MIN_LEVERAGE, maxLeverage), [maxLeverage]);
   const hasAmount = hasPerpsAmount(trade.amount);
-  // The quote of the form already estimates its own leverage
-  const { preview } = trade;
-  const isPreviewLeverage = preview !== undefined && value === preview.leverage && preview.kind !== 'unchanged';
-  const estimate = trade.leverageEstimates?.[value] ?? (isPreviewLeverage
-    ? { liquidationPrice: preview.estimatedLiquidationPrice }
-    : undefined);
   // The slider gives only valid values, while the field may hold an empty or an out-of-range one for a moment
   const typedTextLeverage = Number(typedText);
   const isValueValid = typedText === undefined
     || (typedTextLeverage >= MIN_LEVERAGE && typedTextLeverage <= maxLeverage);
   const fieldText = typedText ?? String(value);
-  const hasEstimate = Boolean(estimate);
-
-  const shouldLoadEstimate = hasAmount && !hasEstimate;
-
-  useTimeout(() => {
-    loadPerpsLeverageEstimate({ leverage: value });
-  }, shouldLoadEstimate ? ESTIMATE_DEBOUNCE_MS : undefined, [value]);
 
   const handleSliderChange = useLastCallback((position: number) => {
     const nextValue = positionToLeverage(scale, position);
@@ -135,11 +119,11 @@ const LeverageForm = memo(({
     onClose();
   });
 
-  // While the estimate of a new value loads, the last price stays on screen dimmed, as on iOS
-  const isEstimateLoading = shouldLoadEstimate && isValueValid;
-  const lastLiquidationPrice = useCurrentOrPrev(estimate?.liquidationPrice, true);
-  const liquidationPrice = isEstimateLoading ? lastLiquidationPrice : estimate?.liquidationPrice;
-  const liquidationText = isValueValid ? formatPerpsMoney(liquidationPrice, currency) : MISSING_VALUE;
+  const liquidationPrice = hasAmount && isValueValid
+    ? estimatePerpsOpenLiquidationPrice(asset, trade.side, value) : undefined;
+  const liquidationText = liquidationPrice
+    ? formatPerpsPrice(liquidationPrice, currency, asset.szDecimals)
+    : MISSING_VALUE;
 
   return (
     <div className={buildClassName(styles.form, isSheet && styles.formSheet)}>
@@ -171,7 +155,7 @@ const LeverageForm = memo(({
       <div className={styles.prices}>
         <DetailRow
           label={lang('$perps_asset_price', { asset: symbol })}
-          value={formatPerpsMoney(markPrice, currency)}
+          value={formatPerpsPrice(markPrice, currency, asset.szDecimals)}
           className={styles.priceRow}
           labelClassName={styles.priceLabel}
         />
@@ -180,7 +164,6 @@ const LeverageForm = memo(({
           value={liquidationText}
           className={styles.priceRow}
           labelClassName={styles.priceLabel}
-          valueClassName={buildClassName(futuresStyles.dimmable, isEstimateLoading && futuresStyles.stale)}
         />
       </div>
 

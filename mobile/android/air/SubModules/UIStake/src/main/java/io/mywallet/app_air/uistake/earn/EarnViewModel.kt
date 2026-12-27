@@ -216,11 +216,12 @@ class EarnViewModel(val tokenId: String) :
                                 WalletCore.call(ApiMethod.Staking.GetStakingHistory(accountId))
                             if (accountId != AccountStore.activeAccountId) return@launch
                             lastLoadedPage = page
+                            // The backend gives the whole history at once, so there is never more to load
+                            hasLoadedAllStakingHistoryItems = true
                             if (result.isNotEmpty()) {
                                 val distinctResult = result.distinctBy { it.timestamp }
                                 lastStakingHistoryItem = distinctResult.last().toViewItem()
                                 if (!mergeHistory(accountId, distinctResult)) return@launch
-                                // requestStakingHistory(accountId, page + 1)
                             } else if (
                                 viewStateValue().historyListState is
                                     HistoryListState.InitialState
@@ -231,7 +232,6 @@ class EarnViewModel(val tokenId: String) :
                                     )
                                 )
                             }
-                            hasLoadedAllStakingHistoryItems = result.isEmpty()
                         } else {
                             val result =
                                 WalletCore.call(ApiMethod.Staking.GetStakingHistory(accountId))

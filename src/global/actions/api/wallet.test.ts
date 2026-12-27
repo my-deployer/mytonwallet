@@ -50,40 +50,6 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-describe('loadTokenByAddress', () => {
-  it('puts the token into the catalog at once and leaves the balances and the import state alone', async () => {
-    const { byAccountId, settings } = getGlobal();
-
-    const request = getPromiseActions().loadTokenByAddress(PAYLOAD);
-    await jest.advanceTimersByTimeAsync(0);
-    expect(getGlobal().tokenInfo.byTokenId[TOKEN.tokenId]).toEqual(LOADED_TOKEN);
-
-    await request;
-    expect(getGlobal().byAccountId).toBe(byAccountId);
-    expect(getGlobal().settings).toBe(settings);
-  });
-
-  it('does not fetch a token that the catalog already has', async () => {
-    setGlobal({ ...getGlobal(), tokenInfo: { byTokenId: { [TOKEN.tokenId]: LOADED_TOKEN } } });
-
-    await getPromiseActions().loadTokenByAddress(PAYLOAD);
-
-    expect(callApiMock.mock.calls).toEqual([['buildTokenId', PAYLOAD.chain, PAYLOAD.address]]);
-  });
-
-  it.each([undefined, { error: ApiCommonError.InvalidAddress }])(
-    'leaves the state alone when the token does not load (%p)',
-    async (fetchedToken) => {
-      mockFetchedToken(fetchedToken);
-      const global = getGlobal();
-
-      await getPromiseActions().loadTokenByAddress(PAYLOAD);
-
-      expect(getGlobal()).toBe(global);
-    },
-  );
-});
-
 describe('importToken', () => {
   it('shows the loaded token after the import pause and adds its zero balance', async () => {
     void getPromiseActions().importToken(PAYLOAD);
@@ -97,6 +63,16 @@ describe('importToken', () => {
     expect(global.tokenInfo.byTokenId[TOKEN.tokenId]).toEqual(LOADED_TOKEN);
     expect(global.settings.importToken).toEqual({ isLoading: false, token: buildUserToken(TOKEN), error: undefined });
     expect(global.byAccountId[ACCOUNT_ID].balances?.byTokenId).toEqual({ 'ton:native': 1n, [TOKEN.tokenId]: 0n });
+  });
+
+  it('does not fetch a token that the catalog already has', async () => {
+    setGlobal({ ...getGlobal(), tokenInfo: { byTokenId: { [TOKEN.tokenId]: LOADED_TOKEN } } });
+
+    void getPromiseActions().importToken(PAYLOAD);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(callApiMock.mock.calls).toEqual([['buildTokenId', PAYLOAD.chain, PAYLOAD.address]]);
+    expect(getGlobal().settings.importToken?.token).toEqual(buildUserToken(TOKEN));
   });
 
   it('shows the error of a token that does not load', async () => {

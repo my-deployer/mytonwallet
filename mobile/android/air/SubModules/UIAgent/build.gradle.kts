@@ -11,6 +11,7 @@ val airSubModulePath = project.property("airSubModulePath")
 
 dependencies {
     testImplementation(libs.moshi.core)
+    testImplementation(libs.org.json)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)

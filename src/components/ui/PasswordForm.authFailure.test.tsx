@@ -14,9 +14,11 @@ const mockIsAuthProvisioned = jest.fn();
 let mockIsPinPadUsed = false;
 const mockShowDialog = jest.fn();
 const mockSetEnclaveSession = jest.fn();
+const mockRunSecretMigrations = jest.fn();
 const mockGlobal: { settings: { animationLevel: number }; authTypes?: AuthType[] } = {
   settings: { animationLevel: 0 },
 };
+const mockTranslations: Record<string, string> = {};
 
 jest.mock('../../enclave', () => ({
   enclave: {
@@ -32,14 +34,14 @@ jest.mock('../../global', () => ({
     migrateLegacyBiometricAuth: jest.fn(),
     setEnclaveSession: mockSetEnclaveSession,
     enableBiometrics: jest.fn(),
-    upgradeMultichainAccounts: jest.fn(),
+    runSecretMigrations: mockRunSecretMigrations,
     showDialog: mockShowDialog,
   }),
   withGlobal: () => (Component: unknown) => Component,
 }));
 jest.mock('../../hooks/useLang', () => ({
   __esModule: true,
-  default: () => Object.assign((key: string) => key, { code: 'en' }),
+  default: () => Object.assign((key: string) => mockTranslations[key] ?? key, { code: 'en' }),
 }));
 jest.mock('../../util/biometrics', () => ({
   ...jest.requireActual('../../util/biometrics'),
@@ -57,6 +59,7 @@ jest.mock('../../../tests/staticFileMock.js', () => new Proxy({}, {
 // `withGlobal` is mocked to hand the component through, so the state it would map arrives as props
 const PasswordFormWithState = PasswordForm as FC<Parameters<typeof PasswordForm>[0] & {
   isBiometricAuthEnabled: boolean;
+  isSecretMigrationPending?: boolean;
 }>;
 
 const DATA_MISSING_DIALOG = {
@@ -79,23 +82,25 @@ describe('PasswordForm unlock', () => {
     TeactDOM.render(undefined, root);
     root.remove();
     jest.clearAllMocks();
+    Object.keys(mockTranslations).forEach((key) => delete mockTranslations[key]);
   });
 
-  function renderForm(isBiometricAuthEnabled: boolean, onAuthorize = jest.fn()) {
+  function renderForm(isBiometricAuthEnabled: boolean, onAuthorize = jest.fn(), isSecretMigrationPending = false) {
     TeactDOM.render(
       <PasswordFormWithState
         isActive
         operationType="unlock"
         resetStateDelayMs={300}
         isBiometricAuthEnabled={isBiometricAuthEnabled}
+        isSecretMigrationPending={isSecretMigrationPending}
         onAuthorize={onAuthorize}
       />,
       root,
     );
   }
 
-  async function submitPassword(password: string) {
-    renderForm(false);
+  async function submitPassword(password: string, isSecretMigrationPending?: boolean) {
+    renderForm(false, undefined, isSecretMigrationPending);
     await pause(20);
 
     const input = root.querySelector('input')!;
@@ -141,6 +146,30 @@ describe('PasswordForm unlock', () => {
     expect(isLogOutOffered()).toBe(true);
   });
 
+  it('hides the PIN pad exit suggestion when a storage error follows missing authentication data', async () => {
+    mockAuthorizeOrThrow.mockRejectedValue(new EnclaveError('auth_not_configured', 'Missing passcode data'));
+    await submitPassword('123456');
+
+    mockIsPinPadUsed = true;
+    renderForm(false);
+    expect(await waitFor(() => Boolean(root.querySelector('.Transition_slide-active .icon-exit')), 10, 100)).toBe(true);
+
+    TeactDOM.render(
+      <PasswordFormWithState
+        isActive
+        operationType="unlock"
+        error="$wallet_storage_full"
+        isBiometricAuthEnabled={false}
+        onAuthorize={jest.fn()}
+      />,
+      root,
+    );
+    expect(await waitFor(() => root.textContent!.includes('$wallet_storage_full'), 10, 100)).toBe(true);
+    expect(await waitFor(() => Boolean(root.querySelector('.Transition_slide-active .icon-backspace')), 10, 100))
+      .toBe(true);
+    expect(root.querySelector('.Transition_slide-active .icon-exit')).toBeNull();
+  });
+
   it('asks for the password again when the verifier refuses it', async () => {
     mockAuthorizeOrThrow.mockRejectedValue(new EnclaveError('wrong_passcode', 'PasscodeAuth: Invalid passcode'));
 
@@ -151,6 +180,15 @@ describe('PasswordForm unlock', () => {
     expect(isLogOutOffered()).toBe(false);
     // A held Enter would otherwise send the same password again and count it as another wrong one
     expect(root.querySelector('input')!.value).toBe('');
+  });
+
+  it('tells about a wrong password in the language of the interface', async () => {
+    mockTranslations['Wrong password, please try again.'] = 'Неправильный пароль, попробуйте ещё раз.';
+    mockAuthorizeOrThrow.mockRejectedValue(new EnclaveError('wrong_passcode', 'PasscodeAuth: Invalid passcode'));
+
+    await submitPassword('000000');
+
+    expect(root.textContent).toContain('Неправильный пароль, попробуйте ещё раз.');
   });
 
   // The enclave bridge rebuilds the error as a plain one that keeps the code and the end of the wait
@@ -227,6 +265,17 @@ describe('PasswordForm unlock', () => {
     await submitPassword('123456');
 
     expect(mockSetEnclaveSession).toHaveBeenCalledWith({ token: 'passcode:issued' });
+    expect(mockAuthorizeOrThrow).toHaveBeenCalledWith('passcode', undefined, '123456', undefined);
+    expect(mockRunSecretMigrations).not.toHaveBeenCalled();
+  });
+
+  it('runs a pending storage migration with the token of an operation, for one more read', async () => {
+    mockAuthorizeOrThrow.mockResolvedValue({ token: 'passcode:issued' });
+
+    await submitPassword('123456', true);
+
+    expect(mockAuthorizeOrThrow).toHaveBeenCalledWith('passcode', undefined, '123456', 2);
+    expect(mockRunSecretMigrations).toHaveBeenCalledWith({ enclaveToken: 'passcode:issued' });
   });
 
   it('says the wallet data is missing on the biometric route too', async () => {

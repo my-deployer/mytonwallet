@@ -21,7 +21,7 @@ public final class AppLockUnlockVC: UnlockVC {
             title: lang("Wallet is Locked"),
             replacedTitle: lang("Enter your Wallet Passcode"),
             animatedPresentation: true,
-            dissmissWhenAuthorized: mode == .app,
+            dissmissWhenAuthorized: false,
             shouldBeThemedLikeHeader: true,
             onDone: onDone,
             onSignOutRequested: onSignOutRequested,

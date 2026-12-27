@@ -218,7 +218,7 @@ describe('parseTransactionForPreview', () => {
     const activities = getTransactionActivities(emulation);
 
     expect(fetchJson).not.toHaveBeenCalled();
-    expect(transfers.every((transfer) => !transfer.isDangerous)).toBe(true);
+    expect(transfers.every((transfer) => !transfer.isUnknown)).toBe(true);
     expect(activities).toHaveLength(2);
     expect(activities[0]).toMatchObject({
       toAddress: ATTACKER,
@@ -264,7 +264,7 @@ describe('parseTransactionForPreview', () => {
 
     const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
-    expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: false })]);
+    expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: false })]);
     expect(getTransactionActivities(emulation)).toEqual([expect.objectContaining({
       fromAddress: USER,
       toAddress: ATTACKER,
@@ -309,7 +309,7 @@ describe('parseTransactionForPreview', () => {
 
     expect(fetchJson).toHaveBeenCalledTimes(1);
     expect(emulation).toBeUndefined();
-    expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+    expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
   });
 
   it.each([
@@ -356,7 +356,7 @@ describe('parseTransactionForPreview', () => {
 
     expect(fetchJson).toHaveBeenCalledTimes(1);
     expect(emulation).toBeUndefined();
-    expect(transfers).toEqual([expect.objectContaining({ isDangerous: true })]);
+    expect(transfers).toEqual([expect.objectContaining({ isUnknown: true })]);
   });
 
   describe('System instructions requiring simulation', () => {
@@ -412,7 +412,7 @@ describe('parseTransactionForPreview', () => {
           params: [rawTx, expect.any(Object)],
         });
         expect(emulation).toBeUndefined();
-        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
       });
     });
 
@@ -433,7 +433,7 @@ describe('parseTransactionForPreview', () => {
 
       expect(fetchJson).toHaveBeenCalledTimes(1);
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
   });
 
@@ -540,7 +540,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
 
     it.each(accountChanges)('warns about $name through CPI', async ({ type, info }) => {
@@ -554,7 +554,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
 
     it.each([false, true])('warns about creating an account at the user address (CPI: %s)', async (isCpi) => {
@@ -577,7 +577,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
 
     describe.each([false, true])('SOL forwarded through the user (CPI: %s)', (isCpi) => {
@@ -609,7 +609,7 @@ describe('parseTransactionForPreview', () => {
           const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
           expect(emulation).toBeUndefined();
-          expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+          expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
         },
       );
     });
@@ -628,7 +628,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
 
     it.each([
@@ -653,7 +653,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
 
     it('warns about a nonce withdrawal through CPI without the user in parsed info', async () => {
@@ -668,7 +668,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
 
     it.each([false, true])('warns about initialization of the user\'s own nonce account (CPI: %s)', async (isCpi) => {
@@ -689,7 +689,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
 
     it('preserves the token transfer preview with a prefunded ATA allocated and assigned through CPI', async () => {
@@ -717,7 +717,8 @@ describe('parseTransactionForPreview', () => {
       const result = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(result).toEqual({
-        transfers: [{ chain: 'solana', toAddress: '', amount: 0n, rawPayload: rawTx, isDangerous: false,
+        transfers: [{ chain: 'solana', toAddress: '', amount: 0n, rawPayload: rawTx,
+          isUnknown: false, isDangerous: false,
           normalizedAddress: '', displayedToAddress: '', networkFee: 0n }],
         emulation: {
           networkFee: 1605199n, received: 0n, traceOutputs: [], realFee: 1605199n,
@@ -739,7 +740,8 @@ describe('parseTransactionForPreview', () => {
       const result = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(result).toEqual({
-        transfers: [{ chain: 'solana', toAddress: '', amount: 0n, rawPayload: rawTx, isDangerous: false,
+        transfers: [{ chain: 'solana', toAddress: '', amount: 0n, rawPayload: rawTx,
+          isUnknown: false, isDangerous: false,
           normalizedAddress: '', displayedToAddress: '', networkFee: 0n }],
         emulation: {
           networkFee: 5000n, received: 0n, traceOutputs: [], realFee: 5000n,
@@ -761,7 +763,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
 
     it('warns when simulation omits innerInstructions for an unknown program', async () => {
@@ -771,7 +773,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
 
     it('preserves the swap preview with System funding CPI and AdvanceNonceAccount', async () => {
@@ -815,7 +817,8 @@ describe('parseTransactionForPreview', () => {
       const result = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(result).toEqual({
-        transfers: [{ chain: 'solana', toAddress: '', amount: 0n, rawPayload: rawTx, isDangerous: false,
+        transfers: [{ chain: 'solana', toAddress: '', amount: 0n, rawPayload: rawTx,
+          isUnknown: false, isDangerous: false,
           normalizedAddress: '', displayedToAddress: '', networkFee: 0n }],
         emulation: {
           networkFee: 5000n, received: 0n, traceOutputs: [], realFee: 5000n,
@@ -839,7 +842,8 @@ describe('parseTransactionForPreview', () => {
       const result = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(result).toEqual({
-        transfers: [{ chain: 'solana', toAddress: '', amount: 0n, rawPayload: rawTx, isDangerous: false,
+        transfers: [{ chain: 'solana', toAddress: '', amount: 0n, rawPayload: rawTx,
+          isUnknown: false, isDangerous: false,
           normalizedAddress: '', displayedToAddress: '', networkFee: 0n }],
         emulation: {
           networkFee: 5000n, received: 0n, traceOutputs: [], realFee: 5000n,
@@ -932,7 +936,8 @@ describe('parseTransactionForPreview', () => {
 
     function expectedTokenPreview(rawTx: string, isIncoming = false) {
       return {
-        transfers: [{ chain: 'solana', toAddress: '', amount: 0n, rawPayload: rawTx, isDangerous: false,
+        transfers: [{ chain: 'solana', toAddress: '', amount: 0n, rawPayload: rawTx,
+          isUnknown: false, isDangerous: false,
           normalizedAddress: '', displayedToAddress: '', networkFee: 0n }],
         emulation: {
           networkFee: 5000n, received: 0n, traceOutputs: [], realFee: 5000n,
@@ -946,7 +951,8 @@ describe('parseTransactionForPreview', () => {
 
     function expectedSwapPreview(rawTx: string, from: string = SOLANA_USDC_MAINNET.tokenId, fromAmount = '0.0001') {
       return {
-        transfers: [{ chain: 'solana', toAddress: '', amount: 0n, rawPayload: rawTx, isDangerous: false,
+        transfers: [{ chain: 'solana', toAddress: '', amount: 0n, rawPayload: rawTx,
+          isUnknown: false, isDangerous: false,
           normalizedAddress: '', displayedToAddress: '', networkFee: 0n }],
         emulation: {
           networkFee: 5000n, received: 0n, traceOutputs: [], realFee: 5000n,
@@ -997,7 +1003,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
       expect(fetchJson).toHaveBeenCalledTimes(2);
       expect(JSON.parse(jest.mocked(fetchJson).mock.calls[1][2]!.body as string)).toEqual({
         jsonrpc: '2.0', id: '1', method: 'simulateTransaction',
@@ -1033,7 +1039,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
       expect(fetchJson).toHaveBeenCalledTimes(2);
     });
 
@@ -1083,7 +1089,7 @@ describe('parseTransactionForPreview', () => {
         const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
         expect(emulation).toBeUndefined();
-        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
       });
 
       it.each([
@@ -1127,7 +1133,7 @@ describe('parseTransactionForPreview', () => {
         const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
         expect(emulation).toBeUndefined();
-        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
       });
 
       it('warns about renouncing close authority over an account owned by another user', async () => {
@@ -1153,7 +1159,7 @@ describe('parseTransactionForPreview', () => {
         const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
         expect(emulation).toBeUndefined();
-        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
       });
 
       it('preserves minting tokens to the user account', async () => {
@@ -1192,7 +1198,7 @@ describe('parseTransactionForPreview', () => {
         const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
         expect(emulation).toBeUndefined();
-        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
         if ([4, 13].includes(instruction.data![0])) expect(fetchJson).toHaveBeenCalledTimes(2);
       });
     });
@@ -1217,7 +1223,7 @@ describe('parseTransactionForPreview', () => {
         const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
         expect(emulation).toBeUndefined();
-        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
       });
     });
 
@@ -1235,7 +1241,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
 
     it.each([SOLANA_PROGRAM_IDS.token[0], stakeProgram])('warns about unparsed %s CPI involving the user',
@@ -1246,7 +1252,7 @@ describe('parseTransactionForPreview', () => {
         const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
         expect(emulation).toBeUndefined();
-        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
       });
 
     it.each([
@@ -1266,7 +1272,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
 
     it.each([ATTACKER, USER])('warns about stake Withdraw to %s, including SOL forwarded through the user',
@@ -1278,7 +1284,7 @@ describe('parseTransactionForPreview', () => {
         const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
         expect(emulation).toBeUndefined();
-        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+        expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
       });
 
     it.each([
@@ -1300,7 +1306,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
       expect(fetchJson).toHaveBeenCalledTimes(2);
       expect(JSON.parse(jest.mocked(fetchJson).mock.calls[1][2]!.body as string)).toMatchObject({
         method: 'getMultipleAccounts', params: [expect.arrayContaining([stakeAccount]), { encoding: 'jsonParsed' }],
@@ -1316,7 +1322,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
 
     it('warns about authorizeWithSeed using the user as authorityBase without an account lookup', async () => {
@@ -1326,7 +1332,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
       expect(fetchJson).toHaveBeenCalledTimes(1);
     });
 
@@ -1363,7 +1369,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
 
     it('preserves an SPL transferChecked with idempotent ATA creation and token initialization CPI', async () => {
@@ -1458,7 +1464,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
       expect(jest.mocked(fetchJson).mock.calls.map(([, , options]) => JSON.parse(options!.body as string).method))
         .toEqual(['simulateTransaction']);
     });
@@ -1497,7 +1503,7 @@ describe('parseTransactionForPreview', () => {
     const { transfers } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
     // Signing signs every transfer's raw payload, so a second transfer would put an extra signed copy into a batch
-    expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: false })]);
+    expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: false })]);
   });
 
   it('shows both the token and the SOL sent by one transaction', async () => {
@@ -1757,7 +1763,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
 
     it('warns about a swap that takes wrapped SOL next to a token for a token of the dapp', async () => {
@@ -1782,7 +1788,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ isUnknown: true })]);
     });
 
     it('warns about wrapped SOL of an account the dapp becomes the owner of', async () => {
@@ -1798,7 +1804,7 @@ describe('parseTransactionForPreview', () => {
       const { transfers, emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(emulation).toBeUndefined();
-      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isDangerous: true })]);
+      expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
     });
   });
 });

@@ -578,18 +578,9 @@ final class WalletTokenContentView: UIView {
         tokenNameClipView.layer.mask = tokenNameFadeMask
     }
 
-    private func setAmountText(_ text: String?, animated: Bool, label: UILabel) {
-        guard animated else {
-            label.text = text
-            return
-        }
-        UIView.transition(
-            with: label,
-            duration: 0.2,
-            options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState]
-        ) {
-            label.text = text
-        }
+    /// Rolls a changed amount as the balance on Home does
+    private func setAmountText(_ text: String?, animated: Bool, label: NumericTransitionLabel) {
+        label.setText(text, animated: animated)
     }
 
     private func updateAmountWidthConstraints() {
@@ -648,7 +639,7 @@ final class WalletTokenContentView: UIView {
 
 }
 
-private extension String {
+extension String {
     var leftToRightMarked: String {
         "\u{200E}\(self)\u{200E}"
     }

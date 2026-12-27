@@ -377,7 +377,9 @@ open class MinimizableSheetContainerViewController: UIViewController {
         setupLayout()
         setupChildren()
         setupInteractions()
-        setSheetState(.hidden, animated: false)
+        // The constraints already describe the hidden state. Wait for the container's first layout
+        // before sizing its children so they have the actual bounds and safe area.
+        dimmingView.isUserInteractionEnabled = false
     }
 
     public override func viewDidLayoutSubviews() {

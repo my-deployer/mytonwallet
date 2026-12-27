@@ -31,7 +31,7 @@ interface OwnProps {
  * Reviews a withdrawal of the largest amount a single withdrawal can move from the Hyperliquid balance to the wallet
  */
 function BalanceWithdrawal({ isActive, trade, currency }: OwnProps) {
-  const { confirmPerpsBalanceWithdrawal, cancelPerpsTrade } = getActions();
+  const { preparePerpsBalanceWithdrawal, confirmPerpsBalanceWithdrawal, cancelPerpsTrade } = getActions();
   const lang = useLang();
 
   const {
@@ -40,7 +40,11 @@ function BalanceWithdrawal({ isActive, trade, currency }: OwnProps) {
 
   const handleConfirm = useLastCallback(() => {
     vibrate();
-    confirmPerpsBalanceWithdrawal();
+    if (error) {
+      preparePerpsBalanceWithdrawal();
+    } else {
+      confirmPerpsBalanceWithdrawal();
+    }
   });
 
   useHistoryBack({ isActive, onBack: cancelPerpsTrade });
@@ -65,11 +69,11 @@ function BalanceWithdrawal({ isActive, trade, currency }: OwnProps) {
               <Button
                 isPrimary
                 isLoading={isPreparing}
-                isDisabled={isPreparing || Boolean(error)}
+                isDisabled={isPreparing}
                 className={modalStyles.buttonFullWidth}
                 onClick={handleConfirm}
               >
-                {lang('Confirm')}
+                {lang(error ? 'Retry' : 'Confirm')}
               </Button>
             </div>
           </ModalFooter>

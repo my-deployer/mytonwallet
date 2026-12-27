@@ -37,4 +37,8 @@
   <string name="push_domain_expires_today">Термін дії вашого домену %1$s закінчується сьогодні. Будь ласка, продовжте його, щоб не втратити доступ</string>
   <string name="push_domain_expires_tomorrow">Термін дії вашого домену %1$s закінчується завтра. Будь ласка, продовжте його, щоб не втратити доступ</string>
   <string name="push_domain_expires_in_days">Термін дії вашого домену %1$s закінчується через %2$s днів. Будь ласка, продовжте його, щоб не втратити доступ</string>
+  <string name="push_perps_position_liquidated">Вашу позицію %1$s ліквідовано</string>
+  <string name="push_perps_position_partially_liquidated">Частину вашої позиції %1$s ліквідовано</string>
+  <string name="push_year_recap_title">Підсумки вашого %1$s року</string>
+  <string name="push_year_recap_body">Обміни, перекази, стейкінг і не тільки.</string>
 </resources>

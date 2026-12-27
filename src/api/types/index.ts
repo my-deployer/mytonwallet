@@ -1,5 +1,6 @@
 export * from './auth';
 export * from './updates';
+export * from './cardEffects';
 export * from './misc';
 export * from './payload';
 export * from './errors';
@@ -13,9 +14,12 @@ export * from './ledger';
 export * from './transfer';
 export * from './wallet';
 export * from './portfolio';
+export * from './yearRecap';
 export * from './market';
 export * from './perps';
 export * from './operations';
+export * from './swapRoutes';
+export * from './futuresRouteOrders';
 export * from './addons';
 export type { ApiSwapDefaults, ApiSwapDefaultsRequest } from './swap';
 

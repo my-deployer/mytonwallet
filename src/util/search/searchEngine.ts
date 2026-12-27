@@ -1,3 +1,5 @@
+import compareCodePoints from '../compareCodePoints';
+import { unique } from '../iteratees';
 import { onIdle } from '../schedulers';
 
 export type SearchFieldKind =
@@ -7,6 +9,8 @@ export type SearchFieldKind =
   | 'symbol'
   | 'title'
   | 'alias'
+  // As strong as an alias, but not a name of the document itself, such as the network of a token
+  | 'label'
   | 'url'
   | 'keyword'
   | 'description';
@@ -16,22 +20,42 @@ export interface SearchField {
   value: string;
   /** Lets an `identifier`, `address` or `domain` field also match a query it contains, starting from this length */
   minSubstringLength?: number;
+  /** Lets a `domain` field also match by its words, as ordinary text does */
+  isText?: boolean;
 }
 
 export type SearchFieldValue = [value: string | undefined, kind: SearchFieldKind];
 
 export interface SearchDocument<T> {
+  /** The last tie-break compares it by code points */
   id: string;
-  typePriority: number;
-  /** Breaks ties between equally relevant documents of the same type priority */
-  balanceValue?: number;
   /** Normalized field values are cached by this array, so keep the same array between searches */
   fields: SearchField[];
+  /** A long unbroken query also finds the document by its title or the start of the title */
+  isFoundByLongTitle?: boolean;
   payload: T;
 }
 
-export interface SearchHit<T> {
+/**
+ * The place of a document among equally relevant ones. Each list is compared from its start, the first difference
+ * decides, and higher numbers go first. The lists of all documents of one search have the same length.
+ */
+export interface DocumentRank {
+  /** Compared before the kind of the match */
+  preferences: readonly number[];
+  /** Compared after the kind of the match */
+  priorities: readonly number[];
+}
+
+/** The match that a document is ranked by */
+export interface SearchMatch {
+  kind: MatchKind;
+  fieldKind: SearchFieldKind;
+}
+
+export interface SearchHit<T, Rank = DocumentRank> {
   document: SearchDocument<T>;
+  rank: Rank;
   matchKind: MatchKind;
   fieldKind: SearchFieldKind;
   group: RelevanceGroup;
@@ -78,20 +102,14 @@ interface PreparedField extends NormalizedValue {
   minSubstringLength?: number;
 }
 
-const EMPTY_TEXT: NormalizedText = { phrases: [], terms: [] };
-
 interface SearchQuery extends NormalizedValue {
+  identifierLength: number;
   isMultiword: boolean;
-  isExactIdentifierRequired: boolean;
-}
-
-interface MatchCandidate {
-  kind: MatchKind;
-  fieldKind: SearchFieldKind;
+  isLongIdentifier: boolean;
 }
 
 interface FieldsMatch {
-  match: MatchCandidate;
+  match: SearchMatch;
   matchedTermCount: number;
   wordMatchCount: number;
 }
@@ -103,26 +121,34 @@ const FIELD_PRIORITY: Record<SearchFieldKind, number> = {
   symbol: 700,
   title: 700,
   alias: 500,
+  label: 500,
   url: 400,
   keyword: 300,
   description: 100,
 };
 const EXACT_FIELD_KINDS = new Set<SearchFieldKind>(['identifier', 'address', 'domain']);
-const NAME_FIELD_KINDS = new Set<SearchFieldKind>(['symbol', 'title', 'alias']);
 const WEAK_FIELD_KINDS = new Set<SearchFieldKind>(['keyword', 'description']);
 
+const EMPTY_TEXT: NormalizedText = { phrases: [], terms: [] };
+const EXACT_FIELDS_MATCH: FieldsMatch = {
+  match: { kind: MatchKind.ExactIdentifier, fieldKind: 'identifier' }, matchedTermCount: 1, wordMatchCount: 1,
+};
+
+// The lengths count code points
 const MIN_SUBSTRING_LENGTH = 2;
 const MIN_FUZZY_LENGTH = 4;
-const LEADING_GRAM_LENGTH = 2;
 const LONG_IDENTIFIER_QUERY_MIN_LENGTH = 24;
 const NORMALIZED_VALUE_CACHE_MAX_SIZE = 20_000;
+// A character outside the basic plane takes two UTF-16 units
+const MAX_CHARACTER_UNITS = 2;
 const IDLE_PREPARATION_SLICE_MS = 4;
 
 const COMBINING_MARK_REGEX = /\p{Mn}/gu;
 const NON_WORD_REGEX = /[^\p{L}\p{M}\p{N}]+/u;
 const NON_ASCII_REGEX = /\P{ASCII}/u;
-const WHITESPACE_REGEX = /\s/;
-const CYRILLIC_REGEX = /[а-яєіґ]/g;
+const SURROGATE_REGEX = /[\uD800-\uDFFF]/;
+const WHITESPACE_REGEX = /\s+/;
+const CYRILLIC_REGEX = /[а-яёєіїґў]/g;
 // Tether writes the T of its tickers with the tugrik sign (`USD₮`), which is not a letter, while users type a T
 const TUGRIK_SIGN_REGEX = /₮/g;
 
@@ -134,9 +160,11 @@ const CYRILLIC_TO_LATIN: Record<string, string> = {
   г: 'g',
   д: 'd',
   е: 'e',
-  ж: 'z',
+  ё: 'e',
+  ж: 'zh',
   з: 'z',
   и: 'i',
+  й: 'y',
   к: 'k',
   л: 'l',
   м: 'm',
@@ -148,20 +176,22 @@ const CYRILLIC_TO_LATIN: Record<string, string> = {
   т: 't',
   у: 'u',
   ф: 'f',
-  х: 'h',
-  ц: 'c',
-  ч: 'c',
-  ш: 's',
-  щ: 's',
-  ъ: 'ʺ',
+  х: 'kh',
+  ц: 'ts',
+  ч: 'ch',
+  ш: 'sh',
+  щ: 'shch',
+  ъ: '',
   ы: 'y',
-  ь: 'ʹ',
+  ь: '',
   э: 'e',
-  ю: 'u',
-  я: 'a',
-  є: 'e',
-  і: 'i',
+  ю: 'yu',
+  я: 'ya',
   ґ: 'g',
+  є: 'ye',
+  і: 'i',
+  ї: 'yi',
+  ў: 'u',
 };
 
 const STOP_WORDS = new Set([
@@ -179,30 +209,32 @@ const normalizedTextCache = new Map<string, NormalizedText>();
 const normalizedIdentifierCache = new Map<string, string>();
 const preparedFieldsCache = new WeakMap<SearchField[], PreparedField[]>();
 
-/**
- * Filters documents by the query and sorts the hits from the most relevant one,
- * with an approach inspired by the iOS Universal Search (`UniversalSearchEngine`)
- */
-export function searchDocuments<T>(
+export function searchDocuments<T, Rank extends DocumentRank>(
   documents: SearchDocument<T>[],
   query: string,
-  compareHits: (a: SearchHit<T>, b: SearchHit<T>) => number = compareSearchHits,
-): SearchHit<T>[] {
+  getRank: (document: SearchDocument<T>, match: SearchMatch) => Rank,
+): SearchHit<T, Rank>[] {
   const searchQuery = prepareQuery(query);
-  if (!searchQuery.text.terms.length) return [];
+  const termCount = searchQuery.text.terms.length;
+  if (!termCount) return [];
 
-  const leadingGrams = searchQuery.text.terms.flat().map((spelling) => spelling.slice(0, LEADING_GRAM_LENGTH));
-  let hits = findHits(
-    documents.filter(({ fields }) => getPreparedFields(fields).some((field) => getHasAnyGram(field, leadingGrams))),
-    searchQuery,
-  );
+  const hits: SearchHit<T, Rank>[] = [];
 
-  // A typo in the leading characters escapes the gram filter, so typo recovery scans every document
-  if (!hits.length && !searchQuery.isExactIdentifierRequired && getHasFuzzyTerm(searchQuery)) {
-    hits = findHits(documents, searchQuery);
+  for (const document of documents) {
+    const fieldsMatch = matchDocument(document, searchQuery);
+    if (fieldsMatch) hits.push(buildHit(document, getRank, fieldsMatch, termCount));
   }
 
-  return hits.sort((a, b) => compareHits(b, a));
+  return hits.sort((a, b) => compareSearchHits(b, a));
+}
+
+export function rankExactDocuments<T, Rank extends DocumentRank>(
+  documents: SearchDocument<T>[],
+  getRank: (document: SearchDocument<T>, match: SearchMatch) => Rank,
+): SearchHit<T, Rank>[] {
+  return documents
+    .map((document) => buildHit(document, getRank, EXACT_FIELDS_MATCH, EXACT_FIELDS_MATCH.wordMatchCount))
+    .sort((a, b) => compareSearchHits(b, a));
 }
 
 /**
@@ -243,53 +275,78 @@ function requestIdleSlice(callback: NoneToVoidFunction) {
 }
 
 /** Returns a positive number when `a` ranks above `b` */
-export function compareSearchHits(a: SearchHit<unknown>, b: SearchHit<unknown>) {
+function compareSearchHits(a: SearchHit<unknown>, b: SearchHit<unknown>) {
   return a.group - b.group
     || a.wordMatchCount - b.wordMatchCount
     || a.matchedTermCount - b.matchedTermCount
+    || compareNumbers(a.rank.preferences, b.rank.preferences)
     || a.matchKind - b.matchKind
-    || a.document.typePriority - b.document.typePriority
-    || (a.document.balanceValue ?? 0) - (b.document.balanceValue ?? 0)
+    || compareNumbers(a.rank.priorities, b.rank.priorities)
     || FIELD_PRIORITY[a.fieldKind] - FIELD_PRIORITY[b.fieldKind]
-    || Number(a.document.id < b.document.id) - Number(a.document.id > b.document.id);
+    || compareCodePoints(b.document.id, a.document.id);
 }
 
-/** The fields of a document from its values, without the empty ones */
-export function buildSearchFields(values: SearchFieldValue[]) {
+function compareNumbers(a: readonly number[], b: readonly number[]) {
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+
+  return 0;
+}
+
+/** Leaves out the empty values and those that a field at least as strong already holds, also among `knownFields` */
+export function buildSearchFields(values: SearchFieldValue[], knownFields: SearchField[] = []) {
   const fields: SearchField[] = [];
   for (const [value, kind] of values) {
-    if (value) fields.push({ kind, value });
+    if (!value) continue;
+
+    const isRepeated = [knownFields, fields].some((list) => list.some((field) => getIsRepeated(field, value, kind)));
+    if (!isRepeated) fields.push({ kind, value });
   }
 
   return fields;
 }
 
+function getIsRepeated(field: SearchField, value: string, kind: SearchFieldKind) {
+  return field.value === value
+    && EXACT_FIELD_KINDS.has(field.kind) === EXACT_FIELD_KINDS.has(kind)
+    && FIELD_PRIORITY[field.kind] >= FIELD_PRIORITY[kind];
+}
+
 function prepareQuery(query: string): SearchQuery {
-  const trimmedQuery = query.trim();
-  const text = normalizeText(query);
+  const identifier = normalizeIdentifier(query);
 
   return {
-    text,
-    identifier: normalizeIdentifier(query),
-    isMultiword: getHasSeveralWords(text, trimmedQuery),
-    isExactIdentifierRequired: getIsLongIdentifierQuery(trimmedQuery),
+    text: normalizeText(query),
+    identifier,
+    identifierLength: getLength(identifier),
+    isMultiword: getIsMultiwordQuery(query),
+    isLongIdentifier: getIsLongIdentifierQuery(query),
   };
 }
 
 /** Whether the query holds several words separated by whitespace, which makes stop words weaker */
 export function getIsMultiwordQuery(query: string) {
-  return getHasSeveralWords(normalizeText(query), query.trim());
+  return query.split(WHITESPACE_REGEX).filter(getHasWords).length > 1;
 }
 
-function getHasSeveralWords(text: NormalizedText, trimmedQuery: string) {
-  return text.terms.length > 1 && WHITESPACE_REGEX.test(trimmedQuery);
+/** Whether the text holds a letter or a digit, which a search by words needs */
+export function getHasWords(text: string) {
+  return normalizeText(text).terms.length > 0;
+}
+
+/** Whether the texts are the same words in any of their spellings */
+export function getAreSameTexts(a: string, b: string) {
+  const { phrases } = getNormalizedText(b);
+
+  return getNormalizedText(a).phrases.some((phrase) => phrases.includes(phrase));
 }
 
 /** Long unbroken input is an address or another identifier, so word fragments must not match it */
 export function getIsLongIdentifierQuery(query: string) {
   const trimmedQuery = query.trim();
 
-  return trimmedQuery.length >= LONG_IDENTIFIER_QUERY_MIN_LENGTH && !WHITESPACE_REGEX.test(trimmedQuery);
+  return !WHITESPACE_REGEX.test(trimmedQuery) && getLength(trimmedQuery) >= LONG_IDENTIFIER_QUERY_MIN_LENGTH;
 }
 
 function getPreparedFields(fields: SearchField[]) {
@@ -302,90 +359,69 @@ function getPreparedFields(fields: SearchField[]) {
   return preparedFields;
 }
 
-// An identifier, address or domain field matches only as a whole, by its identifier, and any other field only by its
-// words, so each field gets only the form it matches by. The gram filter finds the leading grams of the query, which
-// are letters and digits, in either form. Only transliteration adds grams to the words of an identifier, so the words
-// of a non-ASCII one are kept for the filter.
 function prepareFields(fields: SearchField[]) {
   const preparedFields: PreparedField[] = [];
-  for (const { kind, value, minSubstringLength } of fields) {
+  for (const { kind, value, minSubstringLength, isText } of fields) {
     const trimmedValue = value.trim();
     if (!trimmedValue) continue;
 
-    if (EXACT_FIELD_KINDS.has(kind)) {
-      const text = NON_ASCII_REGEX.test(trimmedValue) ? getNormalizedText(trimmedValue) : EMPTY_TEXT;
-      preparedFields.push({ kind, minSubstringLength, text, identifier: getNormalizedIdentifier(trimmedValue) });
-    } else {
-      preparedFields.push({ kind, minSubstringLength, text: getNormalizedText(trimmedValue), identifier: '' });
-    }
+    const isExact = EXACT_FIELD_KINDS.has(kind);
+    preparedFields.push({
+      kind,
+      minSubstringLength,
+      identifier: isExact ? getNormalizedIdentifier(trimmedValue) : '',
+      text: isExact && !isText ? EMPTY_TEXT : getNormalizedText(trimmedValue),
+    });
   }
 
   return preparedFields;
 }
 
-function getHasAnyGram(field: PreparedField, grams: string[]) {
-  return grams.some((gram) => (
-    field.identifier.includes(gram) || field.text.phrases.some((phrase) => phrase.includes(gram))
-  ));
+function buildHit<T, Rank extends DocumentRank>(
+  document: SearchDocument<T>,
+  getRank: (document: SearchDocument<T>, match: SearchMatch) => Rank,
+  { match, matchedTermCount, wordMatchCount }: FieldsMatch,
+  termCount: number,
+): SearchHit<T, Rank> {
+  return {
+    document,
+    rank: getRank(document, match),
+    matchKind: match.kind,
+    fieldKind: match.fieldKind,
+    group: getRelevanceGroup(match),
+    matchedTermCount,
+    wordMatchCount,
+    isEveryWordMatched: wordMatchCount === termCount,
+  };
 }
 
-function getHasFuzzyTerm(query: SearchQuery) {
-  return query.text.terms.some((term) => (
-    !getIsStopWord(term, query) && term.some((spelling) => spelling.length >= MIN_FUZZY_LENGTH)
-  ));
-}
+function matchDocument(
+  { fields, isFoundByLongTitle }: SearchDocument<unknown>,
+  query: SearchQuery,
+): FieldsMatch | undefined {
+  const preparedFields = getPreparedFields(fields);
+  const identifierMatch = findIdentifierMatch(preparedFields, query);
+  if (identifierMatch) return buildWholeQueryMatch(identifierMatch, query);
 
-function findHits<T>(documents: SearchDocument<T>[], query: SearchQuery) {
-  const termCount = query.text.terms.length;
-  const hits: SearchHit<T>[] = [];
-  for (const document of documents) {
-    const fieldsMatch = matchFields(getPreparedFields(document.fields), query);
-    if (!fieldsMatch) continue;
-
-    const { match, matchedTermCount, wordMatchCount } = fieldsMatch;
-    hits.push({
-      document,
-      matchKind: match.kind,
-      fieldKind: match.fieldKind,
-      group: getRelevanceGroup(match),
-      matchedTermCount,
-      wordMatchCount,
-      isEveryWordMatched: wordMatchCount === termCount,
-    });
-  }
-
-  return hits;
-}
-
-function matchFields(fields: PreparedField[], query: SearchQuery): FieldsMatch | undefined {
-  const identifierField = fields.find((field) => (
-    EXACT_FIELD_KINDS.has(field.kind) && field.identifier === query.identifier
-  ));
-  if (identifierField) {
-    return buildWholeQueryMatch({ kind: MatchKind.ExactIdentifier, fieldKind: identifierField.kind }, query);
-  }
-
-  const wholeQueryMatch = findWholeQueryMatch(fields, query);
-  // A long unbroken query is usually an address, but it can also be a long name, such as a wallet name. Besides an
-  // exact identifier, it finds only a name that starts with it: the name stays found while it is typed, and a pasted
-  // address matches no name that merely contains it. A match in a name outranks a match of the same kind in any other
-  // field, so the best match is checked.
-  if (query.isExactIdentifierRequired) {
-    return wholeQueryMatch && wholeQueryMatch.kind >= MatchKind.PhrasePrefix
-      && NAME_FIELD_KINDS.has(wholeQueryMatch.fieldKind)
-      ? buildWholeQueryMatch(wholeQueryMatch, query)
+  if (query.isLongIdentifier) {
+    const titleMatch = isFoundByLongTitle
+      ? findWholeQueryMatch(preparedFields.filter(({ kind }) => kind === 'title'), query)
       : undefined;
+
+    return titleMatch && buildWholeQueryMatch(titleMatch, query);
   }
+
+  const wholeQueryMatch = findWholeQueryMatch(preparedFields, query);
   if (wholeQueryMatch && getRelevanceGroup(wholeQueryMatch) >= RelevanceGroup.Phrase) {
     return buildWholeQueryMatch(wholeQueryMatch, query);
   }
 
-  const termMatches: MatchCandidate[] = [];
+  const termMatches: SearchMatch[] = [];
   let wordMatchCount = 0;
   let hasMeaningfulMatch = false;
   for (const term of query.text.terms) {
     const isStopWord = getIsStopWord(term, query);
-    const termMatch = findTermMatch(term, fields, isStopWord);
+    const termMatch = findTermMatch(term, preparedFields, isStopWord);
     if (!termMatch) continue;
 
     termMatches.push(termMatch.match);
@@ -403,7 +439,7 @@ function matchFields(fields: PreparedField[], query: SearchQuery): FieldsMatch |
   return { match: strongestMatch, matchedTermCount: termMatches.length, wordMatchCount };
 }
 
-function buildWholeQueryMatch(match: MatchCandidate, query: SearchQuery): FieldsMatch {
+function buildWholeQueryMatch(match: SearchMatch, query: SearchQuery): FieldsMatch {
   const termCount = query.text.terms.length;
 
   return {
@@ -413,28 +449,31 @@ function buildWholeQueryMatch(match: MatchCandidate, query: SearchQuery): Fields
   };
 }
 
+function findIdentifierMatch(fields: PreparedField[], query: SearchQuery) {
+  let best: SearchMatch | undefined;
+
+  for (const { kind, identifier } of fields) {
+    if (identifier && identifier === query.identifier) {
+      best = pickBetterCandidate(best, { kind: MatchKind.ExactIdentifier, fieldKind: kind });
+    }
+  }
+
+  return best;
+}
+
 function findWholeQueryMatch(fields: PreparedField[], query: SearchQuery) {
-  let best: MatchCandidate | undefined;
+  let best: SearchMatch | undefined;
   for (const field of fields) {
-    if (EXACT_FIELD_KINDS.has(field.kind)) {
-      if (getIsIdentifierFragment(field, query)) {
-        best = pickBetterCandidate(best, { kind: MatchKind.Substring, fieldKind: field.kind });
-      }
-      continue;
+    if (getIsIdentifierFragment(field, query)) {
+      best = pickBetterCandidate(best, { kind: MatchKind.Substring, fieldKind: field.kind });
     }
 
     for (const queryPhrase of query.text.phrases) {
       for (const fieldPhrase of field.text.phrases) {
-        let kind: MatchKind | undefined;
-        if (fieldPhrase === queryPhrase) {
-          kind = MatchKind.ExactPhrase;
-        } else if (fieldPhrase.startsWith(queryPhrase)) {
-          kind = MatchKind.PhrasePrefix;
-        }
+        if (!fieldPhrase.startsWith(queryPhrase)) continue;
 
-        if (kind) {
-          best = pickBetterCandidate(best, { kind, fieldKind: field.kind });
-        }
+        const kind = fieldPhrase === queryPhrase ? MatchKind.ExactPhrase : MatchKind.PhrasePrefix;
+        best = pickBetterCandidate(best, { kind, fieldKind: field.kind });
       }
     }
   }
@@ -444,16 +483,14 @@ function findWholeQueryMatch(fields: PreparedField[], query: SearchQuery) {
 
 function getIsIdentifierFragment({ identifier, minSubstringLength }: PreparedField, query: SearchQuery) {
   return minSubstringLength !== undefined
-    && query.identifier.length >= minSubstringLength
+    && query.identifierLength >= minSubstringLength
     && identifier.includes(query.identifier);
 }
 
 function findTermMatch(term: string[], fields: PreparedField[], isExactWordRequired: boolean) {
-  let best: MatchCandidate | undefined;
+  let best: SearchMatch | undefined;
   let hasWordMatch = false;
   for (const field of fields) {
-    if (EXACT_FIELD_KINDS.has(field.kind)) continue;
-
     for (const querySpelling of term) {
       for (const fieldTerm of field.text.terms) {
         for (const fieldSpelling of fieldTerm) {
@@ -474,33 +511,26 @@ function getMatchKind(query: string, candidate: string, isExactWordRequired: boo
   if (candidate === query) return MatchKind.ExactWord;
   if (isExactWordRequired) return undefined;
   if (candidate.startsWith(query)) return MatchKind.WordPrefix;
-  if (query.length >= MIN_SUBSTRING_LENGTH && candidate.includes(query)) return MatchKind.Substring;
-  if (
-    query.length >= MIN_FUZZY_LENGTH
-    && candidate.length >= MIN_FUZZY_LENGTH
-    && getIsOneEditAway(query, candidate)
-  ) {
-    return MatchKind.Fuzzy;
-  }
+  if (candidate.includes(query) && getLength(query) >= MIN_SUBSTRING_LENGTH) return MatchKind.Substring;
 
-  return undefined;
+  return getIsOneEditAway(query, candidate) ? MatchKind.Fuzzy : undefined;
 }
 
 function getIsStopWord(term: string[], query: SearchQuery) {
   return query.isMultiword && STOP_WORDS.has(term[0]);
 }
 
-function pickBetterCandidate(best: MatchCandidate | undefined, candidate: MatchCandidate) {
+function pickBetterCandidate(best: SearchMatch | undefined, candidate: SearchMatch) {
   return !best || compareCandidates(candidate, best) > 0 ? candidate : best;
 }
 
-function compareCandidates(a: MatchCandidate, b: MatchCandidate) {
+function compareCandidates(a: SearchMatch, b: SearchMatch) {
   return getRelevanceGroup(a) - getRelevanceGroup(b)
     || a.kind - b.kind
     || FIELD_PRIORITY[a.fieldKind] - FIELD_PRIORITY[b.fieldKind];
 }
 
-function getRelevanceGroup({ kind, fieldKind }: MatchCandidate) {
+function getRelevanceGroup({ kind, fieldKind }: SearchMatch) {
   if (kind === MatchKind.ExactIdentifier) return RelevanceGroup.ExactIdentifier;
   if (WEAK_FIELD_KINDS.has(fieldKind)) return RelevanceGroup.Weak;
 
@@ -517,17 +547,32 @@ function getRelevanceGroup({ kind, fieldKind }: MatchCandidate) {
   }
 }
 
-/** Whether one substitution, insertion or deletion turns one string into the other */
+/** One edit is a substitution, an insertion or a deletion of a character */
 function getIsOneEditAway(left: string, right: string) {
-  if (Math.abs(left.length - right.length) > 1) return false;
+  if (left.length < MIN_FUZZY_LENGTH || right.length < MIN_FUZZY_LENGTH) return false;
+  if (Math.abs(left.length - right.length) > MAX_CHARACTER_UNITS) return false;
 
-  let index = 0;
-  while (index < left.length && left[index] === right[index]) index++;
+  return SURROGATE_REGEX.test(left) || SURROGATE_REGEX.test(right)
+    ? getIsOneItemAway(Array.from(left), Array.from(right))
+    : getIsOneItemAway(left, right);
+}
 
-  const leftTail = left.slice(index + 1);
-  const rightTail = right.slice(index + 1);
+function getIsOneItemAway(left: ArrayLike<string>, right: ArrayLike<string>) {
+  const minLength = Math.min(left.length, right.length);
+  const maxLength = Math.max(left.length, right.length);
+  if (minLength < MIN_FUZZY_LENGTH || maxLength - minLength > 1) return false;
 
-  return leftTail === rightTail || leftTail === right.slice(index) || left.slice(index) === rightTail;
+  let start = 0;
+  while (start < minLength && left[start] === right[start]) start++;
+
+  let end = 0;
+  while (end < minLength - start && left[left.length - 1 - end] === right[right.length - 1 - end]) end++;
+
+  return maxLength - start - end <= 1;
+}
+
+function getLength(value: string) {
+  return SURROGATE_REGEX.test(value) ? Array.from(value).length : value.length;
 }
 
 function getNormalizedText(value: string) {
@@ -553,29 +598,37 @@ function getNormalizedIdentifier(value: string) {
 }
 
 function normalizeText(value: string): NormalizedText {
-  const canonical = normalizeWords(value);
-  if (!canonical) return { phrases: [], terms: [] };
+  const text = NON_ASCII_REGEX.test(value)
+    ? value.normalize('NFKC').replace(TUGRIK_SIGN_REGEX, 't').toLowerCase()
+    : value.toLowerCase();
 
-  return {
-    phrases: buildSpellings(canonical),
-    terms: canonical.split(' ').map(buildSpellings),
-  };
+  const terms: string[][] = [];
+
+  for (const word of text.split(NON_WORD_REGEX)) {
+    const spellings = buildSpellings(word);
+    if (spellings.length) terms.push(spellings);
+  }
+
+  if (!terms.length) return EMPTY_TEXT;
+
+  const phrase = terms.map(([original]) => original).join(' ');
+  const latinPhrase = terms.map(([original, latin = original]) => latin).join(' ');
+
+  return { phrases: latinPhrase === phrase ? [phrase] : [phrase, latinPhrase], terms };
 }
 
-function buildSpellings(value: string) {
-  const transliterated = NON_ASCII_REGEX.test(value)
-    ? normalizeWords(value.replace(CYRILLIC_REGEX, (char) => CYRILLIC_TO_LATIN[char]))
-    : undefined;
+// The word comes with its diacritics, as `й` and `и` are transliterated differently and are one letter without them
+function buildSpellings(word: string) {
+  if (!NON_ASCII_REGEX.test(word)) return word ? [word] : [];
 
-  return transliterated && transliterated !== value ? [value, transliterated] : [value];
+  const original = normalizeSearchText(word);
+  const latin = normalizeSearchText(word.replace(CYRILLIC_REGEX, (char) => CYRILLIC_TO_LATIN[char]));
+
+  return unique([original, latin].filter(Boolean));
 }
 
 function normalizeIdentifier(value: string) {
   return normalizeSearchText(value).trim();
-}
-
-function normalizeWords(value: string) {
-  return normalizeSearchText(value).split(NON_WORD_REGEX).filter(Boolean).join(' ');
 }
 
 /**

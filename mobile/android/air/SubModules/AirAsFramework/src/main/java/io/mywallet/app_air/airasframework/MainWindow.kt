@@ -47,6 +47,7 @@ import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.pushNotifications.AirPushNotifications
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import io.mywallet.uihome.tabletTabs.TabletTabsVC
+import io.mywallet.uihome.tabs.BaseTabsVC
 import io.mywallet.uihome.tabs.PhoneTabsVC
 
 class MainWindow :
@@ -263,22 +264,12 @@ class MainWindow :
         // Swap the root tab container (phone <-> tablet) if it changed direction.
         val currentContainer =
             navigationControllers.firstOrNull()?.viewControllers?.firstOrNull()
-        when (currentContainer) {
-            is PhoneTabsVC -> if (nowWide) {
-                val transfer = currentContainer.exportStacks()
-                val tabletContainer = TabletTabsVC(this)
-                tabletContainer.adoptStacksBeforeSetup(transfer)
-                navigationControllers.first().replaceRoot(tabletContainer)
-            }
-
-            is TabletTabsVC -> if (!nowWide) {
-                val transfer = currentContainer.exportStacks()
-                val phoneContainer = PhoneTabsVC(this)
-                phoneContainer.adoptStacksBeforeSetup(transfer)
-                navigationControllers.first().replaceRoot(phoneContainer)
-            }
-
-            else -> {}
+        if (currentContainer is BaseTabsVC && nowWide != (currentContainer is TabletTabsVC)) {
+            val transfer = currentContainer.exportStacks()
+            val nextContainer = if (nowWide) TabletTabsVC(this) else PhoneTabsVC(this)
+            nextContainer.adoptStacksBeforeSetup(transfer)
+            navigationControllers.first().replaceRoot(nextContainer)
+            nextContainer.adoptPendingStacks()
         }
 
         // Re-layout any presented navs (bottom sheet <-> centered window, PreferredFullScreen, dim
@@ -355,7 +346,8 @@ class MainWindow :
         ) {
             // Permission already granted
             AirPushNotifications.register(subscribePreviousAccountsIfEmpty = false)
-        } else {
+        } else if (!shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+            // The rationale holds once the user has declined the request, and then only Notifications & Sounds asks
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) { _, grantResults ->
                 if (grantResults.isNotEmpty() &&
                     grantResults[0] == PackageManager.PERMISSION_GRANTED

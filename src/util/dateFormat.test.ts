@@ -2,7 +2,7 @@ import type { LangCode } from '../global/types';
 import type { LangFn } from './langProvider';
 
 import {
-  DAY, formatDuration, formatRelativeDays, formatRelativeHumanDateTime, HOUR, MINUTE, SECOND,
+  DAY, formatDuration, formatRelativeDays, formatRelativeHumanDateTime, formatTimeOrShortDay, HOUR, MINUTE, SECOND,
 } from './dateFormat';
 
 describe('formatDuration', () => {
@@ -105,5 +105,24 @@ describe('formatRelativeHumanDateTime', () => {
     ['it', '1\u00A0giorno 2\u00A0ore 1\u00A0minuto'],
   ])('preserves the existing duration text in %s', (langCode, expected) => {
     expect(formatRelativeHumanDateTime(langCode, now + DAY + 2 * HOUR + MINUTE)).toBe(expected);
+  });
+});
+
+describe('formatTimeOrShortDay', () => {
+  const now = new Date(2026, 11, 10, 9, 0).getTime();
+  beforeEach(() => jest.useFakeTimers({ now }));
+  afterEach(() => jest.useRealTimers());
+
+  it('shows the time of an activity made today', () => {
+    expect(formatTimeOrShortDay('en', new Date(2026, 11, 10, 1, 5).getTime())).toBe('01:05');
+  });
+
+  it('shows the time of an activity made yesterday within the last twelve hours', () => {
+    expect(formatTimeOrShortDay('en', new Date(2026, 11, 9, 21, 18).getTime())).toBe('21:18');
+  });
+
+  it('shows the day of an older activity, with the year only for another year', () => {
+    expect(formatTimeOrShortDay('en', new Date(2026, 11, 9, 20, 59).getTime())).toBe('Dec 9');
+    expect(formatTimeOrShortDay('en', new Date(2025, 11, 9, 21, 18).getTime())).toBe('Dec 9, 2025');
   });
 });

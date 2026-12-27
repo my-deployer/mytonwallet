@@ -8,13 +8,11 @@ import WalletCore
 public final class QuantumProtectionVC: SettingsBaseVC {
 
     private let accountContext: AccountContext
-    private let isOpenedFromBanner: Bool
     private var hostingController: UIHostingController<QuantumProtectionView>?
 
-    public init(accountContext: AccountContext, isOpenedFromBanner: Bool = false) {
+    public init(accountContext: AccountContext) {
         // The prepared record belongs to one wallet, so the screen must not follow an account switch
         self.accountContext = AccountContext(accountId: accountContext.accountId)
-        self.isOpenedFromBanner = isOpenedFromBanner
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -27,7 +25,7 @@ public final class QuantumProtectionVC: SettingsBaseVC {
         navigationItem.title = lang("Quantum Readiness")
         navigationItem.titleView = makeTitleView()
         hostingController = addHostingController(
-            QuantumProtectionView(accountContext: accountContext, isOpenedFromBanner: isOpenedFromBanner),
+            QuantumProtectionView(accountContext: accountContext),
             constraints: .fill
         )
         view.backgroundColor = .air.groupedBackground

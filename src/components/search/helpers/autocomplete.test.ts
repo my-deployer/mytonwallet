@@ -1,24 +1,9 @@
-import type { ApiPerpsMarketAsset } from '../../../api/types';
-import type { UserSwapToken } from '../../../global/types';
-import type { LangFn } from '../../../util/langProvider';
 import type { SearchResult } from '../types';
 
+import { makeSearchMarket, makeSearchToken, searchLang as lang } from '../../../../tests/helpers/search';
 import { buildSearchAutocomplete } from './autocomplete';
 
-const lang = ((key: string) => key) as unknown as LangFn;
-
-const TONCOIN: UserSwapToken = {
-  tokenId: 'ton:native',
-  name: 'Toncoin',
-  symbol: 'TON',
-  chain: 'ton',
-  amount: 0n,
-  price: 0,
-  priceUsd: 0,
-  decimals: 9,
-  totalValue: '0',
-  isPopular: false,
-};
+const TONCOIN = makeSearchToken('ton:native', { name: 'Toncoin', symbol: 'TON' });
 
 describe('buildSearchAutocomplete', () => {
   it('completes the start of the title with its rest and the label of the result kind', () => {
@@ -67,7 +52,7 @@ describe('buildSearchAutocomplete', () => {
   it('completes a wallet of someone else to the title of its row, labeled Open Wallet', () => {
     expect(buildSearchAutocomplete(lang, {
       kind: 'externalWallet',
-      chain: 'ton',
+      chains: ['ton'],
       address: 'UQ-korenskoy',
       addressName: 'korenskoy.ton',
       domain: 'korenskoy.ton',
@@ -75,18 +60,18 @@ describe('buildSearchAutocomplete', () => {
 
     // The row is titled by the name of the owner, which the typed domain does not start
     expect(buildSearchAutocomplete(lang, {
-      kind: 'externalWallet', chain: 'ton', address: 'UQ-durov', addressName: 'Pavel Durov', domain: 'wolf.t.me',
+      kind: 'externalWallet', chains: ['ton'], address: 'UQ-durov', addressName: 'Pavel Durov', domain: 'wolf.t.me',
     }, 'wolf.t.m')).toBeUndefined();
   });
 
   it('labels the action for a complete address of an unnamed wallet', () => {
     const address = `UQ${'A'.repeat(46)}`;
-    expect(buildSearchAutocomplete(lang, { kind: 'externalWallet', chain: 'ton', address }, address))
+    expect(buildSearchAutocomplete(lang, { kind: 'externalWallet', chains: ['ton'], address }, address))
       .toMatchObject({ rest: '', label: 'Open Wallet' });
   });
 
   it('completes a Futures market to its name, and to its ticker without a name, labeled with Open', () => {
-    const market = { id: 'hyperliquid:hl:BTC', symbol: 'BTC' } as ApiPerpsMarketAsset;
+    const market = makeSearchMarket('hyperliquid:hl:BTC', 'BTC');
 
     const namedMarket = { ...market, displayName: 'Bitcoin' };
 
@@ -101,7 +86,7 @@ describe('buildSearchAutocomplete', () => {
 });
 
 function makeApp(name: string): SearchResult {
-  return { kind: 'app', url: 'https://app.example', name };
+  return { kind: 'app', url: 'https://app.example', name, pageUrls: ['https://app.example'] };
 }
 
 function makeSite(title: string): SearchResult {

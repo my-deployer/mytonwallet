@@ -59,6 +59,8 @@ export const IS_BIOMETRIC_AUTH_SUPPORTED = Boolean(
   !IS_TELEGRAM_APP && window.navigator.credentials && (!IS_ELECTRON || IS_MAC_OS),
 );
 export const CAN_AUTHENTICATE_WITH_BIOMETRIC_ONLY = IS_BIOMETRIC_AUTH_SUPPORTED;
+// Touch ID on desktop is tied to one Mac, so turning it on keeps the passcode that unlocks the wallet on another
+export const DOES_BIOMETRICS_REPLACE_PASSCODE = CAN_AUTHENTICATE_WITH_BIOMETRIC_ONLY && !IS_ELECTRON;
 export const IS_DAPP_SUPPORTED = IS_EXTENSION || IS_ELECTRON;
 export const IS_VIEW_TRANSITION_SUPPORTED = typeof document.startViewTransition === 'function';
 

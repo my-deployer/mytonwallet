@@ -37,6 +37,7 @@ for (const path of [
   '.github/workflows/test.yml',
   'tests/init.ts', 'tests/staticFileMock.js', 'patches/a.patch', 'src/lib/tlottie/__mocks__/TLottie.ts',
   'mobile/__mocks__/axios.js', 'dev/locales/buildDefault.js', 'dev/locales/convertI18nYamlToJson.js',
+  'dev/locales/agentSnowPhrases.js',
 ]) {
   test(`a change to ${path} runs every test`, () => {
     assert.deepEqual(pickJestRun(['src/util/url.ts', path], ALWAYS_PRESENT), { mode: 'full', reason: path });
@@ -59,6 +60,10 @@ test('a file a test reads as text runs that test', () => {
     'mobile/android/air/SubModules/WalletCore/src/main/java/io/mywallet/app_air/walletcore/moshi/api/ApiUpdate.kt',
   ];
   assert.deepEqual(pickJestRun(paths, ALWAYS_PRESENT), { mode: 'related', files: ['tests/featureFlagsRegistry.test.ts'] });
+  assert.deepEqual(
+    pickJestRun(['.github/workflows/package-and-publish.yml', 'public/electron-entitlements.mac.plist'], ALWAYS_PRESENT),
+    { mode: 'related', files: ['src/electron/config.test.ts'] },
+  );
   assert.deepEqual(pickJestRun(['src/api/types/updates.ts'], ALWAYS_PRESENT), {
     mode: 'related',
     files: ['tests/featureFlagsRegistry.test.ts', 'src/headless/buildEnv.test.ts', 'src/api/types/updates.ts'],

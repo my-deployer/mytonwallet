@@ -26,7 +26,7 @@ struct DeeplinkParserTests {
     }
 
     /// The share link of a news item carries its ID and language in a fixed order and opens its discussion. The tests
-    /// run as the main flavor: `IS_GRAM_WALLET` follows the bundle identifier.
+    /// run as the main flavor: `IS_GRAMWALLET` follows the bundle identifier.
     @Test(arguments: ["ru", "en"])
     func agentNewsShareLinkOpensTheNewsDiscussion(lang: String) throws {
         let url = ExplorerHelper.makeAgentNewsShareUrl(eventId: 307, lang: lang)
@@ -68,14 +68,126 @@ struct DeeplinkParserTests {
         #expect(stateInit == nil)
     }
 
+    /// The app finds the token or refuses the link with a message
     @Test(arguments: [
-        "mtw://send/ton:invalid-recipient?token=gram&amount=3000000000",
-        "mtw://send/unsupported:?token=gram&amount=3000000000",
-        "mtw://send/ton?token=gram&amount=3000000000",
+        ("mtw://send/ton:invalid-recipient?token=gram&amount=3000000000", "ton:invalid-recipient"),
+        ("mtw://send/unsupported:?token=gram&amount=3000000000", "unsupported:"),
+        ("mtw://send/ton?token=gram&amount=3000000000", "ton"),
     ])
-    func rejectsInvalidSendForm(value: String) throws {
+    func readsSendTargetWithoutValidRecipientAsToken(value: String, identifier: String) throws {
+        try expectTokenAction(value, .send, identifier)
+    }
+
+    @Test(arguments: ["send", "receive", "fund", "buy", "sell", "swap", "stake", "long", "short"])
+    func parsesTokenActionInBothOrders(name: String) throws {
+        let action = try #require(Deeplink.TokenAction(rawValue: name))
+        for link in ["mtw://\(name)/usdt", "https://my.tt/\(name)/usdt", "mtw://token/usdt/\(name)", "https://my.tt/token/usdt/\(name)/"] {
+            try expectTokenAction(link, action, "usdt")
+        }
+    }
+
+    @Test(arguments: [
+        ("https://my.tt/send/ton%3Ausdt", Deeplink.TokenAction.send, "ton:usdt"),
+        ("https://my.tt/send/ton:USD%E2%82%AE", .send, "ton:USD₮"),
+        ("https://my.tt/send/TON:USDT", .send, "TON:USDT"),
+        ("mtw://buy/tron:usdt", .buy, "tron:usdt"),
+        ("mtw://sell/ton:native", .sell, "ton:native"),
+        ("mtw://swap/usdt?in=trx&out=toncoin", .swap, "usdt"),
+        ("mtw://token/ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs/send", .send,
+         "ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"),
+        ("https://my.tt/fund/base:eth?utm_source=partner", .fund, "base:eth"),
+    ])
+    func keepsTheTokenOfATokenActionAsWritten(link: String, action: Deeplink.TokenAction, identifier: String) throws {
+        try expectTokenAction(link, action, identifier)
+    }
+
+    @Test(arguments: [
+        "mtw://send/TON:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
+        "https://my.tt/send/ton%3AEQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
+    ])
+    func readsSendTargetWithAddressAsRecipient(value: String) throws {
         let url = try #require(URL(string: value))
+        guard case .send(chain: .ton, address: let address, amount: nil, comment: nil, binaryPayload: nil, tokenId: nil,
+                         stateInit: nil) = Deeplink(url: url) else {
+            Issue.record("Expected send deeplink")
+            return
+        }
+        #expect(address == "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs")
+    }
+
+    @Test
+    func keepsLinksWithoutTokenAction() throws {
+        func parse(_ value: String) throws -> Deeplink? {
+            Deeplink(url: try #require(URL(string: value)))
+        }
+
+        for link in ["mtw://receive", "https://my.tt/receive/", "mtw://fund", "https://my.tt/fund"] {
+            guard case .receive = try parse(link) else { Issue.record("Expected receive deeplink"); continue }
+        }
+        guard case .stake = try parse("mtw://stake") else { Issue.record("Expected stake deeplink"); return }
+        guard case .swap(let from, let to, let amountIn) = try parse("mtw://swap?in=toncoin&amountIn=1") else {
+            Issue.record("Expected swap deeplink")
+            return
+        }
+        #expect(from == TONCOIN_TOKEN_ID)
+        #expect(to == nil)
+        #expect(amountIn == 1)
+        guard case .tokenAddress(chain: .ton, tokenAddress: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs")
+            = try parse("mtw://token/ton/EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs") else {
+            Issue.record("Expected token address deeplink")
+            return
+        }
+        for link in ["mtw://buy", "mtw://sell/", "mtw://long", "https://my.tt/short", "mtw://buy/usdt/extra"] {
+            #expect(try parse(link) == nil)
+        }
+    }
+
+    @Test
+    func leavesTransferToTheTonStandard() throws {
+        let url = try #require(URL(string: "https://my.tt/transfer/usdt"))
         #expect(Deeplink(url: url) == nil)
+        #expect(Deeplink.TokenAction(rawValue: "transfer") == nil)
+    }
+
+    /// A legacy ID, such as `arb`, goes before a ticker
+    @Test(arguments: [
+        ("https://my.tt/token/arb", "arbitrum:native"),
+        ("https://my.tt/token/gram", "gram"),
+        ("https://my.tt/token/ton%3AUSDT", "ton:USDT"),
+        ("https://my.tt/token/ton:native", "ton:native"),
+    ])
+    func parsesTokenLink(value: String, reference: String) throws {
+        let url = try #require(URL(string: value))
+        guard case .tokenId(let tokenId) = Deeplink(url: url) else {
+            Issue.record("Expected token deeplink")
+            return
+        }
+        #expect(tokenId == reference)
+    }
+
+    @Test(arguments: [
+        (ApiToken.TONCOIN, "https://my.tt/token/ton:native"),
+        (ApiToken.TON_USDT, "https://my.tt/token/ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"),
+    ])
+    func shareLinkOpensTheToken(token: ApiToken, link: String) throws {
+        #expect(token.shareLink == link)
+
+        let url = try #require(URL(string: token.shareLink))
+        guard case .tokenId(let tokenId) = Deeplink(url: url) else {
+            Issue.record("Expected token deeplink")
+            return
+        }
+        #expect(tokenId == token.tokenId)
+    }
+
+    private func expectTokenAction(_ link: String, _ action: Deeplink.TokenAction, _ identifier: String) throws {
+        let url = try #require(URL(string: link))
+        guard case .tokenAction(let parsedAction, let parsedIdentifier) = Deeplink(url: url) else {
+            Issue.record("Expected token action deeplink from \(link)")
+            return
+        }
+        #expect(parsedAction == action)
+        #expect(parsedIdentifier == identifier)
     }
 
     @Test(arguments: [
@@ -99,6 +211,21 @@ struct DeeplinkParserTests {
         let deeplink = try #require(Deeplink(url: url))
         guard case .mintCard = deeplink else {
             Issue.record("Expected mint card deeplink")
+            return
+        }
+    }
+
+    @Test(arguments: [
+        "mtw://futures",
+        "mtw://futures/",
+        "https://my.tt/futures",
+        "http://go.mytonwallet.org/futures?utm_source=promotion",
+    ])
+    func parsesFuturesDeeplink(value: String) throws {
+        let url = try #require(URL(string: value))
+        let deeplink = try #require(Deeplink(url: url))
+        guard case .futures = deeplink else {
+            Issue.record("Expected futures deeplink")
             return
         }
     }
@@ -308,6 +435,22 @@ struct DeeplinkParserTests {
         #expect(recipient == nil)
         #expect(comment == nil)
     }
+
+    @Test
+    func parsesE2EYearRecapDateDeeplink() throws {
+        let url = try #require(URL(string: "mtw://e2e-year-recap-date?date=2026-12-26"))
+        let deeplink = try #require(Deeplink(url: url))
+
+        guard case .e2eYearRecapDate(let date) = deeplink else {
+            Issue.record("Expected e2eYearRecapDate deeplink")
+            return
+        }
+
+        let day = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        #expect(day.year == 2026)
+        #expect(day.month == 12)
+        #expect(day.day == 26)
+    }
     #endif
 
     @Test
@@ -324,6 +467,11 @@ struct DeeplinkParserTests {
         "mtw://e2e-scan-result?data=",
         "https://my.tt/e2e-scan-result?data=EQabc",
         "https://my.tt/e2e-send-token?token=toncoin",
+        "https://my.tt/e2e-fake-ledger",
+        "mtw://e2e-year-recap-date",
+        "mtw://e2e-year-recap-date?date=",
+        "mtw://e2e-year-recap-date?date=tomorrow",
+        "https://my.tt/e2e-year-recap-date?date=2026-12-26",
     ])
     func rejectsInvalidE2EDeeplink(value: String) throws {
         let url = try #require(URL(string: value))

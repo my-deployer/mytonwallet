@@ -39,7 +39,7 @@ struct AccountInfo {
     
     var tintColor: Color { Color(getAccentColorByIndex(palletteSettingsViewModel.currentColorId)) }
     
-    var accountCardsById: [String: AccountMwCards] = [:]
+    var accountCardsById: [String: AccountMyWalletCards] = [:]
     
     let palletteSettingsViewModel: PaletteSettingsViewModel
     var accountObservation: ObserveToken?
@@ -59,11 +59,11 @@ struct AccountInfo {
         }
     }
     
-    func getAccountCards(accountId: String) -> AccountMwCards {
+    func getAccountCards(accountId: String) -> AccountMyWalletCards {
         if let accountCards = accountCardsById[accountId] {
             return accountCards
         } else {
-            let accountCards = AccountMwCards(accountId: accountId)
+            let accountCards = AccountMyWalletCards(accountId: accountId)
             accountCardsById[accountId] = accountCards
             return accountCards
         }
@@ -74,7 +74,7 @@ struct AccountInfo {
     }
     
     func selectCard(_ card: ApiNft?) {
-        log.info("cardBackground.customizeSelect accountId=\(selectedAccountId, .public) nftAddress=\(card?.address as Any, .public) nftChain=\(card?.chain.rawValue as Any, .public) nftMwId=\(card?.metadata?.mtwCardId as Any, .public)")
+        log.info("cardBackground.customizeSelect accountId=\(selectedAccountId, .public) nftAddress=\(card?.address as Any, .public) nftChain=\(card?.chain.rawValue as Any, .public) nftCardId=\(card?.metadata?.mtwCardId as Any, .public)")
         withAnimation {
             accountSettings.for(accountId: selectedAccountId).setBackgroundNft(card)
         }
@@ -87,7 +87,7 @@ struct AccountInfo {
 
 
 @Perceptible @MainActor
-final class AccountMwCards: WalletCoreData.EventsObserver, Sendable {
+final class AccountMyWalletCards: WalletCoreData.EventsObserver, Sendable {
     
     let accountId: String
 
@@ -102,11 +102,11 @@ final class AccountMwCards: WalletCoreData.EventsObserver, Sendable {
         self.accountId = accountId
         @PerceptionIgnored
         @Dependency(\.nftStore) var nftStore
-        cards = nftStore.getAccountMwCards(accountId: accountId)
+        cards = nftStore.getAccountMyWalletCards(accountId: accountId)
         Task {
             try await Api.fetchNftsFromCollection(
                 accountId: accountId,
-                collection: .mwCardsCollection,
+                collection: .mywalletCardsCollection,
             )
         }
         WalletCoreData.add(eventObserver: self)
@@ -117,7 +117,7 @@ final class AccountMwCards: WalletCoreData.EventsObserver, Sendable {
         case .nftsChanged(let accountId):
             if accountId == self.accountId {
                 withAnimation {
-                    cards = nftStore.getAccountMwCards(accountId: accountId)
+                    cards = nftStore.getAccountMyWalletCards(accountId: accountId)
                 }
             }
         default:

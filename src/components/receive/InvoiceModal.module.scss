@@ -1,0 +1,30 @@
+@use "../../styles/mixins";
+
+@use "./modalContent";
+
+.headerWithSwitcher {
+  position: relative;
+}
+
+.accountPill {
+  position: absolute;
+  z-index: 1;
+  // Mirrors the 0.5625rem offset of other modals, shifted by the header's safe-area padding
+  top: calc(max(var(--safe-area-top), 1rem) - 0.4375rem);
+  inset-inline-start: 0.5625rem;
+}
+
+.content {
+  scrollbar-gutter: stable;
+  flex-grow: 1;
+  padding: 1rem;
+  background-color: var(--color-background-window);
+
+  @include modalContent.layout;
+
+  @include mixins.adapt-padding-to-scrollbar(1rem);
+}
+
+.invoiceComment {
+  margin: 0.25rem 0 1.25rem;
+}

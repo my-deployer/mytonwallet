@@ -146,6 +146,12 @@ open class WViewController: UIViewController {
         navigationController?.popViewController(animated: true)
     }
     
+    /// How far up from its bottom the background of `addCustomNavigationBarBackground` fades out, unless the screen
+    /// gives it another height
+    public static var customNavigationBarBackgroundEdgeSize: CGFloat {
+        if #available(iOS 26.0, *) { 64 } else { 28 }
+    }
+
     @discardableResult
     public func addCustomNavigationBarBackground(
         color: UIColor?,
@@ -161,13 +167,10 @@ open class WViewController: UIViewController {
         let bottomExtension: CGFloat = 18
         let topOverscan: CGFloat = 20
         let alpha: CGFloat
-        let defaultMaxEdgeSize: CGFloat
         
         if #available(iOS 26.0, *) {
-            defaultMaxEdgeSize = 64
             alpha = 0.85
         } else {
-            defaultMaxEdgeSize = 28
             alpha = 0.95
         }
         
@@ -175,7 +178,7 @@ open class WViewController: UIViewController {
             content: color ?? .air.sheetBackground,
             alpha: alpha,
             topOverscan: topOverscan,
-            maxEdgeSize: maxEdgeSize ?? defaultMaxEdgeSize
+            maxEdgeSize: maxEdgeSize ?? Self.customNavigationBarBackgroundEdgeSize
         )
         customBackground.translatesAutoresizingMaskIntoConstraints = false
         customNavigationBarBackgrounds.removeAll { $0.view == nil }
@@ -258,6 +261,8 @@ open class WViewController: UIViewController {
     
     public func addBottomButton(bottomConstraint: Bool = true, horizontalInset: CGFloat = 16) -> WButton {
         let button = WButton(style: .primary)
+        // Content scrolls under the floating button, so a disabled one stays opaque over the sheet
+        button.surfaceColor = .air.sheetBackground
         self.bottomButton = button
         button.translatesAutoresizingMaskIntoConstraints = false
         // Hit-testing skips a disabled control, so without the shield a tap on the disabled button reaches the content under it

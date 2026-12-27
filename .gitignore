@@ -1,6 +1,7 @@
 node_modules
 dist
 dist-electron
+dist-electron-native
 dist-multisend
 dist-push
 dist-air
@@ -10,10 +11,10 @@ dist-agent
 dist-headless
 dist-agents
 *.LICENSE.txt
-MyTonWallet-chrome.zip
-MyTonWallet-firefox.zip
-MyTonWallet-firefox-sources.tgz
-MyTonWallet-opera.zip
+MyWallet-chrome.zip
+MyWallet-firefox.zip
+MyWallet-firefox-sources.tgz
+MyWallet-opera.zip
 .cache
 .env*
 !.env.example
@@ -31,6 +32,7 @@ test-results
 trash/
 coverage/
 src/i18n/en.json
+src/i18n/agentSnowPhrases.json
 notarization-error.log
 .patch-version
 bundle-stats-reference.json
@@ -38,7 +40,7 @@ mobile/ios/buildServer.json
 mobile/ios/Air/scripts/strings/.venv
 mobile/ios/App/App/Resources/Localizable.xcstrings
 mobile/ios/App/AirWidget/Localizable.xcstrings
-mobile/ios/App/App/Resources/MyTonWalletPreview/GoogleService-Info.plist
+mobile/ios/App/App/Resources/MyWalletPreview/GoogleService-Info.plist
 mobile/plugins/native-enclave/android/build/
 AGENTS.md
 .agent/tasks

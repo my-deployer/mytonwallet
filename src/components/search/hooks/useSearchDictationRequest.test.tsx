@@ -7,17 +7,14 @@ import { callApi } from '../../../api';
 import useSearchDictationRequest from './useSearchDictationRequest';
 
 jest.mock('../../../api', () => ({ callApi: jest.fn() }));
-const mockOpenSearch = jest.fn();
-jest.mock('../../../global', () => ({
-  ...jest.requireActual('../../../global'),
-  getActions: () => ({ openSearch: mockOpenSearch }),
-}));
 jest.mock('../../agent/helpers/dictationSupport', () => ({
   getIsAgentDictationSupported: () => true,
 }));
 
 // Teact renders state changes on the next frame, and the effects of that render may change the state for one more
 const FRAME_MS = 60;
+// The drag zones follow the field for this long after the search opens
+const FOLLOW_LOOP_DURATION_MS = 600;
 
 const callApiMock = jest.mocked(callApi);
 
@@ -44,7 +41,6 @@ describe('useSearchDictationRequest', () => {
   beforeEach(() => {
     root = document.createElement('div');
     document.body.appendChild(root);
-    mockOpenSearch.mockReset();
     callApiMock.mockReset();
     callApiMock.mockResolvedValue(true);
   });
@@ -65,16 +61,6 @@ describe('useSearchDictationRequest', () => {
     expect(request.isAvailable).toBe(true);
   });
 
-  it('opens the closed search and keeps the request for the recording', async () => {
-    await renderHarness(false);
-
-    request.requestStart();
-    await renderHarness(true);
-
-    expect(mockOpenSearch).toHaveBeenCalledTimes(1);
-    expect(request.isStartRequested).toBe(true);
-  });
-
   it('drops a request that is left when the search closes', async () => {
     await renderHarness(true);
     request.requestStart();
@@ -83,7 +69,6 @@ describe('useSearchDictationRequest', () => {
 
     await renderHarness(false);
 
-    expect(mockOpenSearch).not.toHaveBeenCalled();
     expect(request.isStartRequested).toBe(false);
   });
 
@@ -98,8 +83,7 @@ describe('useSearchDictationRequest', () => {
 
     dispatchPointer(microphone, 'pointerdown', 478);
     await waitForCondition(() => Boolean(request.hold));
-    // The follow loop of the search opening has ended, so only the viewport change can move the drag zones
-    await pause(600);
+    await pause(FOLLOW_LOOP_DURATION_MS);
 
     fieldLeft = 0;
     window.dispatchEvent(new Event('resize'));

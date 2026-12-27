@@ -1,22 +1,24 @@
-import nacl from 'tweetnacl';
-
 import type { LangCode, Theme } from '../../global/types';
 import type { StorageKey } from '../storages/types';
 import type { ApiAnyDisplayError, ApiBaseCurrency, ApiChain } from '../types';
 
 import {
-  APP_ENV, APP_VERSION, IS_ANDROID_DIRECT, IS_EXTENSION, IS_GRAM_WALLET,
+  APP_ENV, APP_VERSION, IS_AIR_APP, IS_ANDROID_DIRECT, IS_EXTENSION, IS_GRAMWALLET,
 } from '../../config';
 import { setIsAppFocused } from '../../util/focusAwareDelay';
-import { getLogs, logDebugError } from '../../util/logs';
+import { getLogs as getStoredLogs, logDebugError } from '../../util/logs';
 import { getOnRampAddressByChain } from '../../util/rampCurrencies';
 import { pause } from '../../util/schedulers';
 import chains from '../chains';
-import { BACKEND_AUTH_SIGN_MESSAGE, buildBackendAuthToken } from '../chains/ton/backendAuth';
+import { buildBackendAuthToken } from '../chains/ton/backendAuth';
 import { fetchStoredAccounts, fetchStoredWallet, updateStoredWallet } from '../common/accounts';
 import { callBackendGet } from '../common/backend';
+import { getIsTinyAsrEnabled } from '../common/cache';
+import { getHyperliquidInfoUsage } from '../common/hyperliquidInfo';
+import { prepareTinyAsr } from '../common/other';
 import { hexToBytes } from '../common/utils';
 import { SEC } from '../constants';
+import { getEnvironment } from '../environment';
 import { handleServerError } from '../errors';
 import { confirmLegacyCoreMigration as confirmLegacyCoreMigrationInStorage } from '../migrations/legacyCore';
 import { storage } from '../storages';
@@ -35,20 +37,6 @@ function requireReceiveGradientSvgs() {
   }
 
   throw new Error('Receive backgrounds are not supported in this build');
-}
-
-export function isBackendAuthTokenValid(authToken: string, publicKey: string) {
-  try {
-    const signature = new Uint8Array(Buffer.from(authToken, 'base64'));
-
-    if (signature.length !== nacl.sign.signatureLength || Buffer.from(signature).toString('base64') !== authToken) {
-      return false;
-    }
-
-    return nacl.sign.detached.verify(BACKEND_AUTH_SIGN_MESSAGE, signature, hexToBytes(publicKey));
-  } catch {
-    return false;
-  }
 }
 
 export async function getBackendAuthToken(accountId: string, enclaveToken: string) {
@@ -99,41 +87,64 @@ export function ping() {
 }
 
 export function confirmLegacyCoreMigration() {
-  if (!IS_EXTENSION || !IS_GRAM_WALLET) {
+  if (!IS_EXTENSION || !IS_GRAMWALLET) {
     throw new Error('Legacy Core Wallet migration is unavailable in this build');
   }
   return confirmLegacyCoreMigrationInStorage();
 }
 
 export { getStoredBackendAuthToken } from '../common/backendAuth';
-export { setIsAppFocused, getLogs };
+export { setIsAppFocused };
+
+export function getLogs(): ReturnType<typeof getStoredLogs> {
+  const logs = getStoredLogs();
+  if (process.env.NO_EXTRA_FEATURES !== '1') {
+    return [...logs, {
+      time: Date.now(), level: 'debug', message: 'Hyperliquid /info totals',
+      args: [JSON.stringify(getHyperliquidInfoUsage())],
+    }];
+  }
+  return logs;
+}
+
+export function setBaseCurrency(currency: ApiBaseCurrency) {
+  getEnvironment().baseCurrency = currency;
+}
 
 export function getLangCode() {
   return storage.getItem('langCode') as Promise<LangCode | undefined>;
 }
 
-export function setLangCode(langCode: LangCode) {
-  return storage.setItem('langCode', langCode);
+export async function setLangCode(langCode: LangCode) {
+  getEnvironment().langCode = langCode;
+  await storage.setItem('langCode', langCode);
+  if (IS_AIR_APP || getIsTinyAsrEnabled()) void prepareTinyAsr(langCode).catch(() => undefined);
 }
 
 export async function getMoonpayOnrampUrl({
   chain,
   addressByChain,
+  buyUsdc,
   theme,
   currency,
 }: {
   chain: ApiChain;
   addressByChain?: Partial<Record<ApiChain, string>>;
+  buyUsdc?: string;
   theme: Theme;
   currency: ApiBaseCurrency;
 }) {
   try {
-    return await callBackendGet<{ url: string }>('/onramp-url', {
+    const result = await callBackendGet<{ url: string; buyUsdc?: string }>('/onramp-url', {
       chain,
+      buyUsdc,
       addressByChain: addressByChain && JSON.stringify(getOnRampAddressByChain(addressByChain)),
       theme,
       currency: currency.toLowerCase(),
     });
+    // A server predating targeted purchases returns a generic ETH checkout.
+    if (buyUsdc && result.buyUsdc !== buyUsdc) throw new Error('USDC purchase unavailable');
+    return result;
   } catch (err) {
     logDebugError('getMoonpayOnrampUrl', err);
 

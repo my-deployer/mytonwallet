@@ -7,6 +7,13 @@ import java.math.BigDecimal
 
 object TronConfig : MBlockchainConfig {
 
+    override val isLedgerSupported = true
+
+    override val ledgerAppNames = mapOf(
+        MBlockchainNetwork.MAINNET to "Tron",
+        MBlockchainNetwork.TESTNET to "Tron"
+    )
+
     override val usdtTokenId = mapOf(
         MBlockchainNetwork.MAINNET to TRON_USDT_TOKEN_ID,
         MBlockchainNetwork.TESTNET to TRON_USDT_TESTNET_TOKEN_ID

@@ -6,7 +6,7 @@ import { pause } from '../../util/schedulers';
 
 import useFlag from '../../hooks/useFlag';
 
-import Menu from './Menu';
+import Menu, { getIsAnyMenuOpen } from './Menu';
 
 jest.mock('../../hooks/useLang', () => ({
   __esModule: true,
@@ -76,6 +76,27 @@ describe('Menu', () => {
 
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onScreenEscape).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells whether a menu is open anywhere, for what is not to open over one', async () => {
+    TeactDOM.render(<MenuHost onClose={jest.fn()} />, root);
+    await pause(20);
+    expect(getIsAnyMenuOpen()).toBe(false);
+
+    openMenu();
+    await pause(20);
+    expect(getIsAnyMenuOpen()).toBe(true);
+
+    pressEscape();
+    await pause(20);
+    expect(getIsAnyMenuOpen()).toBe(false);
+
+    // A menu that goes from the screen while open is open no more
+    openMenu();
+    await pause(20);
+    TeactDOM.render(undefined, root);
+    await pause(20);
+    expect(getIsAnyMenuOpen()).toBe(false);
   });
 });
 

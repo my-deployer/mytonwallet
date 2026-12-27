@@ -19,7 +19,7 @@ import {
   updateCurrentSignature,
   updateSettings,
 } from '../../reducers';
-import { updateTokenInfo } from '../../reducers/tokens';
+import { addFetchedToken, updateTokenInfo } from '../../reducers/tokens';
 import {
   selectAccount,
   selectAccountState,
@@ -127,7 +127,7 @@ addActionHandler('importToken', async (global, actions, { chain, address }) => {
   });
   setGlobal(global);
 
-  const token = await loadTokenToTokenInfo(accountId, chain, address, IMPORT_TOKEN_PAUSE);
+  const token = await loadTokenToTokenInfo(accountId, chain, address);
   global = getGlobal();
 
   if (isErrorTransferResult(token)) {
@@ -160,10 +160,6 @@ addActionHandler('importToken', async (global, actions, { chain, address }) => {
   setGlobal(global);
 });
 
-addActionHandler('loadTokenByAddress', async (global, actions, { chain, address }) => {
-  await loadTokenToTokenInfo(selectCurrentAccountId(global)!, chain, address);
-});
-
 addActionHandler('resetImportToken', (global) => {
   global = updateSettings(global, {
     importToken: {
@@ -176,7 +172,7 @@ addActionHandler('resetImportToken', (global) => {
 });
 
 /** Puts the token of a contract into `tokenInfo` with a zero price, unless it is there already */
-async function loadTokenToTokenInfo(accountId: string, chain: ApiChain, address: string, fetchPauseMs?: number) {
+async function loadTokenToTokenInfo(accountId: string, chain: ApiChain, address: string) {
   const tokenId = await callApi('buildTokenId', chain, address);
   // A transport error is a failed load, as with the token itself
   if (!tokenId) return undefined;
@@ -185,10 +181,10 @@ async function loadTokenToTokenInfo(accountId: string, chain: ApiChain, address:
   if (knownToken) return knownToken;
 
   const token = await callApi('fetchToken', accountId, chain, address);
-  if (fetchPauseMs) await pause(fetchPauseMs);
+  await pause(IMPORT_TOKEN_PAUSE);
   if (isErrorTransferResult(token)) return token;
 
-  setGlobal(updateTokenInfo(getGlobal(), { [token.tokenId]: { ...token, priceUsd: 0, percentChange24h: 0 } }));
+  setGlobal(addFetchedToken(getGlobal(), token));
 
   return token;
 }
@@ -269,6 +265,7 @@ addActionHandler('addSwapToken', (global, actions, { token }) => {
     tokenAddress: token.tokenAddress,
     keywords: token.keywords,
     isPopular: false,
+    isImported: true,
     priceUsd: token.priceUsd,
   };
 

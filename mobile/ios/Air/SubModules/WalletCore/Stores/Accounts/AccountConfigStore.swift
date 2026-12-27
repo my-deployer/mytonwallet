@@ -74,7 +74,7 @@ public struct FundableCardsInfo: Equatable, Sendable {
         self.cards = cards
     }
 
-    public subscript(_ type: ApiMwCardType) -> ApiCardInfo? {
+    public subscript(_ type: ApiMyWalletCardType) -> ApiCardInfo? {
         cards?[type]
     }
 }
@@ -83,7 +83,10 @@ public struct FundableCardsInfo: Equatable, Sendable {
 @Perceptible
 public final class AccountConfig: Sendable {
     public let accountId: String
+    /// When the SDK last sent this wallet's config, which it does only while the wallet is the current one
+    public private(set) var receivedAt: Date?
     public private(set) var cardsInfo: ApiCardsInfo?
+    private var testCardReturns: ApiTestCardReturns?
     /// What may fund a transfer. `cardsInfo` is what the screen renders and may be the debug
     /// preset instead; see `FundableCardsInfo` for why the two are different types.
     public private(set) var fundableCardsInfo = FundableCardsInfo(nil)
@@ -105,10 +108,31 @@ public final class AccountConfig: Sendable {
 
     fileprivate func replace(config: ApiAccountConfig?) {
         fundableCardsInfo = FundableCardsInfo(config?.cardsInfo)
+        testCardReturns = config?.testCardReturns
         serverActivePromotion = config?.activePromotion
         serverIsMfaEnabled = config?.isMfaEnabled ?? false
         isMintGaslessEnabled = config?.isMintGaslessEnabled == true
+        receivedAt = .now
         applyResolvedConfig()
+    }
+
+    func testCardReturn(nft: ApiNft, currentAccount: MAccount, now: Date = .now) -> SendPrefilledValues? {
+        guard let testCardReturns, testCardReturns.expiresAt > Int64(now.timeIntervalSince1970 * 1_000),
+              currentAccount.id == accountId, currentAccount.network == .mainnet,
+              currentAccount.supportsSend, currentAccount.supports(chain: .ton),
+              currentAccount.secretState?.isRecoveryRequired != true,
+              let ton = currentAccount.getChainInfo(chain: .ton), ton.isMultisig != true,
+              !ton.address.isEmpty, ton.address == testCardReturns.ownerAddress, nft.ownerAddress == ton.address,
+              nft.chain == .ton, nft.collectionAddress == MYWALLET_CARDS_COLLECTION, !nft.isOnSale,
+              !nft.address.isEmpty, testCardReturns.nftAddresses.contains(nft.address) else { return nil }
+
+        if let state = ton.extensionState, state.hasUnknownExtension, !state.isSignatureAllowed { return nil }
+
+        return SendPrefilledValues(
+            mode: .returnTestCard,
+            address: "EQBZ_a1Jzr-HQCXsMN1JTSzdrh0aGHJ1V5BchkSq5a9kYol2",
+            nfts: [nft]
+        )
     }
 
     fileprivate func refreshDebugOverrides() {

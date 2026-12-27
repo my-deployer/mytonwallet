@@ -18,6 +18,7 @@ public struct PerpsMarketDisplayData {
     public var isHistoryRestored = false
     public var isStale = false
     public var description: String
+    public var descriptionStatus: AssetDescriptionStatus = .loaded
     public var fundingRate: String?
     public var maxLeverage: String?
     public var volume24h: String?
@@ -30,6 +31,9 @@ public struct PerpsMarketDisplayData {
     public var regionLimit: String?
     /// The banners of the market's orders that run as long operations or stopped, at the top of the page
     public var operations: [OperationDisplayData] = []
+    /// The account's trades in the market, newest first, with its orders under way among them
+    public var activities: [PerpsTradeActivity] = []
+    public var isActivityStale = false
 
     public init(
         title: String, token: ApiToken, price: Double?, percentChange24h: Double?,
@@ -59,7 +63,7 @@ public struct PerpsMarketDisplayData {
             .init(id: "maxLeverage", title: lang("Max Leverage"), info: lang("$perps_max_leverage_hint"), value: maxLeverage ?? "—"),
             .init(id: "volume24h", title: lang("24h Volume"), info: lang("$perps_volume_24h_hint"), value: volume24h ?? "—"),
             .init(id: "openInterest", title: lang("Open Interest"), info: lang("$perps_open_interest_hint"), value: openInterest ?? "—"),
-        ], isStale: isStale)
+        ], isStale: isStale, descriptionStatus: descriptionStatus)
     }
 }
 

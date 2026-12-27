@@ -1,3 +1,4 @@
+import type { AuthSetup } from '../types';
 import type { CredentialParams } from './webAuthn';
 
 import { EnclaveError } from '../errors';
@@ -9,12 +10,16 @@ const STORAGE_KEY = 'WebAuthnAuth:credentialParams';
 
 export default class WebAuthnAuth extends BaseAuth {
   readonly type = 'biometric';
+  readonly storageKeys = [STORAGE_KEY] as const;
 
-  async setup(_passcode?: string, isLong?: boolean, usageCount?: number) {
+  async setup(_passcode?: string, isLong?: boolean, usageCount?: number): Promise<AuthSetup> {
     try {
-      const keyMaterial = await webAuthn.setup((params) => this.#storeCredentialParams(params));
+      const { params, secret } = await webAuthn.setup();
 
-      return this.setupSession(keyMaterial, isLong, usageCount);
+      return {
+        session: await this.setupSession(secret, isLong, usageCount),
+        entries: [[STORAGE_KEY, JSON.stringify(params)]],
+      };
     } catch (err: any) {
       if (err?.message?.includes('privacy-considerations-client')) {
         throw new Error('Biometric setup failed.');
@@ -28,16 +33,6 @@ export default class WebAuthnAuth extends BaseAuth {
     const keyMaterial = await webAuthn.authorize(credentialParams);
 
     return this.setupSession(keyMaterial, isLong, usageCount);
-  }
-
-  async destroy() {
-    this.clearSession();
-    await this.storage.removeItem(STORAGE_KEY);
-  }
-
-  #storeCredentialParams(credentialParams: CredentialParams) {
-    const credentialParamsJson = JSON.stringify(credentialParams);
-    return this.storage.setItem(STORAGE_KEY, credentialParamsJson);
   }
 
   async #loadCredentialParams(): Promise<CredentialParams> {

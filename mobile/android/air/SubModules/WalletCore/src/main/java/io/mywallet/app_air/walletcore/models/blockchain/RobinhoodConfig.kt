@@ -5,6 +5,8 @@ import java.math.BigDecimal
 
 object RobinhoodConfig : MBlockchainConfig {
 
+    override val isLedgerSupported = true
+
     override val gas = MBlockchain.Gas(
         maxSwap = null,
         maxTransfer = BigDecimal.ZERO,

@@ -114,8 +114,15 @@ public final class AccountContext: Sendable {
         let loadedChains = balancesStore.for(accountId: accountId).byChain
         return !account.supportedChains.isEmpty && account.supportedChains.allSatisfy { loadedChains[$0] != nil }
     }
+    public func hasLoadedBalances(on chain: ApiChain) -> Bool {
+        balancesStore.for(accountId: accountId).byChain[chain] != nil
+    }
     public var nft: ApiNft? {
         accountSettings.for(accountId: accountId).backgroundNft
+    }
+    public func testCardReturn(nftId: String) -> SendPrefilledValues? {
+        guard isCurrent, let nft = nftStore.getNft(accountId: accountId, nftId: nftId)?.nft else { return nil }
+        return config.testCardReturn(nft: nft, currentAccount: accountStore.get(accountId: accountId))
     }
     public var accentColor: UIColor {
         let index = accountSettings.for(accountId: accountId).accentColorIndex

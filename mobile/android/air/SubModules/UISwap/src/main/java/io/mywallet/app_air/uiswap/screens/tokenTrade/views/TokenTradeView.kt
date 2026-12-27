@@ -1,10 +1,7 @@
 package io.mywallet.app_air.uiswap.screens.tokenTrade.views
 
-import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Matrix
-import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -14,7 +11,6 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import androidx.core.animation.doOnEnd
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.core.widget.NestedScrollView
@@ -28,7 +24,6 @@ import io.mywallet.app_air.uicomponents.commonViews.FiatCurrencyIconView
 import io.mywallet.app_air.uicomponents.commonViews.IconView
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
-import io.mywallet.app_air.uicomponents.helpers.CubicBezierInterpolator
 import io.mywallet.app_air.uicomponents.helpers.TokenTagHelper
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.widgets.WButton
@@ -42,12 +37,11 @@ import io.mywallet.app_air.uiswap.screens.swap.views.SwapHintView
 import io.mywallet.app_air.uiswap.screens.tokenTrade.TokenTradeModel
 import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
+import io.mywallet.app_air.walletbasecontext.models.MBaseCurrency
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
-import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 import io.mywallet.app_air.walletcore.stores.TokenStore
-import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
@@ -73,39 +67,27 @@ class TokenTradeView(
 
     private val amountCard = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val cardTopSpacer = View(context)
-    private val conversionLabel = WLabel(context).apply {
+    private val conversionPill = TokenTradeConversionPill(context) {
+        model.toggleUnit()
+        render()
+    }
+    private val networkLabel = WLabel(context).apply {
         setStyle(14f, WFont.Medium)
         setSingleLine()
     }
-    private val conversionIcon = ImageView(context).apply {
-        setImageResource(io.mywallet.app_air.icons.R.drawable.ic_switch_24)
-        scaleType = ImageView.ScaleType.MATRIX
-        imageMatrix = Matrix().apply {
-            setScale(17f.dp / drawable.intrinsicWidth, 19.5f.dp / drawable.intrinsicHeight)
-            postTranslate((-2.5f).dp, (-1.75f).dp)
-        }
-    }
-    private val conversionPill = LinearLayout(context).apply {
+
+    // The pill is weighted so that a long amount gives way to the network
+    private val conversionRow = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(8.dp, 0, 8.dp, 0)
-        contentDescription = LocaleController.getString("Switch Amount Currency")
-        clipToOutline = true
-        // Weighted so that the icon keeps its place while the pill's width animates
-        addView(conversionLabel, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, 1f))
+        addView(conversionPill, LinearLayout.LayoutParams(WRAP_CONTENT, 26.dp, 1f))
         addView(
-            conversionIcon,
-            LinearLayout.LayoutParams(12.dp, 16.dp).apply { marginStart = 4.dp }
+            networkLabel,
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = 8.dp }
         )
-        setOnClickListener {
-            model.toggleUnit()
-            render()
-        }
     }
     val amountField = TokenTradeAmountField(context)
     private var displayedIsTokenAmount: Boolean? = null
-    private var isRollingConversion = false
-    private var conversionWidthAnimator: ValueAnimator? = null
     private val feeLabel = WLabel(context).apply {
         setStyle(14f)
         gravity = Gravity.END
@@ -234,8 +216,11 @@ class TokenTradeView(
 
         amountCard.addView(cardTopSpacer, LinearLayout.LayoutParams(MATCH_PARENT, 80.dp))
         amountCard.addView(
-            conversionPill,
-            LinearLayout.LayoutParams(WRAP_CONTENT, 26.dp).apply { marginStart = 24.dp }
+            conversionRow,
+            LinearLayout.LayoutParams(WRAP_CONTENT, 26.dp).apply {
+                marginStart = 24.dp
+                marginEnd = 24.dp
+            }
         )
         amountCard.addView(
             amountField,
@@ -397,12 +382,8 @@ class TokenTradeView(
         bottomPanel.setBackgroundColor(WColor.Background.color, 32f.dp, 0f)
         methodRipple.backgroundColor = WColor.Background.color
         methodRipple.rippleColor = WColor.BackgroundRipple.color
-        conversionPill.background = GradientDrawable().apply {
-            cornerRadius = 13f.dp
-            setColor(WColor.SecondaryText.color.colorWithAlpha(31))
-        }
-        conversionLabel.setTextColor(WColor.SecondaryText.color)
-        conversionIcon.setColorFilter(WColor.SecondaryText.color)
+        conversionPill.updateTheme()
+        networkLabel.setTextColor(WColor.SecondaryText.color)
         feeLabel.setTextColor(WColor.SecondaryText.color)
         methodTitle.setTextColor(WColor.PrimaryText.color)
         methodAmount.setTextColor(WColor.PrimaryText.color)
@@ -435,75 +416,27 @@ class TokenTradeView(
         }
     }
 
-    // The old conversion rolls up out of the pill and the new one rolls in from below
-    private fun rollConversionLabel() {
-        val distance = conversionPill.height.toFloat()
-        isRollingConversion = true
-        animateConversionWidth(model.conversionText)
-        conversionLabel.animate().cancel()
-        conversionLabel.animate()
-            .translationY(-distance)
-            .setDuration(AnimationConstants.SUPER_QUICK_ANIMATION)
-            .setInterpolator(CubicBezierInterpolator.EASE_IN)
-            .withEndAction {
-                isRollingConversion = false
-                conversionLabel.text = model.conversionText
-                conversionLabel.translationY = distance
-                conversionLabel.animate()
-                    .translationY(0f)
-                    .setDuration(AnimationConstants.VERY_VERY_QUICK_ANIMATION)
-                    .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
-                    .withEndAction(null)
-                    .start()
-            }
-            .start()
-    }
-
-    private fun animateConversionWidth(text: CharSequence?) {
-        val targetWidth = conversionPill.paddingStart + conversionPill.paddingEnd +
-            ceil(conversionLabel.paint.measureText(text?.toString() ?: "")).toInt() +
-            (conversionIcon.layoutParams as LinearLayout.LayoutParams).let {
-                it.width + it.marginStart
-            }
-        val layoutParams = conversionPill.layoutParams
-        conversionWidthAnimator?.cancel()
-        conversionWidthAnimator = ValueAnimator.ofInt(conversionPill.width, targetWidth).apply {
-            duration = AnimationConstants.SUPER_QUICK_ANIMATION +
-                AnimationConstants.VERY_VERY_QUICK_ANIMATION
-            interpolator = CubicBezierInterpolator.EASE_BOTH
-            addUpdateListener {
-                layoutParams.width = it.animatedValue as Int
-                conversionPill.layoutParams = layoutParams
-            }
-            doOnEnd {
-                if (conversionWidthAnimator !== it) return@doOnEnd
-                conversionWidthAnimator = null
-                layoutParams.width = WRAP_CONTENT
-                conversionPill.layoutParams = layoutParams
-            }
-            start()
-        }
-    }
-
     fun render() {
         val switchesUnit = displayedIsTokenAmount.let { it != null && it != model.isTokenAmount }
         displayedIsTokenAmount = model.isTokenAmount
-        if (switchesUnit && conversionPill.isLaidOut && WGlobalStorage.getAreAnimationsActive()) {
-            rollConversionLabel()
-        } else if (!isRollingConversion) {
-            conversionLabel.text = model.conversionText
-        }
-        conversionLabel.alpha = if (model.isConversionAmountStale) 0.55f else 1f
+        conversionPill.configure(model.conversionText, switchesUnit, model.isConversionAmountStale)
         conversionPill.isEnabled = model.price > 0
+        networkLabel.text = model.token.mBlockchain?.displayName
 
         val symbol = model.token.symbol ?: ""
         amountField.contentDescription = LocaleController.getString("Amount") + ", " +
             if (model.isTokenAmount) symbol else model.currency.currencyCode
+        val sign = model.currency.sign
+        val isSignAfterAmount = MBaseCurrency.isSignAfterAmount(sign)
         amountField.configure(
             input = model.input,
             decimals = model.inputDecimals,
-            prefix = if (model.isTokenAmount) "" else model.currency.sign,
-            suffix = if (model.isTokenAmount) " $symbol" else "",
+            prefix = if (model.isTokenAmount || isSignAfterAmount) "" else sign,
+            suffix = when {
+                model.isTokenAmount -> " $symbol"
+                isSignAfterAmount -> " $sign"
+                else -> ""
+            },
             hasAmount = model.hasAmount,
             switchesUnit = switchesUnit
         )

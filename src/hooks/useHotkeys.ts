@@ -1,9 +1,8 @@
 import { useEffect } from '../lib/teact/teact';
 
 import { createCallbackManager } from '../util/callbacks';
+import { getIsTextField } from '../util/domEvents';
 import { getHotkeyMatcher } from '../util/parseHotkey';
-
-const IGNORE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 
 const handlers = createCallbackManager();
 document.documentElement.addEventListener('keydown', handlers.runCallbacks);
@@ -34,7 +33,7 @@ export function useHotkeys(hotkeys?: Record<string, (e: KeyboardEvent) => void>)
 
 function shouldFireEvent(e: KeyboardEvent) {
   if (e.target instanceof HTMLElement) {
-    return !IGNORE_TAGS.has(e.target.tagName);
+    return !getIsTextField(e.target);
   }
 
   return true;

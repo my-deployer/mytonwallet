@@ -1,6 +1,8 @@
 import { ELECTRON_HOST_URL, IS_PACKAGED_ELECTRON } from '../config';
 
 const cacheApi = self.caches;
+// The names from before the rename of the brand: `mtw-image` and `mtw-lang-<number>`
+const LEGACY_CACHE_PREFIX = 'mtw-';
 
 export async function fetch(cacheName: string, key: string) {
   if (!cacheApi) {
@@ -82,5 +84,21 @@ export async function clear(cacheName: string) {
     // eslint-disable-next-line no-console
     console.warn(err);
     return undefined;
+  }
+}
+
+/** Runs on every start, because a tab that still runs an older version creates these caches again */
+export async function clearLegacyCaches() {
+  try {
+    if (!cacheApi) {
+      return;
+    }
+
+    const names = await cacheApi.keys();
+    const legacyNames = names.filter((name) => name.startsWith(LEGACY_CACHE_PREFIX));
+    await Promise.all(legacyNames.map((name) => cacheApi.delete(name)));
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.warn(err);
   }
 }

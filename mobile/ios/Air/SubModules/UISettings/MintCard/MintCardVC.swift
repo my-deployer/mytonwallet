@@ -22,7 +22,7 @@ public final class MintCardVC: WViewController {
     }
 
     private let accountContext: AccountContext
-    private let initialType: ApiMwCardType?
+    private let initialType: ApiMyWalletCardType?
     /// Until when the buttons of the tiers still short of their token wait for the tokens of a top-up swap the mint sent
     private let awaitedSwapUntil: Date?
     private let sheet = MintCardView(frame: .zero)
@@ -35,7 +35,7 @@ public final class MintCardVC: WViewController {
     /// The bar's style before this screen made it dark, kept while the override lasts
     private var previousNavigationBarStyle: UIUserInterfaceStyle?
 
-    public init(accountContext: AccountContext, initialType: ApiMwCardType? = nil, awaitedSwapUntil: Date? = nil) {
+    public init(accountContext: AccountContext, initialType: ApiMyWalletCardType? = nil, awaitedSwapUntil: Date? = nil) {
         self.accountContext = accountContext
         self.initialType = initialType
         self.awaitedSwapUntil = awaitedSwapUntil
@@ -168,7 +168,7 @@ public final class MintCardVC: WViewController {
         self.previousNavigationBarStyle = nil
     }
 
-    private func upgrade(type: ApiMwCardType, payment: MintCardPayment) async {
+    private func upgrade(type: ApiMyWalletCardType, payment: MintCardPayment) async {
         guard isVisible else { return }
         let account = accountContext.account
         guard account.supportsSend else {

@@ -22,6 +22,16 @@ private func makeDeleteAccountWarningText(account: MAccount) -> String {
     onFailure: ((Error) -> Void)? = nil
 ) {
     let removingAccountId = accountToDelete.id
+    let isSelectionCurrent = AccountStore.trackAccountSelection()
+    let accountIds = AccountStore.accountsById.keys
+    guard let selectedAccountId = AccountStore.accountId,
+          accountIds.contains(selectedAccountId),
+          accountIds.contains(removingAccountId),
+          isCurrentAccount == (selectedAccountId == removingAccountId) else {
+        onCancel?()
+        return
+    }
+
     let logoutWarning = makeDeleteAccountWarningText(account: accountToDelete)
     topViewController()?.showAlert(
         title: lang("Remove Wallet"),
@@ -30,13 +40,25 @@ private func makeDeleteAccountWarningText(account: MAccount) -> String {
         buttonStyle: .destructive,
         buttonPressed: {
             Task { @MainActor in
+                // A confirmation for one of several wallets must never turn into a reset
+                let accountsById = AccountStore.accountsById
+                guard accountsById.keys == accountIds,
+                      accountsById[removingAccountId] == accountToDelete,
+                      isSelectionCurrent() else {
+                    onCancel?()
+                    return
+                }
+
                 do {
-                    if AccountStore.accountsById.count == 1 {
-                        // it is the last account id, delete all data and restart app
+                    if accountsById.count == 1 {
                         try await AccountStore.resetAccounts()
                     } else {
-                        let nextAccount = isCurrentAccount ? AccountStore.accountsById.keys.first(where: { $0 != removingAccountId }) : AccountStore.accountId
-                        _ = try await AccountStore.removeAccount(accountId: removingAccountId, nextAccountId: nextAccount!)
+                        let nextAccountId = isCurrentAccount ? accountsById.keys.first { $0 != removingAccountId } : selectedAccountId
+                        guard let nextAccountId else {
+                            onCancel?()
+                            return
+                        }
+                        _ = try await AccountStore.removeAccount(accountId: removingAccountId, nextAccountId: nextAccountId)
                     }
                     onSuccess?()
                 } catch {

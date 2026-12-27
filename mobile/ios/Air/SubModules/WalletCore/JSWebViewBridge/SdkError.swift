@@ -102,6 +102,12 @@ public struct SdkJavaScriptException: Error, Sendable {
     public var knownDisplayError: ApiAnyDisplayError? {
         ApiAnyDisplayError.from(message)
     }
+
+    var isStarterHintsNetworkFailure: Bool {
+        guard methodName == "getAgentV2StarterHints" else { return false }
+        return name == "NetworkError" || name == "TimeoutError"
+            || name == "TypeError" && (message == "Load failed" || message == "Failed to fetch")
+    }
 }
 
 private struct SdkJavaScriptExceptionPayload: Decodable {
@@ -131,6 +137,22 @@ public struct SdkUnexpectedError: Error, Sendable {
 
 public struct SdkReturnedError: Decodable, Sendable {
     public var error: String
+}
+
+extension SdkError {
+    /// The error the SDK names, which the app knows how to show
+    public var displayError: ApiAnyDisplayError? {
+        switch self {
+        case .message(let error):
+            error
+        case .apiReturnedError(_, let displayError, _):
+            displayError
+        case .javaScriptException(let exception):
+            exception.knownDisplayError
+        case .sdkNotReady, .decoding, .invalidResponse, .unexpected:
+            nil
+        }
+    }
 }
 
 extension SdkError: LocalizedError {

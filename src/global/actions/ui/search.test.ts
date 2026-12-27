@@ -17,7 +17,10 @@ jest.mock('../../index', () => ({
 type ActionHandler = (global: GlobalState, actions: AnyLiteral, payload?: AnyLiteral) => GlobalState | undefined;
 
 const QUERY = 'wallet';
-const RESUMED_SEARCH = { isOpen: true, query: QUERY, isResumed: true };
+const RANKING_SNAPSHOT = { queriedAt: 1_700_000_000_000, selections: { 'token:ton:a': [1_600_000_000_000] } };
+const RESUMED_SEARCH = {
+  isOpen: true, origin: 'apps', query: QUERY, rankingSnapshot: RANKING_SNAPSHOT, isResumed: true,
+};
 const ACCOUNT_ID = '0-mainnet';
 
 function getHandler(name: string): ActionHandler {
@@ -61,10 +64,10 @@ describe('search suspension', () => {
   ) {
     const suspended = runAction(
       'suspendSearch',
-      { ...global, search: { isOpen: true } },
+      { ...global, search: { isOpen: true, origin: 'apps' } },
       actions,
       {
-        query: QUERY, resultScreen: 'token', originSection, shouldRestoreFocus,
+        query: QUERY, rankingSnapshot: RANKING_SNAPSHOT, resultScreen: 'token', originSection, shouldRestoreFocus,
       },
     )!;
     jest.mocked(getGlobal).mockReturnValue(suspended);
@@ -79,7 +82,9 @@ describe('search suspension', () => {
   it('hides the search and keeps its query, the screen of the result and both sections', () => {
     expect(suspendSearch(true, { isMarketOpen: true }, 'explore').search).toEqual({
       isOpen: false,
+      origin: 'apps',
       query: QUERY,
+      rankingSnapshot: RANKING_SNAPSHOT,
       suspendedAt: Date.now(),
       resultScreen: 'token',
       section: 'market',
@@ -225,6 +230,15 @@ describe('openSearch', () => {
     expect(openSearch({ hasArbitrum: false }).loadPerpsMarket).not.toHaveBeenCalled();
   });
 
+  it('takes the origin from the screen it opens over, and keeps it when another layout opens the open search', () => {
+    expect(openSearch({ isExploreOpen: true }).search).toMatchObject({ isOpen: true, origin: 'apps' });
+    expect(openSearch({ isExploreOpen: true, search: { isOpen: true, origin: 'futures' } }).search)
+      .toMatchObject({ origin: 'futures' });
+    expect(openSearch({ search: { isOpen: true } }).search!.origin).toBeUndefined();
+    expect(openSearch({ isExploreOpen: true, search: { isOpen: false, origin: 'futures' } }).search)
+      .toMatchObject({ origin: 'apps' });
+  });
+
   it('keeps a fresh Futures catalog', () => {
     const market = { ...buildPerpsMarketFixture(), assetsFetchedAt: Date.now() };
 
@@ -245,6 +259,17 @@ describe('setSearchEmptySectionMode', () => {
     const result = runAction('setSearchEmptySectionMode', { settings }, {}, { section: 'tokens', mode: 'recent' })!;
 
     expect(result.settings.searchEmptySectionModes).toEqual({ chats: 'suggested', tokens: 'recent' });
+  });
+});
+
+describe('addFetchedToken', () => {
+  it('puts a token into the catalog with a zero price, and leaves a known one as it is', () => {
+    const token = { tokenId: 'ton:EQ', name: 'Jetton', symbol: 'JET', decimals: 9, chain: 'ton' };
+    const global = { tokenInfo: { byTokenId: {} } } as unknown as Partial<GlobalState>;
+
+    const added = runAction('addFetchedToken', global, {}, { token })!;
+    expect(added.tokenInfo.byTokenId['ton:EQ']).toEqual({ ...token, priceUsd: 0, percentChange24h: 0 });
+    expect(runAction('addFetchedToken', added, {}, { token: { ...token, name: 'Other' } })).toBe(added);
   });
 });
 

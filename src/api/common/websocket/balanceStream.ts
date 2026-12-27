@@ -45,7 +45,7 @@ const crosschainEntries = new Map<string, CrosschainEntry>();
 
 type BalanceStreamOptions = {
   chain: ApiChain;
-  wsClient: AbstractWebsocketClient<any, any, any, any, any>;
+  wsClient: Pick<AbstractWebsocketClient<any, any, any, any, any>, 'watchWallets'>;
   network: ApiNetwork;
   address: string;
   sendUpdateTokens: NoneToVoidFunction;
@@ -236,6 +236,14 @@ export class BalanceStream {
     this.#fallbackPollingScheduler?.destroy();
   }
 
+  public refreshFromSocket(isCurrent: () => boolean) {
+    this.#fallbackPollingScheduler?.requestSocketSnapshot(isCurrent);
+  }
+
+  public isWalletActive() {
+    return this.#walletStatus === 'active';
+  }
+
   public markWalletActiveAndForcePoll() {
     if (this.#isDestroyed) return;
 
@@ -250,10 +258,6 @@ export class BalanceStream {
   #handleSocketDisconnect = () => {
     this.#fallbackPollingScheduler?.onSocketDisconnect();
   };
-
-  #isWalletActive() {
-    return this.#walletStatus === 'active';
-  }
 
   /**
    * Called when a trace is invalidated. Balance updates received from `confirmed` finality level
@@ -320,7 +324,7 @@ export class BalanceStream {
   };
 
   /** Fetches all balances when the socket is not connected or has just connected */
-  #poll = async (isInitial?: boolean) => {
+  #poll = async (isInitial?: boolean, isCurrent?: () => boolean) => {
     try {
       this.#loadingListeners.runCallbacks(true);
 
@@ -333,7 +337,7 @@ export class BalanceStream {
       if (!this.#walletStatus) {
         const isEnsured = await this.#ensureIsPollingNeeded!();
 
-        if (!isEnsured && !this.#isWalletActive()) {
+        if (!isEnsured && !this.isWalletActive()) {
           logDebug('balanceStream: wallet is inactive, skip polling', this.#chain, this.#address);
           this.#walletStatus = 'inactive';
           return;
@@ -415,7 +419,7 @@ export class BalanceStream {
       // fetch is recognised as newer than this snapshot.
       const pollVersion = ++this.#clock;
       const result = await throttledFetchBalances(this.#network, this.#address, this.#sendUpdateTokens);
-      if (this.#isDestroyed) return;
+      if (this.#isDestroyed || (isCurrent && !isCurrent())) return;
 
       const { balances: newBalances, asOf, blockByTokenId } = result;
       this.#setAllBalances(newBalances, pollVersion, asOf, blockByTokenId);

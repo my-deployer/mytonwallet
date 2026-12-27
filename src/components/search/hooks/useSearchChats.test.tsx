@@ -23,8 +23,8 @@ const callApiMock = jest.mocked(callApi);
 
 let chats: ReturnType<typeof useSearchChats>;
 
-function Harness({ query }: { query: string }) {
-  chats = useSearchChats(query);
+function Harness({ query, isSearchable = true }: { query: string; isSearchable?: boolean }) {
+  chats = useSearchChats(query, isSearchable);
   return undefined;
 }
 
@@ -32,9 +32,10 @@ describe('useSearchChats', () => {
   let root: HTMLDivElement;
   let cachedThreads: AgentThreadListItemV2[] | undefined;
   let listThreads: jest.Mock;
+  let hasConsent: boolean;
 
-  async function render(query: string) {
-    TeactDOM.render(<Harness query={query} />, root);
+  async function render(query: string, isSearchable?: boolean) {
+    TeactDOM.render(<Harness query={query} isSearchable={isSearchable} />, root);
     await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
   }
 
@@ -43,10 +44,18 @@ describe('useSearchChats', () => {
     root = document.createElement('div');
     document.body.appendChild(root);
     cachedThreads = undefined;
+    hasConsent = true;
     listThreads = jest.fn(() => Promise.resolve(undefined));
     callApiMock.mockReset();
     callApiMock.mockImplementation(((name: string, params?: { query?: string; limit?: number }) => {
-      return name === 'getAgentV2CachedThreads' ? Promise.resolve(cachedThreads) : listThreads(params);
+      switch (name) {
+        case 'getAgentV2Consent':
+          return Promise.resolve(hasConsent);
+        case 'getAgentV2CachedThreads':
+          return Promise.resolve(cachedThreads);
+        default:
+          return listThreads(params);
+      }
     }) as typeof callApi);
   });
 
@@ -70,6 +79,22 @@ describe('useSearchChats', () => {
     expect(chats.recentChats).toEqual([PINNED_CHAT, NEW_CHAT, OLD_CHAT]);
   });
 
+  it('keeps the stored chats when the fresh ones take over 5 seconds', async () => {
+    let answer: (result: ReturnType<typeof succeed>) => void = () => undefined;
+    cachedThreads = [OLD_CHAT];
+    listThreads.mockImplementation(() => new Promise((resolve) => {
+      answer = resolve;
+    }));
+
+    await render('');
+    await jest.advanceTimersByTimeAsync(REQUEST_DELAY_MS + 5000);
+    expect(listThreads).toHaveBeenCalledTimes(1);
+
+    answer(succeed([OLD_CHAT, NEW_CHAT]));
+    await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
+    expect(chats.recentChats).toEqual([OLD_CHAT]);
+  });
+
   it('searches once the query stays for 250 ms and keeps the server order', async () => {
     listThreads.mockResolvedValue(succeed([OLD_CHAT, NEW_CHAT]));
     await render('');
@@ -83,6 +108,38 @@ describe('useSearchChats', () => {
     await jest.advanceTimersByTimeAsync(2 * RENDER_DELAY_MS);
     expect(listThreads.mock.calls).toEqual([[{ query: 'po' }]]);
     expect(chats.foundChats).toEqual([OLD_CHAT, NEW_CHAT]);
+  });
+
+  it('makes no request without the consent to the Agent or for a query whose results have no chats', async () => {
+    hasConsent = false;
+    await render('port');
+    await jest.advanceTimersByTimeAsync(REQUEST_DELAY_MS);
+    expect(chats.areFoundChatsPending).toBe(false);
+
+    TeactDOM.render(undefined, root);
+    hasConsent = true;
+    await render('port', false);
+    await jest.advanceTimersByTimeAsync(REQUEST_DELAY_MS);
+    expect(chats.areFoundChatsPending).toBe(false);
+    expect(listThreads).not.toHaveBeenCalled();
+  });
+
+  it('gives up a request 5 seconds after its start and ignores its late answer', async () => {
+    let answer: (result: ReturnType<typeof succeed>) => void = () => undefined;
+    listThreads.mockImplementation(() => new Promise((resolve) => {
+      answer = resolve;
+    }));
+
+    await render('port');
+    await jest.advanceTimersByTimeAsync(REQUEST_DELAY_MS + 5000 - RENDER_DELAY_MS);
+    expect(chats.areFoundChatsPending).toBe(true);
+
+    await jest.advanceTimersByTimeAsync(2 * RENDER_DELAY_MS);
+    expect(chats.areFoundChatsPending).toBe(false);
+
+    answer(succeed([OLD_CHAT]));
+    await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
+    expect(chats.foundChats).toBeUndefined();
   });
 
   it('drops the answer to a query that has changed since', async () => {
@@ -103,9 +160,18 @@ describe('useSearchChats', () => {
 
     await jest.advanceTimersByTimeAsync(REQUEST_DELAY_MS);
     expect(chats.foundChats).toEqual([NEW_CHAT]);
+
+    await render('port');
+    await jest.advanceTimersByTimeAsync(REQUEST_DELAY_MS);
+    await render('portfolio');
+    await jest.advanceTimersByTimeAsync(REQUEST_DELAY_MS);
+    answerFirst(succeed([OLD_CHAT]));
+    await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
+    expect(chats).toMatchObject({ foundChats: [NEW_CHAT], areFoundChatsPending: false });
   });
 
   it('shows no chats of an earlier query while the search of the new one waits or fails', async () => {
+    await render('');
     listThreads.mockResolvedValueOnce(succeed([NEW_CHAT])).mockResolvedValueOnce({ ok: false });
 
     await render('port');
@@ -121,17 +187,18 @@ describe('useSearchChats', () => {
   });
 
   it('waits for a new response when retrying an earlier query', async () => {
+    await render('');
     listThreads.mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce(succeed([NEW_CHAT]));
 
     await render('port');
     await jest.advanceTimersByTimeAsync(REQUEST_DELAY_MS);
-    expect(chats.areFoundChatsLoading).toBe(false);
+    expect(chats.areFoundChatsPending).toBe(false);
 
     await render('portfolio');
     await render('port');
-    expect(chats.areFoundChatsLoading).toBe(true);
+    expect(chats.areFoundChatsPending).toBe(true);
     await jest.advanceTimersByTimeAsync(REQUEST_DELAY_MS);
-    expect(chats.areFoundChatsLoading).toBe(false);
+    expect(chats.areFoundChatsPending).toBe(false);
     expect(chats.foundChats).toEqual([NEW_CHAT]);
   });
 

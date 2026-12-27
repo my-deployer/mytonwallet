@@ -10,6 +10,9 @@ import type { TokenType } from '../../util/tokenSearch';
 import type { AgentV2StarterHintsView } from '../agentV2/useAgentSuggestions';
 
 export type SearchActionId = 'fund' | 'send' | 'swap' | 'earn' | 'buyWithCard';
+type SearchSettingId = 'appearance' | 'notifications' | 'assets' | 'dapps' | 'language' | 'wallet-versions'
+  | 'security' | 'subwallets' | 'hidden-nfts' | 'disclaimer' | 'about';
+export type SearchLookupTarget = 'wallet' | 'token';
 
 /** An app screen that the search finds by its title, the English key of the title, aliases and keywords */
 export interface SearchAppEntry {
@@ -25,6 +28,7 @@ export interface SearchActionEntry extends SearchAppEntry {
 }
 
 export interface SearchSettingEntry extends SearchAppEntry {
+  id: SearchSettingId;
   state: SettingsState;
   subtitleKey?: string;
   iconUrl: string;
@@ -32,19 +36,30 @@ export interface SearchSettingEntry extends SearchAppEntry {
 
 /** Every result carries what its row shows and what opening it needs */
 export type SearchResult =
-  | { kind: 'token'; token: TokenType }
+  // `isAtAddress` tells that the token is at the typed address. `swapToken` is its record in the swap list.
+  | { kind: 'token'; token: TokenType; swapToken?: TokenType; isAtAddress?: boolean }
   | { kind: 'nft'; nft: ApiNft }
   | { kind: 'collection'; collection: VisibleNftCollection & { name: string } }
-  | { kind: 'app'; url: string; name: string; description?: string; iconUrl?: string; isExternal?: boolean }
+  // `pageUrls` are the links that the Explore catalog and the connected apps have for the app
+  | {
+    kind: 'app';
+    url: string;
+    name: string;
+    description?: string;
+    iconUrl?: string;
+    isExternal?: boolean;
+    isConnected?: boolean;
+    pageUrls: string[];
+  }
   // A Futures market, with the position of the current account in it
   | { kind: 'futuresMarket'; asset: ApiPerpsMarketAsset; position?: ApiPerpsAccountPosition }
   // `isFeatured` marks an item the addon shows at once, which matches at once and leads the ones it finds later
   | { kind: 'addonItem'; item: UiAddonSearchItem; isFeatured?: boolean }
   // Ends the addon's items with a way to its own search, which lists every match
   | { kind: 'addonSearch'; query: string }
-  | { kind: 'wallet'; accountId: string; account: Account }
-  // A wallet of someone else, found by its typed address or domain
-  | { kind: 'externalWallet'; chain: ApiChain; address: string; addressName?: string; domain?: string }
+  | { kind: 'wallet'; accountId: string; account: Account; isAtAddress?: boolean }
+  // A wallet that is not saved
+  | { kind: 'externalWallet'; chains: ApiChain[]; address: string; addressName?: string; domain?: string }
   | { kind: 'action'; entry: SearchActionEntry }
   | { kind: 'setting'; entry: SearchSettingEntry }
   | { kind: 'site'; url: string; title: string; isExternal?: boolean; visitedAt?: number }
@@ -55,7 +70,8 @@ export type SearchResult =
   | { kind: 'searchWeb'; query: string }
   // A typed link: `title` is the text as typed
   | { kind: 'openWebsite'; url: string; title: string }
-  | { kind: 'openInApp'; url: string };
+  | { kind: 'openInApp'; url: string }
+  | { kind: 'retryLookup'; target: SearchLookupTarget };
 
 export type SearchSectionKey =
   | 'bestMatch'
@@ -77,8 +93,8 @@ export type SearchSectionKey =
 export interface SearchSection {
   key: SearchSectionKey;
   results: SearchResult[];
-  /** A row skeleton stands in place of the rows */
-  isLoading?: boolean;
+  /** The row that a skeleton stands before, while a request is pending */
+  loadingIndex?: number;
   /** The Agent's suggested questions, shown as buttons in place of the rows */
   suggestions?: AgentV2StarterHintsView & { hasSupport?: boolean };
   emptyMode?: SearchSectionEmptyMode;

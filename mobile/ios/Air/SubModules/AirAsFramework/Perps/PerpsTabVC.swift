@@ -35,6 +35,13 @@ final class PerpsTabVC: WViewController {
         }
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // Shown on its own, as when the tab is hidden or a link opens it over a flow, the screen needs a way back. In
+        // `viewDidLoad` it is not presented yet.
+        addCloseNavigationItemIfNeeded()
+    }
+
     func showPosition(_ id: String) {
         loadViewIfNeeded()
         if let content { coordinator?.showPosition(id, from: content) }
@@ -98,4 +105,8 @@ extension PerpsTabVC: WPagingBackgroundTinting {
         viewIfLoaded?.backgroundColor = color ?? .air.groupedBackground
         content?.viewIfLoaded?.backgroundColor = color ?? .air.groupedBackground
     }
+}
+
+extension PerpsTabVC: SearchOriginProviding {
+    var searchOrigin: SearchOrigin? { .futures }
 }

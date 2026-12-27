@@ -1,6 +1,6 @@
 import Foundation
 
-/// Durable, rebuildable storage for source snapshots and their searchable projection.
+/// Durable, rebuildable storage for source snapshots.
 ///
 /// Providers remain the source of truth. The store may be deleted at any time and
 /// reconstructed from fresh provider snapshots, and it may drop the snapshots of scopes
@@ -23,10 +23,4 @@ public protocol UniversalSearchIndexStore: Sendable {
         sourceID: SearchSourceID,
         scopeKey: String
     ) async throws
-
-    func candidateEntityIDs(
-        for query: UniversalSearchQuery,
-        scopeKeys: Set<String>,
-        limit: Int
-    ) async throws -> [SearchEntityID]
 }

@@ -10,8 +10,8 @@ let timeout: number | undefined;
 let isActive = false;
 
 const usePriorityPlaybackCheck = (
-  onStart?: AnyToVoidFunction,
-  onEnd?: AnyToVoidFunction,
+  onStart: AnyToVoidFunction,
+  onEnd: AnyToVoidFunction,
   isDisabled = false,
 ) => {
   const lastOnStart = useLastCallback(onStart);

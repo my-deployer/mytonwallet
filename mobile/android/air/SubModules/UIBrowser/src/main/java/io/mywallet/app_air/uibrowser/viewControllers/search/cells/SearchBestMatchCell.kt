@@ -20,7 +20,7 @@ class SearchBestMatchCell(context: Context, val contentCell: WCell) :
     WCell(context, LayoutParams(MATCH_PARENT, WRAP_CONTENT)),
     WThemedView {
 
-    private val titleLabel = WLabel(context).apply {
+    val titleLabel = WLabel(context).apply {
         setStyle(14f, WFont.Medium)
         setSingleLine()
         setTextColor(WColor.Tint)

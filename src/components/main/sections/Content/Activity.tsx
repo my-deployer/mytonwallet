@@ -5,11 +5,13 @@ import type {
   ApiBaseCurrency,
   ApiCurrencyRates,
   ApiNft,
+  ApiPerpsFill,
   ApiPerpsMarketAsset,
   ApiStakingState,
   ApiSwapAsset,
   ApiTokenWithPrice,
 } from '../../../../api/types';
+import type { PerpsWithdrawalStop } from '../../../../global/helpers/perps';
 import type { ActivityOperationStatus } from '../../../../global/selectors';
 import type { Account, AppTheme, PerpsCurrency, SavedAddress } from '../../../../global/types';
 
@@ -25,6 +27,8 @@ interface OwnProps {
   isActive?: boolean;
   isSensitiveDataHidden?: boolean;
   isFuture?: boolean;
+  /** A short list without dates, whose rows tell the day of an older activity in place of its time */
+  isPreview?: boolean;
   withChainIcon?: boolean;
   className?: string;
   tokensByTokenId: Record<string, ApiTokenWithPrice>;
@@ -32,6 +36,12 @@ interface OwnProps {
   perpsAssetsById?: Record<string, ApiPerpsMarketAsset>;
   /** Needed by a list that may show perps rows */
   perpsCurrency?: PerpsCurrency;
+  /** The trade of a perps row in the Futures history, which tells what it realized or put in */
+  perpsFill?: ApiPerpsFill;
+  /** What the close or the reduce of a perps row expects to realize, as the user reviewed it */
+  perpsExpectedPnl?: string;
+  /** How the withdrawal of the proceeds of a perps row's close or reduce stopped */
+  perpsWithdrawalStop?: PerpsWithdrawalStop;
   appTheme: AppTheme;
   isFuturesEnabled?: boolean;
   addonTransferData?: unknown;
@@ -53,12 +63,16 @@ export default function Activity({
   isActive,
   isSensitiveDataHidden,
   isFuture,
+  isPreview,
   withChainIcon,
   className,
   tokensByTokenId,
   swapTokensByTokenId,
   perpsAssetsById,
   perpsCurrency,
+  perpsFill,
+  perpsExpectedPnl,
+  perpsWithdrawalStop,
   appTheme,
   isFuturesEnabled,
   addonTransferData,
@@ -86,6 +100,7 @@ export default function Activity({
         accountChains={accounts?.[currentAccountId]?.byChain}
         isSensitiveDataHidden={isSensitiveDataHidden}
         isFuture={isFuture}
+        isPreview={isPreview}
         onClick={onClick}
       />
     );
@@ -96,12 +111,16 @@ export default function Activity({
         tokensByTokenId={tokensByTokenId}
         perpsAssetsById={perpsAssetsById}
         perpsCurrency={perpsCurrency}
+        perpsFill={perpsFill}
+        perpsExpectedPnl={perpsExpectedPnl}
+        perpsWithdrawalStop={perpsWithdrawalStop}
         isLast={isLast}
         isActive={isActive}
         className={className}
         appTheme={appTheme}
         isSensitiveDataHidden={isSensitiveDataHidden}
         isFuture={isFuture}
+        isPreview={isPreview}
         onClick={onClick}
       />
     );
@@ -128,6 +147,7 @@ export default function Activity({
         doesNftExist={doesNftExist}
         isSensitiveDataHidden={isSensitiveDataHidden}
         isFuture={isFuture}
+        isPreview={isPreview}
         accounts={accounts}
         baseCurrency={baseCurrency}
         currencyRates={currencyRates}

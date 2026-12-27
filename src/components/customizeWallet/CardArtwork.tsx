@@ -2,7 +2,7 @@ import React, { memo } from '../../lib/teact/teact';
 
 import type { ApiNft } from '../../api/types';
 
-import { IS_GRAM_WALLET } from '../../config';
+import { IS_GRAMWALLET } from '../../config';
 import buildClassName from '../../util/buildClassName';
 import { getDefaultCardImageUrl } from '../../util/card/defaultArtwork';
 
@@ -22,7 +22,7 @@ function CardArtwork({ nft }: OwnProps) {
   const [isLoaded, markLoaded] = useFlag();
   const ref = useMediaTransition(isLoaded);
   const { classNames, borderShineType } = useCardCustomization(nft);
-  const imageUrl = nft ? nftImageUrl : getDefaultCardImageUrl(IS_GRAM_WALLET);
+  const imageUrl = nft ? nftImageUrl : getDefaultCardImageUrl(IS_GRAMWALLET);
 
   return (
     <div

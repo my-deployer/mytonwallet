@@ -1,10 +1,15 @@
 import type { DictationFormat } from './dictationSupport';
 
+import { base64FromArrayBuffer } from '../../../util/casting';
+import { withTimeout } from '../../../util/schedulers';
+import { callApiWithThrow } from '../../../api';
 import { getDictationRecorderFormat } from './dictationSupport';
 
 export interface DictationRecording {
+  id: string;
   /** The recording's bytes, base64-encoded */
   audio: string;
+  transcript?: string;
   format: DictationFormat;
   /** Whether the input rose above the level of a quiet room at any point */
   hasSpeech: boolean;
@@ -36,83 +41,206 @@ const SPEECH_RMS_THRESHOLD = 0.02;
 // The RMS that fills the level meter
 const FULL_SCALE_RMS = 0.25;
 
-/** Starts recording from the microphone; `onLevel` receives the input level and its peak while it runs */
-export async function startDictationRecorder(onLevel: DictationLevelListener): Promise<DictationRecorder> {
-  const recorderFormat = getDictationRecorderFormat();
-  if (!recorderFormat) throw new Error('Dictation is not supported in this browser');
+export async function startDictationRecorder(
+  onLevel: DictationLevelListener,
+  lang: string,
+  onPreview?: (text: string, stableLength: number) => void,
+  onFailure?: NoneToVoidFunction,
+  signal?: AbortSignal,
+): Promise<DictationRecorder> {
+  const format = getDictationRecorderFormat();
+  if (!format) throw new Error('Unsupported recording format');
 
+  const id = crypto.randomUUID();
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
   });
   const chunks: Blob[] = [];
-  let isCancelled = false;
-  let recorder: MediaRecorder;
+  let recorder: MediaRecorder | undefined;
   let meter: ReturnType<typeof startLevelMeter> | undefined;
-  try {
-    recorder = new MediaRecorder(stream, {
-      mimeType: recorderFormat.mimeType,
-      audioBitsPerSecond: AUDIO_BITS_PER_SECOND,
-    });
-    recorder.ondataavailable = (e) => {
-      if (e.data.size) chunks.push(e.data);
-    };
-    meter = startLevelMeter(stream, onLevel);
-    recorder.start();
-  } catch (err) {
-    release();
-    throw err;
-  }
+  let node: AudioWorkletNode | undefined;
+  let mode: Promise<'stream' | 'file' | 'pending'>;
+  let isCancelled = false;
+  let isStopping = false;
+  let shouldSubmitFile = false;
+  let queue = Promise.resolve();
+  let acknowledge: NoneToVoidFunction | undefined;
+  let rejectStop: ((error: Error) => void) | undefined;
 
   function release() {
+    signal?.removeEventListener('abort', cancel);
     meter?.stop();
+    meter = undefined;
     stream.getTracks().forEach((track) => track.stop());
   }
 
-  return {
-    stop: () => new Promise((resolve, reject) => {
-      recorder.onstop = () => {
-        if (isCancelled) return;
-        release();
-        blobToBase64(new Blob(chunks, { type: recorder.mimeType }))
-          .then((audio) => resolve({ audio, format: recorderFormat.format, hasSpeech: meter.hasSpeech() }))
-          .catch(reject);
-      };
-      recorder.onerror = () => {
-        if (isCancelled) return;
-        release();
-        reject(new Error('Recording failed'));
-      };
-      try {
-        recorder.stop();
-      } catch (err) {
-        release();
-        reject(err);
+  function cancel() {
+    if (isCancelled) return;
+    isCancelled = true;
+    acknowledge?.();
+    rejectStop?.(new Error('Recording cancelled'));
+    if (!isStopping && recorder && recorder.state !== 'inactive') recorder.stop();
+    chunks.length = 0;
+    release();
+    void callApiWithThrow('cancelDictation', id).catch(() => undefined);
+  }
+
+  function fail() {
+    if (isCancelled) return;
+    cancel();
+    onFailure?.();
+  }
+
+  function useRecording() {
+    // Keep the independent MediaRecorder running. If possible, decode its file locally at Stop.
+    node?.port.close();
+    node = undefined;
+    acknowledge?.();
+  }
+
+  async function attachWorklet() {
+    const { context, source } = meter ?? {};
+    if (process.env.NO_TINY_ASR === '1' || typeof AudioWorkletNode === 'undefined') return;
+    if (!context || !source || isStopping || isCancelled) return;
+    const { default: url } = await import('./dictation.worklet.js?url&no-inline');
+    if (isCancelled || isStopping) return;
+    await context.audioWorklet.addModule(url);
+    // If speech preceded the worklet, decode the complete file locally instead of a partial stream.
+    if (isCancelled || isStopping || meter?.hasSpeech()) return;
+    node = new AudioWorkletNode(context, 'dictation', { numberOfOutputs: 0, channelCount: 1 });
+    node.port.onmessage = ({ data }: MessageEvent<ArrayBuffer | undefined>) => {
+      if (!data) {
+        acknowledge?.();
+        return;
       }
-    }),
-    cancel: () => {
-      isCancelled = true;
-      if (recorder.state !== 'inactive') recorder.stop();
+      queue = queue.then(async () => {
+        if (isCancelled || !node || shouldSubmitFile) return;
+        const update = await callApiWithThrow('pushDictationAudio', id, base64FromArrayBuffer(data));
+        if (isCancelled) return;
+        if (update.needsFile) {
+          shouldSubmitFile = true;
+          useRecording();
+        } else if (!isStopping) {
+          onPreview?.(update.text, update.stableLength);
+        }
+      }).catch(fail);
+    };
+    node.onprocessorerror = useRecording;
+    source.connect(node);
+  }
+
+  try {
+    if (signal?.aborted) throw new Error('Cancelled dictation');
+    signal?.addEventListener('abort', cancel, { once: true });
+    recorder = new MediaRecorder(stream, { mimeType: format.mimeType, audioBitsPerSecond: AUDIO_BITS_PER_SECOND });
+    recorder.ondataavailable = (event) => {
+      if (!isCancelled && event.data.size) chunks.push(event.data);
+    };
+    recorder.onerror = fail;
+    recorder.onstop = () => {
+      if (!isStopping) fail();
+    };
+    stream.getTracks().forEach((track) => track.addEventListener?.('ended', fail, { once: true }));
+    meter = startLevelMeter(stream, onLevel);
+    recorder.start();
+    mode = callApiWithThrow('startDictation', id, lang);
+    void mode.then((selected) => {
+      if (selected === 'stream') void attachWorklet().catch(useRecording);
+      else if (selected !== 'file') fail();
+    }, fail);
+  } catch (error) {
+    cancel();
+    throw error;
+  }
+
+  async function stop(): Promise<DictationRecording> {
+    if (isCancelled || isStopping || !recorder || !meter) throw new Error('Inactive recording');
+    isStopping = true;
+    const hasSpeech = meter.hasSpeech();
+    try {
+      const stopped = new Promise<void>((resolve, reject) => {
+        rejectStop = reject;
+        recorder.onstop = () => resolve();
+        recorder.stop();
+      });
+      const flushed = new Promise<void>((resolve) => {
+        if (!node || meter?.context?.state !== 'running') {
+          useRecording();
+          resolve();
+          return;
+        }
+        const timer = window.setTimeout(useRecording, 2000);
+        acknowledge = () => {
+          window.clearTimeout(timer);
+          resolve();
+        };
+        node.port.postMessage('stop');
+      });
+      await Promise.all([stopped, flushed]);
       release();
-    },
-  };
+      await queue;
+      if (isCancelled) throw new Error('Cancelled dictation');
+      const recording = { id, format: format!.format, hasSpeech };
+      const selected = await withTimeout(mode, 10_000, undefined);
+      if (isCancelled || !selected) throw new Error('Cannot start dictation');
+      let audio = '';
+      // TinyASR can recognize quiet speech below the threshold for cloud uploads
+      if (selected === 'stream' && !shouldSubmitFile) {
+        if (!node) {
+          audio = await blobToBase64(new Blob(chunks, { type: recorder.mimeType }));
+          if (!audio) throw new Error('Empty recording');
+        }
+        if (isCancelled) throw new Error('Cancelled dictation');
+        const result = await callApiWithThrow('finishDictation', id, audio || undefined);
+        if (!result.needsFile) return { ...recording, audio: '', transcript: result.text };
+      }
+      if (!hasSpeech) {
+        cancel();
+        return { ...recording, audio: '' };
+      }
+      if (!audio) audio = await blobToBase64(new Blob(chunks, { type: recorder.mimeType }));
+      if (!audio) throw new Error('Empty recording');
+      if (isCancelled) throw new Error('Cancelled dictation');
+      return { ...recording, audio };
+    } catch (error) {
+      cancel();
+      throw error;
+    } finally {
+      chunks.length = 0;
+    }
+  }
+
+  return { stop, cancel };
 }
 
 function startLevelMeter(stream: MediaStream, onLevel: DictationLevelListener) {
   let audioContext: AudioContext | undefined;
   let hasRun = false;
   try {
-    audioContext = new AudioContext();
+    let source: MediaStreamAudioSourceNode | undefined;
+    if (process.env.NO_TINY_ASR !== '1' && typeof AudioWorkletNode !== 'undefined') {
+      try {
+        audioContext = new AudioContext({ sampleRate: 16000 });
+        source = audioContext.createMediaStreamSource(stream);
+      } catch {
+        // Older Firefox rejects a microphone at a different rate. Let the worklet resample instead.
+        void audioContext?.close().catch(() => undefined);
+        audioContext = undefined;
+      }
+    }
+    audioContext ??= new AudioContext();
     hasRun = audioContext.state === 'running';
     audioContext.addEventListener('statechange', handleStateChange);
     const analyser = audioContext.createAnalyser();
     analyser.fftSize = ANALYSER_FFT_SIZE;
-    audioContext.createMediaStreamSource(stream).connect(analyser);
+    source ??= audioContext.createMediaStreamSource(stream);
+    source.connect(analyser);
     // A context created after an await may start suspended
     void audioContext.resume().catch(() => undefined);
 
     const samples = new Float32Array(analyser.fftSize);
     let hasSpeech = false;
-    const timer = window.setInterval(() => {
+    function sample() {
       analyser.getFloatTimeDomainData(samples);
       let sum = 0;
       let peak = 0;
@@ -122,17 +250,27 @@ function startLevelMeter(stream: MediaStream, onLevel: DictationLevelListener) {
       }
       const rms = Math.sqrt(sum / samples.length);
       if (rms >= SPEECH_RMS_THRESHOLD) hasSpeech = true;
+      return { rms, peak };
+    }
+
+    const timer = window.setInterval(() => {
+      const { rms, peak } = sample();
       onLevel(Math.min(1, rms / FULL_SCALE_RMS), Math.min(1, peak), hasSpeech || !hasRun);
     }, LEVEL_SAMPLE_INTERVAL_MS);
 
     return {
+      context: audioContext,
+      source,
       stop: () => {
         window.clearInterval(timer);
         handleStateChange();
         audioContext!.removeEventListener('statechange', handleStateChange);
         void audioContext!.close().catch(() => undefined);
       },
-      hasSpeech: () => hasSpeech || !hasRun,
+      hasSpeech: () => {
+        if (!hasSpeech) sample();
+        return hasSpeech || !hasRun;
+      },
     };
   } catch {
     audioContext?.removeEventListener('statechange', handleStateChange);

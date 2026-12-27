@@ -7,6 +7,37 @@ import XCTest
 @testable import WalletContext
 @testable import WalletKeychain
 
+final class LegacyCleanupPolicyTests: XCTestCase {
+    func testDefersForWalletAndUnclassifiedConflicts() throws {
+        for json in [
+            #"{"state":"conflict","conflictingItems":2,"conflictingKeys":{"enclave.storage":1,"enclave.key":1}}"#,
+            #"{"state":"incomplete","unmovedItems":1,"conflictingItems":1,"conflictingKeys":{"accounts":1}}"#,
+            #"{"state":"conflict"}"#,
+            #"{"state":"conflict","conflictingItems":1}"#,
+            #"{"state":"conflict","conflictingItems":1,"conflictingKeys":{"sdk.other":1}}"#,
+            #"{"state":"conflict","conflictingItems":2,"conflictingKeys":{"baseCurrency":1,"other":1}}"#,
+            #"{"state":"conflict","conflictingItems":2,"conflictingKeys":{"baseCurrency":1,"unknown":1}}"#,
+            #"{"state":"conflict","conflictingItems":1,"conflictingKeys":{"baseCurrency":\#(Int.max),"langCode":1}}"#,
+            #"{"state":"conflict","isBiometricKeyConflicting":true}"#,
+            #"{"state":"failed"}"#,
+        ] {
+            let report = try JSONDecoder().decode(WalletKeychainMigrationReport.self, from: Data(json.utf8))
+            XCTAssertTrue(report.shouldDeferLegacyCleanup, json)
+        }
+    }
+
+    func testAllowsCleanupAfterResolutionOrForPreferenceOnlyConflicts() throws {
+        for json in [
+            #"{"state":"complete","movedItems":16,"removedDuplicates":3}"#,
+            #"{"state":"conflict","conflictingItems":1,"conflictingKeys":{"baseCurrency":1}}"#,
+            #"{"state":"conflict","conflictingItems":3,"conflictingKeys":{"baseCurrency":1,"langCode":2}}"#,
+        ] {
+            let report = try JSONDecoder().decode(WalletKeychainMigrationReport.self, from: Data(json.utf8))
+            XCTAssertFalse(report.shouldDeferLegacyCleanup, json)
+        }
+    }
+}
+
 final class KeychainGroupMigrationTests: XCTestCase {
     private let destination = "group.org.mytonwallet.keychain-tests"
     private let historicalGroup = "group.org.mytonwallet.keychain-tests.other"

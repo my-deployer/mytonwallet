@@ -2,6 +2,7 @@ import type React from '../lib/teact/teact';
 
 // The key code browsers give a key press that an input method handles
 const IME_KEY_CODE = 229;
+const TEXT_FIELD_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 
 export const stopEvent = (e: React.UIEvent | Event | React.FormEvent) => {
   e.stopPropagation();
@@ -15,6 +16,10 @@ export const stopEvent = (e: React.UIEvent | Event | React.FormEvent) => {
  */
 export function getIsInputMethodKey(e: React.KeyboardEvent | KeyboardEvent) {
   return e.isComposing || e.keyCode === IME_KEY_CODE;
+}
+
+export function getIsTextField(element: HTMLElement) {
+  return element.isContentEditable || TEXT_FIELD_TAGS.has(element.tagName);
 }
 
 export function listenOnce<T extends Event = Event>(

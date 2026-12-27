@@ -77,15 +77,12 @@ class ExploreLargeConnectedItemCell(
         this.dApp = dApp
         dApp?.let {
             imageView.background = null
-            dApp.iconUrl?.let { iconUrl ->
-                imageView.set(Content.ofUrl(iconUrl))
-            } ?: run {
-                imageView.clear()
-            }
+            imageView.set(Content.ofDapp(dApp.iconUrl))
             titleLabel.text = dApp.name
         } ?: run {
             imageView.setBackgroundColor(WColor.Background.color, 16f.dp)
             imageView.scaleType = ImageView.ScaleType.CENTER_INSIDE
+            imageView.clear()
             val drawable = context.getDrawableCompat(
                 io.mywallet.app_air.icons.R.drawable.ic_details
             )

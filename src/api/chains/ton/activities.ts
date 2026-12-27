@@ -9,7 +9,7 @@ import type { AnyAction, CallContractAction, JettonTransferAction } from './tonc
 import type { ParsedAction, ParsedTrace, TraceOutput } from './types';
 
 import { TONCOIN } from '../../../config';
-import { pauseWithAbortSignal, raceWithAbortSignal, throwIfAborted } from '../../../util/abortSignal';
+import { pauseWithAbortSignal, throwIfAborted } from '../../../util/abortSignal';
 import { parseAccountId } from '../../../util/account';
 import {
   getActivityTokenIds,
@@ -21,11 +21,12 @@ import { mergeSortedActivities } from '../../../util/activities/order';
 import { fromDecimal, toDecimal } from '../../../util/decimals';
 import { extractKey, findDifference, split } from '../../../util/iteratees';
 import { logDebug, logDebugError } from '../../../util/logs';
+import { parseTokenId } from '../../../util/tokenId';
 import withCacheAsync from '../../../util/withCacheAsync';
 import { getSigner } from './util/signer';
 import { fetchTokenWalletAddress, resolveTokenWalletAddress } from './util/tonCore';
 import { fetchStoredChainAccount, fetchStoredWallet } from '../../common/accounts';
-import { getTokenById, tokensPreload } from '../../common/tokens';
+import { getTokenById } from '../../common/tokens';
 import { SEC } from '../../constants';
 import { OpCode } from './constants';
 import { fetchActions, fetchTransactions, isOurSwapFeePayload, parseActionActivityId } from './toncenter';
@@ -80,17 +81,14 @@ export async function fetchActivitySlice({
     let tokenWalletAddress = address;
 
     if (tokenId !== TONCOIN.tokenId) {
-      await raceWithAbortSignal(tokensPreload.promise, signal);
-      const token = getTokenById(tokenId);
-      if (!token?.tokenAddress) {
-        // Returning [] would make upstream `addPastActivities` set
-        // `isHistoryEndReachedByTokenId[tokenId]=true` and stop polling this tokenId.
-        // Throwing makes `callApi` return undefined - the next cycle retries.
-        throw new Error(`fetchActivitySlice: token ${tokenId} not in cache`);
+      const asset = parseTokenId(tokenId);
+      if (asset?.chain !== 'ton' || !asset.address) {
+        // Returning [] would mark the token history as ended; `fetchPastActivities` answers `undefined` instead
+        throw new Error(`fetchActivitySlice: ${tokenId} is not a TON jetton`);
       }
       tokenWalletAddress = signal
-        ? await fetchTokenWalletAddress(network, address, token.tokenAddress, signal)
-        : await resolveTokenWalletAddress(network, address, token.tokenAddress);
+        ? await fetchTokenWalletAddress(network, address, asset.address, signal)
+        : await resolveTokenWalletAddress(network, address, asset.address);
     }
 
     activities = await fetchActions({

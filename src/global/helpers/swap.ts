@@ -10,6 +10,9 @@ export function shouldAvoidSwapEstimation(global: GlobalState) {
   return !global.currentSwap.isEstimating && (
     global.currentSwap.state === SwapState.Blockchain
     || global.currentSwap.state === SwapState.Password
+    || global.currentSwap.state === SwapState.RouteFinish
+    // A route that runs shows itself, and the form behind it asks the providers nothing meanwhile
+    || global.currentSwap.state === SwapState.RouteProgress
   );
 }
 
@@ -99,6 +102,7 @@ export function getSwapEstimateResetParams(global: GlobalState) {
     ourFee: undefined,
     ourFeePercent: undefined,
     dieselFee: undefined,
+    swapRoute: undefined,
   } satisfies Partial<GlobalState['currentSwap']>;
 }
 

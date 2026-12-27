@@ -1,14 +1,14 @@
 import type { Period } from './utils';
 
 import { CircuitOpenError } from '../../../util/circuitBreaker';
-import { focusAwareDelay, onFocusAwareDelay } from '../../../util/focusAwareDelay';
+import { onFocusAwareDelay } from '../../../util/focusAwareDelay';
 import { logDebugError } from '../../../util/logs';
 import { random } from '../../../util/random';
 import { throttle } from '../../../util/schedulers';
 import { ApiServerError } from '../../errors';
 import { periodToMs } from './utils';
 
-export type PollCallback = (isInitial?: boolean) => MaybePromise<void>;
+export type PollCallback = (isInitial?: boolean, isCurrent?: () => boolean) => MaybePromise<void>;
 
 /**
  * The maximum fraction by which a scheduled delay can be randomly extended.
@@ -49,7 +49,8 @@ export class FallbackPollingScheduler {
 
   #cancelScheduledPoll?: NoneToVoidFunction;
   #scheduleVersion = 0;
-  #pendingNonTimerPoll?: { isInitial?: boolean };
+  #pendingNonTimerPoll?: { isInitial?: boolean; isCurrent?: () => boolean };
+  #endCooldown?: NoneToVoidFunction;
 
   #isDestroyed = false;
 
@@ -105,6 +106,16 @@ export class FallbackPollingScheduler {
     this.#poll();
   }
 
+  /** A socket invalidation skips the regular cooldown, but must still wait for any in-flight poll. */
+  public requestSocketSnapshot(isCurrent: () => boolean) {
+    if (this.#isDestroyed) return;
+    this.#hasEverConnected = true;
+    this.onSocketMessage();
+    this.#pendingNonTimerPoll = { isCurrent };
+    this.#runPoll();
+    this.#endCooldown?.();
+  }
+
   public destroy() {
     this.#isDestroyed = true;
     this.#cancelScheduledPoll?.();
@@ -123,7 +134,9 @@ export class FallbackPollingScheduler {
     if (this.#isDestroyed || (!pendingNonTimerPoll && scheduleVersion !== this.#scheduleVersion)) return;
 
     try {
-      await this.#rawPoll(pendingNonTimerPoll?.isInitial);
+      const isCurrent = pendingNonTimerPoll?.isCurrent;
+      if (!isCurrent) await this.#rawPoll(pendingNonTimerPoll?.isInitial);
+      else if (isCurrent()) await this.#rawPoll(false, isCurrent);
     } catch (err: unknown) {
       // Polling re-issues requests, so transient HTTP failures are suppressed -
       // alerting on each cycle just creates user-visible noise scaled by poller count.
@@ -134,7 +147,16 @@ export class FallbackPollingScheduler {
       throw err;
     }
   }, () => {
-    return focusAwareDelay(...periodToMs(this.#options.minPollDelay));
+    if (this.#pendingNonTimerPoll?.isCurrent) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const finish = () => {
+        cancel();
+        this.#endCooldown = undefined;
+        resolve();
+      };
+      const cancel = onFocusAwareDelay(...periodToMs(this.#options.minPollDelay), finish);
+      this.#endCooldown = finish;
+    });
   });
 
   #schedulePolling(isSocketConnected: boolean) {

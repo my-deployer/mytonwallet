@@ -33,6 +33,9 @@ public struct AgentDictationState: Equatable {
     }
 
     public var phase: Phase = .idle
+    public var preview = ""
+    /// How much of `preview`, in UTF-16 units from its start, recognition has committed: it may still revise the rest
+    public var previewStableLength = 0
     public var level: Float = 0
     public var levels: [Float] = []
     /// How far the recording waves swell, from 0 to 1: Telegram's level, the peak amplitude against 16000 of 32767
@@ -222,6 +225,7 @@ public final class AgentDictationController {
     public func touchBegan(isRightToLeft: Bool = false) {
         guard state.phase == .idle || state.phase == .failed, !isTouchDown else { return }
         endFailure()
+        guard !showDownloadProgress() else { return }
         self.isRightToLeft = isRightToLeft
         isTouchDown = true
         start(phase: .holding)
@@ -282,6 +286,7 @@ public final class AgentDictationController {
     public func startHandsFree() {
         guard state.phase == .idle || state.phase == .failed else { return }
         endFailure()
+        guard !showDownloadProgress() else { return }
         holdTimer?.cancel()
         holdTimer = nil
         isTouchDown = false
@@ -339,9 +344,19 @@ public final class AgentDictationController {
                 }
                 self.startTask = nil
                 self.recorder = recorder
+                recorder.stream?.onPreview = { [weak self] text, stableLength in
+                    guard let self, self.attempt == currentAttempt,
+                          text != self.state.preview || stableLength != self.state.previewStableLength else { return }
+                    self.state.preview = text
+                    self.state.previewStableLength = stableLength
+                }
                 recorder.onFailure = { [weak self] in
                     guard let self, self.attempt == currentAttempt else { return }
                     self.recordingFailed()
+                }
+                if recorder.stream?.interrupted == true || recorder.stream?.invalidated == true {
+                    self.recordingFailed()
+                    return
                 }
                 self.startedAt = self.scheduler.now
                 // The recording starts at the touch, and its haptic once the touch is a tap or a hold
@@ -353,6 +368,10 @@ public final class AgentDictationController {
                 self.scheduleRecordingTimers()
             } catch {
                 guard let self, self.attempt == currentAttempt, !Task.isCancelled else { return }
+                if let error = error as? DictationError {
+                    self.localFailure(error)
+                    return
+                }
                 self.fail(.error(.internalError))
             }
         }
@@ -372,7 +391,7 @@ public final class AgentDictationController {
         guard let recorder else { return }
         let power = recorder.averagePower()
         // Native input gain differs from getUserMedia; RMS 0.01 (-40 dBFS) keeps quiet speech for server recognition.
-        if power >= -40 { hasSpeech = true }
+        if power >= -40 || !state.preview.isEmpty { hasSpeech = true }
         let level = min(1, max(0, (power + 50) / 40))
         var nextState = state
         nextState.level = level
@@ -412,7 +431,7 @@ public final class AgentDictationController {
             fail(.tooShort)
             return
         }
-        guard hasSpeech else {
+        guard recorder.stream?.isLocal == true || hasSpeech else {
             recorder.cancel()
             fail(.noSpeech)
             return
@@ -420,6 +439,8 @@ public final class AgentDictationController {
         attempt += 1
         let currentAttempt = attempt
         var recognizingState = AgentDictationState(phase: .recognizing)
+        recognizingState.preview = state.preview
+        recognizingState.previewStableLength = state.previewStableLength
         recognizingState.isSending = isSending
         state = recognizingState
         let language = language()
@@ -429,24 +450,30 @@ public final class AgentDictationController {
             do {
                 audio = try await recorder.stop()
             } catch {
+                recorder.stream?.cancel()
                 guard let self, self.attempt == currentAttempt, !Task.isCancelled else { return }
                 self.recognitionTask = nil
                 self.fail(.error(.audioUnreadable))
                 return
             }
-            guard self?.attempt == currentAttempt, !Task.isCancelled else { return }
-            guard !audio.isEmpty else {
-                guard let self else { return }
-                self.recognitionTask = nil
-                self.fail(.noSpeech)
+            guard self?.attempt == currentAttempt, !Task.isCancelled else {
+                recorder.stream?.cancel()
                 return
             }
-            let request = ApiAgentV2TranscriptionRequest(audio: audio.base64EncodedString(), format: .m4a, lang: language)
             do {
-                let response = try await transcribe(request)
+                let transcript: String?
+                if let stream = recorder.stream {
+                    transcript = try await stream.finish(audio: audio)
+                } else if !audio.isEmpty {
+                    let request = ApiAgentV2TranscriptionRequest(audio: audio.base64EncodedString(), format: .m4a, lang: language)
+                    let response = try await transcribe(request)
+                    transcript = response.outcome == .transcribed ? response.text : nil
+                } else {
+                    transcript = nil
+                }
                 guard let self, self.attempt == currentAttempt else { return }
                 self.recognitionTask = nil
-                guard response.outcome == .transcribed, let text = response.text,
+                guard let text = transcript,
                       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     self.fail(.noSpeech)
                     return
@@ -458,24 +485,58 @@ public final class AgentDictationController {
                     self.onTranscript?(text)
                 }
             } catch {
+                recorder.stream?.cancel()
                 guard let self, self.attempt == currentAttempt else { return }
                 self.recognitionTask = nil
-                self.fail(.error((error as? ApiAgentV2MutationError)?.code ?? .networkError))
+                if recorder.stream?.invalidated == true {
+                    self.cancel()
+                } else if let error = error as? DictationError {
+                    self.localFailure(error)
+                } else {
+                    self.fail(.error((error as? ApiAgentV2MutationError)?.code ?? .networkError))
+                }
             }
         }
     }
 
     private func recordingFailed() {
-        guard recorder != nil else { return }
-        fail(.error(.audioUnreadable))
+        guard let recorder else { return }
+        if recorder.stream?.invalidated == true {
+            cancel()
+        } else if recorder.stream?.interrupted == true {
+            localFailure(.interrupted)
+        } else {
+            fail(.error(.audioUnreadable))
+        }
+    }
+
+    private func showDownloadProgress() -> Bool {
+        guard let progress = DictationModels.downloadProgress else { return false }
+        AppActions.showToast(message: progress.message)
+        return true
+    }
+
+    private func localFailure(_ error: DictationError) {
+        switch error {
+        case .downloading:
+            AppActions.showToast(message: DictationModels.downloadProgress?.message ?? lang("$agent_dictation_downloading"))
+        case .offline: AppActions.showToast(message: lang("No internet connection. Please check your connection and try again."))
+        case .interrupted: AppActions.showToast(message: lang("$agent_dictation_interrupted"))
+        }
+        fail(.error(.audioUnreadable), keepPreview: error == .interrupted)
     }
 
     /// Ends the attempt in the `failed` phase, which returns to `idle` after `failureDuration` unless a new touch
     /// or a cancellation ends it sooner
-    private func fail(_ failure: AgentDictationState.Failure) {
+    private func fail(_ failure: AgentDictationState.Failure, keepPreview: Bool = false) {
+        let preview = state.preview
         stopEverything()
         state = AgentDictationState(phase: .failed, failure: failure)
-        onFinishedWithoutTranscript?()
+        if keepPreview && !preview.isEmpty {
+            onTranscript?(preview)
+        } else {
+            onFinishedWithoutTranscript?()
+        }
         failureFeedback()
         failureTimer = scheduler.schedule(after: Self.failureDuration, repeating: nil) { [weak self] in
             guard let self else { return }

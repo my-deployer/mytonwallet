@@ -37,6 +37,15 @@ describe('selectCurrentCexProviderName', () => {
       route: 'dex', currentCexLabel: 'changelly', currentCexProviderName: 'Changelly',
     }))).toBeUndefined();
   });
+
+  it('names the exchange of a later hop of a route whose first hop is on a DEX', () => {
+    const swapRoute = {
+      hops: [{ estimate: { route: 'dex' } }, { estimate: { route: 'cex', cexLabel: 'near-intents' } }],
+    } as GlobalState['currentSwap']['swapRoute'];
+
+    expect(selectCurrentCexProviderName(buildGlobal({ route: 'dex', currentCexLabel: 'near-intents', swapRoute })))
+      .toBe('NEAR Intents');
+  });
 });
 
 function buildGlobal(currentSwap: Partial<GlobalState['currentSwap']>): GlobalState {

@@ -56,6 +56,11 @@
   background-color: var(--color-accent);
 }
 
+.primary,
+.secondary {
+  padding-inline: 0.5rem;
+}
+
 // The tint is laid on an opaque background, so the content that scrolls under the button does not show through.
 // The button fades by covering itself with that background in `::before`, not by `opacity`.
 .secondary {
@@ -113,20 +118,24 @@
 
 .icon {
   flex-shrink: 0;
-
   width: 1.125rem;
   height: 1.125rem;
+}
 
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 2;
+// The 22 px canvas of the animated icon takes the place of an 18 px icon
+.sticker {
+  flex-shrink: 0;
+  margin: -0.125rem;
 }
 
 .lockIcon {
   font-size: 1.125rem;
   line-height: 1;
+}
+
+.label {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .loading .label {

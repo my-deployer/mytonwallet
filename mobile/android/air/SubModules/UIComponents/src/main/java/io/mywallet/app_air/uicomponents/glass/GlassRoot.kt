@@ -63,6 +63,7 @@ class GlassRoot private constructor(root: ViewGroup) :
     private val consumers = ArrayList<WGlassView>()
     private val positions = ArrayList<RectF>()
     private val partConsumers = ArrayList<ArrayList<WGlassView>>()
+    private val partGroups = ArrayList<Any?>()
     private val excluded = HashSet<View>()
     private val rootLocation = IntArray(2)
     private val viewLocation = IntArray(2)
@@ -183,6 +184,7 @@ class GlassRoot private constructor(root: ViewGroup) :
     private fun update(root: ViewGroup) {
         root.getLocationInWindow(rootLocation)
         partConsumers.clear()
+        partGroups.clear()
         excluded.clear()
 
         for (consumer in consumers) {
@@ -195,17 +197,27 @@ class GlassRoot private constructor(root: ViewGroup) :
         for (consumer in consumers) {
             if (!consumer.isAttachedToWindow || !consumer.isShown) continue
             val pill = consumer.renderNodeDrawable ?: continue
+            // A transparent glass records no glass and needs no part
+            if (consumer.alpha == 0f) {
+                if (consumer.isGlassRecorded) consumer.invalidate()
+                continue
+            }
+            // Shown again: records its glass over this frame's parts
+            if (!consumer.isGlassRecorded) {
+                pill.invalidateDisplayList()
+                consumer.invalidate()
+            }
 
+            val group = consumer.partGroup
             if (!consumer.holdsPart) {
-                if (resolveLocalOffset(root, consumer)) {
-                    pill.setSourceOffset(localOffset[0], localOffset[1])
-                } else {
-                    consumer.getLocationInWindow(viewLocation)
-                    pill.setSourceOffset(
-                        (viewLocation[0] - rootLocation[0]).toFloat(),
-                        (viewLocation[1] - rootLocation[1]).toFloat()
-                    )
-                }
+                resolveLocalOffset(root, consumer)
+                val x = localOffset[0]
+                val y = localOffset[1]
+                val movedInGroup =
+                    group != null && (pill.sourceOffsetX != x || pill.sourceOffsetY != y)
+                pill.setSourceOffset(x, y)
+                // A pill can move inside a shared part without changing its bounds. Redraw it at the new offset.
+                if (movedInGroup) consumer.invalidate()
             }
 
             val rect = positions.getOrNull(count) ?: RectF().also { positions.add(it) }
@@ -214,13 +226,22 @@ class GlassRoot private constructor(root: ViewGroup) :
             val expand = max(partExpand, consumer.captureExpand)
             rect.inset(-expand, -expand)
 
+            val groupPart = if (group == null) -1 else partGroups.indexOf(group)
+            if (groupPart >= 0) {
+                positions[groupPart].union(rect)
+                partConsumers[groupPart].add(consumer)
+                continue
+            }
+
             count++
             partConsumers.add(arrayListOf(consumer))
+            partGroups.add(group)
         }
         if (count == 0) return
 
         count = mergeOverlapping(count)
         suppressor.setupRenderNodes(positions, count)
+        for (part in 0 until count) suppressor.setPartShared(part, partConsumers[part].size > 1)
         val changed = suppressor.invalidateResultRenderNodes(this, root.width, root.height)
         if (changed) {
             glassSource.invalidateDisplayListForDrawables()
@@ -264,16 +285,37 @@ class GlassRoot private constructor(root: ViewGroup) :
         return count
     }
 
-    private fun resolveLocalOffset(root: ViewGroup, consumer: WGlassView): Boolean =
-        resolveGlassLocalOffset(root, consumer, localOffset)
+    private fun resolveLocalOffset(root: ViewGroup, consumer: WGlassView) {
+        if (resolveGlassLocalOffset(root, consumer, localOffset)) return
+        consumer.getLocationInWindow(viewLocation)
+        localOffset[0] = (viewLocation[0] - rootLocation[0]).toFloat()
+        localOffset[1] = (viewLocation[1] - rootLocation[1]).toFloat()
+    }
 
     private fun collectExcluded(root: ViewGroup, view: View) =
         collectGlassExcluded(root, view, excluded)
 
     // ── Capture ──────────────────────────────────────────────────────────────
 
+    /** The only color in the captured [position], if every glass view of its part has the same plain backdrop there */
+    private fun plainBackdrop(position: RectF): Int? {
+        for (part in partConsumers.indices) {
+            if (!position.contains(positions[part])) continue
+            val backdrop = partConsumers[part].first().plainBackdrop ?: return null
+            // The capture reaches over the edges of the glass, so it may hold content that starts below the glass
+            val isPlain = rootLocation[1] + position.bottom <= backdrop.bottom &&
+                partConsumers[part].all { it.plainBackdrop == backdrop }
+            return if (isPlain) backdrop.color else null
+        }
+        return null
+    }
+
     override fun capture(canvas: Canvas, position: RectF) {
         val root = rootRef.get() ?: return
+        plainBackdrop(position)?.let {
+            canvas.drawColor(it)
+            return
+        }
         val host = root as? GlassCaptureHost
         val drawingTime = root.drawingTime
         GlassCapture.capturing = true
@@ -321,6 +363,10 @@ class GlassRoot private constructor(root: ViewGroup) :
         builder.add(root.height.toLong())
         builder.add(colorSource.color.toLong())
         builder.add(ThemeManager.isDark)
+        plainBackdrop(position)?.let {
+            builder.add(it.toLong())
+            return
+        }
         builder.add(root.scrollX.toLong())
         builder.add(root.scrollY.toLong())
         (root as? GlassCaptureHost)?.let { builder.add(it.glassDrawnStateHash()) }

@@ -18,7 +18,9 @@ abstract public class BaseActivity extends AppCompatActivity {
   @Override
   public void onCreate(@Nullable Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
-    getApplication().setTheme(R.style.AppTheme_NoActionBar);
+    // Not `AppTheme.NoActionBar`: every view takes its `android:background`. On Android 9 and older the decor of each window
+    // inherits the application theme, and its overlay then covers the app.
+    getApplication().setTheme(androidx.appcompat.R.style.Theme_AppCompat_DayNight_NoActionBar);
     setTheme(R.style.AppTheme_NoActionBar);
   }
 

@@ -130,7 +130,7 @@ final class DappConfirmationLayoutTests: XCTestCase {
     private func makeUnknownTransferHeader() -> DappConfirmationHeaderView {
         let dapp = ApiDapp(url: "https://dedust.io", name: "DeDust", connectedAt: nil, urlTrustStatus: .verified, sse: nil)
         let transaction = ApiDappTransfer(toAddress: "contract", amount: 1_250_000_000,
-            isDangerous: true, normalizedAddress: "contract", displayedToAddress: "contract", networkFee: 15_000_000)
+            isUnknown: true, normalizedAddress: "contract", displayedToAddress: "contract", networkFee: 15_000_000)
         return DappConfirmationHeaderView(dapp: dapp, action: .send(.init(
             promiseId: "layout-test", accountId: "layout-test", dapp: dapp, operationChain: .ton,
             transactions: [transaction], emulation: nil, shouldHideTransfers: false

@@ -1,197 +1,211 @@
 package io.mywallet.app_air.uibrowser.search
 
-import kotlin.math.max
-
-/**
- * How trustworthy the match itself is, before any ranking signal applies. A weak band can never be
- * lifted above a strong one by popularity or ownership.
- */
-enum class SearchRelevanceBand { WEAK, TERM, PHRASE, EXACT_IDENTIFIER }
-
-enum class SearchTrustTier { UNKNOWN, ESTABLISHED, CURATED, VERIFIED }
-
-/**
- * The full ordering of a hit. [compareTo] fixes the precedence: relevance band, term coverage,
- * entity tier, balance, trust tier, then match strength and field priority, then popularity.
- * Relevance always dominates; among equally relevant hits the entity tier decides.
- */
-data class SearchRankKey(
-    val relevanceBand: SearchRelevanceBand,
-    val matchKind: SearchMatchKind,
-    val matchedTermCount: Int,
-    val totalTermCount: Int,
-    val fieldPriority: Int,
-    val entityPriority: Int,
-    val trustTier: SearchTrustTier,
-    val baseCurrencyValue: Double,
-    val popularityValue: Double
-) : Comparable<SearchRankKey> {
-
-    override fun compareTo(other: SearchRankKey): Int {
-        if (relevanceBand != other.relevanceBand) {
-            return relevanceBand.ordinal.compareTo(other.relevanceBand.ordinal)
-        }
-        // Cross-multiplied so a 2-of-2 match outranks 2-of-3 without floating point.
-        val coverage = matchedTermCount.toLong() * max(1, other.totalTermCount)
-        val otherCoverage = other.matchedTermCount.toLong() * max(1, totalTermCount)
-        if (coverage != otherCoverage) return coverage.compareTo(otherCoverage)
-        if (entityPriority != other.entityPriority) {
-            return entityPriority.compareTo(other.entityPriority)
-        }
-        if (baseCurrencyValue != other.baseCurrencyValue) {
-            return baseCurrencyValue.compareTo(other.baseCurrencyValue)
-        }
-        if (trustTier != other.trustTier) {
-            return trustTier.ordinal.compareTo(other.trustTier.ordinal)
-        }
-        if (matchKind != other.matchKind) return matchKind.weight.compareTo(other.matchKind.weight)
-        if (fieldPriority != other.fieldPriority) {
-            return fieldPriority.compareTo(other.fieldPriority)
-        }
-        return popularityValue.compareTo(other.popularityValue)
-    }
-}
+/** What a search knows beyond its query and documents */
+class SearchRankingContext(
+    /** The section of the screen the search was opened over, null when it prefers none */
+    val origin: SearchSectionKind? = null,
+    val selections: Map<String, SearchSelections.Summary> = emptyMap()
+)
 
 data class UniversalSearchHit(
     val document: SearchDocument,
     val match: SearchMatch,
-    val rank: SearchRankKey
-)
-
-internal val searchHitOrder =
-    compareByDescending<UniversalSearchHit> { it.rank }.thenBy { it.document.id }
-
-data class UniversalSearchRankingPolicy(
-    val matching: UniversalSearchMatchingPolicy = UniversalSearchMatchingPolicy.DEFAULT,
-    val rankedSignalCap: Int = 100
+    val rank: SearchRank
 ) {
-    companion object {
-        val DEFAULT = UniversalSearchRankingPolicy()
-    }
+    /** Whether every word of the query matches a whole word or its beginning, and one of them in a name */
+    val matchesEveryWord: Boolean
+        get() = match.group >= SearchRelevanceGroup.WORD &&
+            match.wordTermCount == match.totalTermCount
+}
+
+/** The kinds of results from the first, which decides between equally strong matches */
+private enum class SearchTypePriority {
+    EXTERNAL_WALLET,
+    CONNECTED_APP,
+    HELD_TOKEN,
+    TRACKED_TOKEN,
+    COLLECTIBLE,
+    COLLECTION,
+    OWN_WALLET,
+    VIEW_ONLY_WALLET,
+    CHAT,
+    ACTION,
+    SETTING,
+    RECENTLY_OPENED_TOKEN,
+    POPULAR_TOKEN,
+    CATALOGUE_APP,
+    SITE,
+    RECENT_SEARCH,
+    OTHER_TOKEN,
+    HELD_FUTURES_MARKET,
+    FUTURES_MARKET,
+    UNPRICED_HELD_TOKEN,
+    UNPRICED_TOKEN,
+    ADDON_ITEM
 }
 
 /**
- * Scores every document against a query and returns the hits in a single ranked order, so the
- * caller can take the first as the best match rather than choosing a category up front.
+ * The place of a hit among the hits of a query, the first one smallest: its match, then the wallet's and the
+ * catalogue's preferences, in the order of [compareTo]
  */
-class UniversalSearchEngine(
-    private val policy: UniversalSearchRankingPolicy = UniversalSearchRankingPolicy.DEFAULT
-) {
-    private val matcher = UniversalSearchMatcher(policy.matching)
+class SearchRank(
+    private val match: SearchMatch,
+    document: SearchDocument,
+    context: SearchRankingContext
+) : Comparable<SearchRank> {
+    private val id = document.id
+    private val signals = document.signals
+    private val selection = context.selections[document.key]
+    private val typePriority = typePriority(document, selection != null)
 
+    /** Whether it is a token of no known worth that the user has not chosen, such as an airdrop */
+    val isUnpricedToken = typePriority == SearchTypePriority.UNPRICED_HELD_TOKEN ||
+        typePriority == SearchTypePriority.UNPRICED_TOKEN
+
+    private val isFromOrigin = document.kind.section == context.origin && !isUnpricedToken
+
+    // An issuer or a chain that shares its name with the query does not make the coin the one that is asked for
+    private val stablecoinChainOrder =
+        signals.stablecoinChainOrder.takeIf { match.field.isOwnName }
+
+    private val trust = when {
+        document.kind != SearchEntityKind.TOKEN -> 0
+        SearchTrait.POPULAR in signals.traits -> 2
+        SearchTrait.HAS_MARKET_PRICE in signals.traits -> 1
+        else -> 0
+    }
+
+    override fun compareTo(other: SearchRank): Int {
+        compareMatches(other).let { if (it != 0) return it }
+        if (isFromOrigin != other.isFromOrigin) return if (isFromOrigin) -1 else 1
+        if (typePriority != other.typePriority) return typePriority.compareTo(other.typePriority)
+        compareSelections(other).let { if (it != 0) return it }
+        val byValue = other.signals.baseCurrencyValue.compareTo(signals.baseCurrencyValue)
+        if (byValue != 0) return byValue
+        if (trust != other.trust) return other.trust - trust
+        val byField = other.match.field.kind.priority - match.field.kind.priority
+        return if (byField != 0) byField else compareCodePoints(id, other.id)
+    }
+
+    private fun compareMatches(other: SearchRank): Int {
+        if (match.group != other.match.group) return other.match.group.compareTo(match.group)
+        val byWords = other.match.wordTermCount - match.wordTermCount
+        if (byWords != 0) return byWords
+        val byTerms = other.match.matchedTermCount - match.matchedTermCount
+        if (byTerms != 0) return byTerms
+        val byStablecoin = compareChainOrders(stablecoinChainOrder, other.stablecoinChainOrder)
+        if (byStablecoin != 0) return byStablecoin
+        val byNativeCoin =
+            compareChainOrders(signals.nativeCoinChainOrder, other.signals.nativeCoinChainOrder)
+        if (byNativeCoin != 0) return byNativeCoin
+        return other.match.kind.compareTo(match.kind)
+    }
+
+    private fun compareChainOrders(first: Int?, second: Int?): Int =
+        compareValues(first ?: Int.MAX_VALUE, second ?: Int.MAX_VALUE)
+
+    private fun compareSelections(other: SearchRank): Int {
+        val byCount = compareValues(other.selection?.count ?: 0, selection?.count ?: 0)
+        if (byCount != 0) return byCount
+        return compareValues(other.selection?.lastSelectedAt ?: 0, selection?.lastSelectedAt ?: 0)
+    }
+}
+
+object UniversalSearchEngine {
+    /** [checkActive] runs before each document and throws once the search is cancelled */
     fun search(
         query: UniversalSearchQuery,
-        documents: List<IndexedSearchDocument>
+        documents: List<IndexedSearchDocument>,
+        context: SearchRankingContext = SearchRankingContext(),
+        checkActive: () -> Unit = {}
     ): List<UniversalSearchHit> {
         if (query.isEmpty) return emptyList()
+        return documents
+            .mapNotNull { indexed ->
+                checkActive()
+                UniversalSearchMatcher.match(indexed, query)?.let { match ->
+                    UniversalSearchHit(
+                        indexed.document,
+                        match,
+                        SearchRank(match, indexed.document, context)
+                    )
+                }
+            }
+            .sortedBy { it.rank }
+    }
+}
 
-        val bestHitById = LinkedHashMap<String, UniversalSearchHit>()
-        for (entry in documents) {
-            val match = matcher.match(entry, query) ?: continue
-            val hit = makeHit(entry.document, match)
-            val previous = bestHitById[entry.document.id]
-            if (previous == null || searchHitOrder.compare(hit, previous) < 0) {
-                bestHitById[entry.document.id] = hit
+private fun typePriority(
+    document: SearchDocument,
+    isRecentlySelected: Boolean
+): SearchTypePriority {
+    val traits = document.signals.traits
+    return when (document.kind) {
+        SearchEntityKind.EXTERNAL_WALLET -> SearchTypePriority.EXTERNAL_WALLET
+
+        SearchEntityKind.APPLICATION ->
+            if (SearchTrait.CONNECTED in traits) {
+                SearchTypePriority.CONNECTED_APP
+            } else {
+                SearchTypePriority.CATALOGUE_APP
+            }
+
+        SearchEntityKind.TOKEN -> {
+            val isPriced = SearchTrait.HAS_MARKET_PRICE in traits
+            val isTracked = SearchTrait.TRACKED in traits
+            val isPopular = SearchTrait.POPULAR in traits
+            val isHeld = SearchTrait.HELD in traits
+            when {
+                isHeld && (isPriced || isTracked || isPopular) -> SearchTypePriority.HELD_TOKEN
+                isTracked -> SearchTypePriority.TRACKED_TOKEN
+                isRecentlySelected -> SearchTypePriority.RECENTLY_OPENED_TOKEN
+                isPopular -> SearchTypePriority.POPULAR_TOKEN
+                isPriced -> SearchTypePriority.OTHER_TOKEN
+                isHeld -> SearchTypePriority.UNPRICED_HELD_TOKEN
+                else -> SearchTypePriority.UNPRICED_TOKEN
             }
         }
 
-        return bestHitById.values.sortedWith(searchHitOrder)
-    }
+        SearchEntityKind.COLLECTIBLE -> SearchTypePriority.COLLECTIBLE
 
-    private fun makeHit(document: SearchDocument, match: SearchMatch): UniversalSearchHit {
-        val rank = SearchRankKey(
-            relevanceBand = relevanceBand(match),
-            matchKind = match.kind,
-            matchedTermCount = match.matchedTermCount,
-            totalTermCount = match.totalTermCount,
-            fieldPriority = match.fieldKind.rankingPriority,
-            entityPriority = entityPriority(document),
-            trustTier = trustTier(document),
-            baseCurrencyValue = document.signals.baseCurrencyValue
-                ?.takeIf { it.isFinite() && it >= 0 } ?: 0.0,
-            popularityValue = rankedValue(document.signals.popularityRank)
-        )
-        return UniversalSearchHit(document = document, match = match, rank = rank)
-    }
+        SearchEntityKind.COLLECTION -> SearchTypePriority.COLLECTION
 
-    /**
-     * Keyword and description hits stay weak however strongly they matched: they describe an entity
-     * rather than name it.
-     */
-    private fun relevanceBand(match: SearchMatch): SearchRelevanceBand {
-        if (match.kind == SearchMatchKind.EXACT_IDENTIFIER) {
-            return SearchRelevanceBand.EXACT_IDENTIFIER
-        }
-        if (match.fieldKind == SearchFieldKind.KEYWORD ||
-            match.fieldKind == SearchFieldKind.DESCRIPTION
-        ) {
-            return SearchRelevanceBand.WEAK
-        }
-        return when (match.kind) {
-            SearchMatchKind.EXACT_PHRASE,
-            SearchMatchKind.PHRASE_PREFIX -> SearchRelevanceBand.PHRASE
-
-            SearchMatchKind.EXACT_WORD, SearchMatchKind.WORD_PREFIX -> SearchRelevanceBand.TERM
-
-            SearchMatchKind.SUBSTRING, SearchMatchKind.FUZZY -> SearchRelevanceBand.WEAK
-
-            SearchMatchKind.EXACT_IDENTIFIER -> SearchRelevanceBand.EXACT_IDENTIFIER
-        }
-    }
-
-    private fun entityPriority(document: SearchDocument): Int {
-        val traits = document.signals.traits
-        return when (document.kind) {
-            SearchEntityKind.WALLET -> when {
-                SearchTrait.EXTERNAL in traits -> 1600
-                SearchTrait.VIEW_ONLY in traits -> 900
-                else -> 1000
+        SearchEntityKind.WALLET ->
+            if (SearchTrait.VIEW_ONLY in traits) {
+                SearchTypePriority.VIEW_ONLY_WALLET
+            } else {
+                SearchTypePriority.OWN_WALLET
             }
 
-            SearchEntityKind.APPLICATION ->
-                if (SearchTrait.CONNECTED in traits) 1500 else 500
+        SearchEntityKind.CHAT -> SearchTypePriority.CHAT
 
-            SearchEntityKind.TOKEN -> when {
-                SearchTrait.POPULAR in traits -> 1450
-                SearchTrait.HELD in traits -> 1400
-                SearchTrait.TRACKED in traits -> 1300
-                else -> 450
+        SearchEntityKind.ACTION -> SearchTypePriority.ACTION
+
+        SearchEntityKind.SETTING -> SearchTypePriority.SETTING
+
+        SearchEntityKind.SITE -> SearchTypePriority.SITE
+
+        SearchEntityKind.RECENT_SEARCH -> SearchTypePriority.RECENT_SEARCH
+
+        SearchEntityKind.FUTURES_MARKET ->
+            if (SearchTrait.HELD in traits) {
+                SearchTypePriority.HELD_FUTURES_MARKET
+            } else {
+                SearchTypePriority.FUTURES_MARKET
             }
 
-            SearchEntityKind.FUTURES_MARKET -> if (SearchTrait.HELD in traits) -100 else -200
-
-            SearchEntityKind.ADDON_ITEM -> -300
-
-            SearchEntityKind.COLLECTIBLE -> 1200
-
-            SearchEntityKind.COLLECTION -> 1100
-
-            SearchEntityKind.ACTION -> 800
-
-            SearchEntityKind.SETTING -> 700
-
-            SearchEntityKind.SITE ->
-                if (SearchTrait.FROM_HISTORY in traits) 400 else 300
-        }
+        SearchEntityKind.ADDON_ITEM -> SearchTypePriority.ADDON_ITEM
     }
+}
 
-    private fun trustTier(document: SearchDocument): SearchTrustTier {
-        val traits = document.signals.traits
-        return when {
-            SearchTrait.VERIFIED in traits -> SearchTrustTier.VERIFIED
-
-            SearchTrait.CURATED in traits ||
-                SearchTrait.POPULAR in traits -> SearchTrustTier.CURATED
-
-            SearchTrait.HAS_MARKET_DATA in traits -> SearchTrustTier.ESTABLISHED
-
-            else -> SearchTrustTier.UNKNOWN
-        }
+/** Unicode code point order, where `String.compareTo` puts the characters past U+FFFF before some below it */
+internal fun compareCodePoints(first: String, second: String): Int {
+    for (index in 0 until minOf(first.length, second.length)) {
+        val a = first[index]
+        val b = second[index]
+        if (a == b) continue
+        if (a.isSurrogate() != b.isSurrogate()) return if (a.isSurrogate()) 1 else -1
+        return a.compareTo(b)
     }
-
-    /** Turns an ordered feed position into a bounded score. */
-    private fun rankedValue(rank: Int?): Double {
-        if (rank == null || rank <= 0 || rank > policy.rankedSignalCap) return 0.0
-        return (policy.rankedSignalCap - rank + 1).toDouble() / policy.rankedSignalCap.toDouble()
-    }
+    return first.length - second.length
 }

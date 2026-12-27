@@ -47,6 +47,7 @@ export interface ApiInitArgs {
   isAndroidApp?: boolean;
   agentOverride?: AgentOverride;
   langCode?: LangCode;
+  baseCurrency?: ApiBaseCurrency;
   referrer?: string;
   channel?: string;
   attributionKind?: 'utm' | 'referrer';
@@ -186,9 +187,9 @@ export interface BaseApiTransaction {
 
 export type ApiTransactionMetadata = ApiKnownAddressInfo;
 
-export type ApiMwCardType = 'black' | 'platinum' | 'gold' | 'silver' | 'standard';
-export type ApiMwCardTextType = 'light' | 'dark';
-export type ApiMwCardBorderShineType = 'up' | 'down' | 'left' | 'right' | 'radioactive';
+export type ApiMyWalletCardType = 'black' | 'platinum' | 'gold' | 'silver' | 'standard';
+export type ApiMyWalletCardTextType = 'light' | 'dark';
+export type ApiMyWalletCardBorderShineType = 'up' | 'down' | 'left' | 'right' | 'radioactive';
 
 export interface ApiNftAttribute {
   trait_type: string;
@@ -201,9 +202,9 @@ export interface ApiNftMetadata {
   imageUrl?: string;
   fragmentUrl?: string;
   mtwCardId?: number;
-  mtwCardType?: ApiMwCardType;
-  mtwCardTextType?: ApiMwCardTextType;
-  mtwCardBorderShineType?: ApiMwCardBorderShineType;
+  mtwCardType?: ApiMyWalletCardType;
+  mtwCardTextType?: ApiMyWalletCardTextType;
+  mtwCardBorderShineType?: ApiMyWalletCardBorderShineType;
 }
 
 export type EvmNftInterface = 'ERC721' | 'ERC1155';
@@ -270,7 +271,8 @@ export interface ApiDomainData {
   domain: string;
   linkedAddress?: string;
   lastFillUpTime: string;
-  nft: NftItem;
+  // Missing for a new domain until the backend's daily DNS refresh reaches it
+  nft?: NftItem;
 }
 
 export type ApiHistoryList = Array<[number, number]>;
@@ -460,11 +462,21 @@ export interface ApiParsedStateInit {
   isDeployable: boolean;
 }
 
+/**
+ * The localization key of the heading of a dangerous transfer's warning, which the apps translate. The rest of the
+ * warning, that the transaction is most likely a scam, is the apps' own.
+ */
+export type ApiDappTransferDangerTitle = '$auction_third_party_proceeds';
+
 export interface ApiDappTransfer extends ApiTransferToSign {
   parsedStateInit?: ApiParsedStateInit;
   isScam?: boolean;
   /** Whether the transfer should be treated with cautiousness, because its payload is unclear */
+  isUnknown: boolean;
+  /** Whether the transfer is most likely a scam, as one that starts an auction paying a third party */
   isDangerous: boolean;
+  /** What makes a dangerous transfer dangerous, the heading of its warning */
+  dangerTitle?: ApiDappTransferDangerTitle;
   normalizedAddress: string;
   /** The transfer address to show in the UI */
   displayedToAddress: string;

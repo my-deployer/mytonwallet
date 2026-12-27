@@ -261,11 +261,13 @@
   width: 100%;
   max-width: 8rem;
   margin: 0 auto;
-  border-radius: var(--border-radius-card);
+  border-radius: var(--border-radius-block);
 
   background-color: var(--color-white);
 
   transition: opacity 350ms ease-in-out;
+
+  corner-shape: squircle;
 
   canvas {
     position: absolute;

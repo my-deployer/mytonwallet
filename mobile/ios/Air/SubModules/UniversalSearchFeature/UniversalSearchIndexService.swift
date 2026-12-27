@@ -74,6 +74,7 @@ public final class UniversalSearchIndexService: WalletCoreData.EventsObserver, @
     private var isStarted = false
     private var isWalletReady = false
     private var browserHistoryLoadedCancellable: AnyCancellable?
+    private var openingsChangedCancellable: AnyCancellable?
     private var agentConversationChangedCancellable: AnyCancellable?
     private var futuresCatalogueObservation: ObserveToken?
     private var addonObservations: [AnyObject] = []
@@ -114,6 +115,11 @@ public final class UniversalSearchIndexService: WalletCoreData.EventsObserver, @
         browserHistoryLoadedCancellable = BrowserHistoryStore.shared.onChanged.sink { [weak self] in
             self?.scheduleRefresh(sourceIDs: [UniversalSearchBrowserHistorySource.id])
         }
+        openingsChangedCancellable = WalletCoreSearchInteractionStore.openings.onChanged
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in
+                MainActor.assumeIsolated { self?.scheduleRefresh(sourceIDs: [WalletCoreOpeningHistorySource.id]) }
+            }
         agentConversationChangedCancellable = AgentSearchProvider.shared.conversationChanged.sink {
             [weak self] in
             self?.scheduleRefresh(sourceIDs: [UniversalSearchAgentConversationSource.id])
@@ -155,6 +161,8 @@ public final class UniversalSearchIndexService: WalletCoreData.EventsObserver, @
         refreshTask = nil
         browserHistoryLoadedCancellable?.cancel()
         browserHistoryLoadedCancellable = nil
+        openingsChangedCancellable?.cancel()
+        openingsChangedCancellable = nil
         agentConversationChangedCancellable?.cancel()
         agentConversationChangedCancellable = nil
         futuresCatalogueObservation = nil
@@ -186,14 +194,14 @@ public final class UniversalSearchIndexService: WalletCoreData.EventsObserver, @
             scheduleRefresh(sourceIDs: coordinator.accountScopedSourceIDs)
 
         case .accountDeleted(let accountID):
-            WalletCoreSearchInteractionStore.shared.clear(scopeID: accountID)
+            WalletCoreSearchInteractionStore.clearAllStores(scopeID: accountID)
             Task { [coordinator] in
                 await coordinator.removeAccountScopedSlots(scopeID: accountID)
             }
             scheduleRefresh(sourceIDs: coordinator.accountScopedSourceIDs)
 
         case .accountsReset:
-            WalletCoreSearchInteractionStore.shared.clearAll()
+            WalletCoreSearchInteractionStore.clearAllStores()
             Task { [coordinator] in
                 await coordinator.removeAllAccountScopedSlots()
             }
@@ -396,6 +404,10 @@ public final class UniversalSearchIndexService: WalletCoreData.EventsObserver, @
                 sourceIDs: sourceIDs
             ) { [weak self] progress in
                 await self?.publish(.init(context: context, kind: .source(progress)))
+                // The visited pages take their names from the catalogue
+                if progress.sourceID == WalletCoreExploreAppSearchSource.id {
+                    await self?.scheduleRefresh(sourceIDs: [UniversalSearchBrowserHistorySource.id])
+                }
             }
             guard result.disposition == .applied else { return }
             publish(.init(context: context, kind: .completed(result)))

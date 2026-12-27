@@ -19,7 +19,17 @@ interface AttributionState extends InstallAttributionCandidate {
 interface PlayInstallOutcome {
   sourceOutcome: string;
   playInstalledAt?: number | null;
+  invalidSourceReason?: string;
+  installerKind?: string;
 }
+
+const INVALID_SOURCE_REASONS = new Set([
+  'malformed_encoding', 'empty_source', 'source_too_long', 'invalid_slug',
+  'google_play_non_organic', 'invalid_referrer', 'owned_referrer',
+]);
+const NON_PLAY_INSTALLERS = new Set([
+  'galaxy_store', 'appgallery', 'amazon_appstore', 'rustore', 'package_installer', 'other',
+]);
 
 const PLAY_OUTCOME_KINDS: Record<string, TechnicalKind> = {
   organic: 'direct',
@@ -123,7 +133,22 @@ export async function claimInstallAttribution(
 function selectOutcomeFields(attributionKind: TechnicalKind, outcome?: PlayInstallOutcome) {
   if (!outcome || PLAY_OUTCOME_KINDS[outcome.sourceOutcome] !== attributionKind) return undefined;
   const { sourceOutcome, playInstalledAt } = outcome;
-  return { sourceOutcome, ...(Number.isSafeInteger(playInstalledAt) && { playInstalledAt }) };
+  return {
+    sourceOutcome,
+    ...(Number.isSafeInteger(playInstalledAt) && { playInstalledAt }),
+    ...selectDiagnostics(outcome),
+  };
+}
+
+function selectDiagnostics(outcome: PlayInstallOutcome) {
+  const { sourceOutcome, invalidSourceReason, installerKind } = outcome;
+  if (sourceOutcome === 'invalid_source' && invalidSourceReason && INVALID_SOURCE_REASONS.has(invalidSourceReason)) {
+    return { invalidSourceReason };
+  }
+  if (sourceOutcome === 'not_play_install' && installerKind && NON_PLAY_INSTALLERS.has(installerKind)) {
+    return { installerKind };
+  }
+  return undefined;
 }
 
 async function readTechnicalClaim(
@@ -194,9 +219,10 @@ export async function syncAndroidWalletAttribution(storage: RuntimeStorage, isAl
     if (!isAlive()) return false;
     const seed = saved && selectWalletCandidate(saved);
     const {
-      source, technicalKind, sourceOutcome, playInstalledAt, installationId: nativeInstallationId,
+      source, technicalKind, sourceOutcome, playInstalledAt, invalidSourceReason, installerKind,
+      installationId: nativeInstallationId,
     } = await callWindow('airInstallationSyncWalletAttribution', seed ? JSON.stringify(seed) : 'null');
-    const outcome = sourceOutcome ? { sourceOutcome, playInstalledAt } : undefined;
+    const outcome = sourceOutcome ? { sourceOutcome, playInstalledAt, invalidSourceReason, installerKind } : undefined;
     const installationId = typeof nativeInstallationId === 'string' ? nativeInstallationId : undefined;
     if (!isAlive()) return false;
     if (source) {

@@ -2,16 +2,32 @@ import type { ApiAccountAny, ApiPerpsPosition } from '../types';
 
 import { setIsAppFocused } from '../../util/focusAwareDelay';
 import { fetchStoredChainAccount } from '../common/accounts';
+import { callBackendGet } from '../common/backend';
+import { postHyperliquidInfo } from '../common/hyperliquidInfo';
+import { subscribeHyperliquid } from '../common/hyperliquidSocket';
+import { getPerpsTradingAssets, refreshPerpsAssets } from '../common/perpsAssets';
 import { MINUTE, SEC } from '../constants';
 import { getEnvironment } from '../environment';
-import { perpsGetAssets, perpsGetPositions } from './perps';
+import { readPerpsPositions as perpsGetPositions } from './perps';
 import {
   initPerpsPositions,
   perpsRefreshPositions,
   requestPerpsPositionsRefresh,
   setupPerpsPositionsPolling,
+  watchPerpsAccount,
 } from './perpsPositions';
+import { destroyPerpsTrading, perpsGetSnapshot } from './perpsTrading';
 
+jest.mock('idb-keyval', () => ({ ...jest.requireActual('idb-keyval'), set: jest.fn() }));
+jest.mock('../common/backend', () => ({ callBackendGet: jest.fn() }));
+jest.mock('../common/hyperliquidInfo', () => ({
+  ...jest.requireActual('../common/hyperliquidInfo'),
+  postHyperliquidInfo: jest.fn(),
+}));
+jest.mock('../common/hyperliquidSocket', () => ({
+  ...jest.requireActual('../common/hyperliquidSocket'),
+  subscribeHyperliquid: jest.fn(), closeIdleHyperliquidSocket: jest.fn(),
+}));
 jest.mock('../environment', () => ({ getEnvironment: jest.fn() }));
 jest.mock('../common/accounts', () => ({
   ...jest.requireActual('../common/accounts'),
@@ -27,8 +43,9 @@ jest.mock('../chains', () => {
 });
 jest.mock('./perps', () => ({
   getPerpsWallet: jest.requireActual('./perps').getPerpsWallet,
-  perpsGetAssets: jest.fn(),
-  perpsGetPositions: jest.fn(),
+  perpsGetAssets: jest.requireActual('./perps').perpsGetAssets,
+  readPerpsPositions: jest.fn(),
+  readPerpsUserFees: jest.fn(),
 }));
 
 const ADDRESS = '0x00000000000000000000000000000000000000aa';
@@ -45,14 +62,17 @@ function position(unrealizedPnl: string): ApiPerpsPosition {
   return {
     coin: 'BTC', entryPx: '100', liquidationPx: '50', leverage: { type: 'isolated', value: 2 },
     marginUsed: '55', positionValue: '110', returnOnEquity: '0.1', szi: '1', unrealizedPnl,
-  } as ApiPerpsPosition;
+    maxTradeSzs: ['0', '0'],
+  };
 }
 
 function respondWith(...positions: ApiPerpsPosition[]) {
   const assetPositions = positions.map((value) => ({ position: value, type: 'oneWay' }));
   jest.mocked(perpsGetPositions).mockResolvedValue({
     positionsByChain: {
-      hyperliquid: { withdrawable: '10', spendableUsdcByDex: { '': '10', xyz: '0' }, assetPositions },
+      hyperliquid: {
+        firstTransferFeeUsdc: '0', withdrawable: '10', spendableUsdcByDex: { '': '10', xyz: '0' }, assetPositions,
+      },
     },
   } as any);
 }
@@ -61,7 +81,7 @@ function publishedUpdates() {
   return onUpdate.mock.calls.map(([update]) => update).filter((update) => update.type === 'updatePerpsPositions');
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.useFakeTimers();
   jest.clearAllMocks();
   setIsAppFocused(true);
@@ -69,9 +89,10 @@ beforeEach(() => {
   initPerpsPositions(onUpdate);
   jest.mocked(getEnvironment).mockReturnValue({ isIosApp: true } as any);
   jest.mocked(fetchStoredChainAccount).mockResolvedValue({ ...account, byChain: account.byChain } as any);
-  jest.mocked(perpsGetAssets).mockResolvedValue({
+  jest.mocked(callBackendGet).mockResolvedValue({
     assetsByChain: { hyperliquid: [asset] }, sections: [], limitsByChain: {},
-  } as any);
+  });
+  await refreshPerpsAssets('ru');
   respondWith(position('10'));
 });
 
@@ -81,7 +102,9 @@ afterEach(() => {
 
 test('publishes positive USDC at the withdrawal threshold without preparing a withdrawal', async () => {
   jest.mocked(perpsGetPositions).mockResolvedValue({
-    positionsByChain: { hyperliquid: { spotUsdcAvailable: '0.25', withdrawable: '0', assetPositions: [] } },
+    positionsByChain: {
+      hyperliquid: { firstTransferFeeUsdc: '0', spotUsdcAvailable: '0.25', withdrawable: '0', assetPositions: [] },
+    },
   } as any);
   const snapshot = await perpsRefreshPositions(accountId);
 
@@ -109,9 +132,10 @@ test('a read is published only when something but its read time changed', async 
 
 test('positions are listed by their value, largest first', async () => {
   const eth = { ...asset, id: 'hyperliquid:hl:ETH', index: 1, wireAssetIndex: 1, name: 'ETH', symbol: 'ETH' };
-  jest.mocked(perpsGetAssets).mockResolvedValue({
+  jest.mocked(callBackendGet).mockResolvedValue({
     assetsByChain: { hyperliquid: [asset, eth] }, sections: [], limitsByChain: {},
-  } as any);
+  });
+  await refreshPerpsAssets();
   respondWith(position('10'), { ...position('40'), coin: 'ETH', marginUsed: '300' });
 
   const { positions } = await perpsRefreshPositions(accountId);
@@ -122,11 +146,27 @@ test('positions are listed by their value, largest first', async () => {
   ]);
 });
 
+test('a position near liquidation uses the position value without live prices', async () => {
+  const { context: _context, ...market } = asset;
+  jest.mocked(callBackendGet).mockResolvedValueOnce({
+    assetsByChain: { hyperliquid: [market] }, sections: [], limitsByChain: {},
+  });
+  await getPerpsTradingAssets(0);
+  respondWith({ ...position('-41'), positionValue: '59', marginUsed: '11' });
+
+  const { positions } = await perpsRefreshPositions(accountId);
+  expect(positions[0].isNearLiquidation).toBe(true);
+  const snapshot = await perpsGetSnapshot(accountId, 'ru');
+  expect(snapshot.positions[0].isNearLiquidation).toBe(true);
+  expect(callBackendGet).toHaveBeenCalledTimes(2);
+});
+
 test('a withdrawal that empties the balance publishes the snapshot without its preview', async () => {
   await perpsRefreshPositions(accountId);
   jest.mocked(perpsGetPositions).mockResolvedValue({
     positionsByChain: {
       hyperliquid: {
+        firstTransferFeeUsdc: '0',
         withdrawable: '0.03',
         spendableUsdcByDex: { '': '10', xyz: '0' },
         assetPositions: [{ position: position('10'), type: 'oneWay' }],
@@ -142,7 +182,7 @@ test('a read that answers after a newer one neither publishes nor returns its ol
   let answerOlderRead: (() => void) | undefined;
   const olderResponse = await new Promise((resolve) => {
     respondWith(position('10'));
-    resolve(jest.mocked(perpsGetPositions)({} as any));
+    resolve(jest.mocked(perpsGetPositions)({} as any, { caller: 'perpsRefreshPositions' }));
   });
   jest.mocked(perpsGetPositions).mockImplementationOnce(() => new Promise((resolve) => {
     answerOlderRead = () => resolve(olderResponse as any);
@@ -228,8 +268,132 @@ test('clients without a positions screen and unsupported accounts do not poll', 
   expect(setupPerpsPositionsPolling(`${++serial}-testnet`, account)).toBeUndefined();
   expect(setupPerpsPositionsPolling(accountId, { ...account, byChain: {} } as ApiAccountAny)).toBeUndefined();
   jest.mocked(getEnvironment).mockReturnValue({ isIosApp: false } as any);
-  expect(setupPerpsPositionsPolling(accountId, account)).toBeUndefined();
+  const stop = jest.fn();
+  jest.mocked(subscribeHyperliquid).mockReturnValue(stop);
+  const watch = setupPerpsPositionsPolling(accountId, account)!;
+  expect(subscribeHyperliquid).not.toHaveBeenCalled();
+  watchPerpsAccount(true);
+  expect(subscribeHyperliquid).toHaveBeenCalledTimes(2);
+  watchPerpsAccount(false);
+  expect(stop).toHaveBeenCalledTimes(2);
   requestPerpsPositionsRefresh(accountId);
   await jest.advanceTimersByTimeAsync(MINUTE);
   expect(perpsGetPositions).not.toHaveBeenCalled();
+  watch.stop();
+});
+
+test.each(['Classic', 'iOS', 'Android'])('%s receives live balances and positions', async (client) => {
+  jest.mocked(getEnvironment).mockReturnValue({
+    isIosApp: client === 'iOS', isAndroidApp: client === 'Android',
+  } as any);
+  jest.mocked(subscribeHyperliquid).mockReturnValue(jest.fn());
+  jest.mocked(postHyperliquidInfo).mockImplementation(({ type }) =>
+    Promise.resolve(type === 'userAbstraction' ? 'unifiedAccount' : { fee: '0' }));
+  const watch = setupPerpsPositionsPolling(accountId, account)!;
+  watchPerpsAccount(true);
+  const listener = jest.mocked(subscribeHyperliquid).mock.calls[0][1];
+  const spot = (total: string) => listener.onMessage({
+    channel: 'spotState', data: { user: ADDRESS, spotState: { balances: [{ coin: 'USDC', total, hold: '2' }] } },
+  });
+  const summary = { accountValue: '10', totalNtlPos: '0', totalRawUsd: '10', totalMarginUsed: '0' };
+  const book = (pnl: string) => ({
+    marginSummary: summary, crossMarginSummary: summary, crossMaintenanceMarginUsed: '0',
+    withdrawable: '10', assetPositions: [{ type: 'oneWay', position: position(pnl) }], time: 10,
+  });
+  const books = (pnl: string) => listener.onMessage({
+    channel: 'allDexsClearinghouseState', data: { user: ADDRESS, clearinghouseStates: [['', book(pnl)]] },
+  });
+
+  try {
+    // Let the iOS activation read finish before the first frame.
+    await jest.advanceTimersByTimeAsync(0);
+    onUpdate.mockClear();
+    jest.mocked(perpsGetPositions).mockClear();
+    const receivedAt = Date.now();
+    books('10');
+    spot('32');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(publishedUpdates()).toMatchObject([{ accountId, totalPnl: '10', spendableUsdcByDex: { '': '30' } }]);
+
+    await jest.advanceTimersByTimeAsync(5 * SEC);
+    spot('42');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(publishedUpdates().at(-1)).toMatchObject({
+      timestamp: receivedAt, streamExpiresAt: receivedAt + 20 * SEC, spendableUsdcByDex: { '': '40' },
+    });
+
+    spot('42');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(publishedUpdates()).toHaveLength(2);
+
+    books('10');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(publishedUpdates().at(-1)?.streamExpiresAt).toBe(receivedAt + 25 * SEC);
+
+    listener.onDisconnect!();
+    books('12');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(publishedUpdates()).toHaveLength(3);
+    spot('42');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(publishedUpdates().at(-1)).toMatchObject({ totalPnl: '12' });
+
+    // The bridge may discard the last frame if it arrives after its deadline.
+    // The first fallback must publish the same account data again, then resume deduplication.
+    jest.mocked(perpsGetPositions).mockResolvedValue({
+      positionsByChain: {
+        hyperliquid: {
+          ...book('12'), abstractionMode: 'unifiedAccount', canSwitchToUnified: false,
+          firstTransferFeeUsdc: '0', spotUsdcAvailable: '40', spendableUsdcByDex: { '': '40' },
+        },
+      },
+    });
+    const streamed = publishedUpdates().at(-1);
+    const beforeFallback = publishedUpdates().length;
+
+    // At the first tick the new pair is still fresh. At the second it has expired.
+    jest.mocked(fetchStoredChainAccount).mockClear();
+    await jest.advanceTimersByTimeAsync(15 * SEC);
+    expect(fetchStoredChainAccount).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(20 * SEC);
+    expect(perpsGetPositions).toHaveBeenCalledTimes(client === 'iOS' ? 1 : 0);
+
+    if (client === 'iOS') {
+      expect(publishedUpdates()).toHaveLength(beforeFallback + 1);
+      expect(publishedUpdates().at(-1)).toEqual({ ...streamed, timestamp: Date.now(), streamExpiresAt: undefined });
+      await jest.advanceTimersByTimeAsync(20 * SEC);
+      expect(publishedUpdates()).toHaveLength(beforeFallback + 1);
+    }
+
+    const count = publishedUpdates().length;
+    books('14');
+    spot('52');
+    watch.stop();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(publishedUpdates()).toHaveLength(count);
+  } finally {
+    watchPerpsAccount(false);
+    watch.stop();
+  }
+});
+
+test('restarting account polling after SDK teardown waits for Futures to become visible again', () => {
+  jest.mocked(getEnvironment).mockReturnValue({ isIosApp: false } as any);
+  jest.mocked(subscribeHyperliquid).mockReturnValue(jest.fn());
+  const first = setupPerpsPositionsPolling(accountId, account)!;
+  watchPerpsAccount(true);
+  expect(subscribeHyperliquid).toHaveBeenCalledTimes(2);
+  first.stop();
+  destroyPerpsTrading();
+
+  jest.mocked(subscribeHyperliquid).mockClear();
+  const reopened = setupPerpsPositionsPolling(accountId, account)!;
+  try {
+    expect(subscribeHyperliquid).not.toHaveBeenCalled();
+    watchPerpsAccount(true);
+    expect(subscribeHyperliquid).toHaveBeenCalledTimes(2);
+  } finally {
+    reopened.stop();
+    destroyPerpsTrading();
+  }
 });

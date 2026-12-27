@@ -1,5 +1,31 @@
 package io.mywallet.app_air.uibrowser.search
 
+import io.mywallet.app_air.walletcontext.cacheStorage.WCacheStorage
+import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
+
+/** Which list the user chose last in a section of the empty search, kept across openings and launches */
+internal object SearchListChoices {
+    private const val KEY_PREFIX = "searchListChoice."
+    private const val RECENT = "recent"
+    private const val ALTERNATIVE = "alternative"
+
+    /** Whether the user chose the list opposite Recent, or null before any choice */
+    fun prefersAlternative(section: SearchSectionKind): Boolean? = when (section) {
+        SearchSectionKind.FUTURES -> WGlobalStorage.getPrefersTrendingFuturesSearch()
+        else -> WCacheStorage.getAddonString(KEY_PREFIX + section.name)?.let { it == ALTERNATIVE }
+    }
+
+    fun save(section: SearchSectionKind, prefersAlternative: Boolean) = when (section) {
+        SearchSectionKind.FUTURES ->
+            WGlobalStorage.setPrefersTrendingFuturesSearch(prefersAlternative)
+
+        else -> WCacheStorage.setAddonString(
+            KEY_PREFIX + section.name,
+            if (prefersAlternative) ALTERNATIVE else RECENT
+        )
+    }
+}
+
 internal enum class SearchBrowseAccessory {
     TOGGLE,
     RECENT_TEXT,

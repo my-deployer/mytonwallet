@@ -13,14 +13,26 @@ object WCacheStorage {
     // A separate file keeps synchronous commits small
     private lateinit var perpsOperationsPreferences: SharedPreferences
 
+    /**
+     * The cached positions share a file with the markers of the accounts whose positions may predate a settled order,
+     * so the commit that clears a marker writes the positions applied before it: a relaunch never finds the marker gone
+     * with the positions from before the order still on disk.
+     */
+    private lateinit var perpsPositionsPreferences: SharedPreferences
+
     private const val CACHE_PREF_NAME = "airCache"
     private const val PERPS_OPERATIONS_PREF_NAME = "airPerpsOperations"
+    private const val PERPS_POSITIONS_PREF_NAME = "airPerpsPositions"
+    private const val PERPS_POSITIONS_PREF_SNAPSHOT = "snapshot."
+    private const val PERPS_POSITIONS_PREF_PENDING = "pending."
     private const val CACHE_PREF_TOKENS = "tokens"
     private const val CACHE_PREF_SWAP_ASSETS = "swapAssets"
     private const val CACHE_PREF_TOKEN_DETAILS = "tokenDetails"
     private const val CACHE_PREF_MARKET_ASSETS = "marketAssets"
     private const val CACHE_PREF_PERPS_ASSETS = "perpsAssets"
-    private const val CACHE_PREF_PERPS_POSITIONS = "perpsPositions."
+
+    // Positions older versions cached in the main file, read until the account's next write moves them
+    private const val CACHE_PREF_LEGACY_PERPS_POSITIONS = "perpsPositions."
     private const val CACHE_PREF_PERPS_ACTIVITIES = "perpsActivities."
 
     private const val CACHE_PREF_STAKING_DATA = "stakingData."
@@ -37,6 +49,8 @@ object WCacheStorage {
         sharedPreferences = context.getSharedPreferences(CACHE_PREF_NAME, Context.MODE_PRIVATE)
         perpsOperationsPreferences =
             context.getSharedPreferences(PERPS_OPERATIONS_PREF_NAME, Context.MODE_PRIVATE)
+        perpsPositionsPreferences =
+            context.getSharedPreferences(PERPS_POSITIONS_PREF_NAME, Context.MODE_PRIVATE)
     }
 
     fun tokenIdentitySnapshot(): JSONObject = JSONObject().apply {
@@ -107,14 +121,51 @@ object WCacheStorage {
     }
 
     fun getPerpsPositions(accountId: String): String? =
-        sharedPreferences.getString(CACHE_PREF_PERPS_POSITIONS + accountId, null)
+        perpsPositionsPreferences.getString(PERPS_POSITIONS_PREF_SNAPSHOT + accountId, null)
+            ?: sharedPreferences.getString(CACHE_PREF_LEGACY_PERPS_POSITIONS + accountId, null)
 
     fun setPerpsPositions(accountId: String, value: String?) {
-        sharedPreferences.edit {
-            value?.let { putString(CACHE_PREF_PERPS_POSITIONS + accountId, it) }
-                ?: remove(CACHE_PREF_PERPS_POSITIONS + accountId)
+        perpsPositionsPreferences.edit {
+            value?.let { putString(PERPS_POSITIONS_PREF_SNAPSHOT + accountId, it) }
+                ?: remove(PERPS_POSITIONS_PREF_SNAPSHOT + accountId)
+        }
+        val legacyKey = CACHE_PREF_LEGACY_PERPS_POSITIONS + accountId
+        if (sharedPreferences.contains(legacyKey)) sharedPreferences.edit { remove(legacyKey) }
+    }
+
+    /** Accounts whose cached positions may be those from before an order settled. */
+    fun getPerpsPositionsPendingAccountIds(): Set<String> = perpsPositionsPreferences.all.keys
+        .filter { it.startsWith(PERPS_POSITIONS_PREF_PENDING) }
+        .mapTo(mutableSetOf()) { it.removePrefix(PERPS_POSITIONS_PREF_PENDING) }
+
+    /**
+     * Committed at once, as the app may be closed right after an order settles. Clearing a marker commits the
+     * positions applied before it too, and a failed commit leaves the marker on disk.
+     */
+    fun setPerpsPositionsPending(accountId: String, isPending: Boolean) {
+        perpsPositionsPreferences.edit(commit = true) {
+            val key = PERPS_POSITIONS_PREF_PENDING + accountId
+            if (isPending) putBoolean(key, true) else remove(key)
         }
     }
+
+    /** Drops every marker with the positions it holds back, as those may predate an order. */
+    fun clearPerpsPositionsPending() {
+        val accountIds = getPerpsPositionsPendingAccountIds()
+        perpsPositionsPreferences.edit(commit = true) {
+            accountIds.forEach {
+                remove(PERPS_POSITIONS_PREF_PENDING + it)
+                remove(PERPS_POSITIONS_PREF_SNAPSHOT + it)
+            }
+        }
+    }
+
+    // The markers stay: an account whose positions are gone waits for its next read all the same
+    private fun removePerpsPositions(): Boolean = perpsPositionsPreferences.edit().apply {
+        perpsPositionsPreferences.all.keys
+            .filter { it.startsWith(PERPS_POSITIONS_PREF_SNAPSHOT) }
+            .forEach { remove(it) }
+    }.commit()
 
     fun getPerpsActivities(accountId: String): String? =
         sharedPreferences.getString(CACHE_PREF_PERPS_ACTIVITIES + accountId, null)
@@ -312,10 +363,10 @@ object WCacheStorage {
             CACHE_PREF_NFT_COLLECTIONS,
             CACHE_PREF_HAS_HIDDEN_NFT,
             CACHE_PREF_PORTFOLIO,
-            CACHE_PREF_PERPS_POSITIONS,
+            CACHE_PREF_LEGACY_PERPS_POSITIONS,
             CACHE_PREF_PERPS_ACTIVITIES
         ) + StorageAddon.all.flatMap { it.accountCachePrefixes }
-        return removeKeys(keys, prefixes)
+        return removeKeys(keys, prefixes) && removePerpsPositions()
     }
 
     /** The downloaded data of [addon] alone */
@@ -342,6 +393,7 @@ object WCacheStorage {
         setStakingData(accountId, null)
         setExploreHistory(accountId, null)
         setPerpsPositions(accountId, null)
+        setPerpsPositionsPending(accountId, false)
         setPerpsActivities(accountId, null)
         setPerpsOperations(accountId, null)
         // Account keys end in `.<accountId>`, so this also drops those of an addon this build lacks

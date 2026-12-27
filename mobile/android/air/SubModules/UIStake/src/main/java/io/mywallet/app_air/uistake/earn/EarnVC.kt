@@ -933,6 +933,8 @@ class EarnVC(
             isSkeletonShown = false
             skeletonRecyclerView.fadeOut {
                 skeletonView.stopAnimating()
+                // A clear skeleton still takes the taps meant for the History rows under it
+                if (!isSkeletonShown) skeletonRecyclerView.visibility = View.GONE
             }
         }
     }

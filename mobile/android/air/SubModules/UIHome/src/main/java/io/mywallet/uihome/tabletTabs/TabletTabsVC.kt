@@ -43,6 +43,7 @@ import io.mywallet.app_air.uicomponents.widgets.fadeOut
 import io.mywallet.app_air.uicomponents.widgets.hideKeyboard
 import io.mywallet.app_air.uicomponents.widgets.showKeyboard
 import io.mywallet.app_air.uifutures.viewControllers.futures.FuturesVC
+import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.FuturesPositionVC
 import io.mywallet.app_air.uimarket.viewControllers.market.MarketVC
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
@@ -105,7 +106,13 @@ class TabletTabsVC(context: Context) :
         private const val SEARCH_KEYBOARD_GAP = 12
 
         private fun buildTabDefs() = AppTabsManager.orderedTabs.map {
-            TabletSidePanelView.TabDef(it.intId, it.iconRes, it.filledIconRes, it.labelKey)
+            TabletSidePanelView.TabDef(
+                id = it.intId,
+                iconRes = it.iconRes,
+                filledIconRes = it.filledIconRes,
+                labelKey = it.labelKey,
+                testViewId = it.testViewId
+            )
         }
     }
 
@@ -173,7 +180,7 @@ class TabletTabsVC(context: Context) :
     private val searchField by lazy {
         HomeSearchField(
             context,
-            onSearch = { query, focused -> updateSearch(query, focused) },
+            onSearch = { query, focused -> onSearchFieldChanged(query, focused) },
             onSubmit = { field -> submitSearch(field) },
             onFocusProgressChanged = { toolbar.onSearchFocusChanged() }
         ).apply {
@@ -452,7 +459,6 @@ class TabletTabsVC(context: Context) :
             sidePanel.onLaidOut()
             contentNav.insetsUpdated()
             activeNavigationController?.insetsUpdated()
-            adoptPendingPushedOverMain()
         }
         WalletCore.doOnBridgeReady {
             refreshHeader(animated = false)
@@ -547,8 +553,7 @@ class TabletTabsVC(context: Context) :
         updateSearchFieldPosition()
     }
 
-    private fun shouldShowTabletSearch(tabId: Int): Boolean =
-        tabId != AppTabsManager.ID_AGENT && tabId != AppTabsManager.ID_SETTINGS
+    private fun shouldShowTabletSearch(tabId: Int): Boolean = tabId != AppTabsManager.ID_AGENT
 
     // The Agent tab shows the search field only while its chats are searched
     private var agentSearchOnClose: (() -> Unit)? = null
@@ -598,7 +603,8 @@ class TabletTabsVC(context: Context) :
         val isRootShown = mainStackDepth <= 1 && tabStackDepth <= 1
         val isCovered =
             isSearchHiddenByTab || !isTabletSearchShown(currentTabId) || !isRootShown
-        if (isAddonSearchOpen) {
+        // A result opened over the panel keeps the search under it
+        if (isSearchPanelCovered || (isSearchOpen && (isAddonSearchOpen || !isRootShown))) {
             setPanelCovered(isCovered)
         } else if (isCovered) {
             if (searchField.editText.hasFocus()) {
@@ -612,17 +618,21 @@ class TabletTabsVC(context: Context) :
     }
 
     // Besides what covers the whole window, a screen can cover the content panel alone
-    private var isPanelCovered = false
-    override val isSearchCovered: Boolean
-        get() = super.isSearchCovered || isPanelCovered
+    override var isSearchPanelCovered = false
+        private set
 
     // The overlay lies over what opens from it, so it hides until that closes
     private fun setPanelCovered(isCovered: Boolean) {
-        if (isPanelCovered == isCovered) return
-        isPanelCovered = isCovered
+        if (isSearchPanelCovered == isCovered) return
+        isSearchPanelCovered = isCovered
         searchOverlayNav?.isVisible = !isCovered
         searchCover.isVisible = !isCovered
-        if (isCovered) clearSearchFocus() else searchField.editText.requestFocus()
+        if (isCovered) {
+            searchResume.onResultOpened()
+            clearSearchFocus()
+        } else {
+            searchResume.onShown()
+        }
     }
 
     // A screen pushed over the root covers the toolbar like the root's own top bar
@@ -676,6 +686,7 @@ class TabletTabsVC(context: Context) :
 
     override fun restoreSearchText(text: String) {
         searchField.restoreText(text)
+        updateSearchVisibility()
     }
 
     private fun closeSearch() {
@@ -703,7 +714,9 @@ class TabletTabsVC(context: Context) :
 
     override fun hideSearchOverlay() {
         finishAgentSearch()
-        isPanelCovered = false
+        val isCovered = searchResume.isCovered
+        searchResume.reset()
+        isSearchPanelCovered = false
         val nav = searchOverlayNav ?: return
         searchOverlayNav = null
         if (nav.viewControllers.isEmpty()) {
@@ -712,7 +725,7 @@ class TabletTabsVC(context: Context) :
         }
         // Keep it on screen through the fade, without taking taps.
         nav.blockTouches()
-        nav.fadeOut(PhoneTabsVC.SEARCH_OVERLAY_ANIMATION) {
+        val removeOverlay = {
             nav.viewControllers.forEach { it.viewWillDisappear() }
             // Detached so the outgoing search cannot clear focus of a replacement session.
             nav.searchOverlayHost = null
@@ -721,6 +734,13 @@ class TabletTabsVC(context: Context) :
             contentPanel.removeView(nav)
         }
         searchCover.animate().cancel()
+        // A fade would show what is hidden again
+        if (isCovered) {
+            removeOverlay()
+            searchCover.isVisible = false
+            return
+        }
+        nav.fadeOut(PhoneTabsVC.SEARCH_OVERLAY_ANIMATION, onCompletion = removeOverlay)
         searchCover.fadeOut(PhoneTabsVC.SEARCH_OVERLAY_ANIMATION) {
             searchCover.isVisible = false
         }
@@ -1050,7 +1070,7 @@ class TabletTabsVC(context: Context) :
 
     override fun onBackPressed(): Boolean {
         searchOverlayNav?.takeIf {
-            it.viewControllers.isNotEmpty() && !isPanelCovered
+            it.viewControllers.isNotEmpty() && !isSearchPanelCovered
         }?.let { nav ->
             if (nav.viewControllers.size > 1) return nav.onBackPressed()
             if (searchField.editText.hasFocus()) {
@@ -1320,15 +1340,19 @@ class TabletTabsVC(context: Context) :
         window?.dismissToRoot()
     }
 
-    override fun switchToFutures() {
+    override fun switchToFutures(coin: String?) {
         if (!ConfigStore.isFuturesEnabled) return
         if (!AppTabsManager.contains(AppTabsManager.ID_FUTURES)) {
             window?.dismissToRoot()
-            activeNavigationController?.push(FuturesVC(context))
+            activeNavigationController?.push(FuturesVC(context), animated = coin == null)
+            coin?.let { activeNavigationController?.push(FuturesPositionVC(context, it)) }
             return
         }
         selectTab(AppTabsManager.ID_FUTURES)
         window?.dismissToRoot()
+        navForOrNull(AppTabsManager.ID_FUTURES)?.popToRoot(animated = false)
+        contentNav.popToRoot(animated = false)
+        coin?.let { activeNavigationController?.push(FuturesPositionVC(context, it)) }
     }
 
     override fun switchToAddonTab(tabId: String) {
@@ -1386,6 +1410,8 @@ class TabletTabsVC(context: Context) :
     override fun switchToSettings(pushVC: WViewController?, animated: Boolean) {
         selectTab(AppTabsManager.ID_SETTINGS)
         window?.dismissToRoot()
+        contentNav.popToRoot(animated = false)
+        if (pushVC == null) closeSearch()
         pushVC?.let { activeNavigationController?.push(it, animated) }
     }
 

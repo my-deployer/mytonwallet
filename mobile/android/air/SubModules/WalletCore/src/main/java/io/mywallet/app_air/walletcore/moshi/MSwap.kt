@@ -61,11 +61,16 @@ data class MApiSwapDefaultsRequest(
     val tokenOut: MApiSwapAsset?,
     val accountChains: List<String>,
     val network: String,
-    val balancesUsdByTokenId: Map<String, Double>
+    val balancesUsdByTokenId: Map<String, Double>,
+    val buyUsdc: String? = null
 )
 
 @JsonClass(generateAdapter = true)
-data class MApiSwapDefaults(val tokenIn: MApiSwapAsset? = null, val tokenOut: MApiSwapAsset? = null)
+data class MApiSwapDefaults(
+    val tokenIn: MApiSwapAsset? = null,
+    val tokenOut: MApiSwapAsset? = null,
+    val preferCard: Boolean = false
+)
 
 @JsonClass(generateAdapter = true)
 data class MApiSwapEstimateRequest(
@@ -342,6 +347,20 @@ data class MApiSwapCexCreateTransactionResponse(
 
 @JsonClass(generateAdapter = true)
 data class MApiSwapTransfer(val toAddress: String, val amount: String, val payload: String?)
+
+@JsonClass(generateAdapter = true)
+data class MApiSwapRoundTrip(
+    val outboundActivityId: String,
+    val returnActivityId: String,
+    val startedAt: Long,
+    val returnedAt: Long,
+    val tokenId: String,
+    val viaTokenId: String,
+    val spentAmount: String,
+    val viaAmount: String,
+    val returnedAmount: String,
+    val costAmount: String
+)
 
 @JsonClass(generateAdapter = true)
 data class MApiFetchSwapsResult(

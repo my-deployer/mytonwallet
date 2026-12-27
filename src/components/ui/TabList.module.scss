@@ -65,3 +65,37 @@
     background-color: color-mix(in lab, var(--color-accent) 8%, transparent);
   }
 }
+
+.reorderableTab {
+  -webkit-touch-callout: none;
+}
+
+.movable {
+  @include mixins.tab-shift;
+}
+
+.shifting {
+  @include mixins.transition('translate 200ms, transform 200ms, scale 200ms');
+}
+
+.dragged {
+  --tab-shift: var(--tab-drag-offset, 0px);
+
+  position: relative;
+  z-index: 2;
+  scale: 1.05;
+
+  @include mixins.transition(scale 200ms);
+}
+
+.passThrough {
+  pointer-events: none;
+}
+
+.clipPathContainer.shiftsWithTabs {
+  @include mixins.transition(clip-path 200ms, !important);
+}
+
+.clipPathContainer.followsDrag {
+  @include mixins.transition(none, !important);
+}

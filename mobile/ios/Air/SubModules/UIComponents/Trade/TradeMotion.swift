@@ -1,3 +1,4 @@
+import Combine
 import UIKit
 
 @MainActor public enum TradeMotion {
@@ -7,6 +8,18 @@ import UIKit
         let environment = CardBackgroundAnimationEnvironment.shared
         return environment.animationsEnabled && environment.applicationActive
             && !environment.lowPowerMode && !environment.reduceMotion
+    }
+
+    /// Calls `onChange` each time motion turns on or off, as the settings, Low Power Mode, Reduce Motion or the app's
+    /// state change it, for as long as the returned subscription is kept
+    public static func observeEnabled(_ onChange: @escaping @MainActor () -> Void) -> AnyCancellable {
+        let environment = CardBackgroundAnimationEnvironment.shared
+        let watch = MotionWatch(onChange: onChange)
+        // A published value is stored only after it is sent, so it is read once the main queue comes back to it
+        return Publishers.CombineLatest4(environment.$applicationActive, environment.$animationsEnabled,
+                                         environment.$lowPowerMode, environment.$reduceMotion)
+            .receive(on: DispatchQueue.main)
+            .sink { _ in MainActor.assumeIsolated { watch.refresh() } }
     }
 
     public static func animate(_ animated: Bool, changes: @escaping () -> Void, completion: ((Bool) -> Void)? = nil) {
@@ -122,5 +135,21 @@ open class TradePressButton: UIButton {
                 self.content.alpha = self.isEnabled ? 1 : 0.45
             }
         }
+    }
+}
+
+/// Whether motion was on when last looked at, telling of each change
+@MainActor private final class MotionWatch {
+    private var isEnabled = TradeMotion.enabled
+    private let onChange: @MainActor () -> Void
+
+    init(onChange: @escaping @MainActor () -> Void) {
+        self.onChange = onChange
+    }
+
+    func refresh() {
+        guard TradeMotion.enabled != isEnabled else { return }
+        isEnabled = TradeMotion.enabled
+        onChange()
     }
 }

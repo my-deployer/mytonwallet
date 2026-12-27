@@ -12,9 +12,9 @@ import type { JettonMetadata } from '../types';
 import {
   type ApiActivity,
   type ApiAnyDisplayError,
-  type ApiMwCardBorderShineType,
-  type ApiMwCardTextType,
-  type ApiMwCardType,
+  type ApiMyWalletCardBorderShineType,
+  type ApiMyWalletCardTextType,
+  type ApiMyWalletCardType,
   type ApiNetwork,
   type ApiNft,
   type ApiNftAttribute,
@@ -29,7 +29,7 @@ import {
 import {
   DEBUG,
   LIQUID_JETTON,
-  MW_CARDS_COLLECTION,
+  MYWALLET_CARDS_COLLECTION,
   NFT_FRAGMENT_COLLECTIONS,
   NFT_FRAGMENT_GIFT_IMAGE_TO_URL_REGEX,
   NOTCOIN_VOUCHERS_ADDRESS,
@@ -89,7 +89,7 @@ const OFFCHAIN_CONTENT_PREFIX = 0x01;
 const SNAKE_PREFIX = 0x00;
 
 const VERIFIED_TON_COLLECTIONS = new Set<string>([
-  MW_CARDS_COLLECTION,
+  MYWALLET_CARDS_COLLECTION,
   NOTCOIN_VOUCHERS_ADDRESS,
   ...TON_DNS_ZONES.map(({ resolver }) => resolver),
 ]);
@@ -829,15 +829,15 @@ export function readSnakeBytes(slice: Slice) {
   return buffer;
 }
 
-export function buildMwCardsNftMetadata(metadata: {
+export function buildMyWalletCardsNftMetadata(metadata: {
   image?: string;
   id?: number;
   attributes?: ApiNftAttribute[];
 }): ApiNftMetadata | undefined {
   const { id, image, attributes } = metadata;
 
-  let mtwCardType: ApiMwCardType | undefined;
-  let mtwCardTextType: ApiMwCardTextType | undefined;
+  let mtwCardType: ApiMyWalletCardType | undefined;
+  let mtwCardTextType: ApiMyWalletCardTextType | undefined;
   let result: ApiNftMetadata = {};
   if (image) result.imageUrl = image;
   if (id !== undefined) result.mtwCardId = id;
@@ -848,18 +848,18 @@ export function buildMwCardsNftMetadata(metadata: {
       // Clean non-ascii characters with regex
       .replace(/[^\x20-\x7E]/g, '')
       .trim()
-      .toLowerCase() as ApiMwCardType;
+      .toLowerCase() as ApiMyWalletCardType;
 
     if (mtwCardType) {
       mtwCardTextType = attributes
         .find((attribute) => attribute.trait_type === 'Text')?.value
-        .toLowerCase() as ApiMwCardTextType;
+        .toLowerCase() as ApiMyWalletCardTextType;
 
       result.mtwCardType = mtwCardType;
       if (mtwCardType === 'standard') {
         result.mtwCardBorderShineType = attributes
           .find((attribute) => attribute.trait_type === 'Shine')?.value
-          .toLowerCase() as ApiMwCardBorderShineType;
+          .toLowerCase() as ApiMyWalletCardBorderShineType;
       }
 
       if (mtwCardTextType === 'dark' || mtwCardType === 'silver') {
@@ -943,7 +943,7 @@ export function parseTonapiioNft(
         attributes: attributes.filter((a) => typeof a.value === 'string'),
       }),
       ...(isWhitelisted && lottie && { lottie: getProxiedLottieUrl(lottie) }),
-      ...(collectionAddress === MW_CARDS_COLLECTION && buildMwCardsNftMetadata(rawMetadata)),
+      ...(collectionAddress === MYWALLET_CARDS_COLLECTION && buildMyWalletCardsNftMetadata(rawMetadata)),
       ...(isFragmentGift && { fragmentUrl: image!.replace(NFT_FRAGMENT_GIFT_IMAGE_TO_URL_REGEX, 'https://$1') }),
     };
 

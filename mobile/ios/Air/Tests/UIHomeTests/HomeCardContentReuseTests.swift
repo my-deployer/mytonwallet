@@ -29,7 +29,7 @@ struct HomeCardContentReuseTests {
             let window = show(card, size: CGSize(width: metrics.itemWidth, height: metrics.itemHeight))
             defer { window.isHidden = true }
 
-            let content = try #require(collapsed.subviews.first as? MwCardContentView)
+            let content = try #require(collapsed.subviews.first as? WalletCardContentView)
             let icons = descendants(of: content).compactMap { $0 as? UIImageView }.filter { $0.image != nil }
             #expect(!icons.isEmpty)
             #expect(content.balance.displayedBalance == nil)
@@ -43,7 +43,7 @@ struct HomeCardContentReuseTests {
             let oldAccount = makeAccount("90102-mainnet")
             let incomingAccount = makeAccount("90103-mainnet")
             let collapsed = HomeCardContentView(mode: .collapsed)
-            let content = try #require(collapsed.subviews.first as? MwCardContentView)
+            let content = try #require(collapsed.subviews.first as? WalletCardContentView)
             let usesTopTabs = style.usesNavigationBarTopTabs
             content.configure(data(oldAccount, balance: 12345.67), cardWidth: 378,
                               usesTopTabs: usesTopTabs, animatesBalance: false)
@@ -77,10 +77,34 @@ struct HomeCardContentReuseTests {
     }
 
     @Test
+    func portfolioFollowsTheHeaderSelectionExceptForExplicitAndTemporaryWallets() {
+        let first = makeAccount("90105-mainnet")
+        let second = makeAccount("90106-mainnet")
+        let temporary = MAccount(id: "90107-mainnet", title: nil, type: .view,
+                                 byChain: [.ton: .init(address: "temporary")], isTemporary: true)
+        withDependencies {
+            $0.context = .live
+            $0.accountStore = .makePreview(accounts: [first, second, temporary], selectedAccountId: second.id)
+        } operation: {
+            let header = HomeHeaderViewModel(accountSource: .current)
+            let card = AccountContext(accountId: first.id)
+            let portfolio = header.portfolioContext(for: card)
+            #expect(portfolio.source == .current)
+            #expect(portfolio.accountId == second.id)
+            #expect(card.accountId == first.id)
+
+            let fixed = HomeHeaderViewModel(accountSource: .accountId(first.id))
+            #expect(fixed.portfolioContext(for: card).source == .accountId(first.id))
+            let preview = AccountContext(accountId: temporary.id)
+            #expect(header.portfolioContext(for: preview).source == .accountId(temporary.id))
+        }
+    }
+
+    @Test
     func hiddenBalanceReleasesCurrencyHoldButKeepsRevealTap() throws {
         try withDependencies { $0.context = .live } operation: {
             let view = HomeCardContentView(mode: .expanded)
-            let content = try #require(view.subviews.first as? MwCardContentView)
+            let content = try #require(view.subviews.first as? WalletCardContentView)
             for hidden in [false, true, true, false, false, true] {
                 view.updateBalanceMenu(isHidden: hidden)
                 let gestures = content.balance.gestureRecognizers ?? []
@@ -100,7 +124,7 @@ struct HomeCardContentReuseTests {
             view.configure(headerViewModel: model, accountContext: AccountContext(source: .constant(account)))
             let window = show(view, size: CGSize(width: 378, height: 238))
             defer { window.isHidden = true; view.prepareForReuse() }
-            let content = try #require(view.subviews.first as? MwCardContentView)
+            let content = try #require(view.subviews.first as? WalletCardContentView)
             try await Task.sleep(for: .milliseconds(30))
             window.layoutIfNeeded()
             let initialFrame = content.balance.frame
@@ -127,11 +151,11 @@ struct HomeCardContentReuseTests {
                  byChain: [.ton: AccountChain(address: "UQDQ7EXuEywyezyEWzfNkHZTSbe8qbPKETFYHr_KTZnnJ-xL")])
     }
 
-    private func data(_ account: MAccount, balance: Double) -> MwCardContentData {
-        MwCardContentData(account: account,
-                           addressLine: account.addressLine(orderedChains: account.orderedChains),
-                           balance: .fromDouble(balance, .USD), previousBalance: .fromDouble(100, .USD),
-                           balanceChange: 0.02, nft: nil)
+    private func data(_ account: MAccount, balance: Double) -> WalletCardContentData {
+        WalletCardContentData(account: account,
+                               addressLine: account.addressLine(orderedChains: account.orderedChains),
+                               balance: .fromDouble(balance, .USD), previousBalance: .fromDouble(100, .USD),
+                               balanceChange: 0.02, nft: nil)
     }
 
     private func show(_ view: UIView, size: CGSize) -> UIWindow {

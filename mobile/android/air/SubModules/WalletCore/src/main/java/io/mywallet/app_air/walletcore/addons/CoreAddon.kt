@@ -26,6 +26,9 @@ interface CoreAddon {
     /** False for an operation it could not show if resuming it stopped for the user */
     fun canResumeUnattended(operation: MApiOperation): Boolean = true
 
+    /** The hash of the transfer that paid for the addon's [operation], which the transfer's activity carries */
+    fun depositHash(operation: MApiOperation): String? = null
+
     companion object {
         val all: List<CoreAddon> by lazy { Addons.load(CoreAddon::class.java) }
 
@@ -37,6 +40,9 @@ interface CoreAddon {
 
         fun canResumeUnattended(operation: MApiOperation): Boolean =
             all.all { it.canResumeUnattended(operation) }
+
+        fun depositHash(operation: MApiOperation): String? =
+            all.firstNotNullOfOrNull { it.depositHash(operation) }
     }
 }
 

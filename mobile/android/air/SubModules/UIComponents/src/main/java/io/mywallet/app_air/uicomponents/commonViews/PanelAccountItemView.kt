@@ -9,6 +9,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.MATCH_CONSTRAINT
 import androidx.core.view.isGone
+import io.mywallet.app_air.uicomponents.R as UIComponentsR
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
@@ -28,6 +29,7 @@ import io.mywallet.app_air.walletcore.stores.BalanceStore
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -42,6 +44,7 @@ class PanelAccountItemView(context: Context) :
     }
 
     private var account: MAccount? = null
+    private var balanceJob: Job? = null
 
     private val iconView = AccountIconView(context, AccountIconView.Usage.SelectableItem(16f.dp))
 
@@ -121,6 +124,8 @@ class PanelAccountItemView(context: Context) :
     }
 
     init {
+        // Set before `setConstraints`, which anchors children to the current id
+        id = UIComponentsR.id.wallet_switcher_account
         addView(contentView, LayoutParams(MATCH_PARENT, HEIGHT_DP.dp))
         clipToPadding = false
         setConstraints {
@@ -199,21 +204,19 @@ class PanelAccountItemView(context: Context) :
     }
 
     fun notifyBalanceChange() {
+        // A read still running is for the account this row showed before, or older than this one
+        balanceJob?.cancel()
         val accountId = account?.accountId ?: return
         val baseCurrency = WalletCore.baseCurrency
-        CoroutineScope(Dispatchers.Main).launch {
-            val balanceDouble = withContext(Dispatchers.Default) {
+        balanceJob = CoroutineScope(Dispatchers.Main).launch {
+            val newValue = withContext(Dispatchers.Default) {
                 BalanceStore.totalBalanceInBaseCurrency(accountId)
-            } ?: run {
-                if (valueLabel.contentView.text != "") valueLabel.contentView.text = ""
-                return@launch
-            }
-            val newValue = balanceDouble.toString(
+            }?.toString(
                 baseCurrency.decimalsCount,
                 baseCurrency.sign,
                 baseCurrency.decimalsCount,
                 true
-            )
+            ) ?: ""
             if (valueLabel.contentView.text != newValue) valueLabel.contentView.text = newValue
         }
     }

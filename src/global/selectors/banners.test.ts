@@ -87,6 +87,19 @@ describe('selectReserveKeyAddress', () => {
 
     expect(selectReserveKeyAddress(global)).toBeUndefined();
   });
+
+  it.each([
+    [false, WALLET],
+    [true, undefined],
+  ])('leaves out a wallet whose unknown extension disabled its signature: %s', (isSignatureDisabled, expected) => {
+    const global = buildReserveKeyGlobal({});
+    global.accounts!.byId[ACCOUNT_ID].byChain.ton!.extensionState = {
+      hasUnknownExtension: true,
+      isSignatureAllowed: !isSignatureDisabled,
+    };
+
+    expect(selectReserveKeyAddress(global)).toBe(expected);
+  });
 });
 
 describe('selectReserveKeyPublication', () => {

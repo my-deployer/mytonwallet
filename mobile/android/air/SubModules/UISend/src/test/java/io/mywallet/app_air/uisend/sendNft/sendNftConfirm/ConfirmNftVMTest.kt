@@ -4,6 +4,7 @@ import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiSubmitTransfersResult
+import io.mywallet.app_air.walletcore.moshi.MApiCheckTransactionDraftResult
 import java.math.BigInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -68,6 +69,38 @@ class ConfirmNftVMTest {
         assertEquals(1, delegate.errors)
     }
 
+    @Test
+    fun testCardDraftCannotRedirectTheReturnOrProceedWithoutAFee() {
+        val delegate = RecordingDelegate()
+        val model = ConfirmNftVM(ConfirmNftVC.Mode.ReturnTestCard("0-mainnet"), delegate)
+        val reserve = "EQBZ_a1Jzr-HQCXsMN1JTSzdrh0aGHJ1V5BchkSq5a9kYol2"
+        val draft = MApiCheckTransactionDraftResult(
+            fee = BigInteger.TEN,
+            realFee = null,
+            addressName = null,
+            isScam = null,
+            resolvedAddress = reserve,
+            isToAddressNew = null,
+            isBounceable = true,
+            isMemoRequired = null,
+            error = null,
+            diesel = null,
+            explainedFee = null
+        )
+        assertEquals(reserve, model.toAddress)
+        model.handleFeeResult(draft, null)
+        assertEquals(reserve, model.resolvedAddress)
+        assertNull(delegate.feeError)
+
+        model.handleFeeResult(draft.copy(resolvedAddress = "EQother"), null)
+        assertNull(model.resolvedAddress)
+        assertEquals(MBridgeError.Type.UNEXPECTED_ERROR, delegate.feeError)
+
+        model.handleFeeResult(draft.copy(fee = null), null)
+        assertNull(model.resolvedAddress)
+        assertEquals(MBridgeError.Type.UNEXPECTED_ERROR, delegate.feeError)
+    }
+
     private class RecordingDelegate : ConfirmNftVM.Delegate {
         var partialCounts: Pair<Int, Int>? = null
         var errors = 0
@@ -80,6 +113,9 @@ class ConfirmNftVMTest {
             partialCounts = completedCount to totalCount
         }
 
-        override fun feeUpdated(fee: BigInteger?, err: MBridgeError?) = Unit
+        var feeError: MBridgeError? = null
+        override fun feeUpdated(fee: BigInteger?, err: MBridgeError?) {
+            feeError = err
+        }
     }
 }

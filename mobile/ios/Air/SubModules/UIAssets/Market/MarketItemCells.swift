@@ -221,6 +221,7 @@ private final class MarketChartView: UIView {
     private let fill = CAShapeLayer()
     private let line = CAShapeLayer()
     private var points: [Double] = []
+    private var sparklineTint: UInt32?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -239,6 +240,7 @@ private final class MarketChartView: UIView {
 
     func configure(_ chart: MarketItemDisplayData.Chart?) {
         points = []
+        sparklineTint = nil
         fillImage.image = nil
         lineImage.image = nil
         switch chart {
@@ -247,11 +249,28 @@ private final class MarketChartView: UIView {
             lineImage.image = .airBundle(lineName)
         case .sparkline(let values, let color):
             points = values
-            line.strokeColor = UIColor(rgb: color).cgColor
-            fill.fillColor = UIColor(rgb: color).withAlphaComponent(0.09).cgColor
+            sparklineTint = color
+            updateSparklineColor()
         case nil: break
         }
         setNeedsLayout()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.userInterfaceStyle != previousTraitCollection?.userInterfaceStyle {
+            updateSparklineColor()
+        }
+    }
+
+    private func updateSparklineColor() {
+        guard let sparklineTint else { return }
+        let color = sparklineColor(tint: sparklineTint, isDark: traitCollection.userInterfaceStyle == .dark)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        line.strokeColor = color.cgColor
+        fill.fillColor = color.withAlphaComponent(0.09).cgColor
+        CATransaction.commit()
     }
 
     override func layoutSubviews() {
@@ -278,7 +297,25 @@ private final class MarketChartView: UIView {
     }
 }
 
-private extension PerpsValue.Tone {
+// Match Classic's Lab lightness limits while leaving the card tint unchanged.
+private func sparklineColor(tint: UInt32, isDark: Bool) -> UIColor {
+    let target: CGFloat = isDark ? 255 : 0
+    // Both L* limits are in the cubic part of the Lab conversion.
+    let luminanceLimit: CGFloat = pow(((isDark ? 56.0 : 52.0) + 16) / 116, 3)
+    var color = UIColor(rgb: tint)
+    for percent in stride(from: 5, through: 100, by: 5) {
+        guard let luminance = color.relativeLuminance else { break }
+        if isDark ? luminance >= luminanceLimit : luminance <= luminanceLimit { break }
+        func mix(_ channel: UInt32) -> CGFloat {
+            let value = CGFloat(channel & 0xff)
+            return (value + (target - value) * CGFloat(percent) / 100).rounded() / 255
+        }
+        color = UIColor(red: mix(tint >> 16), green: mix(tint >> 8), blue: mix(tint), alpha: 1)
+    }
+    return color
+}
+
+extension PerpsValue.Tone {
     /// A change with no direction is grey, as on the Home token list
     var marketColor: UIColor { self == .neutral ? .air.secondaryLabel : uiColor }
 }

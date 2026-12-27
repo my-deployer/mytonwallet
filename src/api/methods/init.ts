@@ -16,6 +16,7 @@ import {
   destroyOperations, destroyPerpsTrading, initMfa, initOperations, initPerps, initPerpsTrading, initStaking, initSwap,
 } from './extra';
 import { destroyPolling } from './polling';
+import { runPendingWalletCleanups } from './walletCleanup';
 import { startWebFirstLaunchReporting, stopWebFirstLaunchReporting } from './webFunnel';
 import * as methods from '.';
 
@@ -74,6 +75,10 @@ export default async function init(onUpdate: OnApiUpdate, args: ApiInitArgs) {
   addHooks({
     onDappDisconnected: protocolManager.closeRemoteConnection.bind(protocolManager),
     onDappsChanged: protocolManager.resetupRemoteConnection.bind(protocolManager),
+  });
+
+  void withStorage(runtimeStorage, () => runPendingWalletCleanups()).catch((err) => {
+    logDebugError('runPendingWalletCleanups', err);
   });
 
   if (isWebFunnelClient(args, runtimeStorage)) {

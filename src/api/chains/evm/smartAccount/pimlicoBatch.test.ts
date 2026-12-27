@@ -19,8 +19,8 @@ import {
 } from './userOperation';
 
 const CHAIN_ID = 8453n; // base
-/** Base paymaster debit tolerance: 0.1 USDC (6 decimals). */
-const BASE_DEBIT_TOLERANCE = 100_000n;
+/** Base paymaster debit tolerance: 1 USDC (6 decimals). */
+const BASE_DEBIT_TOLERANCE = 1_000_000n;
 
 const BASE_USER_OPERATION: UserOperationV07Data = {
   sender: '0xFad818EBe50790749d530E9743045a5740796100',
@@ -212,7 +212,8 @@ describe('isPimlicoUserOperationBound', () => {
   });
 
   it('rejects a sponsorship whose exchange rate costs more than the Base debit tolerance', () => {
-    expect(bindEstimate(encodeErc20PaymasterData({ exchangeRate: 100_002n * 10n ** 18n }), 5n)).toBe(false);
+    const exchangeRate = (BASE_DEBIT_TOLERANCE + 2n) * 10n ** 18n;
+    expect(bindEstimate(encodeErc20PaymasterData({ exchangeRate }), 5n)).toBe(false);
   });
 
   it('rejects a constant fee above the Base debit tolerance', () => {

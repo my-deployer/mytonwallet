@@ -288,7 +288,8 @@ abstract class WViewController(val context: Context) :
 
     var isViewConfigured = false
         private set
-    private var isViewAppearanceAnimationInProgress = false
+    var isViewAppearanceAnimationInProgress = false
+        private set
 
     @SuppressLint("ViewConstructor")
     open class ContainerView(val viewController: WeakReference<WViewController>) :

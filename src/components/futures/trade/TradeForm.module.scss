@@ -126,24 +126,36 @@
 }
 
 .errorNotice {
-  margin-top: 0.5rem;
+  margin-top: 1rem;
 }
 
 .current {
   align-self: stretch;
 
   height: 1.25rem;
-  margin-top: 1.5rem;
+  margin-top: 1.125rem;
   padding-inline-start: 0.5rem;
 
-  font-size: 1.0625rem;
-  font-weight: 700;
+  line-height: 1.25rem;
+}
+
+// Of the size of the line with the liquidation price below
+.currentButton {
+  cursor: var(--custom-cursor, pointer);
+
+  padding: 0;
+  border: none;
+
+  font-size: 0.9375rem;
+  font-weight: 600;
   line-height: 1.25rem;
   color: var(--color-gray-2);
   white-space: nowrap;
 
+  background: transparent;
+
   @include mixins.respond-above(xs) {
-    font-size: 1rem;
+    font-size: 0.875rem;
   }
 }
 
@@ -158,6 +170,42 @@
 
   height: auto;
   min-height: 1.875rem;
-  margin-top: 2.0625rem;
+  margin-top: 2.4375rem;
   padding-inline-start: 0.5rem;
+}
+
+.editTabs,
+.editTabList {
+  max-width: 100%;
+}
+
+// Over the round button of the header
+.percentButton.percentButton {
+  flex-shrink: 0;
+
+  width: 3rem !important;
+  margin-inline-end: 0.5rem;
+  border-radius: 1rem !important;
+
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.percentMenu.percentMenu {
+  // The menu is centered on the button, with no offset from where it is placed
+  --offset-x: 0;
+  --offset-y: 0;
+
+  min-width: 5rem;
+}
+
+.marginLimits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  align-items: center;
+  justify-content: center;
+
+  font-size: 0.875rem;
+  color: var(--color-gray-2);
 }

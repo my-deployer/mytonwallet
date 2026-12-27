@@ -1,7 +1,9 @@
 import React, { memo } from '../../../lib/teact/teact';
+import { withGlobal } from '../../../global';
 
-import type { PerpsErrorDetails } from '../../../global/types';
+import type { PerpsCurrency, PerpsErrorDetails } from '../../../global/types';
 
+import { selectPerpsCurrency } from '../../../global/selectors';
 import { getPerpsErrorText } from '../helpers/formatPerps';
 
 import useLang from '../../../hooks/useLang';
@@ -13,10 +15,16 @@ interface OwnProps {
   details?: PerpsErrorDetails;
 }
 
-function ErrorText({ error, details }: OwnProps) {
-  const lang = useLang();
-
-  return <p className={styles.errorText}>{getPerpsErrorText(lang, error, details)}</p>;
+interface StateProps {
+  currency: PerpsCurrency;
 }
 
-export default memo(ErrorText);
+function ErrorText({ error, details, currency }: OwnProps & StateProps) {
+  const lang = useLang();
+
+  return <p className={styles.errorText}>{getPerpsErrorText(lang, currency, error, details)}</p>;
+}
+
+export default memo(withGlobal<OwnProps>((global): StateProps => ({
+  currency: selectPerpsCurrency(global),
+}))(ErrorText));

@@ -9,9 +9,9 @@ const WALLET_KEYCHAIN_SOURCE = path.join(
 
 // A build that drops its group cannot reach any wallet, so every future build has to keep it.
 const WALLET_GROUP_BY_APP: Record<string, string> = {
-  'MyTonWallet.entitlements': 'group.org.mytonwallet.app.keychain',
-  'MyTonWallet_AirOnly.entitlements': 'group.org.mytonwallet.app.keychain',
-  'MyTonWallet_Preview.entitlements': 'group.org.mytonwallet.app.preview.keychain',
+  'MyWallet.entitlements': 'group.org.mytonwallet.app.keychain',
+  'MyWallet_AirOnly.entitlements': 'group.org.mytonwallet.app.keychain',
+  'MyWallet_Preview.entitlements': 'group.org.mytonwallet.app.preview.keychain',
   'GramWallet.entitlements': 'group.io.gramwallet.app.keychain',
   'KeychainTestHost.entitlements': 'group.org.mytonwallet.keychain-tests',
 };
@@ -29,8 +29,8 @@ const EXTENSIONS = [
   'AirWidgetExtension_Preview.entitlements',
   'GramWalletWidgetExtension.entitlements',
   'GramWalletNotificationServiceExtension.entitlements',
-  'MyTonWalletNotificationServiceExtension.entitlements',
-  'MyTonWalletNotificationServiceExtension_Preview.entitlements',
+  'MyWalletNotificationServiceExtension.entitlements',
+  'MyWalletNotificationServiceExtension_Preview.entitlements',
 ];
 
 function readEntitlements(file: string): string {

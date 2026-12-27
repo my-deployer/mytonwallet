@@ -31,6 +31,10 @@ final class HomeCard: UICollectionViewCell {
     // This stationary layer flattens the surface's 3D subtree above collapsed content.
     private let cardPresentation = UIView()
     private let cardSurface = UIView()
+    // The garland reaches past the card's rounded clip, so it draws above the clipped content
+    private let decorationHost = WTouchPassView()
+    // The garland's light adds to the card, which a blend does only to the layers under it in the same superlayer
+    private let decorationLightHost = UIView()
     private lazy var interaction = CardSurfaceInteraction(container: contentView, surface: cardSurface) { [weak self] in
         self?.cardBackground.setLight($0)
         self?.cardContent.setMotionLight($0, preset: self?.motionPreset)
@@ -68,6 +72,7 @@ final class HomeCard: UICollectionViewCell {
             guard let self else { return }
             cardContent.setParticleInteractionPoint(point, from: contentView)
         }
+        interaction.onCardTilt = { [weak self] in self?.cardContent.setCardTilt($0) }
         let layout = container.layout
         widthConstraint = contentView.widthAnchor.constraint(equalToConstant: layout.itemWidth)
         heightConstraint = contentView.heightAnchor.constraint(equalToConstant: layout.itemHeight).withPriority(.defaultHigh)
@@ -112,6 +117,30 @@ final class HomeCard: UICollectionViewCell {
             cardBackground.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor),
         ])
 
+        cardContentMaskingContainer = UIView()
+        cardContentMaskingContainer.layer.cornerRadius = 26
+        cardContentMaskingContainer.layer.cornerCurve = .continuous
+        cardContentMaskingContainer.clipsToBounds = true
+        cardSurface.addSubview(cardContentMaskingContainer)
+
+        cardContent.isAccessibilityElement = false
+        cardContent.translatesAutoresizingMaskIntoConstraints = true
+        cardContentMaskingContainer.addSubview(cardContent)
+
+        decorationLightHost.isUserInteractionEnabled = false
+        for host in [decorationHost, decorationLightHost] {
+            host.translatesAutoresizingMaskIntoConstraints = false
+            cardSurface.addSubview(host)
+            NSLayoutConstraint.activate([
+                host.topAnchor.constraint(equalTo: cardSurface.topAnchor),
+                host.leadingAnchor.constraint(equalTo: cardSurface.leadingAnchor),
+                host.trailingAnchor.constraint(equalTo: cardSurface.trailingAnchor),
+                host.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor),
+            ])
+        }
+        cardContent.setDecorationHost(decorationHost, lightHost: decorationLightHost, card: cardSurface)
+
+        // The peeled corner lies over the garland
         cardPromotion.isAccessibilityElement = false
         cardPromotion.accessibilityElementsHidden = true
         cardPromotion.isUserInteractionEnabled = false
@@ -122,16 +151,6 @@ final class HomeCard: UICollectionViewCell {
             cardPromotion.trailingAnchor.constraint(equalTo: cardSurface.trailingAnchor),
             cardPromotion.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor),
         ])
-
-        cardContentMaskingContainer = UIView()
-        cardContentMaskingContainer.layer.cornerRadius = 26
-        cardContentMaskingContainer.layer.cornerCurve = .continuous
-        cardContentMaskingContainer.clipsToBounds = true
-        cardSurface.addSubview(cardContentMaskingContainer)
-
-        cardContent.isAccessibilityElement = false
-        cardContent.translatesAutoresizingMaskIntoConstraints = true
-        cardContentMaskingContainer.addSubview(cardContent)
 
         miniatureContent.isAccessibilityElement = false
         miniatureContent.accessibilityElementsHidden = true
@@ -186,6 +205,7 @@ final class HomeCard: UICollectionViewCell {
             cardContent.setMotionPreset(motionPreset)
             interaction.configure(surface: surface)
             interaction.setActive(active, animated: true)
+            cardContent.setDecorationActive(active)
             if !active { cardContent.setMotionLight(CardSurfaceLight(), preset: motionPreset) }
         }
         applyLayoutMetrics(layout, minimumHomeCardFontScale: minimumHomeCardFontScale, force: true)
@@ -221,6 +241,7 @@ final class HomeCard: UICollectionViewCell {
             }
         }
         appliedHeaderState = headerViewModel.state
+        cardContent.updateDecorationFrame()
         let startingTransforms = [cardContent.layer.transform, collapsedContent.layer.transform]
         if stateChanged {
             let isCollapsed = headerViewModel.isCollapsed
@@ -290,6 +311,10 @@ final class HomeCard: UICollectionViewCell {
             self.cardPromotion.transform = .identity
             self.cardContentClipTransform = .identity
             self.miniatureContent.transform = .identity
+            for host in [self.decorationHost, self.decorationLightHost] {
+                host.transform = .identity
+                host.alpha = 1
+            }
         case .collapsed:
             let t = CGAffineTransform.identity
                 .translatedBy(x: 0, y: ofs)
@@ -298,6 +323,11 @@ final class HomeCard: UICollectionViewCell {
             self.cardPromotion.transform = t
             self.cardContentClipTransform = t
             self.miniatureContent.transform = t
+            // The garland shrinks with the card into the miniature and fades out on the way
+            for host in [self.decorationHost, self.decorationLightHost] {
+                host.transform = t
+                host.alpha = 0
+            }
         }
         updateCardContentClip(layout)
         updateMiniatureTapButtonFrame()
@@ -382,6 +412,7 @@ final class HomeCard: UICollectionViewCell {
         // Move the clip independently while the content keeps its original animation coordinates.
         cardContent.bounds = CGRect(x: 0, y: 0, width: layout.itemWidth, height: layout.itemHeight)
         cardContent.center = CGPoint(x: size.width / 2 - t.tx, y: size.height / 2 - t.ty)
+        cardContent.updateDecorationFrame()
     }
 
     private func updateMiniatureTapButtonFrame() {

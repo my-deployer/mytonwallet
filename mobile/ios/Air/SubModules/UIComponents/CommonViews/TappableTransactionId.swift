@@ -52,7 +52,7 @@ public struct TappableTransactionId: View {
                 ),
                 .action(
                     ContextMenuAction(
-                        title: lang("Open in Explorer"),
+                        title: lang("View on Explorer"),
                         icon: .airBundle("SendGlobe"),
                         handler: {
                             let url = ExplorerHelper.txUrl(chain: chain, txHash: txId, isTraceId: isTraceId)
@@ -124,7 +124,7 @@ public struct SwapProviderTransactionId: View {
             items.append(
                 .action(
                     ContextMenuAction(
-                        title: lang("Open in Explorer"),
+                        title: lang("View on Explorer"),
                         icon: .airBundle("SendGlobe"),
                         handler: {
                             AppActions.openInBrowser(trackingUrl)

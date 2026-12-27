@@ -41,7 +41,10 @@ export function getExternalReferrerDomain(value: string, currentHost: string): s
 }
 
 export function getAttributionCandidate(search: string, referrer: string, currentHost: string) {
-  const params = new URLSearchParams(search);
+  return readAttributionCandidate(new URLSearchParams(search), referrer, currentHost);
+}
+
+function readAttributionCandidate(params: URLSearchParams, referrer: string, currentHost: string) {
   const channel = params.get('utm_source')?.trim().toLowerCase();
   if (channel && ATTRIBUTION_CHANNEL_FORMAT.test(channel)) {
     return normalizeAttributionCandidate({
@@ -54,6 +57,13 @@ export function getAttributionCandidate(search: string, referrer: string, curren
   return domain ? {
     channel: '', attributionKind: 'referrer', referrerDomain: domain,
   } satisfies InstallAttributionCandidate : undefined;
+}
+
+const MARKETING_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'attribution_referrer'];
+
+export function getDesktopAttribution(params: URLSearchParams) {
+  if (MARKETING_KEYS.some((key) => params.getAll(key).length > 1)) return undefined;
+  return readAttributionCandidate(params, '', '');
 }
 
 export function selectBrowserAttribution(
@@ -120,15 +130,16 @@ export function normalizeAttributionCandidate(value: unknown): InstallAttributio
 }
 
 // Only the outer marketing query is removed; business r and nested protocol URLs remain intact.
-export function splitAttributionDeeplink(value: string) {
+export function splitAttributionDeeplink(value: string, isDesktop = false) {
   try {
     const url = new URL(value);
     const isSelf = ['mtw:', 'gramwallet:'].includes(url.protocol)
       || (['https:', 'http:'].includes(url.protocol)
         && ['my.tt', 'go.mytonwallet.org', 'go.gramwallet.io'].includes(url.hostname));
     if (!isSelf) return { url: value };
-    const candidate = getAttributionCandidate(url.search, '', '');
-    for (const key of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'attribution_referrer']) {
+    const candidate = isDesktop
+      ? getDesktopAttribution(url.searchParams) : readAttributionCandidate(url.searchParams, '', '');
+    for (const key of MARKETING_KEYS) {
       url.searchParams.delete(key);
     }
     const path = ['mtw:', 'gramwallet:'].includes(url.protocol) ? `/${url.host}${url.pathname}` : url.pathname;

@@ -59,7 +59,7 @@ struct MintCardSubmission: Sendable {
 
     @MainActor
     func hardwareOperation() -> HardwareOperation<MintCardSubmissionResult> {
-        .single {
+        .single(chain: .ton) {
             let result = try await submit(enclaveToken: nil)
             if let error = result.transfer.error {
                 throw SdkError.apiReturnedError(error: error, context: result.transfer)

@@ -43,6 +43,7 @@ function DappPassword({
         error={error}
         submitLabel={lang('Connect')}
         cancelLabel={lang('Cancel')}
+        hasSticker
         noAutoConfirm
         extraAuthUsages={extraAuthUsages}
         onAuthorize={onAuthorize}

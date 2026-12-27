@@ -1,13 +1,13 @@
-import {
-  buildApprovedNamespaces, createEncodedRecap, createRecap, encodeRecap, mergeEncodedRecaps,
-} from '@walletconnect/utils';
+import { createEncodedRecap, createRecap, encodeRecap, mergeEncodedRecaps } from '@walletconnect/utils';
 
 import type { ApiUpdate } from '../../../types';
 import type { DappProtocolConfig } from '../../types';
 import { ApiTransactionError } from '../../../types';
 import { SOLANA_CHAIN_IDS } from './types';
 
-import { fetchStoredAccounts, fetchStoredChainAccount, getCurrentAccountId } from '../../../common/accounts';
+import {
+  fetchStoredAccount, fetchStoredAccounts, fetchStoredChainAccount, getCurrentAccountId,
+} from '../../../common/accounts';
 import { createDappPromise } from '../../../common/dappPromises';
 import { addDapp, getDappsState } from '../../../methods/dapps';
 import { resolveWalletConnectEvmSerializedTx } from './evmTransaction';
@@ -19,14 +19,17 @@ jest.mock('@walletconnect/utils', () => {
   const actual = jest.requireActual('@walletconnect/utils');
 
   return {
-    buildApprovedNamespaces: jest.fn(),
+    buildApprovedNamespaces: actual.buildApprovedNamespaces,
     createEncodedRecap: actual.createEncodedRecap,
     createRecap: actual.createRecap,
     encodeRecap: actual.encodeRecap,
     getChainsFromRecap: actual.getChainsFromRecap,
+    getChainsFromRequiredNamespaces: actual.getChainsFromRequiredNamespaces,
     getRecapFromResources: actual.getRecapFromResources,
     getSdkError: (key: string) => ({ code: 5000, message: key }),
     mergeEncodedRecaps: actual.mergeEncodedRecaps,
+    mergeRequiredAndOptionalNamespaces: actual.mergeRequiredAndOptionalNamespaces,
+    normalizeNamespaces: actual.normalizeNamespaces,
     populateAuthPayload: actual.populateAuthPayload,
   };
 });
@@ -40,6 +43,7 @@ jest.mock('../../../../util/windowProvider/connector', () => ({}));
 jest.mock('../../../chains', () => ({ __esModule: true, default: {} }));
 jest.mock('../../../chains/evm/util/client', () => ({}));
 jest.mock('../../../common/accounts', () => ({
+  fetchStoredAccount: jest.fn(),
   fetchStoredAccounts: jest.fn(),
   fetchStoredChainAccount: jest.fn(),
   getAccountIdByAddress: jest.fn(),
@@ -69,11 +73,14 @@ const SERIALIZED_TX = '0x02c0';
 const TX_PARAMS = { from: ADDRESS, to: '0x2222222222222222222222222222222222222222', value: '0x1' };
 const BASE_MAINNET = 'eip155:8453';
 const BASE_TESTNET = 'eip155:84532';
+const ETHEREUM_MAINNET = 'eip155:1';
 const UNKNOWN_CHAIN = 'eip155:324';
 const SOLANA_ADDRESS = '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV';
+const SOLANA_MAINNET = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+const SOLANA_TESTNET = 'solana:4sGjMW1sUnHzSxGspuhpqLDx6wiyjNtZ';
 const metadata = { name: 'Example', description: '', url: DAPP_URL, icons: [] };
 
-type Namespaces = Record<string, { chains: string[]; methods: string[]; events: string[] }>;
+type Namespaces = Record<string, { chains?: string[]; methods: string[]; events: string[] }>;
 type Adapter = {
   walletKit: unknown;
   handleSessionProposal(proposal: unknown): Promise<void>;
@@ -85,6 +92,7 @@ const updates: ApiUpdate[] = [];
 const parseTransactionForPreview = jest.fn();
 const walletKit = {
   approveSession: jest.fn(),
+  formatAuthMessage: jest.fn(),
   getActiveSessions: jest.fn(),
   rejectSession: jest.fn(),
   rejectSessionAuthenticate: jest.fn(),
@@ -130,10 +138,22 @@ function useAccount(accountId: string, confirmedAccountId = accountId) {
   });
 }
 
+/** Stores the wallets of each account, by chain */
+function useWallets(getWallets: (accountId: string) => Partial<Record<string, { address: string }>>) {
+  jest.mocked(fetchStoredAccount).mockImplementation((accountId) => Promise.resolve(
+    { byChain: getWallets(accountId) } as never,
+  ));
+  jest.mocked(fetchStoredChainAccount).mockImplementation((accountId) => Promise.resolve(
+    { byChain: getWallets(accountId) } as never,
+  ));
+}
+
 function useSolanaAddress() {
-  jest.mocked(fetchStoredChainAccount).mockResolvedValue(
-    { byChain: { solana: { address: SOLANA_ADDRESS } } } as never,
-  );
+  useWallets(() => ({ solana: { address: SOLANA_ADDRESS } }));
+}
+
+function solana(chains: string[]): Namespaces {
+  return { solana: { chains, methods: ['solana_signTransaction'], events: [] } };
 }
 
 function expectRefusalBeforeTheUserIsAsked() {
@@ -148,10 +168,8 @@ function expectRefusalBeforeTheUserIsAsked() {
 beforeEach(() => {
   jest.resetAllMocks();
   updates.length = 0;
-  jest.mocked(buildApprovedNamespaces).mockImplementation(
-    ({ supportedNamespaces }) => supportedNamespaces as ReturnType<typeof buildApprovedNamespaces>,
-  );
-  jest.mocked(fetchStoredChainAccount).mockResolvedValue({ byChain: { base: { address: ADDRESS } } } as never);
+  useWallets(() => ({ base: { address: ADDRESS } }));
+  jest.mocked(fetchStoredAccounts).mockResolvedValue({});
   walletKit.approveSession.mockResolvedValue({ topic: SESSION_TOPIC });
   walletKit.getActiveSessions.mockReturnValue({});
   jest.mocked(resolveWalletConnectEvmSerializedTx).mockResolvedValue(SERIALIZED_TX);
@@ -208,7 +226,14 @@ describe('relay session proposal without a chain the account can use', () => {
     ['names only a testnet chain', '2-mainnet', {}, eip155([BASE_TESTNET])],
     ['names only a mainnet chain', '2-testnet', {}, eip155([BASE_MAINNET])],
     ['requires a testnet chain', '2-mainnet', eip155([BASE_TESTNET]), eip155([BASE_MAINNET])],
+    [
+      'requires a testnet chain by its CAIP-2 key',
+      '2-mainnet',
+      { [BASE_TESTNET]: { methods: ['eth_sendTransaction'], events: [] } },
+      eip155([BASE_MAINNET]),
+    ],
     ['names only a chain the wallet does not know', '2-mainnet', {}, eip155([UNKNOWN_CHAIN])],
+    ['requires a chain the wallet does not know', '2-mainnet', eip155([UNKNOWN_CHAIN]), eip155([BASE_MAINNET])],
   ])('is refused before the user is asked when it %s for account %s', async (
     _name, accountId, requiredNamespaces, optionalNamespaces,
   ) => {
@@ -216,6 +241,17 @@ describe('relay session proposal without a chain the account can use', () => {
     const adapter = await createAdapter();
 
     await adapter.handleSessionProposal(proposal(requiredNamespaces, optionalNamespaces));
+
+    expectRefusalBeforeTheUserIsAsked();
+  });
+
+  it('is refused before the user is asked when it names only a chain of the other network that a multichain wallet '
+    + 'of that network has', async () => {
+    useAccount('2-mainnet');
+    jest.mocked(fetchStoredAccounts).mockResolvedValue({ '3-testnet': { type: 'bip39' } } as never);
+    const adapter = await createAdapter();
+
+    await adapter.handleSessionProposal(proposal({}, eip155([BASE_TESTNET])));
 
     expectRefusalBeforeTheUserIsAsked();
   });
@@ -241,6 +277,241 @@ describe('relay session proposal that names a Solana chain', () => {
   });
 });
 
+describe('relay session proposal that names a chain by its CAIP-2 key', () => {
+  it('asks for, saves and approves the network of each chain it names', async () => {
+    useAccount('2-mainnet');
+    useSolanaAddress();
+    const adapter = await createAdapter();
+
+    await adapter.handleSessionProposal(proposal(
+      { [SOLANA_MAINNET]: { methods: ['solana_signTransaction'], events: [] } },
+      solana([SOLANA_TESTNET]),
+    ));
+
+    const sessionChains = [
+      { chain: 'solana', network: 'mainnet', address: SOLANA_ADDRESS },
+      { chain: 'solana', network: 'testnet', address: SOLANA_ADDRESS },
+    ];
+    expect(updates).toContainEqual(expect.objectContaining({
+      type: 'dappConnect',
+      dapp: expect.objectContaining({ chains: [{ ...sessionChains[0], isRequired: true }, sessionChains[1]] }),
+    }));
+    expect(addDapp).toHaveBeenCalledWith(
+      '2-mainnet', expect.objectContaining({ chains: sessionChains }), PAIRING_TOPIC,
+    );
+    expect(walletKit.approveSession).toHaveBeenCalledWith({
+      id: 7,
+      namespaces: {
+        solana: expect.objectContaining({
+          chains: [SOLANA_MAINNET, SOLANA_TESTNET],
+          accounts: [`${SOLANA_MAINNET}:${SOLANA_ADDRESS}`, `${SOLANA_TESTNET}:${SOLANA_ADDRESS}`],
+        }),
+      },
+    });
+  });
+});
+
+describe('relay session proposal that names a chain the account lacks', () => {
+  it('connects the account without the chain when the dApp may do without it', async () => {
+    useAccount('2-mainnet');
+    const adapter = await createAdapter();
+
+    await adapter.handleSessionProposal(proposal({}, { ...eip155([BASE_MAINNET]), ...solana([SOLANA_MAINNET]) }));
+
+    expect(updates).toContainEqual(expect.objectContaining({
+      type: 'dappConnect',
+      accountId: '2-mainnet',
+      multichainResolution: undefined,
+    }));
+    expect(walletKit.approveSession).toHaveBeenCalledWith({
+      id: 7,
+      namespaces: {
+        eip155: expect.objectContaining({ chains: [BASE_MAINNET], accounts: [`${BASE_MAINNET}:${ADDRESS}`] }),
+      },
+    });
+    expect(addDapp).toHaveBeenCalledWith(
+      '2-mainnet',
+      expect.objectContaining({ chains: [{ chain: 'base', network: 'mainnet', address: ADDRESS }] }),
+      PAIRING_TOPIC,
+    );
+  });
+
+  it('tells the wallet picker which chains the dApp requires', async () => {
+    useAccount('2-mainnet');
+    useWallets(() => ({ base: { address: ADDRESS }, solana: { address: SOLANA_ADDRESS } }));
+    const adapter = await createAdapter();
+
+    await adapter.handleSessionProposal(proposal(solana([SOLANA_MAINNET]), eip155([BASE_MAINNET])));
+
+    expect(updates).toContainEqual(expect.objectContaining({
+      type: 'dappConnect',
+      dapp: expect.objectContaining({
+        chains: [
+          { chain: 'solana', network: 'mainnet', address: SOLANA_ADDRESS, isRequired: true },
+          { chain: 'base', network: 'mainnet', address: ADDRESS, requiresMatchingNetwork: true },
+        ],
+      }),
+    }));
+    expect(addDapp).toHaveBeenCalledWith('2-mainnet', expect.objectContaining({
+      chains: [
+        { chain: 'solana', network: 'mainnet', address: SOLANA_ADDRESS },
+        { chain: 'base', network: 'mainnet', address: ADDRESS },
+      ],
+    }), PAIRING_TOPIC);
+  });
+
+  it('offers the first multichain wallet that has the chain when the dApp requires it', async () => {
+    useAccount('2-mainnet', '4-mainnet');
+    useWallets((accountId) => (accountId === '4-mainnet'
+      ? { base: { address: ADDRESS }, solana: { address: SOLANA_ADDRESS } }
+      : { base: { address: ADDRESS } }));
+    jest.mocked(fetchStoredAccounts).mockResolvedValue(
+      { '3-mainnet': { type: 'bip39' }, '4-mainnet': { type: 'bip39' } } as never,
+    );
+    const adapter = await createAdapter();
+
+    await adapter.handleSessionProposal(proposal(solana([SOLANA_MAINNET]), eip155([BASE_MAINNET])));
+
+    expect(updates).toContainEqual(expect.objectContaining({
+      type: 'dappConnect',
+      accountId: '4-mainnet',
+      multichainResolution: 'switched-account',
+    }));
+    expect(walletKit.approveSession).toHaveBeenCalledWith({
+      id: 7,
+      namespaces: expect.objectContaining({
+        solana: expect.objectContaining({ accounts: [`${SOLANA_MAINNET}:${SOLANA_ADDRESS}`] }),
+      }),
+    });
+  });
+
+  it('offers a multichain wallet that can connect when the current one has only optional chains', async () => {
+    useAccount('2-testnet', '4-mainnet');
+    useWallets((accountId) => (accountId === '4-mainnet'
+      ? { base: { address: ADDRESS }, solana: { address: SOLANA_ADDRESS } }
+      : { base: { address: ADDRESS } }));
+    jest.mocked(fetchStoredAccounts).mockResolvedValue(
+      { '2-testnet': { type: 'hardware' }, '4-mainnet': { type: 'bip39' } } as never,
+    );
+    const adapter = await createAdapter();
+
+    await adapter.handleSessionProposal(proposal(
+      eip155([BASE_MAINNET]),
+      { ...eip155([BASE_TESTNET]), ...solana([SOLANA_MAINNET]) },
+    ));
+
+    expect(updates).toContainEqual(expect.objectContaining({
+      type: 'dappConnect',
+      accountId: '4-mainnet',
+      multichainResolution: 'switched-account',
+      dapp: expect.objectContaining({
+        chains: [
+          { chain: 'base', network: 'mainnet', address: ADDRESS, isRequired: true, requiresMatchingNetwork: true },
+          { chain: 'base', network: 'testnet', address: '', requiresMatchingNetwork: true },
+          { chain: 'solana', network: 'mainnet', address: SOLANA_ADDRESS },
+        ],
+      }),
+    }));
+    expect(addDapp).toHaveBeenCalledWith('4-mainnet', expect.objectContaining({
+      chains: [
+        { chain: 'base', network: 'mainnet', address: ADDRESS },
+        { chain: 'solana', network: 'mainnet', address: SOLANA_ADDRESS },
+      ],
+    }), PAIRING_TOPIC);
+    expect(walletKit.approveSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes over a multichain wallet of the other network', async () => {
+    useAccount('2-mainnet', '4-mainnet');
+    useWallets((accountId) => (accountId === '2-mainnet' ? {} : { base: { address: ADDRESS } }));
+    jest.mocked(fetchStoredAccounts).mockResolvedValue(
+      { '3-testnet': { type: 'bip39' }, '4-mainnet': { type: 'bip39' } } as never,
+    );
+    const adapter = await createAdapter();
+
+    await adapter.handleSessionProposal(proposal(eip155([BASE_MAINNET]), {}));
+
+    expect(updates).toContainEqual(expect.objectContaining({
+      type: 'dappConnect',
+      accountId: '4-mainnet',
+      multichainResolution: 'switched-account',
+    }));
+    expect(walletKit.approveSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers a multichain wallet of the current network before one of the other network', async () => {
+    useAccount('2-mainnet', '4-mainnet');
+    useWallets((accountId) => (accountId === '2-mainnet' ? {} : { solana: { address: SOLANA_ADDRESS } }));
+    jest.mocked(fetchStoredAccounts).mockResolvedValue(
+      { '3-testnet': { type: 'bip39' }, '4-mainnet': { type: 'bip39' } } as never,
+    );
+    const adapter = await createAdapter();
+
+    await adapter.handleSessionProposal(proposal(solana([SOLANA_MAINNET]), {}));
+
+    expect(updates).toContainEqual(expect.objectContaining({
+      type: 'dappConnect',
+      accountId: '4-mainnet',
+      multichainResolution: 'switched-account',
+    }));
+  });
+
+  it.each([
+    ['a chain of the other network', eip155([BASE_TESTNET])],
+    ['a chain the wallet does not know', eip155([UNKNOWN_CHAIN])],
+  ])('is refused before the user is asked when it requires %s, which a new multichain wallet lacks too', async (
+    _name, requiredNamespaces,
+  ) => {
+    useAccount('2-mainnet');
+    useWallets((accountId) => (accountId === '3-mainnet' ? { base: { address: ADDRESS } } : {}));
+    jest.mocked(fetchStoredAccounts).mockResolvedValue({ '3-mainnet': { type: 'bip39' } } as never);
+    const adapter = await createAdapter();
+
+    await adapter.handleSessionProposal(proposal(requiredNamespaces, eip155([BASE_MAINNET])));
+
+    expectRefusalBeforeTheUserIsAsked();
+  });
+
+  it('offers to create a multichain wallet when no wallet has a chain the dApp requires, and connects it', async () => {
+    useAccount('2-mainnet', '5-mainnet');
+    useWallets((accountId) => (accountId === '5-mainnet' ? { base: { address: ADDRESS } } : {}));
+    const adapter = await createAdapter();
+
+    await adapter.handleSessionProposal(proposal(eip155([BASE_MAINNET]), {}));
+
+    expect(updates.filter(({ type }) => type === 'dappConnect')).toEqual([expect.objectContaining({
+      accountId: '2-mainnet',
+      dapp: expect.objectContaining({
+        chains: [{ chain: 'base', network: 'mainnet', address: '', isRequired: true, requiresMatchingNetwork: true }],
+      }),
+      multichainResolution: 'needs-new-wallet',
+    })]);
+    expect(addDapp).toHaveBeenCalledWith(
+      '5-mainnet',
+      expect.objectContaining({ chains: [{ chain: 'base', network: 'mainnet', address: ADDRESS }] }),
+      PAIRING_TOPIC,
+    );
+    expect(walletKit.approveSession).toHaveBeenCalledWith({
+      id: 7,
+      namespaces: {
+        eip155: expect.objectContaining({ chains: [BASE_MAINNET], accounts: [`${BASE_MAINNET}:${ADDRESS}`] }),
+      },
+    });
+  });
+
+  it('connects without the chain when the dApp names its namespace among both required and optional ones', async () => {
+    useAccount('2-mainnet');
+    const adapter = await createAdapter();
+
+    await adapter.handleSessionProposal(proposal(eip155([BASE_MAINNET]), eip155([ETHEREUM_MAINNET])));
+
+    expect(walletKit.approveSession).toHaveBeenCalledWith({
+      id: 7,
+      namespaces: { eip155: expect.objectContaining({ accounts: [`${BASE_MAINNET}:${ADDRESS}`] }) },
+    });
+  });
+});
+
 describe('relay session proposal confirmed for another account than the current one', () => {
   it('is refused when the user confirms an account of another network', async () => {
     useAccount('2-mainnet', '2-testnet');
@@ -254,11 +525,9 @@ describe('relay session proposal confirmed for another account than the current 
     expect(addDapp).not.toHaveBeenCalled();
   });
 
-  it('asks for the chains of the account it switches to when the current one lacks the chain', async () => {
-    useAccount('1-mainnet');
-    jest.mocked(fetchStoredChainAccount).mockImplementation((accountId) => Promise.resolve(
-      { byChain: accountId === '1-mainnet' ? {} : { base: { address: ADDRESS } } } as never,
-    ));
+  it('keeps both optional networks available when the proposed wallet is on testnet', async () => {
+    useAccount('1-mainnet', '3-testnet');
+    useWallets((accountId) => (accountId === '1-mainnet' ? {} : { base: { address: ADDRESS } }));
     jest.mocked(fetchStoredAccounts).mockResolvedValue({ '3-testnet': { type: 'bip39' } } as never);
     const adapter = await createAdapter();
 
@@ -267,8 +536,17 @@ describe('relay session proposal confirmed for another account than the current 
     expect(updates).toContainEqual(expect.objectContaining({
       type: 'dappConnect',
       accountId: '3-testnet',
-      dapp: expect.objectContaining({ chains: [{ chain: 'base', network: 'testnet', address: ADDRESS }] }),
+      dapp: expect.objectContaining({
+        chains: [
+          { chain: 'base', network: 'mainnet', address: '', requiresMatchingNetwork: true },
+          { chain: 'base', network: 'testnet', address: ADDRESS, requiresMatchingNetwork: true },
+        ],
+      }),
     }));
+    expect(addDapp).toHaveBeenCalledWith(
+      '3-testnet', expect.objectContaining({ chains: [{ chain: 'base', network: 'testnet', address: ADDRESS }] }),
+      PAIRING_TOPIC,
+    );
   });
 });
 
@@ -300,7 +578,22 @@ describe('relay session authenticate request', () => {
 
     expect(updates).toContainEqual(expect.objectContaining({
       type: 'dappConnect',
-      dapp: expect.objectContaining({ chains: [{ chain: 'base', network: 'mainnet', address: ADDRESS }] }),
+      dapp: expect.objectContaining({
+        chains: [
+          { chain: 'base', network: 'mainnet', address: ADDRESS, isRequired: true, requiresMatchingNetwork: true },
+        ],
+      }),
+    }));
+  });
+
+  it('goes on to sign in when it also names a chain the wallet does not know, without a recap', async () => {
+    useAccount('2-mainnet');
+    const adapter = await createAdapter();
+
+    await adapter.handleSessionAuthenticate(sessionAuthenticate([BASE_MAINNET, UNKNOWN_CHAIN]));
+
+    expect(walletKit.formatAuthMessage).toHaveBeenCalledWith(expect.objectContaining({
+      iss: `${BASE_MAINNET}:${ADDRESS}`,
     }));
   });
 
@@ -319,7 +612,7 @@ describe('relay session authenticate request', () => {
 
     expect(updates).toContainEqual(expect.objectContaining({
       type: 'dappConnect',
-      dapp: expect.objectContaining({ chains: [{ ...chainId, address: SOLANA_ADDRESS }] }),
+      dapp: expect.objectContaining({ chains: [{ ...chainId, address: SOLANA_ADDRESS, isRequired: true }] }),
     }));
   });
 

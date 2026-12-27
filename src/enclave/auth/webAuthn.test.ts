@@ -1,5 +1,3 @@
-import type { CredentialParams } from './webAuthn';
-
 import { authorize, setup } from './webAuthn';
 
 const BYTES = [0, 1, 127, 128, 255];
@@ -81,14 +79,7 @@ describe('authorize', () => {
 });
 
 describe('setup', () => {
-  const persisted: CredentialParams[] = [];
-  const calls: string[] = [];
-
-  function persist(params: CredentialParams) {
-    persisted.push(params);
-    calls.push('persist');
-    return Promise.resolve();
-  }
+  let assertionCount = 0;
 
   function mockRegistration(createResults: unknown, assertionResults?: unknown) {
     mockCredentials({
@@ -98,15 +89,14 @@ describe('setup', () => {
         getClientExtensionResults: () => createResults,
       }),
       get: () => {
-        calls.push('get');
+        assertionCount += 1;
         return assertionOf(assertionResults);
       },
     });
   }
 
   beforeEach(() => {
-    persisted.length = 0;
-    calls.length = 0;
+    assertionCount = 0;
   });
 
   afterEach(() => {
@@ -117,11 +107,11 @@ describe('setup', () => {
   it('takes the PRF output the registration already produced', async () => {
     mockRegistration({ prf: { enabled: true, results: { first: BYTES } } });
 
-    const secret = await setup(persist);
+    const { params, secret } = await setup();
 
-    expect(persisted[0].secretMethod).toBe('prf');
+    expect(params.secretMethod).toBe('prf');
     expect(readBytes(secret)).toEqual(BYTES);
-    expect(calls).toEqual(['persist']);
+    expect(assertionCount).toBe(0);
   });
 
   it('registers only a credential the authenticator verifies the user for', async () => {
@@ -137,7 +127,7 @@ describe('setup', () => {
       },
     });
 
-    await setup(persist);
+    await setup();
 
     expect(requested?.publicKey?.authenticatorSelection?.userVerification).toBe('required');
   });
@@ -146,19 +136,19 @@ describe('setup', () => {
   it('evaluates the PRF in an assertion when registration enabled it without an output', async () => {
     mockRegistration({ prf: { enabled: true } }, { prf: { results: { first: BYTES } } });
 
-    const secret = await setup(persist);
+    const { params, secret } = await setup();
 
-    expect(persisted[0].secretMethod).toBe('prf');
+    expect(params.secretMethod).toBe('prf');
     expect(readBytes(secret)).toEqual(BYTES);
-    expect(calls).toEqual(['persist', 'get']);
+    expect(assertionCount).toBe(1);
   });
 
   it('claims the PRF from an output that arrived without `enabled`', async () => {
     mockRegistration({ prf: { results: { first: BYTES } } });
 
-    const secret = await setup(persist);
+    const { params, secret } = await setup();
 
-    expect(persisted[0].secretMethod).toBe('prf');
+    expect(params.secretMethod).toBe('prf');
     expect(readBytes(secret)).toEqual(BYTES);
   });
 
@@ -166,9 +156,9 @@ describe('setup', () => {
   it('evaluates the HMAC secret in an assertion', async () => {
     mockRegistration({ hmacCreateSecret: true }, { hmacGetSecret: { output1: BYTES } });
 
-    const secret = await setup(persist);
+    const { params, secret } = await setup();
 
-    expect(persisted[0].secretMethod).toBe('hmacSecret');
+    expect(params.secretMethod).toBe('hmacSecret');
     expect(readBytes(secret)).toEqual(BYTES);
   });
 
@@ -176,35 +166,26 @@ describe('setup', () => {
   it('reads the cred blob in an assertion', async () => {
     mockRegistration({ credBlob: true }, { getCredBlob: BYTES });
 
-    const secret = await setup(persist);
+    const { params, secret } = await setup();
 
-    expect(persisted[0].secretMethod).toBe('credBlob');
+    expect(params.secretMethod).toBe('credBlob');
     expect(readBytes(secret)).toEqual(BYTES);
   });
 
   it('fails by name when the PRF yields nothing either way', async () => {
     mockRegistration({ prf: { enabled: true } }, { prf: {} });
 
-    await expect(setup(persist)).rejects.toThrow('PRF output not found');
-  });
-
-  it('records the credential before asking for a second prompt', async () => {
-    mockRegistration({ prf: { enabled: true } }, { prf: {} });
-
-    await expect(setup(persist)).rejects.toThrow();
-
-    expect(calls).toEqual(['persist', 'get']);
-    expect(persisted).toHaveLength(1);
+    await expect(setup()).rejects.toThrow('PRF output not found');
   });
 
   it('does not reach for an assertion when no extension named a method', async () => {
     mockRegistration({});
 
-    const secret = await setup(persist);
+    const { params, secret } = await setup();
 
-    expect(persisted[0].secretMethod).toBe('userHandle');
+    expect(params.secretMethod).toBe('userHandle');
     expect(secret.byteLength).toBe(32);
-    expect(calls).toEqual(['persist']);
+    expect(assertionCount).toBe(0);
   });
 
   it('falls back to the user handle when the API reports no extension results at all', async () => {
@@ -212,9 +193,9 @@ describe('setup', () => {
       create: () => Promise.resolve({ rawId: new Uint8Array([0xAB]).buffer, response: {} }),
     });
 
-    const secret = await setup(persist);
+    const { params, secret } = await setup();
 
-    expect(persisted[0].secretMethod).toBe('userHandle');
+    expect(params.secretMethod).toBe('userHandle');
     expect(secret.byteLength).toBe(32);
   });
 
@@ -222,13 +203,12 @@ describe('setup', () => {
     // eslint-disable-next-line no-null/no-null -- the value the spec allows
     mockCredentials({ create: () => Promise.resolve(null) });
 
-    await expect(setup(persist)).rejects.toThrow('Credential not returned');
-    expect(persisted).toHaveLength(0);
+    await expect(setup()).rejects.toThrow('Credential not returned');
   });
 
   it('names a credential that carries no id', async () => {
     mockCredentials({ create: () => Promise.resolve({ response: {} }) });
 
-    await expect(setup(persist)).rejects.toThrow('Credential id not found');
+    await expect(setup()).rejects.toThrow('Credential id not found');
   });
 });

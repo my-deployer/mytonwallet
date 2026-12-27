@@ -4,8 +4,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PorterDuff
+import android.text.Spanned
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -21,6 +23,7 @@ import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingDp
 import io.mywallet.app_air.uicomponents.helpers.adaptiveFontSize
 import io.mywallet.app_air.uicomponents.helpers.spans.ExtraHitLinkMovementMethod
+import io.mywallet.app_air.uicomponents.widgets.CopyTextView
 import io.mywallet.app_air.uicomponents.widgets.WBaseView
 import io.mywallet.app_air.uicomponents.widgets.WLabel
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
@@ -176,14 +179,22 @@ class KeyValueRowView(
 
     private var keyIconView: AppCompatImageView? = null
 
+    /**
+     * Shows the hint's icon, which opens the hint, as the rest of the row does unless the row is given an action of
+     * its own after this
+     */
     fun setHint(onClick: () -> Unit) {
         setOnClickListener { onClick() }
-        if (keyIconView != null) return
+        keyIconView?.let { icon ->
+            icon.setOnClickListener { onClick() }
+            return
+        }
         keyIconView = AppCompatImageView(context).apply {
             id = generateViewId()
             setImageResource(io.mywallet.app_air.icons.R.drawable.ic_info_24)
             setColorFilter(WColor.SecondaryText.color, PorterDuff.Mode.SRC_IN)
             imageAlpha = 128
+            setOnClickListener { onClick() }
             addView(this, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             setConstraints {
                 startToEnd(this@apply, keyLabel, 4f)
@@ -191,6 +202,44 @@ class KeyValueRowView(
                 startToEnd(valueLabel, this@apply, 12f)
             }
         }
+    }
+
+    // A row with an action takes a tap anywhere on it, its value too, which would otherwise keep it for its links, but
+    // what has an action of its own under the finger, as the hint's icon or a link in the value, keeps it
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && isEnabled && hasOnClickListeners() &&
+            !hasOwnAction(this, event.x, event.y) && !isOnValueLink(event.x, event.y)
+        ) {
+            return true
+        }
+        return super.onInterceptTouchEvent(event)
+    }
+
+    private fun hasOwnAction(group: ViewGroup, x: Float, y: Float): Boolean {
+        for (index in group.childCount - 1 downTo 0) {
+            val child = group.getChildAt(index)
+            if (child.visibility != VISIBLE) continue
+            val childX = x - child.left - child.translationX
+            val childY = y - child.top - child.translationY
+            if (childX < 0f || childY < 0f || childX >= child.width ||
+                childY >= child.height
+            ) {
+                continue
+            }
+            if (child.hasOnClickListeners()) return true
+            if (child is ViewGroup && hasOwnAction(child, childX, childY)) return true
+        }
+        return false
+    }
+
+    private fun isOnValueLink(x: Float, y: Float): Boolean {
+        val label = valueLabel.contentView
+        val text = label.text as? Spanned ?: return false
+        val method = label.movementMethod as? ExtraHitLinkMovementMethod ?: return false
+        if (valueLabel.visibility != VISIBLE || label.visibility != VISIBLE) return false
+        val labelX = x - valueLabel.left - valueLabel.translationX - label.left - label.translationX
+        val labelY = y - valueLabel.top - valueLabel.translationY - label.top - label.translationY
+        return method.findLinks(label, text, labelX, labelY).isNotEmpty()
     }
 
     fun setValue(newValue: CharSequence?, fadeIn: Boolean = false) {
@@ -318,7 +367,7 @@ class KeyValueRowView(
             setHorizontalBias(valueView.id, 1f)
             toEndPx(valueView, 20.dp - endMarginOffset)
             toCenterY(valueView)
-            if (valueView is WLabel) {
+            if (valueView is WLabel || valueView is CopyTextView) {
                 startToEnd(valueView, keyLabel, 16f)
             } else {
                 keyLabel.apply {

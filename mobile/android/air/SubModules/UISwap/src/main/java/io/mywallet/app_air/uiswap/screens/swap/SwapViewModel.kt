@@ -46,6 +46,7 @@ import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateErrorResponse
 import io.mywallet.app_air.walletcore.moshi.MApiSwapHistoryItem
 import io.mywallet.app_air.walletcore.moshi.MApiSwapHistoryItemStatus
 import io.mywallet.app_air.walletcore.moshi.MApiSwapMode
+import io.mywallet.app_air.walletcore.moshi.MApiSwapRouteQuote
 import io.mywallet.app_air.walletcore.moshi.MApiSwapTransactionIds
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import io.mywallet.app_air.walletcore.moshi.MDieselStatus
@@ -84,6 +85,18 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 private const val NEAR_INTENTS_CEX_LABEL = "near-intents"
+
+// What a refusal of the backend's request limit says
+private const val REQUESTS_LIMIT_ERROR = "requests limit"
+
+/**
+ * The refusals of a route estimate that are about the route itself. Any other, as while the routers are unavailable or
+ * for a reason this version doesn't know, tells nothing of it.
+ */
+private val ROUTE_REFUSALS = setOf(
+    MBridgeError.Type.TOO_SMALL_AMOUNT,
+    MBridgeError.Type.INSUFFICIENT_LIQUIDITY
+)
 
 internal enum class NativeFeeGate { Unknown, Insufficient, Ok }
 
@@ -138,16 +151,24 @@ class SwapViewModel :
 
     private data class DefaultTokensRequest(
         val sendingToken: MApiSwapAsset?,
-        val receivingToken: MApiSwapAsset?
+        val receivingToken: MApiSwapAsset?,
+        val buyUsdc: String?
     )
 
     private var defaultTokensRequest: DefaultTokensRequest? = null
     private var didResolveDefaultTokens = false
     private val _defaultTokensAppliedFlow = MutableStateFlow(false)
 
-    fun setDefaultTokens(sendingToken: MApiSwapAsset?, receivingToken: MApiSwapAsset?) {
+    var preferCard = false
+        private set
+
+    fun setDefaultTokens(
+        sendingToken: MApiSwapAsset?,
+        receivingToken: MApiSwapAsset?,
+        buyUsdc: String? = null
+    ) {
         if (defaultTokensRequest == null) {
-            defaultTokensRequest = DefaultTokensRequest(sendingToken, receivingToken)
+            defaultTokensRequest = DefaultTokensRequest(sendingToken, receivingToken, buyUsdc)
         }
         resolveDefaultTokensIfNeeded()
     }
@@ -182,6 +203,7 @@ class SwapViewModel :
                 resolveDefaultTokensIfNeeded()
                 return@launch
             }
+            preferCard = defaults.preferCard
             val assetsMap = currentWallet.assetsMap
             applyDefaultTokens(
                 request.sendingToken ?: defaults.tokenIn?.let { assetsMap[it.tokenId] ?: it },
@@ -209,7 +231,8 @@ class SwapViewModel :
             tokenOut = request.receivingToken,
             accountChains = accountChains,
             network = account.network.value,
-            balancesUsdByTokenId = balancesUsdByTokenId
+            balancesUsdByTokenId = balancesUsdByTokenId,
+            buyUsdc = request.buyUsdc
         )
     }
 
@@ -256,7 +279,10 @@ class SwapViewModel :
         }
         return when {
             estimate.cex != null -> true
-            estimate.dex != null -> false
+
+            // A route shows as a swap estimate, with its slippage, impact and minimum, whatever chains it crosses
+            estimate.dex != null || estimate.swapRoute != null -> false
+
             else -> null
         }
     }
@@ -350,8 +376,8 @@ class SwapViewModel :
             return token as? MApiSwapAsset ?: _walletStateFlow.value?.assetsMap?.get(token.tokenId)
         }
 
-    val sellingAmountInput: Double?
-        get() = _inputStateFlow.value.takeIf { !it.reverse }?.amount?.toDoubleOrNull()
+    val sellingAmountInput: BigDecimal?
+        get() = _inputStateFlow.value.takeIf { !it.reverse }?.amount?.toBigDecimalOrNull()
 
     override fun tokenToSendSetMaxAmount() {
         val token = _inputStateFlow.value.tokenToSend ?: return
@@ -388,17 +414,21 @@ class SwapViewModel :
         )
     }
 
+    /**
+     * The typed sell amount, or in buy-amount mode the sell amount on screen. That is the last quote for the sell
+     * token, which stays on screen while an edited buy amount is quoted again.
+     */
+    private fun sellAmount(state: SwapInputState): String? {
+        if (!state.reverse) return state.amount
+        return _simulatedSwapFlow.value
+            ?.takeIf { it.request.tokenToSend.tokenId == state.tokenToSend?.tokenId }
+            ?.fromAmountDecimalStr
+    }
+
     override fun setTokenToSend(asset: IApiToken) {
         val state = _inputStateFlow.value
         val keepReverse = state.reverse && (asset.mBlockchain?.canSwapByBuyAmount ?: false)
-        val amount = if (state.reverse && !keepReverse) {
-            val currentKey = buildUiInputStateFlow(_walletStateFlow.value, state)?.key
-            _simulatedSwapFlow.value
-                ?.takeIf { it.request.key == currentKey }
-                ?.fromAmountDecimalStr
-        } else {
-            state.amount
-        }
+        val amount = if (keepReverse) state.amount else sellAmount(state)
         if (asset.tokenId != state.tokenToReceive?.tokenId) {
             _inputStateFlow.value = state.copy(
                 tokenToSend = asset,
@@ -423,13 +453,19 @@ class SwapViewModel :
         _inputStateFlow.value = _inputStateFlow.value.copy(slippage = slippage)
     }
 
+    /** A new buy token is quoted from the sell amount, even after the user entered a buy amount */
     override fun setTokenToReceive(asset: IApiToken?) {
-        _inputStateFlow.value = _inputStateFlow.value.copy(tokenToReceive = asset)
+        val state = _inputStateFlow.value
+        _inputStateFlow.value = state.copy(
+            tokenToReceive = asset,
+            amount = sellAmount(state),
+            reverse = false
+        )
     }
 
-    fun setAmount(amount: Double) {
+    fun setAmount(amount: BigDecimal) {
         _inputStateFlow.value = _inputStateFlow.value.copy(
-            amount = BigDecimal.valueOf(amount).toPlainString(),
+            amount = amount.toPlainString(),
             reverse = false
         )
     }
@@ -505,7 +541,12 @@ class SwapViewModel :
 
     fun doSend(enclaveToken: String, response: SwapEstimateResponse, addressToReceive: String?) {
         viewModelScope.launch {
-            callSubmit(enclaveToken, response, addressToReceive)
+            val swapRoute = response.swapRoute
+            if (swapRoute != null) {
+                startSwapRoute(enclaveToken, response.request.wallet.accountId, swapRoute)
+            } else {
+                callSubmit(enclaveToken, response, addressToReceive)
+            }
         }
     }
 
@@ -602,6 +643,11 @@ class SwapViewModel :
                         }
 
                         val response = callEstimate(request, state.isFromAmountMax)
+                        if (response == null) {
+                            failedAttempts++
+                            delay(estimateRetryDelay(failedAttempts))
+                            continue
+                        }
                         var shouldRequoteNow = false
                         val wasApplied = withContext(Dispatchers.Main.immediate) {
                             val currentState = buildUiInputStateFlow(
@@ -721,6 +767,12 @@ class SwapViewModel :
             val swapId: String?,
             val estimate: SwapEstimateResponse
         ) : Event()
+
+        /** The backend follows the route from here, and the banners of [operationId] show how it goes */
+        data class SwapRouteStarted(val operationId: String) : Event()
+
+        /** Nothing was sent; [message] says why, when the SDK did */
+        data class SwapRouteFailed(val message: String?) : Event()
 
         data object ClearEstimateLayout : Event()
     }
@@ -1091,43 +1143,8 @@ class SwapViewModel :
             )
         }
 
-        var transactionDraft: MApiCheckTransactionDraftResult? = null
         val needEstFee = request.wallet.isSupportedChain(request.tokenToSend.mBlockchain)
-        if (needEstFee) {
-            val estFeeAddress = request.tokenToSend.mBlockchain?.feeCheckAddress
-                ?: throw NotImplementedError()
-            val estAmount =
-                if (request.tokenToSend.isBlockchainNative && request.amount > BigInteger.ZERO) {
-                    request.amount
-                } else {
-                    BigInteger.ONE
-                }
-            try {
-                transactionDraft = WalletCore.call(
-                    ApiMethod.Transfer.CheckTransactionDraft(
-                        request.tokenToSendChain,
-                        MApiCheckTransactionDraftOptions(
-                            accountId = request.wallet.accountId,
-                            toAddress = estFeeAddress,
-                            amount = estAmount,
-                            stateInit = null,
-                            tokenAddress = if (!request.tokenToSend.isBlockchainNative) {
-                                request.tokenToSend.tokenAddress
-                            } else {
-                                null
-                            },
-                            payload = null,
-                            allowGasless = null
-                        )
-                    )
-                )
-            } catch (apiError: JSWebViewBridge.ApiError) {
-                val draft = apiError.parsedResult as? MApiCheckTransactionDraftResult
-                transactionDraft = draft?.takeIf {
-                    apiError.parsed.type == MBridgeError.Type.INSUFFICIENT_BALANCE
-                }
-            }
-        }
+        val transactionDraft = if (needEstFee) checkDepositFee(request) else null
 
         val fee = transactionDraft?.fullNativeFee
         var pricedCex = cex
@@ -1179,6 +1196,43 @@ class SwapViewModel :
         )
     }
 
+    /** What a transfer of the sold token costs, as a deposit to an exchange does */
+    private suspend fun checkDepositFee(
+        request: SwapEstimateRequest
+    ): MApiCheckTransactionDraftResult? {
+        val estFeeAddress = request.tokenToSend.mBlockchain?.feeCheckAddress
+            ?: throw NotImplementedError()
+        val estAmount =
+            if (request.tokenToSend.isBlockchainNative && request.amount > BigInteger.ZERO) {
+                request.amount
+            } else {
+                BigInteger.ONE
+            }
+        return try {
+            WalletCore.call(
+                ApiMethod.Transfer.CheckTransactionDraft(
+                    request.tokenToSendChain,
+                    MApiCheckTransactionDraftOptions(
+                        accountId = request.wallet.accountId,
+                        toAddress = estFeeAddress,
+                        amount = estAmount,
+                        stateInit = null,
+                        tokenAddress = if (!request.tokenToSend.isBlockchainNative) {
+                            request.tokenToSend.tokenAddress
+                        } else {
+                            null
+                        },
+                        payload = null,
+                        allowGasless = null
+                    )
+                )
+            )
+        } catch (apiError: JSWebViewBridge.ApiError) {
+            val draft = apiError.parsedResult as? MApiCheckTransactionDraftResult
+            draft?.takeIf { apiError.parsed.type == MBridgeError.Type.INSUFFICIENT_BALANCE }
+        }
+    }
+
     /** A relayer is asked to pay the deposit fee only for a wallet that cannot pay it in the native token */
     private suspend fun fetchCexDepositDiesel(
         request: SwapEstimateRequest,
@@ -1216,7 +1270,173 @@ class SwapViewModel :
         }
     }
 
+    /** Null while the backend limits the requests, which leaves the estimate on screen until a later one */
     private suspend fun callEstimate(
+        request: SwapEstimateRequest,
+        isMaxAmount: Boolean
+    ): SwapEstimateResponse? {
+        val canQuoteRoute = canQuoteRoute(request, isMaxAmount)
+        // A pair already quoted as a route has no quote of its own, so a refetch, also of another amount, asks for the
+        // route alone. Another pair is asked for as a pair first, and so is one the route no longer serves.
+        val prevEst = request.prevEst
+        val isQuotedAsRoute = canQuoteRoute && prevEst?.swapRoute != null &&
+            prevEst.request.tokenToSend.tokenId == request.tokenToSend.tokenId &&
+            prevEst.request.tokenToReceive.tokenId == request.tokenToReceive.tokenId
+        // Why no route serves the pair, for a tester, shown with the pair's own refusal
+        var routeDebugSummary: String? = null
+        if (isQuotedAsRoute) {
+            when (val route = estimateRoute(request)) {
+                is RouteEstimate.Shown -> return route.response
+
+                // Only the backend's refusal of the route lets the pair be quoted on its own. Without an answer about
+                // the route, it stays on screen until a later estimate of it.
+                RouteEstimate.RateLimited,
+                RouteEstimate.Failed,
+                is RouteEstimate.Unavailable -> return null
+
+                is RouteEstimate.NoRoute -> routeDebugSummary = route.debugSummary
+            }
+        }
+        val response = estimatePair(request, isMaxAmount)
+        // A pair no provider quotes may still be quoted as a route through native coins
+        if (response.error == MBridgeError.Type.PAIR_NOT_FOUND && canQuoteRoute &&
+            !isQuotedAsRoute
+        ) {
+            when (val route = estimateRoute(request)) {
+                is RouteEstimate.Shown -> return route.response
+
+                is RouteEstimate.Unavailable -> return route.response
+
+                RouteEstimate.RateLimited -> return null
+
+                // No route either, or none known, so the pair's own refusal stays
+                is RouteEstimate.NoRoute -> routeDebugSummary = route.debugSummary
+
+                RouteEstimate.Failed -> {}
+            }
+        }
+        if (response.error == null || routeDebugSummary == null) return response
+        return response.copy(
+            debugSummary = listOfNotNull(
+                response.debugSummary,
+                routeDebugSummary
+            ).joinToString("\n\n")
+        )
+    }
+
+    /**
+     * A route is quoted by its input, between chains of the wallet, and not for the most of a native coin, which depends
+     * on the first hop's fee
+     */
+    private fun canQuoteRoute(request: SwapEstimateRequest, isMaxAmount: Boolean): Boolean =
+        !request.reverse && request.amount > BigInteger.ZERO &&
+            !(isMaxAmount && request.tokenToSend.isBlockchainNative) &&
+            request.tokenToSendIsSupported && request.tokenToReceiveIsSupported
+
+    /**
+     * What a route estimate answered: a quote or a refusal to show, that no route serves the pair, or no answer to go by,
+     * as while the backend limits the requests
+     */
+    private sealed interface RouteEstimate {
+        data class Shown(val response: SwapEstimateResponse) : RouteEstimate
+
+        /**
+         * A refusal that tells nothing of the route, as while the routers are unavailable: the form shows it for a pair
+         * it has no route for yet, and keeps a route it shows
+         */
+        data class Unavailable(val response: SwapEstimateResponse) : RouteEstimate
+
+        /**
+         * The backend refused the pair, which no route through native coins serves; [debugSummary], for a tester, tells
+         * why
+         */
+        data class NoRoute(val debugSummary: String?) : RouteEstimate
+
+        data object RateLimited : RouteEstimate
+
+        /** The call failed, or its answer doesn't read as a quote */
+        data object Failed : RouteEstimate
+    }
+
+    /**
+     * Quotes a pair no provider quotes as a route through native coins. The form then shows the whole route, with the
+     * fee of its first hop.
+     */
+    private suspend fun estimateRoute(request: SwapEstimateRequest): RouteEstimate {
+        val raw = try {
+            WalletCore.call(
+                ApiMethod.Swap.SwapRouteEstimate(
+                    request.wallet.accountId,
+                    request.estimateRequestRoute
+                )
+            )
+        } catch (apiError: JSWebViewBridge.ApiError) {
+            val errorBody = MApiSwapEstimateErrorResponse.fromRaw(apiError.raw)
+            val error = errorBody?.error ?: return RouteEstimate.Failed
+            if (error.contains(REQUESTS_LIMIT_ERROR)) return RouteEstimate.RateLimited
+            val refusal = MApiSwapEstimateErrorResponse.refusalOf(error)
+            if (refusal == MBridgeError.Type.PAIR_NOT_FOUND) {
+                return RouteEstimate.NoRoute(errorBody.debug?.summary)
+            }
+            if (error != lastLoggedEstimateError) {
+                lastLoggedEstimateError = error
+                Logger.e(Logger.LogTag.SWAP, "Route estimate refused: $error")
+            }
+            val response = SwapEstimateResponse(
+                request = request,
+                dex = null,
+                cex = null,
+                fee = null,
+                realFee = null,
+                error = refusal,
+                debugSummary = errorBody.debug?.summary
+            )
+            return if (refusal in ROUTE_REFUSALS) {
+                RouteEstimate.Shown(response)
+            } else {
+                RouteEstimate.Unavailable(response)
+            }
+        }
+        val quote = MApiSwapRouteQuote.parse(raw) ?: return RouteEstimate.Failed
+        val firstHop = quote.value.hops.firstOrNull()?.estimate ?: return RouteEstimate.Failed
+        val nativeDecimals = request.nativeTokenToSend.decimals
+        // The wallet pays only the first hop's fee up front: a later hop pays from what the one before it delivered.
+        // An exchange deposit is priced by the wallet's own transfer, as a direct exchange swap is, and a check that
+        // could not price it leaves the fee unknown rather than the route's estimate
+        val fee: BigInteger?
+        val realFee: BigInteger?
+        if (firstHop.isCex) {
+            val draft = checkDepositFee(request)
+            fee = draft?.fullNativeFee
+            realFee = draft?.realNativeFee
+        } else {
+            fee = CoinUtils.fromDecimal(firstHop.networkFee, nativeDecimals)
+            realFee = CoinUtils.fromDecimal(firstHop.realNetworkFee, nativeDecimals)
+        }
+        return RouteEstimate.Shown(
+            SwapEstimateResponse(
+                request = request,
+                dex = null,
+                cex = null,
+                fee = fee,
+                realFee = realFee,
+                // An unpriced first hop may cost more gas than the wallet has, which would show only once the route runs
+                error = if (fee == null) MBridgeError.Type.UNKNOWN else null,
+                debugSummary = quote.value.debug?.summary,
+                // The confirmation shows the deposit's fee among the route's fees by chain
+                swapRoute = if (firstHop.isCex && fee != null) {
+                    quote.withNetworkFee(
+                        request.tokenToSendChain.name,
+                        CoinUtils.toBigDecimal(fee, nativeDecimals)
+                    )
+                } else {
+                    quote
+                }
+            )
+        )
+    }
+
+    private suspend fun estimatePair(
         request: SwapEstimateRequest,
         isMaxAmount: Boolean
     ): SwapEstimateResponse {
@@ -1315,7 +1535,7 @@ class SwapViewModel :
         var isSwapSubmitCalled = false
         var buildReadKey = false
         try {
-            AuthStore.awaitMultichainUpgrade(accountId)
+            AuthStore.awaitSecretMigrations()
             val accountTonAddress = estimate.request.wallet.tonAddress ?: run {
                 failUnexpectedSubmission("missing TON history address")
                 return
@@ -1613,6 +1833,38 @@ class SwapViewModel :
                 AuthStore.releaseAuthUsages(enclaveToken, 1)
             }
         }
+    }
+
+    /**
+     * Starts the route the confirmation showed. The SDK keeps the authorization for the hops after the first, so it is
+     * given back only when the start fails, which sends nothing.
+     */
+    private suspend fun startSwapRoute(
+        enclaveToken: String,
+        accountId: String,
+        quote: MApiSwapRouteQuote
+    ) {
+        var isStartSent = false
+        val operation = try {
+            AuthStore.awaitSecretMigrations()
+            isStartSent = true
+            WalletCore.call(ApiMethod.Swap.SwapRouteStart(accountId, enclaveToken, quote))
+        } catch (e: CancellationException) {
+            // A start cancelled before it was sent read nothing. One sent goes on in the SDK whatever becomes of this
+            // coroutine, and its route signs the later hops with these reads
+            if (!isStartSent) AuthStore.releaseAuthUsages(enclaveToken, quote.secretReads)
+            throw e
+        } catch (e: Exception) {
+            Logger.e(Logger.LogTag.SWAP, "Route start failed error=${e.javaClass.simpleName}")
+            AuthStore.releaseAuthUsages(enclaveToken, quote.secretReads)
+            val message = (e as? JSWebViewBridge.ApiError)?.let {
+                it.thrownMessage
+                    ?: it.parsed.toLocalized
+            }
+            _eventsFlow.tryEmit(Event.SwapRouteFailed(message))
+            return
+        }
+        _eventsFlow.tryEmit(Event.SwapRouteStarted(operation.id))
     }
 
     private fun failUnexpectedSubmission(reason: String) {

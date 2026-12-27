@@ -54,6 +54,22 @@ struct TokenStoreMergeTests {
         #expect(merged.priceUsdForTrade == nil)
     }
 
+    @Test(arguments: [(ApiUpdate.UpdateTokens.Kind.fromCache, true), (.full, false), (.partial, false)])
+    func `a token keeps its listed mark until the backend answers`(kind: ApiUpdate.UpdateTokens.Kind, isListed: Bool) {
+        var cached = makeToken(localizedName: nil, image: nil)
+        cached.isFromBackend = true
+        let incoming = makeToken(localizedName: nil, image: nil)
+
+        let result = TokenStore._mergingTokenUpdate(
+            currentTokens: [cached.tokenId: cached],
+            newTokens: [incoming.tokenId: incoming],
+            kind: kind,
+            removedTokenIds: []
+        )
+
+        #expect((result[cached.tokenId]?.isFromBackend == true) == isListed)
+    }
+
     @Test
     func `incoming missing localized name clears cached language value`() {
         let cached = makeToken(localizedName: "Тезер", image: "https://example.com/token.png")

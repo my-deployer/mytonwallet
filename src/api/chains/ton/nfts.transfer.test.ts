@@ -14,6 +14,7 @@ import { checkMultiTransactionDraft, checkToAddress, submitMultiTransferWithMfa 
 jest.mock('../../common/accounts', () => ({ fetchStoredChainAccount: jest.fn() }));
 jest.mock('./util/signer', () => ({ getSigner: jest.fn() }));
 jest.mock('./transfer', () => ({
+  addLateKnownAddressInfo: jest.fn(),
   checkMultiTransactionDraft: jest.fn(),
   checkToAddress: jest.fn(),
   submitMultiTransferWithMfa: jest.fn(),

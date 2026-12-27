@@ -1,4 +1,6 @@
+import Dependencies
 import Testing
+import UIComponents
 import UIKit
 import WalletContext
 import WalletCore
@@ -112,4 +114,25 @@ struct PerpsPositionsSectionTests {
         cached.isStale = true
         #expect(!fresh.shouldAnimatePositionsChange(from: cached))
     }
+
+    /// Hidden amounts put a strip over each line of the value, as on the wallet feed, and leave the risk in sight
+    @Test func eachLineOfTheValueHidesOnItsOwn() throws {
+        try withDependencies { $0.context = .live } operation: {
+            let cell = PerpsPositionCell(frame: CGRect(x: 0, y: 0, width: 370, height: PerpsPositionCell.height))
+            cell.configure(.init(id: "btc", token: .TONCOIN, detail: "Long 2x", value: "$123.45",
+                                 profitLoss: .init("+$1 (1%)"), isAtRisk: true), isStale: false)
+            let views = descendants(cell)
+            let labels = views.compactMap { $0 as? UILabel }
+            let valueLabel = try #require(labels.first { $0.text == "$123.45" })
+            let profitLossLabel = try #require(labels.first { $0.text == "+$1 (1%)" })
+            let value = try #require(mask(of: valueLabel))
+            let profitLoss = try #require(mask(of: profitLossLabel))
+            #expect(value !== profitLoss)
+            let warning = try #require(views.first { $0.accessibilityIdentifier == "futures_positions_liquidation_warning" })
+            #expect(mask(of: warning) == nil)
+        }
+    }
+
+    private func mask(of view: UIView) -> UIView? { sequence(first: view) { $0.superview }.first { $0 is WSensitiveData<UILabel> } }
+    private func descendants(_ view: UIView) -> [UIView] { view.subviews.flatMap { [$0] + descendants($0) } }
 }

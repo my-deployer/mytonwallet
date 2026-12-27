@@ -10,7 +10,9 @@ $listHorizontalPadding: 1rem;
   background-color: var(--background-color);
 
   @include mixins.respond-above(xs) {
-    border-radius: var(--border-radius-default);
+    border-radius: var(--border-radius-block);
+
+    corner-shape: squircle;
   }
 
   :global(html.theme-dark) & {
@@ -96,7 +98,9 @@ $listHorizontalPadding: 1rem;
 
   @include mixins.respond-above(xs) {
     justify-content: center;
-    border-radius: var(--border-radius-default);
+    border-radius: var(--border-radius-block);
+
+    corner-shape: squircle;
   }
 
   :global(html.theme-dark) & {

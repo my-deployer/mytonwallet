@@ -1,4 +1,4 @@
-import type { getAccountChains } from '../common/accounts';
+import type { getAccountChains } from '../../util/accountChains';
 
 export interface ApiAuthImportViewAccountResult {
   accountId: string;

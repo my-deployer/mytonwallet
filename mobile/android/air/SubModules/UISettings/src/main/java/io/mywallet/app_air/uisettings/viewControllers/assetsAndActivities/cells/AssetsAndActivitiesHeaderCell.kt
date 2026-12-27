@@ -165,8 +165,7 @@ class AssetsAndActivitiesHeaderCell(
         switchView.id = UISettingsR.id.assets_hide_unverified_nfts
         switchView.isChecked = WGlobalStorage.getAreUnverifiedNftsHidden()
         switchView.setOnCheckedChangeListener { _, isChecked ->
-            WGlobalStorage.setAreUnverifiedNftsHidden(isChecked)
-            WalletCore.notifyEvent(WalletEvent.NftsUpdated)
+            NftStore.setAreUnverifiedNftsHidden(isChecked)
         }
         switchView
     }

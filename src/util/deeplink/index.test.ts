@@ -24,6 +24,7 @@ import { getEvmChains } from '../chain';
 import { openUrl } from '../openUrl';
 import { pause } from '../schedulers';
 import { getAgentNewsShareUrl } from '../url';
+import * as environment from '../windowEnvironment';
 import * as deeplinkConstants from './constants';
 import {
   getDeeplinkFromLocation,
@@ -31,12 +32,14 @@ import {
   parseDeeplinkTransferParams,
   parseTonDeeplink,
   processDeeplink,
+  processDeeplinkAfterInit,
   processDeeplinkAfterSignIn,
   processSelfDeeplink,
 } from './index';
 
 // Mock modules
 jest.mock('../../global', () => ({
+  addActionHandler: jest.fn(),
   getActions: jest.fn(),
   getGlobal: jest.fn(),
   setGlobal: jest.fn(),
@@ -169,14 +172,18 @@ const createMockGlobalState = (): GlobalState => {
 };
 
 describe('offramp legacy asset codes', () => {
-  it.each(['trx', 'TRX', 'ton-eqcxe6mutq'])('resolves %s without a legacy model key', async (code) => {
+  it.each([
+    ['trx', TRX.tokenId, TEST_TRON_ADDRESS],
+    ['TRX', TRX.tokenId, TEST_TRON_ADDRESS],
+    ['ton-eqcxe6mutq', TON_USDT_MAINNET.tokenId, TEST_TON_ADDRESS],
+  ])('resolves %s without a legacy model key', async (code, tokenId, address) => {
     const global = createMockGlobalState();
     jest.mocked(getGlobal).mockReturnValue(global);
     const actions = { startTransfer: jest.fn(), addSavedAddress: jest.fn(), showError: jest.fn() };
     jest.mocked(getActions).mockReturnValue(actions as unknown as ReturnType<typeof getActions>);
-    await processSelfDeeplink(`mtw://offramp?depositWalletAddress=${TEST_TRON_ADDRESS}&baseCurrencyCode=${code}`);
+    await processSelfDeeplink(`mtw://offramp?depositWalletAddress=${address}&baseCurrencyCode=${code}`);
     expect(actions.startTransfer).toHaveBeenCalledWith(expect.objectContaining({
-      tokenId: code.toLowerCase() === 'trx' ? TRX.tokenId : TON_USDT_MAINNET.tokenId,
+      tokenId,
       isTransferReadonly: true,
     }));
   });
@@ -359,6 +366,123 @@ describe('processSelfDeeplink', () => {
     // Setup getActions and getGlobal mocks
     (getActions as jest.Mock).mockReturnValue(mockActions);
     (getGlobal as jest.Mock).mockReturnValue(mockGlobal);
+  });
+
+  it('keeps the first tagged Desktop get link while the UI initializes', async () => {
+    const electron = jest.replaceProperty(environment, 'IS_ELECTRON', true);
+    try {
+      Object.assign(mockGlobal, { isInited: false, currentAccountId: undefined, accounts: undefined });
+      await processDeeplink('mtw://get/desktop?utm_source=partner&utm_campaign=launch');
+      await processDeeplink('mtw://get/desktop?utm_source=another');
+      Object.assign(mockGlobal, { isInited: true });
+      processDeeplinkAfterInit();
+      processDeeplinkAfterInit();
+      expect(callApi).toHaveBeenCalledTimes(1);
+      expect(callApi).toHaveBeenCalledWith('captureInstallAttribution', {
+        channel: 'partner', attributionKind: 'utm', utmCampaign: 'launch',
+      });
+    } finally {
+      electron.restore();
+    }
+  });
+
+  it('keeps a tagged Desktop entry and a pending transfer in either order', async () => {
+    const electron = jest.replaceProperty(environment, 'IS_ELECTRON', true);
+    const ready = { currentAccountId: mockGlobal.currentAccountId, accounts: mockGlobal.accounts };
+    const transfer = `mtw://transfer/${TEST_TON_ADDRESS}?amount=1`;
+    const entry = 'mtw://get/desktop?utm_source=partner';
+    try {
+      for (const links of [[transfer, entry], [entry, transfer]]) {
+        jest.clearAllMocks();
+        Object.assign(mockGlobal, { isInited: false, currentAccountId: undefined, accounts: undefined });
+        for (const link of links) await processDeeplink(link);
+        Object.assign(mockGlobal, { isInited: true });
+        processDeeplinkAfterInit();
+        await pause(0);
+        expect(mockActions.startTransfer).not.toHaveBeenCalled();
+        Object.assign(mockGlobal, ready);
+        processDeeplinkAfterSignIn();
+        await pause(0);
+        expect(mockActions.startTransfer).toHaveBeenCalledTimes(1);
+        expect(callApi).toHaveBeenCalledTimes(1);
+        expect(callApi).toHaveBeenCalledWith('captureInstallAttribution', {
+          channel: 'partner', attributionKind: 'utm',
+        });
+      }
+    } finally {
+      electron.restore();
+    }
+  });
+
+  it('ignores extension site links delivered after login', async () => {
+    const extension = jest.replaceProperty(config, 'IS_EXTENSION', true);
+    try {
+      expect(await processDeeplink('https://my.tt/get/desktop?utm_source=partner', true)).toBe(true);
+      expect(callApi).not.toHaveBeenCalledWith('captureInstallAttribution', expect.anything());
+    } finally {
+      extension.restore();
+    }
+  });
+
+  it('discards a queued Desktop source when initialization restores accounts', async () => {
+    const electron = jest.replaceProperty(environment, 'IS_ELECTRON', true);
+    try {
+      const restored = mockGlobal.accounts;
+      Object.assign(mockGlobal, { isInited: false, currentAccountId: undefined, accounts: undefined });
+      await processDeeplink('mtw://get?utm_source=partner');
+      Object.assign(mockGlobal, { isInited: true, accounts: restored });
+      processDeeplinkAfterInit();
+      mockGlobal.accounts = undefined;
+      processDeeplinkAfterInit();
+      expect(callApi).not.toHaveBeenCalledWith('captureInstallAttribution', expect.anything());
+    } finally {
+      electron.restore();
+    }
+  });
+
+  it('keeps a queued in-app get link out of Desktop attribution', async () => {
+    const electron = jest.replaceProperty(environment, 'IS_ELECTRON', true);
+    try {
+      Object.assign(mockGlobal, { isInited: false, currentAccountId: undefined, accounts: undefined });
+      await processDeeplink('mtw://get?utm_source=partner', true);
+      Object.assign(mockGlobal, { isInited: true });
+      processDeeplinkAfterInit();
+      mockGlobal.currentAccountId = 'signed-in-account';
+      processDeeplinkAfterSignIn();
+      await pause(0);
+      expect(callApi).not.toHaveBeenCalledWith('captureInstallAttribution', expect.anything());
+    } finally {
+      electron.restore();
+    }
+  });
+
+  it('keeps Desktop navigation after login without attributing a new source', async () => {
+    const electron = jest.replaceProperty(environment, 'IS_ELECTRON', true);
+    try {
+      expect(await processDeeplink('mtw://get?utm_source=partner')).toBe(true);
+      expect(await processDeeplink(`mtw://transfer/${TEST_TON_ADDRESS}?amount=1&utm_source=partner`)).toBe(true);
+      expect(mockActions.startTransfer).toHaveBeenCalled();
+      expect(callApi).not.toHaveBeenCalledWith('captureInstallAttribution', expect.anything());
+    } finally {
+      electron.restore();
+    }
+  });
+
+  it('captures a Desktop entry on an empty client only once across sign-in replay', async () => {
+    const electron = jest.replaceProperty(environment, 'IS_ELECTRON', true);
+    try {
+      Object.assign(mockGlobal, { currentAccountId: undefined, accounts: { byId: {} } });
+      await processDeeplink('mtw://get?utm_source=partner');
+      mockGlobal.currentAccountId = 'signed-in-account';
+      processDeeplinkAfterSignIn();
+      await pause(0);
+      expect(callApi).toHaveBeenCalledTimes(1);
+      expect(callApi).toHaveBeenCalledWith('captureInstallAttribution', {
+        channel: 'partner', attributionKind: 'utm',
+      });
+    } finally {
+      electron.restore();
+    }
   });
 
   it('captures attribution on an installed get entry without launching an action', async () => {
@@ -878,6 +1002,15 @@ describe('processSelfDeeplink', () => {
       mockGlobal.accounts!.byId['test-account-id'].byChain.arbitrum = { address: TEST_EVM_ADDRESS };
     });
 
+    it('explains why a valid trade ticket cannot open on testnet', async () => {
+      mockGlobal.settings.isTestnet = true;
+      const link = 'mtw://futures/open/hyperliquid%3Ahl%3ABTC?side=short&session=71717171-7171-4171-8171-717171717171'
+        + '&account=account_72727272-7272-4272-8272-727272727272';
+
+      expect(await processSelfDeeplink(link)).toBe(false);
+      expect(mockActions.showError).toHaveBeenCalledWith({ error: 'This action is no longer available.' });
+    });
+
     it('checks the selected wallet before opening an agent ticket with the linked parameters', async () => {
       const session = '71717171-7171-4171-8171-717171717171';
       const account = 'account_72727272-7272-4272-8272-727272727272';
@@ -895,7 +1028,9 @@ describe('processSelfDeeplink', () => {
         prefill: { accountId: mockGlobal.currentAccountId, collateralUsdc: '42.75', leverage: 3 },
       });
       mockActions.startPerpsTrade.mockClear();
+      mockActions.showError.mockClear();
       expect(await processSelfDeeplink(`${link}&leverage=5`)).toBe(false);
+      expect(mockActions.showError).toHaveBeenCalledWith({ error: '$unsupported_deeplink_parameter' });
       expect(mockActions.startPerpsTrade).not.toHaveBeenCalled();
     });
 
@@ -1035,7 +1170,7 @@ describe('processSelfDeeplink', () => {
       expect(mockActions.switchToAgent).not.toHaveBeenCalled();
     });
 
-    // Gram's self host is not the short-link host its news links name
+    // Gram Wallet's self host is not the short-link host its news links name
     it.each([
       [['https://my.tt', 'https://go.mytonwallet.org']],
       [['https://go.gramwallet.io']],
@@ -1058,13 +1193,13 @@ describe('processSelfDeeplink', () => {
       expect(mockActions.openAgentNewsDiscussion).toHaveBeenNthCalledWith(3, { eventId: 5 });
     });
 
-    // Gram takes the short-link host as its own for news alone
+    // Gram Wallet takes the short-link host as its own for news alone
     it.each([
       'https://my.tt/agent',
       'https://my.tt/agent/x?news=7',
       'https://my.tt/swap?news=7',
       'https://example.com/agent?news=7',
-    ])('should not take %s as a self link in Gram', (url) => {
+    ])('should not take %s as a self link in Gram Wallet', (url) => {
       const selfUniversalUrls = jest.replaceProperty(
         deeplinkConstants, 'SELF_UNIVERSAL_URLS', ['https://go.gramwallet.io'],
       );
@@ -1430,6 +1565,21 @@ describe('processSelfDeeplink', () => {
       );
       // The off-ramp knows these codes itself, so the link needs no aliases from the database
       expect(loadLegacyTokenAliases).not.toHaveBeenCalled();
+      expect(mockActions.addSavedAddress).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['no address at all', 'UQAddress'],
+      ['an address of another chain', TEST_TRON_ADDRESS],
+      ['a domain', 'moonpay-offramp.ton'],
+    ])('should refuse a deposit address that is %s', async (_name, address) => {
+      const result = await processSelfDeeplink(
+        `mtw://offramp?depositWalletAddress=${address}&baseCurrencyCode=ton&baseCurrencyAmount=1`,
+      );
+
+      expect(result).toBe(false);
+      expect(mockActions.showError).toHaveBeenCalledWith({ error: '$unsupported_deeplink_parameter' });
+      expect(mockActions.startTransfer).not.toHaveBeenCalled();
     });
   });
 
@@ -1947,6 +2097,27 @@ describe('processSelfDeeplink Transaction command', () => {
       });
     });
 
+    it.each([
+      ['buyer', { isIncoming: false, amount: -10800000000n }, TEST_TON_ADDRESS],
+      ['seller', { isIncoming: true, amount: 10800000000n }, 'EQAIsixsrb93f9kDyplo_bK5OdgW5r0WCcIJZdGOUG1B282S'],
+    ])('should open the wallet of the %s of an NFT', async (_, payment, viewAddress) => {
+      mockActivities = [{
+        kind: 'transaction',
+        type: 'nftTrade',
+        tokenId: TONCOIN.tokenId,
+        fromAddress: 'EQAIsixsrb93f9kDyplo_bK5OdgW5r0WCcIJZdGOUG1B282S',
+        toAddress: TEST_TON_ADDRESS,
+        ...payment,
+      }];
+
+      const result = await processSelfDeeplink('https://my.tt/tx/ton/Z1VgkSeE0CLM77r%2BXzHKKtOf7g744Gdx6pDOwshHXLY%3D');
+
+      expect(result).toBe(true);
+      expect(mockActions.openTemporaryViewAccount).toHaveBeenCalledWith({
+        addressByChain: { ton: Address.parse(viewAddress).toRawString() },
+      });
+    });
+
     it('should open the wallet the activities are parsed for and hide tiny transfers as its history does', async () => {
       const txId = '7L5W9sxhKIhl/N0aXP6CEXaBxLF6p2wRlMRkD9d2G/U=';
       const tinyIncomingTransfer = {
@@ -2117,7 +2288,7 @@ describe('View-only mode deeplink blocking', () => {
       { name: 'Stake', url: 'mtw://stake' },
       { name: 'Multisend', url: 'mtw://multisend' },
       { name: 'Transfer', url: `mtw://transfer/${TEST_TON_ADDRESS}?amount=1` },
-      { name: 'Offramp', url: 'mtw://offramp?depositWalletAddress=addr&baseCurrencyCode=ton' },
+      { name: 'Offramp', url: `mtw://offramp?depositWalletAddress=${TEST_TON_ADDRESS}&baseCurrencyCode=ton` },
       { name: 'Receive', url: 'mtw://receive' },
     ])('should block $name in view-only mode', async ({ url }) => {
       const result = await processSelfDeeplink(url);
@@ -2133,9 +2304,8 @@ describe('View-only mode deeplink blocking', () => {
       expect(mockActions.startSwap).not.toHaveBeenCalled();
     });
 
-    it('should not call addSavedAddress for offramp in view-only mode', async () => {
-      await processSelfDeeplink('mtw://offramp?depositWalletAddress=addr&baseCurrencyCode=ton');
-      expect(mockActions.addSavedAddress).not.toHaveBeenCalled();
+    it('should not start the off-ramp transfer in view-only mode', async () => {
+      await processSelfDeeplink(`mtw://offramp?depositWalletAddress=${TEST_TON_ADDRESS}&baseCurrencyCode=ton`);
       expect(mockActions.startTransfer).not.toHaveBeenCalled();
     });
   });

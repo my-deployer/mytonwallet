@@ -291,7 +291,12 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             loadRetryTask = Task { [weak self] in
                 guard let self else { return }
                 defer { self.loadRetryTask = nil }
-                await self.hydrate()
+                guard await self.hydrate(), !self.isDiscussion else { return }
+                // The first hint request can still be in flight when the user retries the history
+                await self.startupTask?.value
+                if self.hasHintsLoadFailed, self.messages.isEmpty, !self.hasPendingOpenings {
+                    await self.loadHints()
+                }
             }
         } else if let startupTask {
             // The chat failed while startup still waits for its hints, which would end it without loading again

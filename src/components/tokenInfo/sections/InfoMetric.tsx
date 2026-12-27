@@ -3,6 +3,7 @@ import React, { memo } from '../../../lib/teact/teact';
 import buildClassName from '../../../util/buildClassName';
 import { formatSignedPercent } from '../../../util/formatNumber';
 
+import AnimatedCounter from '../../ui/AnimatedCounter';
 import IconWithTooltip from '../../ui/IconWithTooltip';
 import Skeleton from '../../ui/Skeleton';
 
@@ -33,7 +34,7 @@ function InfoMetric({
       </span>
       {value === undefined ? <Skeleton className={styles.valueSkeleton} /> : (
         <span className={buildClassName(styles.value, valueClassName)}>
-          {value}
+          <AnimatedCounter text={value} />
           {changePercent !== undefined && (
             <span
               className={buildClassName(

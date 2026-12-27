@@ -1,9 +1,10 @@
+import Dependencies
 import Testing
 import UIKit
 import WalletCore
-import UIComponents
 import WalletContext
 import WalletResources
+@testable import UIComponents
 @testable import UIToken
 
 @MainActor @Suite(.serialized)
@@ -12,8 +13,8 @@ struct PerpsOrderUIKitTests {
 
     @Test(arguments: [false, true])
     func tokenEquivalentIsReadOnlyAndDoesNotReserveSpaceForAnArrow(_ isEditing: Bool) throws {
+        // Without a mark price the capsule keeps zero under the shine and cannot switch the unit
         var data = order(amount: "5")
-        data.conversion = "0.025 ETH"
         if isEditing {
             data.editingPosition = .init(id: "position", currentInput: .init(text: "10"), currentCollateral: "10", currentAmount: "$10",
                 currentLeverage: 5, change: .reduce)
@@ -25,7 +26,8 @@ struct PerpsOrderUIKitTests {
         let conversion = try #require(descendants(content).first { $0.accessibilityIdentifier == "futures_order_conversion" } as? TradeConversionControl)
         #expect(!conversion.isUserInteractionEnabled)
         #expect(conversion.accessibilityTraits == .staticText)
-        #expect(conversion.accessibilityValue == "0.025 ETH")
+        let zero = PerpsFormatting.quantity("0", symbol: "ETH")
+        #expect(conversion.accessibilityValue == zero)
         #expect(conversion.content.alpha == 1)
         let images = descendants(conversion).compactMap { $0 as? UIImageView }
         #expect(images.allSatisfy { $0.isHidden })
@@ -34,7 +36,7 @@ struct PerpsOrderUIKitTests {
         #expect(content.amountField.accessibilityLabel?.hasSuffix("USD") == true)
 
         let selectable = TradeConversionControl(frame: .zero)
-        selectable.update(text: "0.025 ETH", isTokenAmount: false, isStale: false, isEnabled: true, animated: false)
+        selectable.update(text: zero, isTokenAmount: false, isStale: false, isEnabled: true, animated: false)
         #expect(selectable.isUserInteractionEnabled)
         #expect(selectable.intrinsicContentSize.width == conversion.intrinsicContentSize.width + 16)
     }
@@ -62,7 +64,6 @@ struct PerpsOrderUIKitTests {
         #expect(edit.input.amount.text == "50")
         var response = state.data
         response.status = .ready
-        response.conversion = "0.025 ETH"
         response.paymentAmount = "50.20"
         response.positionSize = "$100"
         #expect(state.update(data: response, for: edit))
@@ -108,10 +109,13 @@ struct PerpsOrderUIKitTests {
             amount.selectedTextRange = amount.textRange(from: amount.endOfDocument, to: amount.endOfDocument)
             amount.insertText("0")
         } else {
-            let fraction = try #require(descendants(content).first {
-                $0.accessibilityIdentifier == "futures_order_fraction_\(percentage)"
-            } as? UIControl)
-            fraction.sendActions(for: .touchUpInside)
+            let index = try #require([-25, -5, 5, 25].firstIndex(of: percentage))
+            guard case .action(let action) = try #require(content.percentMenuConfiguration).rootPage.items[index] else {
+                Issue.record("Not an action")
+                return
+            }
+            #expect(!action.dismissesMenu)
+            action.handler?()
         }
         try await Task.sleep(for: .milliseconds(50))
         #expect(state.hasPositionChanges)
@@ -187,6 +191,62 @@ struct PerpsOrderUIKitTests {
         #expect(content.method.layer.animation(forKey: "position") != nil)
     }
 
+    @Test func noticeOfAnEditStaysInPlaceWhileTheNextAmountIsEstimated() throws {
+        var data = order(amount: "80")
+        data.input.isMargin = true
+        data.editingPosition = .init(id: "position", currentInput: .init(text: "100"), currentCollateral: "100",
+            currentAmount: "$100", currentLeverage: 5, liquidationPrice: "$1 500")
+        data.status = .unavailable("Keep at least $95 as margin.")
+        let state = PerpsOrderState(data: data, onRequest: { _ in })
+        let content = PerpsOrderView(state: state, selectFunding: {}, selectLeverage: {})
+        content.frame = CGRect(x: 0, y: 0, width: 402, height: 640)
+        content.layoutIfNeeded()
+        let views = descendants(content)
+        let notice = try #require(views.first { $0.accessibilityIdentifier == "futures_order_unavailable" } as? NativeTradeNoticeView)
+        let presence = try #require(notice.superview?.superview as? TradePresenceView)
+        let percent = try #require(views.first { $0.accessibilityIdentifier == "futures_order_percent" })
+        let frames = [presence.frame, percent.frame]
+        #expect(presence.showsContent)
+
+        state.request(.fraction(-25))
+        content.refreshContent()
+        #expect(state.data.status == .loading)
+        #expect(presence.showsContent)
+        #expect([presence.frame, percent.frame] == frames)
+
+        state.request(.resetAmount)
+        content.refreshContent()
+        #expect(!presence.showsContent)
+    }
+
+    @Test func noticeOfANewOrderStaysInPlaceWhileTheNextAmountIsEstimated() throws {
+        var data = order(amount: "20")
+        data.status = .unavailable("Futures are unavailable. Please try again later.")
+        var request: PerpsOrderRequest?
+        let state = PerpsOrderState(data: data, onRequest: { request = $0 })
+        let content = PerpsOrderView(state: state, selectFunding: {}, selectLeverage: {})
+        content.frame = CGRect(x: 0, y: 0, width: 402, height: 640)
+        content.layoutIfNeeded()
+        let views = descendants(content)
+        let notice = try #require(views.first { $0.accessibilityIdentifier == "futures_order_unavailable" } as? NativeTradeNoticeView)
+        let presence = try #require(notice.superview?.superview as? TradePresenceView)
+        let leverage = try #require(views.first { $0.accessibilityIdentifier == "futures_order_leverage" })
+        let leverageFrame = leverage.convert(leverage.bounds, to: content)
+        #expect(presence.showsContent)
+
+        state.editAmount(.init(text: "205"))
+        content.refreshContent()
+        #expect(state.data.status == .loading)
+        #expect(presence.showsContent)
+        #expect(leverage.convert(leverage.bounds, to: content) == leverageFrame)
+
+        var response = state.data
+        response.status = .ready
+        #expect(state.update(data: response, for: try #require(request)))
+        content.refreshContent()
+        #expect(!presence.showsContent)
+    }
+
     @Test func positionEditingUsesTheSharedUIKitControlsWithoutHostingTheForm() throws {
         var data = order(amount: "5")
         data.direction = .short
@@ -245,7 +305,11 @@ struct PerpsOrderUIKitTests {
         #expect(payment.maxY <= keypad.minY - 88)
         #expect(payment.minY >= 0)
         let leverage = try #require(descendants(content).first { $0.accessibilityIdentifier == "futures_order_leverage" })
-        #expect(leverage.isHidden)
+        let presence = try #require(leverage.superview?.superview as? TradePresenceView)
+        #expect(!presence.showsContent)
+        #expect(presence.content.alpha == 0)
+        #expect(!presence.isUserInteractionEnabled)
+        #expect(presence.accessibilityElementsHidden)
     }
 
     @Test(arguments: zip([CGFloat(64), 0], [CGFloat(0), 64]))
@@ -270,6 +334,29 @@ struct PerpsOrderUIKitTests {
         controller.additionalSafeAreaInsets.top = to
         window.layoutIfNeeded()
         #expect(content.method.convert(content.method.bounds, to: window) == payment)
+    }
+
+    @Test(arguments: [UIEdgeInsets(top: 0, left: 0, bottom: 20, right: 86), UIEdgeInsets(top: 0, left: 86, bottom: 20, right: 0)])
+    func formKeepsClearOfTheNavigationButtonsBesideIt(_ insets: UIEdgeInsets) throws {
+        var data = order(amount: "15")
+        data.positionSize = "$100"
+        let content = PerpsOrderView(state: PerpsOrderState(data: data, onRequest: { _ in }), selectFunding: {}, selectLeverage: {})
+        let controller = UIViewController()
+        controller.additionalSafeAreaInsets = insets
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        content.install(in: controller.view)
+        window.layoutIfNeeded()
+        let positionSize = try #require(descendants(content).first { $0.accessibilityIdentifier == "futures_order_position_size" })
+        let views: [UIView] = [content, positionSize, content.amountField, content.method, content.keypad]
+        for view in views {
+            let frame = view.convert(view.bounds, to: controller.view)
+            #expect(frame.minX >= insets.left)
+            #expect(frame.maxX <= 466 - insets.right)
+        }
+        #expect(content.frame.height == 678)
     }
 
     @Test(arguments: [CGFloat(320), 402])
@@ -315,8 +402,8 @@ struct PerpsOrderUIKitTests {
         #expect(review.isEnabled)
     }
 
-    @Test(arguments: ["funds", "usdc", "eth"])
-    func fundingNoticeReplacesMetricsAndOffersTheMissingAsset(_ kind: String) throws {
+    @Test(arguments: [("funds", PerpsOrderRequest.Action.receiveUsdc), ("usdc", .buyUsdc), ("eth", .buyEth)])
+    func fundingNoticeReplacesMetricsAndOffersTheMissingAsset(_ kind: String, expectedAction: PerpsOrderRequest.Action) throws {
         let requirement = fundingRequirement(kind)
         var data = order()
         data.fundingRequirement = requirement
@@ -346,7 +433,7 @@ struct PerpsOrderUIKitTests {
         #expect(review.accessibilityLabel == requirement.buttonTitle)
         let action = try #require(descendants(notice).first { $0.accessibilityLabel == requirement.actionTitle } as? UIButton)
         action.sendActions(for: .touchUpInside)
-        #expect(requests.last?.action == (kind == "eth" ? .buyEth : .buyUsdc))
+        #expect(requests.last?.action == expectedAction)
         #expect(requests.last?.input.amount.text == "")
     }
 
@@ -514,7 +601,54 @@ struct PerpsOrderUIKitTests {
         #expect(requests.first?.input == data.input)
     }
 
-    @Test func editingAPositionHasNoAccountSwitcherAndCannotSelectAnotherAccount() async {
+    @Test func payWithOffersZeroBalanceTokensOnlyOnSupportedChains() throws {
+        let account = MAccount(id: UUID().uuidString + "-mainnet", title: "Test", type: .mnemonic,
+                               byChain: [.arbitrum: .init(address: "test"), .ton: .init(address: "test")])
+        let gram = ApiPerpsDepositAsset(tokenId: "ton:native", symbol: "GRAM", name: "Gram", decimals: 9, blockchain: "ton")
+        var data = order(amount: "15")
+        data.account = account
+        data.hyperliquidBalance = "12"
+        data.depositAssets = [
+            gram,
+            .init(tokenId: "solana:native", symbol: "SOL", name: "Solana", decimals: 9, blockchain: "solana"),
+        ]
+
+        try withDependencies {
+            $0.context = .live
+            $0.accountStore = .makePreview(accounts: [account], selectedAccountId: account.id)
+        } operation: {
+            var request: PerpsOrderRequest?
+            let controller = PerpsOrderVC(data: data, onRequest: { request = $0 })
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            window.layoutIfNeeded()
+            let pay = try #require(descendants(controller.view).first { $0.accessibilityIdentifier == "futures_order_payment" } as? UIControl)
+            UIView.performWithoutAnimation { pay.sendActions(for: .touchUpInside) }
+
+            let navigation = try #require(controller.presentedViewController as? UINavigationController)
+            navigation.view.layoutIfNeeded()
+            let picker = try #require(navigation.topViewController as? TokenSelectionVC)
+            picker.view.layoutIfNeeded()
+            let content = try #require(picker.view.subviews.compactMap { $0 as? TokenPickerContentView }.first)
+            let pager = try #require(content.subviews.compactMap { $0 as? WSegmentedController }.first)
+            let list = try #require(pager.viewControllers.first?.scrollingView as? UICollectionView)
+            list.layoutIfNeeded()
+            let cells = list.indexPathsForVisibleItems.sorted().compactMap { list.cellForItem(at: $0) as? TokenCell }
+            try #require(cells.count == 3)
+            let labels = cells.map { cell in descendants(cell).compactMap { ($0 as? UILabel)?.text } }
+            #expect(labels[0].contains("12 USDC"))
+            #expect(labels[1].contains("0 USDC"))
+            #expect(labels[2].contains("0 GRAM"))
+            cells[2].tokenSelected()
+            #expect(request?.action == .fundingChanged)
+            #expect(request?.input.deposit == gram)
+            #expect(request?.input.amount.text == "15")
+        }
+    }
+
+    @Test func editingAPositionHasNoAccountSwitcherAndCannotSelectAnotherAccount() async throws {
         var data = order(amount: "100")
         data.account = MAccount(id: "1-mainnet", title: "Wallet", type: .mnemonic,
                                byChain: [.arbitrum: .init(address: "0x1234")])
@@ -524,7 +658,10 @@ struct PerpsOrderUIKitTests {
         let controller = PerpsOrderVC(data: data, onSelectAccount: { selectedAccounts.append($0) }, onRequest: { _ in })
         controller.loadViewIfNeeded()
         await controller.selectAccount("2-mainnet")
-        #expect(controller.navigationItem.leftBarButtonItem == nil)
+        // The info button takes the switcher's place
+        let leading = try #require(controller.navigationItem.leftBarButtonItem?.customView)
+        #expect(descendants(leading).contains { $0.accessibilityIdentifier == "futures_order_info" })
+        #expect(!descendants(leading).contains { $0.accessibilityIdentifier == "futures_order_account" })
         #expect(selectedAccounts.isEmpty)
     }
 
@@ -546,9 +683,9 @@ struct PerpsOrderUIKitTests {
             message = "You need at least 10.2 USDC on Arbitrum to open a position."
             button = "Not Enough USDC"
         default:
-            title = "No USDC or ETH on Arbitrum"
-            message = "Buy at least 10.2 USDC and 0.0001 ETH for fees."
-            button = "Not Enough Funds"
+            return .init(title: "No USDC or ETH on Arbitrum",
+                         message: "You need at least 10.7 USDC on Arbitrum to open a position.",
+                         buttonTitle: "Not Enough Funds", actionTitle: "Receive USDC", action: .receiveUsdc)
         }
         return .init(title: title, message: message, buttonTitle: button,
             actionTitle: kind == "eth" ? "Buy ETH" : "Buy USDC", action: kind == "eth" ? .buyEth : .buyUsdc)

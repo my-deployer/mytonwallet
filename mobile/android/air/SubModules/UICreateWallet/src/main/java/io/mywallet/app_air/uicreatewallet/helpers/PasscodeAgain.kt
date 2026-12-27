@@ -5,6 +5,8 @@ import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeCo
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeViewState
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletcore.models.MBridgeError
+import io.mywallet.app_air.walletcore.stores.AuthSessionLifetime
+import io.mywallet.app_air.walletcore.stores.AuthStore
 
 /**
  * Asks for the passcode again to finish adding a wallet, when the session from the passcode entered before the secret
@@ -15,6 +17,7 @@ internal fun WViewController.askPasscodeAgain(
     title: String,
     finish: (enclaveToken: String) -> Unit
 ) {
+    var issuedToken: String? = null
     push(
         object : PasscodeConfirmVC(
             context,
@@ -25,10 +28,17 @@ internal fun WViewController.askPasscodeAgain(
                 showNavigationSeparator = false,
                 startWithBiometrics = true
             ),
-            task = finish
+            authSessionLifetime = AuthSessionLifetime.USER_PACED_FLOW,
+            task = { enclaveToken ->
+                issuedToken = enclaveToken
+                finish(enclaveToken)
+            }
         ) {
             override fun showError(error: MBridgeError?) {
                 super.showError(error)
+                // The next try gets its own session, and this one has no deadline to end it if [finish] left it unspent
+                issuedToken?.let { AuthStore.releaseAuthUsages(it, 1) }
+                issuedToken = null
                 restartAuth()
             }
         }

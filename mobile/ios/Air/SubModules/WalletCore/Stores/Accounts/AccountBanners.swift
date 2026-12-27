@@ -36,7 +36,7 @@ public final class AccountBanners: Sendable {
     private func isSupported(_ promotion: ApiPromotion) -> Bool {
         guard let button = promotion.infoBanner?.actionButton else { return false }
         guard button.isOfficeAction else { return !promotion.id.hasPrefix("office-") }
-        guard !IS_GRAM_WALLET, promotion.kind == .infoBanner, promotion.id.hasPrefix("office-") else { return false }
+        guard !IS_GRAMWALLET, promotion.kind == .infoBanner, promotion.id.hasPrefix("office-") else { return false }
         switch button.onClickAction {
         case .openAppStore:
             return button.url == nil && SystemUpdateNotice.Platform.current != .macos

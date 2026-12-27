@@ -6,6 +6,9 @@ import WalletCore
 
 let SAMPLE_PREFIX = "sample-"
 let STEP_DELAY: Duration = .milliseconds(1_700)
+private let SAMPLE_CLOSE_LEVERAGE = 2
+/// The profit the review of a sample close expects, which its rows show until its trade would tell the real one
+private let SAMPLE_CLOSE_PROFIT = "12.4"
 
 /// Sample operations for the debug menu, which show the toast and the in-progress sections without moving funds. They live
 /// only in the app's store, so the SDK can't resume, finish or hide them.
@@ -13,6 +16,8 @@ let STEP_DELAY: Duration = .milliseconds(1_700)
     static var stepping: Task<Void, Never>?
     /// What these samples and the sample positions' orders put in the store, which `clear` takes out
     private static var publishedIds: Set<String> = []
+    /// The reviews of the sample closes, which the Futures store keeps with their orders as it keeps the SDK's
+    private static var reviews: [String: ApiPerpsQuote] = [:]
 
     /// Follows a Futures order paid with TON, or a close whose proceeds go to the wallet, in the toast, a step every few seconds
     static func startPerpsOrder(isClose: Bool, isFailing: Bool) {
@@ -29,6 +34,7 @@ let STEP_DELAY: Duration = .milliseconds(1_700)
         ]
         let createdAt = makeTimestamp()
         guard let first = makePerpsOperation(id: id, accountId: accountId, kind: kind, createdAt: createdAt, state: states[0]) else { return }
+        if isClose { review(first) }
         OperationsPresentation.shared.beginStart(accountId: accountId)
         publish(first)
         AppActions.followOperation(first)
@@ -38,6 +44,39 @@ let STEP_DELAY: Duration = .milliseconds(1_700)
                 try? await Task.sleep(for: STEP_DELAY)
                 guard !Task.isCancelled,
                       let operation = makePerpsOperation(id: id, accountId: accountId, kind: kind, createdAt: createdAt, state: state) else { return }
+                publish(operation)
+            }
+        }
+    }
+
+    /// A close that fills only in part, followed by the toast: Position Reduced, and then the banner that offers to close
+    /// the rest. It closes the account's first position, which the sample positions give, else Bitcoin.
+    static func startPerpsPartialClose() {
+        let accountId = AccountStore.currentAccountId
+        stepping?.cancel()
+        let id = SAMPLE_PREFIX + UUID().uuidString
+        let createdAt = makeTimestamp()
+        let position = PerpsStore.shared.snapshots[accountId]?.positions.first
+        let states: [(String, [String], String?)] = [
+            ("running", ["running", "pending"], nil),
+            ("running", ["done", "running"], nil),
+            ("completed", ["done", "done"], nil),
+        ]
+        let result: [String: Any] = ["isPartialFill": true]
+        func make(_ state: (String, [String], String?)) -> ApiOperation? {
+            makePerpsOperation(id: id, accountId: accountId, kind: "close", createdAt: createdAt, state: state, position: position,
+                               result: state.0 == "completed" ? result : nil)
+        }
+        guard let first = make(states[0]) else { return }
+        review(first)
+        OperationsPresentation.shared.beginStart(accountId: accountId)
+        publish(first)
+        AppActions.followOperation(first)
+        OperationsPresentation.shared.endStart(accountId: accountId)
+        stepping = Task {
+            for state in states.dropFirst() {
+                try? await Task.sleep(for: STEP_DELAY)
+                guard !Task.isCancelled, let operation = make(state) else { return }
                 publish(operation)
             }
         }
@@ -71,6 +110,45 @@ let STEP_DELAY: Duration = .milliseconds(1_700)
                 publish(operation)
             }
         }
+    }
+
+    enum PerpsCloseEnd { case orderFailed, orderUncertain, withdrawalFailed, withdrawalUncertain, needsConfirmation }
+
+    /// A close of 2x Long BTC that runs a moment and fails, ends with its result unknown, or comes to the withdrawal that
+    /// signs. The toast at the top doesn't follow it, so its banner and the toast it ends with show.
+    static func playPerpsClose(_ end: PerpsCloseEnd) {
+        let accountId = AccountStore.currentAccountId
+        stepping?.cancel()
+        let id = SAMPLE_PREFIX + UUID().uuidString
+        let createdAt = makeTimestamp()
+        let states: [(String, [String], String?)] = switch end {
+        case .orderFailed: [("running", ["running", "pending"], nil), ("needsAttention", ["failed", "pending"], "order_failed")]
+        case .orderUncertain: [("running", ["running", "pending"], nil), ("needsAttention", ["failed", "pending"], "order_uncertain")]
+        case .withdrawalFailed: [("running", ["done", "running"], nil), ("needsAttention", ["done", "failed"], "withdrawal_failed")]
+        case .withdrawalUncertain: [("running", ["done", "running"], nil), ("needsAttention", ["done", "failed"], "withdrawal_uncertain")]
+        case .needsConfirmation: [("running", ["done", "running"], nil), ("needsAuthorization", ["done", "pending"], nil)]
+        }
+        stepping = Task {
+            for (index, state) in states.enumerated() {
+                if index > 0 { try? await Task.sleep(for: STEP_DELAY) }
+                guard !Task.isCancelled, let operation = makePerpsOperation(
+                    id: id, accountId: accountId, kind: "close", createdAt: createdAt, state: state, leverage: SAMPLE_CLOSE_LEVERAGE
+                ) else { return }
+                if index == 0 { review(operation) }
+                publish(operation)
+            }
+        }
+    }
+
+    /// Completes a sample that waits for confirmation once it is confirmed, as the SDK finishes a real one
+    static func complete(_ operation: ApiOperation) {
+        var completed = operation
+        completed.state = .completed
+        for index in completed.steps.indices {
+            completed.steps[index].state = "done"
+        }
+        completed.updatedAt = makeTimestamp()
+        publish(completed)
     }
 
     enum PerpsLeftOrder { case waiting, needsConfirmation, stopped }
@@ -114,6 +192,8 @@ let STEP_DELAY: Duration = .milliseconds(1_700)
         for (accountId, operations) in OperationsStore.shared.operations where operations.contains(where: { $0.id == id }) {
             send(accountId: accountId, operations.filter { $0.id != id })
         }
+        reviews[id] = nil
+        PerpsStore.shared.removeSampleOperations { $0 == id }
     }
 
     static func clear() {
@@ -122,10 +202,13 @@ let STEP_DELAY: Duration = .milliseconds(1_700)
             send(accountId: accountId, operations.filter { !$0.id.hasPrefix(SAMPLE_PREFIX) && !publishedIds.contains($0.id) })
         }
         publishedIds.removeAll()
+        reviews.removeAll()
+        PerpsStore.shared.removeSampleOperations { _ in true }
     }
 
     /// Puts the operation in the app's store as the SDK's newest, or in place of its earlier state
     static func publish(_ operation: ApiOperation) {
+        keepReviewedOrder(operation)
         publishedIds.insert(operation.id)
         var list = OperationsStore.shared.operations[operation.accountId] ?? []
         list.removeAll { $0.id == operation.id }
@@ -143,17 +226,19 @@ let STEP_DELAY: Duration = .milliseconds(1_700)
         Int64(Date().timeIntervalSince1970 * 1000)
     }
 
-    /// The order trades `position`, or else the catalogue's Bitcoin or its first market, paid by `deposit` or by a sample
-    /// of TON
+    /// The order trades `position`, or else the catalogue's Bitcoin or its first market, with `leverage` where given, paid by
+    /// `deposit` or by a sample of TON
     private static func makePerpsOperation(id: String, accountId: String, kind: String, createdAt: Int64,
                                            state: (String, [String], String?), deposit: [String: Any]? = nil,
-                                           position: ApiPerpsAccountPosition? = nil) -> ApiOperation? {
+                                           position: ApiPerpsAccountPosition? = nil, leverage: Int? = nil,
+                                           result: [String: Any]? = nil) -> ApiOperation? {
         let store = PerpsStore.shared
         let asset = position.flatMap { store.asset(id: $0.assetId) } ?? store.asset(named: "BTC") ?? store.market?.assets.first
         var order: [String: Any] = [
             "kind": kind, "assetId": asset?.id ?? "hyperliquid:hl:BTC", "side": position?.side.rawValue ?? "long",
-            "leverage": position?.raw.leverage.value ?? 10, "amount": "20",
+            "leverage": leverage ?? position?.raw.leverage.value ?? 10, "amount": "20",
         ]
+        if let result { order["result"] = result }
         if kind == "close" {
             order["withdrawalAmount"] = "20.2"
         } else {
@@ -166,6 +251,33 @@ let STEP_DELAY: Duration = .milliseconds(1_700)
         ]
         if let code = state.2 { object["error"] = ["code": code, "message": code] }
         return (try? JSONSerialization.data(withJSONObject: object)).flatMap { try? JSONDecoder().decode(ApiOperation.self, from: $0) }
+    }
+
+    /// The review of a sample close, whose expected profit its rows show while it runs or once its withdrawal stopped
+    private static func review(_ operation: ApiOperation) {
+        guard let order = operation.order else { return }
+        let quote: [String: Any] = [
+            "id": operation.id, "accountId": operation.accountId, "assetId": order.assetId, "kind": order.kind,
+            "side": order.side ?? "long", "leverage": order.leverage ?? SAMPLE_CLOSE_LEVERAGE, "inputAmount": "0", "collateral": "0",
+            "size": "0", "notional": "0", "markPrice": "0", "paymentAmount": "0", "bridgeFee": "0",
+            "expiresAt": operation.createdAt, "createdAt": operation.createdAt, "profitLoss": SAMPLE_CLOSE_PROFIT,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: quote),
+              let reviewed = try? JSONDecoder().decode(ApiPerpsQuote.self, from: data) else { return }
+        reviews[operation.id] = reviewed
+    }
+
+    /// The Futures store's order of a reviewed sample, as the SDK mirrors a long operation, with its review. One still
+    /// running is kept as completed, which the store doesn't reconcile with the SDK that knows nothing of it and which
+    /// blocks no trading; its screens read it from its long operation while it runs, and it has no receipt yet.
+    private static func keepReviewedOrder(_ operation: ApiOperation) {
+        guard let review = reviews[operation.id], var order = ApiPerpsOperation(mirroring: operation) else { return }
+        if order.needsReconciliation {
+            order.state = "completed"
+            order.withdrawalAmount = nil
+        }
+        order.reviewedQuote = review
+        PerpsStore.shared.setSampleOperation(order)
     }
 
     private static func makeObject(_ operation: ApiOperation) -> [String: Any]? {
@@ -182,6 +294,12 @@ let STEP_DELAY: Duration = .milliseconds(1_700)
         }
         if let order = operation.order, let value = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(order)) {
             object["order"] = value
+        }
+        if let routedSwap = operation.routedSwap,
+           let route = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(routedSwap)),
+           let hops = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(routedSwap.hops)) {
+            object["route"] = route
+            object["hops"] = hops
         }
         return object
     }

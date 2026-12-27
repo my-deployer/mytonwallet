@@ -2,6 +2,7 @@ import Dependencies
 import GRDB
 import UIKit
 @testable import UIToken
+import WalletContext
 @testable import WalletCore
 import WalletResources
 import XCTest
@@ -84,6 +85,18 @@ final class PerpsNavigationTests: XCTestCase {
             XCTAssertTrue(navigation.topViewController is PerpsPositionVC)
             XCTAssertEqual(navigation.viewControllers.count, 2)
         }
+    }
+
+    func testLinkedOrderIsRefusedInAMarketWithAPosition() async throws {
+        let store = try makeStore(snapshot: try snapshot(side: "long"))
+        await store.refresh(accountId: "wallet")
+        let coordinator = PerpsCoordinator(accountId: "wallet", store: store)
+        let origin = UIViewController()
+
+        XCTAssertThrowsError(try coordinator.showOrder(marketId: "hyperliquid:hl:BTC", side: .short, from: origin)) { error in
+            XCTAssertEqual(error.localizedDescription, lang("PerpsPositionExists"))
+        }
+        XCTAssertNil(origin.presentedViewController)
     }
 
     func testMarketSelectionDoesNotUseAnotherWalletsPosition() async throws {

@@ -44,6 +44,14 @@ public struct NftImage: View {
         }
         return nil
     }
+    /// The picture the view shows for `nft` once it has come, if it is in memory or on disk
+    @MainActor
+    public static func getLoadedImage(of nft: ApiNft) -> UIImage? {
+        guard let url = NftImage(nft: nft, animateIfPossible: false).imageUrl else { return nil }
+        if let image = ImageCache.default.retrieveImageInMemoryCache(forKey: url.cacheKey) { return image }
+        return (try? ImageCache.default.diskStorage.value(forKey: url.cacheKey)).flatMap { UIImage(data: $0) }
+    }
+
     private var thumbnailUrl: URL? {
         if let thumbnail = nft.thumbnail {
             return URL(string: thumbnail)

@@ -19,6 +19,7 @@ import io.mywallet.app_air.uicomponents.commonViews.AccountSelectorView
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingDp
 import io.mywallet.app_air.uicomponents.extensions.sp
+import io.mywallet.app_air.uicomponents.helpers.FuturesCurrency
 import io.mywallet.app_air.uicomponents.viewControllers.selector.TokenSelectorVC
 import io.mywallet.app_air.uicomponents.widgets.WImageButton
 import io.mywallet.app_air.uicomponents.widgets.WLabel
@@ -26,6 +27,7 @@ import io.mywallet.app_air.uicomponents.widgets.menu.WMenuPopup
 import io.mywallet.app_air.uicomponents.widgets.setOnMenuClickListener
 import io.mywallet.app_air.uifutures.FuturesScreen
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toPriceString
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.wrapLtrInRtl
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesEditPositionView
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesModifyReviewVC
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesPositionChange
@@ -42,7 +44,9 @@ import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
 import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.models.MToken
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsDepositAsset
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsDraftRequest
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsNativePosition
 import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
@@ -74,7 +78,10 @@ abstract class FuturesAmountVC(context: Context) :
         DisplayedAccount(AccountStore.activeAccountId, AccountStore.isPushedTemporary)
     protected val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var estimateJob: Job? = null
+    private var bookRetryJob: Job? = null
+    private var hasPendingEstimateRefresh = false
     private var reviewJob: Job? = null
+    private var displayedRate = FuturesCurrency.rate
 
     /** Set while a funding trade covers the screen, so balance and price updates do not re-quote. */
     protected var isEstimateRefreshSuspended = false
@@ -105,7 +112,7 @@ abstract class FuturesAmountVC(context: Context) :
 
     protected class ReviewRequest(
         val draft: MApiPerpsDraftRequest,
-        val onRejected: (FuturesQuoteResult) -> Unit
+        val onResult: (FuturesQuoteResult) -> Unit
     )
 
     private val accountSelectorView by lazy {
@@ -136,16 +143,22 @@ abstract class FuturesAmountVC(context: Context) :
         setupNavBar(true)
         navigationBar?.setTitleGravity(Gravity.CENTER)
         navigationBar?.addCloseButton()
-        AccountStore.activeAccount?.let { accountSelectorView.config(it) }
-        navigationBar?.addLeadingView(
-            FrameLayout(context).apply {
-                id = View.generateViewId()
-                setPaddingRelative(8.dp, 0, 0, 0)
-                addView(accountSelectorView)
-            }
-        )
-        navigationBar?.addTrailingView(infoButton, ConstraintLayout.LayoutParams(40.dp, 40.dp))
-        infoButton.translationX = 8.dp.toFloat() * if (LocaleController.isRTL) -1f else 1f
+        val infoButtonParams = ConstraintLayout.LayoutParams(40.dp, 40.dp)
+        if (model.isEditing) {
+            // A position keeps its account, so its form leaves the account out
+            navigationBar?.addLeadingView(infoButton, infoButtonParams)
+        } else {
+            AccountStore.activeAccount?.let { accountSelectorView.config(it) }
+            navigationBar?.addLeadingView(
+                FrameLayout(context).apply {
+                    id = View.generateViewId()
+                    setPaddingRelative(8.dp, 0, 0, 0)
+                    addView(accountSelectorView)
+                }
+            )
+            navigationBar?.addTrailingView(infoButton, infoButtonParams)
+            infoButton.translationX = 8.dp.toFloat() * if (LocaleController.isRTL) -1f else 1f
+        }
         navigationBar?.keepsCenteredTitleClearOfSideViews = true
         setNavTitle(navTitle)
         navigationBar?.titleLabel?.let { label ->
@@ -155,6 +168,7 @@ abstract class FuturesAmountVC(context: Context) :
                 label.fitTextSize(titleSize)
             }
         }
+        amountView.titleTabs?.let { navigationBar?.setCenteredTitleView(it, animated = false) }
         updatePriceSubtitle()
         WalletCore.registerObserver(this)
 
@@ -173,7 +187,18 @@ abstract class FuturesAmountVC(context: Context) :
             } catch (_: Throwable) {
                 null
             } ?: return@launch
-            model.setDepositAssets(assets)
+            // The order may start paying with the wallet's largest token once the catalogue is in
+            changeFunding { model.setDepositAssets(assets) }
+        }
+    }
+
+    /** Quotes the order again where [change] picks another source for it. */
+    protected fun changeFunding(change: () -> Unit) {
+        val payment = model.selectedDeposit to model.isFundedFromBalance
+        change()
+        if (model.selectedDeposit to model.isFundedFromBalance != payment) {
+            onFundingSelected()
+        } else {
             amountView.render()
         }
     }
@@ -200,6 +225,11 @@ abstract class FuturesAmountVC(context: Context) :
 
     override fun viewDidEnterForeground() {
         super.viewDidEnterForeground()
+        if (model.currentResult?.needsBook == true &&
+            estimateJob?.isActive != true
+        ) {
+            refreshEstimate()
+        }
         if (!hasPendingFundingCheck || isEstimateRefreshSuspended) return
         hasPendingFundingCheck = false
         refreshBlockedFunding()
@@ -207,6 +237,7 @@ abstract class FuturesAmountVC(context: Context) :
 
     override fun viewWillDisappear() {
         super.viewWillDisappear()
+        bookRetryJob?.cancel()
         PerpsStore.unwatch(this)
     }
 
@@ -230,7 +261,12 @@ abstract class FuturesAmountVC(context: Context) :
     }
 
     protected fun updatePriceSubtitle() {
-        setNavSubtitle("${LocaleController.getString("Price")} ${model.markPrice.toPriceString()}")
+        // The tabs take the title's place, and the info menu tells the price
+        if (amountView.titleTabs != null) return
+        setNavSubtitle(
+            "${LocaleController.getString("Price")} " +
+                wrapLtrInRtl(model.markPrice.toPriceString(model.sizeDecimals))
+        )
     }
 
     protected fun onInputChanged() {
@@ -252,13 +288,7 @@ abstract class FuturesAmountVC(context: Context) :
      * tokens Futures accepts, those it holds none of below the others
      */
     protected fun presentFundingPicker() {
-        val window = window ?: return
         val usdc = TokenStore.getToken(PERPS_PAYMENT_TOKEN_ID)
-        val deposits = model.depositAssets.filterNot { it.isArbitrumUsdc() }
-            .mapNotNull { asset -> asset.walletToken()?.let { it.tokenId to asset } }
-            .toMap()
-        val tokens = (listOfNotNull(usdc) + model.depositAssets.mapNotNull { it.walletToken() })
-            .distinctBy { it.tokenId }
         val futuresBalance = usdc?.takeIf {
             model.hyperliquidBalance != null || model.isFundedFromBalance
         }?.let { token ->
@@ -272,36 +302,20 @@ abstract class FuturesAmountVC(context: Context) :
                 onFundingSelected()
             }
         }
-        if (tokens.size + listOfNotNull(futuresBalance).size < 2) return
-        val picker = TokenSelectorVC(
-            context,
-            LocaleController.getString("Pay With"),
-            tokens,
-            showMyAssets = true,
-            showChain = true,
-            showsAssetCategories = true,
-            showOnlyMyAssets = true,
-            externalBalances = listOfNotNull(futuresBalance),
-            listsEmptyAssets = true
-        )
-        picker.setOnAssetSelectListener { token ->
-            val deposit = deposits[token.tokenId]
+        presentFuturesTokenPicker(model.depositAssets, futuresBalance) { _, deposit ->
             if (deposit == null) model.selectFunding(false) else model.selectDeposit(deposit)
             onFundingSelected()
         }
-        window.present(
-            WNavigationController(
-                window,
-                WNavigationController.PresentationConfig.PreferredFullScreen
-            )
-                .apply { setRoot(picker) }
-        )
     }
 
     // Re-quotes on each refresh while shown, as iOS does
     protected fun refreshEstimate() {
         if (model.isPreparingReview || isDisappeared || isEstimateRefreshSuspended) return
-        scheduleEstimate()
+        if (estimateJob?.isActive == true) {
+            hasPendingEstimateRefresh = true
+        } else {
+            scheduleEstimate()
+        }
     }
 
     /** Opens the funding action and checks funding again when it closes. */
@@ -326,7 +340,13 @@ abstract class FuturesAmountVC(context: Context) :
                 return
             }
             val token = TokenStore.getToken(tokenId) ?: return
-            TokenTradeVC(context, MApiSwapAsset.from(token), TokenTradeDirection.BUY).apply {
+            val buyUsdc = model.fundsHint?.buyUsdc?.takeIf { tokenId == PERPS_PAYMENT_TOKEN_ID }
+            TokenTradeVC(
+                context,
+                MApiSwapAsset.from(token),
+                TokenTradeDirection.BUY,
+                buyUsdc
+            ).apply {
                 displayedAccount = this@FuturesAmountVC.displayedAccount
                 isAccountSwitchable = false
             }
@@ -364,21 +384,53 @@ abstract class FuturesAmountVC(context: Context) :
         }
     }
 
-    // The notice's action appears once its token loads
     protected fun onTokensChanged() {
-        if (model.fundsHint != null || model.quoteError != null) amountView.render()
-    }
-
-    protected fun estimate(isDebounced: Boolean = true, load: suspend () -> Unit) {
-        estimateJob?.cancel()
-        estimateJob = scope.launch {
-            if (isDebounced) delay(ESTIMATE_DEBOUNCE_MS)
-            load()
+        if (displayedRate != FuturesCurrency.rate) {
+            onBaseCurrencyChanged()
+        } else if (model.fundsHint != null || model.quoteError != null ||
+            model.paymentFee?.isInsufficient == true
+        ) {
+            // The notice's action appears once its token loads
             amountView.render()
         }
     }
 
+    // The quote is still in dollars, only the field and the displayed price change
+    protected fun onBaseCurrencyChanged() {
+        displayedRate = FuturesCurrency.rate
+        model.updateBaseCurrency()
+        updatePriceSubtitle()
+        amountView.render()
+    }
+
+    protected fun estimate(isDebounced: Boolean = true, load: suspend () -> Unit) {
+        cancelEstimate()
+        hasPendingEstimateRefresh = false
+        estimateJob = scope.launch {
+            if (isDebounced) delay(ESTIMATE_DEBOUNCE_MS)
+            load()
+            amountView.render()
+            if (hasPendingEstimateRefresh) {
+                hasPendingEstimateRefresh = false
+                estimateJob = null
+                refreshEstimate()
+            } else {
+                scheduleBookRetry()
+            }
+        }
+    }
+
+    // A price event normally arrives first. Retry if the stream missed it while reconnecting.
+    private fun scheduleBookRetry() {
+        if (model.currentResult?.needsBook != true || isDisappeared) return
+        bookRetryJob = scope.launch {
+            delay(BOOK_RETRY_MS)
+            if (view.hasWindowFocus() && model.currentResult?.needsBook == true) refreshEstimate()
+        }
+    }
+
     protected fun cancelEstimate() {
+        bookRetryJob?.cancel()
         estimateJob?.cancel()
     }
 
@@ -386,6 +438,7 @@ abstract class FuturesAmountVC(context: Context) :
         val accountId = displayedAccount.accountId ?: return
         if (!model.canReview || reviewJob?.isActive == true) return
         val request = reviewRequest()
+        cancelEstimate()
         model.isPreparingReview = true
         amountView.render()
         reviewJob = scope.launch {
@@ -397,10 +450,20 @@ abstract class FuturesAmountVC(context: Context) :
             val quote = result.quote
             val refusal = quote?.let { ConfigStore.perpsRegionAccess.tradeRefusalCode(it.kind) }
             if (quote == null || FuturesPositionChange.of(quote) == null) {
-                request.onRejected(result)
+                request.onResult(result)
+                scheduleBookRetry()
             } else if (refusal != null) {
-                request.onRejected(FuturesQuoteResult(null, refusal))
+                request.onResult(FuturesQuoteResult(null, refusal))
             } else {
+                if (request.draft.amountIncludesFees == true ||
+                    request.draft.marginTarget == true
+                ) {
+                    request.onResult(result)
+                    if (!model.canReview) {
+                        amountView.render()
+                        return@launch
+                    }
+                }
                 push(
                     FuturesModifyReviewVC(
                         context,
@@ -470,7 +533,39 @@ abstract class FuturesAmountVC(context: Context) :
 
     private companion object {
         const val ESTIMATE_DEBOUNCE_MS = 300L
+        const val BOOK_RETRY_MS = 10_000L
         const val INFO_MENU_WIDTH = 260
         const val MIN_TITLE_SIZE_SP = 14f
     }
+}
+
+internal fun WViewController.presentFuturesTokenPicker(
+    assets: List<MApiPerpsDepositAsset>,
+    futuresBalance: TokenSelectorVC.ExternalBalance? = null,
+    onSelect: (MToken, MApiPerpsDepositAsset?) -> Unit
+) {
+    val usdc = TokenStore.getToken(PERPS_PAYMENT_TOKEN_ID)
+    val deposits = assets.filterNot { it.isArbitrumUsdc() }
+        .mapNotNull { asset -> asset.walletToken()?.let { it.tokenId to asset } }
+        .toMap()
+    val tokens = (listOfNotNull(usdc) + assets.mapNotNull { it.walletToken() })
+        .distinctBy { it.tokenId }
+    if (tokens.size + listOfNotNull(futuresBalance).size < 2) return
+    val picker = TokenSelectorVC(
+        context,
+        LocaleController.getString("Pay With"),
+        tokens,
+        showMyAssets = true,
+        showChain = true,
+        showsAssetCategories = true,
+        showOnlyMyAssets = true,
+        externalBalances = listOfNotNull(futuresBalance),
+        listsEmptyAssets = true
+    )
+    picker.setOnAssetSelectListener { selected ->
+        tokens.firstOrNull {
+            it.tokenId == selected.tokenId
+        }?.let { onSelect(it, deposits[it.tokenId]) }
+    }
+    presentInNavigation(picker)
 }

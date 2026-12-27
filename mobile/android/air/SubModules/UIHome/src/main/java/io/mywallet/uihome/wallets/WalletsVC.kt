@@ -122,6 +122,7 @@ class WalletsVC(
     var onDragReorderStarted: (() -> Unit)? = null
     var onCheckChanged: (() -> Unit)? = null
     var onSwitchAccountInProgress: (() -> Unit)? = null
+    var onRemoving: ((Boolean) -> Unit)? = null
 
     private var activeMenuPopup: INavigationPopup? = null
     private var activeMenuCellView: WView? = null
@@ -796,7 +797,9 @@ class WalletsVC(
                     hasSeparator = false,
                     onTap = {
                         window?.let {
-                            AccountDialogHelpers.presentSignOut(it, account)
+                            AccountDialogHelpers.presentSignOut(it, account) { isRemoving ->
+                                onRemoving?.invoke(isRemoving)
+                            }
                         }
                     }
                 ).apply { testViewId = R.id.wallets_menu_remove }

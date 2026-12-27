@@ -1,17 +1,19 @@
 import { Address } from '@ton/core/dist/address/Address';
 import { getActions, getGlobal } from '../../global';
 
-import type { ApiChain, ApiNetwork, ApiSite } from '../../api/types';
-import type { ActionPayloads, GlobalState } from '../../global/types';
+import type { ApiChain, ApiNetwork, ApiPerpsPositionSide, ApiSite } from '../../api/types';
+import type { ActionPayloads, GlobalState, TradeDirection } from '../../global/types';
+import type { InstallAttributionCandidate } from '../installAttribution';
 import type { OpenUrlOptions } from '../openUrl';
 import { DappProtocolType } from '../../api/dappProtocols/types';
-import { ContentTab, SettingsState } from '../../global/types';
+import { ContentTab, SettingsState, TransferState } from '../../global/types';
 
 import {
   DEFAULT_SWAP_AMOUNT,
   DEFAULT_SWAP_FIRST_TOKEN_ID,
   DEFAULT_SWAP_SECOND_TOKEN_ID,
   IS_EXPLORER,
+  IS_EXTENSION,
   SELF_UNIVERSAL_HOST_URL,
   TONCOIN,
   TRC20_USDT_MAINNET,
@@ -20,17 +22,27 @@ import {
 import { loadLegacyTokenAliasesFor, resolveCachedTokenIdentifier } from '../../global/cache';
 import { getIsTinyOrScamTransaction } from '../../global/helpers';
 import { reloadExploreCatalog } from '../../global/helpers/exploreCatalog';
+import { findMarketByTickers } from '../../global/helpers/perps';
 import {
+  selectAccountStakingStates,
+  selectAccountState,
   selectAccountTokenByTokenId,
+  selectCanCaptureDesktopAttribution,
   selectCanReadPerps,
   selectCurrentAccount,
   selectCurrentAccountId,
   selectCurrentAccountNftByAddress,
+  selectCurrentAccountState,
+  selectCurrentNetwork,
   selectIsCurrentAccountViewMode,
+  selectIsFuturesDisabled,
   selectIsFuturesEnabled,
   selectIsHardwareAccount,
   selectIsOnRampAllowed,
+  selectIsStakingDisabled,
   selectNetworkAccountIdWithChain,
+  selectPerpsUnavailableReason,
+  selectToken,
   selectTokenByMinterAddress,
 } from '../../global/selectors';
 import { callApi } from '../../api';
@@ -42,21 +54,28 @@ import {
   getSupportedChains,
   VIEW_ACCOUNT_EVM_PARAM,
 } from '../chain';
+import { createChunkLoader } from '../chunkLoading';
 import { fromDecimal } from '../decimals';
 import { splitAttributionDeeplink } from '../installAttribution';
-import { isValidAddressOrDomain } from '../isValidAddress';
-import { omitUndefined } from '../iteratees';
+import { isValidAddress, isValidAddressOrDomain } from '../isValidAddress';
+import { omitUndefined, unique } from '../iteratees';
+import { getTranslation } from '../langProvider';
 import { logDebug, logDebugError } from '../logs';
 import { openMultisend } from '../openMultisend';
 import { isSubproject, openUrl } from '../openUrl';
 import { waitRender } from '../renderPromise';
-import { waitFor } from '../schedulers';
+import { waitFor, withTimeout } from '../schedulers';
+import { getIsNewStakeAllowed } from '../staking';
+import { resolveLegacyTokenIdentifier } from '../tokenIdMigration';
+import { getIsNativeToken } from '../tokens';
 import { isTelegramUrl } from '../url';
+import { IS_ELECTRON } from '../windowEnvironment';
 import {
   CHECKIN_URL,
   SELF_PROTOCOL,
   SELF_UNIVERSAL_URLS,
   TON_PROTOCOL,
+  TONCOIN_TICKERS,
   TONCONNECT_PROTOCOL,
   TONCONNECT_PROTOCOL_SELF,
   TONCONNECT_UNIVERSAL_URL,
@@ -65,6 +84,14 @@ import {
   WALLETCONNECT_UNIVERSAL_URLS,
 } from './constants';
 import { getFuturesTradeKind, parseFuturesTradeLink } from './futuresTrade';
+import {
+  findLinkTokens,
+  getMarketTickers,
+  type LinkToken,
+  parseTokenActionPath,
+  pickPreferredToken,
+  type TokenAction,
+} from './tokenAction';
 
 const enum DeeplinkCommand {
   CheckinWithR = 'r',
@@ -79,6 +106,7 @@ const enum DeeplinkCommand {
   Multisend = 'multisend',
   Explore = 'explore',
   Receive = 'receive',
+  Fund = 'fund',
   View = 'view',
   Token = 'token',
   Transaction = 'tx',
@@ -113,8 +141,6 @@ const SETTINGS_SECTION_MAP: Record<string, SettingsState> = {
 };
 
 const LINK_TOKEN_PARAMS = ['token', 'in', 'out', 'asset'];
-// The currency codes of an off-ramp that stand for Toncoin
-const OFFRAMP_TONCOIN_CODES = new Set(['gram', 'ton', 'toncoin']);
 
 const VIEW_MODE_ALLOWED_COMMANDS = new Set([
   DeeplinkCommand.CheckinWithR,
@@ -131,13 +157,20 @@ const VIEW_MODE_ALLOWED_COMMANDS = new Set([
   DeeplinkCommand.Settings,
 ]);
 
+// A ticket can open a trade before either the Futures screen or an operation banner has loaded its actions.
+const loadPerpsTrade = createChunkLoader(() => import('../../global/actions/api/perpsTrade'));
+
 const OPEN_IN_NATIVE_DELAY_MS = 2000;
+const DATA_WAIT_INTERVAL = 100;
+const DATA_WAIT_LIMIT = 10_000;
 // A news item's `eventId`, a positive Int32
 const AGENT_NEWS_EVENT_ID_REGEX = /^[1-9][0-9]{0,9}$/;
 const MAX_AGENT_NEWS_EVENT_ID = 2147483647;
 
 let urlAfterSignIn: string | undefined;
-let urlAfterInit: string | undefined;
+let linkAfterInit: { url: string; isFromInAppBrowser: boolean } | undefined;
+let desktopSourceAfterInit: InstallAttributionCandidate | undefined;
+let lastLinkId = 0;
 
 export function processDeeplinkAfterSignIn() {
   if (!urlAfterSignIn) return;
@@ -148,12 +181,17 @@ export function processDeeplinkAfterSignIn() {
 }
 
 export function processDeeplinkAfterInit() {
-  if (!urlAfterInit) return;
+  const source = desktopSourceAfterInit;
+  desktopSourceAfterInit = undefined;
+  if (source && selectCanCaptureDesktopAttribution(getGlobal())) {
+    void callApi('captureInstallAttribution', source).catch(() => {});
+  }
+  if (!linkAfterInit) return;
 
-  const url = urlAfterInit;
-  urlAfterInit = undefined;
+  const { url, isFromInAppBrowser } = linkAfterInit;
+  linkAfterInit = undefined;
 
-  void processDeeplink(url);
+  void processDeeplink(url, isFromInAppBrowser);
 }
 
 // Local function from walletKit
@@ -195,15 +233,26 @@ export function processDeeplink(url: string, isFromInAppBrowser = false): Promis
   const global = getGlobal();
 
   if ((global as AnyLiteral).isInited === false) {
-    urlAfterInit = url;
+    // A get link has no navigation. Keep its first source independently of the queued wallet action.
+    if (IS_ELECTRON && !IS_EXPLORER && !isFromInAppBrowser && isSelfDeeplink(url)
+      && !getDappProtocolForDeeplink(url)) {
+      const attribution = splitAttributionDeeplink(url, true);
+      if (attribution.isGet) {
+        desktopSourceAfterInit ??= attribution.candidate;
+        return Promise.resolve(true);
+      }
+    }
+    linkAfterInit = { url, isFromInAppBrowser };
     return Promise.resolve(true);
   }
 
-  if (!global.currentAccountId) {
-    urlAfterSignIn = url;
-  }
+  lastLinkId++;
 
   const maybeDappProtocol = getDappProtocolForDeeplink(url);
+  if (!global.currentAccountId) {
+    urlAfterSignIn = IS_ELECTRON && !maybeDappProtocol && isSelfDeeplink(url)
+      ? splitAttributionDeeplink(url, true).url : url;
+  }
 
   if (maybeDappProtocol) {
     return processDappConnectorDeeplink(maybeDappProtocol, url, isFromInAppBrowser);
@@ -274,6 +323,14 @@ export function isTronDeeplink(url: string) {
 
 type DeeplinkOpenResult = boolean | 'handledWithoutOpening';
 
+/** A link that can wait for data, up to `DATA_WAIT_LIMIT` in all */
+interface WaitingLink {
+  /** Gives `false` once a newer link comes or the wallet or the network changes: the link then opens nothing */
+  checkIsCurrent: () => boolean;
+  waitFor: (checkIsReady: () => boolean) => Promise<boolean>;
+  waitForCatalog: () => Promise<boolean>;
+}
+
 // Generic handler for transfer deeplinks
 async function processTransferDeeplink(
   parse: (global: GlobalState) =>
@@ -334,14 +391,15 @@ async function processTronTetherDeeplink(url: string): Promise<DeeplinkOpenResul
   return processTransferDeeplink((global) => parseTronTetherDeeplink(url, global));
 }
 
-// Handles mtw://send/{chain}:{address}?amount=...&token=...&text=...
+// Handles mtw://send/{chain}:{address}?amount=...&token=...&text=... and mtw://send/{chain}:{ticker}
 async function processSendDeeplink(
   pathname: string,
   searchParams: URLSearchParams,
+  link: WaitingLink,
 ): Promise<DeeplinkOpenResult> {
   const pathParts = pathname.split('/').filter(Boolean);
-  // pathParts[0] = "send", pathParts[1] = "{chain}:{address}"
-  const target = pathParts[1];
+  // pathParts[0] = "send", pathParts[1] = "{chain}:{address}" or "{chain}:{ticker}"
+  const target = pathParts[1] && decodeURIComponent(pathParts[1]);
 
   if (!target) {
     // mtw://send with no address - open empty transfer modal
@@ -355,12 +413,25 @@ async function processSendDeeplink(
     return false;
   }
 
-  const chain = target.slice(0, colonIndex) as ApiChain;
+  const chain = target.slice(0, colonIndex).toLowerCase() as ApiChain;
   const toAddress = target.slice(colonIndex + 1);
 
   if (!getIsSupportedChain(chain)) {
     getActions().showError({ error: '$unsupported_chain' });
     return false;
+  }
+
+  if (toAddress && !isValidAddressOrDomain(toAddress, chain)) return openTokenSend(target, link);
+
+  // Coins sent to the contract of a token are lost, so a bare link to it names the token
+  if (!searchParams.size && isValidAddress(toAddress, chain)) {
+    const checkIsOtherSendOpen = buildOtherSendCheck();
+    const token = await loadLinkToken(target, link);
+    if (!link.checkIsCurrent() || checkIsOtherSendOpen()) return 'handledWithoutOpening';
+
+    if (token?.tokenId === resolveLegacyTokenIdentifier(`${chain}:${toAddress}`)) {
+      return openTokenSend(target, link);
+    }
   }
 
   return processTransferDeeplink((global) => parseSendDeeplink(chain, toAddress, searchParams, global));
@@ -558,7 +629,7 @@ function rawParseTronDeeplink(value: string) {
   }
 }
 
-function rawParseTonDeeplink(value?: string) {
+function rawParseTonDeeplink(value: string) {
   if (typeof value !== 'string' || !isTonDeeplink(value) || !value.includes('/transfer/')) {
     return undefined;
   }
@@ -740,10 +811,13 @@ function getIsAgentNewsShareUrl(url: string) {
 export async function processSelfDeeplink(deeplink: string, isFromInAppBrowser = false): Promise<boolean> {
   if (!isSelfDeeplink(deeplink)) return false;
 
-  const attribution = splitAttributionDeeplink(deeplink);
+  const attribution = splitAttributionDeeplink(deeplink, IS_ELECTRON);
+  const canCapture = !IS_EXTENSION && (!IS_ELECTRON || (!isFromInAppBrowser
+    && selectCanCaptureDesktopAttribution(getGlobal())));
   const result = attribution.isGet ? !IS_EXPLORER
     : await openSelfDeeplink(attribution.url, isFromInAppBrowser);
-  if (result === true && attribution.candidate) {
+  if (result === true && attribution.candidate && canCapture
+    && (!IS_ELECTRON || selectCanCaptureDesktopAttribution(getGlobal()))) {
     void callApi('captureInstallAttribution', attribution.candidate).catch(() => {});
   }
   return result !== false;
@@ -754,11 +828,15 @@ export async function processSelfDeeplink(deeplink: string, isFromInAppBrowser =
 async function openSelfDeeplink(
   deeplink: string, isFromInAppBrowser: boolean,
 ): Promise<DeeplinkOpenResult> {
+  const linkId = ++lastLinkId;
+
   try {
     deeplink = convertSelfDeeplinkToSelfUrl(deeplink);
 
     const { pathname, searchParams, hash } = new URL(deeplink);
-    const command = pathname.split('/').find(Boolean);
+    const tokenAction = parseTokenActionPath(pathname);
+    // `token/{token}/{action}` is as restricted as the action it opens
+    const command = tokenAction?.action ?? pathname.split('/').find(Boolean);
     const actions = getActions();
     // The aliases of the legacy token IDs of the link are read before the state is taken, so the checks and actions
     // below see the account and the network of the moment they run
@@ -781,10 +859,16 @@ async function openSelfDeeplink(
       return false;
     }
 
-    if (selectIsCurrentAccountViewMode(global) && !VIEW_MODE_ALLOWED_COMMANDS.has(command as DeeplinkCommand)) {
+    // `openTokenFutures` checks the wallet itself, once it knows whether the app has Futures
+    const isFuturesAction = tokenAction?.action === 'long' || tokenAction?.action === 'short';
+    if (selectIsCurrentAccountViewMode(global)
+      && !isFuturesAction && !VIEW_MODE_ALLOWED_COMMANDS.has(command as DeeplinkCommand)) {
       actions.showError({ error: '$action_not_available_view_mode' });
       return false;
     }
+
+    const link = trackLink(linkId);
+    if (tokenAction) return await openTokenAction(tokenAction.action, tokenAction.identifier, link);
 
     switch (command) {
       case DeeplinkCommand.Multisend: {
@@ -804,11 +888,9 @@ async function openSelfDeeplink(
       }
 
       case DeeplinkCommand.Swap: {
-        if (isTestnet) {
-          actions.showError({ error: 'Swap is not supported in Testnet.' });
-          return 'handledWithoutOpening';
-        } else if (isLedger) {
-          actions.showError({ error: 'Swap is not yet supported by Ledger.' });
+        const refusal = getSwapRefusal(global);
+        if (refusal) {
+          actions.showError({ error: refusal });
           return 'handledWithoutOpening';
         } else {
           const rawIn = searchParams.get('in');
@@ -862,11 +944,9 @@ async function openSelfDeeplink(
       }
 
       case DeeplinkCommand.BuyWithCrypto: {
-        if (isTestnet) {
-          actions.showError({ error: 'Swap is not supported in Testnet.' });
-          return 'handledWithoutOpening';
-        } else if (isLedger) {
-          actions.showError({ error: 'Swap is not yet supported by Ledger.' });
+        const refusal = getSwapRefusal(global);
+        if (refusal) {
+          actions.showError({ error: refusal });
           return 'handledWithoutOpening';
         } else {
           actions.startSwap({
@@ -944,6 +1024,12 @@ async function openSelfDeeplink(
           return false;
         }
 
+        // A domain would show on Confirm as the recipient's name, which a link must not choose
+        if (!isValidAddress(depositWalletAddress, mapping.chain)) {
+          actions.showError({ error: '$unsupported_deeplink_parameter' });
+          return false;
+        }
+
         let amount: bigint | undefined;
 
         if (baseCurrencyAmount) {
@@ -958,12 +1044,6 @@ async function openSelfDeeplink(
             logDebugError('processSelfDeeplinkOfframpAmount', err);
           }
         }
-
-        actions.addSavedAddress({
-          address: depositWalletAddress,
-          name: 'MoonPay Off-Ramp',
-          chain: mapping.chain,
-        });
 
         actions.startTransfer({
           tokenId: mapping.tokenId,
@@ -1035,7 +1115,7 @@ async function openSelfDeeplink(
       }
 
       case DeeplinkCommand.Send: {
-        return await processSendDeeplink(pathname, searchParams);
+        return await processSendDeeplink(pathname, searchParams, link);
       }
 
       case DeeplinkCommand.Explore: {
@@ -1064,7 +1144,8 @@ async function openSelfDeeplink(
         return true;
       }
 
-      case DeeplinkCommand.Receive: {
+      case DeeplinkCommand.Receive:
+      case DeeplinkCommand.Fund: {
         actions.openReceiveModal();
         return true;
       }
@@ -1105,27 +1186,30 @@ async function openSelfDeeplink(
           return false;
         }
 
-        let tokenId: string | undefined;
+        let identifier: string | undefined;
 
         if (pathParts.length === 2) {
-          // Format: mtw://token/{tokenId}
-          tokenId = resolveCachedTokenIdentifier(decodeURIComponent(pathParts[1]), global, tokenAliases);
+          // Format: mtw://token/{tokenId}, mtw://token/{ticker} or mtw://token/{chain}:{ticker}. A legacy ID, such as
+          // `arb`, goes before a ticker.
+          identifier = resolveCachedTokenIdentifier(decodeURIComponent(pathParts[1]), global, tokenAliases);
         } else if (pathParts.length === 3) {
           // Format: mtw://token/{chain}/{tokenAddress}
           const chain = pathParts[1];
           const tokenAddress = pathParts[2];
 
-          tokenId = await callApi('buildTokenId', chain as ApiChain, tokenAddress);
+          identifier = await callApi('buildTokenId', chain as ApiChain, tokenAddress);
         }
 
-        const token = tokenId ? global.tokenInfo.byTokenId[tokenId] : undefined;
-        if (!tokenId || !token) {
+        const network = getLinkNetwork(searchParams);
+        const token = identifier ? await loadLinkToken(identifier, link, network) : undefined;
+        if (!link.checkIsCurrent()) return 'handledWithoutOpening';
+
+        if (!token) {
           actions.showError({ error: '$unknown_token_address' });
           return false;
         }
 
-        const network = getLinkNetwork(searchParams);
-        const { chain } = token;
+        const { tokenId, chain } = token;
         const isOtherNetwork = network !== currentNetwork;
         const canShowInCurrentAccount = !isOtherNetwork && Boolean(selectCurrentAccount(global)?.byChain[chain]);
         // A wallet without the token chain can't hold the token, so the link looks for the first wallet of its
@@ -1186,12 +1270,15 @@ async function openSelfDeeplink(
           return 'handledWithoutOpening';
         }
 
-        // The link does not say whose transaction it is, so the API returns the activities of the wallet that
-        // signed it, with `isIncoming` relative to that wallet. Its address is on the matching side of the activity
+        // The link does not say whose transaction it is, so the API finds the wallet and returns its activities,
+        // with `isIncoming` relative to that wallet. Its address is on the matching side of the activity. For
+        // `nftTrade` `isIncoming` is the direction of the payment, while the addresses follow the NFT
         const [firstActivity] = activities;
+        const isToWallet = firstActivity.kind === 'transaction'
+          && (firstActivity.type === 'nftTrade' ? !firstActivity.isIncoming : firstActivity.isIncoming);
         const viewAddress = firstActivity.kind === 'perps'
           ? undefined
-          : firstActivity.kind === 'transaction' && firstActivity.isIncoming
+          : isToWallet
             ? firstActivity.toAddress
             : firstActivity.fromAddress;
 
@@ -1285,12 +1372,23 @@ async function openSelfDeeplink(
       case DeeplinkCommand.Futures: {
         if (futuresTradeKind) {
           const ticket = parseFuturesTradeLink(pathname, searchParams, hash);
-          if (!ticket || isTestnet || isLedger || !selectCanReadPerps(global)
-            || selectIsCurrentAccountViewMode(global)) {
+          if (!ticket) {
+            actions.showError({ error: '$unsupported_deeplink_parameter' });
+            return false;
+          }
+          if (isTestnet || isLedger || !selectCanReadPerps(global) || selectIsCurrentAccountViewMode(global)) {
+            actions.showError({ error: 'This action is no longer available.' });
             return false;
           }
           const { assetId, session, account } = ticket;
-          const accountId = await callApi('resolveAgentV2FuturesAccount', session, account);
+          const [accountId, tradeModule] = await Promise.all([
+            callApi('resolveAgentV2FuturesAccount', session, account),
+            loadPerpsTradeSafely(),
+          ]);
+          if (!tradeModule) {
+            actions.showError({ error: 'Failed to Load' });
+            return false;
+          }
           if (!accountId || accountId !== selectCurrentAccountId(getGlobal())) {
             actions.showError({ error: 'This action is no longer available.' });
             return false;
@@ -1370,6 +1468,282 @@ async function openSelfDeeplink(
   }
 
   return false;
+}
+
+async function openTokenAction(
+  action: TokenAction, identifier: string, link: WaitingLink,
+): Promise<DeeplinkOpenResult> {
+  switch (action) {
+    case 'send':
+      return openTokenSend(identifier, link);
+    case 'receive':
+    case 'fund':
+      return openTokenReceive(identifier, link);
+    case 'buy':
+    case 'sell':
+    case 'swap':
+      return openTokenTrade(action, identifier, link);
+    case 'stake':
+      return openTokenStaking(identifier, link);
+    case 'long':
+    case 'short':
+      return openTokenFutures(action, identifier, link);
+  }
+}
+
+async function openTokenSend(identifier: string, link: WaitingLink): Promise<DeeplinkOpenResult> {
+  const actions = getActions();
+  const checkIsOtherSendOpen = buildOtherSendCheck();
+  const token = await loadLinkToken(identifier, link);
+  if (token && selectCurrentAccount(getGlobal())?.byChain[token.chain]) {
+    // The form opens with a native coin before any balance loads
+    await link.waitFor(() => getAreBalancesLoaded() || (
+      selectCurrentAccountState(getGlobal())?.balances
+        ? Boolean(selectAccountTokenByTokenId(getGlobal(), token.tokenId))
+        : getIsNativeToken(token.tokenId)
+    ));
+  }
+  if (checkIsOtherSendOpen() || !link.checkIsCurrent()) return 'handledWithoutOpening';
+
+  const global = getGlobal();
+  const account = selectCurrentAccount(global);
+  if (!account) return false;
+
+  const isHeld = token && account.byChain[token.chain]
+    && (!selectCurrentAccountState(global)?.balances || selectAccountTokenByTokenId(global, token.tokenId));
+  if (!isHeld) {
+    actions.showError({ error: token ? '$dont_have_required_token' : '$unknown_token_address' });
+    return 'handledWithoutOpening';
+  }
+
+  actions.cancelTransfer({ shouldReset: true });
+  actions.startTransfer({ tokenId: token.tokenId, shouldRequireFreshAuth: true });
+
+  return true;
+}
+
+async function openTokenReceive(identifier: string, link: WaitingLink): Promise<DeeplinkOpenResult> {
+  const actions = getActions();
+  const token = await loadLinkToken(identifier, link);
+  if (!link.checkIsCurrent()) return 'handledWithoutOpening';
+
+  const account = selectCurrentAccount(getGlobal());
+  if (!account) return false;
+
+  if (!token || !account.byChain[token.chain]) {
+    actions.showError({ error: token ? '$unsupported_chain' : '$unknown_token_address' });
+    return 'handledWithoutOpening';
+  }
+
+  actions.openReceiveModal({ chain: token.chain });
+
+  return true;
+}
+
+async function openTokenTrade(
+  action: TradeDirection | 'swap', identifier: string, link: WaitingLink,
+): Promise<DeeplinkOpenResult> {
+  const actions = getActions();
+  if (!selectCurrentAccountId(getGlobal())) return false;
+
+  const refusal = getSwapRefusal(getGlobal());
+  if (refusal) {
+    actions.showError({ error: refusal });
+    return 'handledWithoutOpening';
+  }
+
+  // The built-in catalogue is too short to tell which token a ticker names
+  const isCatalogLoaded = await link.waitFor(() => Boolean(getGlobal().swapTokenInfo.isLoaded));
+  if (!link.checkIsCurrent()) return 'handledWithoutOpening';
+
+  if (!isCatalogLoaded) {
+    actions.showError({ error: '$swap_service_unavailable' });
+    return 'handledWithoutOpening';
+  }
+
+  const token = await pickByBalances(link, () => {
+    const global = getGlobal();
+    return findLinkTokens(global, identifier, Object.values(global.swapTokenInfo.byTokenId), { isCatalogLoaded: true });
+  });
+  if (!link.checkIsCurrent()) return 'handledWithoutOpening';
+
+  if (!token || selectToken(getGlobal(), token.tokenId)?.type === 'lp_token') {
+    actions.showError({ error: '$unknown_token_address' });
+    return 'handledWithoutOpening';
+  }
+
+  const { tokenId } = token;
+  if (action === 'swap') {
+    actions.startTokenSwap({ tokenId });
+  } else {
+    actions.startTokenTrade({ tokenId, direction: action });
+  }
+
+  return true;
+}
+
+async function openTokenStaking(identifier: string, link: WaitingLink): Promise<DeeplinkOpenResult> {
+  const actions = getActions();
+  const accountId = selectCurrentAccountId(getGlobal());
+  if (!accountId) return false;
+
+  if (selectIsStakingDisabled(getGlobal())) {
+    actions.showError({ error: 'Staking is not supported in Testnet.' });
+    return 'handledWithoutOpening';
+  }
+
+  function findStakingToken() {
+    const global = getGlobal();
+    const tokens = selectAccountStakingStates(global, accountId!)
+      .map(({ tokenId }) => selectToken(global, tokenId))
+      .filter((token) => token && getIsNewStakeAllowed(token.tokenId));
+
+    return findLinkTokens(global, identifier, unique(tokens), { isCatalogLoaded: true })[0];
+  }
+
+  // Until the staking states of the account load, it has only the default one
+  await link.waitFor(() => Boolean(
+    findStakingToken() || selectAccountState(getGlobal(), accountId)?.staking?.stateById,
+  ));
+  if (!link.checkIsCurrent()) return 'handledWithoutOpening';
+
+  const token = findStakingToken();
+  if (!token) {
+    actions.showError({ error: '$unsupported_deeplink_parameter' });
+    return 'handledWithoutOpening';
+  }
+
+  actions.startStaking({ tokenId: token.tokenId });
+
+  return true;
+}
+
+async function openTokenFutures(
+  side: ApiPerpsPositionSide, identifier: string, link: WaitingLink,
+): Promise<DeeplinkOpenResult> {
+  const actions = getActions();
+  const hasChain = identifier.includes(':');
+  const accountId = selectCurrentAccountId(getGlobal());
+  if (!accountId) return false;
+
+  // Until the backend config loads, the app does not know whether it has Futures
+  const isConfigLoaded = await link.waitFor(
+    () => selectIsFuturesEnabled(getGlobal()) || selectIsFuturesDisabled(getGlobal()),
+  );
+  if (!link.checkIsCurrent()) return 'handledWithoutOpening';
+
+  if (selectIsFuturesDisabled(getGlobal())) {
+    actions.switchToWallet();
+    return true;
+  }
+
+  if (selectIsCurrentAccountViewMode(getGlobal())) {
+    actions.showError({ error: '$action_not_available_view_mode' });
+    return false;
+  }
+
+  const unavailableReason = isConfigLoaded ? selectPerpsUnavailableReason(getGlobal()) : 'PerpsUnavailable';
+  if (unavailableReason) {
+    actions.showError({ error: getTranslation(unavailableReason) });
+    return 'handledWithoutOpening';
+  }
+
+  if (!getGlobal().perps.market) actions.loadPerpsMarket();
+  const [isMarketReady, tradeModule, token] = await Promise.all([
+    link.waitFor(() => Boolean(getGlobal().perps.market)),
+    loadPerpsTradeSafely(),
+    hasChain ? loadLinkToken(identifier, link) : undefined,
+  ]);
+  if (!link.checkIsCurrent()) return 'handledWithoutOpening';
+
+  if (!isMarketReady || !tradeModule) {
+    actions.showError({ error: getTranslation('PerpsUnavailable') });
+    return 'handledWithoutOpening';
+  }
+
+  const ticker = hasChain ? token?.symbol : identifier;
+  const market = ticker && findMarketByTickers(getGlobal().perps.market?.assets, getMarketTickers(ticker));
+  if (!market) {
+    actions.showError({ error: '$unsupported_deeplink_parameter' });
+    return 'handledWithoutOpening';
+  }
+
+  actions.startPerpsTrade({ kind: 'open', assetId: market.id, side, prefill: { accountId } });
+
+  return true;
+}
+
+function loadPerpsTradeSafely() {
+  return loadPerpsTrade().catch((err) => logDebugError('loadPerpsTrade', err));
+}
+
+async function loadLinkToken(identifier: string, link: WaitingLink, network?: ApiNetwork) {
+  let isCatalogLoaded = false;
+
+  function findTokens() {
+    const global = getGlobal();
+    return findLinkTokens(
+      global, identifier, Object.values(global.tokenInfo.byTokenId), { isCatalogLoaded, network },
+    );
+  }
+
+  if (!findTokens().length) isCatalogLoaded = await link.waitForCatalog();
+
+  return pickByBalances(link, findTokens);
+}
+
+async function pickByBalances<T extends LinkToken>(link: WaitingLink, findTokens: () => T[]) {
+  if (findTokens().length > 1) await link.waitFor(getAreBalancesLoaded);
+
+  return pickPreferredToken(getGlobal(), findTokens());
+}
+
+function getAreBalancesLoaded() {
+  const global = getGlobal();
+  const accountId = selectCurrentAccountId(global);
+
+  return !accountId || Boolean(selectAccountState(global, accountId)?.isAppReady);
+}
+
+function trackLink(linkId: number): WaitingLink {
+  const accountId = selectCurrentAccountId(getGlobal());
+  const network = selectCurrentNetwork(getGlobal());
+  const deadline = Date.now() + DATA_WAIT_LIMIT;
+
+  function checkIsCurrent() {
+    return linkId === lastLinkId
+      && selectCurrentAccountId(getGlobal()) === accountId
+      && selectCurrentNetwork(getGlobal()) === network;
+  }
+
+  return {
+    checkIsCurrent,
+    waitFor: (checkIsReady) => waitFor(
+      () => !checkIsCurrent() || checkIsReady(),
+      DATA_WAIT_INTERVAL,
+      Math.ceil((deadline - Date.now()) / DATA_WAIT_INTERVAL),
+    ),
+    waitForCatalog: () => withTimeout(
+      callApi('waitDataPreload').then(() => true), Math.max(deadline - Date.now(), 0), false,
+    ),
+  };
+}
+
+function buildOtherSendCheck() {
+  const { state, startId } = getGlobal().currentTransfer;
+  const isOpen = state !== TransferState.None;
+
+  return () => {
+    const current = getGlobal().currentTransfer;
+    return current.state !== TransferState.None && (!isOpen || current.startId !== startId);
+  };
+}
+
+function getSwapRefusal(global: GlobalState) {
+  if (global.settings.isTestnet) return 'Swap is not supported in Testnet.';
+  if (selectIsHardwareAccount(global)) return 'Swap is not yet supported by Ledger.';
+
+  return undefined;
 }
 
 // A `digest` link is not a news item's, whatever its `news` says
@@ -1454,7 +1828,7 @@ function getLinkNetwork(searchParams: URLSearchParams): ApiNetwork {
 function getLinkTokenIdentifiers(command: string | undefined, pathname: string, searchParams: URLSearchParams) {
   const identifiers = LINK_TOKEN_PARAMS.map((key) => searchParams.get(key) ?? undefined);
   const offrampCode = searchParams.get('baseCurrencyCode')?.toLowerCase();
-  if (command === DeeplinkCommand.Offramp && offrampCode && !OFFRAMP_TONCOIN_CODES.has(offrampCode)) {
+  if (command === DeeplinkCommand.Offramp && offrampCode && !TONCOIN_TICKERS.has(offrampCode)) {
     identifiers.push(offrampCode);
   }
 
@@ -1477,7 +1851,7 @@ function getOfframpTokenMapping(
 
   const normalizedCode = baseCurrencyCode.toLowerCase();
 
-  if (OFFRAMP_TONCOIN_CODES.has(normalizedCode)) {
+  if (TONCOIN_TICKERS.has(normalizedCode)) {
     return {
       chain: 'ton' as ApiChain,
       tokenId: TONCOIN.tokenId,

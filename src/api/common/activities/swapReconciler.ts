@@ -54,6 +54,16 @@ export function preserveActivityStatusProgress<T extends ApiActivity>(
     merged = { ...incoming, etaSeconds: existing.etaSeconds };
   }
 
+  // A fresh chain snapshot carries only the transfer. Its 1Click outcome survives snapshots and detail refreshes.
+  const deposit = existing.extra?.perpsDeposit;
+  if (existing.kind === 'transaction' && merged.kind === 'transaction' && !merged.isIncoming
+    && deposit?.status && !deposit.backendSwapId) {
+    const next = merged.extra?.perpsDeposit;
+    if (!next || next.swapId === deposit.swapId) {
+      merged = writePerpsDeposit(merged, pickFullerDeposit(next, deposit)!) as T;
+    }
+  }
+
   // The chain already told who paid the fee of this CEX deposit, and the backend row brings its estimate back
   if (existing.kind === 'swap' && incoming.kind === 'swap' && isSameReadCexDeposit(existing, incoming)) {
     merged = {
@@ -459,7 +469,8 @@ function buildProjectedSwap(swap: ApiSwapActivity, sources: readonly ApiActivity
     status,
     toAmount,
     ...(gaslessNetworkFee !== undefined && { networkFee: gaslessNetworkFee }),
-    shouldHide: undefined,
+    // What an earlier projection hid shows again, but a swap another one took over stays hidden
+    shouldHide: swap.isReplaced ? true : undefined,
     ...(externalMsgHashNorm && { externalMsgHashNorm }),
     traceId,
     extra: {
@@ -571,6 +582,7 @@ function attachPerpsDeposit(transfer: ApiTransactionActivity, swap: ApiSwapActiv
     swapId: cex.transactionId,
     depositAddress: cex.payinAddress,
     ...(cex.payinExtraId && { depositMemo: cex.payinExtraId }),
+    source: swap.cexLabel === 'relay' ? 'relay' : 'nearIntents',
     status: getPerpsDepositStatus(swap),
   });
 }
@@ -582,7 +594,9 @@ function attachPerpsDeposit(transfer: ApiTransactionActivity, swap: ApiSwapActiv
  * transfer the chain failed never reached the exchange, so its deposit has failed whatever the exchange still waits
  * for. A transfer that already says all of it is returned as it came.
  */
-function writePerpsDeposit(transfer: ApiTransactionActivity, deposit: ApiActivityPerpsDeposit): ApiTransactionActivity {
+export function writePerpsDeposit(
+  transfer: ApiTransactionActivity, deposit: ApiActivityPerpsDeposit,
+): ApiTransactionActivity {
   const perpsDeposit: ApiActivityPerpsDeposit = transfer.status === 'failed' && deposit.status === 'pending'
     ? { ...deposit, status: 'failed' }
     : deposit;
@@ -593,7 +607,8 @@ function writePerpsDeposit(transfer: ApiTransactionActivity, deposit: ApiActivit
     transfer.type === 'perps_deposit' && transfer.status === status && current
     && current.backendSwapId === perpsDeposit.backendSwapId
     && current.swapId === perpsDeposit.swapId && current.depositAddress === perpsDeposit.depositAddress
-    && current.depositMemo === perpsDeposit.depositMemo && current.status === perpsDeposit.status
+    && current.depositMemo === perpsDeposit.depositMemo && current.source === perpsDeposit.source
+    && current.status === perpsDeposit.status
   ) {
     return transfer;
   }
@@ -615,7 +630,7 @@ function getPerpsDepositStatus({ status, cex }: ApiSwapActivity): ApiActivityPer
   return 'pending';
 }
 
-/** A Futures deposit paid through NEAR Intents, named by one hash of its transfer */
+/** A Futures deposit paid through NEAR Intents or Relay, named by one hash of its transfer */
 export type PerpsDepositSource = {
   hash: string;
   /** Unknown for a deposit that is only known by its hash */
@@ -688,7 +703,10 @@ function findSwap(keys: readonly string[], swapByHash: ReadonlyMap<string, ApiAc
  */
 function pickFullerDeposit(first?: ApiActivityPerpsDeposit, second?: ApiActivityPerpsDeposit) {
   if (!first || !second) return first ?? second;
-  return !first.backendSwapId && second.backendSwapId ? second : first;
+  if (!first.backendSwapId && second.backendSwapId) return second;
+  if (first.swapId === second.swapId && !first.backendSwapId && !second.backendSwapId
+    && second.status && (!first.status || (first.status === 'pending' && second.status !== 'pending'))) return second;
+  return first;
 }
 
 /** The hashes one trace row already carries: its message, its root transaction and its own id. */

@@ -4,10 +4,50 @@ import WebKit
 import WalletContext
 import WalletCoreTypes
 
+public struct ApiWalletCardVisit: Decodable, Sendable {
+    public struct AnxietyIndex: Decodable, Sendable {
+        public let visitCount: Int
+        public let previousVisitAt: Int64
+        public let expiresAt: Int64
+    }
+
+    public struct NightShift: Decodable, Sendable {
+        public let visitCount: Int
+        public let openedAt: Int64
+        public let expiresAt: Int64
+    }
+
+    public let anxietyIndex: AnxietyIndex?
+    public let nightShift: NightShift?
+}
+
 extension Api {
 
-    public static func fetchNftByAddress(network: ApiNetwork, nftAddress: String) async throws -> ApiNft? {
-        try await bridge.callApiOptional("fetchNftByAddress", network, nftAddress, decodingOptional: ApiNft.self)
+    struct WalletCardChange: Encodable, Sendable {
+        enum Action: String, Encodable, Sendable {
+            case adopt, install, receive, clear, visibility, refresh
+        }
+
+        let ownerAddress: String
+        let action: Action
+        let nftAddress: String?
+        var isPublic: Bool?
+    }
+
+    public static func recordWalletCardHomeVisit(accountId: String) async throws -> ApiWalletCardVisit {
+        try await bridge.callApi("recordWalletCardHomeVisit", accountId, decoding: ApiWalletCardVisit.self)
+    }
+
+    public static func getWalletCardEffects(accountId: String) async throws -> [ApiWalletCardEffect] {
+        try await bridge.callApi("getWalletCardEffects", accountId, decoding: [ApiWalletCardEffect].self)
+    }
+
+    static func changeWalletCard(accountId: String, change: WalletCardChange) async throws -> Bool {
+        try await bridge.callApi("changeWalletCard", accountId, change, decoding: Bool.self)
+    }
+
+    public static func fetchNftByAddress(chain: ApiChain, network: ApiNetwork, nftAddress: String) async throws -> ApiNft? {
+        try await bridge.callApiOptional("fetchNftByAddress", chain, network, nftAddress, decodingOptional: ApiNft.self)
     }
     
     public static func fetchNftsFromCollection(accountId: String, collection: ApiNftCollection) async throws {

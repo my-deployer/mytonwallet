@@ -4,11 +4,14 @@ import android.graphics.Typeface
 import android.text.Spannable
 import android.text.SpannableString
 import android.text.style.StyleSpan
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toFuturesAmountString
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toUsdString
+import io.mywallet.app_air.uicomponents.helpers.toFuturesMinimumString
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.budgetEstimate
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.isolateInRtl
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toFuturesFeeString
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toFuturesTokenEstimate
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.wrapLtrInRtl
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.FuturesFundsHint
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
-import io.mywallet.app_air.walletbasecontext.utils.toString
 import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.models.MBridgeError
@@ -19,9 +22,9 @@ import io.mywallet.app_air.walletcore.moshi.MApiPerpsDraftRequest
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsFundingRequirements
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsQuote
 import io.mywallet.app_air.walletcore.moshi.PERPS_FUNDING_BALANCE
-import io.mywallet.app_air.walletcore.moshi.PERPS_FUNDING_NEAR
 import io.mywallet.app_air.walletcore.moshi.PERPS_PAYMENT_TOKEN_ID
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
+import io.mywallet.app_air.walletcore.moshi.isPerpsSwapFunding
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.math.BigDecimal
@@ -30,6 +33,10 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 private const val PERPS_INSUFFICIENT_DEPOSIT = "PerpsInsufficientDeposit"
+private const val PERPS_ORDER_TOO_SMALL = "PerpsOrderTooSmall"
+
+// The smallest order value Hyperliquid accepts
+private const val PERPS_MIN_ORDER_VALUE_USD = 10.0
 
 /**
  * A reviewed order quote, or the SDK's validation code when the draft cannot be ordered; with
@@ -41,6 +48,10 @@ data class FuturesQuoteResult(
     val funding: MApiPerpsFundingRequirements? = null,
     val errorDetails: JSONObject? = null
 ) {
+    val needsBook: Boolean
+        get() = error == "PerpsBookUnavailable" || error == "Insufficient liquidity" ||
+            error == "PerpsOrderSizeRounding"
+
     val isDepositShortfall: Boolean
         get() = error == PERPS_INSUFFICIENT_DEPOSIT
 }
@@ -52,7 +63,15 @@ internal fun FuturesQuoteResult.getDepositBuyToken(
     if (!isDepositShortfall || AccountStore.accountById(accountId)?.supportsSwap != true) {
         return null
     }
-    return deposit?.walletToken()?.takeIf {
+    val feeTokenId = errorDetails?.optString("feeTokenId").orEmpty()
+    val token = if (feeTokenId.isEmpty()) {
+        deposit?.walletToken()
+    } else {
+        TokenStore.getToken(
+            feeTokenId
+        )
+    }
+    return token?.takeIf {
         TokenStore.swapAssetsMap?.containsKey(it.tokenId) ==
             true
     }
@@ -69,9 +88,10 @@ internal suspend fun previewFuturesQuote(
 internal suspend fun prepareFuturesQuote(
     accountId: String?,
     draft: MApiPerpsDraftRequest,
-    loadsFunding: Boolean = true
+    loadsFunding: Boolean = true,
+    confirmedQuoteId: String? = null
 ): FuturesQuoteResult = loadFuturesQuote(accountId, draft, loadsFunding) {
-    ApiMethod.Perps.PrepareOrder(it, draft)
+    ApiMethod.Perps.PrepareOrder(it, draft, confirmedQuoteId)
 }
 
 private suspend fun loadFuturesQuote(
@@ -88,7 +108,8 @@ private suspend fun loadFuturesQuote(
         throw e
     } catch (e: JSWebViewBridge.ApiError) {
         val error = e.thrownMessage ?: PERPS_QUOTE_FAILED
-        val funding = if (loadsFunding && error.startsWith("PerpsInsufficient") &&
+        val funding = if (loadsFunding && draft.marginTopUp != true &&
+            error.startsWith("PerpsInsufficient") &&
             error != PERPS_INSUFFICIENT_DEPOSIT
         ) {
             loadFuturesFunding(accountId, draft)
@@ -130,7 +151,8 @@ internal fun MApiPerpsFundingRequirements.toFundsHint(isEditing: Boolean): Futur
                 listOf("%minUSDC%" to usdc, "%feeETH%" to eth)
             ),
             buttonTitle = LocaleController.getString("Not Enough Funds"),
-            tokenId = PERPS_PAYMENT_TOKEN_ID
+            tokenId = PERPS_PAYMENT_TOKEN_ID,
+            buyUsdc = buyUsdc
         )
 
         needsUsdc -> FuturesFundsHint(
@@ -152,7 +174,8 @@ internal fun MApiPerpsFundingRequirements.toFundsHint(isEditing: Boolean): Futur
                 notEnoughText(futuresPaymentSymbol)
             },
             tokenId = PERPS_PAYMENT_TOKEN_ID,
-            action = if (hasNoWalletFunds) {
+            buyUsdc = buyUsdc,
+            action = if (hasNoWalletFunds && buyUsdc == null) {
                 FuturesFundsHint.Action.RECEIVE
             } else {
                 FuturesFundsHint.Action.BUY
@@ -165,7 +188,10 @@ internal fun MApiPerpsFundingRequirements.toFundsHint(isEditing: Boolean): Futur
                 "\$perps_funding_gas",
                 listOf(
                     "%feeETH%" to eth,
-                    "%feeFiat%" to (requiredEthUsd.toDoubleOrNull()?.toUsdString() ?: "")
+                    "%feeFiat%" to
+                        wrapLtrInRtl(
+                            requiredEthUsd.toDoubleOrNull()?.toFuturesFeeString().orEmpty()
+                        )
                 )
             ),
             buttonTitle = notEnoughText(feeTokenSymbol),
@@ -176,36 +202,42 @@ internal fun MApiPerpsFundingRequirements.toFundsHint(isEditing: Boolean): Futur
     }
 }
 
-private fun futuresFeeText(fee: Double): String = if (fee > 0 && fee < MIN_DISPLAYED_FEE) {
-    "<${MIN_DISPLAYED_FEE.toUsdString()}"
-} else {
-    fee.toFuturesAmountString()
-}
-
 internal fun MApiPerpsQuote.formatOrderFee(): String? {
-    val isBridged = funding != PERPS_FUNDING_BALANCE && funding != PERPS_FUNDING_NEAR
+    val isBridged = funding != PERPS_FUNDING_BALANCE && !isPerpsSwapFunding(funding)
     val fee = estimatedFees?.let { if (isBridged) it.total else it.trading }
         ?: bridgeFee.takeIf { isBridged && estimatedFees == null }
-    return fee?.toDoubleOrNull()?.let(::futuresFeeText)
+    return fee?.toDoubleOrNull()?.toFuturesFeeString()
 }
 
-/** `null` when the quote deposits nothing. */
-internal fun MApiPerpsQuote.networkFeeText(): String? {
-    estimatedNetworkFeeUsd?.toDoubleOrNull()?.let { return futuresFeeText(it) }
-    estimatedNetworkFeeEth?.toDoubleOrNull()?.let {
-        return it.toString(
-            ETH_DECIMALS,
-            feeTokenSymbol,
-            ETH_DECIMALS,
-            smartDecimals = true,
-            forceCurrencyToRight = true
-        ).orEmpty()
+/** `null` when the quote deposits nothing. With [shouldRoundUsdc], a fee in USDC reads as the order form shows it. */
+internal fun MApiPerpsQuote.networkFeeText(shouldRoundUsdc: Boolean = false): String? {
+    openPayment?.networkFee?.let {
+        return if (shouldRoundUsdc) it.formText else it.amount.toFuturesTokenEstimate(it.symbol)
     }
-    val isDeposit = funding != PERPS_FUNDING_BALANCE && funding != PERPS_FUNDING_NEAR &&
+    originNetworkFee?.let { return it.amount.toFuturesTokenEstimate(it.symbol) }
+    estimatedNetworkFeeUsdc?.let {
+        return if (shouldRoundUsdc) it.budgetEstimate("USDC") else it.toFuturesTokenEstimate("USDC")
+    }
+    estimatedNetworkFeeUsd?.toDoubleOrNull()?.let { return it.toFuturesFeeString() }
+    estimatedNetworkFeeEth?.takeIf { it.toBigDecimalOrNull() != null }?.let {
+        return it.toFuturesTokenEstimate(feeTokenSymbol)
+    }
+    val isDeposit = funding != PERPS_FUNDING_BALANCE && !isPerpsSwapFunding(funding) &&
         receiveStatus != PERPS_RECEIVE_PENDING &&
         (paymentAmount.toDoubleOrNull() ?: 0.0) > 0
     return if (isDeposit) "—" else null
 }
+
+/**
+ * The order form reads a network fee in USDC to the cent, as the payment beside it, and one in another token to five
+ * significant digits
+ */
+internal val MApiPerpsQuote.OpenPayment.NetworkFee.formText: String
+    get() = if (tokenId == PERPS_PAYMENT_TOKEN_ID) {
+        amount.budgetEstimate(symbol)
+    } else {
+        amount.toFuturesTokenEstimate(symbol)
+    }
 
 private val feeTokenSymbol: String
     get() = TokenStore.getToken(MBlockchain.arbitrum.nativeTokenId)?.symbol ?: "ETH"
@@ -224,8 +256,51 @@ private fun MApiPerpsFundingRequirements.fundingUsdc(): String {
     return deposit.add(gas).toPerpsAmount()
 }
 
-/** The text for an SDK error code, as iOS shows it. */
-internal fun futuresErrorText(error: String, details: JSONObject? = null): String {
+/** The token an opening pays with, whose equivalent a minimum tells where it isn't USDC */
+internal class FuturesPayment(val symbol: String, val priceUsd: Double)
+
+/** Paying with this token, named by the wallet's own symbol for it, as USD₮ */
+internal fun MApiPerpsDepositAsset.toFuturesPayment(isOpening: Boolean = false) = FuturesPayment(
+    walletToken()?.symbol ?: symbol,
+    if (isOpening) openPriceUsd ?: priceUsd else priceUsd
+)
+
+/**
+ * A minimum the amount field shows as [amount], followed by what its [usd] come to in the token of [payment] where that
+ * isn't USDC, rounded up to about four significant digits and to no less than whole cents, as in Classic
+ */
+internal fun futuresMinimumWithPayment(
+    amount: String,
+    usd: BigDecimal,
+    payment: FuturesPayment?
+): String {
+    if (payment == null || payment.symbol == USDC_SYMBOL || payment.priceUsd <= 0) return amount
+    val tokens = usd.divide(BigDecimal.valueOf(payment.priceUsd), ETH_DECIMALS, RoundingMode.UP)
+    val scale = maxOf(CENT_SCALE, SIGNIFICANT_DIGITS - tokens.precision() + tokens.scale())
+    val equivalent = tokens.setScale(scale, RoundingMode.UP).stripTrailingZeros().toPlainString()
+    return "$amount ($equivalent ${payment.symbol})"
+}
+
+/**
+ * The text for an SDK error code, as iOS shows it. [details] are the error's own properties, which tell a minimum
+ * amount or a balance. [formatMinimum] tells a minimum margin, in dollars, in the unit of the amount field; without
+ * it the minimum is in the base currency.
+ */
+internal fun futuresErrorText(
+    error: String,
+    details: JSONObject? = null,
+    formatMinimum: ((BigDecimal) -> String)? = null
+): String {
+    if (error == "PerpsBookUnavailable") return LocaleController.getString("PerpsDataOutdated")
+    if (error.contains(PERPS_ORDER_TOO_SMALL)) {
+        return LocaleController.getStringWithKeyValues(
+            "\$perps_order_too_small",
+            listOf(
+                "%amount%" to wrapLtrInRtl(PERPS_MIN_ORDER_VALUE_USD.toFuturesMinimumString())
+            )
+        )
+    }
+    if (details != null) futuresInputErrorText(error, details, formatMinimum)?.let { return it }
     if (error.contains(PERPS_INSUFFICIENT_DEPOSIT)) {
         val symbol = details?.optString("symbol").orEmpty()
         val available = details?.optString("availableBalance").orEmpty()
@@ -244,20 +319,27 @@ internal fun futuresErrorText(error: String, details: JSONObject? = null): Strin
     }
     val key = PERPS_ERROR_KEYS.firstOrNull { error.contains(it) }
     if (key != null) return LocaleController.getString(key)
+    // The exchange refused the signed order, so Futures itself is available
+    if (error.contains("[HL_EXCHANGE_ERROR]")) {
+        return LocaleController.getString("PerpsOrderRejected")
+    }
     return MBridgeError.fromErrorName(error)?.toLocalized
         ?: LocaleController.getString("PerpsUnavailable")
 }
 
 private val PERPS_ERROR_KEYS = listOf(
-    "PerpsReviewChanged", "PerpsWithdrawalPending", "PerpsQuoteExpired", "PerpsInsufficientUsdc",
+    "PerpsIncompleteData",
+    "PerpsReviewChanged", PERPS_NETWORK_FEE_CHANGED_ERROR,
+    "PerpsWithdrawalPending", "PerpsQuoteExpired", "PerpsInsufficientUsdc",
     "PerpsInsufficientDeposit", "PerpsInsufficientBalance", "PerpsMarketNeedsUnifiedAccount",
-    "PerpsInsufficientGas",
-    "PerpsAmountTooSmall", "PerpsUnchanged", "PerpsOrderTooSmall", "PerpsOrderNotFilled",
+    "PerpsInsufficientGas", "PerpsDepositRequiresUnified",
+    "PerpsAmountTooSmall", "PerpsOrderSizeRounding",
+    "PerpsUnchanged", "PerpsOrderTooSmall", "PerpsOrderNotFilled",
     "PerpsInsufficientMargin", "PerpsOrderRejected", "PerpsPositionChanged", "PerpsPositionExists",
     "PerpsOperationPending", "PerpsUnsupportedAccount", "PerpsInvalidLeverage",
     "PerpsInvalidAmount", "PerpsChangeLeverageSeparately", "PerpsTradingUnavailable",
     "PerpsNothingToWithdraw", "PerpsWithdrawalRejected", "PerpsOrderNotPlaced",
-    "PerpsRegionCloseOnly", "PerpsRegionRestricted"
+    "PerpsOrderNotSigned", "PerpsRouteUnavailable", "PerpsRegionCloseOnly", "PerpsRegionRestricted"
 )
 
 internal val futuresPaymentSymbol: String
@@ -272,13 +354,82 @@ private fun BigDecimal.toPerpsAmount(): String =
 internal const val PERPS_QUOTE_FAILED = "quoteFailed"
 internal const val PERPS_QUOTE_EXPIRED_ERROR = "PerpsQuoteExpired"
 internal const val PERPS_REVIEW_CHANGED_ERROR = "PerpsReviewChanged"
+internal const val PERPS_INSUFFICIENT_MARGIN_ERROR = "PerpsInsufficientMargin"
+internal const val PERPS_NETWORK_FEE_CHANGED_ERROR = "PerpsNetworkFeeChanged"
 private const val USDC_DECIMALS = 6
+private const val USDC_SYMBOL = "USDC"
+private const val CENT_SCALE = 2
+private val CENT = BigDecimal("0.01")
+
+private const val SIGNIFICANT_DIGITS = 4
 private const val ETH_DECIMALS = 18
-private const val MIN_DISPLAYED_FEE = 0.01
 private const val PERPS_RECEIVE_PENDING = "pending"
 
-private fun perpsErrorDetails(raw: String?): JSONObject? = try {
-    raw?.let { JSONObject(it).optJSONObject("additionalData") }
+// A minimum the order falls short of, or the balance it needs, from the error's own properties
+private fun futuresInputErrorText(
+    error: String,
+    details: JSONObject,
+    formatMinimum: ((BigDecimal) -> String)?
+): String? {
+    if (error.contains("PerpsAmountTooSmall")) {
+        parseInputAmount(details.optString("minimumAmount"))?.let { minimum ->
+            val isExclusive = details.optBoolean("isMinimumExclusive", false)
+            var rounded = minimum.setScale(
+                CENT_SCALE,
+                if (isExclusive) RoundingMode.DOWN else RoundingMode.UP
+            )
+            if (isExclusive) rounded = rounded.add(CENT)
+            // In the unit typed into the field, rounded up so that typing the amount shown reaches the minimum
+            val amount = formatMinimum?.invoke(rounded)
+                ?: rounded.toDouble().toFuturesMinimumString()
+            return LocaleController.getStringWithKeyValues(
+                "\$perps_minimum_value",
+                listOf("%amount%" to isolateInRtl(amount))
+            )
+        }
+        parseInputAmount(details.optString("minimumReduction"))?.let {
+            return LocaleController.getStringWithKeyValues(
+                "\$perps_minimum_reduction",
+                listOf("%amount%" to it.toPerpsAmount())
+            )
+        }
+    }
+    if (error.contains("PerpsRouteUnavailable")) {
+        val symbol = details.optString("symbol").ifEmpty { return null }
+        val token = "$symbol ${details.optString("network")}".trim()
+        return LocaleController.getStringWithKeyValues(
+            "\$perps_payment_token_unavailable",
+            listOf("%token%" to isolateInRtl(token))
+        )
+    }
+    if (error.contains("PerpsInsufficientBalance")) {
+        val available = parseInputAmount(details.optString("availableBalance")) ?: return null
+        val required = parseInputAmount(details.optString("requiredBalance"))
+            ?: return LocaleController.getStringWithKeyValues(
+                "\$perps_available_balance",
+                listOf("%available%" to available.toPerpsAmount())
+            )
+        return LocaleController.getStringWithKeyValues(
+            "\$perps_required_balance",
+            listOf(
+                "%required%" to required.toPerpsAmount(),
+                "%available%" to available.toPerpsAmount()
+            )
+        )
+    }
+    return null
+}
+
+// Digits with at most one point, as the SDK writes amounts
+private fun parseInputAmount(value: String?): BigDecimal? {
+    if (value.isNullOrEmpty() || value.none { it.isDigit() }) return null
+    if (value.any { !it.isDigit() && it != '.' } || value.count { it == '.' } > 1) return null
+    return value.toBigDecimalOrNull()
+}
+
+// The Android bridge sends an `Error` the SDK threw as its own properties beside its message; iOS nests them
+internal fun perpsErrorDetails(raw: String?): JSONObject? = try {
+    raw?.let(::JSONObject)
 } catch (_: Throwable) {
     null
 }

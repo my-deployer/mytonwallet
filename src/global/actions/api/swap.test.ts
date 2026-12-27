@@ -1,4 +1,4 @@
-import type { ApiSwapBuildTransactionRequest } from '../../../api/types';
+import type { ApiSwapBuildTransactionRequest, ApiSwapRouteQuote } from '../../../api/types';
 import type { GlobalState } from '../../types';
 import type { SwapEstimateResult } from './swap';
 import { ApiTransactionDraftError, ApiTransactionError } from '../../../api/types';
@@ -24,7 +24,8 @@ import {
 } from '../../../config';
 import { bigintMax } from '../../../util/bigint';
 import * as schedulers from '../../../util/schedulers';
-import { callApi } from '../../../api';
+import { shouldBlockUnsupportedNearIntentsMemo } from '../../../util/swap/cexDeposit';
+import { callApi, callApiWithThrow } from '../../../api';
 import {
   addActionHandler, getActions, getGlobal, getPromiseActions, setGlobal,
 } from '../../index';
@@ -33,7 +34,6 @@ import {
   buildSwapBuildRequest,
   estimateSwap,
   estimateSwapConcurrently,
-  shouldBlockUnsupportedNearIntentsMemo,
 } from './swap';
 
 function withGaslessPreferred(global: GlobalState, isGaslessPreferred: true | undefined): GlobalState {
@@ -48,6 +48,7 @@ function withGaslessPreferred(global: GlobalState, isGaslessPreferred: true | un
 
 jest.mock('../../../api', () => ({
   callApi: jest.fn(),
+  callApiWithThrow: jest.fn(),
 }));
 
 describe('estimateSwapConcurrently', () => {
@@ -333,6 +334,83 @@ describe('startSwap', () => {
   });
 });
 
+describe('swap route screens', () => {
+  const OPEN_ACCOUNT_ID = '0-mainnet';
+  const OTHER_ACCOUNT_ID = '1-mainnet';
+  const operation = { id: 'route-1', kind: 'swapRoute', state: 'running', steps: [{ id: 'hop1', state: 'running' }] };
+
+  beforeEach(() => {
+    // The API the app activates a wallet with is not set up here, so a switch to another wallet fails
+    (callApiWithThrow as jest.Mock).mockReset().mockRejectedValue(new Error('The API is not set up'));
+    const base = clearCurrentSwap(getGlobal());
+    setGlobal({
+      ...base,
+      currentAccountId: OPEN_ACCOUNT_ID,
+      byAccountId: {
+        [OPEN_ACCOUNT_ID]: { operations: [{ ...operation, id: 'route-0' }] },
+        [OTHER_ACCOUNT_ID]: { operations: [operation] },
+      },
+    } as unknown as GlobalState);
+  });
+
+  it('leave a swap form the user opened while a route started alone, whatever the start answered', async () => {
+    const swapRoute = { routeId: 'quote-1' } as unknown as ApiSwapRouteQuote;
+    const openAnotherSwap = () => setGlobal(updateCurrentSwap(clearCurrentSwap(getGlobal()), {
+      tokenInId: 'ton:c', tokenOutId: 'ton:d', amountIn: '5',
+    }));
+
+    for (const answer of [() => Promise.reject(new Error('Network failed')), () => Promise.resolve(undefined)]) {
+      setGlobal(updateCurrentSwap(getGlobal(), { swapRoute, tokenInId: 'ton:a', tokenOutId: 'ton:b', amountIn: '1' }));
+      (callApiWithThrow as jest.Mock).mockImplementationOnce(() => {
+        openAnotherSwap();
+        return answer();
+      });
+
+      await getPromiseActions().submitSwapRoute({ enclaveToken: 'session' });
+
+      expect(getGlobal().currentSwap).toMatchObject({ tokenInId: 'ton:c', amountIn: '5' });
+      expect(getGlobal().currentSwap.error).toBeUndefined();
+    }
+  });
+
+  it('open over the wallet of the route only, and not once its switch failed', async () => {
+    // The switch to another wallet fails here, as the API it activates the wallet with is not set up
+    await getPromiseActions().openSwapRoute({ operationId: 'route-1', accountId: OTHER_ACCOUNT_ID });
+    await getPromiseActions().startSwapRouteFinish({ operationId: 'route-1', accountId: OTHER_ACCOUNT_ID });
+    expect(getGlobal().currentSwap.state).not.toBe(SwapState.RouteProgress);
+    expect(getGlobal().currentSwap.state).not.toBe(SwapState.RouteFinish);
+    expect(getGlobal().currentSwap.routeOperationId).toBeUndefined();
+
+    await getPromiseActions().openSwapRoute({ operationId: 'route-0', accountId: OPEN_ACCOUNT_ID });
+    expect(getGlobal().currentSwap).toMatchObject({ state: SwapState.RouteProgress, routeOperationId: 'route-0' });
+  });
+
+  it('ask to authorize the steps a Futures route order has left, and nothing for what is no route', async () => {
+    const steps = [
+      { id: 'swap', state: 'done' }, { id: 'deposit', state: 'pending' }, { id: 'trade', state: 'pending' },
+    ];
+    setGlobal({
+      ...getGlobal(),
+      byAccountId: {
+        [OPEN_ACCOUNT_ID]: {
+          operations: [
+            { id: 'order-0', kind: 'perpsOrder', state: 'needsAuthorization', steps },
+            { id: 'order-1', kind: 'futuresRouteOrder', state: 'needsAuthorization', steps },
+          ],
+        },
+      },
+    } as unknown as GlobalState);
+
+    await getPromiseActions().startSwapRouteFinish({ operationId: 'order-0', accountId: OPEN_ACCOUNT_ID });
+    expect(getGlobal().currentSwap.state).not.toBe(SwapState.RouteFinish);
+
+    await getPromiseActions().startSwapRouteFinish({ operationId: 'order-1', accountId: OPEN_ACCOUNT_ID });
+    expect(getGlobal().currentSwap).toMatchObject({
+      state: SwapState.RouteFinish, routeOperationId: 'order-1', routeHopsLeft: 2,
+    });
+  });
+});
+
 describe('buildSwapBuildRequest', () => {
   const ACCOUNT_ADDRESS = 'UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJKZ';
 
@@ -530,6 +608,191 @@ describe('estimateSwap', () => {
       .not.toHaveProperty('slippage');
     expect(result).toMatchObject({ route: 'cex' });
     expect(result).toHaveProperty('currentCexQuoteSlippage', undefined);
+  });
+
+  describe('a pair no provider quotes', () => {
+    const routeQuote = {
+      routeId: 'route-1',
+      expiresAt: 0,
+      fromAmount: '10',
+      toAmount: '0.049',
+      toMinAmount: '0.047',
+      impact: 0.3,
+      // The first hop's 0.0002 and the exchange deposit's 0.0003, which the first hop's output pays
+      networkFeeByChain: { base: '0.0005' },
+      gasReserves: { base: '0.001' },
+      slippage: 1,
+      hops: [
+        { from: BASE_USDC_MAINNET.tokenId, to: BASE.tokenId, gasReserve: '0.001', estimate: { ...dexEstimate,
+          from: BASE_USDC_MAINNET.tokenId, to: BASE.tokenId, fromAmount: '10', toAmount: '0.003',
+          toMinAmount: '0.00297', networkFee: '0.0002', realNetworkFee: '0.0001', swapFee: '0.01' } },
+        { from: BASE.tokenId, to: SOLANA.tokenId, estimate: { ...cexEstimate, providerName: 'Exchange',
+          termsOfUseUrl: 'https://terms', from: BASE.tokenId, fromAmount: '0.002', toAmount: '0.049' } },
+      ],
+    };
+
+    function mockRouteApi(route: unknown) {
+      (callApi as jest.Mock).mockImplementation((method: string) => Promise.resolve(
+        method === 'swapEstimate' ? { error: 'Pair not found' } : method === 'swapRouteEstimate' ? route : undefined,
+      ));
+    }
+
+    it('quotes it as a route, with the fees of the first hop and the terms of an exchange on the way', async () => {
+      mockRouteApi(routeQuote);
+
+      const result = await estimateSwap(getGlobal(), () => false);
+
+      // The wallet's native coins pay later hops' gas; a chain whose balance is not known yet is left out
+      expect(callApi).toHaveBeenCalledWith('swapRouteEstimate', ACCOUNT_ID, {
+        from: BASE_USDC_MAINNET.tokenId, to: SOLANA.tokenId, fromAmount: '10', slippage: expect.any(Number),
+        nativeBalances: { base: '0' },
+      });
+      expect(result).toMatchObject({
+        swapRoute: routeQuote, amountOut: '0.049', amountOutMin: '0.047', route: 'dex', networkFee: '0.0002',
+        realNetworkFee: '0.0001', swapFee: '0.01', currentCexLabel: 'near-intents', currentCexProviderName: 'Exchange',
+        currentCexTermsOfUseUrl: 'https://terms', errorType: undefined,
+      });
+    });
+
+    it('prices an exchange deposit on the first hop by the wallet\'s transfer, and calls it unexpected unpriced',
+      async () => {
+        const cexFirst = {
+          ...routeQuote,
+          hops: [{ from: BASE_USDC_MAINNET.tokenId, to: SOLANA.tokenId, estimate: { ...cexEstimate,
+            from: BASE_USDC_MAINNET.tokenId, to: SOLANA.tokenId, fromAmount: '10', toAmount: '0.049' } }],
+        };
+        // The fee check of the transfer answers nothing
+        mockRouteApi(cexFirst);
+
+        const unpriced = await estimateSwap(getGlobal(), () => false);
+
+        expect(callApi).toHaveBeenCalledWith('checkTransactionDraft', BASE_USDC_MAINNET.chain, expect.anything());
+        expect(unpriced).toMatchObject({ route: 'cex', errorType: SwapErrorType.UnexpectedError });
+        expect(unpriced).toHaveProperty('networkFee', undefined);
+      });
+
+    it('shows the fee the wallet prices for an exchange deposit on the first hop among the route\'s fees by chain',
+      async () => {
+        const cexFirst = {
+          ...routeQuote,
+          // The backend counts the fees of DEX hops alone, here a later one on Solana
+          networkFeeByChain: { solana: '0.0001' },
+          hops: [{ from: BASE_USDC_MAINNET.tokenId, to: SOLANA.tokenId, estimate: { ...cexEstimate,
+            from: BASE_USDC_MAINNET.tokenId, to: SOLANA.tokenId, fromAmount: '10', toAmount: '0.049' } }],
+        };
+        const draft = {
+          explainedFee: { fullFee: { nativeSum: 300_000_000_000_000n }, realFee: { nativeSum: 200_000_000_000_000n } },
+        };
+        (callApi as jest.Mock).mockImplementation((method: string) => Promise.resolve(
+          method === 'swapEstimate' ? { error: 'Pair not found' }
+            : method === 'swapRouteEstimate' ? cexFirst
+              : method === 'checkTransactionDraft' ? draft : undefined,
+        ));
+
+        const result = await estimateSwap(getGlobal(), () => false);
+
+        expect(result).toMatchObject({
+          route: 'cex', networkFee: '0.0003', errorType: undefined,
+          swapRoute: { networkFeeByChain: { solana: '0.0001', base: '0.0003' } },
+        });
+      });
+
+    it('keeps the pair\'s own refusal when no route serves it either', async () => {
+      mockRouteApi({ error: 'Pair not found' });
+
+      const result = await estimateSwap(getGlobal(), () => false);
+
+      expect(result).toMatchObject({ errorType: SwapErrorType.InvalidPair, swapRoute: undefined });
+    });
+
+    it('asks a pair already quoted as a route for the route alone', async () => {
+      setGlobal(updateCurrentSwap(getGlobal(), { swapRoute: routeQuote as unknown as ApiSwapRouteQuote }));
+      mockRouteApi(routeQuote);
+
+      const result = await estimateSwap(getGlobal(), () => false);
+
+      expect(callApi).not.toHaveBeenCalledWith('swapEstimate', expect.anything(), expect.anything());
+      expect(callApi).toHaveBeenCalledTimes(1);
+      expect(result).toMatchObject({ swapRoute: routeQuote, amountOut: '0.049' });
+    });
+
+    it('keeps a route it shows while the route cannot be asked for, and asks no quote of the pair', async () => {
+      setGlobal(updateCurrentSwap(getGlobal(), { swapRoute: routeQuote as unknown as ApiSwapRouteQuote }));
+      // The SDK answers nothing when the call itself failed
+      mockRouteApi(undefined);
+
+      const result = await estimateSwap(getGlobal(), () => false);
+
+      expect(result).toBe('rateLimited');
+      expect(callApi).not.toHaveBeenCalledWith('swapEstimate', expect.anything(), expect.anything());
+    });
+
+    it('keeps a route it shows through an error that tells nothing of the route, and shows a refusal', async () => {
+      setGlobal(updateCurrentSwap(getGlobal(), { swapRoute: routeQuote as unknown as ApiSwapRouteQuote }));
+      mockRouteApi({ error: 'Swap routers are unavailable' });
+
+      expect(await estimateSwap(getGlobal(), () => false)).toBe('rateLimited');
+
+      mockRouteApi({ error: 'Too small amount' });
+      const refused = await estimateSwap(getGlobal(), () => false);
+      expect(refused).toMatchObject({ errorType: SwapErrorType.TooSmallAmount, swapRoute: undefined });
+    });
+
+    it('asks a pair the route no longer serves for its own quote, and for the route only once', async () => {
+      setGlobal(updateCurrentSwap(getGlobal(), { swapRoute: routeQuote as unknown as ApiSwapRouteQuote }));
+      mockRouteApi({ error: 'Pair not found' });
+
+      const result = await estimateSwap(getGlobal(), () => false);
+
+      const methods = (callApi as jest.Mock).mock.calls.map(([method]) => method);
+      expect(methods.filter((method) => method === 'swapRouteEstimate')).toHaveLength(1);
+      expect(methods).toContain('swapEstimate');
+      expect(result).toMatchObject({ errorType: SwapErrorType.InvalidPair, swapRoute: undefined });
+    });
+
+    it('shows a tester the route search\'s diagnostics, and keeps them out of the quote the swap starts from',
+      async () => {
+        mockRouteApi({ ...routeQuote, debug: { summary: 'Route USDC → ETH → SOL: 0.049 SOL' } });
+
+        const result = await estimateSwap(getGlobal(), () => false);
+
+        expect(result).toMatchObject({ estimateDebugSummary: 'Route USDC → ETH → SOL: 0.049 SOL' });
+        expect((result as { swapRoute: object }).swapRoute).not.toHaveProperty('debug');
+      });
+
+    it('shows a tester the route that ended the search with its refusal', async () => {
+      mockRouteApi({ error: 'Too small amount', debug: { summary: 'Route USDC → ETH → SOL: Too small amount' } });
+
+      const result = await estimateSwap(getGlobal(), () => false);
+
+      expect(result).toMatchObject({
+        errorType: SwapErrorType.TooSmallAmount, estimateDebugSummary: 'Route USDC → ETH → SOL: Too small amount',
+      });
+    });
+
+    it('shows a tester why no route serves the pair after the pair\'s own diagnostics', async () => {
+      (callApi as jest.Mock).mockImplementation((method: string) => Promise.resolve(
+        method === 'swapEstimate' ? { error: 'Pair not found', debug: { summary: 'From: lifi' } }
+          : method === 'swapRouteEstimate'
+            ? { error: 'Pair not found', debug: { summary: 'No route: Pair not found' } }
+            : undefined,
+      ));
+
+      const result = await estimateSwap(getGlobal(), () => false);
+
+      expect(result).toMatchObject({
+        errorType: SwapErrorType.InvalidPair, estimateDebugSummary: 'From: lifi\n\nNo route: Pair not found',
+      });
+    });
+
+    it('quotes no route for what the user wants to receive rather than pay', async () => {
+      setGlobal(updateCurrentSwap(getGlobal(), { inputSource: SwapInputSource.Out, amountOut: '0.05' }));
+      mockRouteApi(routeQuote);
+
+      await estimateSwap(getGlobal(), () => false);
+
+      expect(callApi).not.toHaveBeenCalledWith('swapRouteEstimate', expect.anything(), expect.anything());
+    });
   });
 
   it('calls a quote unexpected only when no answer came back', async () => {

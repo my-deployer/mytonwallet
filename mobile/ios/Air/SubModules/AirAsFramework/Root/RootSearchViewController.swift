@@ -1,6 +1,7 @@
 import UIKit
 import UIComponents
 import UIUniversalSearch
+import UniversalSearchCore
 import UniversalSearchFeature
 import WalletContext
 
@@ -26,7 +27,9 @@ struct TabSearchAddon: Sendable {
 final class RootSearchViewController: WViewController {
     lazy var screen = UniversalSearchScreenViewController()
     lazy var session = UniversalSearchFeatureSession(screen: screen)
+    let scope: RootSearchScope
     let tabSearch: (any TabSearch)?
+    private let origin: SearchOrigin?
     var fieldConfiguration: UniversalSearchFieldConfiguration
     var fieldAccessibilityIdentifier: String?
     var restoresKeyboard = true
@@ -34,8 +37,14 @@ final class RootSearchViewController: WViewController {
     var expirationTask: Task<Void, Never>?
     var onAppear: (() -> Void)?
 
-    init(configuration: UniversalSearchFieldConfiguration, scope: RootSearchScope = .everything) {
+    init(
+        configuration: UniversalSearchFieldConfiguration,
+        scope: RootSearchScope = .everything,
+        origin: SearchOrigin? = nil
+    ) {
         fieldConfiguration = configuration
+        self.scope = scope
+        self.origin = origin
         tabSearch = switch scope {
         case .everything: nil
         case .tab(let id): AppTabAddons.addon(for: id)?.search?.make()
@@ -83,7 +92,7 @@ final class RootSearchViewController: WViewController {
         if let tabSearch {
             tabSearch.updateQuery(initialQuery)
         } else {
-            session.start(initialQuery: initialQuery)
+            session.start(initialQuery: initialQuery, origin: origin.map(SearchSectionID.init))
         }
     }
 
@@ -141,5 +150,18 @@ final class RootSearchViewController: WViewController {
 
     deinit {
         expirationTask?.cancel()
+    }
+}
+
+private extension SearchSectionID {
+    init(_ origin: SearchOrigin) {
+        self = switch origin {
+        case .tokens: .tokens
+        case .collectibles: .collectibles
+        case .apps: .apps
+        case .futures: .futures
+        case .settings: .settings
+        case .chats: .chats
+        }
     }
 }

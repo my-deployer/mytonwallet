@@ -132,7 +132,7 @@ function SwapInitial({
     hasInsufficientFeeError,
     hasFeeError,
     isPriceImpactError,
-    isCrosschain,
+    isPriceImpactHidden,
   } = useSwapFormState(currentSwap, tokens, swapType, isGaslessPreferred);
 
   const handleIntermediateHintClick = useLastCallback((tokenId: string) => {
@@ -292,7 +292,7 @@ function SwapInitial({
   }
 
   function renderPriceImpactWarning() {
-    if (!priceImpact || !isPriceImpactError || isCrosschain) {
+    if (!priceImpact || !isPriceImpactError || isPriceImpactHidden) {
       return undefined;
     }
 

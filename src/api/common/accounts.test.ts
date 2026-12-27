@@ -2,13 +2,14 @@ import Deferred from '../../util/Deferred';
 import { pause } from '../../util/schedulers';
 import { removeAccountValue, removeNetworkAccountsValue, setAccountValue } from './accounts';
 
-jest.mock('../storages', () => ({
-  storage: {
+jest.mock('../storages', () => {
+  const storage = {
     getItem: jest.fn(),
     setItem: jest.fn(),
     mutateItem: jest.fn(),
-  },
-}));
+  };
+  return { storage, getCurrentStorage: () => storage };
+});
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { storage } = require('../storages') as {

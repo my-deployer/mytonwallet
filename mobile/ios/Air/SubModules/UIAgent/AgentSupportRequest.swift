@@ -80,9 +80,13 @@ enum AgentSupportRequest {
         }
     }
 
+    /// The server's suggestions, then the client's own. The snow suggestion comes once the server's suggestions have
+    /// loaded, while the New Year theme is on and the snow can fall. Contact Support comes last.
     static func makeStarterHints(_ hints: [AgentHint], isSupportVisible: Bool) -> [AgentHint] {
-        let supportHint: [AgentHint] = isSupportVisible ? [.supportRequest] : []
-        return Array(hints.prefix(5 - supportHint.count)) + supportHint
+        let isSnowOffered = !hints.isEmpty && AgentSnowfallView.isAvailable && AgentSnowfallView.canFall
+        let snowHint: [AgentHint] = isSnowOffered ? [.snowRequest] : []
+        let clientHints = snowHint + (isSupportVisible ? [.supportRequest] : [])
+        return Array(hints.prefix(5 - clientHints.count)) + clientHints
     }
 
     /// The chat support has that was active last: a request from the starter hints opens it rather than a new one

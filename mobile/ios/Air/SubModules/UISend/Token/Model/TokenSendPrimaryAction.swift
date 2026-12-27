@@ -25,11 +25,12 @@ enum TokenSendPrimaryAction: Equatable, Sendable {
     case awaitingPreviousDiesel
     case retryDraft
     case retryMaximum(TokenSendMaxFailure)
+    case selectMaximum
     case continueToReview
 
     var isEnabled: Bool {
         switch self {
-        case .authorizeDiesel, .retryDraft, .retryMaximum,
+        case .authorizeDiesel, .retryDraft, .retryMaximum, .selectMaximum,
              .continueToReview:
             true
         case .unavailable, .validating, .awaitingPreviousDiesel:

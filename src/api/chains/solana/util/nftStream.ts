@@ -93,50 +93,32 @@ export class NftStream {
     this.#markWalletActive();
 
     const parsedTx = await parseSolTx(this.#network, params.signature);
+    const moves = parsedTx?.nftMoves.filter(({ fromAddress, toAddress }) => {
+      return fromAddress === this.#address || toAddress === this.#address;
+    }) ?? [];
 
-    const { compressed, nft } = parsedTx?.events || {};
+    if (moves.length !== 1) {
+      // Can't determine exact NFT change from this transaction - trigger a full poll
+      // instead of the expensive inline `getAccountNfts`. `forceImmediatePoll` is throttled
+      // by `minPollDelay`, so rapid-fire socket events won't cause duplicate scans.
+      this.#ignoreNextPollPreCheck = true;
+      this.#fallbackPollingScheduler.forceImmediatePoll();
+      return;
+    }
 
-    switch (true) {
-      case compressed?.[0].oldLeafOwner === this.#address: {
-        this.#updateListeners.runCallbacks({
-          direction: 'send',
-          nftAddress: compressed[0].assetId,
-          newOwner: compressed[0].newLeafOwner!,
-        });
-        break;
-      }
-      case compressed?.[0].newLeafOwner === this.#address: {
-        const received = await fetchNftByAddress(this.#network, compressed[0].assetId);
-        this.#updateListeners.runCallbacks({
-          direction: 'receive',
-          nft: received,
-        });
-        break;
-      }
-      case nft?.buyer === this.#address && !!nft.nfts[0]: {
-        const received = await fetchNftByAddress(this.#network, nft.nfts[0].mint);
-        this.#updateListeners.runCallbacks({
-          direction: 'receive',
-          nft: received,
-        });
-        break;
-      }
-      case nft?.seller === this.#address && !!nft.nfts[0]: {
-        this.#updateListeners.runCallbacks({
-          direction: 'send',
-          nftAddress: nft.nfts[0].mint,
-          newOwner: nft.buyer,
-        });
-        break;
-      }
-      default: {
-        // Can't determine exact NFT change from this transaction - trigger a full poll
-        // instead of the expensive inline `getAccountNfts`. `forceImmediatePoll` is throttled
-        // by `minPollDelay`, so rapid-fire socket events won't cause duplicate scans.
-        this.#ignoreNextPollPreCheck = true;
-        this.#fallbackPollingScheduler.forceImmediatePoll();
-        break;
-      }
+    const [{ address: nftAddress, toAddress }] = moves;
+    if (toAddress === this.#address) {
+      const received = await fetchNftByAddress(this.#network, nftAddress);
+      this.#updateListeners.runCallbacks({
+        direction: 'receive',
+        nft: received,
+      });
+    } else {
+      this.#updateListeners.runCallbacks({
+        direction: 'send',
+        nftAddress,
+        newOwner: toAddress ?? '',
+      });
     }
   };
 

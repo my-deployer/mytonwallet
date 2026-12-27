@@ -25,12 +25,29 @@ struct UniversalSearchCoordinatorTests {
         let coordinator = UniversalSearchCoordinator(sources: [failed, successful])
 
         let refresh = try await coordinator.refresh(context: context)
-        let results = await coordinator.search("gram")
+        let results = await coordinator.search(UniversalSearchQuery("gram"))
 
         #expect(refresh.disposition == .applied)
         #expect(refresh.refreshedSourceIDs == [SearchSourceID("tokens")])
         #expect(refresh.failures.map(\.sourceID) == [SearchSourceID("apps")])
         #expect(results.hits.map(\.id) == [SearchEntityID("token:gram")])
+    }
+
+    @Test
+    func `a query typed over does not index the corpus`() async throws {
+        let coordinator = UniversalSearchCoordinator(sources: [])
+        let context = context
+        try await coordinator.refresh(context: context)
+        await coordinator.replace(snapshot(
+            sourceID: "tokens", context: context, documents: [document(id: "token:gram", title: "Gram")]
+        ))
+        let search = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await coordinator.search(UniversalSearchQuery("gram"))
+        }
+
+        #expect(await search.value.corpusDocumentCount == 0)
+        #expect(await coordinator.search(UniversalSearchQuery("gram")).corpusDocumentCount == 1)
     }
 
     @Test
@@ -47,7 +64,7 @@ struct UniversalSearchCoordinatorTests {
 
         _ = try await coordinator.refresh(context: context)
         let failedRefresh = try await coordinator.refresh(context: context)
-        let results = await coordinator.search("gram")
+        let results = await coordinator.search(UniversalSearchQuery("gram"))
 
         #expect(failedRefresh.failures.count == 1)
         #expect(results.hits.map(\.id) == [SearchEntityID("token:gram")])
@@ -70,7 +87,7 @@ struct UniversalSearchCoordinatorTests {
         )
 
         let refresh = try await coordinator.refresh(context: context)
-        let results = await coordinator.search("cached")
+        let results = await coordinator.search(UniversalSearchQuery("cached"))
 
         #expect(refresh.failures.map(\.sourceID) == [SearchSourceID("tokens")])
         #expect(results.hits.map(\.id) == [SearchEntityID("token:cached")])
@@ -95,7 +112,7 @@ struct UniversalSearchCoordinatorTests {
             localeIdentifier: "en"
         )
         _ = try await coordinator.refresh(context: otherContext)
-        let results = await coordinator.search("private")
+        let results = await coordinator.search(UniversalSearchQuery("private"))
         let currentContext = await coordinator.currentContext()
 
         #expect(results.hits.isEmpty)
@@ -132,7 +149,7 @@ struct UniversalSearchCoordinatorTests {
             context: otherContext,
             sourceIDs: coordinator.accountScopedSourceIDs
         )
-        let results = await coordinator.search("example")
+        let results = await coordinator.search(UniversalSearchQuery("example"))
 
         #expect(coordinator.accountScopedSourceIDs == [SearchSourceID("tokens")])
         #expect(await sharedCalls.count == 1)
@@ -162,8 +179,8 @@ struct UniversalSearchCoordinatorTests {
 
         // Returning without requesting any source must serve account-a from its cached slot
         _ = try await coordinator.refresh(context: context, sourceIDs: [])
-        let results = await coordinator.search("alpha")
-        let leaked = await coordinator.search("bravo")
+        let results = await coordinator.search(UniversalSearchQuery("alpha"))
+        let leaked = await coordinator.search(UniversalSearchQuery("bravo"))
 
         #expect(await calls.count == 2)
         #expect(results.hits.map(\.id) == [SearchEntityID("token:account-a")])
@@ -201,8 +218,8 @@ struct UniversalSearchCoordinatorTests {
         try await Task.sleep(for: .milliseconds(10))
         let newerResult = try await coordinator.refresh(context: fastContext)
         let olderResult = try await olderRefresh.value
-        let newResults = await coordinator.search("new")
-        let oldResults = await coordinator.search("old")
+        let newResults = await coordinator.search(UniversalSearchQuery("new"))
+        let oldResults = await coordinator.search(UniversalSearchQuery("old"))
 
         #expect(newerResult.disposition == .applied)
         #expect(olderResult.disposition == .superseded)
@@ -211,26 +228,47 @@ struct UniversalSearchCoordinatorTests {
     }
 
     @Test
-    func `returns immutable limited results with total count and revision`() async throws {
+    func `returns every match with the revision of the corpus`() async throws {
         let source = StubSource(id: "tokens") { context in
             snapshot(
                 sourceID: "tokens",
                 context: context,
-                documents: [
-                    document(id: "token:a", title: "Gram"),
-                    document(id: "token:b", title: "Gram"),
-                ]
+                documents: (0..<100).map { document(id: "token:\($0)", title: "Gram \($0)") }
             )
         }
         let coordinator = UniversalSearchCoordinator(sources: [source])
         let refresh = try await coordinator.refresh(context: context)
 
-        let results = await coordinator.search("gram", limit: 1)
+        let results = await coordinator.search(UniversalSearchQuery("gram"))
 
-        #expect(results.hits.count == 1)
-        #expect(results.totalHitCount == 2)
+        #expect(results.hits.count == 100)
         #expect(results.corpusRevision == refresh.corpusRevision)
-        #expect(results.corpusDocumentCount == 2)
+        #expect(results.corpusDocumentCount == 100)
+    }
+
+    @Test
+    func `lists keep the order of their source and skip what no source describes`() async throws {
+        let source = StubSource(id: "tokens") { context in
+            UniversalSearchSourceSnapshot(
+                sourceID: SearchSourceID("tokens"),
+                generatedAt: Date(timeIntervalSince1970: 1),
+                documents: ["a", "b", "c"].map { document(id: "token:\($0)", title: $0) },
+                lists: [
+                    .init(.trending, in: .tokens, ["c", "missing", "a", "c"].map { SearchEntityID("token:\($0)") }),
+                    .init(.recent, in: .tokens, [SearchEntityID("token:b")]),
+                    .init(.matched, in: .tokens, [SearchEntityID("token:a")]),
+                ]
+            )
+        }
+        let coordinator = UniversalSearchCoordinator(sources: [source])
+        _ = try await coordinator.refresh(context: context)
+        let browse = await coordinator.browse()
+
+        #expect(browse.documents(in: .tokens, for: .trending).map(\.id.rawValue) == ["token:c", "token:a"])
+        #expect(browse.documents(in: .tokens, for: .recent).map(\.id.rawValue) == ["token:b"])
+        #expect(browse.documents(in: .apps, for: .recent).isEmpty)
+        // The query matches none of them by text
+        #expect(await coordinator.search(UniversalSearchQuery("zzz")).matchedDocuments[.tokens]?.map(\.id.rawValue) == ["token:a"])
     }
 
     @Test
@@ -259,7 +297,7 @@ struct UniversalSearchCoordinatorTests {
             }
         }
         let firstProgress = await recorder.firstProgress()
-        let partialResults = await coordinator.search("fast")
+        let partialResults = await coordinator.search(UniversalSearchQuery("fast"))
 
         #expect(firstProgress.sourceID == SearchSourceID("fast"))
         #expect(firstProgress.sourceDocumentCount == 1)
@@ -321,9 +359,9 @@ struct UniversalSearchCoordinatorTests {
         #expect(await coordinator.replace(second, ifContext: otherContext) == false)
         await coordinator.replace(second, ifContext: context)
         await coordinator.remove(sourceID: querySourceID, ifRevision: "first")
-        let retained = await coordinator.search("second")
+        let retained = await coordinator.search(UniversalSearchQuery("second"))
         await coordinator.remove(sourceID: querySourceID, ifRevision: "second")
-        let removed = await coordinator.search("second")
+        let removed = await coordinator.search(UniversalSearchQuery("second"))
 
         #expect(retained.hits.map(\.id) == [SearchEntityID("token:second")])
         #expect(removed.hits.isEmpty)
@@ -387,14 +425,6 @@ private actor StubIndexStore: UniversalSearchIndexStore {
         scopeKey: String
     ) {
         storedSnapshots.removeAll { $0.sourceID == sourceID }
-    }
-
-    func candidateEntityIDs(
-        for query: UniversalSearchQuery,
-        scopeKeys: Set<String>,
-        limit: Int
-    ) -> [SearchEntityID] {
-        Array(storedSnapshots.flatMap(\.documents).map(\.id).prefix(limit))
     }
 }
 

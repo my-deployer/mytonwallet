@@ -21,14 +21,16 @@ interface OwnProps {
   isActive?: boolean;
   method?: AuthMethod;
   isLoading?: boolean;
+  error?: string;
 }
 
 const AuthCreatePassword = ({
   isActive,
   method,
   isLoading,
+  error,
 }: OwnProps) => {
-  const { createPassword, resetAuth } = getActions();
+  const { createPassword, resetAuth, cleanAuthError } = getActions();
 
   const lang = useLang();
   const headerRef = useRef<HTMLDivElement>();
@@ -44,6 +46,10 @@ const AuthCreatePassword = ({
 
   const handleSubmit = useLastCallback((password: string, isNumeric: boolean) => {
     createPassword({ password, isNumeric });
+  });
+
+  const handlePasswordUpdate = useLastCallback(() => {
+    if (error) cleanAuthError();
   });
 
   return (
@@ -81,9 +87,11 @@ const AuthCreatePassword = ({
         <CreatePasswordForm
           isActive={isActive}
           isLoading={isLoading}
+          error={error}
           formId={formId}
           onCancel={resetAuth}
           onSubmit={handleSubmit}
+          onUpdate={handlePasswordUpdate}
         />
       </div>
     </div>

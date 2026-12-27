@@ -66,9 +66,3 @@ enum SwapButtonState: Equatable {
         return .attributed(attr, identity: attr.string)
     }
 }
-
-private extension String {
-    var leftToRightIsolated: String {
-        "\u{2066}\(self)\u{2069}"
-    }
-}

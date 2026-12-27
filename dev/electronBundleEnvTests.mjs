@@ -35,15 +35,15 @@ const DEPENDENCY_READS = {
   'supports-color/index.js': ['*@479fd04f71a0'],
 };
 
-const MY_WALLET = { IS_GRAM_WALLET: '0', APP_NAME: '', BASE_URL: 'https://shell.example' };
-const GRAM_WALLET = { IS_GRAM_WALLET: '1', APP_NAME: 'Shell Under Test', BASE_URL: '' };
+const MYWALLET = { IS_GRAMWALLET: '0', APP_NAME: '', BASE_URL: 'https://shell.example' };
+const GRAMWALLET = { IS_GRAMWALLET: '1', APP_NAME: 'Shell Under Test', BASE_URL: '' };
 
 // The flags are folded at build time, so each variant keeps branches the others drop
 const BUILD_VARIANTS = [
-  { APP_ENV: 'production', IS_PREVIEW: 'false', ...MY_WALLET },
-  { APP_ENV: 'production', IS_PREVIEW: 'true', ...GRAM_WALLET },
-  { APP_ENV: 'staging', IS_PREVIEW: 'false', ...GRAM_WALLET },
-  { APP_ENV: 'staging', IS_PREVIEW: 'true', ...MY_WALLET },
+  { APP_ENV: 'production', IS_PREVIEW: 'false', ...MYWALLET },
+  { APP_ENV: 'production', IS_PREVIEW: 'true', ...GRAMWALLET },
+  { APP_ENV: 'staging', IS_PREVIEW: 'false', ...GRAMWALLET },
+  { APP_ENV: 'staging', IS_PREVIEW: 'true', ...MYWALLET },
 ];
 
 for (const variant of BUILD_VARIANTS) {
@@ -80,7 +80,7 @@ for (const variant of BUILD_VARIANTS) {
 
     it('carries the brand, the name and the address it was built with', () => {
       const strings = listStringLiterals(path.join(outDir, 'electron.js'));
-      const isGramWallet = variant.IS_GRAM_WALLET === '1';
+      const isGramWallet = variant.IS_GRAMWALLET === '1';
 
       assert.equal(strings.has('https://wallet.ton.org'), isGramWallet);
       assert.equal(strings.has('https://web.mywallet.io'), !isGramWallet);

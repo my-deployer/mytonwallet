@@ -50,9 +50,10 @@
   border-radius: 50%;
 
   font-size: 1.375rem;
-  color: var(--color-default-accent);
+  // The colors of the wallet feed, which lists the same trades
+  color: var(--color-activity-blue);
 
-  background-color: var(--color-default-accent-10o);
+  background-color: var(--color-activity-blue-background);
 
   @include mixins.respond-below(xs) {
     width: 2.375rem;
@@ -62,8 +63,14 @@
 }
 
 .iconRed {
-  color: var(--color-red);
-  background-color: var(--color-background-red-second);
+  color: var(--color-activity-red-text);
+  background-color: var(--color-activity-red-background);
+}
+
+// A withdrawal to the wallet, as a received transfer
+.iconGreen {
+  color: var(--color-activity-green-text);
+  background-color: var(--color-activity-green-background);
 }
 
 .text {
@@ -111,6 +118,8 @@
 }
 
 .amount {
+  unicode-bidi: plaintext;
+
   font-size: 1rem;
   font-weight: 600;
   line-height: 1.25rem;

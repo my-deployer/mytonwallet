@@ -2,7 +2,6 @@ import type { ApiStakingState } from '../../api/types';
 import type { AccountState, ForeignUnstake, GlobalState } from '../types';
 import { StakingState } from '../types';
 
-import isPartialDeepEqual from '../../util/isPartialDeepEqual';
 import { selectAccountState } from '../selectors';
 import { updateAccountState } from './misc';
 
@@ -52,13 +51,8 @@ export function updateAccountStaking(
   global: GlobalState,
   accountId: string,
   partial: Partial<NonNullable<AccountState['staking']>>,
-  withDeepCompare = false,
 ): GlobalState {
   const currentStaking = selectAccountState(global, accountId)?.staking;
-
-  if (withDeepCompare && currentStaking && isPartialDeepEqual(currentStaking, partial)) {
-    return global;
-  }
 
   return updateAccountState(global, accountId, {
     staking: {

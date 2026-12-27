@@ -137,6 +137,13 @@ describe('UTXO full balance transfer', () => {
   it('spends every input, dust included, and charges for all of them in the shown fee', async () => {
     const { recipient, broadcasts } = mockWalletAndRpc([OWN_UTXO, ...DUST_UTXOS]);
 
+    const exact = { accountId: ACCOUNT_ID, toAddress: recipient.address, amount: BALANCE, isAmountExact: true };
+    await expect(checkTransactionDraft('bitcoin', exact))
+      .resolves.toMatchObject({ error: ApiTransactionDraftError.InsufficientBalance });
+    await expect(submitGasfullTransfer('bitcoin', { ...exact, fee: 1n, enclaveToken: 'token' }))
+      .resolves.toMatchObject({ error: ApiTransactionError.InsufficientBalance });
+    expect(broadcasts).toHaveLength(0);
+
     // The Max button of the native apps puts the whole balance into the amount field
     const { error, fee } = await draftFee(recipient.address, BALANCE);
     const result = await send(recipient.address, BALANCE, fee);

@@ -51,6 +51,8 @@ const { patchSwapItem } = require('../../common/swap') as { patchSwapItem: jest.
 const { estimateTransactionFee } = require('./transfer') as { estimateTransactionFee: jest.Mock };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { parseTokenOperation } = require('./util/programParsers') as { parseTokenOperation: jest.Mock };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { fetchPrivateKeyString } = require('./auth') as { fetchPrivateKeyString: jest.Mock };
 
 const HISTORY_OWNER_ADDRESS = 'UQ-ton-history-owner';
 const SOLANA_WALLET_ADDRESS = 'solana-source-wallet';
@@ -154,5 +156,46 @@ describe('Solana on-chain swap history owner handling', () => {
       activityId: LOCAL_SWAP.id,
       submittedHashes: ['solana-signature'],
     });
+  });
+
+  it('leaves the swap of a route hop as it is when reading its key throws, and passes the error on', async () => {
+    fetchPrivateKeyString.mockRejectedValueOnce(new Error('Failed to export the private key'));
+    const onUpdate = jest.fn();
+
+    await expect(submitOnchainSwapTransfer({
+      accountId: '0-mainnet',
+      enclaveToken: 'expired-token',
+      transaction: 'transaction',
+      historyItem: HISTORY_ITEM,
+      authToken: 'auth-token',
+      localSwap: LOCAL_SWAP,
+      swapId: 'swap-id',
+      executeSwap: jest.fn(),
+      isFailureKept: (failure) => String(failure).includes('private key'),
+    }, onUpdate)).rejects.toThrow('Failed to export the private key');
+
+    expect(patchSwapItem).not.toHaveBeenCalled();
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it('shows nothing in the history and sends nothing when the key cannot be read', async () => {
+    fetchPrivateKeyString.mockResolvedValueOnce(undefined);
+    const executeSwap = jest.fn();
+    const onUpdate = jest.fn();
+
+    const result = await submitOnchainSwapTransfer({
+      accountId: '0-mainnet',
+      enclaveToken: 'expired-token',
+      transaction: 'transaction',
+      historyItem: HISTORY_ITEM,
+      authToken: 'auth-token',
+      localSwap: LOCAL_SWAP,
+      swapId: 'swap-id',
+      executeSwap,
+    }, onUpdate);
+
+    expect(result).toEqual({ error: 'InvalidPassword' });
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(executeSwap).not.toHaveBeenCalled();
   });
 });

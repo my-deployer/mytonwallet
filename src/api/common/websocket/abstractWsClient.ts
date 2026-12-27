@@ -116,8 +116,12 @@ export abstract class AbstractWebsocketClient<
    */
   protected currentUniqueId = 0;
 
-  constructor(url: URL) {
+  /** A promise to wait for before connecting, or `undefined` to connect at once */
+  #getConnectionHold?: () => Promise<void> | undefined;
+
+  constructor(url: URL, getConnectionHold?: () => Promise<void> | undefined) {
     this.#url = url;
+    this.#getConnectionHold = getConnectionHold;
   }
 
   public watchWallets(
@@ -168,6 +172,12 @@ export abstract class AbstractWebsocketClient<
    */
   #actualizeSocket = throttle(() => {
     if (this.#doesHaveWatchedAddresses()) {
+      const hold = this.socket ? undefined : this.#getConnectionHold?.();
+      if (hold) {
+        void hold.then(() => this.#actualizeSocket());
+        return;
+      }
+
       this.socket ??= this.#createSocket();
       if (this.socket.isConnected) {
         this.sendWatchedWalletsToSocket();

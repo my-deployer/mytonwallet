@@ -4,7 +4,10 @@ import { RE_LINK_TEMPLATE, RE_TG_BOT_MENTION } from '../../config';
 import { cleanText } from '../../lib/confusables';
 import Deferred from '../../util/Deferred';
 import { logDebugError } from '../../util/logs';
+import { withTimeout } from '../../util/schedulers';
 import { callBackendGet } from './backend';
+
+const FIRST_LOAD_MAX_WAIT = 3000;
 
 let knownAddresses: ApiKnownAddresses = {};
 let isKnownAddressListLoaded = false;
@@ -12,7 +15,7 @@ let scamMarkers: RegExp[] = [];
 let trustedSites = new Set<string>();
 let trustedCollections = new Set<string>();
 let tonNftSuperCollectionsByCollectionAddress: Record<string, ApiNftSuperCollection> = {};
-const nftSuperCollectionsDeferred = new Deferred();
+const firstLoadDeferred = new Deferred();
 
 export async function tryUpdateKnownAddresses(
   lastResponse?: { text?: string; isStopped?: boolean; isLoading?: boolean },
@@ -25,7 +28,7 @@ export async function tryUpdateKnownAddresses(
       ? await callBackendGet('/known-addresses', undefined, undefined, undefined, { shouldReturnText: true })
       : undefined;
     if (lastResponse?.isStopped) {
-      nftSuperCollectionsDeferred.resolve();
+      firstLoadDeferred.resolve();
       return;
     }
     if (shouldSkipUnchanged && lastResponse && text === lastResponse.text) return;
@@ -57,11 +60,11 @@ export async function tryUpdateKnownAddresses(
     trustedSites = newTrustedSites;
     trustedCollections = newTrustedCollections;
     tonNftSuperCollectionsByCollectionAddress = newTonNftSuperCollectionsByCollectionAddress;
-    nftSuperCollectionsDeferred.resolve();
+    firstLoadDeferred.resolve();
     if (lastResponse) lastResponse.text = text;
   } catch (err) {
     logDebugError('tryUpdateKnownAddresses', err);
-    nftSuperCollectionsDeferred.resolve();
+    firstLoadDeferred.resolve();
   } finally {
     if (lastResponse) lastResponse.isLoading = false;
   }
@@ -76,8 +79,13 @@ export function getIsKnownAddressListLoaded() {
   return isKnownAddressListLoaded;
 }
 
+/** Resolves once the first `/known-addresses` request succeeds or fails, or when the wait reaches its cap */
+export function waitForKnownAddressList() {
+  return withTimeout(firstLoadDeferred.promise, FIRST_LOAD_MAX_WAIT, undefined);
+}
+
 export async function getNftSuperCollectionsByCollectionAddress() {
-  await nftSuperCollectionsDeferred.promise;
+  await firstLoadDeferred.promise;
 
   return tonNftSuperCollectionsByCollectionAddress;
 }

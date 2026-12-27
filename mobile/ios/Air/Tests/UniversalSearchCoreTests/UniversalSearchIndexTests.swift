@@ -81,18 +81,18 @@ struct UniversalSearchIndexTests {
     }
 
     @Test
-    func `candidate index falls back when typo changes leading gram`() {
-        let document = SearchDocument(
-            id: SearchEntityID("app:wallet"),
-            kind: .application,
-            fields: [SearchField("Wallet", kind: .title)]
-        )
-        let index = UniversalSearchIndex(documents: [document])
+    func `a typo in the first letter finds its word beside a result that matches exactly`() {
+        let documents = ["Wallet", "Xallet Tools", "Unrelated"].map { name in
+            SearchDocument(
+                id: SearchEntityID("application:\(name)"),
+                kind: .application,
+                fields: [SearchField(name, kind: .title)]
+            )
+        }
+        let results = UniversalSearchEngine().search("xallet", in: UniversalSearchIndex(documents: documents))
 
-        let results = UniversalSearchEngine().search("xallet", in: index)
-
-        #expect(results.first?.id == document.id)
-        #expect(results.first?.match.kind == .fuzzy)
+        #expect(results.map(\.id.rawValue) == ["application:Xallet Tools", "application:Wallet"])
+        #expect(results.last?.match.kind == .fuzzy)
     }
 
     @Test

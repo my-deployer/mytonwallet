@@ -1,0 +1,60 @@
+{
+  "status": "PENDING_DEPOSIT",
+  "updatedAt": "2026-12-03T12:36:37.090Z",
+  "correlationId": "60fd894d-2e8e-4914-9cf1-bc780825a462",
+  "swapDetails": {
+    "intentHashes": [],
+    "nearTxHashes": [],
+    "originChainTxHashes": [],
+    "destinationChainTxHashes": []
+  },
+  "quoteResponse": {
+    "timestamp": "2026-12-03T12:36:37.090Z",
+    "signature": "ed25519:2S8c2ZgToc6AEVo1igjiZ9o8WVQ3ykn3gaQzbhgE1QcQixLV3p3nhc2twhDgKTWHbVyY2vLYnVsFRTFnowtp3mvu",
+    "quoteRequest": {
+      "dry": false,
+      "swapType": "EXACT_OUTPUT",
+      "depositMode": "SIMPLE",
+      "slippageTolerance": 100,
+      "originAsset": "nep141:eth.omft.near",
+      "depositType": "ORIGIN_CHAIN",
+      "destinationAsset": "1cs_v1:hypercore:hip1:0x6d1e7cde53ba9467b783cb7c530ce054",
+      "amount": "2000000000",
+      "refundTo": "0x3E9526b6E3648AbE93DE78994CF4A3EDBEbe6032",
+      "refundType": "ORIGIN_CHAIN",
+      "recipient": "0x3E9526b6E3648AbE93DE78994CF4A3EDBEbe6032",
+      "recipientType": "DESTINATION_CHAIN",
+      "deadline": "2026-12-03T14:36:37.033Z",
+      "appFees": [
+        {
+          "recipient": "2da316c13fcafc3a6c957ca6a9143622119a1a747bae0975c41a579d21a4cb6e",
+          "fee": 58
+        },
+        {
+          "recipient": "08c8c01ea9758460518ab0f4a306603cec72ba5f7d2506641ff698437f28df78",
+          "fee": 88
+        }
+      ],
+      "virtualChainRecipient": null,
+      "virtualChainRefundRecipient": null,
+      "referral": "aurora-widget-cmrakvhfr00sd0ci61bhajpgn",
+      "confidentiality": "public"
+    },
+    "quote": {
+      "amountIn": "13816441479772238",
+      "amountInFormatted": "0.013816441479772238",
+      "amountInUsd": "20.863241127700",
+      "minAmountIn": "13678277064974515",
+      "amountOut": "2000000000",
+      "amountOutFormatted": "20.0",
+      "amountOutUsd": "19.980540000000",
+      "minAmountOut": "2000000000",
+      "timeWhenInactive": "2026-12-06T14:36:37.033Z",
+      "depositAddress": "0x2E99c2DE19589B593e59eF961b3EAe49614AF159",
+      "deadline": "2026-12-06T14:36:37.033Z",
+      "timeEstimate": 55,
+      "refundFee": "35000000000000",
+      "withdrawFee": "31530000"
+    }
+  }
+}

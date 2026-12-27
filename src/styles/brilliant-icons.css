@@ -1,7 +1,7 @@
 @font-face {
     font-family: "brilliant-icons";
-    src: url("./brilliant-icons.woff?d8182af8d8c9b395762bcf92c852eb25") format("woff"),
-url("./brilliant-icons.woff2?d8182af8d8c9b395762bcf92c852eb25") format("woff2");
+    src: url("./brilliant-icons.woff?dc14d9ad6efa1187187cbd2babe24776") format("woff"),
+url("./brilliant-icons.woff2?dc14d9ad6efa1187187cbd2babe24776") format("woff2");
     font-weight: normal;
     font-style: normal;
     font-display: block;
@@ -390,195 +390,222 @@ url("./brilliant-icons.woff2?d8182af8d8c9b395762bcf92c852eb25") format("woff2");
 .icon-percent::before {
     content: "\f17d";
 }
-.icon-pin::before {
+.icon-perps-close::before {
     content: "\f17e";
 }
-.icon-plus::before {
+.icon-perps-deposit::before {
     content: "\f17f";
 }
-.icon-purchase::before {
+.icon-perps-increase::before {
     content: "\f180";
 }
-.icon-qr-code::before {
+.icon-perps-leverage::before {
     content: "\f181";
 }
-.icon-qr-scanner-alt::before {
+.icon-perps-liquidation::before {
     content: "\f182";
 }
-.icon-qr-scanner::before {
+.icon-perps-open::before {
     content: "\f183";
 }
-.icon-question::before {
+.icon-perps-reduce::before {
     content: "\f184";
 }
-.icon-receive-alt::before {
+.icon-perps-withdrawal::before {
     content: "\f185";
 }
-.icon-receive::before {
+.icon-pin::before {
     content: "\f186";
 }
-.icon-replace::before {
+.icon-plus::before {
     content: "\f187";
 }
-.icon-reset::before {
+.icon-purchase::before {
     content: "\f188";
 }
-.icon-search::before {
+.icon-qr-code::before {
     content: "\f189";
 }
-.icon-send-alt::before {
+.icon-qr-scanner-alt::before {
     content: "\f18a";
 }
-.icon-send-alt2::before {
+.icon-qr-scanner::before {
     content: "\f18b";
 }
-.icon-send-small::before {
+.icon-question::before {
     content: "\f18c";
 }
-.icon-send::before {
+.icon-receive-alt::before {
     content: "\f18d";
 }
-.icon-settings-outline::before {
+.icon-receive::before {
     content: "\f18e";
 }
-.icon-settings::before {
+.icon-replace::before {
     content: "\f18f";
 }
-.icon-share-android::before {
+.icon-reset::before {
     content: "\f190";
 }
-.icon-share-ios::before {
+.icon-search::before {
     content: "\f191";
 }
-.icon-share::before {
+.icon-send-alt::before {
     content: "\f192";
 }
-.icon-show-all-collectibles::before {
+.icon-send-alt2::before {
     content: "\f193";
 }
-.icon-show-all-positions::before {
+.icon-send-small::before {
     content: "\f194";
 }
-.icon-show-all::before {
+.icon-send::before {
     content: "\f195";
 }
-.icon-snow::before {
+.icon-settings-outline::before {
     content: "\f196";
 }
-.icon-sort::before {
+.icon-settings::before {
     content: "\f197";
 }
-.icon-spinner::before {
+.icon-share-android::before {
     content: "\f198";
 }
-.icon-star-filled::before {
+.icon-share-ios::before {
     content: "\f199";
 }
-.icon-star::before {
+.icon-share::before {
     content: "\f19a";
 }
-.icon-subwallet-add::before {
+.icon-show-all-actions::before {
     content: "\f19b";
 }
-.icon-subwallet-added::before {
+.icon-show-all-collectibles::before {
     content: "\f19c";
 }
-.icon-subwallet-changed::before {
+.icon-show-all-positions::before {
     content: "\f19d";
 }
-.icon-swap::before {
+.icon-show-all::before {
     content: "\f19e";
 }
-.icon-switch::before {
+.icon-snow::before {
     content: "\f19f";
 }
-.icon-tag::before {
+.icon-sort::before {
     content: "\f1a0";
 }
-.icon-telegram-filled::before {
+.icon-spinner::before {
     content: "\f1a1";
 }
-.icon-telegram::before {
+.icon-star-filled::before {
     content: "\f1a2";
 }
-.icon-testnet::before {
+.icon-star::before {
     content: "\f1a3";
 }
-.icon-thumb-down-filled::before {
+.icon-subwallet-add::before {
     content: "\f1a4";
 }
-.icon-thumb-down::before {
+.icon-subwallet-added::before {
     content: "\f1a5";
 }
-.icon-thumb-up-filled::before {
+.icon-subwallet-changed::before {
     content: "\f1a6";
 }
-.icon-thumb-up::before {
+.icon-swap::before {
     content: "\f1a7";
 }
-.icon-tooltip::before {
+.icon-switch::before {
     content: "\f1a8";
 }
-.icon-touch-id::before {
+.icon-tag::before {
     content: "\f1a9";
 }
-.icon-trash-small::before {
+.icon-telegram-filled::before {
     content: "\f1aa";
 }
-.icon-trash::before {
+.icon-telegram::before {
     content: "\f1ab";
 }
-.icon-trend-down::before {
+.icon-testnet::before {
     content: "\f1ac";
 }
-.icon-trend-up::before {
+.icon-thumb-down-filled::before {
     content: "\f1ad";
 }
-.icon-update-failed::before {
+.icon-thumb-down::before {
     content: "\f1ae";
 }
-.icon-update::before {
+.icon-thumb-up-filled::before {
     content: "\f1af";
 }
-.icon-usd::before {
+.icon-thumb-up::before {
     content: "\f1b0";
 }
-.icon-verification::before {
+.icon-tooltip::before {
     content: "\f1b1";
 }
-.icon-versions::before {
+.icon-touch-id::before {
     content: "\f1b2";
 }
-.icon-view-landscape::before {
+.icon-trash-small::before {
     content: "\f1b3";
 }
-.icon-view-portrait::before {
+.icon-trash::before {
     content: "\f1b4";
 }
-.icon-wallet-add::before {
+.icon-trend-down::before {
     content: "\f1b5";
 }
-.icon-wallet-outline::before {
+.icon-trend-up::before {
     content: "\f1b6";
 }
-.icon-wallet-switch::before {
+.icon-update-failed::before {
     content: "\f1b7";
 }
-.icon-wallet-view::before {
+.icon-update::before {
     content: "\f1b8";
 }
-.icon-wallet::before {
+.icon-usd::before {
     content: "\f1b9";
 }
-.icon-windows-close::before {
+.icon-verification::before {
     content: "\f1ba";
 }
-.icon-windows-maximize::before {
+.icon-versions::before {
     content: "\f1bb";
 }
-.icon-windows-minimize::before {
+.icon-view-landscape::before {
     content: "\f1bc";
 }
-.icon-x::before {
+.icon-view-portrait::before {
     content: "\f1bd";
+}
+.icon-wallet-add::before {
+    content: "\f1be";
+}
+.icon-wallet-outline::before {
+    content: "\f1bf";
+}
+.icon-wallet-switch::before {
+    content: "\f1c0";
+}
+.icon-wallet-view::before {
+    content: "\f1c1";
+}
+.icon-wallet::before {
+    content: "\f1c2";
+}
+.icon-windows-close::before {
+    content: "\f1c3";
+}
+.icon-windows-maximize::before {
+    content: "\f1c4";
+}
+.icon-windows-minimize::before {
+    content: "\f1c5";
+}
+.icon-x::before {
+    content: "\f1c6";
 }

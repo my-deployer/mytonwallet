@@ -3,11 +3,9 @@ package io.mywallet.app_air.uifutures.viewControllers.futures.cells
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.appcompat.widget.AppCompatImageButton
@@ -26,7 +24,10 @@ import io.mywallet.app_air.uifutures.R
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.FuturesWithdrawalStatus
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toWithdrawalUsdcText
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.withdrawalStatus
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.wrapLtrInRtl
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.futuresPaymentSymbol
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationDisplayData
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationStatusView
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
@@ -46,7 +47,10 @@ internal val MApiPerpsOperation.pendingDepositAmount: BigDecimal?
             depositTxHash != null && orderStatus == null
     }
 
-/** A deposit to the Futures Balance or a withdrawal from it, from start to arrival. */
+/**
+ * A deposit to the Futures Balance or a withdrawal from it, from start to arrival: a turning ring while it runs, a check
+ * once it arrived and a cross once it failed, as the banner of a long operation shows them.
+ */
 @SuppressLint("ViewConstructor")
 internal class FuturesTransferBannerCell(
     context: Context,
@@ -56,23 +60,12 @@ internal class FuturesTransferBannerCell(
 ) : WCell(context, RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)),
     WThemedView {
 
-    private enum class Look(val icon: Int, val startColor: Int, val endColor: Int) {
-        PROGRESS(R.drawable.ic_futures_banner_timer, 0xFF78DDF7.toInt(), 0xFF239CF2.toInt()),
-        DELAYED(R.drawable.ic_futures_banner_timer, 0xFFFFC34D.toInt(), 0xFFFF8B3D.toInt()),
-        SUCCESS(R.drawable.ic_futures_banner_arrived, 0xFF9EE27C.toInt(), 0xFF46C35B.toInt()),
-        FAILURE(R.drawable.ic_futures_banner_alert, 0xFFFFC34D.toInt(), 0xFFFF8B3D.toInt())
-    }
-
-    private val iconView = ImageView(context).apply {
+    private val statusView = OperationStatusView(context, STATUS_SIZE).apply {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    private val iconBackground = FrameLayout(context).apply {
-        addView(
-            iconView,
-            FrameLayout.LayoutParams(ICON_GLYPH_SIZE.dp, ICON_GLYPH_SIZE.dp, Gravity.CENTER)
-        )
-    }
+    // The withdrawal shown, whose ring turns into its result in place; a deposit has none
+    private var operationId: String? = null
 
     private val titleLabel = WLabel(context).apply {
         setStyle(16f, WFont.Medium)
@@ -101,16 +94,16 @@ internal class FuturesTransferBannerCell(
         id = generateViewId()
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = 72.dp
-        setPaddingLocalized(12.dp, 10.dp, 12.dp, 10.dp)
-        addView(iconBackground, LinearLayout.LayoutParams(ICON_SIZE.dp, ICON_SIZE.dp))
+        minimumHeight = MINIMUM_HEIGHT.dp
+        setPaddingLocalized(16.dp, 12.dp, 12.dp, 12.dp)
+        addView(statusView, LinearLayout.LayoutParams(STATUS_SIZE.dp, STATUS_SIZE.dp))
         addView(
             LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(titleLabel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
                 addView(subtitleLabel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             },
-            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = 10.dp }
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = 12.dp }
         )
         val refreshWidth =
             ceil(refreshButton.measureText(refreshButton.text.toString())).toInt() + 24.dp
@@ -149,7 +142,8 @@ internal class FuturesTransferBannerCell(
             roundingMode = RoundingMode.HALF_UP
         }.format(amount)
         show(
-            Look.PROGRESS,
+            OperationDisplayData.Phase.IN_PROGRESS,
+            null,
             LocaleController.getStringWithKeyValues(
                 "PerpsAddingAmount",
                 listOf("%amount%" to "$number $futuresPaymentSymbol")
@@ -163,7 +157,8 @@ internal class FuturesTransferBannerCell(
         val received = amountText(withdrawal?.receiveAmount ?: operation.withdrawalAmount)
         when (val status = operation.withdrawalStatus()) {
             FuturesWithdrawalStatus.WITHDRAWING -> show(
-                Look.PROGRESS,
+                OperationDisplayData.Phase.IN_PROGRESS,
+                operation.id,
                 LocaleController.getStringWithKeyValues(
                     "\$perps_withdrawing",
                     listOf("%amount%" to received)
@@ -172,7 +167,8 @@ internal class FuturesTransferBannerCell(
             )
 
             FuturesWithdrawalStatus.TAKING_LONGER -> show(
-                Look.DELAYED,
+                OperationDisplayData.Phase.IN_PROGRESS,
+                operation.id,
                 LocaleController.getString("PerpsWithdrawalTakingLonger"),
                 LocaleController.getStringWithKeyValues(
                     "\$perps_withdrawal_still_on_way",
@@ -181,21 +177,25 @@ internal class FuturesTransferBannerCell(
             )
 
             FuturesWithdrawalStatus.ARRIVED -> show(
-                Look.SUCCESS,
+                OperationDisplayData.Phase.COMPLETED,
+                operation.id,
                 LocaleController.getString("PerpsWithdrawalComplete"),
                 status.message(operation),
                 isClosable = true
             )
 
             FuturesWithdrawalStatus.FAILED -> show(
-                Look.FAILURE,
+                OperationDisplayData.Phase.FAILED,
+                operation.id,
                 LocaleController.getString("PerpsWithdrawalFailedTitle"),
                 status.message(operation),
                 isClosable = true
             )
 
+            // Its result is unknown, so it reads as one still running, as on iOS
             FuturesWithdrawalStatus.NOT_CONFIRMED -> show(
-                Look.DELAYED,
+                OperationDisplayData.Phase.IN_PROGRESS,
+                operation.id,
                 LocaleController.getString("PerpsWithdrawalNotConfirmedTitle"),
                 LocaleController.getString("PerpsWithdrawalNotConfirmedDescription"),
                 isClosable = operation.finishedAt != null,
@@ -205,18 +205,18 @@ internal class FuturesTransferBannerCell(
     }
 
     private fun show(
-        look: Look,
+        phase: OperationDisplayData.Phase,
+        operationId: String?,
         title: String,
         subtitle: String,
         isClosable: Boolean = false,
         isRefreshable: Boolean = false
     ) {
         setCardPadding(ViewConstants.GAP.dp)
-        iconView.setImageResource(look.icon)
-        iconBackground.background = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(look.startColor, look.endColor)
-        ).apply { shape = GradientDrawable.OVAL }
+        val isAnimated = operationId != null && operationId == this.operationId &&
+            isAttachedToWindow && isLaidOut
+        this.operationId = operationId
+        statusView.configure(phase, 0.0, isAnimated)
         titleLabel.text = title
         subtitleLabel.text = subtitle
         closeButton.isVisible = isClosable
@@ -229,17 +229,20 @@ internal class FuturesTransferBannerCell(
         subtitleLabel.setTextColor(WColor.SecondaryText.color)
         closeButton.imageTintList = ColorStateList.valueOf(WColor.SecondaryText.color)
         refreshButton.updateTheme()
+        statusView.updateColors()
     }
 
     private companion object {
-        const val ICON_SIZE = 44
-        const val ICON_GLYPH_SIZE = 24
+        const val STATUS_SIZE = 24
+        const val MINIMUM_HEIGHT = 56
         const val CLOSE_SIZE = 28
     }
 }
 
-private fun amountText(amount: String?): String = amount?.toDoubleOrNull()?.toWithdrawalUsdcText()
-    ?: "${amount.orEmpty()} $futuresPaymentSymbol"
+private fun amountText(amount: String?): String = wrapLtrInRtl(
+    amount?.toDoubleOrNull()?.toWithdrawalUsdcText()
+        ?: "${amount.orEmpty()} $futuresPaymentSymbol"
+)
 
 /** The second line of a settled withdrawal, also its details. */
 internal fun FuturesWithdrawalStatus.message(operation: MApiPerpsOperation): String {

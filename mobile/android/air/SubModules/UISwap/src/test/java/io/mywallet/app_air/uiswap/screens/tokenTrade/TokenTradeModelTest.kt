@@ -11,6 +11,8 @@ import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.IApiToken
+import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
+import io.mywallet.app_air.walletcore.moshi.PERPS_PAYMENT_TOKEN_ID
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import java.lang.reflect.Proxy
 import java.math.BigInteger
@@ -44,6 +46,31 @@ class TokenTradeModelTest {
     @After
     fun tearDown() {
         AccountStore.activeAccount = previousAccount
+    }
+
+    @Test
+    fun usdcTopUpKeepsSixDecimalsAndDoesNotRequestASwapWhenPayingByCard() {
+        AccountStore.activeAccount = MAccount(
+            accountId = ACCOUNT_ID,
+            byChain = mapOf(
+                MBlockchain.arbitrum.name to
+                    MAccount.AccountChain("0x1111111111111111111111111111111111111111")
+            ),
+            name = "Test",
+            accountType = MAccount.AccountType.MNEMONIC,
+            importedAt = null,
+            isTemporary = false
+        )
+        val swap = FakeSwap()
+        val usdc = MApiSwapAsset(chain = "arbitrum", tokenId = PERPS_PAYMENT_TOKEN_ID, decimals = 6)
+        val model = TokenTradeModel(swap, TokenTradeDirection.BUY, usdc)
+        model.update(state = swap.currentUiInputState)
+        model.prefillUsdc("233.000001", preferCard = true)
+
+        assertEquals("233.000001", model.input.text)
+        assertEquals(BigInteger.valueOf(233000001), model.typedTokenAmount)
+        assertTrue(model.cardCurrency != null)
+        assertTrue(swap.amountCalls.isEmpty())
     }
 
     @Test

@@ -22,7 +22,8 @@ sealed class TonConnectItem(type: Type, key: String? = null) : BaseListItem(type
         val accountId: String,
         val chain: String,
         val address: String,
-        val addressName: String? = null
+        val addressName: String? = null,
+        val isScam: Boolean = false
     ) : TonConnectItem(Type.ADDRESS, "${accountId}_${chain}_$address")
 
     data class SendRequestHeader(

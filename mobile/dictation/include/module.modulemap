@@ -1,0 +1,5 @@
+module NativeDictation {
+    header "Dictation.h"
+    link "z"
+    export *
+}

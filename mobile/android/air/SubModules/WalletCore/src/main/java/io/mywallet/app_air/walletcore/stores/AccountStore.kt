@@ -117,7 +117,7 @@ object AccountStore : IStore {
     private val updatingActivitiesAccountIds = mutableSetOf<String>()
     private val updatingBalanceAccountIds = mutableSetOf<String>()
 
-    // SDK updates write byChain on the main thread and MFA refreshes on IO, so each change reads and saves under it
+    // SDK updates write byChain on the bridge thread and MFA refreshes on IO, so each change reads and saves under it
     private val byChainLock = Any()
     val updatingActivities: Boolean
         get() = activeAccountId?.let { it in updatingActivitiesAccountIds } == true
@@ -205,14 +205,18 @@ object AccountStore : IStore {
         }
     }
 
-    fun accountIdByAddress(tonAddress: String?): String? {
-        if (tonAddress == null) return null
+    fun accountIdByAddress(address: String?, chain: String? = null): String? {
+        if (address == null) return null
         val accountIds = WGlobalStorage.accountIds()
         for (accountId in accountIds) {
             val accountObj = WGlobalStorage.getAccount(accountId)
             if (accountObj != null) {
                 val account = MAccount(accountId, accountObj)
-                if (account.tonAddress == tonAddress) {
+                if (chain in MBlockchain.evmChainValues && !account.isMainnet) continue
+                val accountAddress = account.byChain[chain ?: TON_CHAIN]?.address
+                // EVM addresses are hex and arrive in pushes lowercased, as the backend keys them
+                val ignoreCase = chain in MBlockchain.evmChainValues
+                if (accountAddress != null && accountAddress.equals(address, ignoreCase)) {
                     return accountId
                 }
             }
@@ -242,9 +246,7 @@ object AccountStore : IStore {
         if (accountType != null && account.accountType != accountType) {
             account.accountType = accountType
             WGlobalStorage.saveAccountType(update.accountId, accountType.value)
-            if (activeAccountId == update.accountId) {
-                activeAccount?.accountType = accountType
-            }
+            activeAccountFor(update.accountId)?.accountType = accountType
             notifyEvent(WalletEvent.AccountChanged(update.accountId))
         }
 
@@ -291,6 +293,21 @@ object AccountStore : IStore {
             }
         }
 
+        update.ledgerIndex?.let { newLedgerIndex ->
+            val existing = byChain[chain]
+            if (existing != null && existing.ledgerIndex != newLedgerIndex) {
+                byChain[chain] = existing.copy(ledgerIndex = newLedgerIndex)
+                didChange = true
+            }
+        }
+
+        update.extensionState?.let { state ->
+            val existing = byChain[chain] ?: return@let
+            if (existing.extensionState != state) {
+                byChain[chain] = existing.copy(extensionState = state)
+                didChange = true
+            }
+        }
         update.mfaRecovery?.let { recoveryUpdate ->
             val existing = byChain[chain] ?: return@let
             val recovery = (recoveryUpdate as? MfaRecoveryUpdate.Set)?.value
@@ -321,12 +338,15 @@ object AccountStore : IStore {
 
         if (didChange) {
             updateAccountByChain(update.accountId, byChain)
-            if (activeAccountId == update.accountId) {
-                activeAccount?.byChain = byChain
-            }
+            activeAccountFor(update.accountId)?.byChain = byChain
         }
         if (didChangeVersion) notifyEvent(WalletEvent.WalletVersionsChanged(update.accountId))
     }
+
+    // `byChain` also changes off the main thread, as an MFA refresh does, and an account switch replaces
+    // `activeAccount` before `activeAccountId`: check the account the write goes to
+    private fun activeAccountFor(accountId: String): MAccount? =
+        activeAccount?.takeIf { it.accountId == accountId }
 
     // Clear all the temporary account related data if exist
     fun removeTemporaryAccounts() {
@@ -360,9 +380,7 @@ object AccountStore : IStore {
             val removedAccount = WGlobalStorage.getAccount(removingAccountId)?.let {
                 MAccount(removingAccountId, it)
             }
-            removedAccount?.let {
-                if (!it.isTemporary) AirPushNotifications.unsubscribe(it) {}
-            }
+            WGlobalStorage.removePushNotificationAccount(removingAccountId)
             cleanupEnclaveAfterRemovingAccount(removedAccount)
             ActivityStore.removeAccount(removingAccountId)
             PoisoningCacheHelper.removeAccount(removingAccountId)
@@ -471,7 +489,7 @@ object AccountStore : IStore {
             if (updated == ton) return
             byChain[TON_CHAIN] = updated
             updateAccountByChain(accountId, byChain)
-            if (activeAccountId == accountId) activeAccount?.byChain = byChain
+            activeAccountFor(accountId)?.byChain = byChain
         }
     }
 

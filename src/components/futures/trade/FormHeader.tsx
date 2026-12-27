@@ -1,3 +1,4 @@
+import type { TeactNode } from '../../../lib/teact/teact';
 import React, { memo } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
@@ -11,11 +12,13 @@ import {
   selectHasOtherPerpsAccount,
   selectPerpsCurrency,
 } from '../../../global/selectors';
+import { isolateLtr } from '../../../util/stringFormat';
+import { isPerpsSwapFunding } from '../../../api/common/perps';
 import {
   formatPerpsFeeRounded,
   formatPerpsFundingPercent,
-  formatPerpsMoney,
   formatPerpsNetworkFee,
+  formatPerpsPrice,
 } from '../helpers/formatPerps';
 
 import useLang from '../../../hooks/useLang';
@@ -25,11 +28,15 @@ import TradeHeader from '../../swap/TradeHeader';
 import FeesMenu from './FeesMenu';
 
 interface OwnProps {
-  title: string;
+  title: TeactNode;
   /** The market of the trade. It is absent once the market leaves the catalogue. */
   asset?: ApiPerpsMarketAsset;
   /** The previewed order, whose fees the menu shows */
   preview?: ApiPerpsQuote;
+  /**
+   * The form edits a position: the fees menu, which then tells the market price too, takes the place of the account, and
+   * `title` holds the tabs of the form
+   */
   isEdit?: boolean;
 }
 
@@ -54,6 +61,19 @@ function FormHeader({
 
   // The quote carries a fresher price than the catalogue
   const markPrice = preview?.markPrice ?? asset?.context.markPx;
+  const price = Number(markPrice) > 0 ? formatPerpsPrice(markPrice, currency, asset?.szDecimals) : undefined;
+  const menu = asset && (
+    <FeesMenu
+      price={isEdit ? price : undefined}
+      fee={preview && formatPerpsFeeRounded(getOrderFee(preview), currency)}
+      fundingRate={formatPerpsFundingPercent(asset)}
+      networkFee={preview && formatPerpsNetworkFee(preview, currency, true)}
+      isEdit={isEdit}
+      isAtStart={isEdit}
+    />
+  );
+
+  if (isEdit) return <TradeHeader title={title} leading={menu ?? <span />} onClose={cancelPerpsTrade} />;
 
   return (
     <TradeHeader
@@ -61,18 +81,9 @@ function FormHeader({
       accountTitle={accountTitle}
       hasMultipleAccounts={hasMultipleAccounts}
       title={title}
-      subtitle={Number(markPrice) > 0
-        ? lang('$token_price_value', { value: formatPerpsMoney(markPrice, currency) })
-        : undefined}
-      menu={asset && (
-        <FeesMenu
-          fee={preview && formatPerpsFeeRounded(getOrderFee(preview), currency)}
-          fundingRate={formatPerpsFundingPercent(asset)}
-          networkFee={preview && formatPerpsNetworkFee(preview, currency)}
-          isEdit={isEdit}
-        />
-      )}
-      onAccountClick={!isEdit && hasOtherPerpsAccount ? handleAccountClick : undefined}
+      subtitle={price && lang('$token_price_value', { value: isolateLtr(lang, price) })}
+      menu={menu}
+      onAccountClick={hasOtherPerpsAccount ? handleAccountClick : undefined}
       onClose={cancelPerpsTrade}
     />
   );
@@ -89,8 +100,8 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
 })(FormHeader));
 
 function getOrderFee({ funding, estimatedFees, bridgeFee }: ApiPerpsQuote) {
-  // An order paid from the Hyperliquid balance or through Near Intents crosses no bridge
-  const isBridged = funding !== 'balance' && funding !== 'nearIntents';
+  // An order paid from the Hyperliquid balance or through a swap deposit crosses no bridge
+  const isBridged = funding !== 'balance' && !isPerpsSwapFunding(funding);
   if (estimatedFees) return isBridged ? estimatedFees.total : estimatedFees.trading;
 
   return isBridged ? bridgeFee : undefined;

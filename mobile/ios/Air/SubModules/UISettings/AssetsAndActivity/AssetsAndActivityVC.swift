@@ -533,3 +533,7 @@ extension AssetsAndActivityVC: WalletCoreData.EventsObserver {
         }
     }
 }
+
+extension AssetsAndActivityVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .settings }
+}

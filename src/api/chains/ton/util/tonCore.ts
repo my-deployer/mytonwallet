@@ -15,7 +15,7 @@ import { WalletContractV5R1 } from '@ton/ton/dist/wallets/WalletContractV5R1';
 import type { FetchDemand } from '../../../../util/fetchDemand';
 import type { ApiNetwork } from '../../../types';
 import type { TelegramWallet } from '../contracts/TelegramWallet';
-import type { ApiTonWalletVersion, TokenTransferBodyParams } from '../types';
+import type { ApiTonWalletVersion } from '../types';
 import { ApiTokenImportError } from '../../../types';
 import { ApiCommonError } from '../../../types';
 
@@ -33,10 +33,12 @@ import { StakingPool } from '../contracts/JettonStaking/StakingPool';
 import { JettonWallet } from '../contracts/JettonWallet';
 import { hexToBytes } from '../../../common/utils';
 import { getEnvironment } from '../../../environment';
-import { DEFAULT_IS_BOUNCEABLE, JettonOpCode, LiquidStakingOpCode, NETWORK_CONFIG, OpCode } from '../constants';
-import { generateQueryId } from './index';
+import {
+  DEFAULT_IS_BOUNCEABLE, JettonOpCode, LiquidStakingOpCode, MISSING_CONTRACT_EXIT_CODE, NETWORK_CONFIG, OpCode,
+} from '../constants';
+import { packBytesAsSnakeCell, TON_MAX_COMMENT_BYTES } from './index';
 
-import { TonClient } from './TonClient';
+import { TonClient, TonGetMethodError } from './TonClient';
 
 type TonWalletType = typeof WalletContractV1R1
   | typeof WalletContractV1R2
@@ -59,7 +61,7 @@ export type TonWallet = WalletContractV1R1
   | WalletContractV5R1
   | TelegramWallet;
 
-const TON_MAX_COMMENT_BYTES = 127;
+const NON_JETTON_EXIT_CODES = new Set([9, 11, 32]);
 
 export const walletClassMap: Record<Exclude<ApiTonWalletVersion, 'telegram'>, TonWalletType> = {
   simpleR1: WalletContractV1R1,
@@ -192,14 +194,16 @@ export async function getJettonMinterData(network: ApiNetwork, address: string, 
   try {
     return await raceWithAbortSignal(() => contract.getJettonData(), signal);
   } catch (err) {
-    if (err instanceof Error) {
-      if (err.message.includes('exit_code: -13')) {
+    if (err instanceof TonGetMethodError) {
+      if (err.exitCode === MISSING_CONTRACT_EXIT_CODE) {
         return { error: ApiTokenImportError.AddressDoesNotExist };
       }
-      if (err.message.includes('exit_code: 11') || err.message.includes('exit_code: 9')) {
+
+      if (NON_JETTON_EXIT_CODES.has(err.exitCode)) {
         return { error: ApiTokenImportError.NotATokenAddress };
       }
     }
+
     throw err;
   }
 }
@@ -233,32 +237,6 @@ export function areAddressesEqual(address1: Address | string, address2: Address 
   return address1.equals(address2);
 }
 
-export function buildTokenTransferBody(params: TokenTransferBodyParams) {
-  const {
-    queryId,
-    tokenAmount,
-    toAddress,
-    responseAddress,
-    forwardAmount,
-    forwardPayload,
-    noInlineForwardPayload,
-    customPayload,
-  } = params;
-
-  let builder = new Builder()
-    .storeUint(JettonOpCode.Transfer, 32)
-    .storeUint(queryId ?? generateQueryId(), 64)
-    .storeCoins(tokenAmount)
-    .storeAddress(Address.parse(toAddress))
-    .storeAddress(Address.parse(responseAddress))
-    .storeMaybeRef(customPayload)
-    .storeCoins(forwardAmount ?? 0n);
-
-  builder = storeInlineOrRefCell(builder, forwardPayload, 0, noInlineForwardPayload);
-
-  return builder.endCell();
-}
-
 export function parseBase64(base64: string): Cell {
   try {
     return Cell.fromBase64(base64);
@@ -266,38 +244,6 @@ export function parseBase64(base64: string): Cell {
     logDebugError('parseBase64', err);
     return packBytesAsSnakeCell(Buffer.from(base64, 'base64'));
   }
-}
-
-export function commentToBytes(comment: string): Uint8Array {
-  const buffer = Buffer.from(comment);
-  const bytes = new Uint8Array(buffer.length + 4);
-
-  const startBuffer = Buffer.alloc(4);
-  startBuffer.writeUInt32BE(OpCode.Comment);
-  bytes.set(startBuffer, 0);
-  bytes.set(buffer, 4);
-
-  return bytes;
-}
-
-export function packBytesAsSnakeCell(bytes: Uint8Array): Cell {
-  const bytesPerCell = TON_MAX_COMMENT_BYTES;
-  const cellCount = Math.ceil(bytes.length / bytesPerCell);
-  let headCell: Cell | undefined;
-
-  for (let i = cellCount - 1; i >= 0; i--) {
-    const cellOffset = i * bytesPerCell;
-    const cellLength = Math.min(bytesPerCell, bytes.length - cellOffset);
-    const cellBuffer = Buffer.from(bytes.buffer, bytes.byteOffset + cellOffset, cellLength); // This creates a buffer that references the input bytes instead of copying them
-
-    const nextHeadCell = new Builder().storeBuffer(cellBuffer);
-    if (headCell) {
-      nextHeadCell.storeRef(headCell);
-    }
-    headCell = nextHeadCell.endCell();
-  }
-
-  return headCell ?? Cell.EMPTY;
 }
 
 export function packBytesAsSnakeForEncryptedData(data: Uint8Array): Cell {
@@ -463,24 +409,4 @@ export function getOurFeePayload() {
 
 export function parseStateInitCell(stateInit: Cell | undefined): StateInit | undefined {
   return stateInit && loadStateInit(stateInit.asSlice());
-}
-
-/**
- * Writes a cell to the builder in the `Either Cell ^Cell` TL-B format.
- *
- * @see https://docs.ton.org/v3/documentation/data-formats/tlb/types#either How Either is stored
- */
-export function storeInlineOrRefCell(builder: Builder, cell?: Cell, marginBits = 0, noInline?: boolean) {
-  if (
-    cell
-    && !noInline
-    && cell.bits.length <= builder.availableBits - marginBits - 1 // 1 for `storeBit`
-    && cell.refs.length <= builder.availableRefs
-  ) {
-    return builder
-      .storeBit(0)
-      .storeSlice(cell.beginParse(true));
-  }
-
-  return builder.storeMaybeRef(cell);
 }

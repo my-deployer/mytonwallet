@@ -32,7 +32,7 @@ import * as HDKey from '../../../lib/ed25519-hd-key';
 import {
   getTelegramWalletTrampolineCode,
 } from './contracts/TelegramWallet';
-import { getWalletFromBip39Mnemonic, getWalletFromTelegramRotationMnemonic } from './auth';
+import { getWalletFromBip39Seed, getWalletFromTelegramRotationMnemonic } from './auth';
 import { TON_BIP39_PATH } from './constants';
 import {
   getTelegramWalletInfo,
@@ -204,7 +204,7 @@ describe('getWalletVersionInfos Telegram filtering', () => {
   });
 });
 
-describe('getWalletFromBip39Mnemonic Telegram discovery', () => {
+describe('getWalletFromBip39Seed Telegram discovery', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockGetAddressInfo.mockResolvedValue({ code: '', state: 'uninitialized' });
@@ -223,9 +223,9 @@ describe('getWalletFromBip39Mnemonic Telegram discovery', () => {
       }]),
     )));
 
-    await expect(getWalletFromBip39Mnemonic(
+    await expect(getWalletFromBip39Seed(
       'mainnet',
-      ROTATION_ANCHOR_HALF.split(' '),
+      bip39.mnemonicToSeedSync(ROTATION_ANCHOR_HALF),
       { path: TON_BIP39_PATH, index: 0 },
     )).resolves.toMatchObject([{
       address,

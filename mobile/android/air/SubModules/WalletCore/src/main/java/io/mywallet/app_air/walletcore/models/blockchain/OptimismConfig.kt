@@ -4,6 +4,16 @@ import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import java.math.BigDecimal
 
 object OptimismConfig : MBlockchainConfig {
+    override val pushNotificationNetworks = setOf(MBlockchainNetwork.MAINNET)
+
+    override val isLedgerSupported = true
+
+    override val additionalStablecoinIds = setOf(
+        "optimism:0x4F13a96EC5C4Cf34e442b46Bbd98a0791F20edC3", // USDS
+        "optimism:0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85", // USDC
+        "optimism:0x94b008aA00579c1307B0EF2c499aD98a8ce58e58", // USDT
+        "optimism:0x01bFF41798a0BcF287b996046Ca68b395DbC1071" // USDT0
+    )
 
     override val gas = MBlockchain.Gas(
         maxSwap = null,

@@ -209,6 +209,7 @@ public class UnlockVC: WViewController {
     private var viewStartedDismissing: Bool = false
     private var cancelOnDisappear = true
     private var didCancel = false
+    private var retryOnReappearance = false
     private var authorizationTaskStarted = false
     private weak var authorizationNavigationController: UINavigationController?
     private var wasModalInPresentation = false
@@ -276,6 +277,11 @@ public class UnlockVC: WViewController {
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         viewStartedDismissing = false
+        if retryOnReappearance, !didCancel {
+            retryOnReappearance = false
+            passcodeScreenView.passcodeInputView.resetAfterInterruptedUnlock()
+            passcodeScreenView.isUserInteractionEnabled = true
+        }
         if biometricPassAllowed, AuthSupport.isBiometricRecoveryRequired {
             onBiometricFailure()
             return
@@ -346,8 +352,6 @@ public class UnlockVC: WViewController {
             subtitle: subtitle,
             compactLayout: customHeader != nil,
             biometricPassAllowed: biometricPassAllowed,
-            authSessionKind: authSessionKind,
-            extraAuthUsages: extraAuthUsages,
             allowsSignOutWhenEmpty: onSignOutRequested != nil,
             showsSignOutWhenEmpty: showsSignOutWhenEmpty,
             delegate: self,
@@ -479,10 +483,54 @@ extension UnlockVC: PasscodeScreenViewDelegate {
         passcodeScreenView.setShowsSignOutWhenEmpty(showsSignOutWhenEmpty)
     }
 
-    @MainActor
-    func onBiometricToken(_ enclaveToken: EnclaveToken) {
+    private var isUnlockVisible: Bool {
+        !didCancel && !viewStartedDismissing && !isBeingDismissed && viewIfLoaded?.window != nil
+    }
+
+    // A cancelled swipe returns to this screen. Discard a result received during the
+    // transition, but allow a fresh attempt only once the screen is visible again.
+    private func canContinueUnlock() -> Bool {
+        guard isUnlockVisible else {
+            retryOnReappearance = !didCancel
+            return false
+        }
+        return true
+    }
+
+    // Take the input lock before scheduling either task. Only a retry can reopen it on this screen.
+    private func beginUnlockAttempt() -> Bool {
+        guard isUnlockVisible, presentedViewController == nil, passcodeScreenView.isUserInteractionEnabled else { return false }
         passcodeScreenView.isUserInteractionEnabled = false
-        completeAuthorization(enclaveToken: enclaveToken)
+        return true
+    }
+
+    func biometricRequested() {
+        guard biometricPassAllowed, beginUnlockAttempt() else { return }
+        Task { @MainActor [weak self] in
+            guard let self, canContinueUnlock() else { return }
+            do {
+                let token = try await AuthSupport.authorizeWithBiometrics(
+                    sessionKind: authSessionKind,
+                    extraUsages: extraAuthUsages
+                )
+                guard canContinueUnlock() else { return }
+                if let token {
+                    completeAuthorization(enclaveToken: token)
+                    return
+                }
+            } catch {
+                guard canContinueUnlock() else { return }
+                if case AuthSupportBiometricsError.canceled = error {
+                    passcodeScreenView.isUserInteractionEnabled = true
+                    return
+                }
+                if BiometricHelper.biometryType == nil {
+                    passcodeScreenView.hideBiometricButton()
+                }
+            }
+            passcodeScreenView.isUserInteractionEnabled = true
+            onBiometricFailure()
+        }
     }
 
     @MainActor
@@ -512,9 +560,9 @@ extension UnlockVC: PasscodeScreenViewDelegate {
     }
 
     func passcodeSelected(passcode: String) {
-        passcodeScreenView.isUserInteractionEnabled = false
+        guard beginUnlockAttempt() else { return }
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, canContinueUnlock() else { return }
             let enclaveToken: EnclaveToken?
             let unexpectedError: (any Error)?
             let shouldOfferBiometricRecovery = biometricPassAllowed && AuthSupport.shouldOfferBiometricRecovery
@@ -530,6 +578,7 @@ extension UnlockVC: PasscodeScreenViewDelegate {
                 )
                 unexpectedError = nil
             } catch let error as AuthCooldownError {
+                guard canContinueUnlock() else { return }
                 self.showCooldownAlert(error: error)
                 enclaveToken = nil
                 unexpectedError = nil
@@ -537,6 +586,7 @@ extension UnlockVC: PasscodeScreenViewDelegate {
                 enclaveToken = nil
                 unexpectedError = error
             }
+            guard canContinueUnlock() else { return }
             if let enclaveToken {
                 if shouldOfferBiometricRecovery {
                     offerBiometricRecovery(using: enclaveToken)
@@ -545,6 +595,7 @@ extension UnlockVC: PasscodeScreenViewDelegate {
                 }
             } else {
                 try? await Task.sleep(for: .seconds(0.2))
+                guard canContinueUnlock() else { return }
                 passcodeScreenView.isUserInteractionEnabled = true
                 passcodeScreenView.passcodeInputView.currentPasscode = ""
                 if let unexpectedError {
@@ -586,12 +637,13 @@ extension UnlockVC: PasscodeScreenViewDelegate {
     }
 
     func completeBiometricRecovery(using enclaveToken: EnclaveToken, shouldEnable: Bool) async {
-        guard !viewStartedDismissing, view.window != nil else { return }
+        guard canContinueUnlock() else { return }
         do {
             try await AuthSupport.recoverBiometrics(using: enclaveToken, shouldEnable: shouldEnable)
         } catch AuthSupportBiometricsError.canceled {
             // The recovery attempt consumes only its reserved usage; the passcode still authorizes the original action
         } catch AuthSupportBiometricsError.passcodeRequired {
+            guard canContinueUnlock() else { return }
             passcodeScreenView.isUserInteractionEnabled = true
             passcodeScreenView.passcodeInputView.currentPasscode = ""
             let fallback = alert(
@@ -603,6 +655,7 @@ extension UnlockVC: PasscodeScreenViewDelegate {
             presentBiometricRecoveryAlert(fallback)
             return
         } catch {
+            guard canContinueUnlock() else { return }
             let alert = alert(
                 title: lang("Error"),
                 text: lang("$biometric_recovery_failed"),
@@ -634,7 +687,7 @@ extension UnlockVC: PasscodeScreenViewDelegate {
                         try await onSignOutRequested()
                     } catch {
                         self.passcodeScreenView.isUserInteractionEnabled = true
-                        AppActions.showError(error: error)
+                        self.showUnexpectedErrorAlert(error)
                     }
                 }
             },
@@ -724,12 +777,14 @@ extension UnlockVC: PasscodeScreenViewDelegate {
 
     @MainActor
     private func completeAuthorization(enclaveToken: EnclaveToken) {
+        guard canContinueUnlock() else { return }
         animateSuccess()
         Task { @MainActor [weak self] in
             guard let self else { return }
             if successCompletionDelay > 0 {
                 try? await Task.sleep(for: .seconds(successCompletionDelay))
             }
+            guard canContinueUnlock() else { return }
             self.onAuthenticated(taskDone: false, enclaveToken: enclaveToken)
         }
     }
@@ -740,7 +795,7 @@ extension UnlockVC: PasscodeScreenViewDelegate {
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-            guard let self else { return }
+            guard let self, authorizationTaskStarted else { return }
             indicatorView.alpha = 0
             indicatorView.transform = .init(scaleX: 0.2, y: 0.2)
             UIView.animate(withDuration: 0.2, delay: 0, options: []) { [weak self] in

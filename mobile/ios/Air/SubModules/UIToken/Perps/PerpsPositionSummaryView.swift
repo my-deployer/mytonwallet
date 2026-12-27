@@ -8,6 +8,7 @@ struct PerpsPositionSummaryView: View {
     let direction: PerpsTradeDirection
     let leverage: Int
     let margin: BaseCurrencyAmount
+    var amountText: String?
     var previousMargin: BaseCurrencyAmount? = nil
     var showsPlus = false
     var amountTone: PerpsValue.Tone = .neutral
@@ -41,7 +42,13 @@ struct PerpsPositionSummaryView: View {
                         .allowsHitTesting(false)
                         .accessibilityIdentifier(accessibilityPrefix + "_direction")
                 }
-            if !shouldHideUnavailableAmount || margin.optionalAmount != nil {
+            if let amountText {
+                Text(verbatim: amountText)
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.45)
+                    .accessibilityIdentifier(accessibilityPrefix + "_margin")
+            } else if !shouldHideUnavailableAmount || margin.optionalAmount != nil {
                 HStack(spacing: 8) {
                     if margin.optionalAmount != nil, let previousMargin, previousMargin.optionalAmount != nil,
                        previousMargin.formatted(.defaultAdaptive) != margin.formatted(.defaultAdaptive) {
@@ -52,6 +59,8 @@ struct PerpsPositionSummaryView: View {
                     }
                     amount(margin, previous: false)
                 }
+                // The arrow and the sign don't mirror, so neither do the amounts around them
+                .environment(\.layoutDirection, .leftToRight)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .accessibilityIdentifier(accessibilityPrefix + "_margin")

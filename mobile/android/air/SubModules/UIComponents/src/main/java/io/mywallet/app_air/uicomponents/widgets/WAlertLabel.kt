@@ -15,15 +15,21 @@ import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 open class WAlertLabel(
     context: Context,
     textContents: CharSequence? = null,
-    val alertColor: Int = WColor.Orange.color,
+    alertColor: Int = WColor.Orange.color,
     val handleSize: Float = 4f.dp,
-    rounding: Float = 12f.dp,
-    bgAlpha: Int = 31,
-    coloredText: Boolean = false
+    private val rounding: Float = 12f.dp,
+    private val bgAlpha: Int = 31,
+    private val coloredText: Boolean = false
 ) : WLabel(context) {
 
+    var alertColor: Int = alertColor
+        set(value) {
+            if (field == value) return
+            field = value
+            applyAlertColor()
+        }
+
     private val paint = Paint().apply {
-        color = alertColor
         style = Paint.Style.FILL
         isAntiAlias = true
     }
@@ -38,10 +44,16 @@ open class WAlertLabel(
         setStyle(14f, WFont.Medium)
         setLineHeight(20f)
         text = textContents
+        setPaddingDp(16, 10, 12, 8)
+        applyAlertColor()
+    }
+
+    private fun applyAlertColor() {
+        paint.color = alertColor
         if (coloredText) {
             setTextColor(alertColor)
         }
-        setPaddingDp(16, 10, 12, 8)
         setBackgroundColor(alertColor.colorWithAlpha(bgAlpha), rounding, true)
+        invalidate()
     }
 }

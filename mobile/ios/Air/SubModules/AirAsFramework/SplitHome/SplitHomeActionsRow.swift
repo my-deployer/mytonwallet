@@ -383,6 +383,7 @@ private final class SplitHomeActionCollectionCell: UICollectionViewCell {
 
         self.item = item
         actionButton?.configure(title: item.title, image: item.image)
+        actionButton?.accessibilityIdentifier = item.accessibilityIdentifier
         actionButton?.onTap = { [weak self, item] in
             guard let accountContext = self?.accountContext else { return }
             item.perform(accountContext: accountContext)

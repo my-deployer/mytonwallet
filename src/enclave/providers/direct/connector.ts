@@ -2,6 +2,7 @@ import './provider';
 
 import type { Connector } from '../../../util/PostMessageConnector';
 import type * as EnclaveApi from '../../enclave';
+import type * as SecretRemovalApi from '../../secretRemoval';
 
 import { CHANNEL_NAME } from '../../config';
 import { createConnector } from '../../../util/PostMessageConnector';
@@ -23,4 +24,6 @@ export default new Proxy({}, {
       return connector.request({ name: prop, args });
     };
   },
-}) as typeof EnclaveApi;
+}) as typeof EnclaveApi & Pick<
+  typeof SecretRemovalApi, 'removeSecret' | 'prepareSecretRemovals' | 'cancelSecretRemovals' | 'settleSecretRemovals'
+>;

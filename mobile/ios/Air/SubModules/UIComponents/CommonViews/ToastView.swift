@@ -10,6 +10,8 @@ public final class ToastController {
     private var toastView: ToastView?
     private var toastHider: DispatchWorkItem?
     private var currentToastIdentity: ToastIdentity?
+    /// The `onHide` of each toast shown as the one on screen
+    private var hideHandlers: [() -> ()] = []
     /// What the toasts keep above besides the keyboard and the safe area
     private var bottomBoundary: BottomBoundary?
 
@@ -70,7 +72,10 @@ public final class ToastController {
     /// Shows the toast, resting it `spacing` above `guide` when one is given, as above a field that floats over the
     /// screen, in place of the boundary `keepAbove` set
     public func showToast(_ config: ToastConfig, keepingAbove guide: UILayoutGuide? = nil, spacing: CGFloat = 12) {
-        guard let containerView else { return }
+        guard let containerView else {
+            config.onHide?()
+            return
+        }
         let bottomBoundary = guide.map { BottomBoundary(guide: $0, spacing: spacing) } ?? findBoundary(in: containerView)
 
         let identity = ToastIdentity(id: config.id, icon: config.icon, message: config.message, actionTitle: config.actionTitle)
@@ -78,18 +83,24 @@ public final class ToastController {
         if let toastView {
             if currentToastIdentity != identity {
                 currentToastIdentity = identity
-                toastView.update(config: config)
+                let outgoing = hideHandlers
+                hideHandlers = []
+                toastView.setContent(config: config, animated: true) {
+                    outgoing.forEach { $0() }
+                }
             } else {
                 toastView.replayIcon()
             }
+            if let onHide = config.onHide { hideHandlers.append(onHide) }
             rescheduleToastHider(duration: config.duration)
             return
         }
 
         currentToastIdentity = identity
+        if let onHide = config.onHide { hideHandlers.append(onHide) }
 
         let toastView = ToastView(config: config) { [weak self] in
-            self?.toastHider?.perform()
+            self?.hideToastView()
         }
         self.toastView = toastView
 
@@ -141,25 +152,34 @@ public final class ToastController {
         rescheduleToastHider(duration: config.duration)
     }
 
+    /// Takes the toast away when the one on screen is `id`'s, as when the app locks over the result it tells
+    public func hideToast(id: String) {
+        guard currentToastIdentity?.id == id else { return }
+        hideToastView()
+    }
+
     private func rescheduleToastHider(duration: Double) {
         toastHider?.cancel()
-        let toastHider = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            hideToastView()
-        }
+        // Finish the callbacks even when the screen that owns this controller goes away.
+        let toastHider = DispatchWorkItem { self.hideToastView() }
         self.toastHider = toastHider
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: toastHider)
     }
 
     private func hideToastView() {
+        toastHider?.cancel()
+        toastHider = nil
         currentToastIdentity = nil
         guard let toastView else {
             return
         }
+        let outgoing = hideHandlers
+        hideHandlers = []
         UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut]) {
             toastView.setShown(false)
         } completion: { _ in
             toastView.removeFromSuperview()
+            outgoing.forEach { $0() }
         }
         let animation = Self.makeScaleAnimation(from: 1, to: Self.overlayHiddenScale)
         animation.fillMode = .forwards
@@ -231,10 +251,6 @@ public class ToastView: UIView {
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
     }
 
-    func update(config: ToastConfig) {
-        setContent(config: config, animated: true)
-    }
-
     /// Shows or hides the toast, in an animation block to fade it: the glass comes and goes as the system's glass does,
     /// as it shows nothing under a fading view, and the blur fades with the toast
     func setShown(_ isShown: Bool) {
@@ -258,7 +274,7 @@ public class ToastView: UIView {
         contentView?.replayIcon()
     }
 
-    private func setContent(config: ToastConfig, animated: Bool) {
+    fileprivate func setContent(config: ToastConfig, animated: Bool, onReplaced: (() -> Void)? = nil) {
         let oldContent = contentView
         let newContent = ToastContentView(config: config, dismiss: dismiss)
         newContent.translatesAutoresizingMaskIntoConstraints = false
@@ -278,6 +294,7 @@ public class ToastView: UIView {
 
         guard animated, let oldContent, let superview else {
             oldContent?.removeFromSuperview()
+            onReplaced?()
             return
         }
 
@@ -301,6 +318,7 @@ public class ToastView: UIView {
             superview.layoutIfNeeded()
         } completion: { _ in
             oldContent.removeFromSuperview()
+            onReplaced?()
         }
     }
 }
@@ -315,14 +333,16 @@ private final class ToastContentView: UIView {
         self.dismiss = dismiss
         super.init(frame: .zero)
         backgroundColor = .clear
-        build(icon: config.icon, message: config.message, actionTitle: config.actionTitle, opensDetails: config.opensDetails)
+        build(icon: config.icon, message: config.message, detail: config.detail, actionTitle: config.actionTitle,
+              opensDetails: config.opensDetails, isDone: config.isDone)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    private func build(icon: ToastIcon?, message: String, actionTitle: String?, opensDetails: Bool) {
+    private func build(icon: ToastIcon?, message: String, detail: String?, actionTitle: String?, opensDetails: Bool,
+                       isDone: Bool) {
         // The text starts 50 pt in after the icon, 16 pt in without one, and is centred in the toast's 50 pt or more
         let iconSize = Self.iconSize
         var leftContentInsets: CGFloat = icon == nil ? 16 : 50
@@ -355,12 +375,16 @@ private final class ToastContentView: UIView {
             case .animation(let name, let size):
                 constraints += addAnimation(named: name, size: size, to: iconView)
 
-            case .symbolImage, .outcome:
+            case .symbolImage, .outcome, .needsAction:
                 let imageView = UIImageView()
                 if case .outcome(let isSuccess) = icon {
                     imageView.image = UIImage(systemName: isSuccess ? "checkmark.circle.fill" : "xmark.circle.fill")
                     imageView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 20)
                         .applying(UIImage.SymbolConfiguration(paletteColors: [.white, isSuccess ? .air.positiveAmount : .air.error]))
+                } else if case .needsAction = icon {
+                    imageView.image = UIImage(systemName: "exclamationmark.circle.fill")
+                    imageView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 20)
+                        .applying(UIImage.SymbolConfiguration(paletteColors: [.white, .tintColor]))
                 } else if case .symbolImage(let name) = icon {
                     imageView.image = UIImage(systemName: name)
                     imageView.tintColor = .white
@@ -375,6 +399,24 @@ private final class ToastContentView: UIView {
                     imageView.widthAnchor.constraint(equalToConstant: iconSize),
                     imageView.heightAnchor.constraint(equalToConstant: iconSize),
                 ]
+
+            case .token(let url):
+                let imageView = UIImageView()
+                imageView.contentMode = .scaleAspectFill
+                imageView.clipsToBounds = true
+                imageView.layer.cornerRadius = Self.tokenIconSize / 2
+                imageView.translatesAutoresizingMaskIntoConstraints = false
+                iconView.addSubview(imageView)
+                constraints += [
+                    imageView.centerXAnchor.constraint(equalTo: iconView.centerXAnchor),
+                    imageView.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
+                    imageView.widthAnchor.constraint(equalToConstant: Self.tokenIconSize),
+                    imageView.heightAnchor.constraint(equalToConstant: Self.tokenIconSize),
+                ]
+                // Futures markets have SVG icons; the processor passes any other image through
+                imageView.kf.setImage(with: url, options: [.transition(.fade(0.15)), .processor(SVGImageProcessor.default),
+                                                           .cacheSerializer(SVGImageProcessor.cacheSerializer), .alsoPrefetchToMemory,
+                                                           .cacheOriginalImage])
 
             case .networkImage(let url):
                 let imageImageSize = iconSize - 8
@@ -427,7 +469,8 @@ private final class ToastContentView: UIView {
 
             actionButton.addTarget(self, action: #selector(onActionTap), for: .touchUpInside)
             addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(onDismissTap)))
-        } else if opensDetails {
+        } else if opensDetails && !isDone {
+            // Only a toast of something that went wrong leads on with a chevron
             let chevron = ToastChevron.makeView()
             chevron.translatesAutoresizingMaskIntoConstraints = false
             addSubview(chevron)
@@ -447,7 +490,17 @@ private final class ToastContentView: UIView {
         let lbl = UILabel()
         lbl.font = .systemFont(ofSize: 14)
         lbl.textColor = .white
-        lbl.text = message
+        if let detail {
+            // What happened in bold, and what it was about under it, each on a line of its own
+            let text = NSMutableAttributedString(string: message, attributes: [.font: UIFont.systemFont(ofSize: 14, weight: .bold)])
+            text.append(NSAttributedString(string: "\n" + detail, attributes: [.font: UIFont.systemFont(ofSize: 14)]))
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineBreakMode = .byTruncatingTail
+            text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
+            lbl.attributedText = text
+        } else {
+            lbl.text = message
+        }
         lbl.numberOfLines = 2
         lbl.translatesAutoresizingMaskIntoConstraints = false
         lbl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -467,6 +520,8 @@ private final class ToastContentView: UIView {
 
     /// Telegram's copy animation, 512 pt drawn at 0.066
     private static let iconSize: CGFloat = 34
+    /// As the picture of the toast after a confirmation
+    private static let tokenIconSize: CGFloat = 26
 
     /// The bundle's `<name>.tgs` in a square of `size` centred in `iconView`. It plays once the toast is in and rests
     /// on its last frame.
@@ -580,7 +635,7 @@ final class ToastSurface: UIView {
     static func play(over view: UIView, cornerRadius: CGFloat, delay: TimeInterval) {
         view.layoutIfNeeded()
         let bounds = view.bounds
-        guard !UIAccessibility.isReduceMotionEnabled, !bounds.isEmpty else { return }
+        guard AppStorageHelper.animations, !UIAccessibility.isReduceMotionEnabled, !bounds.isEmpty else { return }
         let clip = CALayer()
         clip.frame = bounds
         clip.cornerRadius = cornerRadius

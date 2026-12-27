@@ -2,12 +2,14 @@ package io.mywallet.app_air.walletbasecontext.utils
 
 import android.annotation.SuppressLint
 import android.icu.text.SimpleDateFormat as IcuSimpleDateFormat
+import android.icu.util.TimeZone as IcuTimeZone
 import android.icu.util.ULocale
 import io.mywallet.app_air.walletbasecontext.WBaseStorage
 import io.mywallet.app_air.walletbasecontext.localization.WLanguage
 import java.text.SimpleDateFormat as JavaSimpleDateFormat
 import java.util.Date
 import java.util.Locale as JavaLocale
+import java.util.TimeZone
 
 class WDateFormatter private constructor(
     private val icu: IcuSimpleDateFormat?,
@@ -21,15 +23,15 @@ class WDateFormatter private constructor(
 
     companion object {
         @SuppressLint("SimpleDateFormat")
-        fun of(pattern: String, langCode: String): WDateFormatter =
+        fun of(pattern: String, langCode: String, timeZone: TimeZone? = null): WDateFormatter =
             if (langCode == WLanguage.PERSIAN.langCode) {
-                val uLocale = ULocale("fa_IR@calendar=persian")
-                WDateFormatter(icu = IcuSimpleDateFormat(pattern, uLocale), java = null)
+                val formatter = IcuSimpleDateFormat(pattern, ULocale("fa_IR@calendar=persian"))
+                timeZone?.let { formatter.timeZone = IcuTimeZone.getTimeZone(it.id) }
+                WDateFormatter(icu = formatter, java = null)
             } else {
-                WDateFormatter(
-                    icu = null,
-                    java = JavaSimpleDateFormat(pattern, JavaLocale(langCode))
-                )
+                val formatter = JavaSimpleDateFormat(pattern, JavaLocale(langCode))
+                timeZone?.let { formatter.timeZone = it }
+                WDateFormatter(icu = null, java = formatter)
             }
 
         fun ofActiveLanguage(pattern: String): WDateFormatter =

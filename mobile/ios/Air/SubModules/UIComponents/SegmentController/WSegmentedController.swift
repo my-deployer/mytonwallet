@@ -608,6 +608,10 @@ public class WSegmentedController: WTouchPassView {
         viewControllers.indices.contains(currentPageIndex) ? currentPageIndex : nil
     }
 
+    public var selectedViewController: (any WSegmentedControllerContent)? {
+        selectedIndex.map { viewControllers[$0] }
+    }
+
     private func updateNavBar(index: Int, animated: Bool) {
         onInnerScroll(y: viewControllers[index].scrollPosition, animated: animated)
     }

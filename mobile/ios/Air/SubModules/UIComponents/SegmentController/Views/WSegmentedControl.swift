@@ -521,15 +521,21 @@ public final class WSegmentedControl: UIView, UIScrollViewDelegate {
         let availableHeight = c.height
         let measuredWidth = model.measureContentWidth(includeBackground: false)
         let naturalWidth = ceil(measuredWidth)
-        // Root header tabs are sized by their titles and scroll when they do not fit. The compact root header's tabs
-        // that fit share the room left over, so they span the whole capsule. The room is what the measured titles
-        // leave, before rounding, so the last tab ends at the capsule's edge.
-        let shouldSpreadTabs = model.style == .compactRootHeader && measuredWidth < availableWidth && !renderedItems.isEmpty
-        let extraWidth = shouldSpreadTabs ? (availableWidth - measuredWidth) / CGFloat(renderedItems.count) : 0
         let attributes: [NSAttributedString.Key: Any] = [.font: model.font]
         let itemWidths = renderedItems.map { ($0.title as NSString).size(withAttributes: attributes).width + 2 * c.innerPadding }
+        let itemCount = CGFloat(max(1, renderedItems.count))
+
+        // Compact tabs share the available padding down to 10 pt per side. Menu arrows rely on the full inset.
+        let widthAdjustment = (availableWidth - measuredWidth) / itemCount
+        let shouldFitRootTabs = model.style == .compactRootHeader && !renderedItems.isEmpty
+            && (widthAdjustment >= 0 || (
+                c.innerPadding + widthAdjustment / 2 >= 10
+                    && itemWidths.allSatisfy { $0 + widthAdjustment >= 44 }
+                    && !renderedItems.contains(where: \.canHaveAccessoryView)
+            ))
+        let extraWidth = shouldFitRootTabs ? widthAdjustment : 0
         let totalSpacing = CGFloat(max(0, renderedItems.count - 1)) * c.spacing
-        let equalWidth = max(0, availableWidth - totalSpacing) / CGFloat(max(1, renderedItems.count))
+        let equalWidth = max(0, availableWidth - totalSpacing) / itemCount
         let shouldSizeEqually = !renderedItems.isEmpty && (model.style == .portfolioRange
             || model.style == .tokenPicker && itemWidths.allSatisfy { $0 <= equalWidth })
         let shouldSizeProportionally = model.style == .tokenPicker && !shouldSizeEqually && measuredWidth > 0
@@ -538,7 +544,7 @@ public final class WSegmentedControl: UIView, UIScrollViewDelegate {
             let width = shouldSizeEqually ? equalWidth : itemWidth * widthScale + extraWidth
             model.setSize(itemId: item.id, size: CGSize(width: width, height: availableHeight))
         }
-        let inner = shouldSpreadTabs || shouldSizeEqually || shouldSizeProportionally ? availableWidth : naturalWidth
+        let inner = shouldFitRootTabs || shouldSizeEqually || shouldSizeProportionally ? availableWidth : naturalWidth
 
         backgroundContainer.frame = bounds
         backgroundView?.frame = backgroundContainer.bounds

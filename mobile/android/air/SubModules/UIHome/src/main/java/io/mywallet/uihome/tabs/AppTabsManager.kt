@@ -18,7 +18,7 @@ object AppTabsManager {
         val filledIconRes: Int,
         val labelKey: String,
         val isRequired: Boolean,
-        // Stable resource id of the phone top tab, for UI automation
+        // Stable resource id of the tab, for UI automation
         val testViewId: Int? = null,
         val isEnabled: () -> Boolean = { true }
     ) {
@@ -107,7 +107,8 @@ object AppTabsManager {
             R.drawable.ic_settings_thin,
             R.drawable.ic_settings_filled,
             "Settings",
-            isRequired = true
+            isRequired = true,
+            testViewId = UIComponentsR.id.tab_settings
         ),
         AppTab(
             TAB_PORTFOLIO,

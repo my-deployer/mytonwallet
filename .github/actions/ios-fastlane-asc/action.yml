@@ -9,8 +9,8 @@ inputs:
   auth-key-base64:
     description: secrets.IOS_AUTH_KEY_BASE64
     default: ''
-  gram-auth-key-base64:
-    description: secrets.IOS_GRAM_AUTH_KEY_BASE64, preferred for Gram Wallet when set
+  gramwallet-auth-key-base64:
+    description: secrets.IOS_GRAMWALLET_AUTH_KEY_BASE64, preferred for Gram Wallet when set
     default: ''
   key-id:
     description: vars.IOS_AUTH_KEY_ID
@@ -18,11 +18,11 @@ inputs:
   issuer-id:
     description: vars.IOS_AUTH_KEY_ISSUER_ID
     default: ''
-  gram-key-id:
-    description: vars.IOS_GRAM_AUTH_KEY_ID
+  gramwallet-key-id:
+    description: vars.IOS_GRAMWALLET_AUTH_KEY_ID
     default: ''
-  gram-issuer-id:
-    description: vars.IOS_GRAM_AUTH_KEY_ISSUER_ID
+  gramwallet-issuer-id:
+    description: vars.IOS_GRAMWALLET_AUTH_KEY_ISSUER_ID
     default: ''
 
 runs:
@@ -33,11 +33,11 @@ runs:
       env:
         ASC_LANE: ${{ inputs.lane }}
         IOS_AUTH_KEY_BASE64: ${{ inputs.auth-key-base64 }}
-        IOS_GRAM_AUTH_KEY_BASE64: ${{ inputs.gram-auth-key-base64 }}
+        IOS_GRAMWALLET_AUTH_KEY_BASE64: ${{ inputs.gramwallet-auth-key-base64 }}
         IOS_AUTH_KEY_ID: ${{ inputs.key-id }}
         IOS_AUTH_KEY_ISSUER_ID: ${{ inputs.issuer-id }}
-        IOS_GRAM_AUTH_KEY_ID: ${{ inputs.gram-key-id }}
-        IOS_GRAM_AUTH_KEY_ISSUER_ID: ${{ inputs.gram-issuer-id }}
+        IOS_GRAMWALLET_AUTH_KEY_ID: ${{ inputs.gramwallet-key-id }}
+        IOS_GRAMWALLET_AUTH_KEY_ISSUER_ID: ${{ inputs.gramwallet-issuer-id }}
       run: |
         set -euo pipefail
 
@@ -46,10 +46,10 @@ runs:
         ASC_KEY_ID="${IOS_AUTH_KEY_ID:-}"
         ASC_ISSUER_ID="${IOS_AUTH_KEY_ISSUER_ID:-}"
 
-        if [ "$APP_VARIANT" = "gram" ]; then
-          AUTH_KEY_BASE64="${IOS_GRAM_AUTH_KEY_BASE64:-$IOS_AUTH_KEY_BASE64}"
-          ASC_KEY_ID="${IOS_GRAM_AUTH_KEY_ID:-$ASC_KEY_ID}"
-          ASC_ISSUER_ID="${IOS_GRAM_AUTH_KEY_ISSUER_ID:-$ASC_ISSUER_ID}"
+        if [ "$APP_VARIANT" = "gramwallet" ]; then
+          AUTH_KEY_BASE64="${IOS_GRAMWALLET_AUTH_KEY_BASE64:-$IOS_AUTH_KEY_BASE64}"
+          ASC_KEY_ID="${IOS_GRAMWALLET_AUTH_KEY_ID:-$ASC_KEY_ID}"
+          ASC_ISSUER_ID="${IOS_GRAMWALLET_AUTH_KEY_ISSUER_ID:-$ASC_ISSUER_ID}"
         fi
 
         if [ -z "$AUTH_KEY_BASE64" ]; then

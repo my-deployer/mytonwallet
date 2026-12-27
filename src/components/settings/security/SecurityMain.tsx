@@ -15,9 +15,10 @@ import {
   getIsTouchIdAvailable,
 } from '../../../util/biometrics';
 import buildClassName from '../../../util/buildClassName';
+import { getIsWalletStorageActive } from '../../../util/electronWalletStorage';
 import getTestId from '../../../util/getTestId';
 import { getIsTelegramBiometricsRestricted } from '../../../util/telegram';
-import { CAN_AUTHENTICATE_WITH_BIOMETRIC_ONLY, IS_ELECTRON, IS_IOS } from '../../../util/windowEnvironment';
+import { IS_ELECTRON, IS_IOS } from '../../../util/windowEnvironment';
 
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
@@ -36,6 +37,7 @@ import faceIdImg from '../../../assets/settings/settings_face-id.svg';
 
 interface OwnProps {
   isBiometricAuthEnabled: boolean;
+  isBiometricOnly: boolean;
   isAppLockEnabled?: boolean;
   autolockValue: AutolockValueType;
   isAutoConfirmEnabled: boolean;
@@ -59,6 +61,7 @@ interface OwnProps {
 
 function SecurityMain({
   isBiometricAuthEnabled,
+  isBiometricOnly,
   isAppLockEnabled,
   autolockValue = DEFAULT_AUTOLOCK_OPTION,
   isAutoConfirmEnabled,
@@ -153,7 +156,7 @@ function SecurityMain({
           </>
         )}
 
-        {!(isBiometricAuthEnabled && CAN_AUTHENTICATE_WITH_BIOMETRIC_ONLY) && (
+        {!isBiometricOnly && (
           <>
             <div className={buildClassName(styles.block, styles.settingsBlockWithDescription)}>
               <Button
@@ -253,7 +256,7 @@ function SecurityMain({
           </p>
         </>
 
-        {IS_ELECTRON && (
+        {IS_ELECTRON && getIsWalletStorageActive() && (
           <>
             <div className={buildClassName(styles.block, styles.settingsBlockWithDescription)}>
               <div className={buildClassName(styles.item, styles.item_small)} onClick={onAutoUpdateToggle}>

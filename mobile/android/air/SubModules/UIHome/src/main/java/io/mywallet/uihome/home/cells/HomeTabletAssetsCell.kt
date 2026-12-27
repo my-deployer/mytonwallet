@@ -289,8 +289,9 @@ class HomeTabletAssetsCell(
         if (selectionAssetsVC != null && new.none { it.viewController === selectionAssetsVC }) {
             closeSelectionMode()
         }
+        // An account change gives pinned collections new controllers under the same identifiers
         val changed = old.size != new.size ||
-            old.zip(new).any { (o, n) -> o.identifier != n.identifier }
+            old.zip(new).any { (o, n) -> o.viewController !== n.viewController }
         if (changed) {
             columns = new
             rvAdapter.reloadData()

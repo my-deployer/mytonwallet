@@ -184,7 +184,6 @@ public final class WalletAssetsTabContextMenuProviders {
             sourcePortal: ContextMenuSourcePortal(
                 sourceViewProvider: sourceViewProvider,
                 mask: .roundedAttachmentRect(cornerRadius: 12.0, cornerCurve: .circular),
-                showsBackdropCutout: true,
                 appliesRightToLeftTransformCorrection: false
             ),
             configuration: {
@@ -209,19 +208,19 @@ private func makeCollectiblesMenuConfig(
         let accountId = accountStore.resolveAccountId(source: accountSource)
         let collections = NftStore.getCollections(accountId: accountId)
         let gifts = collections.telegramGiftsCollections
-        let telegramUsernames = IS_GRAM_WALLET
+        let telegramUsernames = IS_GRAMWALLET
             ? collections.notTelegramGiftsCollections.first {
                 $0.chain == .ton && $0.address == ApiNft.TELEGRAM_USERNAMES_COLLECTION_ADDRESS
             }
             : nil
-        let mwCards = collections.notTelegramGiftsCollections.first {
-            $0.chain == .ton && $0.address == MW_CARDS_COLLECTION
+        let mywalletCards = collections.notTelegramGiftsCollections.first {
+            $0.chain == .ton && $0.address == MYWALLET_CARDS_COLLECTION
         }
         let notGifts = collections.notTelegramGiftsCollections.filter {
-            if $0.chain == .ton && $0.address == MW_CARDS_COLLECTION {
+            if $0.chain == .ton && $0.address == MYWALLET_CARDS_COLLECTION {
                 return false
             }
-            if IS_GRAM_WALLET && $0.chain == .ton && $0.address == ApiNft.TELEGRAM_USERNAMES_COLLECTION_ADDRESS {
+            if IS_GRAMWALLET && $0.chain == .ton && $0.address == ApiNft.TELEGRAM_USERNAMES_COLLECTION_ADDRESS {
                 return false
             }
             return true
@@ -302,17 +301,17 @@ private func makeCollectiblesMenuConfig(
             )
         }
 
-        if let mwCards {
+        if let mywalletCards {
             items.append(
                 .action(
                     ContextMenuAction(
-                        title: mwCards.name,
+                        title: mywalletCards.name,
                         icon: .airBundle("MenuInstallCard26"),
                         handler: {
                             AppActions.showAssets(
                                 accountSource: accountSource,
-                                selectedTab: .nftCollectionFilter(.collection(mwCards)),
-                                collectionsFilter: .collection(mwCards)
+                                selectedTab: .nftCollectionFilter(.collection(mywalletCards)),
+                                collectionsFilter: .collection(mywalletCards)
                             )
                         }
                     )
@@ -320,7 +319,7 @@ private func makeCollectiblesMenuConfig(
             )
         }
 
-        if !gifts.isEmpty || telegramUsernames != nil || mwCards != nil {
+        if !gifts.isEmpty || telegramUsernames != nil || mywalletCards != nil {
             items.append(.separator)
         }
 

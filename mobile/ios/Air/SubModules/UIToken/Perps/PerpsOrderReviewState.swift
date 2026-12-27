@@ -18,16 +18,19 @@ final class PerpsReviewState<Data: PerpsReviewData> {
     /// Asks for a quote with another slippage
     @PerceptionIgnored let onSlippageChange: (Double) -> Void
 
+    @PerceptionIgnored let onWithdrawalChange: (Bool) -> Void
+
     init(data: Data, onSlippageChange: @escaping (Double) -> Void = { _ in },
+         onWithdrawalChange: @escaping (Bool) -> Void = { _ in },
          onConfirm: @escaping (PerpsOrderReviewRequest) -> Void) {
         self.data = data
         self.onSlippageChange = onSlippageChange
+        self.onWithdrawalChange = onWithdrawalChange
         self.onConfirm = onConfirm
     }
 
     var canConfirm: Bool { pendingRequestID == nil && data.status == .ready }
-    /// A slippage is picked while nothing waits for a quote
-    var canChangeSlippage: Bool { pendingRequestID == nil && data.status != .loading }
+    var canChangeReviewOptions: Bool { pendingRequestID == nil && data.status != .loading }
 
     /// While a confirmation is pending, only the update that answers it applies.
     @discardableResult

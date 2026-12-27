@@ -17,8 +17,8 @@ object WalletConnectHelper {
         val appNameJson = jsonString(appName)
         return """
         (function() {
-            if (window.__mwSolanaConnectorInstalled) return;
-            window.__mwSolanaConnectorInstalled = true;
+            if (window.__mywalletSolanaConnectorInstalled) return;
+            window.__mywalletSolanaConnectorInstalled = true;
 
             const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
             function decodeBase58(bs58String) {
@@ -157,7 +157,7 @@ object WalletConnectHelper {
                                 const address = account?.address || '';
                                 const txBytes = normalizeTransactionBytes(input?.transaction || input);
                                 if (!txBytes || !address) {
-                                    console.log('mw.solana signAndSendTransaction invalid input', { address, hasTx: !!txBytes });
+                                    console.log('mywallet.solana signAndSendTransaction invalid input', { address, hasTx: !!txBytes });
                                     return [];
                                 }
                                 const unifiedPayload = {
@@ -171,7 +171,7 @@ object WalletConnectHelper {
                                     },
                                 };
                                 const response = await this.request('sendTransaction', [unifiedPayload]);
-                                console.log('mw.solana signAndSendTransaction response', response);
+                                console.log('mywallet.solana signAndSendTransaction response', response);
                                 const resultValue = extractResultValue(response);
                                 if (!resultValue) {
                                     return [];
@@ -190,7 +190,7 @@ object WalletConnectHelper {
                                 const address = account?.address || '';
                                 const txsBytes = inputs.map((input) => normalizeTransactionBytes(input?.transaction || input));
                                 if (!txsBytes.length || txsBytes.some((txBytes) => !txBytes) || !address) {
-                                    console.log('mw.solana signTransaction invalid input', { address, count: txsBytes.length });
+                                    console.log('mywallet.solana signTransaction invalid input', { address, count: txsBytes.length });
                                     return [];
                                 }
                                 const transactions = txsBytes.map((txBytes) => uint8ArrayToBase64(txBytes));
@@ -206,7 +206,7 @@ object WalletConnectHelper {
                                     },
                                 };
                                 const response = await this.request('sendTransaction', [unifiedPayload]);
-                                console.log('mw.solana signTransaction response', response);
+                                console.log('mywallet.solana signTransaction response', response);
                                 const resultValue = extractResultValue(response);
                                 if (!resultValue) {
                                     return [];
@@ -254,7 +254,7 @@ object WalletConnectHelper {
                             },
                         },
                     };
-                    window._mtwAir_eventListeners.push((event) => {
+                    window._mywalletAir_eventListeners.push((event) => {
                         if (event && event.event === 'disconnect') {
                             this.onDisconnect();
                         }
@@ -346,7 +346,7 @@ object WalletConnectHelper {
                 }
 
                 request(name, args = []) {
-                    return new Promise((resolve, reject) => window._mtwAir_invokeFunc('walletConnect:' + name, args, resolve, reject));
+                    return new Promise((resolve, reject) => window._mywalletAir_invokeFunc('walletConnect:' + name, args, resolve, reject));
                 }
             }
 

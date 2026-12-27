@@ -64,6 +64,8 @@ final class TokenChartCell: FirstRowCell {
                    isHistoryRestored: Bool,
                    historyLoadingState: TokenHistoryLoadingState,
                    onPeriodChange: @escaping (ApiPriceHistoryPeriod) -> Void,
+                   onPeriodsShown: (() -> Void)? = nil,
+                   periodHistory: ((ApiPriceHistoryPeriod) -> ApiPriceHistory?)? = nil,
                    onAnalyze: (() -> Void)?) {
         chartContainerView?.configure(token: token,
                                       showsTokenIcon: showsTokenIcon,
@@ -72,6 +74,8 @@ final class TokenChartCell: FirstRowCell {
                                       isHistoryRestored: isHistoryRestored,
                                       historyLoadingState: historyLoadingState,
                                       onPeriodChange: onPeriodChange,
+                                      onPeriodsShown: onPeriodsShown,
+                                      periodHistory: periodHistory,
                                       onAnalyze: onAnalyze)
     }
 

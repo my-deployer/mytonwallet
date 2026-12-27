@@ -1,5 +1,6 @@
 import { WHOLE_PART_DELIMITER } from '../config';
 import { Big } from '../lib/big.js';
+import { getAssetAmountFractionDigits } from './assetPrecision';
 import {
   formatCompactCurrency,
   formatCompactNumber,
@@ -170,7 +171,7 @@ describe('formatCurrencyExtended', () => {
 
   test('fiat currency', () => {
     expect(formatCurrencyExtended(100, '$')).toBe('+ $100');
-    expect(formatCurrencyExtended(-99.999, '₽')).toBe('− ₽99.99');
+    expect(formatCurrencyExtended(-99.999, '₽')).toBe('− 99.99 ₽');
   });
 
   test('suffix short symbol (Gram)', () => {
@@ -247,6 +248,24 @@ describe('formatSignedPercent', () => {
 
   test('leaves zero unsigned', () => {
     expect(formatSignedPercent(0)).toBe('0%');
+  });
+});
+
+describe('formatCurrency with the asset amount fraction digits', () => {
+  test.each([
+    ['5.3456', 0, '5.34 TKN'],
+    ['9.999', 0, '9.99 TKN'],
+    ['1.999', 0, '1.99 TKN'],
+    ['10.999', 0, '10 TKN'],
+    ['1234.5678', 0, `1${WHOLE_PART_DELIMITER}234 TKN`],
+    ['0.04567', 0, '0.045 TKN'],
+    ['5.3456', 1, '5.34 TKN'],
+    ['12.345', 1, '12.3 TKN'],
+    ['1.19786', 4, '1.1978 TKN'],
+    ['0.012345', 4, '0.01234 TKN'],
+    ['1234.56789', 4, `1${WHOLE_PART_DELIMITER}234.5678 TKN`],
+  ] as const)('cuts %s with precision %i down to %s', (amount, precision, expected) => {
+    expect(formatCurrency(amount, 'TKN', getAssetAmountFractionDigits({ precision }, amount))).toBe(expected);
   });
 });
 

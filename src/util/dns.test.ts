@@ -127,8 +127,8 @@ describe('getTelegramAvatarUrlFromDomain', () => {
     isGramWallet: boolean,
     run: (getTelegramAvatarUrlFromDomain: typeof import('./dns').getTelegramAvatarUrlFromDomain) => void,
   ) {
-    const previousIsGramWallet = process.env.IS_GRAM_WALLET;
-    process.env.IS_GRAM_WALLET = isGramWallet ? '1' : '0';
+    const previousIsGramWallet = process.env.IS_GRAMWALLET;
+    process.env.IS_GRAMWALLET = isGramWallet ? '1' : '0';
 
     try {
       await jest.isolateModulesAsync(async () => {
@@ -137,9 +137,9 @@ describe('getTelegramAvatarUrlFromDomain', () => {
       });
     } finally {
       if (previousIsGramWallet === undefined) {
-        delete process.env.IS_GRAM_WALLET;
+        delete process.env.IS_GRAMWALLET;
       } else {
-        process.env.IS_GRAM_WALLET = previousIsGramWallet;
+        process.env.IS_GRAMWALLET = previousIsGramWallet;
       }
     }
   }

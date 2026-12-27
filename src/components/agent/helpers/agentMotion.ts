@@ -20,6 +20,8 @@ export interface BezierCurve {
   y2: number;
 }
 
+/** The root of a chat, which `AgentConversationShell` renders */
+export const AGENT_CONVERSATION_SELECTOR = '[data-agent-conversation]';
 /** Telegram's curve, which the Agent's messages move on as on iOS */
 export const TELEGRAM_EASING = 'cubic-bezier(0.38, 0.7, 0.125, 1)';
 
@@ -94,13 +96,6 @@ export function getLayerRect(rect: MotionRect, layerRect: MotionRect): MotionRec
   return {
     left: rect.left - layerRect.left, top: rect.top - layerRect.top, width: rect.width, height: rect.height,
   };
-}
-
-/** The corners of a box styled with `style`: top left, top right, bottom right and bottom left */
-export function getBorderRadii(style: CSSStyleDeclaration) {
-  return [
-    style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius,
-  ];
 }
 
 /**

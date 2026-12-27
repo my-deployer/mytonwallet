@@ -1,7 +1,7 @@
 import React, { memo } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
-import type { ApiCardsInfo, ApiMwCardType, ApiTokenWithPrice } from '../../api/types';
+import type { ApiCardsInfo, ApiMyWalletCardType, ApiTokenWithPrice } from '../../api/types';
 import { MintCardState } from '../../global/types';
 
 import { selectCurrentAccountState, selectToken } from '../../global/selectors';
@@ -32,7 +32,7 @@ interface StateProps {
   isLoading?: boolean;
   state?: MintCardState;
   error?: string;
-  selectedCardType?: ApiMwCardType;
+  selectedCardType?: ApiMyWalletCardType;
   paymentToken?: ApiTokenWithPrice;
   paymentAmount?: bigint;
 }
@@ -80,6 +80,7 @@ function MintCardModal({
           isLoading={isLoading}
           submitLabel={lang('Confirm')}
           cancelLabel={lang('Cancel')}
+          hasSticker
           onAuthorize={handleAuthorize}
           onCancel={cancelMintCardConfirmation}
           onUpdate={clearMintCardError}
@@ -88,7 +89,7 @@ function MintCardModal({
           <TransactionBanner
             tokenIn={paymentToken}
             text={paymentText}
-            className={styles.mintCardBanner}
+            className={!getDoesUsePinPad() ? styles.mintCardBanner : undefined}
             textClassName={styles.mintCardBannerText}
             secondText={selectedCardName}
           />

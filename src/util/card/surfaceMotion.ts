@@ -1,3 +1,5 @@
+import type { Point } from '../spring';
+
 import { clamp } from '../math';
 
 const CARD_MOTION_SPEED = 1.55;
@@ -15,8 +17,6 @@ export const quintic = (v: number) => {
 
   return t * t * t * (t * (t * 6 - 15) + 10);
 };
-
-export type Point = [number, number];
 
 interface CardMotionClockSnapshot { waveTime: number; spotTime: number; boost: number }
 
@@ -85,18 +85,6 @@ export function createLightActivity() {
   };
 }
 
-export function spring(value: Point, velocity: Point, target: Point, rate: number, dt: number) {
-  // Exact step of a critically damped spring, so the frame rate does not change the path
-  const decay = Math.exp(-rate * dt);
-
-  for (let i = 0; i < 2; i++) {
-    const offset = value[i] - target[i];
-    const term = velocity[i] + rate * offset;
-    value[i] = target[i] + (offset + term * dt) * decay;
-    velocity[i] = (velocity[i] - rate * term * dt) * decay;
-  }
-}
-
 /** The light tilt follows the pointer and returns to the center without it */
 export function createSurfaceLight() {
   const tilt: Point = [0, 0];
@@ -111,8 +99,8 @@ export function createSurfaceLight() {
   };
 }
 
-/** Rotation of the Gram light in radians, turned by pressing the card off its center */
-export function getGramLightRotation(press: readonly number[], aspect: number) {
+/** Rotation of the Gram Wallet light in radians, turned by pressing the card off its center */
+export function getGramWalletLightRotation(press: readonly number[], aspect: number) {
   const turn = ((-aspect * press[0] + press[1]) * Math.PI) / 3;
 
   return Math.PI * Math.tanh(turn / Math.PI);

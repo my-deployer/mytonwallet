@@ -6,7 +6,7 @@ import type { ApiChain } from '../../api/types';
 import type { Theme } from '../../global/types';
 import { HardwareConnectState } from '../../global/types';
 
-import { IS_GRAM_WALLET } from '../../config';
+import { IS_GRAMWALLET } from '../../config';
 import buildClassName from '../../util/buildClassName';
 import { getChainTitle } from '../../util/chain';
 import getTestId from '../../util/getTestId';
@@ -31,10 +31,10 @@ import styles from './LedgerModal.module.scss';
 
 import ledgerDesktopSrc from '../../assets/ledger/desktop.png';
 import ledgerDesktopDarkSrc from '../../assets/ledger/desktop-dark.png';
-import gramLedgerDesktopSrc from '../../assets/ledger/gram-desktop.png';
-import gramLedgerDesktopDarkSrc from '../../assets/ledger/gram-desktop-dark.png';
-import gramLedgerMobileUsbSrc from '../../assets/ledger/gram-mobile-usb.png';
-import gramLedgerMobileUsbDarkSrc from '../../assets/ledger/gram-mobile-usb-dark.png';
+import gramwalletLedgerDesktopSrc from '../../assets/ledger/gramwallet-desktop.png';
+import gramwalletLedgerDesktopDarkSrc from '../../assets/ledger/gramwallet-desktop-dark.png';
+import gramwalletLedgerMobileUsbSrc from '../../assets/ledger/gramwallet-mobile-usb.png';
+import gramwalletLedgerMobileUsbDarkSrc from '../../assets/ledger/gramwallet-mobile-usb-dark.png';
 import ledgerMobileUsbSrc from '../../assets/ledger/mobile-usb.png';
 import ledgerMobileUsbDarkSrc from '../../assets/ledger/mobile-usb-dark.png';
 
@@ -62,9 +62,9 @@ const LEDGER_ICONS = {
   desktop: { light: ledgerDesktopSrc, dark: ledgerDesktopDarkSrc },
   mobileUsb: { light: ledgerMobileUsbSrc, dark: ledgerMobileUsbDarkSrc },
 };
-const GRAM_LEDGER_ICONS = {
-  desktop: { light: gramLedgerDesktopSrc, dark: gramLedgerDesktopDarkSrc },
-  mobileUsb: { light: gramLedgerMobileUsbSrc, dark: gramLedgerMobileUsbDarkSrc },
+const GRAMWALLET_LEDGER_ICONS = {
+  desktop: { light: gramwalletLedgerDesktopSrc, dark: gramwalletLedgerDesktopDarkSrc },
+  mobileUsb: { light: gramwalletLedgerMobileUsbSrc, dark: gramwalletLedgerMobileUsbDarkSrc },
 };
 
 function LedgerConnect({
@@ -179,7 +179,7 @@ function LedgerConnect({
 
   function getLedgerIconSrc() {
     const isDarkTheme = appTheme === 'dark';
-    const icons = IS_GRAM_WALLET ? GRAM_LEDGER_ICONS : LEDGER_ICONS;
+    const icons = IS_GRAMWALLET ? GRAMWALLET_LEDGER_ICONS : LEDGER_ICONS;
     const iconData = {
       desktop: isDarkTheme ? icons.desktop.dark : icons.desktop.light,
       mobileUsb: isDarkTheme ? icons.mobileUsb.dark : icons.mobileUsb.light,

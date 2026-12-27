@@ -7,7 +7,9 @@ import io.mywallet.app_air.walletcore.models.SwapType
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.IApiToken
 import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateRequest
+import io.mywallet.app_air.walletcore.moshi.MApiSwapRouteEstimateRequest
 import io.mywallet.app_air.walletcore.moshi.MDieselStatus
+import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.math.BigDecimal
 import java.math.BigInteger
 
@@ -122,6 +124,26 @@ data class SwapEstimateRequest private constructor(
                 nativeBalance = nativeBalanceForEstimate
             )
         }
+
+    val estimateRequestRoute: MApiSwapRouteEstimateRequest
+        get() = MApiSwapRouteEstimateRequest(
+            from = tokenToSend.tokenId,
+            to = tokenToReceive.tokenId,
+            fromAmount = CoinUtils.toDecimalString(amount, tokenToSend.decimals),
+            slippage = slippage,
+            nativeBalances = nativeBalances()
+        )
+
+    private fun nativeBalances(): Map<String, String> =
+        wallet.addressByChain.keys.mapNotNull { chain ->
+            val nativeTokenId =
+                MBlockchain.valueOfOrNull(chain)?.nativeTokenId ?: return@mapNotNull null
+            val balance = wallet.balances[nativeTokenId] ?: return@mapNotNull null
+            val decimals =
+                (wallet.assetsMap[nativeTokenId] ?: TokenStore.getToken(nativeTokenId))?.decimals
+                    ?: return@mapNotNull null
+            chain to CoinUtils.toDecimalString(balance, decimals)
+        }.toMap()
 
     companion object {
         fun create(

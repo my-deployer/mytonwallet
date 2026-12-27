@@ -14,49 +14,6 @@ import { EVM_CHAIN_IDS } from '../../../chains/evm/constants';
 export { EVM_CHAIN_IDS };
 
 // =============================================================================
-// CAIP (Chain Agnostic Improvement Proposal) Types
-// =============================================================================
-
-/**
- * CAIP-2 chain ID format (e.g., "eip155:1" for Ethereum mainnet).
- */
-export type CaipChainId = string;
-
-/**
- * CAIP-10 account ID format (e.g., "eip155:1:0x...").
- */
-export type CaipAccountId = string;
-
-/**
- * WalletConnect namespace definition.
- * Defines capabilities for a chain or chain family.
- */
-export interface WalletConnectNamespace {
-  /** CAIP-2 chain IDs (e.g., ["eip155:1", "eip155:137"]) */
-  chains?: CaipChainId[];
-  /** RPC methods the dApp wants to call */
-  methods: string[];
-  /** Events the dApp wants to receive */
-  events: string[];
-  /** CAIP-10 accounts (filled after connection approval) */
-  accounts?: CaipAccountId[];
-}
-
-/**
- * Namespace proposal from dApp during session_proposal.
- */
-export interface WalletConnectNamespaces {
-  /** EVM chains (Ethereum, Polygon, etc.) */
-  eip155?: WalletConnectNamespace;
-  /** Solana */
-  solana?: WalletConnectNamespace;
-  /** Cosmos */
-  cosmos?: WalletConnectNamespace;
-  /** Other namespaces */
-  [key: string]: WalletConnectNamespace | undefined;
-}
-
-// =============================================================================
 // WalletConnect Protocol Data
 // =============================================================================
 

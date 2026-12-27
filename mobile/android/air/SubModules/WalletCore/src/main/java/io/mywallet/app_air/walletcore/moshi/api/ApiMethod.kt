@@ -3,12 +3,14 @@ package io.mywallet.app_air.walletcore.moshi.api
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
+import io.mywallet.app_air.walletbasecontext.models.MBaseCurrency
 import io.mywallet.app_air.walletbasecontext.utils.MHistoryTimePeriod
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.api.ArgumentsBuilder
 import io.mywallet.app_air.walletcore.models.AccountMfa
+import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.models.MToken
 import io.mywallet.app_air.walletcore.models.MfaRecoveryState
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
@@ -20,13 +22,14 @@ import io.mywallet.app_air.walletcore.moshi.ApiDappTransfer
 import io.mywallet.app_air.walletcore.moshi.ApiForeignUnstakeDraft
 import io.mywallet.app_air.walletcore.moshi.ApiGroupedWalletVariant
 import io.mywallet.app_air.walletcore.moshi.ApiNft
-import io.mywallet.app_air.walletcore.moshi.ApiNotificationAddress
 import io.mywallet.app_air.walletcore.moshi.ApiPortfolioHistoryResponse
 import io.mywallet.app_air.walletcore.moshi.ApiPriceHistory
 import io.mywallet.app_air.walletcore.moshi.ApiSubWallet
 import io.mywallet.app_air.walletcore.moshi.ApiSubmitTransferResult
 import io.mywallet.app_air.walletcore.moshi.ApiSubmitTransfersResult
 import io.mywallet.app_air.walletcore.moshi.ApiTonConnectProof
+import io.mywallet.app_air.walletcore.moshi.ApiYearRecapAnswer
+import io.mywallet.app_air.walletcore.moshi.MApiAssetCorrelation
 import io.mywallet.app_air.walletcore.moshi.MApiCheckNftDraftOptions
 import io.mywallet.app_air.walletcore.moshi.MApiCheckStakeDraftResult
 import io.mywallet.app_air.walletcore.moshi.MApiCheckTransactionDraftOptions
@@ -41,19 +44,26 @@ import io.mywallet.app_air.walletcore.moshi.MApiGetAddressInfoResult
 import io.mywallet.app_air.walletcore.moshi.MApiLedgerAccountInfo
 import io.mywallet.app_air.walletcore.moshi.MApiMarketAssetsResponse
 import io.mywallet.app_air.walletcore.moshi.MApiOperation
+import io.mywallet.app_air.walletcore.moshi.MApiOperationWakeResult
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsActivityHistory
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsAssetDetail
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsBalanceDepositQuote
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsBalanceDepositResult
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsBalanceWithdrawal
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsDepositAsset
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsDraftRequest
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsFillReplay
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsFundingRequirements
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsLeverageEstimate
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsMarketSnapshot
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsOpenBudget
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsOpenOrder
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsOperation
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsQuote
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsSnapshot
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsWorstTrade
 import io.mywallet.app_air.walletcore.moshi.MApiReconcileActivityUpdateResult
 import io.mywallet.app_air.walletcore.moshi.MApiSubmitTransferOptions
 import io.mywallet.app_air.walletcore.moshi.MApiSwapBuildRequest
@@ -66,6 +76,9 @@ import io.mywallet.app_air.walletcore.moshi.MApiSwapDefaultsRequest
 import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateRequest
 import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateResponse
 import io.mywallet.app_air.walletcore.moshi.MApiSwapHistoryItem
+import io.mywallet.app_air.walletcore.moshi.MApiSwapRoundTrip
+import io.mywallet.app_air.walletcore.moshi.MApiSwapRouteEstimateRequest
+import io.mywallet.app_air.walletcore.moshi.MApiSwapRouteQuote
 import io.mywallet.app_air.walletcore.moshi.MApiSwapTransfer
 import io.mywallet.app_air.walletcore.moshi.MApiTokenDetails
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
@@ -182,6 +195,12 @@ abstract class ApiMethod<T> {
             override val arguments: String = ArgumentsBuilder().build()
         }
 
+        class SetBaseCurrency(currency: String) : ApiMethod<Unit>() {
+            override val name: String = "setBaseCurrency"
+            override val type: Type = Unit::class.java
+            override val arguments: String = ArgumentsBuilder().string(currency).build()
+        }
+
         class SetLangCode(langCode: String) : ApiMethod<Array<String>>() {
             override val name: String = "setLangCode"
             override val type: Type = Any::class.java
@@ -231,7 +250,8 @@ abstract class ApiMethod<T> {
                 // matching network's address (preventing a cross-network mismatch)
                 val addressByChain: Map<String, String>,
                 val theme: String,
-                val currency: String
+                val currency: String,
+                val buyUsdc: String? = null
             )
 
             @JsonClass(generateAdapter = true)
@@ -275,22 +295,6 @@ abstract class ApiMethod<T> {
 
     /* Auth */
     object Auth {
-        class RepairInvalidBip39TonAuthTokens : ApiMethod<Unit>() {
-            override val name: String = "repairInvalidBip39TonAuthTokens"
-            override val type: Type = Unit::class.java
-            override val arguments: String = ArgumentsBuilder()
-                .build()
-        }
-
-        class GetMultichainUpgradeCandidateIds(accountIds: List<String>) :
-            ApiMethod<Array<String>>() {
-            override val name: String = "getMultichainUpgradeCandidateIds"
-            override val type: Type = Array<String>::class.java
-            override val arguments: String = ArgumentsBuilder()
-                .jsArray(accountIds, String::class.java)
-                .build()
-        }
-
         class LoadAccountsWalletVersions(accountIds: List<String>) : ApiMethod<Unit>() {
             override val name: String = "loadAccountsWalletVersions"
             override val type: Type = Unit::class.java
@@ -299,13 +303,19 @@ abstract class ApiMethod<T> {
                 .build()
         }
 
-        class UpgradeMultichainAccounts(enclaveToken: String, accountIds: List<String>) :
-            ApiMethod<Unit>() {
-            override val name: String = "upgradeMultichainAccounts"
+        // The SDK picks the accounts and reads all their secrets for one use of the token
+        class RunSecretMigrations(enclaveToken: String) : ApiMethod<Unit>() {
+            override val name: String = "runSecretMigrations"
             override val type: Type = Unit::class.java
             override val arguments: String = ArgumentsBuilder()
                 .string(enclaveToken)
-                .jsArray(accountIds, String::class.java)
+                .build()
+        }
+
+        class SkipSecretMigrations : ApiMethod<Unit>() {
+            override val name: String = "skipSecretMigrations"
+            override val type: Type = Unit::class.java
+            override val arguments: String = ArgumentsBuilder()
                 .build()
         }
 
@@ -340,6 +350,37 @@ abstract class ApiMethod<T> {
             override val arguments: String = ArgumentsBuilder()
                 .string(network.value)
                 .jsObject(accountInfo, MApiLedgerAccountInfo::class.java)
+                .build()
+        }
+
+        /** Adds a wallet of the chain, picked from [GetLedgerWallets], to a Ledger account that lacks the chain */
+        class AddLedgerAccountChain(
+            accountId: String,
+            chain: MBlockchain,
+            wallet: MLedgerWalletInfo.WalletItem
+        ) : ApiMethod<AddLedgerAccountChain.Result>() {
+            @JsonClass(generateAdapter = true)
+            data class Result(val address: String)
+
+            override val name: String = "addLedgerAccountChain"
+            override val type: Type = Result::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .string(accountId)
+                .string(chain.name)
+                .jsObject(wallet, MLedgerWalletInfo.WalletItem::class.java)
+                .build()
+        }
+
+        /** The account's chains as the SDK stores them, which keep fields that the app's own copy may lack */
+        class FetchStoredAccountSummary(accountId: String) :
+            ApiMethod<FetchStoredAccountSummary.Result>() {
+            @JsonClass(generateAdapter = true)
+            data class Result(val byChain: Map<String, MAccount.AccountChain>)
+
+            override val name: String = "fetchStoredAccountSummary"
+            override val type: Type = Result::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .string(accountId)
                 .build()
         }
 
@@ -470,6 +511,19 @@ abstract class ApiMethod<T> {
             }
         }
 
+        /**
+         * Asks the backend for the recap of the account's [year], which it counts ahead of the request. All that a recap
+         * shows comes in this one answer.
+         */
+        class FetchYearRecap(accountId: String, year: Int) : ApiMethod<ApiYearRecapAnswer>() {
+            override val name: String = "fetchYearRecap"
+            override val type: Type = ApiYearRecapAnswer::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .string(accountId)
+                .number(year)
+                .build()
+        }
+
         class FetchTransactionById(options: Options) : ApiMethod<List<MApiTransaction>>() {
 
             @JsonClass(generateAdapter = true)
@@ -499,6 +553,14 @@ abstract class ApiMethod<T> {
                 .build()
         }
 
+        /** Answers once the token catalogue and the swap assets have loaded for the first time, or failed to */
+        class WaitDataPreload : ApiMethod<Unit>() {
+            override val name: String = "waitDataPreload"
+            override val type: Type = Unit::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .build()
+        }
+
         class BuildTokenId(chain: String, address: String) : ApiMethod<String>() {
             override val name: String = "buildTokenId"
             override val type: Type = String::class.java
@@ -508,12 +570,39 @@ abstract class ApiMethod<T> {
                 .build()
         }
 
+        /** Adds the token to the catalogue, which an update brings. An address of no token adds nothing. */
+        class ImportToken(accountId: String, chain: MBlockchain, tokenAddress: String) :
+            ApiMethod<Unit>() {
+            override val name: String = "importToken"
+            override val type: Type = Unit::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .string(accountId)
+                .string(chain.name)
+                .string(tokenAddress)
+                .build()
+        }
+
         class FetchTokenDetails(assets: List<String>) : ApiMethod<List<MApiTokenDetails>>() {
             override val name: String = "fetchTokenDetails"
             override val type: Type =
                 Types.newParameterizedType(List::class.java, MApiTokenDetails::class.java)
             override val arguments: String = ArgumentsBuilder()
                 .jsArray(assets, String::class.java)
+                .build()
+        }
+
+        class FetchCardAssetCorrelations(
+            accountId: String,
+            tokenId: String,
+            candidateTokenIds: List<String>
+        ) : ApiMethod<List<MApiAssetCorrelation>>() {
+            override val name: String = "fetchCardAssetCorrelations"
+            override val type: Type =
+                Types.newParameterizedType(List::class.java, MApiAssetCorrelation::class.java)
+            override val arguments: String = ArgumentsBuilder()
+                .string(accountId)
+                .string(tokenId)
+                .jsArray(candidateTokenIds, String::class.java)
                 .build()
         }
 
@@ -705,6 +794,14 @@ abstract class ApiMethod<T> {
                 .build()
         }
 
+        class FetchCardSwapRoundTrips(accountId: String, moshi: Moshi? = null) :
+            ApiMethod<List<MApiSwapRoundTrip>>() {
+            override val name: String = "fetchCardSwapRoundTrips"
+            override val type: Type =
+                Types.newParameterizedType(List::class.java, MApiSwapRoundTrip::class.java)
+            override val arguments: String = ArgumentsBuilder(moshi).string(accountId).build()
+        }
+
         class FetchSwaps(
             accountId: String,
             items: List<MApiFetchSwapItem>,
@@ -727,6 +824,43 @@ abstract class ApiMethod<T> {
                 .string(accountId)
                 .string(swapId)
                 .string(txHash)
+                .build()
+        }
+
+        /**
+         * Quotes a pair no provider quotes as a route of hops through native coins, for [MApiSwapRouteQuote.parse]. A
+         * pair with no route, or a wallet that can't take one, is refused with an `ApiError` whose `raw` names why in
+         * `error`, as an estimate is.
+         */
+        class SwapRouteEstimate(
+            accountId: String,
+            request: MApiSwapRouteEstimateRequest,
+            moshi: Moshi? = null
+        ) : ApiMethod<JSONObject>() {
+            override val name: String = "swapRouteEstimate"
+            override val type: Type = JSONObject::class.java
+            override val arguments: String = ArgumentsBuilder(moshi)
+                .string(accountId)
+                .jsObject(request, MApiSwapRouteEstimateRequest::class.java)
+                .build()
+        }
+
+        /**
+         * Starts a quoted route and returns once the backend follows it; progress arrives through `updateOperations`.
+         * The SDK keeps [enclaveToken] for the hops after the first, so the caller releases it only when this throws.
+         */
+        class SwapRouteStart(
+            accountId: String,
+            enclaveToken: String,
+            quote: MApiSwapRouteQuote,
+            moshi: Moshi? = null
+        ) : ApiMethod<MApiOperation>() {
+            override val name: String = "swapRouteStart"
+            override val type: Type = MApiOperation::class.java
+            override val arguments: String = ArgumentsBuilder(moshi)
+                .string(accountId)
+                .string(enclaveToken)
+                .jsonObject(quote.raw)
                 .build()
         }
 
@@ -1263,11 +1397,52 @@ abstract class ApiMethod<T> {
 
     /* Nft */
     object Nft {
-        class FetchNftByAddress(network: MBlockchainNetwork, nftAddress: String) :
-            ApiMethod<ApiNft?>() {
+        class RecordWalletCardHomeVisit(accountId: String) : ApiMethod<ApiWalletCardVisit>() {
+            override val name: String = "recordWalletCardHomeVisit"
+            override val type: Type = ApiWalletCardVisit::class.java
+            override val arguments: String = ArgumentsBuilder().string(accountId).build()
+        }
+
+        class GetWalletCardEffects(accountId: String) : ApiMethod<List<ApiWalletCardEffect>>() {
+            override val name: String = "getWalletCardEffects"
+            override val type: Type =
+                Types.newParameterizedType(List::class.java, ApiWalletCardEffect::class.java)
+            override val arguments: String = ArgumentsBuilder().string(accountId).build()
+        }
+
+        class ChangeWalletCard(
+            accountId: String,
+            ownerAddress: String,
+            action: String,
+            nftAddress: String?,
+            isPublic: Boolean? = null
+        ) : ApiMethod<Boolean>() {
+            @JsonClass(generateAdapter = true)
+            data class Change(
+                val ownerAddress: String,
+                val action: String,
+                val nftAddress: String?,
+                val isPublic: Boolean?
+            )
+
+            override val name: String = "changeWalletCard"
+            override val type: Type = Boolean::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .string(accountId)
+                .jsObject(Change(ownerAddress, action, nftAddress, isPublic), Change::class.java)
+                .build()
+        }
+
+        class FetchNftByAddress(
+            chain: MBlockchain,
+            network: MBlockchainNetwork,
+            nftAddress: String,
+            moshi: Moshi? = null
+        ) : ApiMethod<ApiNft?>() {
             override val name: String = "fetchNftByAddress"
             override val type: Type = ApiNft::class.java
-            override val arguments: String = ArgumentsBuilder()
+            override val arguments: String = ArgumentsBuilder(moshi)
+                .string(chain.name)
                 .string(network.value)
                 .string(nftAddress)
                 .build()
@@ -1353,15 +1528,27 @@ abstract class ApiMethod<T> {
 
     /* Perps */
     object Perps {
-        /** [forceAssets] reads the market catalogue, with its mark prices, again instead of the SDK's copy. */
-        class GetSnapshot(accountId: String, langCode: String?, forceAssets: Boolean = false) :
-            ApiMethod<MApiPerpsSnapshot>() {
+        /**
+         * [forceAssets] reads the market catalogue, with its mark prices, again instead of the SDK's copy.
+         * [isFresh] reads the positions anew, sharing no read that started before, such as a preview's.
+         */
+        class GetSnapshot(
+            accountId: String,
+            langCode: String?,
+            forceAssets: Boolean = false,
+            isFresh: Boolean = false
+        ) : ApiMethod<MApiPerpsSnapshot>() {
             override val name: String = "perpsGetSnapshot"
             override val type: Type = MApiPerpsSnapshot::class.java
             override val arguments: String = ArgumentsBuilder()
                 .string(accountId)
                 .string(langCode)
-                .jsonObject(JSONObject().apply { if (forceAssets) put("forceAssets", true) })
+                .jsonObject(
+                    JSONObject().apply {
+                        if (forceAssets) put("forceAssets", true)
+                        if (isFresh) put("positionSource", "fresh")
+                    }
+                )
                 .build()
         }
 
@@ -1387,11 +1574,13 @@ abstract class ApiMethod<T> {
                 .build()
         }
 
-        class GetMarketSnapshot(langCode: String?) : ApiMethod<MApiPerpsMarketSnapshot>() {
+        class GetMarketSnapshot(langCode: String?, force: Boolean = false) :
+            ApiMethod<MApiPerpsMarketSnapshot>() {
             override val name: String = "perpsGetMarketSnapshot"
             override val type: Type = MApiPerpsMarketSnapshot::class.java
             override val arguments: String = ArgumentsBuilder()
                 .string(langCode)
+                .jsonObject(JSONObject().apply { if (force) put("force", true) })
                 .build()
         }
 
@@ -1408,29 +1597,78 @@ abstract class ApiMethod<T> {
                 .build()
         }
 
+        class GetTradeReplay(accountId: String, activityId: String, cursor: String? = null) :
+            ApiMethod<MApiPerpsFillReplay?>() {
+            override val name: String = "perpsGetTradeReplay"
+            override val type: Type = MApiPerpsFillReplay::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .string(accountId)
+                .string(activityId)
+                .apply { if (cursor != null) string(cursor) }
+                .build()
+        }
+
+        private fun historyPage(cursor: String?, marginCursor: String?, asset: String? = null) =
+            JSONObject().put("cursor", cursor).apply {
+                if (cursor == null || marginCursor != null) put("marginTopUpLimit", 20)
+                put("marginTopUpCursor", marginCursor)
+                put("marginTopUpAsset", asset)
+            }
+
         /** A page of activity, newest first; without a cursor, the latest one. */
         class GetActivityHistory(
             accountId: String,
             cursor: String? = null,
-            usePublicApi: Boolean = false
+            usePublicApi: Boolean = false,
+            marginCursor: String? = null,
+            marginAsset: String? = null
         ) : ApiMethod<MApiPerpsActivityHistory>() {
             override val name: String = "perpsGetActivityHistory"
             override val type: Type = MApiPerpsActivityHistory::class.java
             override val arguments: String = ArgumentsBuilder()
                 .string(accountId)
-                .jsonObject(JSONObject().put("cursor", cursor))
+                .jsonObject(historyPage(cursor, marginCursor, marginAsset))
                 .apply { if (usePublicApi) string("public") }
                 .build()
         }
 
-        class GetAssetDetail(accountId: String, assetId: String) :
-            ApiMethod<MApiPerpsAssetDetail>() {
+        /**
+         * The account's trades of one market, from their [cursor] on, the newest without one, with the margin added to
+         * its positions from [marginCursor] on
+         */
+        class GetAssetDetail(
+            accountId: String,
+            assetId: String,
+            cursor: String? = null,
+            marginCursor: String? = null
+        ) : ApiMethod<MApiPerpsAssetDetail>() {
             override val name: String = "perpsGetAssetDetail"
             override val type: Type = MApiPerpsAssetDetail::class.java
             override val arguments: String = ArgumentsBuilder()
                 .string(accountId)
                 .string(assetId)
+                .jsonObject(historyPage(cursor, marginCursor))
                 .build()
+        }
+
+        class GetCardLiquidations(accountId: String, assetId: String, side: MApiPerpsSide) :
+            ApiMethod<List<MApiPerpsLeverageEstimate>>() {
+            override val name: String = "perpsGetCardLiquidations"
+            override val type: Type = Types.newParameterizedType(
+                List::class.java,
+                MApiPerpsLeverageEstimate::class.java
+            )
+            override val arguments: String = ArgumentsBuilder()
+                .string(accountId)
+                .string(assetId)
+                .jsObject(side, MApiPerpsSide::class.java)
+                .build()
+        }
+
+        class GetWorstTrade(accountId: String) : ApiMethod<MApiPerpsWorstTrade?>() {
+            override val name: String = "perpsGetWorstTrade"
+            override val type: Type = MApiPerpsWorstTrade::class.java
+            override val arguments: String = ArgumentsBuilder().string(accountId).build()
         }
 
         class GetLeverageEstimate(accountId: String, draft: MApiPerpsDraftRequest) :
@@ -1454,13 +1692,20 @@ abstract class ApiMethod<T> {
                 .build()
         }
 
-        class PrepareOrder(accountId: String, draft: MApiPerpsDraftRequest) :
-            ApiMethod<MApiPerpsQuote>() {
+        /** [confirmedQuoteId] is the expired quote whose confirmation this one renews. */
+        class PrepareOrder(
+            accountId: String,
+            draft: MApiPerpsDraftRequest,
+            confirmedQuoteId: String? = null
+        ) : ApiMethod<MApiPerpsQuote>() {
             override val name: String = "perpsPrepareOrder"
             override val type: Type = MApiPerpsQuote::class.java
             override val arguments: String = ArgumentsBuilder()
                 .string(accountId)
                 .jsObject(draft, MApiPerpsDraftRequest::class.java)
+                .apply {
+                    if (confirmedQuoteId != null) string(confirmedQuoteId).boolean(true)
+                }
                 .build()
         }
 
@@ -1474,9 +1719,23 @@ abstract class ApiMethod<T> {
             override val arguments: String = ArgumentsBuilder().build()
         }
 
+        class GetOpenBudget(accountId: String, draft: MApiPerpsDraftRequest) :
+            ApiMethod<MApiPerpsOpenBudget>() {
+            override val name = "perpsGetOpenBudget"
+            override val type: Type = MApiPerpsOpenBudget::class.java
+            override val arguments = ArgumentsBuilder()
+                .string(accountId)
+                .jsObject(draft, MApiPerpsDraftRequest::class.java)
+                .build()
+        }
+
         class PreviewOrder(accountId: String, draft: MApiPerpsDraftRequest) :
             ApiMethod<MApiPerpsQuote>() {
-            override val name: String = "perpsPreviewOrder"
+            override val name: String = if (draft.amountIncludesFees == true) {
+                "perpsPreviewOpen"
+            } else {
+                "perpsPreviewOrder"
+            }
             override val type: Type = MApiPerpsQuote::class.java
             override val arguments: String = ArgumentsBuilder()
                 .string(accountId)
@@ -1508,6 +1767,41 @@ abstract class ApiMethod<T> {
             override val arguments: String = ArgumentsBuilder()
                 .string(accountId)
                 .string(operationId)
+                .build()
+        }
+
+        class PrepareBalanceDeposit(
+            accountId: String,
+            amount: String,
+            token: MToken,
+            isFirm: Boolean
+        ) : ApiMethod<MApiPerpsBalanceDepositQuote>() {
+            override val name = "perpsPrepareBalanceDeposit"
+            override val type: Type = MApiPerpsBalanceDepositQuote::class.java
+            override val arguments = ArgumentsBuilder()
+                .string(accountId)
+                .string(amount)
+                .jsonObject(
+                    JSONObject().apply {
+                        put("tokenId", token.tokenId)
+                        put("chain", token.chain)
+                        put("tokenAddress", token.tokenAddress)
+                        put("symbol", token.symbol)
+                        put("decimals", token.decimals)
+                    }
+                )
+                .boolean(isFirm)
+                .build()
+        }
+
+        class SubmitBalanceDeposit(accountId: String, enclaveToken: String, quoteId: String) :
+            ApiMethod<MApiPerpsBalanceDepositResult>() {
+            override val name = "perpsSubmitBalanceDeposit"
+            override val type: Type = MApiPerpsBalanceDepositResult::class.java
+            override val arguments = ArgumentsBuilder()
+                .string(accountId)
+                .string(enclaveToken)
+                .string(quoteId)
                 .build()
         }
 
@@ -1597,6 +1891,57 @@ abstract class ApiMethod<T> {
             override val type: Type = Unit::class.java
             override val arguments: String = ArgumentsBuilder()
                 .string(id)
+                .build()
+        }
+
+        /**
+         * The device's push token, where the backend wakes the app for the operations that start from now on. The SDK
+         * holds it in memory only.
+         */
+        class SetWakeTarget(token: String) : ApiMethod<Unit>() {
+            override val name = "setOperationWakeTarget"
+            override val type: Type = Unit::class.java
+            override val arguments = ArgumentsBuilder()
+                .jsonObject(JSONObject().put("token", token).put("platform", "android"))
+                .build()
+        }
+
+        /**
+         * Handles the push that woke the app for an operation: the SDK takes its ready step if it can, and tells the
+         * backend whether it does. No step starts past [deadlineAt], in epoch milliseconds, when the wake ends.
+         */
+        class Wake(id: String, deadlineAt: Long) : ApiMethod<MApiOperationWakeResult>() {
+            override val name = "operationsWake"
+            override val type: Type = MApiOperationWakeResult::class.java
+            override val arguments = ArgumentsBuilder()
+                .string(id)
+                .number(deadlineAt)
+                .build()
+        }
+
+        /**
+         * Tells the backend that FCM delivered the push that woke the app with less priority than it was sent with, so
+         * the backend asks the user at once, now and for a while after
+         */
+        class ReportDeprioritizedWake(id: String) : ApiMethod<Unit>() {
+            override val name = "operationsWakeReport"
+            override val type: Type = Unit::class.java
+            override val arguments = ArgumentsBuilder()
+                .string(id)
+                .string("deprioritized")
+                .build()
+        }
+
+        /**
+         * Tells the backend that the app may not take the step a push woke it for, as while the app is locked, so the
+         * backend asks the user at once
+         */
+        class ReportUnableWake(id: String) : ApiMethod<Unit>() {
+            override val name = "operationsWakeReport"
+            override val type: Type = Unit::class.java
+            override val arguments = ArgumentsBuilder()
+                .string(id)
+                .string("unable")
                 .build()
         }
     }
@@ -1748,8 +2093,12 @@ abstract class ApiMethod<T> {
             @JsonClass(generateAdapter = true)
             data class Props(
                 val userToken: String,
-                val addresses: List<ApiNotificationAddress>,
+                val accountIds: List<String>,
                 val langCode: String,
+                val accountTitles: Map<String, String>,
+                val preferencesByAccountId: Map<String, Map<String, Boolean>>,
+                val isMarketingEnabled: Boolean,
+                val replaceAll: Boolean = true,
                 val platform: String = "android"
             )
 
@@ -1774,7 +2123,9 @@ abstract class ApiMethod<T> {
                 // A request stored without a minute was applied on the hour
                 val digestMinute: Int = 0,
                 val timeZone: String,
-                val platform: String = "android"
+                val platform: String = "android",
+                val installationKey: String? = null,
+                val supportsNewsChannel: Boolean = false
             )
 
             override val name = "setNewsNotifications"
@@ -1782,10 +2133,54 @@ abstract class ApiMethod<T> {
             override val arguments = builder.jsObject(props, Props::class.java).build()
         }
 
+        class EnrollNewsExperiment(props: Props) : ApiMethod<JSONObject>() {
+            @JsonClass(generateAdapter = true)
+            data class Props(
+                val installationKey: String,
+                val userToken: String,
+                val previousUserToken: String?,
+                val langCode: String,
+                val digestHour: Int,
+                val digestMinute: Int,
+                val timeZone: String,
+                val isNewInstallation: Boolean,
+                val hasExplicitChoice: Boolean,
+                val permissionStatus: String,
+                val newsChannelEnabled: Boolean,
+                val supportsNewsChannel: Boolean,
+                val platform: String = "android"
+            )
+
+            override val name = "enrollNewsExperiment"
+            override val type: Type = JSONObject::class.java
+            override val arguments = ArgumentsBuilder().jsObject(props, Props::class.java).build()
+        }
+
+        class ReportNewsExperimentEvents(props: Props) : ApiMethod<JSONObject>() {
+            @JsonClass(generateAdapter = true)
+            data class Event(
+                val kind: String,
+                val observedAt: Long,
+                val deliveryId: String? = null,
+                val digestId: String? = null
+            )
+
+            @JsonClass(generateAdapter = true)
+            data class Props(
+                val installationKey: String,
+                val userToken: String,
+                val events: List<Event>
+            )
+
+            override val name = "reportNewsExperimentEvents"
+            override val type: Type = JSONObject::class.java
+            override val arguments = ArgumentsBuilder().jsObject(props, Props::class.java).build()
+        }
+
         class UnsubscribeNotifications(props: Props) : ApiMethod<Any>() {
 
             @JsonClass(generateAdapter = true)
-            data class Props(val userToken: String, val addresses: List<ApiNotificationAddress>)
+            data class Props(val userToken: String, val accountIds: List<String>)
 
             override val name: String = "unsubscribeNotifications"
             override val type: Type = Any::class.java
@@ -1964,6 +2359,41 @@ abstract class ApiMethod<T> {
             override val arguments = ArgumentsBuilder().string(url).build()
         }
 
+        @JsonClass(generateAdapter = true)
+        data class DictationUpdate(val text: String, val needsFile: Boolean)
+
+        class StartDictation(id: String, lang: String) : ApiMethod<String>() {
+            override val name = "startDictation"
+            override val type: Type = String::class.java
+            override val arguments = ArgumentsBuilder().string(id).string(lang).build()
+        }
+
+        class FinishDictation(id: String) : ApiMethod<DictationUpdate>() {
+            override val name = "finishDictation"
+            override val type: Type = DictationUpdate::class.java
+            override val arguments = ArgumentsBuilder().string(id).build()
+        }
+
+        class CancelDictation(id: String) : ApiMethod<Boolean>() {
+            override val name = "cancelDictation"
+            override val type: Type = Boolean::class.java
+            override val arguments = ArgumentsBuilder().string(id).build()
+        }
+
+        class SubmitDictationFile(id: String, audio: String) :
+            ApiMethod<AgentV2MutationResult<AgentV2TranscriptionResponse>>() {
+            override val name = "submitDictationFile"
+            override val type: Type = mutationType(AgentV2TranscriptionResponse::class.java)
+            override val arguments by lazy {
+                ArgumentsBuilder().string(id)
+                    .jsObject(
+                        AgentV2TranscriptionRequest(audio),
+                        AgentV2TranscriptionRequest::class.java
+                    )
+                    .build()
+            }
+        }
+
         class GetConsent : ApiMethod<Boolean>() {
             override val name = "getAgentV2Consent"
             override val type: Type = Boolean::class.java
@@ -1992,11 +2422,17 @@ abstract class ApiMethod<T> {
         }
 
         /** The device's push token, to which support pushes its replies once a support request of the user is open */
-        class SetSupportPushToken(token: String) : ApiMethod<Unit>() {
+        class SetSupportPushToken(token: String?) : ApiMethod<Unit>() {
             override val name = "setAgentV2SupportPushToken"
             override val type: Type = Unit::class.java
             override val arguments = ArgumentsBuilder()
-                .jsonObject(JSONObject().put("platform", "android").put("token", token))
+                .apply {
+                    if (token !=
+                        null
+                    ) {
+                        jsonObject(JSONObject().put("platform", "android").put("token", token))
+                    }
+                }
                 .build()
         }
 

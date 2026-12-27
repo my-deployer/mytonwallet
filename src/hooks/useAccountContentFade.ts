@@ -20,7 +20,7 @@ let lastContentKey: string | undefined;
 // Teact patches the DOM in a later frame, so the previous account and its palette are still on screen here.
 // `safeExec` keeps a failed snapshot from stopping the other global callbacks.
 addCallback((global: GlobalState) => {
-  const contentKey = getAccountContentKey(selectCurrentAccountId(global), selectIsCurrentWalletLoading(global));
+  const contentKey = getAccountContentKey(selectIsCurrentWalletLoading(global), selectCurrentAccountId(global));
   if (contentKey === lastContentKey) return;
 
   lastContentKey = contentKey;
@@ -28,8 +28,8 @@ addCallback((global: GlobalState) => {
 });
 
 /** The content of the wallet screen changes with the account and once more when the wallet skeleton gives way */
-export function getAccountContentKey(accountId?: string, isWalletLoading?: boolean) {
-  return `${accountId}:${Boolean(isWalletLoading)}`;
+export function getAccountContentKey(isWalletLoading: boolean, accountId?: string) {
+  return `${accountId}:${isWalletLoading}`;
 }
 
 /**
@@ -37,7 +37,7 @@ export function getAccountContentKey(accountId?: string, isWalletLoading?: boole
  * `contentKey` comes from `getAccountContentKey`. Every region takes it, as the crossfade starts only once each
  * captured region plays.
  */
-export default function useAccountContentFade(contentKey?: string, isDisabled = false) {
+export default function useAccountContentFade(contentKey: string, isDisabled = false) {
   const ref = useRef<HTMLDivElement>();
   const registered = useRef<HTMLElement>();
   const unregister = useRef<NoneToVoidFunction>();

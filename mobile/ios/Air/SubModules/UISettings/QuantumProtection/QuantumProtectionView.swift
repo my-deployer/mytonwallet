@@ -123,7 +123,6 @@ private struct WatchKey: Equatable {
 struct QuantumProtectionView: View {
 
     let accountContext: AccountContext
-    var isOpenedFromBanner = false
     /// How far `maxContentWidth` moves the content in on each side
     var columnSideInset: CGFloat = 0
 
@@ -176,7 +175,7 @@ struct QuantumProtectionView: View {
 
     var body: some View {
         WithPerceptionTracking {
-            InsetList(topPadding: 8, spacing: 16) {
+            InsetList(topPadding: 8, spacing: displayStage == .before ? 0 : 16) {
                 hero
                 Group {
                     switch displayStage {
@@ -271,6 +270,7 @@ struct QuantumProtectionView: View {
                 .textStyle(.screenTitle, scaling: .dynamic)
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("quantum_protection_title")
                 .padding(.bottom, 8)
                 .id(displayStage)
                 .transition(stageTransition(order: 0))
@@ -356,7 +356,7 @@ struct QuantumProtectionView: View {
 
     private var factsCard: some View {
         InsetSection(addDividers: false) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(FACTS, id: \.key) { fact in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Image(systemName: fact.symbol)
@@ -372,7 +372,7 @@ struct QuantumProtectionView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
-            .padding(.vertical, 18)
+            .padding(.vertical, 10)
             InsetDivider()
             feeRow
         }
@@ -385,6 +385,7 @@ struct QuantumProtectionView: View {
                     .textStyle(.body, scaling: .dynamic)
                 Spacer(minLength: 0)
                 feeValue
+                    .accessibilityIdentifier("quantum_protection_fee")
             }
             if case .noFunds = estimate, displayStage == .before, neededBalanceText == nil {
                 Label(lang("$qp_no_funds"), systemImage: "exclamationmark.circle")
@@ -547,6 +548,7 @@ struct QuantumProtectionView: View {
                         Text(lang("Copy")).textStyle(.supporting, scaling: .dynamic).foregroundStyle(.tint)
                     }
                 }
+                .accessibilityIdentifier("quantum_protection_record_hash")
             }
             linkRow("$qp_history", symbol: nil, action: onShowTransaction)
             linkRow("View on Explorer", symbol: "arrow.up.right", action: onExplorer)
@@ -564,6 +566,7 @@ struct QuantumProtectionView: View {
                     .foregroundStyle(Color.air.error)
                     .multilineTextAlignment(.trailing)
                     .lineLimit(REASON_LINE_LIMIT)
+                    .accessibilityIdentifier("quantum_protection_reason")
             }
             feeRow
         }
@@ -600,19 +603,29 @@ struct QuantumProtectionView: View {
 
     private var notes: some View {
         VStack(spacing: 4) {
-            if displayStage == .before || displayStage == .failed || displayStage == .ready {
-                QuantumProtectionArticleLink()
-                    .transition(stageTransition(order: 3))
+            if displayStage == .failed || displayStage == .ready {
+                articleLink
             }
         }
         .padding(.top, 8)
         .padding(.horizontal, 34)
     }
 
+    private var articleLink: some View {
+        QuantumProtectionArticleLink()
+            .transition(stageTransition(order: 3))
+    }
+
     // MARK: - Action bar
 
     private var actionBar: some View {
         VStack(spacing: 0) {
+            if displayStage == .before {
+                articleLink
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .padding(.horizontal, 16)
+            }
             if displayStage == .failed && failure?.canRetry == false {
                 barButton(lang("Close"), id: "quantum_protection_done", action: onDone)
                     .transition(stageTransition(order: 3, from: .bottom))
@@ -624,6 +637,7 @@ struct QuantumProtectionView: View {
                     .transition(stageTransition(order: 3, from: .bottom))
             }
         }
+        .background(Color.air.groupedBackground)
     }
 
     private var hasAction: Bool {
@@ -652,18 +666,10 @@ struct QuantumProtectionView: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 16)
-        .background(Color.air.groupedBackground)
     }
 
     private func onDone() {
-        let navigationController = topWViewController()?.navigationController
-        guard isOpenedFromBanner else {
-            navigationController?.popViewController(animated: true)
-            return
-        }
-        // The banner opens the screen inside Settings, so Done leaves Settings at its root and returns to Home
-        navigationController?.popToRootViewController(animated: false)
-        AppActions.showHome(popToRoot: true)
+        topWViewController()?.navigationController?.popViewController(animated: true)
     }
 
     /// An empty wallet cannot pay any fee, so the button does not wait for the estimate to say so

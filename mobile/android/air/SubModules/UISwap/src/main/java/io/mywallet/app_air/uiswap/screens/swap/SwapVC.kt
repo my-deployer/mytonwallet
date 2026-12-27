@@ -16,7 +16,6 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.Toast
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.MATCH_CONSTRAINT
 import androidx.core.view.isGone
@@ -31,6 +30,7 @@ import io.mywallet.app_air.uicomponents.base.WViewControllerWithModelStore
 import io.mywallet.app_air.uicomponents.base.showAlert
 import io.mywallet.app_air.uicomponents.commonViews.AccountSelectorView
 import io.mywallet.app_air.uicomponents.commonViews.ReversedCornerViewUpsideDown
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastOverlay
 import io.mywallet.app_air.uicomponents.extensions.collectFlow
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.exactly
@@ -40,6 +40,7 @@ import io.mywallet.app_air.uicomponents.extensions.unspecified
 import io.mywallet.app_air.uicomponents.helpers.DieselAuthorizationHelpers
 import io.mywallet.app_air.uicomponents.helpers.HapticType
 import io.mywallet.app_air.uicomponents.helpers.Haptics
+import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.uicomponents.viewControllers.selector.TokenSelectorVC
 import io.mywallet.app_air.uicomponents.viewControllers.selector.cells.TokenSelectorCell
 import io.mywallet.app_air.uicomponents.widgets.ExpandableFrameLayout
@@ -56,6 +57,7 @@ import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeVi
 import io.mywallet.app_air.uiswap.screens.cex.SwapSendAddressOutputVC
 import io.mywallet.app_air.uiswap.screens.cex.receiveAddressInput.SwapReceiveAddressInputVC
 import io.mywallet.app_air.uiswap.screens.swap.models.SwapDetailsVisibility
+import io.mywallet.app_air.uiswap.screens.swap.models.SwapEstimateResponse
 import io.mywallet.app_air.uiswap.screens.swap.models.SwapHint
 import io.mywallet.app_air.uiswap.screens.swap.views.SwapAssetInputView
 import io.mywallet.app_air.uiswap.screens.swap.views.SwapEstimateDebugSummaryView
@@ -76,10 +78,12 @@ import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
 import io.mywallet.app_air.walletcore.models.MAccount
+import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.AccountStore
+import java.math.BigDecimal
 import java.math.BigInteger
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -91,7 +95,7 @@ class SwapVC(
     context: Context,
     defaultSendingToken: MApiSwapAsset? = null,
     defaultReceivingToken: MApiSwapAsset? = null,
-    amountIn: Double? = null,
+    amountIn: BigDecimal? = null,
     amountOut: Double? = null,
     private val isAccountSwitchable: Boolean = true,
     /** A line under the amounts that says why this swap was opened */
@@ -372,18 +376,18 @@ class SwapVC(
         receiveAmount.amountEditText.setOnClickListener {
             if (!receiveAmount.amountEditText.isFocusable) {
                 Haptics.play(context, HapticType.LIGHT_TAP)
-                Toast.makeText(
-                    context,
-                    LocaleController.getString($$"$swap_reverse_prohibited"),
-                    Toast.LENGTH_SHORT
-                ).show()
+                ToastHelper.show(context, LocaleController.getString($$"$swap_reverse_prohibited"))
             }
         }
 
         collectFlow(swapViewModel.uiInputStateFlow) {
+            // `setAsset` trims the amount to the token's decimals, and in the estimate field that is not user input
+            ignoreTextChanges = it.reverse
             sendAmount.setAsset(it.tokenToSend)
-            sendAmount.setBalance(it.tokenToSendMaxAmount)
+            ignoreTextChanges = !it.reverse
             receiveAmount.setAsset(it.tokenToReceive)
+            ignoreTextChanges = false
+            sendAmount.setBalance(it.tokenToSendMaxAmount)
             if (it.isCex && receiveAmount.amountEditText.isFocused) {
                 sendAmount.amountEditText.requestFocus()
             }
@@ -422,7 +426,7 @@ class SwapVC(
 
         collectFlow(swapViewModel.simulatedSwapFlow) { est ->
             if (est?.shouldShowPriceImpactWarning == true) {
-                alertView.text = priceImpactWarningMessage(est.dex?.impact)
+                alertView.text = priceImpactWarningMessage(est.impact)
                 animateIn(alertView, ViewConstants.GAP.dp)
             } else {
                 animateOut(alertView)
@@ -571,7 +575,8 @@ class SwapVC(
                         setOnAssetSelectListener { asset ->
                             if (event.mode == SwapViewModel.Mode.SEND) {
                                 swapViewModel.setTokenToSend(asset)
-                            } else {
+                            } else if (asset.tokenId != swapViewModel.tokenToReceive?.tokenId) {
+                                // Picking the buy token again keeps the amounts, the mode and the quote on screen
                                 estLayout.setEstimated(null, toToken = asset)
                                 swapViewModel.setTokenToReceive(asset)
                             }
@@ -606,6 +611,7 @@ class SwapVC(
                         event.estimate.fromAmount,
                         event.estimate.toAmount,
                         event.cex.payinAddress,
+                        event.cex.payinExtraId,
                         event.cex.transactionId,
                         event.response.swap.cexLabel ?: event.estimate.cex?.cexLabel,
                         event.response.swap.cex?.providerName,
@@ -622,7 +628,7 @@ class SwapVC(
                 if (event.request.shouldShowPriceImpactWarning) {
                     showAlert(
                         title = LocaleController.getString("Warning"),
-                        text = priceImpactWarningMessage(event.request.dex?.impact),
+                        text = priceImpactWarningMessage(event.request.impact),
                         button = LocaleController.getString("Trade"),
                         buttonPressed = {
                             showConfirm(event)
@@ -642,33 +648,7 @@ class SwapVC(
                     if (isSwapDone) return
                     isSwapDone = true
                     onSwapSent?.invoke()
-                    if (window?.topNavigationController != navigationController) {
-                        window?.dismissNav(navigationController)
-                        return
-                    }
-                    window?.dismissLastNav {
-                        event.activity?.let { activity ->
-                            val accountId = displayedAccount.accountId
-                            if (accountId != null) {
-                                WalletCore.notifyEvent(
-                                    WalletEvent.OpenActivity(
-                                        accountId,
-                                        activity,
-                                        if (event.isOnchain) {
-                                            LocaleController.getString("Swapped")
-                                        } else {
-                                            null
-                                        }
-                                    )
-                                )
-                            } else {
-                                Logger.e(
-                                    Logger.LogTag.SWAP,
-                                    "Swap activity could not be opened: displayed account is missing"
-                                )
-                            }
-                        }
-                    }
+                    finishWithSuccessToast(event)
                 } else {
                     if (isAutoConfirmSubmitting) {
                         isAutoConfirmSubmitting = false
@@ -694,11 +674,29 @@ class SwapVC(
                 }
                 presentMfaConfirm(event)
             }
+
+            is SwapViewModel.Event.SwapRouteStarted -> {
+                if (isSwapDone) return
+                isSwapDone = true
+                confirmedSwap?.let { finishSwapRouteStart(it, event.operationId) }
+                    ?: navigationController?.let { window?.dismissNav(it) }
+            }
+
+            is SwapViewModel.Event.SwapRouteFailed -> {
+                if (navigationController?.viewControllers?.lastOrNull() is PasscodeConfirmVC) {
+                    pop()
+                }
+                showAlert(
+                    LocaleController.getString("Error"),
+                    event.message ?: MBridgeError.Type.UNKNOWN.toLocalized
+                )
+            }
         }
     }
 
     private fun presentMfaConfirm(event: SwapViewModel.Event.MfaRequested) {
         val from = event.estimate.request.tokenToSend
+        val to = event.estimate.request.tokenToReceive
         val chipText = event.estimate.summaryFmt
         val swapId = event.swapId
         val accountId = AccountStore.activeAccountId
@@ -707,6 +705,13 @@ class SwapVC(
             requestHash = event.requestHash,
             chip = io.mywallet.app_air.uicomponents.viewControllers
                 .MfaActionConfirmVC.Chip(leading = from, text = chipText),
+            successToast = SwapConfirmView.successToast(
+                from,
+                to,
+                event.estimate.fromAmount,
+                event.estimate.toAmount,
+                isOnchain = event.estimate.cex == null
+            ),
             onConfirmed = { txHash ->
                 if (swapId != null && accountId != null && !txHash.isNullOrBlank()) {
                     WalletCore.scope.launch {
@@ -785,6 +790,50 @@ class SwapVC(
 
     private var isAutoConfirmSubmitting = false
 
+    // The swap whose toast the confirmation ends with
+    private var confirmedSwap: SwapEstimateResponse? = null
+
+    // The flow closes under the toast, which opens the swap in Activity
+    private fun finishWithSuccessToast(event: SwapViewModel.Event.SwapComplete) {
+        val navigationController = navigationController ?: return
+        val swap = confirmedSwap ?: run {
+            window?.dismissNav(navigationController)
+            return
+        }
+        val accountId = displayedAccount.accountId
+        val activity = event.activity
+        SuccessToastOverlay.play(
+            navigationController,
+            SwapConfirmView.successToast(
+                swap.request.tokenToSend,
+                swap.request.tokenToReceive,
+                swap.fromAmount,
+                swap.toAmount,
+                event.isOnchain
+            ),
+            onCovered = { navigationController.window.dismissNav(navigationController) },
+            onTap = if (accountId != null && activity != null) {
+                { WalletCore.notifyEvent(WalletEvent.OpenActivity(accountId, activity)) }
+            } else {
+                null
+            },
+            makeHeader = { makeConfirmHeader(swap) }
+        )
+    }
+
+    // The swap above its passcode, which also comes up in the toast's flight when a remembered passcode skips it
+    private fun makeConfirmHeader(request: SwapEstimateResponse) = SwapConfirmView(context).apply {
+        config(
+            request.request.tokenToSend,
+            request.request.tokenToReceive,
+            request.fromAmount,
+            request.toAmount
+        )
+        if (request.isBatchTx) {
+            setBatchNotice(LocaleController.getString("\$swap_batch_tx_duration_hint"))
+        }
+    }
+
     private fun showConfirm(event: SwapViewModel.Event.ShowConfirm) {
         if (isAutoConfirmSubmitting) return
         val request = event.request
@@ -793,6 +842,13 @@ class SwapVC(
             "showConfirm: fromToken=${request.request.tokenToSend.symbol} toToken=${request.request.tokenToReceive.symbol}"
         )
         view.hideKeyboard()
+        request.swapRoute?.let { quote ->
+            confirmSwapRoute(request, quote) { token ->
+                confirmedSwap = request
+                swapViewModel.doSend(token, request, null)
+            }
+            return
+        }
         // The duration notice stays on this screen. An active session confirms from here.
         if (request.isBatchTx) {
             showPasscodeConfirm(event, allowsAutoConfirm = true)
@@ -803,6 +859,7 @@ class SwapVC(
                 isAutoConfirmSubmitting = true
                 view.lockView()
                 continueButton.isLoading = true
+                confirmedSwap = request
                 swapViewModel.doSend(token, request, event.addressToReceive)
             },
             onPasscodeRequired = { showPasscodeConfirm(event) }
@@ -817,20 +874,11 @@ class SwapVC(
         val confirmActionVC = PasscodeConfirmVC(
             context,
             PasscodeViewState.CustomHeader(
-                SwapConfirmView(context).apply {
-                    config(
-                        request.request.tokenToSend,
-                        request.request.tokenToReceive,
-                        request.fromAmount,
-                        request.toAmount
-                    )
-                    if (request.isBatchTx) {
-                        setBatchNotice(LocaleController.getString("\$swap_batch_tx_duration_hint"))
-                    }
-                },
+                makeConfirmHeader(request),
                 LocaleController.getString("Confirm")
             ),
             task = { passcode ->
+                confirmedSwap = request
                 swapViewModel.doSend(passcode, request, event.addressToReceive)
             },
             extraAuthUsages = if (request.reservesBatchKeyRead) 1 else 0,

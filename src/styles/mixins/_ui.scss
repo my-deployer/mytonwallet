@@ -333,14 +333,6 @@
   }
 }
 
-@mixin squircleIcon() {
-  @supports (corner-shape: squircle) {
-    border-radius: 1.5rem !important;
-
-    corner-shape: squircle;
-  }
-}
-
 // See $byChain for the available $variables map keys
 
 @mixin byChain() {
@@ -399,4 +391,14 @@
   z-index: 1;
   top: 0.5625rem;
   inset-inline-start: 0.5625rem;
+}
+
+@mixin tab-shift {
+  @supports (translate: none) {
+    translate: var(--tab-shift);
+  }
+
+  @supports not (translate: none) {
+    transform: translateX(var(--tab-shift));
+  }
 }

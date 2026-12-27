@@ -1,5 +1,10 @@
 import type { ApiPerpsGetAssetsResult, ApiPerpsMarketAsset, ApiPerpsMarketSection } from '../types';
 
+export function buildPerpsSparkline(closes: number[], markPx: string) {
+  const mark = Number(markPx);
+  return Number.isFinite(mark) && mark > 0 ? [...closes.slice(-29), mark] : closes;
+}
+
 /** Resolve section membership through the trading catalogue; section metadata never replaces wire fields. */
 export function buildPerpsMarketCatalogue(response: ApiPerpsGetAssetsResult): {
   assets: ApiPerpsMarketAsset[];
@@ -30,7 +35,12 @@ export function buildPerpsMarketCatalogue(response: ApiPerpsGetAssetsResult): {
       asset.description = entry.description ?? asset.description;
       asset.label = entry.label ?? asset.label;
       asset.keywords = entry.keywords ?? asset.keywords;
-      asset.sparkline = entry.sparkline ?? asset.sparkline;
+      // Older catalogues already include an open candle in their sparkline.
+      if (entry.dailyCloses) {
+        asset.sparkline = buildPerpsSparkline(entry.dailyCloses, asset.context.markPx);
+      } else if (entry.sparkline) {
+        asset.sparkline = entry.sparkline;
+      }
       asset.tintColor = entry.tintColor ?? asset.tintColor;
 
       return [asset];

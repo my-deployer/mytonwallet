@@ -56,7 +56,7 @@ final class OperationLiveActivities {
             guard let copy = makeCopy(operation) else { continue }
             let state = makeState(operation, copy: copy, isPaused: isPaused)
             let stateStaleDate = state.phase == .inProgress ? staleDate : nil
-            let isFinal = operation.isFinished || operation.state == .needsAttention
+            let isFinal = operation.isFinished || operation.isStopped
             if let entry = tracked[operation.id] {
                 if isFinal {
                     let dismissalPolicy: ActivityUIDismissalPolicy = operation.state == .cancelled
@@ -157,6 +157,10 @@ final class OperationLiveActivities {
 
     private func makeState(_ operation: ApiOperation, copy: Copy, isPaused: Bool) -> State {
         let steps = operation.steps.map { State.StepState(rawValue: $0.state) ?? .pending }
+        // The backend still looks into how it ends, which needs nothing of the app
+        if operation.isOutcomePending {
+            return State(phase: .inProgress, stepText: copy.stepText, steps: steps)
+        }
         switch operation.state {
         case .completed:
             return State(phase: .completed, stepText: copy.completedText, steps: steps)

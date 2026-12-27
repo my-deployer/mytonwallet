@@ -1,6 +1,7 @@
 import './initial';
 
 import type { GlobalState } from '../../types';
+import { SwapState, TransferState } from '../../types';
 
 import { BASE, BASE_USDC_MAINNET } from '../../../config';
 import { addActionHandler } from '../../index';
@@ -35,7 +36,8 @@ describe('selectToken', () => {
       currentAccountId: ACCOUNT_ID,
       accounts: { byId: { [ACCOUNT_ID]: {} } },
       byAccountId: { [ACCOUNT_ID]: {} },
-      currentSwap: {},
+      currentSwap: { state: SwapState.None },
+      currentTransfer: { state: TransferState.None },
     };
 
     getHandler('selectToken')(global as unknown as GlobalState, actions, { tokenId: BASE_USDC_MAINNET.tokenId });
@@ -53,7 +55,8 @@ describe('selectToken', () => {
       currentAccountId: ACCOUNT_ID,
       accounts: { byId: { [ACCOUNT_ID]: {} } },
       byAccountId: {},
-      currentSwap: {},
+      currentSwap: { state: SwapState.None },
+      currentTransfer: { state: TransferState.None },
     };
 
     getHandler('selectToken')(global as unknown as GlobalState, actions, { tokenId: BASE_USDC_MAINNET.tokenId });
@@ -73,8 +76,8 @@ describe('selectToken', () => {
       currentAccountId: ACCOUNT_ID,
       accounts: { byId: { [ACCOUNT_ID]: {} } },
       byAccountId: { [ACCOUNT_ID]: { currentTokenId: BASE_USDC_MAINNET.tokenId } },
-      currentSwap: { tokenInId: BASE.tokenId, tokenOutId: BASE_USDC_MAINNET.tokenId },
-      currentTransfer: {},
+      currentSwap: { state: SwapState.None, tokenInId: BASE.tokenId, tokenOutId: BASE_USDC_MAINNET.tokenId },
+      currentTransfer: { state: TransferState.None },
     };
 
     getHandler('selectToken')(global as unknown as GlobalState, actions, payload);
@@ -107,5 +110,24 @@ describe('selectToken with a market token', () => {
 
   it('gives a token selected after the market closes to the wallet', () => {
     expect(selectToken()).toBeUndefined();
+  });
+});
+
+describe('showSuccessToast', () => {
+  const SENT = { tone: 'blue', detail: 'Sent', assets: [] };
+
+  function showSuccessToast(isAppLockActive?: true) {
+    const global = { currentAccountId: ACCOUNT_ID, settings: {}, isAppLockActive };
+    const handler = getHandler('showSuccessToast') as unknown as (...args: Parameters<ActionHandler>) => GlobalState;
+
+    return handler(global as unknown as GlobalState, {}, SENT)?.successToast;
+  }
+
+  it('shows the result of what the user confirmed in the wallet it was confirmed in', () => {
+    expect(showSuccessToast()).toEqual({ ...SENT, id: 1, accountId: ACCOUNT_ID, isSensitiveDataHidden: undefined });
+  });
+
+  it('shows no toast while the wallet is locked', () => {
+    expect(showSuccessToast(true)).toBeUndefined();
   });
 });

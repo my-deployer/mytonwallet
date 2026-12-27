@@ -1,0 +1,221 @@
+@use "../../styles/mixins";
+
+// The intro story's blue, the same in both themes: the text and the button on one side, the intro's chart card on the
+// other, cut by the banner's corner
+.root {
+  cursor: var(--custom-cursor, pointer);
+
+  position: relative;
+
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 1.875rem;
+  align-items: flex-start;
+  justify-content: space-between;
+
+  min-height: 11.375rem;
+  // The screen body keeps `0.75rem` side paddings, while the design puts the banner `1rem` from the screen edges
+  margin-inline: 0.25rem;
+  padding-block: 1.25rem;
+  padding-inline-start: var(--text-x);
+  border-radius: 1.75rem;
+
+  color: #FFFFFF;
+
+  background-color: #1A74D2;
+
+  @include mixins.respond-above(xs) {
+    margin-inline: 0;
+    border-radius: var(--border-radius-default);
+  }
+}
+
+// From the tablet's width the text and the button stand together in the middle of the banner's height
+.wide {
+  justify-content: center;
+  min-height: 12.75rem;
+  padding-block: 2.5rem 2.625rem;
+}
+
+.background {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.mesh {
+  position: absolute;
+  inset: 0;
+
+  overflow: visible;
+
+  width: 100%;
+  height: 100%;
+}
+
+.drifting {
+  animation: drift 14s ease-in-out infinite alternate;
+}
+
+@keyframes drift {
+  to {
+    transform: translate(-0.625rem, 0.5rem) scale(1.04);
+  }
+}
+
+.patternIcon {
+  position: absolute;
+}
+
+.card {
+  position: absolute;
+  transform-origin: 0 0;
+}
+
+// The story card's look drawn by the browser itself: its clipped glass layers drew a stray line above the card in
+// Safari under the banner's scale. The shadows are the story card's, and the insets its rim and the line along its top.
+.cardSurface {
+  position: relative;
+  overflow: hidden;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.08),
+    0 14px 32px -12px rgba(0, 0, 0, 0.32),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+// The card turning into the story's casts no shadow while the story's card shows under it, which casts its own
+.card[data-story-shadowless] .cardSurface {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.plot {
+  position: absolute;
+  left: 0;
+
+  direction: ltr;
+  overflow: visible;
+  display: block;
+}
+
+// Two rings pulse out of the chart's tip every 3.2 s, the second a moment after the first
+.halo {
+  transform-origin: center;
+  transform-box: fill-box;
+  opacity: 0;
+  animation: halo 3.2s infinite;
+}
+
+.haloLate {
+  animation-delay: 0.35s;
+}
+
+@keyframes halo {
+  0% {
+    transform: scale(1);
+    opacity: 0.4;
+    animation-timing-function: cubic-bezier(0.2, 0.6, 0.35, 1);
+  }
+
+  37.5%,
+  100% {
+    transform: scale(3);
+    opacity: 0;
+  }
+}
+
+.text {
+  position: relative;
+
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+
+  width: var(--text-width);
+}
+
+.title {
+  width: var(--title-width);
+  margin: 0;
+
+  font-size: 1.375rem;
+  font-weight: 800;
+  line-height: 1.75rem;
+  text-wrap: balance;
+}
+
+.description {
+  margin: 0;
+
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  text-wrap: pretty;
+}
+
+// A clear button on the blue. A title its column can't hold, as a long translation's, is cut short on one line, as on
+// iOS and Android.
+.button {
+  cursor: var(--custom-cursor, pointer);
+
+  position: relative;
+
+  overflow: hidden;
+  flex-shrink: 0;
+
+  max-width: var(--text-width);
+  height: 2.5rem;
+  padding: 0 1.125rem;
+  border: none;
+  border-radius: 1.25rem;
+
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.25rem;
+  color: #FFFFFF;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  background-color: rgba(255, 255, 255, 0.18);
+
+  transition: background-color 150ms;
+
+  @media (hover: hover) {
+    &:hover,
+    &:focus-visible {
+      background-color: rgba(255, 255, 255, 0.26);
+    }
+  }
+}
+
+// The cross of the home banners, where they keep it, white on the blue, clear enough to see at a glance
+.close {
+  position: absolute;
+  top: 0.5rem;
+  inset-inline-end: 0.5rem;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+
+  // Its lines 13 px across, as large as the cross on iOS and Android
+  font-size: 1.75rem;
+  // White at 60 %, as on iOS and Android
+  color: rgba(255, 255, 255, 0.6);
+
+  @media (hover: hover) {
+    &:hover,
+    &:focus-visible {
+      color: var(--color-white);
+    }
+  }
+}

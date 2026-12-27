@@ -22,11 +22,15 @@ class BottomActionAreaController(
     private val scrollView: WScrollView,
     private val contentView: View,
     private val cornerView: ReversedCornerViewUpsideDown,
-    private val gradientSolidHeight: Int? = null,
+    private val gradientSolidHeight: Int,
     private val actionAreaHeight: () -> Int
 ) {
     val guideline = Guideline(viewController.context).apply {
         id = View.generateViewId()
+    }
+
+    init {
+        cornerView.isGradientOpaque = true
     }
 
     private var systemOffset: Int? = null
@@ -43,33 +47,42 @@ class BottomActionAreaController(
     private val currentSystemOffset: Int
         get() = systemOffset ?: targetSystemOffset
 
+    // Above the keyboard in a short window, such as a phone in landscape, the area would cover the focused field, so
+    // there it stays under the keyboard
+    private val areaOffset: Int
+        get() = if (viewController.navigationController?.isShortWindow == true) {
+            systemBarsBottom
+        } else {
+            currentSystemOffset
+        }
+
     val cornerViewDiff: Int
         get() = getCornerViewHeight(true) - getCornerViewHeight(false)
 
     fun getCornerViewHeight(areaVisible: Boolean = true): Int {
-        if (areaVisible && gradientSolidHeight != null && cornerView.isGradientMode) {
-            return currentSystemOffset + actionAreaHeight() - ViewConstants.GAP.dp +
+        if (areaVisible && cornerView.isGradientMode) {
+            return areaOffset + actionAreaHeight() - ViewConstants.GAP.dp +
                 cornerView.extraTopHeight
         }
         val area = if (areaVisible) actionAreaHeight() else ViewConstants.GAP.dp
-        return currentSystemOffset + area + ViewConstants.BLOCK_RADIUS.dp.roundToInt()
+        return areaOffset + area + ViewConstants.BLOCK_RADIUS.dp.roundToInt()
     }
 
     fun update(areaVisible: Boolean, extraSize: Int = 0) {
         isAreaVisible = areaVisible
         this.extraSize = extraSize
-        if (gradientSolidHeight != null) {
-            cornerView.gradientFadeEndY = if (areaVisible) {
-                (currentSystemOffset + gradientSolidHeight).toFloat()
-            } else {
-                currentSystemOffset - systemBarsBottom / 2f
-            }
+        cornerView.gradientFadeEndY = if (areaVisible) {
+            (areaOffset + gradientSolidHeight).toFloat()
+        } else {
+            areaOffset - systemBarsBottom / 2f
         }
         cornerView.updateLayoutParamsIfExists {
             height = getCornerViewHeight(areaVisible) + extraSize
         }
-        val bottomMargin =
-            currentSystemOffset + (if (areaVisible) actionAreaHeight() else 0) + extraSize
+        val bottomMargin = max(
+            currentSystemOffset,
+            areaOffset + (if (areaVisible) actionAreaHeight() else 0) + extraSize
+        )
         contentView.updatePadding(bottom = bottomMargin)
         scrollView.bottomObscuredInset = bottomMargin
     }
@@ -97,6 +110,6 @@ class BottomActionAreaController(
     private fun applySystemOffset(offset: Int) {
         systemOffset = offset
         update(isAreaVisible, extraSize)
-        guideline.setGuidelineEnd(offset)
+        guideline.setGuidelineEnd(areaOffset)
     }
 }

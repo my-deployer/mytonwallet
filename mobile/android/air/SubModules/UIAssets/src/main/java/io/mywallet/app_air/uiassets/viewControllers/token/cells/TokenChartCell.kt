@@ -2,6 +2,7 @@ package io.mywallet.app_air.uiassets.viewControllers.token.cells
 
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.graphics.Color
 import android.graphics.PorterDuff
@@ -11,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.animation.LinearInterpolator
 import android.widget.ImageView
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.MATCH_CONSTRAINT
@@ -27,16 +29,22 @@ import com.github.mikephil.charting.data.Entry
 import com.github.mikephil.charting.data.LineData
 import com.github.mikephil.charting.data.LineDataSet
 import com.github.mikephil.charting.highlight.Highlight
+import com.github.mikephil.charting.interfaces.datasets.ILineDataSet
 import io.mywallet.app_air.uiassets.viewControllers.token.helpers.DatasetHelpers
+import io.mywallet.app_air.uiassets.viewControllers.token.helpers.MaterialMotion
+import io.mywallet.app_air.uiassets.viewControllers.token.helpers.TokenChartPeriodMorph
 import io.mywallet.app_air.uiassets.viewControllers.token.helpers.TokenChartTransition
 import io.mywallet.app_air.uiassets.viewControllers.token.helpers.resolveTokenChartPercentChange
+import io.mywallet.app_air.uiassets.viewControllers.token.views.TokenChartQuoteLabel
 import io.mywallet.app_air.uicomponents.AnimationConstants
 import io.mywallet.app_air.uicomponents.commonViews.WAgentHintView
 import io.mywallet.app_air.uicomponents.drawable.RoundProgressDrawable
 import io.mywallet.app_air.uicomponents.extensions.asImage
 import io.mywallet.app_air.uicomponents.extensions.dp
+import io.mywallet.app_air.uicomponents.helpers.FuturesCurrency
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.adaptiveFontSize
+import io.mywallet.app_air.uicomponents.helpers.typeface
 import io.mywallet.app_air.uicomponents.image.Content
 import io.mywallet.app_air.uicomponents.image.WCustomImageView
 import io.mywallet.app_air.uicomponents.widgets.WCell
@@ -47,6 +55,7 @@ import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.uicomponents.widgets.chart.WLineChartAnnotations
 import io.mywallet.app_air.uicomponents.widgets.chart.WLineChartView
+import io.mywallet.app_air.uicomponents.widgets.chart.WMorphLineDataSet
 import io.mywallet.app_air.uicomponents.widgets.fadeIn
 import io.mywallet.app_air.uicomponents.widgets.fadeOut
 import io.mywallet.app_air.uicomponents.widgets.segmentedControlGroup.WSegmentedControlGroup
@@ -56,6 +65,7 @@ import io.mywallet.app_air.walletbasecontext.models.MBaseCurrency
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
+import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
 import io.mywallet.app_air.walletbasecontext.utils.MHistoryTimePeriod
 import io.mywallet.app_air.walletbasecontext.utils.WDateFormatter
 import io.mywallet.app_air.walletbasecontext.utils.formatDateAndTime
@@ -73,22 +83,27 @@ import io.mywallet.app_air.walletcore.models.MToken
 import io.mywallet.app_air.walletcore.moshi.ApiPriceHistoryBackfill
 import java.lang.Float.max
 import java.util.Date
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 @SuppressLint("ViewConstructor")
 class TokenChartCell(
     recyclerView: WRecyclerView,
-    var activePeriod: MHistoryTimePeriod,
+    private var activePeriod: MHistoryTimePeriod,
     var onSelectedPeriodChanged: ((MHistoryTimePeriod) -> Unit)?,
     private var onAnalyze: (() -> Unit)?,
     private var onHeightChange: ((isExpanding: Boolean, height: Int) -> Unit)?,
     title: String = LocaleController.getString("Price"),
-    isExpandedByDefault: Boolean = false,
     // Stable resource id for UI automation, set before containerView is anchored to the cell's id
     viewId: Int? = null,
-    // Prices and history in USD whatever the base currency, as Futures shows them
-    private val isPricedInUsd: Boolean = false
+    // Prices in USD whatever the base currency, as Futures gets them, shown in Futures' currency with a history
+    // already converted to it
+    private val isFuturesChart: Boolean = false,
+    // Called once the unfolded chart shows a loaded history, so the owner can load the other periods in advance
+    private var onPeriodsShown: (() -> Unit)? = null,
+    // The cached history of another period: a morph between distant periods passes through the ones in between
+    private val periodHistory: ((MHistoryTimePeriod) -> Array<Array<Double>>?)? = null
 ) : WCell(recyclerView.context, LayoutParams(MATCH_PARENT, WRAP_CONTENT)),
     WThemedView {
 
@@ -100,6 +115,10 @@ class TokenChartCell(
         private const val ICON_SIZE_DP = 40
         private const val ICON_LABELS_SHIFT_DP = 44
         private const val BACKFILL_ALPHA = 0.4f
+        private const val CUBIC_INTENSITY = 0.2f
+        private const val MIN_CUBIC_INTENSITY = 0.05f
+        private const val PERIOD_LOADING_DELAY_MS = 250L
+        private const val ANNOTATIONS_SETTLE_DURATION_MS = 250L
     }
 
     private var percentChange: Double? = null
@@ -110,6 +129,24 @@ class TokenChartCell(
     private var dataTransitionFinalData: LineData? = null
     private var displayedHistoryData: Array<Array<Double>>? = null
     private var displayedPeriod: MHistoryTimePeriod? = null
+
+    /** When the translucent part of the line on screen ends, null for a line without one */
+    private var displayedDimmedBefore: Double? = null
+
+    /** The line on screen, its backfill included, which a period morph starts from */
+    private var displayedLine: Pair<DoubleArray, DoubleArray>? = null
+
+    /** After a period switch the shown line stays until the new history arrives, then morphs into it */
+    private var isAwaitingPeriodMorph = false
+
+    /** Only the latest history received during a gesture takes effect on release */
+    private var applyDeferredHistory: (() -> Unit)? = null
+    private var periodMorph: TokenChartPeriodMorph? = null
+    private var periodMorphFrame: TokenChartPeriodMorph.Frame? = null
+    private var periodMorphDimmedBefore: Double? = null
+    private var periodMorphAnimator: ValueAnimator? = null
+    private var periodMorphFinalData: LineData? = null
+    private var annotationsSettleAnimator: ValueAnimator? = null
     private var pendingAnimationToConfigure = false
     private var isAnimating = false
         set(value) {
@@ -130,7 +167,7 @@ class TokenChartCell(
                 }
             }
         }
-    private var isExpanded = WGlobalStorage.getIsTokenChartExpanded(isExpandedByDefault)
+    private var isExpanded = WGlobalStorage.getIsTokenChartExpanded()
     private var isChangingPeriod = false
         set(value) {
             field = value
@@ -171,10 +208,12 @@ class TokenChartCell(
             titleLabel.text = value
         }
 
-    var annotations: WLineChartAnnotations?
+    private var annotations: WLineChartAnnotations?
         get() = expandedChartView.annotations
         set(value) {
             expandedChartView.annotations = value
+            // The marks sit on the new line, which takes its shape only at the end of a period morph
+            if (periodMorphAnimator != null) return
             if (dataTransitionAnimator != null && value?.markers.orEmpty().isNotEmpty()) {
                 finishDataTransition()
             }
@@ -187,16 +226,18 @@ class TokenChartCell(
         lbl
     }
 
-    private val priceLabel: WLabel by lazy {
-        val lbl = WLabel(context)
-        lbl.setStyle(adaptiveFontSize(), WFont.Medium)
-        lbl
+    private val priceLabel: TokenChartQuoteLabel by lazy {
+        TokenChartQuoteLabel(context).apply {
+            id = generateViewId()
+            setStyle(adaptiveFontSize(), WFont.Medium.typeface)
+        }
     }
 
-    private val priceChangeLabel: WLabel by lazy {
-        val lbl = WLabel(context)
-        lbl.setStyle(14f)
-        lbl
+    private val priceChangeLabel: TokenChartQuoteLabel by lazy {
+        TokenChartQuoteLabel(context).apply {
+            id = generateViewId()
+            setStyle(14f, WFont.Regular.typeface)
+        }
     }
 
     private val arrowIcon = AppCompatImageView(context).apply {
@@ -250,13 +291,19 @@ class TokenChartCell(
                 }
             )
         }
+        var selectedPeriod = activePeriod
         setOnSelectedOptionChangeCallback {
-            activePeriod = MHistoryTimePeriod.allPeriods[it]
-            if (!areChartsFadeOut) {
+            val period = MHistoryTimePeriod.allPeriods[it]
+            if (period == selectedPeriod) return@setOnSelectedOptionChangeCallback
+            selectedPeriod = period
+            applyDeferredHistory = null
+            if (canMorphPeriod() || highlight != null) {
+                beginAwaitingPeriodMorph()
+            } else if (!areChartsFadeOut) {
                 isChangingPeriod = true
-                token?.let { configure(it, null, activePeriod) }
+                token?.let { configure(it, null, period, null) }
             }
-            onSelectedPeriodChanged?.invoke(activePeriod)
+            onSelectedPeriodChanged?.invoke(period)
         }
         setSelectedIndex(MHistoryTimePeriod.allPeriods.indexOf(activePeriod))
     }
@@ -380,6 +427,12 @@ class TokenChartCell(
     private var token: MToken? = null
     private var historyData: Array<Array<Double>>? = null
     private var backfill: ApiPriceHistoryBackfill? = null
+
+    /** [historyData] is the saved copy, shown until the period's fresh history arrives */
+    private var isHistoryRestored = false
+
+    /** The quote shows the latest price and change of a loaded history, not a scrubbed point */
+    private var isLatestQuoteShown = false
     private var highlightedHistoryData: Array<Array<Double>>? = null
     private var highlight: Highlight? = null
 
@@ -387,8 +440,26 @@ class TokenChartCell(
     // behind the card height it just set.
     val heightAfterLayout: Int
         get() = containerView.layoutParams.height.takeIf { it >= 0 }
-            ?.let { it + ViewConstants.GAP.dp }
+            ?.let { it + ViewConstants.GAP.dp + (topView?.height ?: 0) }
             ?: height
+
+    // Above the card, such as the banners of the token's long operations, with the room under it its own
+    private var topView: View? = null
+
+    /** Shows [view] above the card, taking the height it takes */
+    fun setTopView(view: View) {
+        if (topView === view) return
+        topView?.let(::removeView)
+        topView = view
+        if (view.id == NO_ID) view.id = generateViewId()
+        (view.parent as? ViewGroup)?.removeView(view)
+        addView(view, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        setConstraints {
+            toTop(view)
+            toCenterX(view)
+            topToBottom(containerView, view)
+        }
+    }
 
     init {
         viewId?.let { id = it }
@@ -423,9 +494,18 @@ class TokenChartCell(
             }
         }
 
+        // Hit-test the original touch against the final history, even between two disjoint series
+        expandedChartView.onGestureStart = ::finishPeriodMorph
         expandedChartView.onHighlightChange = { highlight ->
             this.highlight = highlight
-            setupTexts()
+            val applyHistory = applyDeferredHistory
+            if (highlight == null && applyHistory != null) {
+                applyDeferredHistory = null
+                applyHistory()
+            } else {
+                // Releasing the chart rolls the quote back to the latest price
+                setupTexts(animated = highlight == null)
+            }
         }
     }
 
@@ -473,6 +553,7 @@ class TokenChartCell(
 
     override val isTinted = true
     override fun updateTheme() {
+        (topView as? WThemedView)?.updateTheme()
         setBackgroundColor(WColor.SecondaryBackground.color)
         containerView.setBackgroundColor(WColor.Background.color, ViewConstants.BLOCK_RADIUS.dp)
         if (!isAnimating) {
@@ -484,27 +565,21 @@ class TokenChartCell(
         titleLabel.setTextColor(WColor.SecondaryText.color)
         priceLabel.setTextColor(WColor.PrimaryText.color)
         roundDrawable.color = WColor.Tint.color
-        updatePriceChangeLabelColor()
+        priceChangeLabel.setTextColor(priceChangeColor())
         segmentedControlGroup.updateTheme()
         agentHintView.updateTheme()
     }
 
-    private fun updatePriceChangeLabelColor() {
-        priceChangeLabel.setTextColor(
-            if (highlight != null ||
-                percentChange == 0.0
-            ) {
+    private fun priceChangeColor(): Int {
+        val percentChange = percentChange
+        return when {
+            highlight != null || percentChange == null || percentChange == 0.0 ->
                 WColor.SecondaryText.color
-            } else if ((
-                    percentChange
-                        ?: 0.0
-                    ) > 0.0
-            ) {
-                WColor.Green.color
-            } else {
-                WColor.Red.color
-            }
-        )
+
+            percentChange > 0.0 -> WColor.Green.color
+
+            else -> WColor.Red.color
+        }
     }
 
     private fun renderChartAnimationFrame(isExpanding: Boolean, fraction: Float, height: Float) {
@@ -623,6 +698,7 @@ class TokenChartCell(
                 WGlobalStorage.setIsTokenChartExpanded(isExpanded)
                 isAnimating = false
                 settleAnalyzeButtonLayout()
+                notifyPeriodsShownIfNeeded()
             }
         }
 
@@ -632,27 +708,56 @@ class TokenChartCell(
         springAnimation.start()
     }
 
-    @SuppressLint("SetTextI18n")
     fun configure(
         token: MToken,
         historyData: Array<Array<Double>>?,
         activePeriod: MHistoryTimePeriod,
-        backfill: ApiPriceHistoryBackfill? = null
+        annotations: WLineChartAnnotations?,
+        backfill: ApiPriceHistoryBackfill? = null,
+        isHistoryRestored: Boolean = false
     ) {
         this.token = token
         if (iconTokenId != token.tokenId) {
             iconTokenId = token.tokenId
             iconView.set(Content.of(token = token, showChain = true))
         }
-        this.historyData = historyData
-        this.activePeriod = activePeriod
-        this.backfill = backfill
-        if (!isAnimating && (!isChangingPeriod || historyData == null)) {
-            setupLineChart()
-        } else {
-            pendingAnimationToConfigure = true
+        // Futures levels follow the live position independently of the selected price history
+        if (isFuturesChart) this.annotations = annotations
+        applyDeferredHistory = null
+        if (isAwaitingPeriodMorph && historyData == null) {
+            updateTheme()
+            return
         }
-        updateTheme()
+
+        fun applyHistory() {
+            this.historyData = historyData
+            this.activePeriod = activePeriod
+            this.backfill = backfill
+            this.isHistoryRestored = isHistoryRestored
+            if (!isFuturesChart) this.annotations = annotations
+            if (!isAnimating && (!isChangingPeriod || historyData == null)) {
+                setupLineChart()
+            } else {
+                pendingAnimationToConfigure = true
+            }
+            updateTheme()
+            notifyPeriodsShownIfNeeded()
+        }
+
+        // A scrubbed point needs the period, stock attribution and activity marks of the line under the finger
+        if (highlight != null && historyData != null && displayedLine != null) {
+            hideProgress()
+            applyDeferredHistory = {
+                if (historyData !== displayedHistoryData) isAwaitingPeriodMorph = true
+                applyHistory()
+            }
+        } else {
+            applyHistory()
+        }
+    }
+
+    private fun notifyPeriodsShownIfNeeded() {
+        if (isExpanded && !isAnimating && !historyData.isNullOrEmpty()) onPeriodsShown?.invoke()
     }
 
     private fun startAnalyzeButtonHeightSpring(
@@ -844,18 +949,17 @@ class TokenChartCell(
         return baseHeight + analyzeButtonAreaHeight()
     }
 
-    @SuppressLint("SetTextI18n")
-    private fun setupTexts() {
-        val baseCurrencySign =
-            if (!isPricedInUsd && token?.symbol != WalletCore.baseCurrency.currencyCode) {
-                WalletCore.baseCurrency.sign
-            } else {
-                MBaseCurrency.USD.sign
-            }
-        val tokenPrice = if (isPricedInUsd) {
+    /** [animated] rolls the characters that change; the scrubbed point follows the finger without it */
+    private fun setupTexts(animated: Boolean = false) {
+        val baseCurrencySign = when {
+            isFuturesChart -> FuturesCurrency.currency.sign
+            token?.symbol != WalletCore.baseCurrency.currencyCode -> WalletCore.baseCurrency.sign
+            else -> MBaseCurrency.USD.sign
+        }
+        val tokenPrice = if (isFuturesChart) {
             token?.priceUsd?.takeIf {
                 it.isFinite()
-            }
+            }?.let(FuturesCurrency::convert)
         } else {
             token?.price
         }
@@ -864,66 +968,10 @@ class TokenChartCell(
             it[1] != 0.0
         }?.get(1)
         val highlight = highlight
-        if (highlight == null) {
-            if (tokenPrice != null) {
-                percentChange = resolvePercentChange(price, firstPrice)
-                val percentChange = percentChange
-                if (percentChange != null) {
-                    if (priceChangeLabel.alpha == 0f) priceChangeLabel.fadeIn()
-                    priceChangeLabel.text =
-                        "\u202D" +
-                        (
-                            if (percentChange > 0) {
-                                "+$signSpace"
-                            } else if (percentChange < 0) {
-                                "-$signSpace"
-                            } else {
-                                ""
-                            }
-                            ).plus(
-                            kotlin.math.abs(percentChange).withLocalizedNumbers.plus("%")
-                        )
-                    priceChangeLabel.setTextColor(
-                        if (percentChange > 0) {
-                            WColor.Green.color
-                        } else if (percentChange < 0) {
-                            WColor.Red.color
-                        } else {
-                            WColor.SecondaryText.color
-                        }
-                    )
-                } else {
-                    priceChangeLabel.alpha = 0f
-                    priceChangeLabel.text = null
-                }
-            } else {
-                priceChangeLabel.alpha = 0f
-                priceChangeLabel.text = null
-            }
-            val priceBigInt = price?.toBigInteger(9)
-            val priceText = priceBigInt?.toString(
-                9,
-                baseCurrencySign,
-                priceBigInt.smartDecimalsCount(9).coerceAtLeast(2),
-                false,
-                forceCurrencyToRight = false
-            )
-            priceLabel.text = priceText?.let {
-                (
-                    if (LocaleController.isRTL &&
-                        priceChangeLabel.text.isNotEmpty()
-                    ) {
-                        "\u202D · "
-                    } else {
-                        ""
-                    }
-                    ) +
-                    it
-            } ?: ""
-        } else {
+        if (highlight != null) {
             val decimals = token?.decimals ?: 9
             val priceBigInt = highlight.y.toDouble().toBigInteger(decimals) ?: return
-            priceLabel.text = priceBigInt.toString(
+            val priceText = priceBigInt.toString(
                 decimals,
                 baseCurrencySign,
                 (priceBigInt.smartDecimalsCount(decimals) + 2).coerceAtMost(decimals),
@@ -932,7 +980,7 @@ class TokenChartCell(
             )
             val date = Date(highlight.x.toLong() * 1000).formatDateAndTime(activePeriod)
             val backfill = backfill
-            priceChangeLabel.text = if (backfill != null && highlight.x < launchTimestamp()) {
+            val dateText = if (backfill != null && highlight.x < launchTimestamp()) {
                 date + " · " + LocaleController.getStringWithKeyValues(
                     "\$underlying_stock",
                     listOf("%symbol%" to backfill.symbol)
@@ -940,8 +988,48 @@ class TokenChartCell(
             } else {
                 date
             }
+            priceLabel.setText(
+                priceText,
+                highlight.y.toDouble(),
+                WColor.PrimaryText.color,
+                animated = false
+            )
+            priceChangeLabel.setText(dateText, null, priceChangeColor(), animated = false)
+            isLatestQuoteShown = false
+            return
         }
-        updatePriceChangeLabelColor()
+        // A shown quote keeps its values over a saved history and changes once, when the fresh history arrives
+        if (isHistoryRestored && isLatestQuoteShown) return
+        percentChange = if (tokenPrice != null) resolvePercentChange(price, firstPrice) else null
+        val percentChange = percentChange
+        val changeText = percentChange?.let {
+            val sign = if (it > 0) {
+                "+$signSpace"
+            } else if (it < 0) {
+                "-$signSpace"
+            } else {
+                ""
+            }
+            sign + kotlin.math.abs(it).withLocalizedNumbers + "%"
+        }.orEmpty()
+        priceChangeLabel.setText(changeText, percentChange, priceChangeColor(), animated)
+        val priceBigInt = price?.toBigInteger(9)
+        val priceText = priceBigInt?.toString(
+            9,
+            baseCurrencySign,
+            priceBigInt.smartDecimalsCount(9).coerceAtLeast(2),
+            false,
+            forceCurrencyToRight = false
+        )
+        // In right-to-left languages the change stands before the price, which reads on from it
+        val separator = if (LocaleController.isRTL && changeText.isNotEmpty()) " · " else ""
+        priceLabel.setText(
+            priceText?.let { separator + it }.orEmpty(),
+            price,
+            WColor.PrimaryText.color,
+            animated
+        )
+        isLatestQuoteShown = priceText != null && !historyData.isNullOrEmpty()
     }
 
     private fun resolvePercentChange(price: Double?, firstPrice: Double?): Double? =
@@ -953,6 +1041,13 @@ class TokenChartCell(
             price,
             firstPrice
         )
+
+    private fun hideProgress() {
+        progressTaskManager.cancelWork()
+        progressView.fadeOut {
+            progressView.visibility = GONE
+        }
+    }
 
     private fun setupLineChart() {
         val entries = mutableListOf<Entry>()
@@ -970,8 +1065,11 @@ class TokenChartCell(
             val value = pair[1].toFloat()
             entries.add(Entry(timestamp, value))
         }
-        setupTexts()
+        val isPeriodMorphPending = isAwaitingPeriodMorph
+        isAwaitingPeriodMorph = false
+        setupTexts(animated = true)
 
+        if (periodMorphAnimator != null && historyData === displayedHistoryData) return
         if (dataTransitionAnimator != null) {
             if (historyData === displayedHistoryData) return
             endDataTransition()
@@ -979,9 +1077,15 @@ class TokenChartCell(
 
         val gradient = createChartFill()
         val lineData = createLineData(entries, gradient, backfillPoints.size)
+        val points = backfillPoints + highlightedHistoryData.orEmpty().map { it.asList() }
+        val line =
+            DoubleArray(points.size) { points[it][0] } to DoubleArray(points.size) { points[it][1] }
 
-        fun setDataSet() {
-            setChartsData(lineData)
+        /** [isMorphing] leaves the charts to a running period morph, which ends on [lineData] */
+        fun setDataSet(isMorphing: Boolean = false) {
+            if (isMorphing) periodMorphFinalData = lineData else setChartsData(lineData)
+            displayedLine = line
+            displayedDimmedBefore = if (backfill != null) launchTimestamp() else null
             val langCode = WGlobalStorage.getLangCode()
             val isDayFirst = WDateFormatter.isDayBeforeMonth(langCode)
             expandedChartView.dateFormat =
@@ -1014,6 +1118,7 @@ class TokenChartCell(
             displayedPeriod = activePeriod
         }
         if (highlightedHistoryData == null) {
+            finishPeriodMorph()
             if (!areChartsFadeOut) {
                 areChartsFadeOut = true
                 cancelChartFadeAnimation()
@@ -1046,13 +1151,39 @@ class TokenChartCell(
                 setDataSet()
             }
         } else {
-            progressTaskManager.cancelWork()
-            progressView.fadeOut {
-                progressView.visibility = GONE
+            hideProgress()
+            if (!isPeriodMorphPending && periodMorphAnimator != null &&
+                displayedPeriod == activePeriod
+            ) {
+                // A fresher history of the period the line morphs into takes its place as the morph ends
+                setDataSet(isMorphing = true)
+                return
             }
-            val transition = dataTransition()
+            // A history of another period that arrives during a period morph continues it from its current frame
+            val morphSource = if (
+                (isPeriodMorphPending || periodMorphAnimator != null) &&
+                canMorphPeriod() &&
+                line.first.size > 1
+            ) {
+                periodMorphSource()?.takeIf {
+                    it.window.lower < line.first.last() && line.first.first() < it.window.upper
+                }
+            } else {
+                null
+            }
+            val leavingAxisMarks = morphSource?.let { expandedChartView.shownAxisMarks() }
+            val leavingDimmedBefore =
+                if (periodMorph != null) periodMorphDimmedBefore else displayedDimmedBefore
+            if (morphSource == null) finishPeriodMorph()
+            val transition = if (morphSource == null) dataTransition() else null
             setDataSet()
-            transition?.let { startDataTransition(it, lineData, gradient) }
+            if (morphSource != null && leavingAxisMarks != null) {
+                startPeriodMorph(morphSource, leavingAxisMarks, leavingDimmedBefore, lineData)
+            } else {
+                transition?.let { startDataTransition(it, lineData, gradient) }
+            }
+            // Without a morph the waiting line gives way through a fade, to "No price data" for a period without one
+            if (isPeriodMorphPending && morphSource == null) areChartsFadeOut = true
             if (areChartsFadeOut) {
                 areChartsFadeOut = false
                 cancelChartFadeAnimation()
@@ -1111,17 +1242,19 @@ class TokenChartCell(
     }
 
     private fun createLineDataSet(entries: List<Entry>, color: Int, fill: GradientDrawable) =
-        LineDataSet(entries, "").apply {
-            lineWidth = 2.0f
-            this.color = color
-            setDrawCircles(false)
-            setDrawValues(false)
-            setDrawHorizontalHighlightIndicator(false)
-            setDrawVerticalHighlightIndicator(false)
-            setDrawFilled(true)
-            fillDrawable = fill
-            mode = LineDataSet.Mode.CUBIC_BEZIER
-        }
+        LineDataSet(entries, "").apply { applyLineStyle(color, fill) }
+
+    private fun LineDataSet.applyLineStyle(color: Int, fill: GradientDrawable) {
+        lineWidth = 2.0f
+        this.color = color
+        setDrawCircles(false)
+        setDrawValues(false)
+        setDrawHorizontalHighlightIndicator(false)
+        setDrawVerticalHighlightIndicator(false)
+        setDrawFilled(true)
+        fillDrawable = fill
+        mode = LineDataSet.Mode.CUBIC_BEZIER
+    }
 
     /** The first token price; the backfill covers everything earlier, or the whole series when the token has no history */
     private fun launchTimestamp() =
@@ -1217,6 +1350,262 @@ class TokenChartCell(
         finalData?.let(::setChartsData)
     }
 
+    private fun canMorphPeriod() = isExpanded &&
+        !isAnimating &&
+        !areChartsFadeOut &&
+        (displayedLine?.first?.size ?: 0) > 1 &&
+        expandedChartView.width > 0 &&
+        WGlobalStorage.getAreAnimationsActive()
+
+    private fun beginAwaitingPeriodMorph() {
+        isAwaitingPeriodMorph = true
+        // A cached history arrives at once; the indicator shows only when the network keeps the line waiting
+        progressTaskManager.startTask({
+            if (isAwaitingPeriodMorph) {
+                progressView.visibility = VISIBLE
+                progressView.fadeIn()
+            }
+        }, PERIOD_LOADING_DELAY_MS)
+    }
+
+    /** The line on screen as a morph starts from it */
+    private fun periodMorphSource(): TokenChartPeriodMorph.Series? {
+        val morph = periodMorph
+        val frame = periodMorphFrame
+        if (morph != null && frame != null) return morph.restartSource(frame)
+        val (xs, ys) = displayedLine ?: return null
+        if (xs.size < 2) return null
+        return TokenChartPeriodMorph.Series(
+            xs,
+            ys,
+            TokenChartPeriodMorph.Range(xs.first(), xs.last()),
+            TokenChartPeriodMorph.Range(
+                expandedChartView.axisLeft.axisMinimum.toDouble(),
+                expandedChartView.axisLeft.axisMaximum.toDouble()
+            )
+        )
+    }
+
+    /**
+     * Morphs the line from [source] into the history the charts were just given, over a shared time axis: the window
+     * zooms between the periods, passing through the cached histories of the periods between them, while the dates
+     * under the plot ride the zoom and the activity marks wait for the line to settle
+     */
+    private fun startPeriodMorph(
+        source: TokenChartPeriodMorph.Series,
+        leavingAxisMarks: List<WLineChartView.AxisMark>,
+        leavingDimmedBefore: Double?,
+        finalData: LineData
+    ) {
+        stopPeriodMorph()
+        endAnnotationsSettle()
+        // A selection points into the data a morph replaces on every frame
+        expandedChartView.highlightValue(null, false)
+        val (xs, ys) = displayedLine ?: return
+        resetChartWindows()
+        val spaceTop = expandedChartView.axisLeft.spaceTop
+        // The chart's own value range: top spacing only, and ±1 around a flat line
+        val fitRange = { lower: Double, upper: Double ->
+            val range = upper - lower
+            if (range == 0.0) {
+                TokenChartPeriodMorph.Range(lower - 1, upper + 1 + 2 * spaceTop / 100)
+            } else {
+                TokenChartPeriodMorph.Range(lower, upper + range * spaceTop / 100)
+            }
+        }
+        // The line lands with the room the activity marks take already made, so they only fade in once it settles
+        val (targetMin, targetMax) = expandedChartView.valueBounds(
+            xs.first().toFloat(),
+            ys.min().toFloat(),
+            ys.max().toFloat()
+        )
+        val target = TokenChartPeriodMorph.Series(
+            xs,
+            ys,
+            TokenChartPeriodMorph.Range(xs.first(), xs.last()),
+            fitRange(targetMin.toDouble(), targetMax.toDouble())
+        )
+        val candidates = MHistoryTimePeriod.allPeriods
+            .filter { it != activePeriod }
+            .mapNotNull { periodHistory?.invoke(it) }
+            .map { history ->
+                DoubleArray(history.size) { history[it][0] } to
+                    DoubleArray(history.size) { history[it][1] }
+            }
+        val morph = TokenChartPeriodMorph(
+            source,
+            TokenChartPeriodMorph.levels(candidates, source, target),
+            target,
+            expandedChartView.viewPortHandler.contentWidth() / ApplicationContextHolder.density,
+            fitRange
+        )
+        val arrivingAxisMarks = expandedChartView.axisMarks(
+            xs.first().toFloat(),
+            xs.last().toFloat()
+        )
+        // A date both axes show stays in place through the morph
+        val leaving = leavingAxisMarks.filter { it.startAlpha > 0.01f }
+        fun WLineChartView.AxisMark.matches(other: WLineChartView.AxisMark) =
+            text == other.text && abs(x - other.x) <= (xs.last() - xs.first()).toFloat() * 0.01f
+        expandedChartView.axisFlight = WLineChartView.AxisFlight(
+            leaving.filter { mark -> arrivingAxisMarks.none { it.matches(mark) } },
+            arrivingAxisMarks.map { mark ->
+                leaving.firstOrNull { it.matches(mark) }?.let { mark.restarting(it.startAlpha) }
+                    ?: mark
+            }
+        )
+        expandedChartView.annotationsAlpha = 0f
+        periodMorph = morph
+        // The stock history of the line that leaves stays translucent until it is out of the window
+        periodMorphDimmedBefore = displayedDimmedBefore ?: leavingDimmedBefore
+        periodMorphFinalData = finalData
+        renderPeriodMorphFrame(morph, 0f)
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = morph.durationMs
+            interpolator = LinearInterpolator()
+            addUpdateListener { renderPeriodMorphFrame(morph, it.animatedFraction) }
+        }
+        animator.doOnEnd {
+            if (periodMorphAnimator === animator) finishPeriodMorph()
+        }
+        periodMorphAnimator = animator
+        WGlobalStorage.incDoNotSynchronize()
+        animator.start()
+    }
+
+    private fun renderPeriodMorphFrame(morph: TokenChartPeriodMorph, time: Float) {
+        val frame = morph.frame(time)
+        val dataSets = frame.lines.mapNotNull {
+            createMorphDataSet(it, frame.window, periodMorphDimmedBefore)
+        }
+        // Cached intermediate histories can leave the window between their time ranges
+        if (dataSets.isEmpty()) return
+        periodMorphFrame = frame
+        val lineData = LineData(dataSets)
+        for (chart in arrayOf(collapsedChartView, expandedChartView)) {
+            chart.xAxis.axisMinimum = frame.window.lower.toFloat()
+            chart.xAxis.axisMaximum = frame.window.upper.toFloat()
+            chart.axisLeft.axisMinimum = frame.verticalRange.lower.toFloat()
+            chart.axisLeft.axisMaximum = frame.verticalRange.upper.toFloat()
+            chart.data = lineData
+            chart.invalidate()
+        }
+        expandedChartView.axisFlight?.progress = frame.progress
+    }
+
+    /** [line] as far as one point past [window], so a frame builds about one window's worth of entries */
+    private fun createMorphDataSet(
+        line: TokenChartPeriodMorph.Line,
+        window: TokenChartPeriodMorph.Range,
+        dimmedBefore: Double?
+    ): ILineDataSet? {
+        val xs = line.xs
+        val first = (TokenChartPeriodMorph.lowerBound(xs, window.lower) - 1).coerceAtLeast(0)
+        val end = min(TokenChartPeriodMorph.lowerBound(xs, window.upper) + 1, xs.size)
+        if (end - first < 2) return null
+        val stops = dimmed(line.alphaStops, dimmedBefore)
+        if (stops.all { it.alpha <= 0.004f }) return null
+        val entries = (first until end).map { Entry(xs[it].toFloat(), line.ys[it].toFloat()) }
+        return WMorphLineDataSet(
+            entries,
+            stops.map { WMorphLineDataSet.AlphaStop(it.x.toFloat(), it.alpha) }
+        ).apply {
+            applyLineStyle(WColor.Tint.color, createChartFill())
+            cubicIntensity =
+                (CUBIC_INTENSITY * line.curvature).coerceAtLeast(MIN_CUBIC_INTENSITY)
+        }
+    }
+
+    /** [stops] with the stock history before the token's launch, at [dimmedBefore], kept translucent */
+    private fun dimmed(
+        stops: List<TokenChartPeriodMorph.AlphaStop>,
+        dimmedBefore: Double?
+    ): List<TokenChartPeriodMorph.AlphaStop> {
+        dimmedBefore ?: return stops
+        fun stop(x: Double, alpha: Float) = TokenChartPeriodMorph.AlphaStop(x, alpha)
+        if (dimmedBefore.isInfinite()) return stops.map { stop(it.x, it.alpha * BACKFILL_ALPHA) }
+        val next = stops.indexOfFirst { it.x > dimmedBefore }
+        val alpha = when (next) {
+            -1 -> stops.last().alpha
+
+            0 -> stops.first().alpha
+
+            else -> {
+                val (from, to) = stops[next - 1] to stops[next]
+                lerp(from.alpha, to.alpha, ((dimmedBefore - from.x) / (to.x - from.x)).toFloat())
+            }
+        }
+        val (before, after) = stops.partition { it.x <= dimmedBefore }
+        return before.map { stop(it.x, it.alpha * BACKFILL_ALPHA) } +
+            stop(dimmedBefore, alpha * BACKFILL_ALPHA) + stop(dimmedBefore, alpha) + after
+    }
+
+    /** Ends a running period morph on the history it morphs into, and lets the activity marks show */
+    private fun finishPeriodMorph() {
+        if (periodMorphAnimator == null) return
+        val lastRange = periodMorphFrame?.verticalRange
+        stopPeriodMorph()
+        expandedChartView.axisFlight = null
+        resetChartWindows()
+        periodMorphFinalData?.let(::setChartsData)
+        periodMorphFinalData = null
+        settleAnnotations(lastRange)
+    }
+
+    private fun stopPeriodMorph() {
+        val animator = periodMorphAnimator ?: return
+        periodMorphAnimator = null
+        periodMorph = null
+        periodMorphFrame = null
+        animator.cancel()
+        WGlobalStorage.decDoNotSynchronize()
+    }
+
+    /**
+     * Fades the activity marks in on the settled line. A morph that ran to its end leaves the plot as the line needs it;
+     * one stopped on the way leaves it at [fromRange], from which it moves there meanwhile.
+     */
+    private fun settleAnnotations(fromRange: TokenChartPeriodMorph.Range?) {
+        endAnnotationsSettle()
+        val axis = expandedChartView.axisLeft
+        val toMinimum = axis.axisMinimum
+        val toMaximum = axis.axisMaximum
+        if (fromRange == null || !WGlobalStorage.getAreAnimationsActive()) {
+            expandedChartView.annotationsAlpha = 1f
+            return
+        }
+        val fromMinimum = fromRange.lower.toFloat()
+        val fromMaximum = fromRange.upper.toFloat()
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = ANNOTATIONS_SETTLE_DURATION_MS
+            interpolator = MaterialMotion.STANDARD_EASING
+            addUpdateListener {
+                val fraction = it.animatedValue as Float
+                expandedChartView.annotationsAlpha = fraction
+                axis.axisMinimum = lerp(fromMinimum, toMinimum, fraction)
+                axis.axisMaximum = lerp(fromMaximum, toMaximum, fraction)
+                expandedChartView.notifyDataSetChanged()
+                expandedChartView.invalidate()
+            }
+        }
+        animator.doOnEnd {
+            if (annotationsSettleAnimator === animator) endAnnotationsSettle()
+        }
+        annotationsSettleAnimator = animator
+        animator.start()
+    }
+
+    private fun endAnnotationsSettle() {
+        val animator = annotationsSettleAnimator ?: return
+        annotationsSettleAnimator = null
+        animator.cancel()
+        expandedChartView.annotationsAlpha = 1f
+        expandedChartView.axisLeft.resetAxisMinimum()
+        expandedChartView.axisLeft.resetAxisMaximum()
+        expandedChartView.notifyDataSetChanged()
+        expandedChartView.invalidate()
+    }
+
     private fun resetChartWindows() {
         for (chart in arrayOf(collapsedChartView, expandedChartView)) {
             chart.xAxis.resetAxisMinimum()
@@ -1228,10 +1617,15 @@ class TokenChartCell(
 
     fun onDestroy() {
         endDataTransition()
+        finishPeriodMorph()
+        endAnnotationsSettle()
+        progressTaskManager.cancelWork()
         cancelChartFadeAnimation()
         cancelAnalyzeButtonAnimation()
         onSelectedPeriodChanged = null
         onAnalyze = null
         onHeightChange = null
+        onPeriodsShown = null
+        applyDeferredHistory = null
     }
 }

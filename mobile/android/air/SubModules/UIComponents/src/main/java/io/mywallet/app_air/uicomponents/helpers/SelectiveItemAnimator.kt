@@ -1,5 +1,7 @@
 package io.mywallet.app_air.uicomponents.helpers
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.RecyclerView
 import io.mywallet.app_air.uicomponents.AnimationConstants
@@ -10,6 +12,14 @@ class SelectiveItemAnimator : DefaultItemAnimator() {
     var enableRemove: Boolean = false
     var enableMove: Boolean = false
     var enableChange: Boolean = false
+
+    /**
+     * Added rows fade in along with the moves and removals, rather than once they are over, so a layout that adds rows
+     * as it moves the others shows no empty frame meanwhile
+     */
+    var addsWithMoves: Boolean = false
+
+    private val runningAdditions = mutableListOf<RecyclerView.ViewHolder>()
 
     fun setAll(enabled: Boolean) {
         enableAdd = enabled
@@ -35,8 +45,42 @@ class SelectiveItemAnimator : DefaultItemAnimator() {
             dispatchAddFinished(holder)
             return false
         }
-        return super.animateAdd(holder)
+        if (!addsWithMoves) return super.animateAdd(holder)
+        val view = holder.itemView
+        view.animate().cancel()
+        view.alpha = 0f
+        runningAdditions += holder
+        dispatchAddStarting(holder)
+        view.animate()
+            .alpha(1f)
+            .setDuration(addDuration)
+            .setListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationCancel(animation: Animator) {
+                    view.alpha = 1f
+                }
+
+                override fun onAnimationEnd(animation: Animator) {
+                    view.animate().setListener(null)
+                    if (!runningAdditions.remove(holder)) return
+                    dispatchAddFinished(holder)
+                    if (!isRunning()) dispatchAnimationsFinished()
+                }
+            })
+            .start()
+        return false
     }
+
+    override fun endAnimation(item: RecyclerView.ViewHolder) {
+        if (item in runningAdditions) item.itemView.animate().cancel()
+        super.endAnimation(item)
+    }
+
+    override fun endAnimations() {
+        runningAdditions.toList().forEach { it.itemView.animate().cancel() }
+        super.endAnimations()
+    }
+
+    override fun isRunning(): Boolean = super.isRunning() || runningAdditions.isNotEmpty()
 
     override fun animateRemove(holder: RecyclerView.ViewHolder): Boolean {
         if (!enableRemove || isSuspended(holder)) {

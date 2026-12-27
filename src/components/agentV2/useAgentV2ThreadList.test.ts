@@ -8,7 +8,9 @@ import type {
 } from '../../api/agentV2/protocol/types';
 import type { AgentV2MutationResult } from '../../api/agentV2/types';
 
-import { agentThreadListListeners, resetAgentV2LocalState } from '../../util/agent/agentV2LocalState';
+import {
+  AGENT_SNOW_REQUESTS_STORAGE_KEY, agentThreadListListeners, resetAgentV2LocalState,
+} from '../../util/agent/agentV2LocalState';
 import { publishAgentV2Update } from '../../util/agentV2Updates';
 import { getIsInBackground } from '../../util/backgroundMode';
 import Deferred from '../../util/Deferred';
@@ -70,7 +72,7 @@ describe('useAgentV2ThreadList', () => {
     const observeCounts = jest.spyOn(agentThreadReadState, 'observeAgentThreadCounts');
     const releaseAnswered = jest.spyOn(AgentThreadActivityTracker.prototype, 'releaseAnswered');
     const listener = jest.fn();
-    agentThreadListListeners.add(listener);
+    agentThreadListListeners.addCallback(listener);
     getCachedThreadsMock.mockResolvedValue(cachedItems);
     callApiMock.mockReturnValueOnce(freshPage.promise)
       .mockResolvedValueOnce(buildListResponse(buildThread('second')));
@@ -99,7 +101,7 @@ describe('useAgentV2ThreadList', () => {
       result.loadMore();
       expect(await waitFor(() => result.items?.length === 2, 10, 100)).toBe(true);
     } finally {
-      agentThreadListListeners.delete(listener);
+      agentThreadListListeners.removeCallback(listener);
     }
   });
 
@@ -206,7 +208,7 @@ describe('useAgentV2ThreadList', () => {
   it('publishes loaded support summaries and keeps unchanged row identities', async () => {
     const thread = { ...buildThread('support'), support: { state: 'waiting' as const } };
     const listener = jest.fn();
-    agentThreadListListeners.add(listener);
+    agentThreadListListeners.addCallback(listener);
     callApiMock.mockResolvedValueOnce(buildListResponse(thread));
     try {
       TeactDOM.render(React.createElement(Harness, {}) as VirtualElementComponent, root);
@@ -237,7 +239,7 @@ describe('useAgentV2ThreadList', () => {
       ), 10, 100)).toBe(true);
       expect(result.items![0]).not.toBe(operatorItem);
     } finally {
-      agentThreadListListeners.delete(listener);
+      agentThreadListListeners.removeCallback(listener);
     }
   });
 
@@ -442,6 +444,19 @@ describe('useAgentV2ThreadList', () => {
     expect(await waitFor(() => callApiMock.mock.calls.length === 3, 10, 100)).toBe(true);
     await pause(30);
     expect(result.items).toEqual([]);
+  });
+
+  it('forgets when a deleted chat\'s snow began and stopped', async () => {
+    resetAgentV2LocalState();
+    localStorage.setItem(AGENT_SNOW_REQUESTS_STORAGE_KEY, JSON.stringify({ deleted: [5_000], kept: [6_000, 7_000] }));
+    const thread = buildThread('deleted');
+    callApiMock.mockResolvedValueOnce(buildListResponse(thread));
+    TeactDOM.render(React.createElement(Harness, {}) as VirtualElementComponent, root);
+    expect(await waitFor(() => Boolean(result?.items?.length), 10, 100)).toBe(true);
+
+    result.removeThread(thread.id);
+
+    expect(JSON.parse(localStorage.getItem(AGENT_SNOW_REQUESTS_STORAGE_KEY)!)).toEqual({ kept: [6_000, 7_000] });
   });
 
   it('keeps a pin change while the server update is still pending', async () => {

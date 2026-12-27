@@ -2,6 +2,7 @@ import type { ApiPerpsActivitiesSnapshot } from '../types/perps';
 import type { ApiPerpsActivityHistory, ApiPerpsFill } from '../types/perpsTrading';
 
 import { Big } from '../../lib/big.js';
+import { isPerpsMarginChange } from './perps';
 
 const eventKinds = {
   open: 'opened',
@@ -17,10 +18,43 @@ const eventKinds = {
  * `hasActivity` also counts trades without a catalogue asset, so an unrendered trade still proves account history.
  */
 export function normalizePerpsActivityPage(
-  snapshot: ApiPerpsActivitiesSnapshot, address: string,
+  snapshot: ApiPerpsActivitiesSnapshot, address: string, assetId?: string,
 ): ApiPerpsActivityHistory {
   if (!snapshot || snapshot.address?.toLowerCase() !== address.toLowerCase() || !Array.isArray(snapshot.activities)) {
     throw new Error('PerpsIncompleteData');
+  }
+
+  const { marginTopUps, nextMarginTopUpCursor, leverageChanges } = snapshot;
+  if (leverageChanges !== undefined && !Array.isArray(leverageChanges)) throw new Error('PerpsIncompleteData');
+  for (const entry of leverageChanges ?? []) {
+    if (entry?.kind !== 'leverage'
+      || [entry.activityId, entry.positionId, entry.assetId].some((id) => typeof id !== 'string' || !id)
+      || !['long', 'short'].includes(entry.side) || !['pending', 'completed', 'failed'].includes(entry.status)
+      || !Number.isSafeInteger(entry.timestamp) || entry.timestamp <= 0
+      || !Number.isSafeInteger(entry.toLeverage) || entry.toLeverage <= 0
+      || (entry.fromLeverage !== undefined && (!Number.isSafeInteger(entry.fromLeverage) || entry.fromLeverage <= 0))
+    ) throw new Error('PerpsIncompleteData');
+  }
+
+  if (nextMarginTopUpCursor !== undefined && (typeof nextMarginTopUpCursor !== 'string'
+    || !nextMarginTopUpCursor || !marginTopUps?.length)) throw new Error('PerpsIncompleteData');
+  if (marginTopUps !== undefined && !Array.isArray(marginTopUps)) throw new Error('PerpsIncompleteData');
+  for (const entry of marginTopUps ?? []) {
+    if (!isPerpsMarginChange(entry?.kind)
+      || [entry.activityId, entry.positionId, entry.assetId].some((id) => typeof id !== 'string' || !id)
+      || (assetId && entry.assetId !== assetId) || !['long', 'short'].includes(entry.side)
+      || !['pending', 'completed', 'failed'].includes(entry.status)
+      || !Number.isSafeInteger(entry.timestamp) || entry.timestamp <= 0
+      || !Number.isSafeInteger(entry.leverage) || entry.leverage <= 0
+      || typeof entry.marginAmount !== 'string' || !/^\d+(\.\d{1,6})?$/.test(entry.marginAmount)
+      || Big(entry.marginAmount).lte(0)) {
+      throw new Error('PerpsIncompleteData');
+    }
+    for (const value of [entry.collateralBefore, entry.collateralAfter]) {
+      if (value !== undefined && (typeof value !== 'string' || !/^-?\d+(\.\d+)?$/.test(value))) {
+        throw new Error('PerpsIncompleteData');
+      }
+    }
   }
 
   const fills: ApiPerpsFill[] = [];
@@ -47,7 +81,7 @@ export function normalizePerpsActivityPage(
       }
     }
 
-    const price = trade.exitPrice ?? trade.entryPrice;
+    const price = trade.kind === 'open' || trade.kind === 'increase' ? trade.entryPrice : trade.exitPrice;
 
     const positionValue = (size?: string) => (
       size === undefined || price === undefined ? undefined : Big(size).mul(price).toFixed()
@@ -97,6 +131,10 @@ export function normalizePerpsActivityPage(
   return {
     fills: fills.sort((a, b) => b.time - a.time),
     nextCursor: snapshot.nextCursor,
-    hasActivity: snapshot.activities.length > 0 || Boolean(snapshot.nextCursor),
+    ...(marginTopUps && { marginTopUps, nextMarginTopUpCursor }),
+    ...(leverageChanges && { leverageChanges }),
+    hasActivity: Boolean(
+      snapshot.activities.length || snapshot.nextCursor || marginTopUps?.length || leverageChanges?.length,
+    ),
   };
 }

@@ -1,7 +1,10 @@
 package io.mywallet.uihome.home
 
+import io.mywallet.app_air.uicomponents.R as UIComponentsR
 import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WWindow
+import io.mywallet.app_air.uicomponents.commonViews.InfoBannerStackView.TestViewIds
+import io.mywallet.app_air.uicomponents.widgets.stories.StoriesPresentationSource
 import io.mywallet.app_air.uisettings.viewControllers.mfa.MfaRecoveryVC
 import io.mywallet.app_air.uisettings.viewControllers.mfa.buildMfaRecoveryWarning
 import io.mywallet.app_air.uisettings.viewControllers.mintCard.MintCardHelpers
@@ -19,13 +22,19 @@ import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
 import io.mywallet.app_air.walletcore.models.MAccount
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType
 import io.mywallet.app_air.walletcore.moshi.ApiPromotion
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.BalanceStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.RestrictedFeature
+import io.mywallet.uihome.yearRecap.YEAR_RECAP_ACTION
+import io.mywallet.uihome.yearRecap.YearRecapStore
+import io.mywallet.uihome.yearRecap.YearRecapStories
+import io.mywallet.uihome.yearRecap.buildYearRecapInvitation
+import io.mywallet.uihome.yearRecap.closeYearRecapForGood
+import io.mywallet.uihome.yearRecap.yearRecap
 import java.math.BigInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -45,11 +54,13 @@ private val walletsWithoutRecord = mutableSetOf<String>()
 private val walletsBeingLookedUp = mutableSetOf<String>()
 private val lastReserveKeyLookups = mutableMapOf<String, Long>()
 
+/** [storiesSource] is the banner, which the stories it opens grow out of */
 internal fun presentHomeInfoBannerAction(
     window: WWindow,
     promotion: ApiPromotion,
     accountId: String,
-    isGeneralDataAvailable: Boolean
+    isGeneralDataAvailable: Boolean,
+    storiesSource: StoriesPresentationSource?
 ) {
     val button = promotion.infoBanner?.actionButton ?: return
     val action = button.onClickAction
@@ -108,6 +119,10 @@ internal fun presentHomeInfoBannerAction(
         window.present(nav)
         return
     }
+    if (action == YEAR_RECAP_ACTION) {
+        AccountStore.accountById(accountId)?.let { openYearRecap(window, it, storiesSource) }
+        return
+    }
     if (action != "openEarn" && action != "unstakeForeign") return
     if (!isGeneralDataAvailable && AccountStore.activeAccount?.isNew != true) return
     val navVC = WNavigationController(
@@ -129,14 +144,41 @@ internal fun getHomeInfoBanners(accountId: String): List<ApiPromotion> {
     } else {
         null
     }
-    return listOfNotNull(warning, buildQuantumProtectionInvitation(account)) +
-        AccountStore.getVisibleHomeBanners(accountId).filter { it.isSupportedOnHome(account) }
+    // The recap is around for a few weeks a year, so it goes before what can wait
+    return listOfNotNull(
+        warning,
+        account?.let(::buildYearRecapInvitation),
+        buildQuantumProtectionInvitation(account)
+    ) + AccountStore.getVisibleHomeBanners(accountId).filter { it.isSupportedOnHome(account) }
+}
+
+/**
+ * A wallet sees the stories of its recap once: it is noted as shown as they open, after which it neither asks the
+ * backend for its year nor is invited again, and its banner goes when they close.
+ */
+internal fun openYearRecap(
+    window: WWindow,
+    account: MAccount,
+    storiesSource: StoriesPresentationSource?
+) {
+    val entry = account.yearRecap ?: return
+    val accountId = account.accountId
+    if (YearRecapStore.isShowing(accountId)) return
+    YearRecapStore.show(accountId)
+    account.closeYearRecapForGood()
+    YearRecapStories.present(
+        window,
+        entry.recap,
+        entry.baseCurrency,
+        storiesSource,
+        onClosed = { YearRecapStore.close(accountId) }
+    )
 }
 
 private fun ApiPromotion.isSupportedOnHome(account: MAccount?): Boolean {
     val button = infoBanner?.actionButton ?: return false
     if (!button.isOfficeAction) return !id.startsWith("office-")
-    if (account == null || ApplicationContextHolder.isGramApp ||
+    if (account == null || ApplicationContextHolder.isGramWallet ||
         kind != "infoBanner" || !id.startsWith("office-")
     ) {
         return false
@@ -149,7 +191,7 @@ private fun ApiPromotion.isSupportedOnHome(account: MAccount?): Boolean {
                 !ConfigStore.isRestricted(RestrictedFeature.NFT_PURCHASE) &&
                 account.supportsSend && account.tonAddress != null &&
                 MintCardHelpers.cardsInfo(account.accountId)?.let { cards ->
-                    ApiMwCardType.entries.any { cards[it]?.isSoldOut == false }
+                    ApiMyWalletCardType.entries.any { cards[it]?.isSoldOut == false }
                 } == true
 
         "openInAppBrowser" -> button.browserUrl != null
@@ -157,6 +199,17 @@ private fun ApiPromotion.isSupportedOnHome(account: MAccount?): Boolean {
         else -> false
     }
 }
+
+internal fun getHomeInfoBannerTestViewIds(promotion: ApiPromotion): TestViewIds? =
+    if (promotion.id == QUANTUM_PROTECTION_BANNER_ID) {
+        TestViewIds(
+            UIComponentsR.id.home_quantum_banner,
+            UIComponentsR.id.home_quantum_banner_action,
+            UIComponentsR.id.home_quantum_banner_close
+        )
+    } else {
+        null
+    }
 
 // The invitation is for a wallet that can pay for the record and has neither sent nor published one
 private fun buildQuantumProtectionInvitation(account: MAccount?): ApiPromotion? {

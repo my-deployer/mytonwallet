@@ -41,6 +41,7 @@ import io.mywallet.app_air.walletcontext.utils.IndexPath
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.moshi.ApiNft
 import io.mywallet.app_air.walletcore.stores.BalanceStore
+import io.mywallet.app_air.walletcore.stores.NftStore
 import java.lang.ref.WeakReference
 import java.math.BigInteger
 import kotlin.math.ceil
@@ -328,6 +329,7 @@ open class WalletCustomizationAvailableCardsView(context: Context) :
     }
 
     fun reload() {
+        selectedCardAddress = accountId?.let { WGlobalStorage.getCardBackgroundNftAddress(it) }
         rvAdapter.reloadData()
     }
 
@@ -355,7 +357,7 @@ open class WalletCustomizationAvailableCardsView(context: Context) :
     override fun recyclerViewCellView(rv: RecyclerView, cellType: WCell.Type): WCell =
         WalletCustomizationAvailableCardCell(context, cellWidth()).apply {
             onTap = { accountId, nft ->
-                WGlobalStorage.setCardBackgroundNft(accountId, nft?.toDictionary())
+                NftStore.setInstalledCard(accountId, nft)
                 selectedCardAddress = nft?.address
                 rvAdapter.reloadData()
                 onCardChanged?.invoke(accountId, nft)

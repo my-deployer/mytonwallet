@@ -7,11 +7,15 @@ final class PerpsPositionCell: WHighlightCollectionViewCell {
     private let icon = IconView(size: 40, accessoryGeometry: .forIcon40)
     private let nameLabel = UILabel()
     private let detailLabel = UILabel()
-    private let valueLabel = UILabel()
-    private let pnlLabel = UILabel()
+    private let valueLabel = NumericTransitionLabel()
+    private let pnlLabel = NumericTransitionLabel()
     private let warning = UIImageView(image: UIImage(systemName: "exclamationmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12)))
-    private let amounts = WSensitiveData<TradeShineView>(cols: 10, rows: 2, cellSize: 7, cornerRadius: 4, theme: .adaptive, alignment: .trailing)
+    // Each line hides behind a mask of its own, as on a row of the wallet feed
+    private let valueMask = WSensitiveData<UILabel>(cols: 12, rows: 2, cellSize: 9, cornerRadius: 5, theme: .adaptive, alignment: .trailing, reservesMaskWidth: true)
+    private let pnlMask = WSensitiveData<UILabel>(cols: 9, rows: 2, cellSize: 7, cornerRadius: 4, theme: .adaptive, alignment: .trailing, reservesMaskWidth: true)
     private var amountShine: TradeShineView?
+    /// The position the row shows, so that only a change of its own amounts rolls, not a row reused while scrolling
+    private var shownID: String?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -28,17 +32,26 @@ final class PerpsPositionCell: WHighlightCollectionViewCell {
         warning.isAccessibilityElement = true
         warning.accessibilityLabel = lang("Liquidation Risk")
         warning.accessibilityIdentifier = "futures_positions_liquidation_warning"
-        let result = UIStackView(arrangedSubviews: [warning, pnlLabel])
+        for label in [valueLabel, pnlLabel] {
+            label.adjustsFontSizeToFitWidth = true
+            label.minimumScaleFactor = 0.75
+            label.translatesAutoresizingMaskIntoConstraints = false
+        }
+        valueMask.addContent(valueLabel)
+        pnlMask.addContent(pnlLabel)
+        // A tap opens the position, as a tap on a row of the wallet feed opens its activity
+        valueMask.isTapToRevealEnabled = false
+        pnlMask.isTapToRevealEnabled = false
+        let result = UIStackView(arrangedSubviews: [warning, pnlMask])
         result.spacing = 4
         result.alignment = .center
-        let values = UIStackView(arrangedSubviews: [valueLabel, result])
+        let values = UIStackView(arrangedSubviews: [valueMask, result])
         values.axis = .vertical
         values.alignment = .trailing
         values.translatesAutoresizingMaskIntoConstraints = false
-        let shine = TradeShineView(content: values, usesAutoLayout: true)
-        shine.translatesAutoresizingMaskIntoConstraints = false
-        amountShine = shine
-        amounts.addContent(shine)
+        let amounts = TradeShineView(content: values, usesAutoLayout: true)
+        amounts.translatesAutoresizingMaskIntoConstraints = false
+        amountShine = amounts
         let details = UIStackView(arrangedSubviews: [nameLabel, detailLabel])
         details.axis = .vertical
         details.translatesAutoresizingMaskIntoConstraints = false
@@ -47,7 +60,6 @@ final class PerpsPositionCell: WHighlightCollectionViewCell {
         contentView.addSubview(amounts)
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for label in [valueLabel, pnlLabel] { label.adjustsFontSizeToFitWidth = true; label.minimumScaleFactor = 0.75 }
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
             icon.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
@@ -71,15 +83,21 @@ final class PerpsPositionCell: WHighlightCollectionViewCell {
         pnlLabel.applyTextStyle(.supporting, content: .technical)
         nameLabel.text = data.token.name
         detailLabel.text = data.detail
-        valueLabel.text = data.value
-        pnlLabel.text = data.profitLoss.text
-        pnlLabel.textColor = data.profitLoss.tone.uiColor
+        let animated = shownID == data.id
+        shownID = data.id
+        // No change reads gray, as a change of 0% in the token list on Home
+        pnlLabel.textColor = data.profitLoss.tone == .neutral ? .air.secondaryLabel : data.profitLoss.tone.uiColor
+        valueLabel.setText(data.value, animated: animated)
+        pnlLabel.setText(data.profitLoss.text, animated: animated)
         warning.isHidden = !data.isAtRisk
+        let valueCols = 4 + abs(data.id.hash % 8)
+        valueMask.setCols(valueCols)
+        pnlMask.setCols(5 + (valueCols % 6))
         amountShine?.setActive(isStale, animated: window != nil)
         let alpha = isDimmed ? PerpsPositionsDisplayData.dimmedAlpha : 1
-        if amounts.alpha != alpha {
+        if let amounts = amountShine, amounts.alpha != alpha {
             if window != nil {
-                UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.amounts.alpha = alpha }
+                UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { amounts.alpha = alpha }
             } else {
                 amounts.alpha = alpha
             }
@@ -89,9 +107,11 @@ final class PerpsPositionCell: WHighlightCollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        amounts.resetReveal()
+        shownID = nil
+        valueMask.resetReveal()
+        pnlMask.resetReveal()
         amountShine?.setActive(false, animated: false)
-        amounts.alpha = 1
+        amountShine?.alpha = 1
     }
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         let attributes = layoutAttributes.copy() as! UICollectionViewLayoutAttributes

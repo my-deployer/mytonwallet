@@ -80,10 +80,13 @@ fun Date.formatDateAndTime(period: MHistoryTimePeriod): String {
 
 fun Date.formatTime(): String = formatDateAndTime("HH:mm")
 
-// Time of day for today, otherwise the calendar date; the year is added outside the current year.
+// An activity of the last twelve hours keeps its time even after midnight, as on iOS and Classic
+private val RECENT_TIME_SPAN_MS = TimeUnit.HOURS.toMillis(12)
+
+// Time of day for today or the last twelve hours, else the date, with the year outside this one
 fun Date.formatTimeOrDate(): String {
     val now = Date()
-    if (isSameDayAs(now)) return formatTime()
+    if (isSameDayAs(now) || now.time - time <= RECENT_TIME_SPAN_MS) return formatTime()
     val isDayBeforeMonth = WDateFormatter.isDayBeforeMonth(WBaseStorage.getActiveLanguage())
     return formatDateAndTime(
         when {

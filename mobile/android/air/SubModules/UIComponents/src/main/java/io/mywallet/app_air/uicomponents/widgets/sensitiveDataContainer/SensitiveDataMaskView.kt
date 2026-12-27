@@ -7,9 +7,11 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.view.View
+import android.view.ViewTreeObserver
 import androidx.core.math.MathUtils.clamp
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.walletbasecontext.theme.ThemeManager
@@ -77,22 +79,32 @@ class SensitiveDataMaskView(context: Context) : View(context) {
     private var isBackgroundMode: Boolean = false
 
     private val paint = Paint()
-    private val opacityMatrix = mutableListOf<MutableList<Float>>()
-    private val stepsMatrix = mutableListOf<MutableList<Float>>()
+
+    // Primitive rows and a reused clip: the mask redraws every frame while it animates
+    private val opacityMatrix = mutableListOf<FloatArray>()
+    private val stepsMatrix = mutableListOf<FloatArray>()
+    private val clipPath = Path()
+    private val clipRect = RectF()
 
     private var lastFrameTime: Long = 0
     private var lastSpeedChangeTime: Long = 0
     private var isRendered = false
-    private var shouldAnimate = true
 
     private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
         repeatCount = ValueAnimator.INFINITE
         duration = 16
-        addUpdateListener {
-            if (shouldAnimate) {
-                invalidate()
-            }
-        }
+        addUpdateListener { invalidate() }
+    }
+
+    // Kept apart from the animator's own state: with system animations off it ends as soon as it starts
+    private var isAnimating = false
+    private val visibleRect = Rect()
+
+    // A mask on a tab page laid out beside the selected one still counts as shown, so it looks again whether it is
+    // on screen each time the window draws
+    private val visibilityListener = ViewTreeObserver.OnPreDrawListener {
+        setAnimating(isShown && getGlobalVisibleRect(visibleRect))
+        true
     }
 
     var cols = 10
@@ -116,10 +128,10 @@ class SensitiveDataMaskView(context: Context) : View(context) {
 
         repeat(rows) {
             opacityMatrix.add(
-                MutableList(cols) { FROM + Random.nextFloat() * (TO - FROM) }
+                FloatArray(cols) { FROM + Random.nextFloat() * (TO - FROM) }
             )
             stepsMatrix.add(
-                MutableList(cols) { STEPS.random() }
+                FloatArray(cols) { STEPS.random() }
             )
         }
 
@@ -146,11 +158,11 @@ class SensitiveDataMaskView(context: Context) : View(context) {
 
         canvas.save()
 
-        val path = Path()
-        val rect = RectF(0f, 0f, width.toFloat(), height.toFloat())
-        path.addRoundRect(rect, cornerRadius, cornerRadius, Path.Direction.CW)
+        clipRect.set(0f, 0f, width.toFloat(), height.toFloat())
+        clipPath.rewind()
+        clipPath.addRoundRect(clipRect, cornerRadius, cornerRadius, Path.Direction.CW)
 
-        canvas.clipPath(path)
+        canvas.clipPath(clipPath)
 
         val currentTime = System.currentTimeMillis()
         val frameDuration = if (lastFrameTime > 0) currentTime - lastFrameTime else 0
@@ -221,14 +233,13 @@ class SensitiveDataMaskView(context: Context) : View(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        shouldAnimate = true
-        if (isIntersecting) animator.start()
+        if (isIntersecting) viewTreeObserver.addOnPreDrawListener(visibilityListener)
     }
 
     override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnPreDrawListener(visibilityListener)
+        setAnimating(false)
         super.onDetachedFromWindow()
-        shouldAnimate = false
-        animator.cancel()
     }
 
     /* TODO:: override fun onResume(owner: LifecycleOwner) {
@@ -244,11 +255,26 @@ class SensitiveDataMaskView(context: Context) : View(context) {
     }*/
 
     fun setIntersecting(intersecting: Boolean) {
+        if (isIntersecting == intersecting) return
         isIntersecting = intersecting
-        if (intersecting && shouldAnimate) {
-            if (animator.isPaused) animator.resume() else animator.start()
-        } else if (!intersecting && animator.isRunning) {
-            animator.pause()
+        if (!isAttachedToWindow) return
+        if (intersecting) {
+            viewTreeObserver.addOnPreDrawListener(visibilityListener)
+        } else {
+            viewTreeObserver.removeOnPreDrawListener(visibilityListener)
+            setAnimating(false)
+        }
+    }
+
+    private fun setAnimating(animating: Boolean) {
+        if (isAnimating == animating) return
+        isAnimating = animating
+        if (animating) {
+            // The time off screen is no part of the animation, or every cell would jump to its limit
+            lastFrameTime = 0
+            animator.start()
+        } else {
+            animator.cancel()
         }
     }
 }

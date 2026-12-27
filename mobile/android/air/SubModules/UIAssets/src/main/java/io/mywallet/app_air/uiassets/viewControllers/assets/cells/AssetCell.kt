@@ -19,6 +19,7 @@ import androidx.core.text.inSpans
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.core.view.setPadding
+import io.mywallet.app_air.uiassets.helpers.DomainExpirationHelpers
 import io.mywallet.app_air.uiassets.viewControllers.assets.AssetsVC
 import io.mywallet.app_air.uiassets.viewControllers.assets.AssetsVM
 import io.mywallet.app_air.uicomponents.AnimationConstants
@@ -372,7 +373,9 @@ class AssetCell(
             }
         } else {
             expiryInfoView.animate().cancel()
-            if (shouldShowExpiryInfo) expiryInfoView.text = expiryText(daysUntilExpiration)
+            if (shouldShowExpiryInfo) {
+                expiryInfoView.text = DomainExpirationHelpers.text(daysUntilExpiration)
+            }
             expiryInfoView.isVisible = shouldShowExpiryInfo
             expiryInfoView.alpha = if (shouldShowExpiryInfo) 1f else 0f
         }
@@ -492,16 +495,9 @@ class AssetCell(
         }
     }
 
-    private fun expiryText(days: Int): String {
-        if (days < 0) return LocaleController.getString("\$nft_expired")
-        val daysStr = LocaleController.getRelativeDays(days)
-        return LocaleController.getString("\$one_domain_expires %days%")
-            .replace("%days%", daysStr)
-    }
-
     private fun showExpiryInfo(days: Int) {
         with(expiryInfoView) {
-            text = expiryText(days)
+            text = DomainExpirationHelpers.text(days)
             animate().cancel()
             isVisible = true
             alpha = 0f

@@ -102,7 +102,7 @@ export async function prepareMfaRefillBundle(
   extensionSeqno: number,
   onRawTrace?: (trace: EmulationResponse) => void,
   quotedRefill?: bigint,
-): Promise<PreparedMfaRefillBundle | undefined> {
+): Promise<PreparedMfaRefillBundle | 'refillTooSmall' | undefined> {
   if (!(wallet instanceof WalletContractV5R1) || !mfa || transactions.length !== fees.length) return undefined;
   const extensionAddress = await resolveMfaExtensionAddress(network, wallet.address);
   if (!extensionAddress || !Address.parse(extensionAddress).equals(Address.parse(mfa.address))) return undefined;
@@ -128,7 +128,8 @@ export async function prepareMfaRefillBundle(
     const finalTrace = await traceDebit(
       network, extension, wallet, final, fees[index], extensionSeqno + index, expectedBalance,
     );
-    if (!finalTrace || refill < finalTrace.debit) return undefined;
+    if (!finalTrace) return undefined;
+    if (refill < finalTrace.debit) return quotedRefill === undefined ? undefined : 'refillTooSmall';
     finalTransactions.push(final);
     refills.push(refill);
     finalNetworkFees.push(finalTrace.networkFee);

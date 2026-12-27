@@ -240,6 +240,28 @@ internal class AgentChatOpening(
         onChange?.invoke()
     }
 
+    /**
+     * Contact Support from the menu, once confirmed, reads the server's chats again, as the web and iOS do: it hands
+     * [open] the most recently active chat that support has, or else stages the request and returns true. Another
+     * wallet meanwhile drops it, and a list that fails to load drops it with [onFailure].
+     */
+    suspend fun requestSupport(
+        onFailure: () -> Unit,
+        open: (AgentV2ThreadSummary) -> Unit
+    ): Boolean {
+        if (!canRequestSupport) return false
+        val accountId = AccountStore.activeAccountId
+        supportThreads = try {
+            client.listThreads().threads
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Throwable) {
+            onFailure()
+            return false
+        }
+        return AccountStore.activeAccountId == accountId && stageSupportRequest(open)
+    }
+
     fun stageSupportRequest(open: (AgentV2ThreadSummary) -> Unit): Boolean {
         if (!canRequestSupport) return false
         findAgentSupportThread(supportThreads!!)?.let {

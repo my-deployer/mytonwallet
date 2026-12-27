@@ -2,6 +2,8 @@ import type { BrowserWindow } from 'electron';
 import { app } from 'electron';
 import { Conf } from 'electron-conf/main';
 import fs from 'fs';
+import path from 'path';
+import { pathToFileURL } from 'url';
 
 import { BASE_URL, BETA_URL, PRODUCTION_URL } from '../config';
 
@@ -12,6 +14,8 @@ export let mainWindow: BrowserWindow;
 export const store = new Conf();
 
 export const WINDOW_STATE_FILE = 'window-state.json';
+export const EMBEDDED_URL = pathToFileURL(path.join(__dirname, 'index.html')).href;
+const EMBEDDED_PATHNAME = new URL(EMBEDDED_URL).pathname;
 
 export const IS_MAC_OS = process.platform === 'darwin';
 export const IS_WINDOWS = process.platform === 'win32';
@@ -28,11 +32,7 @@ export function checkIsWebContentsUrlAllowed(url: string): boolean {
 
   const parsedUrl = new URL(url);
 
-  const localContentsPathname = IS_WINDOWS
-    ? encodeURI(`/${__dirname.replace(/\\/g, '/')}/index.html`)
-    : encodeURI(`${__dirname}/index.html`);
-
-  if (parsedUrl.protocol === 'file:' && parsedUrl.pathname === localContentsPathname) {
+  if (parsedUrl.protocol === 'file:' && parsedUrl.pathname === EMBEDDED_PATHNAME) {
     return true;
   }
 

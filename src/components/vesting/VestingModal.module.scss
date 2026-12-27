@@ -18,6 +18,10 @@
     height: calc(35.5rem + var(--safe-area-bottom));
   }
 
+  :global(html.is-mobile-telegram-app) & {
+    height: auto;
+    min-height: min(35.5rem, 95vh);
+  }
 }
 
 .amountWrapper {

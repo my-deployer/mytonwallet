@@ -20,6 +20,7 @@ enum PushNotificationCategoryRegistry {
 private enum PushNotificationCategoryIdentifier: String, CaseIterable {
     case domainExpiry = "domain_expiry"
     case openUrl = "open_url"
+    case operationAction = "operation_action"
     case stakingReward = "staking_reward"
     case swapStatus = "swap_status"
     case walletActivity = "wallet_activity"

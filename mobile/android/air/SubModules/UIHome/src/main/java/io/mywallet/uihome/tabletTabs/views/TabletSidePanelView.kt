@@ -24,6 +24,7 @@ import androidx.core.view.updateLayoutParams
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.mywallet.app_air.uicomponents.R as UIComponentsR
 import io.mywallet.app_air.uicomponents.base.WNavigationBar
 import io.mywallet.app_air.uicomponents.base.WRecyclerViewAdapter
 import io.mywallet.app_air.uicomponents.base.WViewController
@@ -80,7 +81,13 @@ class TabletSidePanelView(
 ) : WFrameLayout(viewController.context),
     WThemedView,
     WRecyclerViewAdapter.WRecyclerViewDataSource {
-    data class TabDef(val id: Int, val iconRes: Int, val filledIconRes: Int, val labelKey: String)
+    data class TabDef(
+        val id: Int,
+        val iconRes: Int,
+        val filledIconRes: Int,
+        val labelKey: String,
+        val testViewId: Int?
+    )
 
     companion object {
         private val HEADER_CELL = WCell.Type(1)
@@ -633,9 +640,11 @@ class TabletSidePanelView(
         ) {
             (headerView.parent as? ViewGroup)?.removeView(headerView)
             if (headerView.id == NO_ID) headerView.id = generateViewId()
+            // Keeps the height the header gives itself as it renders: wrapping its content would end it above the
+            // card's bottom, as the card sits lower than the header's top
             headerCell.addView(
                 headerView,
-                ConstraintLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT)
+                ConstraintLayout.LayoutParams(0, headerView.layoutParams.height)
             )
             headerCell.setConstraints {
                 toStartPx(headerView, -gutterPadding)
@@ -1014,6 +1023,7 @@ class TabletSidePanelView(
         WCell(context, LayoutParams(MATCH_PARENT, TAB_ROW_HEIGHT.dp)),
         WThemedView {
         private var def: TabDef? = null
+        private val generatedId = id
         private val icon = ImageView(context).apply {
             id = generateViewId()
             scaleType = ImageView.ScaleType.CENTER
@@ -1031,18 +1041,28 @@ class TabletSidePanelView(
             background = rippleDrawable
             addView(icon, LayoutParams(28.dp, 28.dp))
             addView(label, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+            applyConstraints()
+        }
+
+        fun bind(def: TabDef) {
+            this.def = def
+            val newId = def.testViewId ?: generatedId
+            if (id != newId) {
+                // The constraints anchor the children to the cell's id
+                id = newId
+                applyConstraints()
+            }
+            label.text = LocaleController.getString(def.labelKey)
+            updateTheme()
+        }
+
+        private fun applyConstraints() {
             setConstraints {
                 toStartPx(icon, 10.dp)
                 toCenterY(icon)
                 toStartPx(label, 50.dp)
                 toCenterY(label)
             }
-        }
-
-        fun bind(def: TabDef) {
-            this.def = def
-            label.text = LocaleController.getString(def.labelKey)
-            updateTheme()
         }
 
         fun setSelectedState(selected: Boolean) {
@@ -1079,6 +1099,8 @@ class TabletSidePanelView(
         }
 
         init {
+            // Set before `setConstraints`, which anchors children to the current id
+            id = UIComponentsR.id.wallet_switcher_add
             background = rippleDrawable
             addView(icon, LayoutParams(ADD_ICON_SIZE.dp, ADD_ICON_SIZE.dp))
             addView(label, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))

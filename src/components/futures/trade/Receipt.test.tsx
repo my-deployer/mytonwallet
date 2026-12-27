@@ -46,7 +46,7 @@ describe('Futures Balance withdrawal receipt', () => {
       root,
     );
 
-    expect(root.querySelector('.rounded-font')!.textContent).toBe('€9');
+    expect(root.querySelector('.rounded-font')!.textContent).toBe('€9.4');
     expect(root.textContent).toContain('You Receive');
     expect(root.textContent!.replace(/\s/g, ' ')).toContain('18.8 USDC');
   });

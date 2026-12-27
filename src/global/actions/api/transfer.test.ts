@@ -5,7 +5,7 @@ import type { ActionPayloads, GlobalState } from '../../types';
 import { ApiCommonError, ApiTransactionDraftError, ApiTransactionError } from '../../../api/types';
 import { TransferState } from '../../types';
 
-import { MW_CARDS_COLLECTION, SOLANA, TONCOIN } from '../../../config';
+import { MYWALLET_CARDS_COLLECTION, SOLANA, TONCOIN } from '../../../config';
 import { callApi } from '../../../api';
 import { addActionHandler, getActions, getGlobal, setGlobal } from '../../index';
 import { INITIAL_STATE } from '../../initialState';
@@ -30,6 +30,9 @@ const NFT: ApiNft = {
   metadata: {},
   interface: 'mplCore',
 };
+const LINK_TRANSFER: GlobalState['currentTransfer'] = {
+  state: TransferState.Initial, startId: 2, tokenId: TONCOIN.tokenId, toAddress: 'link-address', amount: 5n,
+};
 const EXPLAINED_FEE: ApiCheckTransactionDraftResult['explainedFee'] = {
   isGasless: false,
   canTransferFullBalance: false,
@@ -43,20 +46,19 @@ const STALE_RESULT: ApiCheckTransactionDraftResult = {
 
 type TransferChange = { change: string; update: Partial<GlobalState['currentTransfer']> };
 
-type FeeHandler<Name extends 'fetchNftFee' | 'fetchTransferFee'> = (
-  global: GlobalState,
-  actions: Pick<ReturnType<typeof getActions>, 'showError'>,
-  payload: ActionPayloads[Name],
-) => Promise<void>;
+const fetchNftFee = getHandler('fetchNftFee');
+const fetchTransferFee = getHandler('fetchTransferFee');
+const cancelTransfer = getHandler('cancelTransfer');
+const checkTransferAddress = getHandler('checkTransferAddress');
+const updateMfaRequestStatus = getHandler('updateMfaRequestStatus');
+const submitTransferInitial = getHandler('submitTransferInitial');
+const submitTransfer = getHandler('submitTransfer');
 
-const fetchNftFee = jest.mocked(addActionHandler).mock.calls
-  .find(([name]) => name === 'fetchNftFee')![1] as FeeHandler<'fetchNftFee'>;
-const fetchTransferFee = jest.mocked(addActionHandler).mock.calls
-  .find(([name]) => name === 'fetchTransferFee')![1] as FeeHandler<'fetchTransferFee'>;
-const submitTransfer = jest.mocked(addActionHandler).mock.calls
-  .find(([name]) => name === 'submitTransfer')![1] as (
-  global: GlobalState, actions: ReturnType<typeof getActions>, payload: { enclaveToken: string },
-) => Promise<void>;
+function getHandler<Name extends keyof ActionPayloads>(name: Name) {
+  return jest.mocked(addActionHandler).mock.calls.find(([actionName]) => actionName === name)![1] as (
+    global: GlobalState, actions: Partial<ReturnType<typeof getActions>>, payload: ActionPayloads[Name],
+  ) => Promise<void>;
+}
 
 function buildGlobal(balance: bigint | undefined, nfts = [NFT]): GlobalState {
   return {
@@ -93,12 +95,10 @@ describe('actions/api/transfer', () => {
     const ownerAddress = 'UQABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAZAm';
     const reserve = 'EQBZ_a1Jzr-HQCXsMN1JTSzdrh0aGHJ1V5BchkSq5a9kYol2';
     const card: ApiNft = {
-      ...NFT, chain: 'ton', interface: 'default', ownerAddress, collectionAddress: MW_CARDS_COLLECTION,
+      ...NFT, chain: 'ton', interface: 'default', ownerAddress, collectionAddress: MYWALLET_CARDS_COLLECTION,
       address: 'EQACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAsoi',
     };
-    const actions = {
-      releaseEnclaveSession: jest.fn(), fetchTransferDieselState: jest.fn(), showError,
-    } as unknown as ReturnType<typeof getActions>;
+    const actions = { releaseEnclaveSession: jest.fn(), fetchTransferDieselState: jest.fn(), showError };
 
     beforeEach(() => {
       store = buildGlobal(100_000_000_000n, [card]);
@@ -150,7 +150,7 @@ describe('actions/api/transfer', () => {
     const actions = {
       releaseEnclaveSession: jest.fn(),
       fetchTransferDieselState: jest.fn(),
-    } as unknown as ReturnType<typeof getActions>;
+    };
     jest.mocked(callApi).mockResolvedValueOnce({ activityIds: nfts.map((nft) => nft.address) } as never);
     const callOffset = jest.mocked(callApi).mock.calls.length;
 
@@ -164,13 +164,104 @@ describe('actions/api/transfer', () => {
     expect(actions.releaseEnclaveSession).toHaveBeenCalledWith({ enclaveToken: 'token' });
   });
 
+  describe('a transfer that a link has replaced', () => {
+    function replaceDuringCall(result: unknown) {
+      jest.mocked(callApi).mockImplementationOnce(() => {
+        store = { ...store, currentTransfer: LINK_TRANSFER };
+        return Promise.resolve(result) as never;
+      });
+    }
+
+    beforeEach(() => {
+      store = buildGlobal(100_000_000_000n);
+      store.currentTransfer = { ...store.currentTransfer, startId: 1, resolvedAddress: TO_ADDRESS };
+    });
+
+    it('opens no Confirm once its check answers', async () => {
+      replaceDuringCall({ explainedFee: EXPLAINED_FEE, resolvedAddress: TO_ADDRESS });
+
+      await submitTransferInitial(store, { showError }, {
+        tokenId: SOLANA.tokenId, toAddress: TO_ADDRESS, amount: 0n, nfts: [NFT],
+      });
+
+      expect(store.currentTransfer).toEqual(LINK_TRANSFER);
+    });
+
+    it('keeps the recipient of the link once its address check answers', async () => {
+      replaceDuringCall({ addressName: 'alice.ton', resolvedAddress: TO_ADDRESS });
+
+      await checkTransferAddress(store, { showError }, {
+        address: 'alice.ton', chain: 'ton',
+      });
+
+      expect(store.currentTransfer).toEqual(LINK_TRANSFER);
+    });
+
+    it('leaves the form of the link open once Telegram confirms it', async () => {
+      store.currentTransfer.mfaRequestHash = 'hash';
+      replaceDuringCall({ isConfirmed: true });
+
+      await updateMfaRequestStatus(store, { showError }, undefined);
+
+      expect(store.currentTransfer).toEqual(LINK_TRANSFER);
+    });
+
+    it.each([
+      ['sent', { activityIds: ['activity'] }],
+      ['waiting for Telegram', { mfaRequestHash: 'hash' }],
+      ['failed', { error: ApiCommonError.InvalidPassword }],
+    ])('leaves the form of the link as it is once it is %s', async (_, result) => {
+      const actions = {
+        releaseEnclaveSession: jest.fn(), fetchTransferDieselState: jest.fn(), showError,
+      };
+      replaceDuringCall(result);
+
+      await submitTransfer(store, actions, { enclaveToken: 'token' });
+
+      expect(store.currentTransfer).toEqual(LINK_TRANSFER);
+    });
+  });
+
+  it('stays closed when the user closes the form while its check runs', async () => {
+    store = buildGlobal(100_000_000_000n, []);
+    store.currentTransfer = { ...store.currentTransfer, state: TransferState.Initial, startId: 1 };
+    jest.mocked(callApi).mockImplementationOnce(() => {
+      void cancelTransfer(store, {}, { shouldReset: true });
+      return Promise.resolve({ explainedFee: EXPLAINED_FEE, resolvedAddress: TO_ADDRESS }) as never;
+    });
+
+    await submitTransferInitial(store, { showError }, {
+      tokenId: SOLANA.tokenId, toAddress: TO_ADDRESS, amount: AMOUNT,
+    });
+
+    expect(store.currentTransfer.state).toBe(TransferState.None);
+    expect(store.currentTransfer.isLoading).toBeFalsy();
+    expect(showError).not.toHaveBeenCalled();
+  });
+
+  it('reports the result of a transfer that the user closed while it was being sent', async () => {
+    store = buildGlobal(100_000_000_000n, []);
+    store.currentTransfer = { ...store.currentTransfer, startId: 1, resolvedAddress: TO_ADDRESS };
+    const actions = {
+      releaseEnclaveSession: jest.fn(), fetchTransferDieselState: jest.fn(),
+    };
+    jest.mocked(callApi).mockImplementationOnce(() => {
+      void cancelTransfer(store, actions, { shouldReset: true });
+      return Promise.resolve({ activityId: 'activity' }) as never;
+    });
+
+    await submitTransfer(store, actions, { enclaveToken: 'token' });
+
+    expect(store.currentTransfer).toMatchObject({ state: TransferState.Complete, txId: 'activity' });
+  });
+
   it.each([0, 4])('finishes a failed NFT submission only when %i NFTs were accepted', async (acceptedCount) => {
     const nfts = Array.from({ length: 5 }, (_, index) => ({ ...NFT, chain: 'ton' as const, address: `nft-${index}` }));
     store = buildGlobal(100_000_000_000n, nfts);
     store.currentTransfer.state = TransferState.Password;
     store.currentTransfer.tokenId = TONCOIN.tokenId;
     store.currentTransfer.resolvedAddress = TO_ADDRESS;
-    const actions = { releaseEnclaveSession: jest.fn() } as unknown as ReturnType<typeof getActions>;
+    const actions = { releaseEnclaveSession: jest.fn() };
     const error = acceptedCount
       ? ApiTransactionError.PartialTransactionFailure
       : ApiTransactionError.InsufficientBalance;

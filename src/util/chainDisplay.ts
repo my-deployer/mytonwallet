@@ -2,7 +2,7 @@ import type { ApiBalanceByTokenId, ApiChain, ApiStakingState, ApiTokenWithPrice 
 import type { ChainDisplayConfiguration } from '../global/types';
 import type { TokenVisibilityOptions } from './tokens';
 
-import { IS_GRAM_WALLET, STAKED_TOKEN_IDS, TONCOIN } from '../config';
+import { IS_GRAMWALLET, STAKED_TOKEN_IDS, TONCOIN } from '../config';
 import { Big } from '../lib/big.js';
 import { getAllSupportedVisibleChains } from './chain';
 import { toBig } from './decimals';
@@ -109,7 +109,7 @@ export function buildAccountChainSummary(
 export function getAddressLineChains(
   chains: ApiChain[],
   hasOnlyTonTokens?: boolean,
-  isGramWallet = IS_GRAM_WALLET,
+  isGramWallet = IS_GRAMWALLET,
 ): ApiChain[] {
   if (!isGramWallet || !hasOnlyTonTokens || !chains.includes(TONCOIN.chain)) {
     return chains;

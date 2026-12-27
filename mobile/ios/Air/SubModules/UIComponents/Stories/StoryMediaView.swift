@@ -1,5 +1,7 @@
 import AVFoundation
 import UIKit
+import WalletContext
+import WalletCore
 
 /// The still image remains visible until the video has a frame to display
 final class StoryMediaView: UIView {
@@ -9,14 +11,51 @@ final class StoryMediaView: UIView {
     private let preview: UIImage?
     private let reducedMotionImage: UIImage?
     private let videoURL: URL?
+    private let scene: (any StoryScene)?
+    private let duration: TimeInterval
+    private var sceneTime: TimeInterval = 0
+    /// Scenes hold their last frame, complete, while motion is reduced or animations are off, and while VoiceOver runs,
+    /// which stops the stories on every page
+    private var showsFinalFrame = UIAccessibility.isReduceMotionEnabled || !AppStorageHelper.animations || UIAccessibility.isVoiceOverRunning
     private var player: AVPlayer?
     private var observations: [NSKeyValueObservation] = []
     private var hasFailed = false
     private var isReducedMotion = UIAccessibility.isReduceMotionEnabled
     private(set) var isPlaybackRequested = false
 
+    var hasScene: Bool { scene != nil }
+
     var isWaitingForFirstFrame: Bool {
         videoURL != nil && !hasFailed && !isReducedMotion && !videoLayer.isReadyForDisplay
+    }
+
+    /// Called with true as the person starts holding one of the scene's own controls, and with false as they let go
+    var onSceneHold: ((Bool) -> Void)? {
+        didSet { scene?.onHold = onSceneHold }
+    }
+
+    /// Called with the text the scene shows in place of its page's body
+    var onSceneBodyChange: ((String) -> Void)? {
+        didSet { scene?.onBodyChange = onSceneBodyChange }
+    }
+
+    /// How much of the scene shows over its own background, from 0 to 1; a picture or a video is the page's background
+    var contentAlpha: CGFloat = 1 {
+        didSet { scene?.contentAlpha = contentAlpha }
+    }
+
+    /// Whether the media is the page shown, the only one whose scene VoiceOver reaches: a scene offers its own controls
+    /// to VoiceOver, and everything else of the media stays hidden from it
+    var isCurrent = false {
+        didSet { accessibilityElementsHidden = !isCurrent || scene == nil }
+    }
+
+    /// The space a scene centers its artwork in, between the close button and the copy
+    var sceneContentArea: CGRect = .zero {
+        didSet {
+            guard sceneContentArea != oldValue else { return }
+            scene?.contentArea = sceneContentArea
+        }
     }
 
     init(page: StoryPage) {
@@ -27,8 +66,9 @@ final class StoryMediaView: UIView {
         } else {
             videoURL = nil
         }
+        scene = page.makeScene?()
+        duration = page.duration
         super.init(frame: .zero)
-        isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         imageView.image = isReducedMotion ? reducedMotionImage : preview
         imageView.contentMode = .scaleAspectFill
@@ -36,9 +76,20 @@ final class StoryMediaView: UIView {
         videoLayer.videoGravity = .resizeAspectFill
         addSubview(videoView)
         addSubview(imageView)
+        if let scene {
+            addSubview(scene)
+            showScene(at: 0)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// Only a scene's own controls take touches here; the stories take every other touch
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let scene, !isHidden, alpha > 0.01 else { return nil }
+        let hit = scene.hitTest(convert(point, to: scene), with: event)
+        return hit === scene ? nil : hit
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -47,16 +98,63 @@ final class StoryMediaView: UIView {
         CATransaction.setDisableActions(true)
         videoView.frame = bounds
         CATransaction.commit()
+        UIView.performWithoutAnimation { scene?.frame = bounds }
     }
 
-    func setPlaying(_ isPlaying: Bool, reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled) {
+    /// Whether a finger dragged across the page moves its artwork
+    var takesPans: Bool { scene != nil && !showsFinalFrame }
+
+    /// Passes a finger dragged across the page on to the scene
+    func panScene(_ gesture: UIPanGestureRecognizer) { scene?.panned(gesture) }
+
+    /// The scene's part that a source's part of the same name turns into
+    func storyPart(_ name: StoryPartName) -> UIView? {
+        scene?.storyPart(name)
+    }
+
+    /// Whether the scene's part of that name looks as the source's does
+    func storyPartIsLikeSource(_ name: StoryPartName) -> Bool {
+        scene?.storyPartIsLikeSource(name) ?? true
+    }
+
+    /// What shows of the scene's part of that name, in the part's own space, or `nil` for the view's bounds
+    func storyPartShown(_ name: StoryPartName) -> CGRect? {
+        scene?.storyPartShown(name)
+    }
+
+    /// What the scene shows on its part of that name from outside it
+    func storyPartCompanions(_ name: StoryPartName) -> [StoryPartCompanion] {
+        scene?.storyPartCompanions(name) ?? []
+    }
+
+    /// Shows the scene's surfaces in place from its first frame, as the stories open out of a source drawn of parts
+    func skipSceneEntrance() {
+        scene?.skipEntrance()
+    }
+
+    /// Continues from the scene of `previous`, whose page has just run out, unless the scenes show their last frames
+    func continueScene(from previous: StoryMediaView) -> Bool {
+        guard !showsFinalFrame, let scene, let previousScene = previous.scene else { return false }
+        return scene.handOff(from: previousScene)
+    }
+
+    /// Shows the scene `time` seconds into the page, or its last frame while motion is reduced or animations are off
+    func showScene(at time: TimeInterval) {
+        sceneTime = time
+        scene?.show(at: showsFinalFrame ? duration : time)
+    }
+
+    func setPlaying(_ isPlaying: Bool, reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled,
+                    isVoiceOverRunning: Bool = UIAccessibility.isVoiceOverRunning) {
         isReducedMotion = reduceMotion
+        showsFinalFrame = reduceMotion || !AppStorageHelper.animations || isVoiceOverRunning
         isPlaybackRequested = isPlaying && !reduceMotion
         imageView.image = reduceMotion || hasFailed ? reducedMotionImage : preview
         if isPlaybackRequested {
             preparePlayback()
         }
         updateVideoVisibility()
+        showScene(at: sceneTime)
     }
 
     func preparePlayback() {
@@ -66,10 +164,7 @@ final class StoryMediaView: UIView {
 
     private func preparePlayer() {
         guard player == nil, !hasFailed, let videoURL else { return }
-        do {
-            // Muted players still activate the shared audio session
-            try AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default)
-        } catch {
+        guard AudioHelpers.prepareForMutedVideo() else {
             stopVideo()
             return
         }
@@ -95,7 +190,7 @@ final class StoryMediaView: UIView {
     private func updateVideoVisibility() {
         let isReady = videoLayer.isReadyForDisplay && !hasFailed
         setVideoVisible(isReady && !isReducedMotion)
-        if isPlaybackRequested && isReady {
+        if isPlaybackRequested && isReady && AudioHelpers.prepareForMutedVideo() {
             player?.play()
         } else {
             player?.pause()
@@ -146,7 +241,6 @@ final class StoryProgressView: UIView {
         tracks = (0..<count).map { _ in CALayer() }
         fills = (0..<count).map { _ in CALayer() }
         super.init(frame: .zero)
-        isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         for (track, fill) in zip(tracks, fills) {
             track.backgroundColor = UIColor.white.withAlphaComponent(0.35).cgColor

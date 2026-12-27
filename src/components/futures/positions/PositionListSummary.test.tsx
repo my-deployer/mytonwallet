@@ -50,6 +50,19 @@ describe('Futures totals while the balance is hidden', () => {
     await jest.advanceTimersByTimeAsync(5000);
     expect(getTotal(root).getAttribute('aria-hidden')).toBe('true');
   });
+
+  it('shows the total with its cents and the profit or loss as the total less what it invests', async () => {
+    setGlobal({ ...getGlobal(), settings: { ...getGlobal().settings, isSensitiveDataHidden: undefined } });
+    // $12.4198 invested shows as $12.42 and the total of $11.0198 as $11.01, so the loss reads $1.41, not $1.40
+    TeactDOM.render(
+      <PositionListSummary totalEquity="11.0198" totalPnl="-1.4" totalReturnOnEquity="-0.11" isPnlShownDifference />,
+      root,
+    );
+    await flushUi();
+
+    expect(getTotal(root).textContent).toContain('11.01');
+    expect(root.textContent).toContain('$1.41');
+  });
 });
 
 function getTotal(container: HTMLElement) {

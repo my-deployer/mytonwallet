@@ -1,6 +1,6 @@
 import type { ApiSwapDexLabel, ApiSwapHistoryItem } from './backend';
 import type { ApiNetwork, ApiNftMarketplace, ApiTransaction } from './misc';
-import type { ApiPerpsAssetActivity, ApiPerpsPositionSide } from './perps';
+import type { ApiPerpsAssetActivity, ApiPerpsPositionSide, ApiPerpsSwapDepositSource } from './perps';
 
 export type ApiActivityReconciliationReason =
   | 'raw'
@@ -18,19 +18,22 @@ export type ApiActivityReconciliationMetadata = {
 };
 
 /**
- * The NEAR Intents exchange that carries a Futures deposit to the Futures balance, on the transfer that pays for it.
+ * The swap, through NEAR Intents or Relay, that carries a Futures deposit to the Futures balance, on the transfer
+ * that pays for it.
  * The exchange is named from the moment the transfer is sent, and so is the swap the backend keeps for the deposit,
  * in `backendSwapId` with a `pending` `status`: the chain confirms the transfer long before the exchange ends, so
- * such a deposit is over only once `status` says so. A deposit the backend keeps no swap for has neither, and ends
- * with its transfer.
+ * such a deposit is over only once `status` says so. A standalone balance deposit tracks the provider by
+ * `swapId`, `depositAddress` and `depositMemo` and carries its status on the transfer.
  */
 export type ApiActivityPerpsDeposit = {
-  /** The exchange's ID, as a NEAR Intents swap of the wallet shows its Swap ID */
+  /** The exchange's ID, as a swap of the wallet shows its Swap ID */
   swapId: string;
   /** The address the transfer was sent to. The NEAR Intents explorer finds the exchange by it. */
   depositAddress: string;
   /** The memo the transfer was sent with. The explorer has no documented link for an exchange that has one. */
   depositMemo?: string;
+  /** The exchange's source. The Relay explorer finds a Relay exchange by `swapId`. */
+  source: ApiPerpsSwapDepositSource;
   /**
    * The swap the backend keeps for the deposit, by its ID in the swap history. A pending deposit is polled by it
    * through `fetchSwaps`, whether or not the platform still holds that swap, and the swap is paired with the transfer
@@ -70,6 +73,8 @@ type BaseActivity = {
     isGasless?: boolean;
     dex?: ApiSwapDexLabel; // Only for TON liquidity deposit and withdrawal
     marketplace?: ApiNftMarketplace;
+    /** Where a Teleitem auction the wallet started pays its proceeds, set only when that is not the wallet (TON only) */
+    auctionBeneficiary?: string;
     /** Request identifier from the underlying message where available (TON only) */
     queryId?: string;
     /** Marks hidden transfers that include the My Wallet swap fee */
@@ -97,12 +102,29 @@ export type ApiSwapActivity = BaseActivity & ApiSwapHistoryItem & {
   kind: 'swap';
 };
 
+/** A receipt for two swaps. Amounts are decimal strings in token units, and times are epoch milliseconds. */
+export type ApiSwapRoundTrip = {
+  outboundActivityId: string;
+  returnActivityId: string;
+  startedAt: number;
+  returnedAt: number;
+  tokenId: string;
+  viaTokenId: string;
+  spentAmount: string;
+  viaAmount: string;
+  returnedAmount: string;
+  /** Spent minus returned, in tokenId. A gain is negative. Excludes separately charged network fees. */
+  costAmount: string;
+};
+
 /** The journal kinds of a perps trade, as the backend stores them (`PerpsActivityKind`) */
 export type ApiFuturesActivityOperationKind = 'open' | 'increase' | 'reduce' | 'close' | 'leverage' | 'liquidate';
 
 /** The position trade a perps activity belongs to. A deposit or a withdrawal on its own has none. */
 export type ApiFuturesActivityOperation = {
   kind: ApiFuturesActivityOperationKind;
+  /** A wallet-funded margin addition shares the journal's leverage kind. */
+  isMarginTopUp?: true;
   positionId: string;
   /** Catalogue id from `GET /perps/assets` */
   assetId: string;
@@ -159,8 +181,11 @@ export type ApiFuturesActivity = BaseFuturesActivity & (
   | {
     direction: 'deposit';
     stage: ApiFuturesDepositStage;
-    /** `bridge` burns USDC on Arbitrum through CCTP, `nearIntents` swaps an origin asset through 1Click */
-    source: 'bridge' | 'nearIntents';
+    /**
+     * `bridge` burns USDC on Arbitrum through CCTP, `nearIntents` swaps an origin asset through 1Click, `relay`
+     * through a Relay deposit address
+     */
+    source: 'bridge' | ApiPerpsSwapDepositSource;
     deposit?: NonNullable<ApiPerpsAssetActivity['deposit']>;
   }
   | {

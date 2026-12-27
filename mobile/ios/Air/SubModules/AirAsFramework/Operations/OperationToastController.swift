@@ -16,7 +16,8 @@ struct OperationToastSubject {
 }
 
 /// Follows what the user just confirmed once the toast after the confirmation has gone, and tells how it ended in a
-/// toast at the bottom, as the app's toasts, which opens it. Meanwhile the banners of the screens show it.
+/// toast at the bottom, as the app's toasts, which opens it. Meanwhile the banners of the screens show it, and none
+/// while a toast tells of it.
 @MainActor final class OperationToastController {
     static let shared = OperationToastController()
 
@@ -29,7 +30,8 @@ struct OperationToastSubject {
         let id = operation.id
         // The store may not have the operation yet
         show(OperationToastSubject(id: id, read: {
-            OperationDisplayAdapter.make(OperationsStore.shared.operation(id: id) ?? operation)
+            OperationDisplayAdapter.make(OperationsStore.shared.operation(id: id) ?? operation,
+                                         hidesAmounts: AppStorageHelper.isSensitiveDataHidden)
         }, open: {
             AppActions.showOperation(id: id)
         }, release: {
@@ -41,6 +43,7 @@ struct OperationToastSubject {
     @discardableResult func show(_ subject: OperationToastSubject) -> Bool {
         guard subject.read() != nil else { return false }
         stopFollowing(id: subject.id)
+        holdBannerForSuccessToast(id: subject.id)
         let observation = observe { [weak self] in
             guard let data = subject.read(), data.phase == .completed || data.phase == .failed else { return }
             // Out of the observation, which may still be starting
@@ -54,6 +57,18 @@ struct OperationToastSubject {
     func hide(animated _: Bool) {
         for id in Array(followed.keys) {
             stopFollowing(id: id)
+        }
+    }
+
+    /// The toast after the confirmation tells of what the user just confirmed, so its banner waits until that toast goes,
+    /// though not for a later confirmation's toast that takes its place
+    private func holdBannerForSuccessToast(id: String) {
+        guard SuccessToastOverlay.isOnScreen else { return }
+        let presentation = OperationsPresentation.shared
+        presentation.beginToast(operationId: id)
+        Task {
+            await SuccessToastOverlay.waitUntilCurrentGone()
+            presentation.endToast(operationId: id)
         }
     }
 

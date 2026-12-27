@@ -239,7 +239,8 @@ public struct UniversalSearchItem {
         case collection(UniversalSearchCollectionResult)
         case app(UniversalSearchAppResult)
         case wallet(UniversalSearchWalletResult)
-        case resolvingDomain(String)
+        /// Holds the place of a pending request; the text names what it looks for
+        case loading(String)
         case shortcut(UniversalSearchShortcutResult)
         case askAgent(query: String)
         case recentSearch(UniversalSearchHistoryResult)
@@ -256,7 +257,7 @@ public struct UniversalSearchItem {
 
     var isSelectable: Bool {
         switch content {
-        case .resolvingDomain, .note: false
+        case .loading, .note: false
         default: true
         }
     }
@@ -283,6 +284,7 @@ public struct UniversalSearchSection {
 
         case toggle(primary: String, secondary: String, selected: ToggleSelection)
         case text(String)
+        case action(String)
     }
 
     public let id: String

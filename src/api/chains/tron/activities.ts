@@ -1,7 +1,7 @@
 import { TronWeb } from 'tronweb';
 
 import type { ApiActivity, ApiFetchActivitySliceOptions, ApiNetwork, ApiTransactionActivity } from '../../types';
-import type { TronTrc20Transaction } from './types';
+import type { TronHistoryPage, TronTrc20Transaction } from './types';
 import { TronContractMethodSignature } from './types';
 
 import { TRX } from '../../../config';
@@ -19,6 +19,8 @@ import { SEC } from '../../constants';
 import { NETWORK_CONFIG } from './constants';
 
 const MAX_UINT256 = 2n ** 256n - 1n;
+// TronGrid refuses a request for a larger page
+const HISTORY_PAGE_LIMIT = 200;
 
 export async function fetchActivitySlice({
   accountId,
@@ -158,9 +160,30 @@ async function getTrxTransactions(
   const baseUrl = NETWORK_CONFIG[network].apiUrl;
   const url = new URL(`${baseUrl}/v1/accounts/${address}/transactions`);
 
-  const result = await fetchJson(url.toString(), queryParams, { signal });
+  return fetchHistory(url.toString(), queryParams, signal);
+}
 
-  return result.data;
+/** Reads the newest records of a history, page by page when `limit` is over the largest page */
+async function fetchHistory<T>(
+  url: string,
+  queryParams: { limit?: number; fingerprint?: string },
+  signal?: AbortSignal,
+): Promise<T[]> {
+  const { limit } = queryParams;
+  const pageLimit = limit === undefined ? undefined : Math.min(limit, HISTORY_PAGE_LIMIT);
+  const records: T[] = [];
+  let { fingerprint } = queryParams;
+
+  do {
+    const { data, meta } = await fetchJson<TronHistoryPage<T>>(
+      url, { ...queryParams, limit: pageLimit, fingerprint }, { signal },
+    );
+
+    records.push(...data);
+    fingerprint = pageLimit !== undefined && data.length >= pageLimit ? meta?.fingerprint : undefined;
+  } while (fingerprint && records.length < limit!);
+
+  return records.slice(0, limit);
 }
 
 function isTokenTransferTransaction(rawTx: any): boolean {
@@ -235,9 +258,7 @@ export async function getTrc20Transactions(
   const baseUrl = NETWORK_CONFIG[network].apiUrl;
   const url = new URL(`${baseUrl}/v1/accounts/${address}/transactions/trc20`);
 
-  const result = await fetchJson(url.toString(), queryParams, { signal });
-
-  return result.data;
+  return fetchHistory(url.toString(), queryParams, signal);
 }
 
 export function parseRawTrc20Transactions(

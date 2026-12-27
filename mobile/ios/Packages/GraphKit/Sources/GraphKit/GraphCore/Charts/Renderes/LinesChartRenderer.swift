@@ -61,6 +61,19 @@ class LinesChartRenderer: BaseChartRenderer {
     var lineAlphaAfterSelection: CGFloat = 1 {
         didSet { setNeedsDisplay() }
     }
+
+    /// A horizontal span, in chart coordinates, where the line crossfades with another series drawn over the same axis
+    struct CrossfadeRegion {
+        var range: ClosedRange<CGFloat>
+        var strokeAlpha: CGFloat
+        var fillAlpha: CGFloat
+        /// The opacity of the line and its fill on either side of `range`
+        var outsideAlpha: CGFloat = 1
+    }
+
+    var crossfadeRegion: CrossfadeRegion? {
+        didSet { setNeedsDisplay() }
+    }
     private lazy var linesShapeAnimator = AnimationController<Double>(current: 1, refreshClosure: self.refreshClosure)
     private var fromLines: [LineData] = []
     private var toLines: [LineData] = []
@@ -528,52 +541,130 @@ class LinesChartRenderer: BaseChartRenderer {
                 trailingRange = nil
             }
 
-            context.saveGState()
-
-            if let leadingRange {
-                let leadingPath = makePath(points: points, indices: leadingRange, chartFrame: chartFrame)
-                if let fillGradient, leadingRange.count > 1 {
-                    let fillPath = leadingPath.mutableCopy()!
-                    let first = points[leadingRange.lowerBound]
-                    let last = points[leadingRange.upperBound]
-                    let firstPoint = transform(toChartCoordinate: first, chartFrame: chartFrame)
-                    let lastPoint = transform(toChartCoordinate: last, chartFrame: chartFrame)
-                    fillPath.addLine(to: CGPoint(x: lastPoint.x, y: chartFrame.maxY))
-                    fillPath.addLine(to: CGPoint(x: firstPoint.x, y: chartFrame.maxY))
-                    fillPath.closeSubpath()
-
-                    context.saveGState()
-                    context.setAlpha(alpha)
-                    context.addPath(fillPath)
-                    context.clip()
-                    let colors = [fillGradient.top.cgColor, fillGradient.bottom.cgColor] as CFArray
-                    if let gradient = CGGradient(
-                        colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                        colors: colors,
-                        locations: fillGradient.locations
-                    ) {
-                        context.drawLinearGradient(
-                            gradient,
-                            start: CGPoint(x: chartFrame.midX, y: chartFrame.minY),
-                            end: CGPoint(x: chartFrame.midX, y: chartFrame.maxY),
-                            options: []
-                        )
-                    }
-                    context.restoreGState()
-                }
-
-                draw(path: leadingPath, color: line.color, alpha: alpha, context: context)
-            }
-
-            if let trailingRange, trailingRange.count > 1 {
-                draw(
-                    path: makePath(points: points, indices: trailingRange, chartFrame: chartFrame),
-                    color: line.color,
-                    alpha: alpha * lineAlphaAfterSelection,
-                    context: context
+            let gradient = fillGradient.flatMap {
+                CGGradient(
+                    colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                    colors: [$0.top.cgColor, $0.bottom.cgColor] as CFArray,
+                    locations: $0.locations
                 )
             }
-            context.restoreGState()
+
+            for pass in renderPasses(chartFrame: chartFrame, clipBounds: context.boundingBoxOfClipPath) {
+                // Each pass builds only its own stretch of the line, so the passes together cost about one full line
+                guard let passIndices = Self.indices(of: points, within: pass.range) else { continue }
+                context.saveGState()
+                if let clip = pass.clip {
+                    context.clip(to: clip)
+                }
+                if let leadingRange {
+                    let indices = leadingRange.clamped(to: passIndices)
+                    if indices.count > 1 {
+                        let path = makePath(points: points, indices: indices, chartFrame: chartFrame)
+                        if let gradient, pass.fillAlpha > 0 {
+                            let fillPath = path.mutableCopy()!
+                            let firstPoint = transform(toChartCoordinate: points[indices.lowerBound], chartFrame: chartFrame)
+                            let lastPoint = transform(toChartCoordinate: points[indices.upperBound], chartFrame: chartFrame)
+                            fillPath.addLine(to: CGPoint(x: lastPoint.x, y: chartFrame.maxY))
+                            fillPath.addLine(to: CGPoint(x: firstPoint.x, y: chartFrame.maxY))
+                            fillPath.closeSubpath()
+
+                            context.saveGState()
+                            context.setAlpha(alpha * pass.fillAlpha)
+                            context.addPath(fillPath)
+                            context.clip()
+                            context.drawLinearGradient(
+                                gradient,
+                                start: CGPoint(x: chartFrame.midX, y: chartFrame.minY),
+                                end: CGPoint(x: chartFrame.midX, y: chartFrame.maxY),
+                                options: []
+                            )
+                            context.restoreGState()
+                        }
+                        if pass.strokeAlpha > 0 {
+                            draw(path: path, color: line.color, alpha: alpha * pass.strokeAlpha, context: context)
+                        }
+                    }
+                }
+                if let trailingRange, pass.strokeAlpha > 0 {
+                    let indices = trailingRange.clamped(to: passIndices)
+                    if indices.count > 1 {
+                        draw(
+                            path: makePath(points: points, indices: indices, chartFrame: chartFrame),
+                            color: line.color,
+                            alpha: alpha * pass.strokeAlpha * lineAlphaAfterSelection,
+                            context: context
+                        )
+                    }
+                }
+                context.restoreGState()
+            }
+        }
+    }
+
+    /// The points inside `range`, widened by one on each side so the line runs past the pass edges
+    private static func indices(of points: [CGPoint], within range: ClosedRange<CGFloat>) -> ClosedRange<Int>? {
+        var low = 0
+        var high = points.count
+        while low < high {
+            let middle = (low + high) / 2
+            if points[middle].x < range.lowerBound {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+        let first = max(0, low - 1)
+        high = points.count
+        while low < high {
+            let middle = (low + high) / 2
+            if points[middle].x <= range.upperBound {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+        let last = min(points.count - 1, low)
+        return first < last ? first...last : nil
+    }
+
+    private struct RenderPass {
+        let clip: CGRect?
+        /// The span of the line the pass draws, in chart coordinates
+        let range: ClosedRange<CGFloat>
+        let strokeAlpha: CGFloat
+        let fillAlpha: CGFloat
+    }
+
+    /// One unclipped pass, or the crossfade region and the spans on either side of it
+    private func renderPasses(chartFrame: CGRect, clipBounds: CGRect) -> [RenderPass] {
+        let unbounded = -CGFloat.greatestFiniteMagnitude...CGFloat.greatestFiniteMagnitude
+        guard let crossfadeRegion else {
+            return [RenderPass(clip: nil, range: unbounded, strokeAlpha: 1, fillAlpha: 1)]
+        }
+        let range = crossfadeRegion.range
+        let minX = transform(toChartCoordinateHorizontal: range.lowerBound, chartFrame: chartFrame)
+        let maxX = transform(toChartCoordinateHorizontal: range.upperBound, chartFrame: chartFrame)
+        return [
+            RenderPass(
+                clip: CGRect(x: minX, y: clipBounds.minY, width: max(0, maxX - minX), height: clipBounds.height),
+                range: range,
+                strokeAlpha: crossfadeRegion.strokeAlpha,
+                fillAlpha: crossfadeRegion.fillAlpha
+            ),
+            RenderPass(
+                clip: CGRect(x: clipBounds.minX, y: clipBounds.minY, width: max(0, minX - clipBounds.minX), height: clipBounds.height),
+                range: unbounded.lowerBound...range.lowerBound,
+                strokeAlpha: crossfadeRegion.outsideAlpha,
+                fillAlpha: crossfadeRegion.outsideAlpha
+            ),
+            RenderPass(
+                clip: CGRect(x: maxX, y: clipBounds.minY, width: max(0, clipBounds.maxX - maxX), height: clipBounds.height),
+                range: range.upperBound...unbounded.upperBound,
+                strokeAlpha: crossfadeRegion.outsideAlpha,
+                fillAlpha: crossfadeRegion.outsideAlpha
+            ),
+        ].filter { pass in
+            (pass.clip.map { $0.width > 0 } ?? true) && (pass.strokeAlpha > 0 || pass.fillAlpha > 0)
         }
     }
 

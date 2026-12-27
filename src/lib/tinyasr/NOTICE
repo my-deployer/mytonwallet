@@ -1,0 +1,14 @@
+TinyASR
+
+Source: https://github.com/dkaraush/tinyasr, revision 25cfa0b2a486b4f72b5fd59fdd8c86367a8870b6
+Author: Dmytro Karaush (dkaraush) and contributors
+Public license: GNU General Public License, version 3 or later, see LICENSE beside this file
+
+The My Wallet team has the author's permission, given verbally, to use TinyASR in its applications under their own
+license. The permission is separate from the public license and gives no rights to anyone else.
+
+This notice covers `tinyasr.wasm` in this directory and the native library that `mobile/dictation` builds from the
+same revision.
+
+Models the applications download: the TinyASR models, trained primarily on ESPnet YODAS v3 (CC BY 3.0), and Silero
+VAD, Copyright (c) 2020-present Silero Team, MIT License, https://github.com/snakers4/silero-vad

@@ -9,8 +9,8 @@ import { selectAccount, selectAccountState } from '../../../global/selectors';
 import { getAccountTitle } from '../../../util/account';
 import { fromDecimal } from '../../../util/decimals';
 import { getTelegramAvatarUrlFromDomain } from '../../../util/dns';
-import { roundCurrencyAmount } from '../../../util/formatNumber';
-import { convertPerpsMoney, formatPerpsUsdc, getPerpsCurrencySymbol } from '../helpers/formatPerps';
+import { isolateLtr } from '../../../util/stringFormat';
+import { convertPerpsMoney, formatPerpsUsdc, getPerpsCurrencySymbol, roundPerpsAmount } from '../helpers/formatPerps';
 
 import useLang from '../../../hooks/useLang';
 
@@ -38,7 +38,7 @@ function WithdrawalConfirmationHeader({
     token: ARBITRUM_USDC_MAINNET,
     amount: fromDecimal(amount, ARBITRUM_USDC_MAINNET.decimals),
     valueInCurrency: currency && {
-      amount: roundCurrencyAmount(convertPerpsMoney(amount, currency), currency.code).value,
+      amount: roundPerpsAmount(convertPerpsMoney(amount, currency), currency).toFixed(),
       symbol: getPerpsCurrencySymbol(currency),
     },
   }], [amount, currency]);
@@ -54,9 +54,9 @@ function WithdrawalConfirmationHeader({
     <ConfirmationHeader
       assets={assets}
       amountSign="none"
-      subtitlePrefix={`${lang('PerpsWithdraw')} ${lang('to')}`}
+      subtitlePrefix={lang('Withdraw to')}
       recipient={recipient}
-      footnote={bridgeFee && `${lang('PerpsBridgeFee')} ${formatPerpsUsdc(bridgeFee)}`}
+      footnote={bridgeFee && `${lang('PerpsBridgeFee')} ${isolateLtr(lang, formatPerpsUsdc(bridgeFee))}`}
     />
   );
 }

@@ -11,6 +11,7 @@ final class TokenTradeView: NativeTradeEntryView {
         didSet { if hasTopNavigationBar != oldValue { setNeedsLayout() } }
     }
     var methodButton: TokenTradeMethodButton { method }
+    private let network = UILabel()
     private let fee = TokenTradeFeeButton(frame: .zero)
     private let impact = TokenTradeNoticeView(frame: .zero)
     private let hint = TokenTradeNoticeView(frame: .zero)
@@ -29,7 +30,10 @@ final class TokenTradeView: NativeTradeEntryView {
         super.init(method: TokenTradeMethodButton(isBuying: model.isBuying),
                    controls: TokenTradeInputControls(model: model, continueAction: continueAction),
                    keypadAccessibilityPrefix: "token_trade")
-        [feePresence, impactPresence, hintPresence].forEach { amountCard.addSubview($0) }
+        [network, feePresence, impactPresence, hintPresence].forEach { amountCard.addSubview($0) }
+        network.font = WTypography.uiFont(.supportingEmphasized)
+        network.textColor = .air.secondaryLabel
+        network.accessibilityIdentifier = "token_trade_network"
         amountField.onChange = { [weak model] in model?.userEditedInput($0) }
         conversion.addAction(UIAction { [weak model] _ in model?.toggleUnit() }, for: .touchUpInside)
         method.addAction(UIAction { _ in selectMethod() }, for: .touchUpInside)
@@ -50,9 +54,9 @@ final class TokenTradeView: NativeTradeEntryView {
         let isTokenAmount = model.isTokenAmount
         let currency = model.currency
         let hasAmount = model.hasAmount
+        let affixes = isTokenAmount ? (prefix: "", suffix: model.token.symbol) : currency.amountFieldAffixes
         amountField.configure(input: model.input, decimals: model.inputDecimals,
-                              prefix: isTokenAmount ? "" : currency.sign,
-                              suffix: isTokenAmount ? model.token.symbol : "", hasAmount: hasAmount)
+                              prefix: affixes.prefix, suffix: affixes.suffix, hasAmount: hasAmount)
         amountField.isError = model.hasAmountError
         amountField.accessibilityLabel = lang("Amount") + ", " + (isTokenAmount ? model.token.symbol : currency.rawValue)
         keypad.updateDelete(isEnabled: !model.input.text.isEmpty)
@@ -61,6 +65,7 @@ final class TokenTradeView: NativeTradeEntryView {
             : model.displayedTokenAmount.formatted(.none, maxDecimals: 2, roundHalfUp: false)
         conversion.update(text: conversionText, isTokenAmount: isTokenAmount, isStale: model.isConversionAmountStale,
                           isEnabled: model.price > 0, animated: animated)
+        network.text = model.token.chain.isSupported ? model.token.chain.title : nil
         method.update(token: model.paymentToken, currency: model.cardCurrency, amountText: model.methodAmountText,
                       symbolText: model.methodSymbol, isStale: model.isMethodAmountStale, animated: animated)
         let sellingToken = model.swap.input.sellingToken
@@ -128,7 +133,9 @@ final class TokenTradeView: NativeTradeEntryView {
         let layout = TokenTradeLayout(size: bounds.size, bottomSafeArea: safeAreaInsets.bottom,
                                      navigationBarSpace: hasTopNavigationBar ? 64 : 0,
                                      feeHeight: feeHeight, impactHeight: impactHeight, hintHeight: hintHeight)
-        layoutEntry(layout)
+        let networkSize = network.intrinsicContentSize
+        let amountFrame = layoutEntry(layout, conversionTrailingInset: networkSize.width + 8)
+        placeInCard(network, CGRect(x: conversion.bounds.width + 32, y: amountFrame.minY - 26, width: ceil(networkSize.width), height: 26))
         var y = layout.footerTop
         if hasFee {
             TokenTradeMotion.place(feePresence, in: CGRect(x: 24, y: y, width: max(0, bounds.width - 48), height: feeHeight))

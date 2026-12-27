@@ -91,18 +91,17 @@ export async function ensureMfaTokenInfoReady() {
 }
 
 function isMfaTokenInfoReady(
-  tokensByTokenId = getGlobal().tokenInfo.byTokenId,
-  initialTokensByTokenId?: ReturnType<typeof getGlobal>['tokenInfo']['byTokenId'],
+  tokensByTokenId: ReturnType<typeof getGlobal>['tokenInfo']['byTokenId'],
+  initialTokensByTokenId: ReturnType<typeof getGlobal>['tokenInfo']['byTokenId'],
 ) {
   const toncoin = tokensByTokenId[TONCOIN.tokenId];
-  const initialToncoin = initialTokensByTokenId?.[TONCOIN.tokenId];
+  const initialToncoin = initialTokensByTokenId[TONCOIN.tokenId];
 
   if (!toncoin?.image) {
     return false;
   }
 
-  return !initialTokensByTokenId
-    || tokensByTokenId !== initialTokensByTokenId
+  return tokensByTokenId !== initialTokensByTokenId
     || toncoin !== initialToncoin;
 }
 

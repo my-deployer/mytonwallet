@@ -13,14 +13,14 @@ struct EvmConnectInjectionScript {
         let activeNetwork = AccountStore.activeNetwork.rawValue
         let defaultCaip2 = makeDefaultCaip2()
         let appName = makeJSONString(APP_NAME)
-        let rdns = makeJSONString(IS_GRAM_WALLET ? "io.gramwallet" : "app.mywallet")
+        let rdns = makeJSONString(IS_GRAMWALLET ? "io.gramwallet" : "app.mywallet")
         let defaultCaip2JSON = makeJSONString(defaultCaip2)
-        let installFlag = IS_GRAM_WALLET ? "__gramWalletEvmConnectorInstalled" : "__mwEvmConnectorInstalled"
+        let installFlag = IS_GRAMWALLET ? "__gramwalletEvmConnectorInstalled" : "__mywalletEvmConnectorInstalled"
         return #"""
         (function() {
             if (window.\#(installFlag)) return;
             window.\#(installFlag) = true;
-            if (!window._mtwAir_invokeFunc) return;
+            if (!window._mywalletAir_invokeFunc) return;
 
             const APP_NAME = \#(appName);
             const RDNS = \#(rdns);
@@ -190,8 +190,8 @@ struct EvmConnectInjectionScript {
                     // (eth_accounts is polled at 100+/s; in-flight dedup alone leaks 60% to the worker).
                     this._silentReconnect = null;
                     this.provider = {
-                        isMyWallet: \#(!IS_GRAM_WALLET),
-                        isGramWallet: \#(IS_GRAM_WALLET),
+                        isMyWallet: \#(!IS_GRAMWALLET),
+                        isGramWallet: \#(IS_GRAMWALLET),
                         request: (args) => this.request(args || {}),
                         on: (event, handler) => {
                             this.addListener(event, handler);
@@ -204,7 +204,7 @@ struct EvmConnectInjectionScript {
                         send: (payloadOrMethod, paramsOrCallback) => this.send(payloadOrMethod, paramsOrCallback),
                         sendAsync: (payload, callback) => this.sendAsync(payload, callback),
                     };
-                    window._mtwAir_eventListeners.push((event) => {
+                    window._mywalletAir_eventListeners.push((event) => {
                         if (event && event.event === 'disconnect') {
                             this.onDisconnect();
                         }
@@ -250,7 +250,7 @@ struct EvmConnectInjectionScript {
                         proxyEvmRpc: 'walletConnect:proxyEvmRpc',
                     }[name];
                     if (!method) return Promise.reject(makeProviderError(-32601, `Unknown wallet op: ${name}`));
-                    return new Promise((resolve, reject) => window._mtwAir_invokeFunc(method, args, resolve, reject));
+                    return new Promise((resolve, reject) => window._mywalletAir_invokeFunc(method, args, resolve, reject));
                 }
 
                 accountsLower() {

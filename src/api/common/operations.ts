@@ -1,18 +1,22 @@
-import type { ApiOperation, ApiOperationState, ApiOperationStepState, OnApiUpdate } from '../types';
+import type {
+  ApiOperation, ApiOperationState, ApiOperationStepState, ApiPerpsOrderOperation, OnApiUpdate,
+} from '../types';
 
 import { DAY } from '../../util/dateFormat';
 import { logDebugError } from '../../util/logs';
-import { createTaskQueue } from '../../util/schedulers';
-import { getApiAddonOperationHandler } from '../addons';
+import { isApiDisplayError } from '../errors';
 import { getCurrentStorage, mutateStorageItem } from '../storages';
+import { composeFuturesRouteOrders, findFuturesRouteOrderRecords } from './futuresRouteOrder';
+import { getAccountLongOperations } from './longOperations';
 import { reportPerpsOrder } from './perpsUsageReports';
+import { createStorageTaskQueue } from './storageTaskQueue';
 
 // A finished operation stays listed for a day, so its outcome is still there after a restart
-const FINISHED_RETENTION = DAY;
+export const FINISHED_RETENTION = DAY;
 const FINISHED_STATES: readonly ApiOperationState[] = ['completed', 'failed', 'cancelled'];
 
 // Each write reads the stored operations first, so writes run one at a time and none drops another's change
-const writeQueue = createTaskQueue(1);
+const writeQueue = createStorageTaskQueue();
 
 let onUpdate: OnApiUpdate | undefined;
 
@@ -44,10 +48,16 @@ export async function readLatestOperation<T extends ApiOperation>(operation: T):
   return stored?.kind === operation.kind ? stored as T : undefined;
 }
 
+/** The account's operations, those the SDK runs and those the backend follows, newest first */
 export async function getAccountOperations(accountId: string) {
-  return Object.values(await readOperations())
-    .filter((operation) => operation.accountId === accountId)
-    .sort((a, b) => b.createdAt - a.createdAt);
+  const [local, followed] = await Promise.all([readOperations(), getAccountLongOperations(accountId)]);
+  const orders = Object.values(local).filter((operation) => operation.accountId === accountId);
+  return composeFuturesRouteOrders(orders, followed).sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** The order records a Futures route order handed its order to, or has an attempt at it under way in */
+export async function readFuturesRouteOrderRecords(operationId: string) {
+  return findFuturesRouteOrderRecords(Object.values(await readOperations()), operationId);
 }
 
 /**
@@ -203,13 +213,32 @@ export async function removeOperations(shouldRemove: (operation: ApiOperation) =
       && Object.fromEntries(Object.entries(all).filter(([, operation]) => !shouldRemove(operation)))));
 }
 
+/**
+ * Forgets the record of an order that sent nothing, and returns it as cancelled. Such an order has no history row, so
+ * its running report is closed without storing a failed transaction.
+ */
+export async function forgetPerpsOrderRecord(
+  record: ApiPerpsOrderOperation, reason?: string,
+): Promise<ApiPerpsOrderOperation> {
+  const step = record.steps.find(({ state }) => state === 'running');
+  if (step) {
+    const message = reason && (isApiDisplayError(reason) || /^Perps[A-Za-z]{1,59}$/.test(reason)) ? reason : '';
+    reportPerpsOrder(record, {
+      ...setOperationStep(record, step.id, 'failed'),
+      state: 'failed',
+      updatedAt: Date.now(),
+      error: { code: 'not_sent', message },
+    });
+  }
+  await removeOperations((item) => item.id === record.id);
+  await emitOperations(record.accountId);
+  return { ...record, state: 'cancelled' };
+}
+
 function notifySaved(previous: ApiOperation | undefined, operation: ApiOperation) {
+  if (operation.kind !== 'perpsOrder') return;
   try {
-    if (operation.kind === 'perpsOrder') {
-      reportPerpsOrder(previous?.kind === 'perpsOrder' ? previous : undefined, operation);
-      return;
-    }
-    getApiAddonOperationHandler(operation.kind)?.onSave?.(previous, operation);
+    reportPerpsOrder(previous?.kind === 'perpsOrder' ? previous : undefined, operation);
   } catch (error) {
     logDebugError('saveOperation', error);
   }
@@ -223,16 +252,10 @@ async function readOperations(): Promise<Record<string, ApiOperation>> {
   const all: Record<string, ApiOperation> = (await getCurrentStorage().getItem('operations')) ?? {};
   const now = Date.now();
   return Object.fromEntries(Object.entries(all)
-    .filter(([, operation]) => !isExpired(operation, now) && isKnown(operation))
-    .map(([id, operation]) => [id, migrateStoredOperation(operation)]));
+    .filter(([, operation]) => !isExpired(operation, now) && isKnown(operation)));
 }
 
-// A build without the addon that recorded an operation can neither show nor run it; the record stays stored untouched
+// The SDK runs Futures orders only, and leaves any other record it finds stored untouched
 function isKnown(operation: ApiOperation) {
-  return operation.kind === 'perpsOrder' || Boolean(getApiAddonOperationHandler(operation.kind));
-}
-
-function migrateStoredOperation(operation: ApiOperation): ApiOperation {
-  if (operation.kind === 'perpsOrder') return operation;
-  return getApiAddonOperationHandler(operation.kind)?.migrate?.(operation) ?? operation;
+  return operation.kind === 'perpsOrder';
 }

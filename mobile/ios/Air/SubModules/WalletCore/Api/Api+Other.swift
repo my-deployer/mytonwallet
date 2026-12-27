@@ -19,6 +19,10 @@ extension Api {
         try await bridge.callApi("getEnvironmentVariables", decoding: ApiEnvironmentVariables.self)
     }
 
+    static func setBaseCurrency(_ currency: MBaseCurrency) async throws {
+        try await bridge.callApiVoid("setBaseCurrency", currency.rawValue)
+    }
+
     public static func setIsAppFocused(_ isFocused: Bool) async throws {
         try await bridge.callApiVoid("setIsAppFocused", isFocused)
         if isFocused{
@@ -55,7 +59,7 @@ extension Api {
     }
 
     public static func waitForLedgerApp(chain: ApiChain, options: WaitForLedgerAppOptions?) async throws -> Bool {
-            try await bridge.callApi("waitForLedgerApp", chain, options, decoding: Bool.self)
+        try await bridge.callApi("waitForLedgerApp", chain, options, decoding: Bool.self)
     }
 }
 
@@ -137,7 +141,10 @@ public struct MoonpayOnrampParams: Encodable, Sendable {
     public let theme: ResolvedTheme
     public let currency: MBaseCurrency
 
-    public init(chain: ApiChain, addressByChain: [String: String], theme: ResolvedTheme, currency: MBaseCurrency) {
+    public let buyUsdc: String?
+
+    public init(chain: ApiChain, addressByChain: [String: String], theme: ResolvedTheme, currency: MBaseCurrency, buyUsdc: String? = nil) {
+        self.buyUsdc = buyUsdc
         self.chain = chain
         self.addressByChain = addressByChain
         self.theme = theme
@@ -146,6 +153,13 @@ public struct MoonpayOnrampParams: Encodable, Sendable {
 }
 
 public struct WaitForLedgerAppOptions: Encodable, Sendable {
+    /// Milliseconds
     public var timeout: Int?
+    /// Milliseconds
     public var attemptPause: Int?
+
+    public init(timeout: Int? = nil, attemptPause: Int? = nil) {
+        self.timeout = timeout
+        self.attemptPause = attemptPause
+    }
 }

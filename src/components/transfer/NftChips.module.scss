@@ -8,9 +8,11 @@
   max-height: 7.5rem;
   margin-bottom: 1.25rem;
   padding: 0.5rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   background: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .nft {

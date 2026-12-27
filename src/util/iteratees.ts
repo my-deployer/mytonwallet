@@ -244,18 +244,8 @@ export function filterValues<M>(
   }, {});
 }
 
-export function uniqueByKey<T>(array: readonly T[], key: keyof T, shouldKeepFirst?: boolean) {
-  if (shouldKeepFirst) {
-    array = [...array].reverse();
-  }
-
-  const result = [...new Map(array.map((item) => [item[key], item])).values()];
-
-  if (shouldKeepFirst) {
-    result.reverse();
-  }
-
-  return result;
+export function uniqueByKey<T>(array: readonly T[], key: keyof T) {
+  return [...new Map(array.map((item) => [item[key], item])).values()];
 }
 
 export function intersection<T>(x: Set<T>, y: Set<T>): Set<T> {

@@ -6,3 +6,4 @@ export const PERPS_AMOUNT_MASK = { cols: 10, rows: 3, cellSize: 13 };
 export const PERPS_CHANGE_MASK = { cols: 12, rows: 2, cellSize: 10 };
 export const PERPS_ROW_AMOUNT_MASK = { min: 4, max: 10, rows: 2, cellSize: 8 };
 export const PERPS_ROW_PNL_MASK = { min: 5, max: 10, rows: 2, cellSize: 8 };
+export const PERPS_ROW_CAPTION_MASK = { min: 3, max: 6, rows: 2, cellSize: 8 };

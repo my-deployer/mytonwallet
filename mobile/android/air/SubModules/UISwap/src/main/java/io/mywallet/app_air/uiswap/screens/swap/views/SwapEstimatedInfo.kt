@@ -144,7 +144,7 @@ class SwapEstimatedInfo(
         }
         estPriceImpact.value = est?.priceImpactFmt
         estMinimumReceived.value = est?.minReceivedFmt
-        val providerName = est?.cex?.resolvedProviderName
+        val providerName = est?.exchange?.resolvedProviderName
         estProvider.value = providerName
         // The row draws its text, so its description carries the provider name for accessibility and the e2e cases
         estProvider.contentDescription = providerName

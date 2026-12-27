@@ -41,6 +41,12 @@ public final class InAppBrowserSupport: NSObject, WalletCoreData.EventsObserver,
         sheetContainerViewController?.sheetController
     }
 
+    /// The browser controller can be reused for a different presentation while a link is pending.
+    public var systemSheetPresentationController: UIPresentationController? {
+        guard state == .systemSheetPresented, let browser, browser.presentingViewController != nil else { return nil }
+        return browser.presentationController
+    }
+
     private var resolvedBrowser: InAppBrowserVC? {
         if let browser {
             return browser

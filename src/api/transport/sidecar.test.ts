@@ -3,7 +3,9 @@ import type { TransportToken } from './types';
 
 import { tryUpdateKnownAddresses } from '../common/addresses';
 import { getTokenById, getTokensCache, updateTokens } from '../common/tokens';
-import { applyActivitiesPush, applyActivitySidecars, ingestOffCatalogTokens } from './sidecar';
+import {
+  applyActivitiesPush, applyActivitySidecars, applyBalancesPush, ingestOffCatalogTokens,
+} from './sidecar';
 
 jest.mock('../db', () => ({
   tokenRepository: {
@@ -299,5 +301,30 @@ describe('the metadata of transport activities', () => {
       activities: [expect.objectContaining({ id: 'confirmed', metadata: { isScam: true } })],
       pendingActivities: [expect.objectContaining({ id: 'pending', metadata: { isScam: true } })],
     }));
+  });
+});
+
+describe('the app update of a transport push', () => {
+  const ACCOUNT_ID = '0-ton-mainnet';
+
+  it('takes its type from the event and nothing of the push but the fields of that update', async () => {
+    const onUpdate = jest.fn<void, [ApiUpdate]>();
+
+    await applyBalancesPush({
+      type: 'updateStaking',
+      accountId: ACCOUNT_ID,
+      chain: 'ton',
+      balances: { toncoin: 5n },
+      states: [],
+      totalProfit: 1n,
+    } as any, onUpdate, () => false);
+    await applyActivitiesPush({
+      type: 'updateStaking', accountId: ACCOUNT_ID, chain: 'ton', activities: [], pendingActivities: [], states: [],
+    } as any, onUpdate, () => false);
+
+    expect(onUpdate.mock.calls).toEqual([
+      [{ type: 'updateBalances', accountId: ACCOUNT_ID, chain: 'ton', balances: { toncoin: 5n } }],
+      [{ type: 'newActivities', accountId: ACCOUNT_ID, chain: 'ton', activities: [], pendingActivities: [] }],
+    ]);
   });
 });

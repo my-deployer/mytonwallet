@@ -8,8 +8,8 @@ import WalletCore
 
 final class HomeCardContentView: UIView {
     @Dependency(\.sensitiveData) private var sensitiveData
-    private let mode: MwCardContentView.Mode
-    private let content: MwCardContentView
+    private let mode: WalletCardContentView.Mode
+    private let content: WalletCardContentView
     private var headerViewModel: HomeHeaderViewModel?
     private var accountContext: AccountContext?
     private var layout: HomeCardLayoutMetrics = .screen
@@ -27,16 +27,16 @@ final class HomeCardContentView: UIView {
     private var motionPreset: CardMotionPreset?
 
     private struct RenderState {
-        var data: MwCardContentData
+        var data: WalletCardContentData
         var usesTopTabs: Bool
         var isSensitiveDataHidden: Bool
         var isScrolling: Bool
         var animatesBalance: Bool
     }
 
-    init(mode: MwCardContentView.Mode) {
+    init(mode: WalletCardContentView.Mode) {
         self.mode = mode
-        content = MwCardContentView(mode: mode)
+        content = WalletCardContentView(mode: mode)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
@@ -72,7 +72,7 @@ final class HomeCardContentView: UIView {
         self.accountContext = accountContext
         content.change.onOpenPortfolio = { [weak accountContext] in
             guard let accountContext else { return }
-            AppActions.showPortfolio(accountContext: accountContext)
+            headerViewModel.onOpenPortfolio(headerViewModel.portfolioContext(for: accountContext))
         }
         addressObservation = observe { [weak self] in
             guard let self, let accountContext = self.accountContext else { return }
@@ -115,7 +115,7 @@ final class HomeCardContentView: UIView {
         guard visibleBalance else { return }
         let isSensitiveDataHidden = sensitiveData.isHidden
         updateBalanceMenu(isHidden: isSensitiveDataHidden)
-        let data = MwCardContentData(
+        let data = WalletCardContentData(
             account: accountContext.account, addressLine: addressLine ?? accountContext.topAddressLine,
             balance: accountContext.balance, previousBalance: accountContext.balance24h,
             balanceChange: accountContext.balanceChange, nft: accountContext.nft,
@@ -192,6 +192,27 @@ final class HomeCardContentView: UIView {
         applyMotionLight()
     }
 
+    func setCardTilt(_ tilt: CGPoint) {
+        guard mode == .expanded else { return }
+        content.seasonal.setCardTilt(tilt)
+    }
+
+    /// Whether the decoration may move: off while the card is hidden, collapsed, scrolled or not the current one
+    func setDecorationActive(_ isActive: Bool) {
+        content.seasonal.isGarlandPaused = !isActive
+    }
+
+    /// The seasonal decoration draws in `host`, past the card's rounded clip, with its light in `lightHost` over the card,
+    /// and shows `card` through its glass. It keeps the place it has on this face while the face is expanded: the hosts
+    /// follow the card's collapse themselves.
+    func setDecorationHost(_ host: UIView?, lightHost: UIView?, card: UIView?) {
+        content.seasonal.setGarlandHost(host, lightHost: lightHost, card: card, frameReference: self)
+    }
+
+    func updateDecorationFrame() {
+        content.seasonal.updateGarlandFrame()
+    }
+
     private func applyMotionLight() {
         // The collapsed face owns its balance scale; material planes only exist
         // on the expanded card.
@@ -206,6 +227,7 @@ final class HomeCardContentView: UIView {
                 view.layer.shadowOpacity = 0
             }
         }
+        content.seasonal.updateGarlandFrame()
     }
 
     func prepareForReuse() {

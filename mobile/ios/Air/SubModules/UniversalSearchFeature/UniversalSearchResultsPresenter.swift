@@ -10,7 +10,6 @@ import WalletCoreTypes
 @MainActor
 public struct UniversalSearchResultsPresenter {
     static let startAgentConversationItemID = "agent-chat:start"
-    static let chatsSectionID = "chats"
 
     public typealias Resolver = @MainActor (
         SearchDocument,
@@ -24,16 +23,6 @@ public struct UniversalSearchResultsPresenter {
         String,
         String
     ) -> MTokenBalance?
-
-    private enum Metrics {
-        static let maximumItemsPerSection = 9
-        static let rowsPerPage = 3
-    }
-
-    private struct ResolvedHit {
-        let hit: UniversalSearchHit
-        let result: UniversalSearchResolvedResult
-    }
 
     private let resolver: Resolver
 
@@ -50,6 +39,8 @@ public struct UniversalSearchResultsPresenter {
                 BalanceDataStore.walletTokensData(accountId: accountID)?
                     .allTokenBalances
                     .first { $0.tokenId == tokenId && !$0.isStaking }
+                    ?? _BalancesStore.liveValue.getAccountBalances(accountId: accountID)[tokenId]
+                    .map { MTokenBalance(tokenId: tokenId, balance: $0, isStaking: false) }
             }
         )
     }
@@ -72,152 +63,93 @@ public struct UniversalSearchResultsPresenter {
         self.resolver = resolver
     }
 
-    /// A query that `hasSecret` gets no row that sends it out of the app, and a note tells why
+    /// A query that `hasSecret` gets no row that sends it out of the app, and a note tells why. `origin` is the section
+    /// of the screen the search opened from.
     public func presentation(
         for snapshot: UniversalSearchResultSnapshot,
+        lookups: [SearchLookup: SearchLookupState] = [:],
+        origin: SearchSectionID? = nil,
         context: UniversalSearchContext,
         hasSecret: Bool = false
     ) -> UniversalSearchPresentation {
-        guard !snapshot.query.isEmpty else { return .empty }
+        let query = snapshot.query
+        guard !query.isEmpty else { return .empty }
 
-        let resolvingHit = snapshot.hits.first {
-            $0.document.kind == .wallet
-                && $0.document.attributeValue(for: WalletCoreSearchAttributeKey.isResolvingDomain) == "true"
-        }
-        var resolvedHits: [ResolvedHit] = snapshot.hits.compactMap { hit -> ResolvedHit? in
-            guard hit.document.kind != .agentAction,
-                  hit.document.attributeValue(for: WalletCoreSearchAttributeKey.isResolvingDomain) != "true" else { return nil }
-            return resolver(hit.document, context).map { ResolvedHit(hit: hit, result: $0) }
-        }
-        if resolvingHit == nil, !hasSecret,
-           case .some(.openWebsite(let requestedURL, _)) = UniversalSearchWebIntent(snapshot.query.text) {
-            resolvedHits = resolvedHits.filter { hit in
-                let destination: URL
-                switch hit.result.route {
-                case .application(let url, _, _), .website(let url, _):
-                    destination = url
-                default:
-                    return false
-                }
-                return UniversalSearchWebIntent.isSameDestination(requestedURL, destination)
-            }
-        }
-        guard resolvingHit != nil || !resolvedHits.isEmpty else {
-            return fallbackPresentation(for: snapshot.query, hasSecret: hasSecret)
+        let intent = hasSecret ? nil : UniversalSearchWebIntent(query.trimmedText)
+        let target = UniversalSearchQueryTarget(query, intent: intent)
+        let results = switch intent {
+        case .openWebsite(let page, _): snapshot.filter { $0.opens(page) }
+        case .openInApp: snapshot.filter { _ in false }
+        case .searchGoogle, nil: snapshot
         }
 
-        let topHit: ResolvedHit?
-        // An add-on's item may answer later than the rest, so it never takes the top hit or Return from under the user
-        let topHitCandidates = resolvedHits.filter { $0.hit.document.kind != .addonItem }
-        if resolvingHit != nil {
-            topHit = nil
-        } else if snapshot.query.isMultiword {
-            topHit = Self.preferringTokenOverFutures(topHitCandidates.filter {
-                $0.hit.rank.relevanceBand >= .term
-                    && $0.hit.match.matchedTermCount == $0.hit.match.totalTermCount
-            })
-        } else {
-            topHit = Self.preferringTokenOverFutures(topHitCandidates)
+        var resultsByID: [SearchEntityID: UniversalSearchResolvedResult?] = [:]
+        func resolve(_ document: SearchDocument) -> UniversalSearchResolvedResult? {
+            if let result = resultsByID[document.id] { return result }
+
+            var result = resolver(document, context)
+            if case .openWebsite(let page, _) = intent { result = result?.opening(page) }
+            resultsByID[document.id] = .some(result)
+            return result
         }
-        let remainingHits = resolvedHits.filter { $0.hit.id != topHit?.hit.id }
-        var sections: [UniversalSearchSection] = []
-        var routesByItemID = Dictionary(
-            uniqueKeysWithValues: resolvedHits.map {
-                ($0.result.item.id, $0.result.route)
-            }
+
+        let addons = target == .words || target == .address ? UniversalSearchPresentationAddons.hooks.all : []
+        let composition = UniversalSearchComposer(addonSectionIDs: addons.map(\.sectionID)) { resolve($0) != nil }.compose(
+            results,
+            target: target,
+            lookups: lookups,
+            origin: origin,
+            hasSecret: hasSecret
         )
-        if let resolvingHit {
-            sections.append(UniversalSearchSection(
+
+        var builder = UniversalSearchPresentationBuilder(
+            query: query.trimmedText,
+            hasBestMatch: composition.bestMatch != nil
+        )
+        switch composition.bestMatch {
+        case .document(let document):
+            builder.append(
+                resolve(document).map { [$0] } ?? [],
                 id: "top-hit",
-                title: lang("View Wallet"),
-                showsLeadingSeparator: false,
-                items: [UniversalSearchItem(
-                    id: "\(resolvingHit.id.rawValue):resolving",
-                    content: .resolvingDomain(snapshot.query.text)
-                )]
-            ))
-        } else if let topHit {
-            sections.append(UniversalSearchSection(
-                id: "top-hit",
-                title: topHitTitle(for: topHit.hit.document),
-                showsLeadingSeparator: false,
-                items: [topHit.result.item]
-            ))
-        } else if !hasSecret {
-            appendAgentAction(
-                query: snapshot.query.text,
-                to: &sections,
-                routesByItemID: &routesByItemID
+                title: topHitTitle(for: document),
+                headerAccessory: clearAction(for: [document])
+            )
+        case .loading(let lookup):
+            builder.appendLoading(lookup, id: "top-hit", title: lang(lookup == .token ? "Token" : "View Wallet"))
+        case .link:
+            if let intent { builder.append(makeLinkResult(intent), id: "open-link", title: linkTitle(intent)) }
+        case .askAgent:
+            builder.appendAskAgent()
+        case nil:
+            break
+        }
+
+        for section in composition.sections {
+            var results = section.documents.compactMap(resolve)
+            if !results.isEmpty, !hasSecret,
+               let footer = addons.first(where: { $0.sectionID == section.id })?.makeSectionFooter(query.trimmedText) {
+                results.append(footer)
+            }
+
+            builder.append(
+                results,
+                id: section.id.rawValue,
+                title: sectionTitle(for: section),
+                headerAccessory: clearAction(for: section.documents),
+                rowHeight: section.id == .actions ? 52 : 56,
+                lookup: section.lookup,
+                lookupState: section.lookupState
             )
         }
 
-        typealias Group = (id: String, title: String, kinds: Set<SearchEntityKind>, addon: UniversalSearchPresentationAddon?)
-        let addonGroups: [Group] = UniversalSearchPresentationAddons.hooks.all.map {
-            (UniversalSearchPresentationAddons.sectionID($0), $0.sectionTitle(), [.addonItem], $0)
-        }
-        let groups: [Group] = [
-            (Self.tokensSectionID, lang("Tokens and Stocks"), [.token, .stock], nil),
-            ("collectibles", lang("Collectibles"), [.collectible, .collection], nil),
-            ("apps", lang("Apps"), [.application], nil),
-            ("futures", lang("Futures"), [.futuresMarket], nil),
-        ] + addonGroups + [
-            ("wallets", lang("Wallets"), [.wallet], nil),
-            ("actions", lang("Actions"), [.walletAction], nil),
-            ("settings", lang("Settings"), [.setting], nil),
-            ("recent-chats", lang("Recent Chats"), [.agentChat], nil),
-            ("recent-searches", lang("Recent Searches"), [.webSearchHistory], nil),
-            ("sites", lang("Sites"), [.site], nil),
-        ]
-
-        var isFirstResultSection = true
-        for group in groups {
-            var groupHits = remainingHits.filter { group.kinds.contains($0.hit.document.kind) }
-            if group.id == Self.tokensSectionID {
-                // The section pages three rows at a time, so the user's own token, such as USDT0 for `usdt`, leads
-                // the tokens that match the query more exactly but sit on no balance
-                let held = groupHits.filter(Self.isHeldWordMatch)
-                groupHits = held + groupHits.filter { !Self.isHeldWordMatch($0) }
-            }
-            if let addon = group.addon {
-                groupHits = groupHits.filter { UniversalSearchPresentationAddons.addon(for: $0.hit.document)?.addonID == addon.addonID }
-                let leading = groupHits.filter { addon.leadsSection($0.hit.document) }
-                groupHits = leading + groupHits.filter { !addon.leadsSection($0.hit.document) }
-            }
-            let hits = groupHits.prefix(Metrics.maximumItemsPerSection)
-            guard !hits.isEmpty else { continue }
-            var items = hits.map(\.result.item)
-            if !hasSecret, let footer = group.addon?.makeSectionFooter(snapshot.query.text) {
-                items.append(footer.item)
-                routesByItemID[footer.item.id] = footer.route
-            }
-
-            sections.append(UniversalSearchSection(
-                id: group.id,
-                title: group.title,
-                layout: items.count > Metrics.rowsPerPage
-                    ? .paged(rowsPerPage: Metrics.rowsPerPage)
-                    : .list,
-                rowHeight: group.id == "actions" ? 52 : 56,
-                showsLeadingSeparator: !isFirstResultSection,
-                items: items
-            ))
-            isFirstResultSection = false
+        if hasSecret {
+            builder.appendSecretNote()
+        } else {
+            if composition.bestMatch != .askAgent { builder.appendAskAgent() }
+            if target != .appLink { builder.appendGoogle() }
         }
 
-        appendFallbackActions(
-            query: snapshot.query.text,
-            hasSecret: hasSecret,
-            to: &sections,
-            routesByItemID: &routesByItemID
-        )
-
-        return UniversalSearchPresentation(
-            sections: sections,
-            preselectedItemID: resolvingHit == nil
-                ? topHit?.result.item.id ?? (hasSecret ? nil : agentActionID(for: snapshot.query.text))
-                : nil,
-            routesByItemID: routesByItemID
-        )
+        return builder.build(defaultAction: composition.defaultAction)
     }
 
     public func browsePresentation(
@@ -226,56 +158,43 @@ public struct UniversalSearchResultsPresenter {
         selectedModes: [String: UniversalSearchBrowseMode] = [:],
         context: UniversalSearchContext
     ) -> UniversalSearchPresentation {
-        let recentConversations = resolvedBrowseDocuments(
-            snapshot.recentDocuments
-                .filter { $0.kind == .agentChat }
-                .sorted(by: Self.agentChatPrecedes),
-            kinds: [.agentChat],
-            context: context
-        )
-        let agentSuggestions = resolvedBrowseDocuments(
-            snapshot.trendingDocuments,
-            kinds: [.agentAction],
-            context: context,
-            limit: UniversalSearchAgentSuggestionSource.maximumSuggestions
-        )
+        func resolve(
+            _ documents: [SearchDocument],
+            limit: Int = UniversalSearchComposer.maximumSectionResults
+        ) -> [UniversalSearchResolvedResult] {
+            var results: [UniversalSearchResolvedResult] = []
+            for document in documents where results.count < limit {
+                if let result = resolver(document, context) { results.append(result) }
+            }
 
-        let groups: [(id: String, title: String, kinds: Set<SearchEntityKind>)] = [
-            (Self.tokensSectionID, lang("Tokens and Stocks"), [.token, .stock]),
-            ("apps", lang("Apps"), [.application]),
-            ("futures", lang("Futures"), [.futuresMarket]),
-        ]
+            return results
+        }
+
         var routesByItemID: [String: UniversalSearchFeatureRoute] = [:]
         var sections = [makeChatsSection(
-            recentConversations: recentConversations,
-            suggestions: agentSuggestions,
-            preferredMode: selectedModes[Self.chatsSectionID],
+            recentConversations: resolve(snapshot.documents(in: .chats, for: .recent)),
+            suggestions: resolve(
+                snapshot.documents(in: .chats, for: .trending),
+                limit: UniversalSearchAgentSuggestionSource.maximumSuggestions
+            ),
+            preferredMode: selectedModes[SearchSectionID.chats.rawValue],
             routesByItemID: &routesByItemID
         )]
 
+        let groups: [(id: SearchSectionID, title: String)] = [
+            (.tokens, lang("Tokens and Stocks")),
+            (.apps, lang("Apps")),
+            (.futures, lang("Futures")),
+        ] + UniversalSearchPresentationAddons.hooks.all.map { ($0.sectionID, $0.sectionTitle()) }
         for group in groups {
-            let recent = resolvedBrowseDocuments(
-                snapshot.recentDocuments,
-                kinds: group.kinds,
-                context: context
-            )
-            let trending = resolvedBrowseDocuments(
-                group.id == "futures" ? trendingFutures : snapshot.trendingDocuments,
-                kinds: group.kinds,
-                context: context
-            )
+            let recent = resolve(snapshot.documents(in: group.id, for: .recent))
+            let trending = resolve(group.id == .futures ? trendingFutures : snapshot.documents(in: group.id, for: .trending))
             guard !recent.isEmpty || !trending.isEmpty else { continue }
 
-            let preferredMode = selectedModes[group.id] ?? .recent
+            let preferredMode = selectedModes[group.id.rawValue] ?? .recent
             let selectedMode: UniversalSearchBrowseMode = switch preferredMode {
-            case .recent where !recent.isEmpty:
-                .recent
-            case .trending where !trending.isEmpty:
-                .trending
-            case .recent:
-                .trending
-            case .trending:
-                .recent
+            case .recent: recent.isEmpty ? .trending : .recent
+            case .trending: trending.isEmpty ? .recent : .trending
             }
             let selectedResults = selectedMode == .recent ? recent : trending
             let selectedItems = selectedResults.map(\.item)
@@ -294,11 +213,11 @@ public struct UniversalSearchResultsPresenter {
                 )
             }
             sections.append(UniversalSearchSection(
-                id: group.id,
+                id: group.id.rawValue,
                 title: group.title,
                 headerAccessory: headerAccessory,
-                layout: selectedItems.count > Metrics.rowsPerPage
-                    ? .paged(rowsPerPage: Metrics.rowsPerPage)
+                layout: selectedItems.count > UniversalSearchPresentationBuilder.rowsPerPage
+                    ? .paged(rowsPerPage: UniversalSearchPresentationBuilder.rowsPerPage)
                     : .list,
                 showsLeadingSeparator: !sections.isEmpty,
                 items: selectedItems
@@ -322,9 +241,11 @@ public struct UniversalSearchResultsPresenter {
         }
         return volumes
             .sorted { lhs, rhs in
-                lhs.volume == rhs.volume ? lhs.id < rhs.id : lhs.volume > rhs.volume
+                lhs.volume == rhs.volume
+                    ? WalletCoreFuturesSearchSource.entityID(assetID: lhs.id) < WalletCoreFuturesSearchSource.entityID(assetID: rhs.id)
+                    : lhs.volume > rhs.volume
             }
-            .prefix(Metrics.maximumItemsPerSection)
+            .prefix(UniversalSearchComposer.maximumSectionResults)
             .map { asset in
                 SearchDocument(
                     id: WalletCoreFuturesSearchSource.entityID(assetID: asset.id),
@@ -333,21 +254,6 @@ public struct UniversalSearchResultsPresenter {
                     attributes: [SearchAttribute(key: WalletCoreSearchAttributeKey.futuresAssetID, value: asset.id)]
                 )
             }
-    }
-
-    /// Orders browse chats like the Agent thread list: pinned first, then by latest activity.
-    private static func agentChatPrecedes(_ lhs: SearchDocument, _ rhs: SearchDocument) -> Bool {
-        let lhsPinned = lhs.attributeValue(for: UniversalSearchFeatureAttributeKey.isPinned) == "true"
-        let rhsPinned = rhs.attributeValue(for: UniversalSearchFeatureAttributeKey.isPinned) == "true"
-        if lhsPinned != rhsPinned {
-            return lhsPinned
-        }
-        let lhsUpdatedAt = lhs.attributeValue(for: UniversalSearchFeatureAttributeKey.updatedAt) ?? ""
-        let rhsUpdatedAt = rhs.attributeValue(for: UniversalSearchFeatureAttributeKey.updatedAt) ?? ""
-        if lhsUpdatedAt != rhsUpdatedAt {
-            return lhsUpdatedAt > rhsUpdatedAt
-        }
-        return lhs.id < rhs.id
     }
 
     /// Agent chats and suggestions share one section whose header switches between them. Without chats,
@@ -382,14 +288,14 @@ public struct UniversalSearchResultsPresenter {
             nil
         }
         let layout: UniversalSearchSection.Layout = if selectedMode == .trending {
-            .promptPages(rowsPerPage: Metrics.rowsPerPage)
-        } else if conversations.count > Metrics.rowsPerPage {
-            .paged(rowsPerPage: Metrics.rowsPerPage)
+            .promptPages(rowsPerPage: UniversalSearchPresentationBuilder.rowsPerPage)
+        } else if conversations.count > UniversalSearchPresentationBuilder.rowsPerPage {
+            .paged(rowsPerPage: UniversalSearchPresentationBuilder.rowsPerPage)
         } else {
             .list
         }
         return UniversalSearchSection(
-            id: Self.chatsSectionID,
+            id: SearchSectionID.chats.rawValue,
             title: lang("Chats"),
             headerAccessory: headerAccessory,
             layout: layout,
@@ -411,43 +317,9 @@ public struct UniversalSearchResultsPresenter {
         )
     }
 
-    private func resolvedBrowseDocuments(
-        _ documents: [SearchDocument],
-        kinds: Set<SearchEntityKind>,
-        context: UniversalSearchContext,
-        limit: Int = Metrics.maximumItemsPerSection
-    ) -> [UniversalSearchResolvedResult] {
-        var results: [UniversalSearchResolvedResult] = []
-        for document in documents where kinds.contains(document.kind) {
-            guard let result = resolver(document, context) else { continue }
-            results.append(result)
-            if results.count == limit {
-                break
-            }
-        }
-        return results
-    }
-
-    /// A futures market gives the top hit to a token or stock matching the query as a word or better, even one
-    /// that matches it less exactly, such as Wrapped BTC for `btc` beside the BTC market
-    private static func preferringTokenOverFutures(_ candidates: [ResolvedHit]) -> ResolvedHit? {
-        guard let first = candidates.first, first.hit.document.kind == .futuresMarket else {
-            return candidates.first
-        }
-        return candidates.first {
-            ($0.hit.document.kind == .token || $0.hit.document.kind == .stock)
-                && $0.hit.rank.relevanceBand >= .term
-        } ?? first
-    }
-
-    /// A held token with a market price that matches every word of the query as a word or better. One that only
-    /// resembles the query, as USDC does `usdt`, is not one, and neither is an airdrop without a price.
-    private static func isHeldWordMatch(_ candidate: ResolvedHit) -> Bool {
-        let traits = candidate.hit.document.signals.traits
-        return traits.contains(.held)
-            && traits.contains(.hasMarketData)
-            && candidate.hit.rank.relevanceBand >= .term
-            && candidate.hit.match.wordMatchCount == candidate.hit.match.totalTermCount
+    /// Clears every past search from the header of any section that shows one
+    private func clearAction(for documents: [SearchDocument]) -> UniversalSearchSection.HeaderAccessory? {
+        documents.contains { $0.kind == .webSearchHistory } ? .action(lang("Clear All")) : nil
     }
 
     private func topHitTitle(for document: SearchDocument) -> String {
@@ -465,7 +337,7 @@ public struct UniversalSearchResultsPresenter {
         case .futuresMarket:
             lang("Futures")
         case .addonItem:
-            UniversalSearchPresentationAddons.addon(for: document)?.sectionTitle() ?? ""
+            UniversalSearchPresentationAddons.addon(for: document.addonSectionID)?.sectionTitle() ?? ""
         case .wallet where document.signals.traits.contains(.external):
             lang("View Wallet")
         case .wallet:
@@ -476,112 +348,51 @@ public struct UniversalSearchResultsPresenter {
             lang("Action")
         case .setting:
             lang("Settings")
-        case .site, .webSearchHistory:
+        case .site:
+            lang("Site")
+        case .webSearchHistory:
             lang("Recent Search")
         default:
             ""
         }
     }
 
-    private func fallbackPresentation(
-        for query: UniversalSearchQuery,
-        hasSecret: Bool
-    ) -> UniversalSearchPresentation {
-        var sections: [UniversalSearchSection] = []
-        var routesByItemID: [String: UniversalSearchFeatureRoute] = [:]
-        var preselectedItemID: String?
-
-        if !hasSecret, case .some(.openWebsite(let url, let displayText)) = UniversalSearchWebIntent(query.text) {
-            let itemID = "web-action:open:\(url.absoluteString.lowercased())"
-            let item = UniversalSearchItem(
-                id: itemID,
-                content: .openWebsite(UniversalSearchSiteResult(
-                    title: displayText,
-                    subtitle: lang("Open Website")
-                ))
-            )
-            sections.append(UniversalSearchSection(
-                id: "open-website",
-                title: lang("Open Website"),
-                showsLeadingSeparator: false,
-                items: [item]
-            ))
-            routesByItemID[itemID] = .website(url: url, title: nil)
-            preselectedItemID = itemID
+    private func sectionTitle(for section: UniversalSearchComposition.Section) -> String {
+        switch section.id {
+        case .chats: lang("Chats")
+        case .tokens: lang("Tokens and Stocks")
+        case .collectibles: lang("Collectibles")
+        case .apps: lang("Apps")
+        case .futures: lang("Futures")
+        // Without saved wallets the section holds only the check of the typed address
+        case .wallets: section.documents.isEmpty ? lang("View Wallet") : lang("Wallets")
+        case .actions: lang("Actions")
+        case .settings: lang("Settings")
+        case .recentSearches: lang("Recent Searches")
+        case .sites: lang("Sites")
+        default: UniversalSearchPresentationAddons.addon(for: section.id)?.sectionTitle() ?? ""
         }
-
-        appendFallbackActions(
-            query: query.text,
-            hasSecret: hasSecret,
-            to: &sections,
-            routesByItemID: &routesByItemID
-        )
-        if preselectedItemID == nil, !hasSecret, query.isMultiword {
-            preselectedItemID = agentActionID(for: query.text)
-        }
-        return UniversalSearchPresentation(
-            sections: sections,
-            preselectedItemID: preselectedItemID,
-            routesByItemID: routesByItemID
-        )
     }
 
-    private func appendFallbackActions(
-        query: String,
-        hasSecret: Bool,
-        to sections: inout [UniversalSearchSection],
-        routesByItemID: inout [String: UniversalSearchFeatureRoute]
-    ) {
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return }
-
-        if hasSecret {
-            sections.append(UniversalSearchSection(
-                id: "secret-note",
-                title: "",
-                showsHeader: false,
-                items: [UniversalSearchItem(
-                    id: "secret-note",
-                    content: .note(lang("$search_request_blocked_by_security_policy"))
-                )]
-            ))
-            return
-        }
-
-        if routesByItemID[agentActionID(for: query)] == nil {
-            appendAgentAction(query: query, to: &sections, routesByItemID: &routesByItemID)
-        }
-
-        let googleID = "web-action:google:\(query.lowercased())"
-        sections.append(UniversalSearchSection(
-            id: "search-google",
-            title: lang("Search in Google"),
-            rowHeight: 52,
-            showsLeadingSeparator: true,
-            items: [UniversalSearchItem(id: googleID, content: .google(query: query))]
-        ))
-        routesByItemID[googleID] = .google(query: query)
+    private func linkTitle(_ intent: UniversalSearchWebIntent) -> String {
+        if case .openInApp = intent { lang("Open in App") } else { lang("Open Website") }
     }
 
-    private func appendAgentAction(
-        query: String,
-        to sections: inout [UniversalSearchSection],
-        routesByItemID: inout [String: UniversalSearchFeatureRoute]
-    ) {
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let agentID = agentActionID(for: query)
-        sections.append(UniversalSearchSection(
-            id: "ask-agent",
-            title: lang("Ask Agent"),
-            // A lone top hit (or Open Website) stays joined to the remaining results.
-            showsLeadingSeparator: sections.count > 1,
-            items: [UniversalSearchItem(id: agentID, content: .askAgent(query: query))]
-        ))
-        routesByItemID[agentID] = .agent(query: query)
-    }
+    private func makeLinkResult(_ intent: UniversalSearchWebIntent) -> [UniversalSearchResolvedResult] {
+        let (url, title, route): (URL, String, UniversalSearchFeatureRoute)
+        switch intent {
+        case .openWebsite(let page, let displayText): (url, title, route) = (page, displayText, .website(url: page, title: nil))
+        case .openInApp(let link): (url, title, route) = (link, link.absoluteString, .appLink(link))
+        case .searchGoogle: return []
+        }
 
-    private func agentActionID(for query: String) -> String {
-        "agent-action:\(query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+        return [UniversalSearchResolvedResult(
+            item: UniversalSearchItem(
+                id: UniversalSearchPresentationBuilder.linkItemID(url),
+                content: .openWebsite(UniversalSearchSiteResult(title: title, subtitle: linkTitle(intent)))
+            ),
+            route: route
+        )]
     }
 
     private static func resolveLiveResult(
@@ -609,10 +420,9 @@ public struct UniversalSearchResultsPresenter {
         case .futuresMarket:
             resolveFuturesMarket(document, context: context)
         case .addonItem:
-            UniversalSearchPresentationAddons.addon(for: document)?.resolve(document, context)
+            UniversalSearchPresentationAddons.addon(for: document.addonSectionID)?.resolve(document, context)
         case .wallet:
-            if document.signals.traits.contains(.external),
-               document.attributeValue(for: WalletCoreSearchAttributeKey.accountID) == nil {
+            if document.signals.traits.contains(.external) {
                 resolveExternalWallet(document)
             } else {
                 resolveWallet(document)
@@ -775,14 +585,13 @@ public struct UniversalSearchResultsPresenter {
         }
 
         let balance = tokenBalanceResolver(accountID, tokenId)
+            ?? MTokenBalance(tokenId: tokenId, balance: 0, isStaking: false)
         let price = token.price.map {
             BaseCurrencyAmount.fromDouble($0, TokenStore.baseCurrency)
                 .formatted(.baseCurrencyEquivalent, roundHalfUp: true)
         } ?? " "
-        let amount = balance.map {
-            TokenAmount($0.balance, token).formatted(.defaultAdaptive, roundHalfUp: false)
-        } ?? token.symbol
-        let balanceValue = balance?.toBaseCurrency.map {
+        let amount = TokenAmount(balance.balance, token).formatted(.defaultAdaptive, roundHalfUp: false)
+        let balanceValue = balance.toBaseCurrency.map {
             BaseCurrencyAmount.fromDouble($0, TokenStore.baseCurrency)
                 .formatted(.baseCurrencyEquivalent, roundHalfUp: true)
         }
@@ -804,7 +613,7 @@ public struct UniversalSearchResultsPresenter {
                 badgeStyle: token.isRwaStock ? .stock : .regular,
                 price: price,
                 amount: amount,
-                isAmountSensitive: balance != nil,
+                isAmountSensitive: true,
                 balanceValue: balanceValue
             ))
         )
@@ -813,8 +622,6 @@ public struct UniversalSearchResultsPresenter {
             route: .token(accountID: accountID, token: token)
         )
     }
-
-    private static let tokensSectionID = "tokens"
 
     private static func resolveFuturesMarket(
         _ document: SearchDocument,
@@ -845,11 +652,11 @@ public struct UniversalSearchResultsPresenter {
                 icon: icon,
                 title: token.displayName(strippingLabelWhenShown: true),
                 badge: token.isRwaStock ? token.label : nil,
-                price: PerpsFormatting.money(asset.context.markPx),
+                price: PerpsFormatting.baseCurrencyText(asset.context.markPx),
                 amount: position.map {
                     "\(lang($0.side == .long ? "Long" : "Short")) \($0.raw.leverage.value)x"
                 } ?? asset.symbol,
-                balanceValue: position.map { PerpsFormatting.roundedMoney($0.equity) }
+                balanceValue: position.map { PerpsFormatting.positionValueText($0.equity) }
             ))
         )
         return UniversalSearchResolvedResult(
@@ -865,15 +672,11 @@ public struct UniversalSearchResultsPresenter {
         guard let accountID = document.attributeValue(
             for: WalletCoreSearchAttributeKey.accountID
         ) ?? context.scopeID,
-              document.id.rawValue.hasPrefix("collectible:"),
-              let displayNft = NftStore.getNft(
-                  accountId: accountID,
-                  nftId: String(document.id.rawValue.dropFirst("collectible:".count))
-              ),
-              !displayNft.shouldHide,
               let chainValue = document.attributeValue(for: WalletCoreSearchAttributeKey.chain),
               let chain = ApiChain(rawValue: chainValue),
               let address = document.attributeValue(for: WalletCoreSearchAttributeKey.address),
+              let displayNft = NftStore.getNft(accountId: accountID, nftId: ApiNft.id(chain: chain, address: address)),
+              !displayNft.shouldHide,
               displayNft.nft.chain == chain,
               displayNft.nft.address == address else {
             return nil
@@ -987,20 +790,7 @@ public struct UniversalSearchResultsPresenter {
                 isSubtitleSensitive: balance != nil
             ))
         )
-        let route: UniversalSearchFeatureRoute
-        if account.isTemporaryView {
-            route = .externalWallet(
-                network: account.network,
-                addressOrDomainByChain: Dictionary(
-                    uniqueKeysWithValues: account.orderedChains.map { chain, info in
-                        (chain.rawValue, info.preferredCopyString(for: chain))
-                    }
-                )
-            )
-        } else {
-            route = .wallet(account)
-        }
-        return UniversalSearchResolvedResult(item: item, route: route)
+        return UniversalSearchResolvedResult(item: item, route: .wallet(account))
     }
 
     private static func resolveExternalWallet(
@@ -1014,6 +804,9 @@ public struct UniversalSearchResultsPresenter {
                   for: WalletCoreSearchAttributeKey.chain
               ),
               let chain = ApiChain(rawValue: chainValue),
+              let compatibleChains = document.attributeValue(
+                  for: WalletCoreSearchAttributeKey.compatibleChains
+              ),
               let input = document.attributeValue(
                   for: WalletCoreSearchAttributeKey.inputAddressOrDomain
               ),
@@ -1069,22 +862,11 @@ public struct UniversalSearchResultsPresenter {
             item: item,
             route: .externalWallet(
                 network: network,
-                addressOrDomainByChain: externalWalletInputs(
-                    input: input,
-                    displayChain: chain
+                addressOrDomainByChain: Dictionary(
+                    uniqueKeysWithValues: compatibleChains.split(separator: ",").map { (String($0), input) }
                 )
             )
         )
-    }
-
-    private static func externalWalletInputs(
-        input: String,
-        displayChain: ApiChain
-    ) -> [String: String] {
-        let chains = displayChain.isEvm && displayChain.isValidAddress(input)
-            ? ApiChain.evmChains.filter { $0.isValidAddress(input) }
-            : [displayChain]
-        return Dictionary(uniqueKeysWithValues: chains.map { ($0.rawValue, input) })
     }
 
     private static func remoteIcon(
@@ -1109,8 +891,39 @@ public struct UniversalSearchResultsPresenter {
     }
 }
 
+extension UniversalSearchQueryTarget {
+    init(_ query: UniversalSearchQuery, intent: UniversalSearchWebIntent?) {
+        self = switch intent {
+        case .openWebsite: .page
+        case .openInApp: .appLink
+        case .searchGoogle, nil: WalletCoreAddressQuerySource.isAddress(query.trimmedText) ? .address : .words
+        }
+    }
+}
+
 private extension SearchDocument {
     func fieldValue(for kind: SearchFieldKind) -> String? {
         fields.first { $0.kind == kind }?.value
+    }
+
+    func opens(_ page: URL) -> Bool {
+        guard let identifier = WalletCorePageIdentity.canonicalURL(page) else { return false }
+
+        return (kind == .application || kind == .site)
+            && fields.contains { $0.kind == .identifier && $0.value == identifier }
+    }
+}
+
+private extension UniversalSearchResolvedResult {
+    /// An app or a site found by the typed page opens that page, whatever address its source has
+    func opening(_ page: URL) -> Self {
+        switch route {
+        case .application(_, let title, let opensExternally):
+            Self(item: item, route: .application(url: page, title: title, opensExternally: opensExternally))
+        case .website(_, let title):
+            Self(item: item, route: .website(url: page, title: title))
+        default:
+            self
+        }
     }
 }

@@ -3,6 +3,7 @@ import UIKit
 @testable import UIAgent
 @testable import UIComponents
 import WalletContext
+import WalletCore
 import WalletResources
 
 final class AgentDictationStripLayoutTests: XCTestCase {
@@ -142,6 +143,44 @@ final class AgentDictationStripLayoutTests: XCTestCase {
         let status = try XCTUnwrap(strip.statusAccessibilityElement as? UILabel)
         XCTAssertFalse(status.isHidden)
         XCTAssertEqual(status.text, lang("$agent_dictation_recognizing"))
+    }
+
+    /// With the app's animations off the waves hold still as rounds, as with Reduce Motion, and still swell with the
+    /// voice, so the recording shows it hears
+    @MainActor
+    func testVoiceWavesHoldStillWhileTheAppsAnimationsAreOff() throws {
+        try useSettingsDatabase()
+        let wereAnimationsEnabled = AppStorageHelper.animations
+        AppStorageHelper.animations = false
+        // As after a relaunch, where UIKit's animations are on whatever the setting
+        UIView.setAnimationsEnabled(true)
+        defer { AppStorageHelper.animations = wereAnimationsEnabled }
+        let side = AgentVoiceRecordingMetrics.blobDiameter
+        let blob = AgentVoiceBlobView(frame: CGRect(x: 0, y: 0, width: side, height: side))
+        blob.layoutIfNeeded()
+        func getWaves() -> [CGPath] {
+            (blob.layer.sublayers ?? []).flatMap { $0.sublayers ?? [] }.compactMap { ($0 as? CAShapeLayer)?.path }
+        }
+
+        // At once at their size, round, and the same frame after frame
+        blob.startAnimating(at: 0)
+        blob.updatePresentationLevel(at: 0.5)
+        XCTAssertEqual(blob.outerWaveDiameter, AgentVoiceBlobView.outerWave.min, accuracy: 0.5)
+        let waves = getWaves()
+        XCTAssertFalse(waves.isEmpty)
+        for wave in waves {
+            XCTAssertEqual(wave.boundingBoxOfPath.width, wave.boundingBoxOfPath.height, accuracy: 0.5, "A round wave")
+        }
+        blob.updatePresentationLevel(at: 1.5)
+        XCTAssertEqual(getWaves(), waves, "The waves hold still")
+
+        // A loud voice still swells them
+        blob.updateLevel(1)
+        for frame in 1...240 {
+            blob.updatePresentationLevel(at: 1.5 + Double(frame) / 60)
+        }
+        XCTAssertEqual(blob.outerWaveDiameter, AgentVoiceBlobView.outerWave.max, accuracy: 1)
+        blob.stopAnimating()
     }
 
     @MainActor

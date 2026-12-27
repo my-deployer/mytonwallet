@@ -18,7 +18,7 @@ public enum WalletCoreUniversalSearchFactory {
             WalletCoreExploreAppSearchSource(),
             WalletCoreFuturesSearchSource(),
             WalletCoreFuturesPositionSearchSource(),
-            WalletCoreSearchInteractionSource(),
+            WalletCoreOpeningHistorySource(),
         ] + UniversalSearchSourceAddons.hooks.all.flatMap { $0.makeSources() }
     }
 

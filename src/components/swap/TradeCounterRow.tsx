@@ -20,6 +20,8 @@ interface OwnProps {
   isAmountLoading?: boolean;
   symbol: string;
   badge?: string;
+  fee?: string;
+  isFeeInsufficient?: boolean;
   isLabelMuted?: boolean;
   hasCaret?: boolean;
   /** Without it, the row is not a button */
@@ -28,7 +30,8 @@ interface OwnProps {
 
 /** The other side of a trade form: what the user pays or receives for the amount */
 function TradeCounterRow({
-  token, currency, label, amount, isAmountLoading, symbol, badge, isLabelMuted, hasCaret, onClick,
+  token, currency, label, amount, isAmountLoading, symbol, badge, fee, isFeeInsufficient,
+  isLabelMuted, hasCaret, onClick,
 }: OwnProps) {
   function renderContent() {
     return (
@@ -45,11 +48,22 @@ function TradeCounterRow({
         )}
         <span className={buildClassName(styles.counterLabel, isLabelMuted && styles.counterLabelMuted)}>{label}</span>
         <span className={styles.counterValue}>
-          {amount !== undefined && (
-            <span className={buildClassName(styles.counterAmount, isAmountLoading && styles.loading)}>{amount}</span>
-          )}
-          <span className={styles.counterSymbol}>{symbol}</span>
-          {Boolean(badge) && <span className={styles.counterBadge}>{badge}</span>}
+          <span className={styles.counterFigures}>
+            <span className={styles.counterPayment}>
+              {amount !== undefined && (
+                <span className={buildClassName(styles.counterAmount, isAmountLoading && styles.loading)}>
+                  {amount}
+                </span>
+              )}
+              <span className={styles.counterSymbol}>{symbol}</span>
+              {Boolean(badge) && <span className={styles.counterBadge}>{badge}</span>}
+            </span>
+            {fee && (
+              <span className={buildClassName(styles.counterFee, isFeeInsufficient && styles.counterFeeError)}>
+                {fee}
+              </span>
+            )}
+          </span>
           {hasCaret && <i className={buildClassName(styles.counterCaret, 'icon-expand')} aria-hidden />}
         </span>
       </>

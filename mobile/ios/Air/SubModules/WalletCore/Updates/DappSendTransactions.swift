@@ -84,7 +84,10 @@ extension ApiUpdate {
 
 extension ApiUpdate.DappSendTransactions {
     public struct CombinedInfo {
+        public var isUnknown: Bool
         public var isDangerous: Bool
+        /// The heading the SDK gave the first dangerous transfer, a localization key
+        public var dangerTitle: String?
         public var isScam: Bool
         public var hasStateInit: Bool
         public var tokenTotals: [String: BigInt]
@@ -126,7 +129,9 @@ extension ApiUpdate.DappSendTransactions {
         }
 
         return CombinedInfo(
+            isUnknown: transactions.any(\.isUnknown),
             isDangerous: transactions.any(\.isDangerous),
+            dangerTitle: transactions.first(where: \.isDangerous)?.dangerTitle,
             isScam: transactions.any(\.isScam),
             hasStateInit: transactions.any { $0.stateInit?.nilIfEmpty != nil },
             tokenTotals: totals,

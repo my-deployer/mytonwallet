@@ -9,11 +9,13 @@ import com.facebook.datasource.DataSources
 import com.facebook.drawee.backends.pipeline.Fresco
 import com.facebook.imagepipeline.image.CloseableBitmap
 import com.facebook.imagepipeline.image.CloseableImage
+import com.facebook.imagepipeline.request.ImageRequest
 import com.facebook.imagepipeline.request.ImageRequestBuilder
 import io.mywallet.app_air.walletbasecontext.theme.NftAccentColors
+import io.mywallet.app_air.walletbasecontext.utils.OLDER_CARD_IMAGE_HOST_QUERY
 import io.mywallet.app_air.walletcontext.utils.ensureMainThread
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardBorderShineType
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardBorderShineType
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType
 import io.mywallet.app_air.walletcore.moshi.ApiNft
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.pow
@@ -26,8 +28,18 @@ import kotlinx.coroutines.withContext
 
 class ImagePaletteHelpers {
     companion object {
-        private fun getBitmapFromUri(imageUrl: String): Bitmap? {
-            val imageRequest = ImageRequestBuilder.newBuilderWithSource(Uri.parse(imageUrl)).build()
+        private fun getCardBitmap(imageUrl: String): Bitmap? =
+            getBitmapFromUri(imageUrl, ImageRequest.RequestLevel.DISK_CACHE)
+                ?: getBitmapFromUri(imageUrl + OLDER_CARD_IMAGE_HOST_QUERY)
+
+        /** Waits for the image to load, so it is not for the main thread. */
+        fun getBitmapFromUri(
+            imageUrl: String,
+            lowestLevel: ImageRequest.RequestLevel = ImageRequest.RequestLevel.FULL_FETCH
+        ): Bitmap? {
+            val imageRequest = ImageRequestBuilder.newBuilderWithSource(Uri.parse(imageUrl))
+                .setLowestPermittedRequestLevel(lowestLevel)
+                .build()
             val dataSource: DataSource<CloseableReference<CloseableImage>> =
                 Fresco.getImagePipeline().fetchDecodedImage(imageRequest, null)
 
@@ -108,7 +120,7 @@ class ImagePaletteHelpers {
         private fun extractPaletteFromImage(imageUrl: String, onPaletteExtracted: (Int?) -> Unit) {
             scope.launch {
                 val closestColorIndex = runCatching {
-                    val bitmap = getBitmapFromUri(imageUrl) ?: return@runCatching null
+                    val bitmap = getCardBitmap(imageUrl) ?: return@runCatching null
                     try {
                         val dominantColor =
                             BitmapPaletteExtractHelpers.extractAccentColorIndex(bitmap)
@@ -194,19 +206,21 @@ class ImagePaletteHelpers {
         fun extractPaletteFromNft(nft: ApiNft, onPaletteExtracted: (Int?) -> Unit) {
             val deliver =
                 { colorIndex: Int? -> ensureMainThread { onPaletteExtracted(colorIndex) } }
-            if (nft.metadata?.mtwCardBorderShineType == ApiMwCardBorderShineType.RADIOACTIVE) {
+            if (nft.metadata?.mtwCardBorderShineType ==
+                ApiMyWalletCardBorderShineType.RADIOACTIVE
+            ) {
                 return deliver(NftAccentColors.ACCENT_RADIOACTIVE_INDEX)
             }
             when (nft.metadata?.mtwCardType) {
-                ApiMwCardType.SILVER -> {
+                ApiMyWalletCardType.SILVER -> {
                     deliver(NftAccentColors.ACCENT_SILVER_INDEX)
                 }
 
-                ApiMwCardType.GOLD -> {
+                ApiMyWalletCardType.GOLD -> {
                     deliver(NftAccentColors.ACCENT_GOLD_INDEX)
                 }
 
-                ApiMwCardType.PLATINUM, ApiMwCardType.BLACK -> {
+                ApiMyWalletCardType.PLATINUM, ApiMyWalletCardType.BLACK -> {
                     deliver(NftAccentColors.ACCENT_BNW_INDEX)
                 }
 

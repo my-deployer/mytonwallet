@@ -37,4 +37,8 @@
   <string name="push_domain_expires_today">Ihre Domain %1$s läuft heute ab. Bitte erneuern Sie sie, um den Zugriff nicht zu verlieren</string>
   <string name="push_domain_expires_tomorrow">Ihre Domain %1$s läuft morgen ab. Bitte erneuern Sie sie, um den Zugriff nicht zu verlieren</string>
   <string name="push_domain_expires_in_days">Ihre Domain %1$s läuft in %2$s Tagen ab. Bitte erneuern Sie sie, um den Zugriff nicht zu verlieren</string>
+  <string name="push_perps_position_liquidated">Deine %1$s-Position wurde liquidiert</string>
+  <string name="push_perps_position_partially_liquidated">Ein Teil deiner %1$s-Position wurde liquidiert</string>
+  <string name="push_year_recap_title">Ihr Jahresrückblick %1$s</string>
+  <string name="push_year_recap_body">Swaps, Überweisungen, Staking und mehr.</string>
 </resources>

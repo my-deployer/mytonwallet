@@ -15,7 +15,17 @@ extension ProtectedAction where HeaderView == DappConfirmationHeaderView, Result
             software: .single { enclaveToken in
                 try await TonConnect.shared.submitSignData(update: update, enclaveToken: enclaveToken)
             },
-            hardware: nil,
+            hardware: {
+                let chain = update.operationChain
+                // The user learns it before connecting the device
+                guard chain.canLedgerSignMessages else {
+                    throw DisplayError(text: L10n.ledgerCanTSignMessagesOnChain(chain: chain.title))
+                }
+                return .single(chain: chain) {
+                    let result = try await TonConnect.shared.submitSignData(update: update, enclaveToken: nil)
+                    return ActionSubmissionReceipt(payload: result)
+                }
+            },
             confirmation: .init(
                 title: lang("Confirm"),
                 header: DappConfirmationHeaderView(
@@ -44,7 +54,7 @@ extension ProtectedAction where HeaderView == DappConfirmationHeaderView, Result
             software: .single { enclaveToken in
                 try await TonConnect.shared.submitSendTransactions(request: request, enclaveToken: enclaveToken)
             },
-            hardware: .custom { _ in
+            hardware: .custom(chain: request.operationChain) { _ in
                 let signedMessages: [ApiSignedTransfer]
                 do {
                     let chain = request.operationChain
@@ -126,7 +136,8 @@ extension ProtectedAction where HeaderView == DappConfirmationHeaderView, Result
                     return .resolved(.notCommitted(error))
                 }
             },
-            hardware: .custom { _ in
+            // A proof is signed on TON only
+            hardware: .custom(chain: .ton) { _ in
                 let signatures: [String]?
                 let publicKeys: [String]?
                 do {
@@ -193,7 +204,9 @@ extension ProtectedAction where HeaderView == WalletConnectPayAuthHeaderView, Re
             software: .single { enclaveToken in
                 try await submit(request, enclaveToken)
             },
-            hardware: nil,
+            hardware: .single(chain: request.operationChain) {
+                ActionSubmissionReceipt(payload: try await submit(request, nil))
+            },
             confirmation: .init(
                 title: lang("Confirm Sending"),
                 header: WalletConnectPayAuthHeaderView(
@@ -226,7 +239,16 @@ extension ProtectedAction where HeaderView == WalletConnectPayAuthHeaderView, Re
             software: .single { enclaveToken in
                 try await submit(update, enclaveToken)
             },
-            hardware: nil,
+            hardware: {
+                let chain = update.operationChain
+                // The user learns it before connecting the device
+                guard chain.canLedgerSignMessages else {
+                    throw DisplayError(text: L10n.ledgerCanTSignMessagesOnChain(chain: chain.title))
+                }
+                return .single(chain: chain) {
+                    ActionSubmissionReceipt(payload: try await submit(update, nil))
+                }
+            },
             confirmation: .init(
                 title: lang("Confirm Sending"),
                 header: WalletConnectPayAuthHeaderView(

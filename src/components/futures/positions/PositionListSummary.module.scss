@@ -36,6 +36,12 @@
   min-height: 0;
 }
 
+.toggleTotal {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
 .amount {
   unicode-bidi: plaintext;
 
@@ -99,14 +105,15 @@
   }
 }
 
+// The change sits on the gray of the window, so it takes the tints made for amounts on a gray background
 .positive {
-  color: var(--color-activity-green-text);
-  background-color: var(--color-activity-green-background);
+  color: var(--color-transaction-amount-green-text);
+  background-color: var(--color-transaction-amount-green-bg);
 }
 
 .negative {
-  color: var(--color-red);
-  background-color: var(--color-background-red-second);
+  color: var(--color-transaction-amount-red-text);
+  background-color: var(--color-transaction-amount-red-bg);
 }
 
 .neutral {

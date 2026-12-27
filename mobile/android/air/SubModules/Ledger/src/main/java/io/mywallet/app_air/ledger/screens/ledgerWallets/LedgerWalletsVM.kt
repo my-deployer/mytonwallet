@@ -6,7 +6,6 @@ import io.mywallet.app_air.walletbasecontext.logger.LogMessage
 import io.mywallet.app_air.walletbasecontext.logger.Logger
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
-import io.mywallet.app_air.walletcore.TON_CHAIN
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.api.activateAccount
 import io.mywallet.app_air.walletcore.api.awaitAccountsCanBeAdded
@@ -27,13 +26,18 @@ import kotlinx.coroutines.launch
 class LedgerWalletsVM(delegate: Delegate) {
     interface Delegate {
         fun finalizeFailed()
-        fun finalizedWallets(importedAccountsCount: Int)
+        fun finalizedWallets(accountIds: List<String>)
         fun loaded(wallets: List<MLedgerWalletInfo>)
+        fun loadMoreFailed()
     }
 
     val delegate: WeakReference<Delegate> = WeakReference(delegate)
 
-    fun finalizeImport(network: MBlockchainNetwork, newWallets: List<MLedgerWalletInfo>) {
+    fun finalizeImport(
+        network: MBlockchainNetwork,
+        chain: MBlockchain,
+        newWallets: List<MLedgerWalletInfo>
+    ) {
         CoroutineScope(Dispatchers.IO).launch {
             WalletCore.awaitAccountsCanBeAdded()
             val finalizedWallets = mutableListOf<String>()
@@ -44,7 +48,7 @@ class LedgerWalletsVM(delegate: Delegate) {
                             network,
                             MApiLedgerAccountInfo(
                                 byChain = mapOf(
-                                    TON_CHAIN to newWallet.wallet
+                                    chain.name to newWallet.wallet
                                 ),
                                 driver = MApiLedgerDriver.HID,
                                 deviceId = newWallet.deviceId,
@@ -111,7 +115,7 @@ class LedgerWalletsVM(delegate: Delegate) {
                             return@activateAccount
                         }
                         Handler(Looper.getMainLooper()).post {
-                            delegate.get()?.finalizedWallets(finalizedWallets.size)
+                            delegate.get()?.finalizedWallets(finalizedWallets)
                         }
                     }
                 }
@@ -119,22 +123,40 @@ class LedgerWalletsVM(delegate: Delegate) {
         }
     }
 
+    /** Adds the wallet to a Ledger account that lacks its chain */
+    fun addChain(
+        accountId: String,
+        chain: MBlockchain,
+        wallet: MLedgerWalletInfo,
+        onAdded: () -> Unit
+    ) {
+        WalletCore.call(
+            ApiMethod.Auth.AddLedgerAccountChain(accountId, chain, wallet.wallet)
+        ) { res, _ ->
+            if (res != null) {
+                onAdded()
+            } else {
+                delegate.get()?.finalizeFailed()
+            }
+        }
+    }
+
     private var isLoadingMore = false
-    fun loadMore(network: MBlockchainNetwork, index: Int) {
+    fun loadMore(network: MBlockchainNetwork, chain: MBlockchain, index: Int) {
         if (isLoadingMore) return
         isLoadingMore = true
         WalletCore.call(
             ApiMethod.Auth.GetLedgerWallets(
-                MBlockchain.ton,
+                chain,
                 network,
                 index,
-                5
+                LedgerWalletsVC.WALLETS_BATCH_SIZE
             )
         ) { res, err ->
             res?.let {
                 delegate.get()?.loaded(res.toList())
             } ?: run {
-                delegate.get()?.finalizeFailed()
+                delegate.get()?.loadMoreFailed()
             }
             isLoadingMore = false
         }

@@ -9,9 +9,9 @@ import switchTheme from '../../../util/switchTheme';
 import { callApi } from '../../../api';
 import { enclave } from '../../../enclave';
 import { addActionHandler, getGlobal, setGlobal } from '../..';
+import { getWalletSaveErrorMessage } from '../../helpers/errors';
 import { resetHardware, updateAccountSettings, updateAuth, updateSettings } from '../../reducers';
-import { selectCurrentAccountId, selectEnclaveToken } from '../../selectors';
-import { selectNotificationAddressesSlow } from '../../selectors/notifications';
+import { selectCurrentAccountId } from '../../selectors';
 
 let prevGlobal: GlobalState | undefined;
 
@@ -31,17 +31,10 @@ addCallback((global: GlobalState) => {
   if (settings.langCode !== prevSettings.langCode) {
     void setLanguage(settings.langCode);
     void callApi('setLangCode', settings.langCode);
-    const {
-      userToken, platform, enabledAccounts,
-    } = global.pushNotifications;
-    if (userToken && platform && enabledAccounts.length) {
-      void callApi('subscribeNotifications', {
-        userToken,
-        platform,
-        langCode: settings.langCode,
-        addresses: Object.values(selectNotificationAddressesSlow(global, enabledAccounts)).flat(),
-      });
-    }
+  }
+
+  if (settings.baseCurrency !== prevSettings.baseCurrency) {
+    void callApi('setBaseCurrency', settings.baseCurrency);
   }
 
   prevGlobal = global;
@@ -85,6 +78,26 @@ addActionHandler('setOverviewCellSize', (global, actions, { size }) => {
   });
 });
 
+addActionHandler('setHomeActivityPreviewLimit', (global, actions, { limit }) => {
+  return {
+    ...global,
+    settings: {
+      ...global.settings,
+      homeActivityPreviewLimit: limit,
+    },
+  };
+});
+
+addActionHandler('setPerpsActivityPreviewLimit', (global, actions, { limit }) => {
+  return {
+    ...global,
+    settings: {
+      ...global.settings,
+      perpsActivityPreviewLimit: limit,
+    },
+  };
+});
+
 addActionHandler('setIsAllowSuspiciousActions', (global, actions, { isEnabled }) => {
   const accountId = selectCurrentAccountId(global)!;
 
@@ -100,17 +113,16 @@ addActionHandler('openSettingsHardwareWallet', (global) => {
   setGlobal(global);
 });
 
-addActionHandler('changePasscode', async (global, actions, { passcode, onSuccess }) => {
+addActionHandler('changePasscode', async (global, actions, { passcode, enclaveToken, onSuccess }) => {
   // TODO Settings should have nothing to do with "auth"
   global = updateAuth(global, { isLoading: true });
   setGlobal(global);
 
   try {
-    const currentEnclaveToken = selectEnclaveToken(global);
-    if (!currentEnclaveToken) {
+    if (!enclaveToken) {
       throw new Error('Enclave session expired');
     }
-    const newEnclaveSession = await enclave.migrateAuth(currentEnclaveToken, 'passcode', passcode, true);
+    const newEnclaveSession = await enclave.migrateAuth(enclaveToken, 'passcode', passcode, true);
     if (!newEnclaveSession) throw new Error('Failed to setup auth');
 
     global = getGlobal();
@@ -132,6 +144,7 @@ addActionHandler('changePasscode', async (global, actions, { passcode, onSuccess
     global = getGlobal();
     global = updateAuth(global, { error });
     setGlobal(global);
+    actions.showError({ error: getWalletSaveErrorMessage(err) });
   } finally {
     global = getGlobal();
     global = updateAuth(global, { isLoading: false });

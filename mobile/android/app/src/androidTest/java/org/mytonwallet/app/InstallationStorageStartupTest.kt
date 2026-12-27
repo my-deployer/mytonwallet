@@ -85,11 +85,12 @@ class InstallationStorageStartupTest {
         """
             const callbacks = window.airBridge.nativeCallCallbacks, android = window.androidApp;
             const state = window.installationWakeProbe = { reads: [] };
-            window.androidApp = { nativeCall(...args) {
-              const [id, method] = args;
-              if (method === 'airInstallationGetPending') state.reads.push(id);
-              if (method === 'airInstallationGetPending' && state.reads.length > 1) return;
-              android.nativeCall(...args);
+            window.androidApp = { postMessage(message) {
+              const [kind, id, method] = JSON.parse(message.split('\n', 1)[0]);
+              const isRead = kind === 'nativeCall' && method === 'airInstallationGetPending';
+              if (isRead) state.reads.push(id);
+              if (isRead && state.reads.length > 1) return;
+              android.postMessage(message);
             }};
             window.airBridge.handleInstallationStateChange();
             while (state.reads.length === 0) await new Promise(resolve => setTimeout(resolve, 100));
@@ -122,7 +123,7 @@ class InstallationStorageStartupTest {
   @Test
   fun corruptJournalAndColdStartCaptureDoNotBlockActivityOrWallet() =
     runBlocking {
-      assertEquals(MWApplication::class.java, context.applicationContext.javaClass)
+      assertEquals(WalletApplication::class.java, context.applicationContext.javaClass)
       val journal = File(context.noBackupFilesDir, "installation-v1.json")
       journal.writeText("corrupt")
       val exited = CountDownLatch(1)
@@ -142,7 +143,7 @@ class InstallationStorageStartupTest {
     }
 
   private fun startWallet() {
-    val sdk = context.assets.open("js/mytonwallet-sdk.js").use { it.readBytes() }
+    val sdk = context.assets.open("js/mywallet-sdk.js").use { it.readBytes() }
     println("INSTALLATION_RUNTIME_SDK_SHA256=${hash(sdk)}")
     instrumentation.startActivitySync(
       Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -224,7 +225,8 @@ class InstallationStorageStartupTest {
                     const id = requestNumber--, previous = callbacks[id];
                     return new Promise(resolve => {
                       callbacks[id] = resolve;
-                      window.androidApp.nativeCall(id, method, first, second);
+                      const header = JSON.stringify(['nativeCall', id, method, first]);
+                      window.androidApp.postMessage(second === null ? header : header + '\n' + second);
                     }).finally(() => previous === undefined ? delete callbacks[id] : callbacks[id] = previous);
                   };
                   try {

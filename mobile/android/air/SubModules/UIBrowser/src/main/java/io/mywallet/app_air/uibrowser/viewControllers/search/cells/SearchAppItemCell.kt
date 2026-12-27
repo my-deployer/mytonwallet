@@ -25,8 +25,10 @@ import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
 
 @SuppressLint("ViewConstructor")
-class SearchAppItemCell(context: Context, private val onTap: (entry: AppSearchEntry) -> Unit) :
-    WCell(context, LayoutParams(MATCH_PARENT, 60.dp)),
+internal class SearchAppItemCell(
+    context: Context,
+    private val onTap: (entry: AppSearchEntry) -> Unit
+) : WCell(context, LayoutParams(MATCH_PARENT, 60.dp)),
     WThemedView {
 
     private val iconBackground = GradientDrawable(

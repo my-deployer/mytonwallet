@@ -9,6 +9,7 @@ import Foundation
 import NativeEnclave
 import WebKit
 import WalletContext
+import WalletCoreTypes
 
 let NATIVE_CALL_OK = """
     if (result === null) {
@@ -67,7 +68,7 @@ let CALL_API = """
 """
 
 /// `isTransportEnabled`: the SDK makes its first requests through the source the app chose
-private func makeInitApi(langCode: String, isTransportEnabled: Bool) -> String {
+private func makeInitApi(langCode: String, baseCurrency: MBaseCurrency, isTransportEnabled: Bool) -> String {
     let langCodeJSON = String(data: try! JSONEncoder().encode(langCode), encoding: .utf8)!
     let isTransportEnabledJSON = isTransportEnabled ? "true" : "false"
     return """
@@ -80,6 +81,7 @@ private func makeInitApi(langCode: String, isTransportEnabled: Bool) -> String {
                 isIosApp: true,
                 isAndroidApp: false,
                 langCode: \(langCodeJSON),
+                baseCurrency: "\(baseCurrency.rawValue)",
                 isTransportEnabled: \(isTransportEnabledJSON)
             }
         )
@@ -93,11 +95,12 @@ private let console = Log("console")
 private var sdkIndexFileURL: URL {
     Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "JS")!
 }
-private let sdkReadAccessURL = sdkIndexFileURL.deletingLastPathComponent()
 
 // The bridge to use My Wallet JS logic in Swift applications.
 public class JSWebViewBridge: UIViewController {
-    
+
+    /// The bundled SDK page: the only document the web view may load, and the only sender the handlers accept
+    private lazy var pageURL = sdkIndexFileURL
     private var webView: WKWebView?
     private var isApiReady = false
     private var bridgeReadyWaiters: [CheckedContinuation<Void, Never>] = []
@@ -126,6 +129,7 @@ public class JSWebViewBridge: UIViewController {
         storage: JSBridgeStorage,
         updateQueue: DispatchQueue,
         webView: WKWebView? = nil,
+        pageURL: URL,
         installations: AppInstallationStore = .shared
     ) {
         self.storage = storage
@@ -133,9 +137,11 @@ public class JSWebViewBridge: UIViewController {
         self.webView = webView
         self.installations = installations
         super.init(nibName: nil, bundle: nil)
+        self.pageURL = pageURL
     }
 
     func replaceWebView(_ webView: WKWebView?) {
+        if self.webView != nil { PerpsStore.shared.bridgeWillReset() }
         self.webView?.removeFromSuperview()
         self.webView = webView
     }
@@ -144,6 +150,14 @@ public class JSWebViewBridge: UIViewController {
     private func currentWebView(_ source: WKWebView?) -> WKWebView? {
         guard let source, source === webView else { return nil }
         return source
+    }
+
+    // A queued update from a replaced SDK must not restore its prices or mark its account as live.
+    private nonisolated func deliverPerpsUpdate(_ event: WalletCoreData.Event, from source: WKWebView?) {
+        DispatchQueue.main.async { [weak self] in
+            guard self?.currentWebView(source) != nil else { return }
+            PerpsStore.shared.walletCore(event: event)
+        }
     }
 
     func waitForPendingUpdates() async {
@@ -188,6 +202,7 @@ public class JSWebViewBridge: UIViewController {
 
     func recreateWebView(onCompletion: (() -> Void)? = nil) {
         StartupTrace.markOnce("bridge.recreateWebView")
+        DictationModels.invalidate()
         onBridgeReady = onCompletion
         isApiReady = false
         replaceWebView(nil)
@@ -205,7 +220,7 @@ public class JSWebViewBridge: UIViewController {
         // line, which is the one naming which bundle this is. Request logging is the SDK's own job
         // (src/util/fetchLogging.ts) and reaches this capture like any other console line.
         let logSource = "function captureLog(...msg) { window.webkit.messageHandlers.log.postMessage(msg); } window.console.log = captureLog;"
-        let logScript = WKUserScript(source: logSource, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        let logScript = WKUserScript(source: logSource, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         userContentController.addUserScript(logScript)
         userContentController.add(self, name: "log")
 
@@ -271,7 +286,7 @@ public class JSWebViewBridge: UIViewController {
     
     private func loadHtml() {
         StartupTrace.markOnce("bridge.loadHtml")
-        webView?.loadFileURL(sdkIndexFileURL, allowingReadAccessTo: sdkReadAccessURL)
+        webView?.loadFileURL(pageURL, allowingReadAccessTo: pageURL.deletingLastPathComponent())
         watchReadiness()
     }
 
@@ -355,7 +370,9 @@ public class JSWebViewBridge: UIViewController {
                     if exception.message == "err! callApi not found!" {
                         throw SdkError.sdkNotReady(methodName: methodName, reason: exception.message)
                     }
-                    log.fault("callAsyncJavaScript JavaScript exception method=\(methodName, .public)")
+                    if !exception.isStarterHintsNetworkFailure {
+                        log.fault("callAsyncJavaScript JavaScript exception method=\(methodName, .public)")
+                    }
                     throw SdkError.javaScriptException(exception)
                 }
             case .javaScriptResultTypeIsUnsupported:
@@ -475,6 +492,7 @@ public class JSWebViewBridge: UIViewController {
         // inject the js codes for My Wallet logic here
         let initApi = makeInitApi(
             langCode: LocalizationSupport.shared.langCode,
+            baseCurrency: AppStorageHelper.tokensCurrency() ?? DEFAULT_PRICE_CURRENCY,
             isTransportEnabled: ConfigStore.shared.isTransportEnabled
         )
         webView?.evaluateJavaScript(initApi) { [weak self] (result, error) in
@@ -502,6 +520,7 @@ public class JSWebViewBridge: UIViewController {
                 StartupTrace.endInterval("bridge.startup", details: "result=ready")
                 WalletContextManager.delegate?.bridgeIsReady()
                 Task { @MainActor in PerpsStore.shared.bridgeDidBecomeReady() }
+                AccountStore.bridgeDidBecomeReady()
                 self?.onBridgeReady?()
                 self?.onBridgeReady = nil
             }
@@ -546,6 +565,8 @@ extension JSWebViewBridge: WKScriptMessageHandler { // todo: move to a separate 
     public func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
         assert(Thread.isMainThread)
+        // Every frame of the web view can post to the handlers, so only the SDK page's own main frame is heard
+        guard message.frameInfo.isMainFrame, message.frameInfo.request.url == pageURL else { return }
         nonisolated(unsafe) let body = message.body
         let messageName = message.name
         let sourceWebView = message.webView
@@ -611,6 +632,14 @@ extension JSWebViewBridge: WKScriptMessageHandler { // todo: move to a separate 
                     }
 
                     switch methodName {
+                    case "prepareLocalDictation":
+                        DictationModels.prepare(data?["arg0"] as? String)
+                        await completeNativeCallOk(result: true)
+
+                    case "cancelLocalDictation":
+                        if let id = data?["arg0"] as? String { DictationModels.invalidate(id) }
+                        await completeNativeCallOk(result: true)
+
                     case "openWalletConnectUrl":
                         guard let value = data?["arg0"] as? String,
                               let url = URL(string: value),
@@ -666,6 +695,53 @@ extension JSWebViewBridge: WKScriptMessageHandler { // todo: move to a separate 
                             }
                         }
                         
+                    case "exportSecrets":
+                        // The ids and the secrets travel as JSON, the form the Android bridge needs too
+                        guard let idsJSON = data?["arg0"] as? String,
+                              let ids = try? JSONDecoder().decode([String].self, from: Data(idsJSON.utf8)),
+                              let token = data?["arg1"] as? String, !token.isEmpty else {
+                            do {
+                                _ = try await self.currentWebView(sourceWebView)?.nativeCallError(
+                                    requestNumber: requestNumber,
+                                    error: "exportSecrets failed: Missing ids or token"
+                                )
+                            } catch {
+                                log.fault("Error injecting exportSecrets error to JavaScript: \(error)")
+                            }
+                            return
+                        }
+                        // Only the migration reads every account at once, so the bulk read exists only during a run the
+                        // app has started
+                        guard AuthSupport.isSecretMigrationRunning else {
+                            do {
+                                _ = try await self.currentWebView(sourceWebView)?.nativeCallError(
+                                    requestNumber: requestNumber,
+                                    error: "exportSecrets failed: No migration needs the secrets"
+                                )
+                            } catch {
+                                log.fault("Error injecting exportSecrets error to JavaScript: \(error)")
+                            }
+                            return
+                        }
+
+                        Task {
+                            do {
+                                let secrets = try await EnclaveManager.shared.exportSecrets(ids: ids, token: EnclaveToken(token))
+                                let secretsJSON = String(decoding: try JSONEncoder().encode(secrets), as: UTF8.self)
+                                _ = try await self.currentWebView(sourceWebView)?.nativeCallOk(requestNumber: requestNumber, result: secretsJSON)
+                            } catch {
+                                log.error("exportSecrets failed: \(error, .public)")
+                                do {
+                                    _ = try await self.currentWebView(sourceWebView)?.nativeCallError(
+                                        requestNumber: requestNumber,
+                                        error: "exportSecrets failed: \(error.localizedDescription)"
+                                    )
+                                } catch {
+                                    log.fault("Error injecting exportSecrets error to JavaScript: \(error)")
+                                }
+                            }
+                        }
+
                     case "exchangeWithLedger":
                         guard let apdu = data?["arg0"] as? String else {
                             assertionFailure()
@@ -784,6 +860,14 @@ extension JSWebViewBridge: WKScriptMessageHandler { // todo: move to a separate 
                         WalletCoreData.notify(event: .updateAccount(update))
                     } catch {
                         log.fault("failed to decode updateAccount \(error, .public)")
+                    }
+
+                case "updateWalletCard":
+                    do {
+                        let update = try JSONSerialization.decode(ApiUpdate.UpdateWalletCard.self, from: data)
+                        WalletCoreData.notify(event: .updateWalletCard(update))
+                    } catch {
+                        log.fault("failed to decode updateWalletCard")
                     }
 
                 case "updateAccountConfig":
@@ -1147,7 +1231,7 @@ extension JSWebViewBridge: WKScriptMessageHandler { // todo: move to a separate 
                 case "updatePerpsPositions":
                     do {
                         let update = try JSONSerialization.decode(ApiUpdate.UpdatePerpsPositions.self, from: data)
-                        WalletCoreData.notify(event: .updatePerpsPositions(update))
+                        self.deliverPerpsUpdate(.updatePerpsPositions(update), from: sourceWebView)
                     } catch {
                         log.error("updatePerpsPositions: \(error, .public)")
                     }
@@ -1155,7 +1239,7 @@ extension JSWebViewBridge: WKScriptMessageHandler { // todo: move to a separate 
                 case "updatePerpsPositionsUnavailable":
                     do {
                         let update = try JSONSerialization.decode(ApiUpdate.UpdatePerpsPositionsUnavailable.self, from: data)
-                        WalletCoreData.notify(event: .updatePerpsPositionsUnavailable(update))
+                        self.deliverPerpsUpdate(.updatePerpsPositionsUnavailable(update), from: sourceWebView)
                     } catch {
                         log.error("updatePerpsPositionsUnavailable: \(error, .public)")
                     }
@@ -1176,10 +1260,15 @@ extension JSWebViewBridge: WKScriptMessageHandler { // todo: move to a separate 
                         log.error("updatePerpsAssets: \(error, .public)")
                     }
 
+                case "updatePerpsPreviewPrice":
+                    if let accountId = data["accountId"] as? String, let assetId = data["assetId"] as? String {
+                        WalletCoreData.notify(event: .updatePerpsPreviewPrice(accountId: accountId, assetId: assetId))
+                    }
+
                 case "updatePerpsPrices":
                     do {
                         let update = try JSONSerialization.decode(ApiUpdate.UpdatePerpsPrices.self, from: data)
-                        WalletCoreData.notify(event: .updatePerpsPrices(update))
+                        self.deliverPerpsUpdate(.updatePerpsPrices(update), from: sourceWebView)
                     } catch {
                         log.error("updatePerpsPrices: \(error, .public)")
                     }
@@ -1199,6 +1288,10 @@ extension JSWebViewBridge: WKScriptMessageHandler { // todo: move to a separate 
                     break
                     
                 case "incorrectTime":
+                    break
+
+                case "updateStateVersion":
+                    // Classic keeps a copy of the version; the app reads it from the Keychain itself
                     break
                     
                 case "openUrl":
@@ -1248,8 +1341,17 @@ extension JSWebViewBridge: WKNavigationDelegate, WKUIDelegate {
         TonConnectTrace.record("SDK page failed to load: \(error.localizedDescription)")
     }
     
+    /// The web view holds the bundled SDK page and nothing else. The one navigation allowed is the bridge's own load of
+    /// that page into the main frame before anything has been shown there; links, scripts, frames and new windows are
+    /// all cancelled.
     public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
-        return .allow
+        let url = navigationAction.request.url
+        if navigationAction.targetFrame?.isMainFrame == true, url == pageURL, webView.backForwardList.currentItem == nil {
+            return .allow
+        }
+        let target = navigationAction.targetFrame.map { $0.isMainFrame ? "main frame" : "frame" } ?? "new window"
+        log.error("SDK page navigation cancelled: \(url?.scheme ?? "none", .public)://\(url?.host ?? "", .public) in \(target, .public)")
+        return .cancel
     }
     
     public func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {

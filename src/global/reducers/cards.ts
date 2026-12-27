@@ -1,4 +1,4 @@
-import type { ApiFetchEstimateDieselResult, ApiMwCardType } from '../../api/types';
+import type { ApiFetchEstimateDieselResult, ApiMyWalletCardType } from '../../api/types';
 import type { ExplainedTransferFee } from '../../util/fee/transferFee';
 import type { GlobalState, MintCardPayment } from '../types';
 import { MintCardState } from '../types';
@@ -22,7 +22,7 @@ export function updateMintCards(
 /** Opens the confirmation of a card's payment: the password, or the hardware wallet's connection */
 export function startMintCardConfirmation(
   global: GlobalState,
-  type: ApiMwCardType,
+  type: ApiMyWalletCardType,
   payment: MintCardPayment,
   gasless?: { diesel: ApiFetchEstimateDieselResult; explainedFee: ExplainedTransferFee },
 ): GlobalState {

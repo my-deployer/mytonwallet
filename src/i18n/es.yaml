@@ -241,7 +241,6 @@ Total: Total
 Zoom Out: Todo el tiempo
 Yesterday: Ayer
 Now: Ahora
-$receive_description: Escanea este código QR o comparte la dirección para recargar el saldo de la billetera.
 Wrong password, please try again.: Contraseña incorrecta, inténtalo de nuevo.
 Appearance: Apariencia
 Light: Claro
@@ -390,6 +389,10 @@ Add: Agregar
 Try Again: Intentar otra vez
 Driver: Conductor
 Unlock it and open the %chain% App: Desbloquéalo y abre la aplicación de %chain%
+"Add more networks?": "¿Añadir más redes?"
+"%chain% is added. You can also add other networks of this Ledger. Each one asks you to open its app on the device.": "%chain% se ha añadido. También puedes añadir otras redes de este Ledger. Para cada una, abre su aplicación en el dispositivo."
+"Ledger can't sign messages on %chain%.": "Ledger no puede firmar mensajes en %chain%."
+Added: "Añadido"
 Maybe you need to check the password or change the driver.: Tal vez necesite verificar la contraseña o cambiar el controlador.
 Confirm via Ledger: Confirmar a través de Ledger
 $ledger_confirm_progress: "Confirma %current% de %total%"
@@ -868,6 +871,14 @@ Reset Palette: Restablecer paleta
 Notifications & Sounds: Notificaciones y sonidos
 Sounds: Sonidos
 Push Notifications: Notificaciones Push
+Wallet Notifications: "Avisos de billeteras"
+Transactions: "Transacciones"
+Staking Rewards: "Recompensas de staking"
+Domain Expiry: "Vencimiento de dominios"
+Support Replies: "Respuestas de soporte"
+Product News & Offers: "Novedades y ofertas"
+Changes haven’t synced yet: "Cambios sin sincronizar"
+Enable Notifications: "Activar notificaciones"
 Select up to %count% wallets for notifications: Selecciona hasta %count% billeteras para notificaciones
 Accumulated Rewards: Recompensas acumuladas
 $swap_reverse_prohibited: Configurar la cantidad de compra es imposible para este par de tokens
@@ -963,6 +974,10 @@ $buy_nft_action: Comprar NFT
 Sold NFT: NFT vendido
 Selling NFT: Vendiendo NFT
 $sell_nft_action: Vender NFT
+Proceeds Recipient: Destinatario de los ingresos
+$auction_beneficiary_warning: Los ingresos de esta subasta van a otra dirección, no a esta billetera.
+$auction_third_party_proceeds: "Después de esta operación, un tercero recibirá los ingresos."
+$dangerous_transaction_warning: "Lo más probable es que esta transacción sea una estafa."
 Receiving: Recibiendo
 $receive_action: Recibir
 Change Palette: Cambiar paleta
@@ -1208,6 +1223,7 @@ No Ledger wallets yet: Aún no hay billeteras Ledger
 No view wallets yet: Aún no hay billeteras de visualización
 View wallets can receive assets, but you cannot use them to send or sign transactions.: Las billeteras de visualización pueden recibir activos, pero no puedes usarlas para enviar ni firmar transacciones.
 Add the first one to track balances and activity for any address.: Agrega la primera para rastrear saldos y actividad de cualquier dirección.
+Show in public profile: Mostrar en el perfil público
 Customize Wallet: Personalizar billetera
 "Select the card stored in this wallet:": "Selecciona la tarjeta almacenada en esta billetera:"
 This card will be installed for this wallet and will be displayed on the home screen and in the wallets list.: Esta tarjeta se instalará para esta billetera y se mostrará en la pantalla principal y en la lista de billeteras.
@@ -1239,7 +1255,7 @@ Sell on Card: Vender con tarjeta
 Sell %symbol%: Vender %symbol%
 $connect_dapp_description: Las aplicaciones conectadas solo pueden ver la dirección de tu billetera y no podrán mover tus activos sin tu permiso.
 $connect_dapp_title: ¿Conectar con %name%?
-$connect_dapp_no_compatible_wallets_found: Esta conexión requiere una billetera multichain. Tu billetera actual solo admite TON y no tienes otras billeteras multichain. Usa el botón de abajo para crear una nueva billetera multichain.
+$connect_dapp_no_compatible_wallets_found: Esta conexión requiere una billetera multichain. Tu billetera actual no tiene las redes que necesita esta app y no tienes ninguna billetera multichain que pueda conectarse a ella. Usa el botón de abajo para crear una nueva billetera multichain.
 Choose Wallet: Elegir billetera
 Wallet to use on %host%: Billetera para %host%
 Selected Wallet: Billetera seleccionada
@@ -1250,6 +1266,8 @@ Connect Wallet: Conectar billetera
 Create Multichain Wallet: Crear billetera multichain
 Select multichain wallet: Elegir billetera multichain
 Connect Anyway: Conectar de todos modos
+Send Anyway: Enviar de todos modos
+Confirm Anyway: Confirmar de todos modos
 Insufficient Fee: Comisión insuficiente
 Waiting for a View deeplink to display a wallet address.: Esperando un enlace profundo de View para mostrar una dirección de billetera.
 Adding wallets is not available in explorer mode: Agregar billeteras no está disponible en modo explorador
@@ -1441,6 +1459,10 @@ $agent_error_transcription_unavailable: "La entrada de voz no está disponible a
 $agent_dictation_start: "Dictar"
 $agent_dictation_finish: "Terminar dictado"
 $agent_dictation_recognizing: "Reconociendo…"
+$agent_dictation_downloading: "Descargando el modelo de voz…"
+$agent_dictation_progress: "Descargando el modelo de voz — %percent% (%size% MB)"
+$agent_dictation_waiting: "Esperando conexión…"
+$agent_dictation_interrupted: "Se interrumpió el dictado. Revisa el texto antes de enviarlo."
 $agent_dictation_no_speech: "No se oyó ninguna voz. Habla más cerca del micrófono e inténtalo de nuevo."
 $agent_dictation_time_left: "Quedan %seconds% s"
 $agent_dictation_time_left_short: "%seconds% s"
@@ -1839,7 +1861,6 @@ State init supplied without message body: Inicialización de estado enviada sin 
 Swap Failed: Intercambio fallido
 The wallet is ready: La cartera está lista
 Unexpected error. Please let the support know.: Error inesperado. Contacta con soporte.
-Unlock it and open the TON App: Desbloquéala y abre la app TON
 Use 4-digit Passcode: Usar código de 4 dígitos
 Use 6-digit Passcode: Usar código de 6 dígitos
 $authorize_token_fee_capitalized: Autorizar comisión de %token%
@@ -1929,14 +1950,14 @@ $relative_today: hoy
 $relative_tomorrow: mañana
 P&L Change: Variación de ganancias/pérdidas
 $swap_cex_support: "Si algo salió mal, contacta con %support% y proporciona este **ID de intercambio externo**:"
-$swap_cex_hold_support: "Contacta con %support% y proporciona este **ID de intercambio externo** para pasar la revisión del proveedor:"
+$swap_cex_hold_support: "El proveedor ha puesto este intercambio en espera para revisarlo. Contacta con %support% y proporciona este **ID de intercambio externo**:"
 $swap_cex_provider_support: "soporte de %provider%"
 External Exchange ID Copied: ID de intercambio externo copiado
 Email: Correo electrónico
 $swap_cex_support_footer_email: "Si algo salió mal, contacta con %support% en %email% y proporciona el ID del intercambio."
-$swap_cex_hold_support_footer_email: "Contacta con %support% en %email% y proporciona el ID del intercambio para pasar la revisión del proveedor."
+$swap_cex_hold_support_footer_email: "El proveedor ha puesto este intercambio en espera para revisarlo. Contacta con %support% en %email% y proporciona el ID del intercambio."
 $swap_cex_support_footer: "Si algo salió mal, contacta con %support% y proporciona el ID del intercambio."
-$swap_cex_hold_support_footer: "Contacta con %support% y proporciona el ID del intercambio para pasar la revisión del proveedor."
+$swap_cex_hold_support_footer: "El proveedor ha puesto este intercambio en espera para revisarlo. Contacta con %support% y proporciona el ID del intercambio."
 Choose Token: Elegir token
 You don't have any eligible tokens for this payment: No tienes tokens válidos para este pago
 Buy, swap, or receive a supported token to continue.: Compra, intercambia o recibe un token compatible para continuar.
@@ -2002,15 +2023,15 @@ $enclave_migration_damaged_title: Datos de la billetera dañados
 $enclave_migration_damaged_message: |
   No se trata de la contraseña. Los datos guardados de una de sus billeteras no se pueden leer, por eso la actualización se detuvo y el resto de sus billeteras permaneció en el formato anterior.
 
-  No reinstale la aplicación ni borre sus datos: eso eliminaría las billeteras que aún están intactas. Por favor, contacte con %support_link% y le ayudaremos a recuperarlas.
-$enclave_recovery_required_tooltip: Los datos guardados de esta billetera no se pueden leer. No elimine esta billetera ni borre los datos de la aplicación, y contacte con el soporte para recuperarla.
+  No reinstale la aplicación ni borre sus datos: eso eliminaría tanto las billeteras intactas como los datos dañados, que aún podemos intentar leer. Contacte con %support_link%: revisaremos qué ha pasado y le indicaremos qué se puede hacer.
+$enclave_recovery_required_tooltip: Los datos guardados de esta billetera no se pueden leer. No elimine esta billetera ni borre los datos de la aplicación, y contacte con el soporte.
 $logout_recovery_required_warning: Los datos guardados de esta billetera no se pueden leer, por eso no es posible mostrar sus frases secretas. Al eliminarla se destruye la única copia que queda en este dispositivo, y sin las frases secretas no se puede recuperar.
 $logout_recovery_required_accounts_warning: Los datos guardados de %links% no se pueden leer, por eso no es posible mostrar las frases secretas. Al eliminarlas se destruye la única copia de esas billeteras que queda en este dispositivo, y sin las frases secretas no se pueden recuperar.
 $enclave_migration_interrupted_title: La actualización se interrumpió
 $enclave_migration_interrupted_message: |
   Un intento anterior de actualizar los datos de su billetera se detuvo a la mitad y no se puede reanudar desde esta pantalla. Volver a intentarlo aquí no ayudará.
 
-  No reinstale la aplicación ni borre sus datos: sus billeteras siguen guardadas en este dispositivo. Por favor, contacte con %support_link% y le ayudaremos a completar la actualización.
+  No reinstale la aplicación ni borre sus datos: sus billeteras siguen guardadas en este dispositivo. Exporte los registros con el botón de abajo y envíelos a %support_link%: con ellos veremos qué ha pasado y le indicaremos qué se puede hacer.
 EIP-712 typed data: Datos tipados EIP-712
 Primary type: Tipo principal
 Deprecated Website: Sitio web obsoleto
@@ -2227,6 +2248,7 @@ $perps_open_interest_hint: "El valor total de los contratos que están abiertos 
 "Position Opened": "Posición abierta"
 "Fees": "Comisiones"
 "Transfer ID": "ID de transferencia"
+"Operation ID": "ID de operación"
 
 "Equity": "Valor de la posición"
 "Profit and Loss": "Ganancias y pérdidas"
@@ -2236,7 +2258,7 @@ $perps_open_interest_hint: "El valor total de los contratos que están abiertos 
 "Close Position": "Cerrar posición"
 "PerpsEditPositionAction": "Editar posición"
 "PerpsClosePositionAction": "Cerrar posición"
-"$perps_invested_hint": "La cantidad de tu propio dinero utilizada para esta posición. Por ejemplo, si inviertes $100 con un apalancamiento de 5x, tu cantidad invertida es de $100 y el tamaño de tu posición es de $500."
+"$perps_invested_hint": "Tu dinero invertido en esta posición, descontadas las comisiones de transferencia y apertura. Por ejemplo, si inviertes %amount% con un apalancamiento de 5x, el tamaño de la posición será de %size%."
 "$perps_entry_price_hint": "El precio medio al que se abrió esta posición."
 "$perps_funding_payments_hint": "Pagos periódicos entre operadores con posiciones largas y cortas. Según la tasa de financiación, puedes pagar o recibir financiación mientras tu posición esté abierta."
 
@@ -2260,10 +2282,15 @@ $perps_open_interest_hint: "El valor total de los contratos que están abiertos 
 "You Received": "Recibiste"
 "Position Increased": "Posición aumentada"
 "Position Reduced": "Posición reducida"
+"Position Partially Closed": "Posición cerrada parcialmente"
+"Close the Rest": "Cerrar el resto"
+"$perps_partial_close_rest_open": "El resto de la posición sigue abierto"
 "Position Closed": "Posición cerrada"
 "Position Liquidated": "Posición liquidada"
 "Profit": "Ganancia"
 "Loss": "Pérdida"
+"Est. Profit": "Ganancia est."
+"Est. Loss": "Pérdida est."
 "$perps_current_value_hint": "El valor actual de la cantidad invertida, incluidas las ganancias o pérdidas de tu posición."
 "$perps_price_when_opened": "Precio de %asset% al abrir"
 "$perps_price_now": "Precio actual de %asset%"
@@ -2302,6 +2329,7 @@ $perps_open_interest_hint: "El valor total de los contratos que están abiertos 
 "PerpsSwitchesToUnifiedAccount": "Esta orden también cambia tu cuenta de Hyperliquid a Unified, para que un solo saldo en USDC cubra todos los mercados."
 "PerpsAmountTooSmall": "Este importe es inferior al mínimo del mercado."
 "$perps_minimum_amount": "Importe mínimo: %amount% %symbol%."
+"$perps_minimum_value": "Importe mínimo: %amount%."
 "$perps_minimum_reduction": "Reduce el importe en más de %amount% USDC para cubrir la comisión del puente."
 "$perps_required_balance": "Se necesitan %required% USDC con comisiones incluidas. Disponibles en el saldo de futuros: %available% USDC."
 "$perps_available_balance": "Disponibles en el saldo de futuros: %available% USDC. Reduce el importe para cubrir las comisiones de trading."
@@ -2364,6 +2392,7 @@ Could not save the image. Please try again.: No se pudo guardar la imagen. Inté
 "Unsupported Token": "Token no compatible"
 "PerpsReviewUpdated": "Los precios se han actualizado. Revisa la orden de nuevo antes de confirmar."
 "PerpsOrderTooSmall": "El valor mínimo de la orden es de 10 USD."
+"$perps_order_too_small": "El valor mínimo de la orden es de %amount%."
 "PerpsOrderNotFilled": "No se pudo ejecutar la orden al precio revisado. Actualiza e inténtalo de nuevo."
 "PerpsInsufficientMargin": "No hay suficiente margen para esta orden. Actualiza la posición y ajusta el importe."
 "PerpsOrderRejected": "El exchange rechazó esta orden. Actualiza la posición y revisa la orden de nuevo."
@@ -2385,21 +2414,21 @@ Could not save the image. Please try again.: No se pudo guardar la imagen. Inté
 "PerpsReviewPositionSizeHint": "El valor total de tu posición, teniendo en cuenta el apalancamiento.\n\nPor ejemplo, si inviertes %collateral% con un apalancamiento de %leverage%x, el tamaño de tu posición es de %position_size%.\n\nEl tamaño final puede variar ligeramente: el mercado lo redondea y ejecuta la orden al precio actual."
 "PerpsPositionSizeEstimateHint": "El tamaño de la posición es estimado. El mercado redondea el tamaño de la orden, por lo que el tamaño final de la posición puede variar."
 "PerpsUnallocatedCollateralHint": "El redondeo al tamaño de operación del mercado puede dejar parte del USDC fuera de la posición. Esos fondos permanecen en tu cuenta de futuros; no son una comisión."
-"PerpsOnboardingTitle": "¡Futuros\nen %app_name%!"
-"PerpsOnboardingDescription": "Abre posiciones largas o cortas en pocos toques."
+"PerpsOnboardingTitle": "Futuros"
+"PerpsOnboardingDescription": "Aprende lo básico antes de tu primera operación."
 "PerpsOnboardingOpen": "Cómo funciona"
 "PerpsStoryIntroTitle": "Conoce los futuros perpetuos"
-"PerpsStoryIntroBody": "Abre posiciones tanto en subidas como en bajadas del precio de un activo."
+"PerpsStoryIntroBody": "Gana cuando los precios suben — o bajan."
 "PerpsStoryLongTitle": "¿Esperas una subida? Abre un Largo"
-"PerpsStoryLongBody": "Cuando el precio sube, ganas. Cuando baja, pierdes."
+"PerpsStoryLongBody": "El precio sube — ganas.\nBaja — pierdes."
 "PerpsStoryShortTitle": "¿Esperas una bajada? Abre un Corto"
-"PerpsStoryShortBody": "Cuando el precio baja, ganas. Cuando sube, pierdes."
-"PerpsStoryLeverageTitle": "El apalancamiento amplifica el resultado"
-"PerpsStoryLeverageBody": "El margen es tu dinero en la posición. Con un apalancamiento de 5×, $10 permiten controlar una posición de $50 — las ganancias y pérdidas también se multiplican por 5."
-"PerpsStoryLiquidationTitle": "Tu posición puede cerrarse automáticamente"
-"PerpsStoryLiquidationBody": "Esto es la liquidación: si las pérdidas dejan un margen insuficiente, tu posición puede cerrarse. Vigila el precio de liquidación."
-"PerpsStoryFundingTitle": "La financiación es un pago entre traders"
-"PerpsStoryFundingBody": "Cuando la tasa de financiación es positiva, las posiciones largas pagan a las cortas. Cuando es negativa, las cortas pagan a las largas."
+"PerpsStoryShortBody": "El precio baja — ganas.\nSube — pierdes."
+"PerpsStoryLeverageTitle": "El apalancamiento multiplica el resultado"
+"PerpsStoryLeverageBody": "Con %leverage%×, $10 controlan una posición de %position%.\nLas ganancias y pérdidas también crecen %leverage%×."
+"PerpsStoryLiquidationTitle": "Riesgo de liquidación"
+"PerpsStoryLiquidationBody": "Si las pérdidas agotan tus fondos, la posición se liquida. Vigila el precio de liquidación."
+"PerpsStoryFundingTitle": "Tasa de financiación"
+"PerpsStoryFundingBody": "Si es positiva, los largos pagan a los cortos.\nSi es negativa, los cortos pagan a los largos."
 "PerpsStoryStart": "Empezar"
 
 "Withdrawal": "Retirada"
@@ -2424,7 +2453,7 @@ $enclave_data_missing_message: |
 
   Si tiene las frases semilla de sus billeteras, puede cerrar todas las billeteras e importarlas de nuevo.
 
-Install the TON App on your Ledger and try again.: Instala la aplicación TON en tu Ledger e inténtalo de nuevo.
+Install the %chain% App on your Ledger and try again.: Instala la aplicación %chain% en tu Ledger e inténtalo de nuevo.
 Liked: Te gustó
 Disliked: No te gustó
 $agent_feedback_liked_toast: "El agente responderá más así."
@@ -2437,12 +2466,13 @@ $agent_chats_unavailable: "No se pudieron cargar los chats"
 "PerpsAvailable": "Disponible"
 "PerpsWithdraw": "Retirar"
 "PerpsBalanceWithdrawalTitle": "Retirar a la billetera"
-"PerpsWithdrawalFromHyperliquid": "Desde Hyperliquid"
+"PerpsWithdrawalFromHyperliquid": "Del saldo de futuros"
 "PerpsWithdrawalToWallet": "A la billetera de Arbitrum"
 "PerpsWithdrawalDestinationWallet": "A la billetera"
 "PerpsWithdrawalComplete": "Retirada completada"
 "PerpsWithdrawalInWallet": "%amount% ya está en tu billetera de Arbitrum."
-"PerpsBalanceWithdrawalNote": "El USDC llega a tu billetera de Arbitrum en unos minutos. 0,03 USDC permanecen en Hyperliquid para cubrir el gas de la retirada."
+"PerpsBalanceWithdrawalNote": "El USDC llega a tu billetera de Arbitrum en unos minutos. 0,03 USDC permanecen en tu saldo de futuros para cubrir el gas de la retirada."
+"PerpsBalanceDepositUpdated": "El pago ha cambiado. Revisa el importe antes de confirmar."
 "PerpsBalanceWithdrawalUpdated": "Tu saldo de futuros ha cambiado. Revisa el importe antes de confirmar."
 "PerpsWithdrawalStatus": "Estado de la retirada"
 "PerpsWithdrawalCompleted": "Retirada enviada"
@@ -2464,8 +2494,11 @@ $agent_support_waiting: "Esperando a un operador"
 $agent_support_label: "Soporte"
 $agent_support_placeholder: "Mensaje"
 "PerpsStoryFinaleTitle": "¿Quieres probar los futuros?"
-"PerpsStoryFinaleBody": "¡Elige un mercado, abre posiciones y síguelas directamente en %app_name%!"
+"PerpsStoryFinaleBody": "Elige un mercado y abre una posición\ndirectamente en %app_name%."
 "PerpsStoryViewMarkets": "Ver mercados"
+"Positive Rate": "Tasa positiva"
+"Negative Rate": "Tasa negativa"
+"Liquidation": "Liquidación"
 Unlink Wallet: Desvincular monedero
 Confirm Unlinking: Confirmar desvinculación
 Domain Unlinked: El dominio ha sido desvinculado
@@ -2484,15 +2517,6 @@ $send_only_chain_and_token: Envía solo %symbol%, %tokenSymbol% u otros activos 
 $agent_digest_unavailable: "Este resumen ya no está disponible"
 $agent_digest_title: "Lo más importante del día"
 $agent_digest_discussion_title: "Noticias del %date%"
-$agent_digest_meta:
-  oneValue: "%count% noticia"
-  otherValue: "%count% noticias"
-$agent_digest_more:
-  oneValue: "y %count% más — está más arriba en el feed"
-  otherValue: "y %count% más — están más arriba en el feed"
-$agent_digest_more_count:
-  oneValue: "y %count% más"
-  otherValue: "y %count% más"
 $agent_digest_time: "Hora del resumen"
 $agent_digest_time_hint: "El resumen aparece en tu feed a esta hora, aunque las notificaciones estén desactivadas."
 $agent_digest_notifications_off: "Desactivadas"
@@ -2502,7 +2526,7 @@ $agent_digest_notifications_every: "Cada noticia"
 $agent_dictation_microphone_denied_device: "Permite el acceso al micrófono en los ajustes del dispositivo para dictar."
 "$perps_funding_usdc_fees": "Necesitas al menos %minUSDC% USDC en Arbitrum para abrir una posición: %amount% USDC más %fees% USDC de comisiones."
 "$perps_funding_usdc_increase_fees": "Necesitas al menos %minUSDC% USDC en Arbitrum para aumentar esta posición: %amount% USDC más %fees% USDC de comisiones."
-"PerpsOrderNotPlaced": "La orden no se colocó. El USDC transferido para ella permanece en tu saldo de Hyperliquid."
+"PerpsOrderNotPlaced": "La orden no se colocó. El USDC transferido para ella permanece en tu saldo de futuros."
 $agent_feedback_support_liked_toast: "¡Gracias! Tu valoración se enviará al equipo de soporte."
 $agent_feedback_support_disliked_toast: "El equipo de soporte revisará esta respuesta."
 $agent_support_contact: "Contactar con soporte"
@@ -2612,9 +2636,6 @@ $search_request_blocked_by_security_policy: "Esta solicitud no se puede procesar
 "Futures Balance": "Saldo de futuros"
 "$perps_funding_not_enough": "insuficiente"
 "PerpsBalanceHint": "Los USDC disponibles en tu cuenta de futuros. No están comprometidos en ninguna posición. Puedes usarlos para abrir nuevas operaciones o retirarlos."
-$agent_digest_more_below:
-  oneValue: "y %count% más — está más abajo en el feed"
-  otherValue: "y %count% más — están más abajo en el feed"
 $agent_news_all_caught_up: "🎉 Ya leíste todo lo nuevo"
 $news_explore: "Noticias cripto y resúmenes"
 "PerpsAddingAmount": "Añadiendo %amount%"
@@ -2627,6 +2648,8 @@ $news_explore: "Noticias cripto y resúmenes"
 "$perps_status_restricted": "Los futuros no están disponibles en tu región"
 "PerpsRegionCloseOnly": "Abrir posiciones y aumentarlas no está disponible en tu región. Aún puedes cerrar posiciones y retirar."
 "PerpsRegionRestricted": "El trading de futuros no está disponible en tu región. Aún puedes retirar tu saldo de futuros."
+"PerpsDeposit": "Depositar"
+"PerpsDepositRequiresUnified": "Para depositar, necesitas una cuenta unificada de Hyperliquid."
 "PerpsBalance": "Saldo de futuros"
 "PerpsBalanceHelp": "Los USDC disponibles en tu cuenta de futuros. No están comprometidos en ninguna posición y puedes usarlos para abrir posiciones o retirarlos."
 "PerpsTooLittleToWithdraw": "Saldo insuficiente para retirar"
@@ -2783,6 +2806,33 @@ $try_again_in_minutes:
   zeroValue: "Vuelve a intentarlo en %count% minutos"
   oneValue: "Vuelve a intentarlo en %count% minuto"
   otherValue: "Vuelve a intentarlo en %count% minutos"
+
+"Potential Scam Wallet": "Posible cartera fraudulenta"
+"Unknown Extension Connected": "Extensión desconocida conectada"
+"$wallet_extension_warning_text": "Puede enviar fondos sin tu confirmación. Si la conectaste tú, desactívala en el servicio que usaste. Si no, no guardes fondos aquí. %extension_warning_link%"
+"$wallet_extension_signature_disabled_warning_text": "Una extensión desconocida controla esta cartera: **no puedes retirar** fondos a través de %app_name%. No la recargues. Si la cartera es tuya, desactiva la extensión en el servicio donde la conectaste. %extension_warning_link%"
+"PerpsToFuturesBalance": "Al saldo de futuros"
+"PerpsKeepFundsOnExchange": "Mantener los fondos en el exchange"
+"Position Margin": "Margen de la posición"
+"PerpsOpenSwapFeesHint": "Incluye las comisiones de trading y de red. Los costes de conversión ya están incluidos en el tipo de cambio."
+"PerpsFreeRemainder": "Saldo restante"
+"PerpsFreeRemainderHint": "Parte del importe introducido que seguirá disponible en tu saldo de futuros después de abrir la posición."
+"$perps_fee_changed_size": "La comisión de red ha subido. El tamaño de la posición ha cambiado de %previous% a %current%."
+$storage_low_space: Queda poco espacio en disco. Libera espacio y vuelve a intentarlo.
+$wallet_storage_full: No hay suficiente espacio para los datos de la billetera.
+push_perps_position_liquidated: "Tu posición en %symbol% fue liquidada"
+push_perps_position_partially_liquidated: "Parte de tu posición en %symbol% fue liquidada"
+"Add Margin": "Añadir margen"
+"Margin Added": "Margen añadido"
+"Position": "Posición"
+"Margin": "Margen"
+"Remove Margin": "Reducir margen"
+"Margin Removed": "Margen reducido"
+"Max Removable": "Máximo retirable"
+"PerpsMarginRemovalWarning": "Reducir el margen acerca el precio de liquidación al precio actual."
+"$perps_margin_minimum": "Deja al menos %amount% como margen."
+"$perps_margin_removable": "Puedes retirar hasta %amount%."
+"PerpsMarginRemovalUnavailable": "No se puede reducir el margen de esta posición."
 $qday_foreign_keys_error: "Esta transacción registra claves de reserva que no fueron creadas por tu billetera. No se ha firmado."
 $qday_signing_data: "Publicación de claves de reserva"
 $qday_bound_wallet: "Billetera vinculada a estas claves"
@@ -2824,13 +2874,21 @@ $qp_added: "Añadido"
 $qp_reason: "Motivo"
 $qp_needed_balance: "Saldo necesario"
 Add Funds: "Recargar"
-$wallet_storage_full: No hay suficiente espacio para los datos de la billetera.
 $qp_pending: "Esperando a TON"
 $qp_ml_hash_info: "Huella de la primera clave de respaldo. Con ella se puede comprobar la autenticidad de la clave."
 $qp_slh_hash_info: "Huella de la segunda clave de respaldo. Para mayor fiabilidad, esta clave se crea con otro algoritmo."
 $qp_history_added: "Registro añadido"
 $qp_history_not_added: "Registro no añadido"
 $qp_history_added_short: "Añadido"
+push_operation_title: "Confirma para finalizar"
+push_operation_needs_confirmation: "%title% está esperando tu confirmación"
+push_operation_completed: "%title% se ha completado"
+push_operation_stopped: "%title% requiere tu atención en la app"
+push_operation_cancelled: "%title% se ha cancelado"
+"PerpsNetworkFeeChanged": "La comisión de red ha subido"
+$auto_updates_switch_failed: "No se pudo cambiar el ajuste de actualizaciones automáticas. Inténtalo de nuevo más tarde."
+$wallet_save_unavailable: Este cambio no se guardó porque la app no puede leer ahora la copia guardada de tu billetera. Reinicia la app y vuelve a intentarlo.
+$wallet_file_unavailable: "La app no puede leer ahora la copia guardada de tu billetera. Reinicia la app y vuelve a intentarlo."
 $qp_mismatch: "Las claves de respaldo de la red no coinciden con la frase de recuperación de esta billetera."
 $qp_unsupported_version: "Esta billetera no admite el formato de las claves de respaldo publicadas en la red."
 "$mint_countdown_years": " a"
@@ -2846,3 +2904,97 @@ Black Card: Tarjeta negra
 "$mint_card_awaiting_previous_fee": "Tu transferencia anterior con la comisión en el token aún está en camino. Inténtalo de nuevo cuando se complete."
 "$mint_card_insufficient_for_gasless_fee": "Tu saldo cubre la tarjeta, pero no la comisión de red de %fee% adicional."
 $mint_card_top_up_token: Para mintear la tarjeta, recarga tu saldo de %token%.
+"Withdraw to": "Retirar a"
+"$perps_direction_leverage": "%direction% %leverage%x"
+"PerpsBalanceDepositInvalid": "Los datos del pago ya no son válidos. Vuelve a revisar el depósito."
+"PerpsBalanceDepositRefreshed": "Se actualizó la cotización. Revisa los datos del pago antes de confirmar."
+$swap_route_description: "Ningún proveedor intercambia este par directamente, así que pasa por %route% en pasos, cada uno firmado con esta confirmación."
+$swap_route_gas_reserve: "Reservado para gas"
+$swap_route_finish_description: "El intercambio continuará con el siguiente paso cuando confirmes."
+$swap_route_title_in_progress: "Intercambiando %from% por %to%"
+$swap_route_title_completed: "%from% intercambiado por %to%"
+$swap_route_title_failed: "Intercambio de %from% por %to% detenido"
+$swap_route_needs_confirmation: "Confirma para continuar el intercambio"
+$swap_route_hop_in_progress: "Paso %from% → %to%"
+$swap_route_funds: "%amount% está en tu billetera."
+$swap_route_stopped: "El intercambio se detuvo."
+$swap_route_not_sent: "No se intercambió nada."
+$swap_route_price_moved: "El precio se movió más allá del deslizamiento."
+$swap_route_no_quote: "Ningún proveedor cotizó el siguiente paso."
+$swap_route_hop_not_sent: "El siguiente paso no se envió."
+$swap_route_hop_not_arrived: "La moneda para el siguiente paso no llegó o ya se gastó."
+$swap_route_hop_failed: "Un paso del intercambio falló."
+$swap_route_hop_short: "Un paso entregó menos de lo esperado."
+$swap_route_hop_uncertain: "Aún no se conoce el resultado de un paso. Revisa tu actividad."
+$swap_route_hop_expired: "Nadie confirmó el siguiente paso en un día."
+$futures_route_finish_description: "La posición se abrirá cuando confirmes."
+$futures_route_price_moved: "El precio se movió demasiado desde tu confirmación."
+$futures_route_open_not_sent: "La orden no se envió."
+$futures_route_open_expired: "Nadie confirmó la orden en un día."
+$futures_route_swap: "Intercambio"
+$futures_route_gas_reserve: "Reservado para la comisión de red"
+$futures_route_gas_reserve_hint: "Esta cantidad de %coin% se queda en tu billetera para pagar la comisión de red del depósito. Lo que la comisión no consuma permanece en tu billetera."
+$futures_route_notice: "Primero se intercambia %from% por %to% y después se abre la posición. Si el precio de %asset% varía más de un %percent% hasta entonces, o la posición recibiría menos de lo que se muestra aquí, la orden no se envía y %to% se queda en tu billetera."
+$futures_route_size_hint: "El tamaño depende de cuánto %to% entregue el intercambio."
+$futures_route_increase_notice: "Primero se intercambia %from% por %to% y después se aumenta la posición. Si el precio de %asset% varía más de un %percent% hasta entonces, o la posición recibiría menos de lo que se muestra aquí, la orden no se envía y %to% se queda en tu billetera."
+$futures_route_increase_finish_description: "La posición se aumentará cuando confirmes."
+"PerpsRouteUnavailable": "Ahora no se puede pagar con este token. Elige otro."
+Open Saved Wallets: Abrir billeteras guardadas
+$agent_snow_start: "Que nieve"
+$agent_snow_stop: "Para la nieve"
+$swap_safety_check_failed: "El intercambio se bloqueó por seguridad. No se envió nada."
+$year_recap_banner_title: "Tu %year% en resumen"
+$year_recap_banner_text: "Intercambios, transferencias, staking y más."
+$year_recap_banner_button: "Ver"
+$year_recap_heading: "Resumen del año"
+$year_recap_cover_title: "12 meses\nen un minuto"
+$year_recap_cover_picture_title: "¿Y qué tal\nfue tu año?"
+$year_recap_swaps_title_top_volume: "¡Top %percent% por volumen\nde intercambios!"
+$year_recap_swaps_title_top_count: "¡Top %percent% por número\nde intercambios!"
+$year_recap_swaps_title_one: "Lo pensaste mil veces,\nlo hiciste una"
+$year_recap_swaps_title_few: "Trader precavido\nvale por dos"
+$year_recap_swaps_title_many: "Lo único constante\nes el cambio"
+$year_recap_swaps_title_most: "¡El ciclo del agua,\npero con monedas!"
+$year_recap_transfers_title_received: "¡Esa sí que es\nuna buena estrategia!"
+$year_recap_transfers_title_sent: "Las monedas también\nnecesitan aire fresco"
+$year_recap_transfers_title_equal: "¡El año terminó\nen empate amistoso!"
+$year_recap_transfers_title_only_received: "Vinieron de visita\ny se quedaron a vivir"
+$year_recap_transfers_title_only_sent: "¡A los Reyes Magos\nles pasa lo mismo!"
+$year_recap_favorite_chain: "Red favorita"
+$year_recap_favorite_chain_title: "La elegiste más\nque a las demás"
+$year_recap_staking_income: "Ingresos por staking"
+$year_recap_staking_title_top: "¡Top %percent% por ingresos\nde staking!"
+$year_recap_staking_title_few: "¡Algo es algo,\npeor es nada!"
+$year_recap_staking_title_many: "¡Ya tienes\npara el turrón!"
+$year_recap_staking_title_most: "¡No hacer nada\ntambién es un arte!"
+$year_recap_stars_bought: "Estrellas compradas"
+$year_recap_stars_title_top: "¡Top %percent% por estrellas\ncompradas!"
+$year_recap_stars_title_few: "¡Una constelación\npequeña, pero tuya!"
+$year_recap_stars_title_many: "¡Este año las estrellas\nse alinearon para ti!"
+$year_recap_stars_title_most: "¡Ni en el cielo\nse ven tantas!"
+$year_recap_gifts_received: "Regalos recibidos"
+$year_recap_gifts_title_top: "¡Top %percent% por regalos\nrecibidos!"
+$year_recap_gifts_title_one: "¡El regalo del año,\nsin competencia!"
+$year_recap_gifts_title_few: "Conoces a cada uno\npor su nombre"
+$year_recap_gifts_title_many: "¡Los regalos nunca\nestán de más!"
+$year_recap_peak_portfolio: "Pico del portafolio"
+$year_recap_peak_title: "Tu fortuna tocó techo\nel %date%"
+$year_recap_finale_heading: "¡Nos vemos\nen %year%!"
+$year_recap_next: "Siguiente"
+$year_recap_choose_picture: "Elegir imagen"
+$year_recap_share_picture: "Compartir esta imagen"
+$year_recap_save_all: "Guardar todas"
+$year_recap_saved: "Guardadas"
+$year_recap_photos_denied: "Permite el acceso a Fotos en Ajustes para guardar imágenes."
+$year_recap_summary_heading: "Mi año"
+$year_recap_summary_title: "Mi año con %app_name%"
+$year_recap_swaps: "Intercambios"
+$year_recap_transfers: "Transferencias"
+$year_recap_stars: "Estrellas"
+$year_recap_gifts: "Regalos"
+$import_discovery_incomplete: "Estas redes no respondieron durante la importación: %chains%. Si tenías fondos allí y ahora no los ves, vuelve a importar la billetera."
+"$perps_payment_token_unavailable": "Ahora no se puede pagar con %token%. Elige otro token."
+"PerpsOrderSizeRounding": "El importe no se ajusta al tamaño de lote del mercado. Prueba con otro importe."
+push_year_recap_title: "Tu %year% en resumen"
+push_year_recap_body: "Intercambios, transferencias, staking y más."
+"PerpsOrderNotSigned": "La orden no se firmó porque sus datos no superaron la verificación. No se envió nada."

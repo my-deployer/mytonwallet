@@ -46,8 +46,8 @@ const permit2Interface = new Interface([
 
 const sendPathQuotes = new Map<string, CachedQuote>();
 
-/** The native balance a wallet must hold to send a Uniswap swap. It signs for a gas ceiling, and a batch adds the
- * approval, the permit, the user operation and a first delegation to the swap call the backend quoted. */
+/** The native balance a wallet must hold to send a Uniswap or LI.FI swap. It signs for a gas ceiling, and a batch adds
+ * the approval, the permit, the user operation and a first delegation to the swap call the backend quoted. */
 export async function estimateEvmSwapNativeFee(
   chain: EVMChain,
   accountId: string,
@@ -55,7 +55,7 @@ export async function estimateEvmSwapNativeFee(
 ): Promise<bigint> {
   const { network } = parseAccountId(accountId);
   const { address } = await fetchEvmWallet(accountId, chain);
-  // A token sale signs a Permit2 permit, which goes out as a batch even from a delegated wallet
+  // A Uniswap token sale signs a Permit2 permit, which goes out as a batch even from a delegated wallet
   const isBatch = !!needsBatch || !!tokenAddress;
   const cacheKey = [network, chain, address, tokenAddress, !!needsApprove, isBatch].join(':');
 

@@ -21,13 +21,22 @@ interface ITabsVC :
     /** Selects the Wallet tab, returning false when it is already selected */
     fun switchToWallet(): Boolean
 
+    /**
+     * Leads to Home itself: selects the Wallet tab and closes what stands over it, the open search and the screens
+     * pushed in the stack over the tabs and in the tab's own. [switchToWallet] alone leaves them where the tab is
+     * selected already.
+     */
+    fun showWalletHome()
+
     fun hideTabBar()
     fun showTabBar()
 
     val isOnHomeScreen: Boolean
     fun switchToExplore(targetUri: Uri? = null)
     fun switchToMarket()
-    fun switchToFutures()
+
+    /** Selects Futures, opening the position or market of the venue [coin] when given */
+    fun switchToFutures(coin: String? = null)
     suspend fun openAgentFuturesTrade(presenter: WViewController, url: String)
 
     /** Selects the addon tab [tabId], or opens its screen when the user hid the tab */

@@ -20,7 +20,13 @@ struct UniversalSearchBrowsePreferenceTests {
             sourceID: SearchSourceID("test:browse"),
             authority: 100,
             generatedAt: Date(),
-            documents: makeDocuments().filter { hasRecentChats || $0.kind != .agentChat }
+            documents: Self.sectionIDs.flatMap { [makeDocument("\($0):recent"), makeDocument("\($0):trending")] },
+            lists: Self.sectionIDs.flatMap { sectionID in
+                let id = SearchSectionID(sectionID)
+                let recent = SearchEntityList(.recent, in: id, [SearchEntityID("\(sectionID):recent")])
+                let trending = SearchEntityList(.trending, in: id, [SearchEntityID("\(sectionID):trending")])
+                return hasRecentChats || id != .chats ? [recent, trending] : [trending]
+            }
         ))
 
         let selections: [UniversalSearchSection.HeaderAccessory.ToggleSelection] = hasRecentChats
@@ -81,28 +87,10 @@ struct UniversalSearchBrowsePreferenceTests {
         return selected
     }
 
-    private func makeDocuments() -> [SearchDocument] {
-        let kinds: [(String, SearchEntityKind, SearchEntityKind)] = [
-            ("chats", .agentChat, .agentAction),
-            ("tokens", .token, .token),
-            ("apps", .application, .application),
-        ]
-        return kinds.flatMap { sectionID, recentKind, trendingKind in
-            [
-                SearchDocument(
-                    id: SearchEntityID("\(sectionID):recent"),
-                    kind: recentKind,
-                    fields: [.init("Recent", kind: .title)],
-                    signals: SearchSignals(interaction: .init(lastSelectedAt: Date(), selectionCount: 1))
-                ),
-                SearchDocument(
-                    id: SearchEntityID("\(sectionID):trending"),
-                    kind: trendingKind,
-                    fields: [.init("Trending", kind: .title)],
-                    signals: SearchSignals(traits: [.trending])
-                ),
-            ]
-        }
+    private static let sectionIDs = ["chats", "tokens", "apps"]
+
+    private func makeDocument(_ id: String) -> SearchDocument {
+        SearchDocument(id: SearchEntityID(id), kind: .token, fields: [.init(id, kind: .title)])
     }
 
     private func makePresenter() -> UniversalSearchResultsPresenter {

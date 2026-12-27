@@ -26,6 +26,7 @@ import { parseAgentFuturesTradeLink } from '../../util/deeplink/futuresTrade';
 import { logDebug } from '../../util/logs';
 import { chains } from '../chains';
 import { getTokenById } from '../common/tokens';
+import { cancelActiveDictation, canTranscribeDirectly } from '../dictation/session';
 import { getEnvironment } from '../environment';
 import { fetchActivityDetails, fetchPastActivities } from '../methods/activities';
 import { storage } from '../storages';
@@ -380,7 +381,11 @@ export function completeAgentV2SupportUpload(completion: AgentV2SupportUploadCom
 }
 
 export function transcribeAgentV2Audio(transcription: AgentV2Transcription) {
-  return runSafeAgentV2Operation(() => getAgentV2Runtime().transcribe(transcription));
+  return runSafeAgentV2Operation(async () => {
+    const runtime = getAgentV2Runtime();
+    if (!await canTranscribeDirectly()) throw new Error('Cloud dictation disabled');
+    return runtime.transcribe(transcription);
+  });
 }
 
 export function setAgentV2MessageFeedback(threadId: string, messageId: string, feedback?: AgentAnswerFeedbackV2) {
@@ -414,6 +419,7 @@ function isActiveRuntime(instance?: AgentV2Runtime): instance is AgentV2Runtime 
 }
 
 function enqueueLifecycleTransition(operation: () => Promise<void>) {
+  cancelActiveDictation();
   lifecycleTransitionCount += 1;
   const execute = async () => {
     try {

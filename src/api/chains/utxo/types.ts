@@ -1,4 +1,4 @@
-import type { ApiActivity, UTXOChain } from '../../types';
+import type { UTXOChain } from '../../types';
 
 export type UtxoAddressInfo = {
   page?: number;
@@ -30,6 +30,8 @@ export type UtxoTransactionVout = {
   isAddress?: boolean;
   isOwn?: boolean;
   hex?: string;
+  /** Present with `?spending=true` once a block includes the transaction that spends this output */
+  spentHeight?: number;
 };
 
 export type UtxoTransaction = {
@@ -44,6 +46,8 @@ export type UtxoTransaction = {
   value?: string;
   valueIn?: string;
   fees?: string;
+  /** The raw transaction */
+  hex?: string;
 };
 
 export type UtxoListItem = {
@@ -68,29 +72,18 @@ export type UtxoSocketClientMessage = {
   params?: Record<string, unknown>;
 };
 
-export type UtxoSocketSubscribeResult = {
-  id: string;
-  data: {
-    subscribed: boolean;
+export type UtxoSocketServerMessage = {
+  id?: string;
+  error?: unknown;
+  data?: {
+    error?: unknown;
+    subscribed?: boolean;
+    address?: string;
+    tx?: UtxoTransaction;
   };
 };
-
-export type UtxoSocketAddressEvent = {
-  id: string;
-  data: {
-    address: string;
-    tx: UtxoTransaction;
-  };
-};
-
-export type UtxoSocketServerMessage = UtxoSocketSubscribeResult | UtxoSocketAddressEvent;
 
 export type UtxoWatchedWallet = {
   address: string;
   chain: UTXOChain;
-};
-
-export type UtxoActivitiesUpdate = {
-  address: string;
-  activities: ApiActivity[];
 };

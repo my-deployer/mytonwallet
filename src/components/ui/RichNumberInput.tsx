@@ -2,6 +2,7 @@ import type { RefObject, TeactNode } from '../../lib/teact/teact';
 import React, { memo, useLayoutEffect, useRef } from '../../lib/teact/teact';
 
 import { FRACTION_DIGITS, SHOULD_RENDER_TEST_IDS } from '../../config';
+import { Big } from '../../lib/big.js';
 import buildClassName from '../../util/buildClassName';
 import { toLatinDigits } from '../../util/nativeDigits';
 import { saveCaretPosition } from '../../util/saveCaretPosition';
@@ -108,7 +109,7 @@ function RichNumberInput({
     // percent button. `handleBlur` applies the same rule when the focus leaves.
     const shouldKeepTypedText = Boolean(newText)
       && document.activeElement === inputRef.current
-      && textRef.current.startsWith(newText);
+      && isSameNumber(textRef.current, newText);
 
     if (!shouldKeepTypedText) {
       updateHtml(newText);
@@ -248,14 +249,24 @@ function isValidValue(text: string) {
   return !Number.isNaN(Number(text));
 }
 
+function isSameNumber(text: string, other: string) {
+  try {
+    return Big(text).eq(other);
+  } catch {
+    return false;
+  }
+}
+
 export default memo(RichNumberInput);
 
 export function focusAtTheEnd(inputId: string) {
   const input = document.getElementById(inputId);
+  if (input) placeCaretAtTheEnd(input);
+}
+
+export function placeCaretAtTheEnd(input: HTMLElement) {
   const selection = window.getSelection();
-  if (!input || !selection) {
-    return;
-  }
+  if (!selection) return;
 
   const range = document.createRange();
   range.selectNodeContents(input);

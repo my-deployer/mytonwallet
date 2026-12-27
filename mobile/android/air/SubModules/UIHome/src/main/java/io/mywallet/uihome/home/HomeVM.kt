@@ -306,6 +306,7 @@ class HomeVM(private val mode: MScreenMode, delegate: Delegate) : WalletCore.Eve
                 dataUpdated()
             }
 
+            WalletEvent.ReceivedNewNFT,
             WalletEvent.HomeNftCollectionsUpdated -> {
                 if (!mode.isScreenActive) return
                 delegate.get()?.reloadTabs()

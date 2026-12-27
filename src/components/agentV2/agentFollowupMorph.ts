@@ -2,11 +2,11 @@ import type { MotionPoint, MotionRect } from '../agent/helpers/agentMotion';
 
 import { requestMeasure, requestMutation } from '../../lib/fasterdom/fasterdom';
 import { animate } from '../../util/animation';
+import { getBorderRadii } from '../../util/clipCornerRadius';
 import { lerp } from '../../util/math';
 import {
   cacheWhileConnected,
   createTextPicture,
-  getBorderRadii,
   getRectCenter,
   getShare,
   getTelegramProgress,

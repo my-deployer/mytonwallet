@@ -9,7 +9,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.Toast
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isGone
 import io.mywallet.app_air.uicomponents.R
@@ -25,6 +24,7 @@ import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
 import io.mywallet.app_air.uicomponents.helpers.ClipboardHelpers
 import io.mywallet.app_air.uicomponents.helpers.HapticType
 import io.mywallet.app_air.uicomponents.helpers.Haptics
+import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.helpers.spans.WTypefaceSpan
 import io.mywallet.app_air.uicomponents.helpers.typeface
@@ -148,11 +148,10 @@ open class RecoveryPhraseVC(
                         )
                     ) {
                         Haptics.play(context, HapticType.LIGHT_TAP)
-                        Toast.makeText(
+                        ToastHelper.showCopied(
                             context,
-                            LocaleController.getString("Secret phrase was copied to clipboard"),
-                            Toast.LENGTH_SHORT
-                        ).show()
+                            LocaleController.getString("Secret phrase was copied to clipboard")
+                        )
                     }
                 },
                 primaryIsDanger = true,

@@ -63,6 +63,9 @@ final class HomeHeaderViewModel: WalletCoreData.EventsObserver {
     var onSelect: (String) -> () = { _ in }
 
     @PerceptionIgnored
+    var onOpenPortfolio: (AccountContext) -> Void = { AppActions.showPortfolio(accountContext: $0) }
+
+    @PerceptionIgnored
     var onExpand: () -> Void = {}
     
     @PerceptionIgnored
@@ -88,6 +91,11 @@ final class HomeHeaderViewModel: WalletCoreData.EventsObserver {
             Task { @MainActor [weak self] in self?.updateSettings() }
         }
         WalletCoreData.add(eventObserver: self)
+    }
+
+    func portfolioContext(for card: AccountContext) -> AccountContext {
+        guard accountSource == .current, !card.account.isTemporaryView else { return card }
+        return AccountContext(source: .current)
     }
 
     func allowsCardEffects(for accountId: String) -> Bool {

@@ -19,7 +19,7 @@ APP = 'My Wallet_Preview.app'
 VERSION = '26.11.2'
 BUILD = '10000010'
 WIDGET = 'PlugIns/AirWidgetExtension_Preview.appex'
-NOTIFICATION = 'PlugIns/MyTonWalletNotificationServiceExtension_Preview.appex'
+NOTIFICATION = 'PlugIns/MyWalletNotificationServiceExtension_Preview.appex'
 PROFILE_GROUPS = ['group.org.mytonwallet.app.preview', 'group.org.mytonwallet.app.preview.keychain']
 # Like rcodesign 0.29.0, verify refuses anything that is not a Mach-O file. The PEM blocks each --pem-file
 # carries are logged while the files still exist, since the script removes them on exit.
@@ -102,7 +102,7 @@ class SignIpaTest(unittest.TestCase):
         self.bundle(root, APP, 'org.mytonwallet.app.preview', 'My Wallet_Preview', build=build)
         self.bundle(root, f'{APP}/{WIDGET}', 'org.mytonwallet.app.preview.AirWidget', widget_executable, widget_mode)
         self.bundle(root, f'{APP}/{NOTIFICATION}', 'org.mytonwallet.app.preview.notification-service',
-                    'MyTonWalletNotificationServiceExtension_Preview')
+                    'MyWalletNotificationServiceExtension_Preview')
         archive = self.path('app.tar')
         with tarfile.open(archive, 'w') as tar:
             tar.add(os.path.join(root, APP), arcname=APP)
@@ -158,6 +158,51 @@ class SignIpaTest(unittest.TestCase):
         for bundle in (APP, f'{APP}/{WIDGET}', f'{APP}/{NOTIFICATION}'):
             self.assertIn(f'Payload/{bundle}/embedded.mobileprovision', names)
 
+    def gramwallet(self):
+        groups = ['group.io.gramwallet.app', 'group.io.gramwallet.app.keychain']
+        app = 'Gram Wallet.app'
+        root = self.path('gramwallet')
+        bundles = (('app', app, 'io.gramwallet.app', 'Gram Wallet'),
+                   ('widget', f'{app}/PlugIns/GramWalletWidgetExtension.appex', 'io.gramwallet.app.widget', 'Widget'),
+                   ('notification', f'{app}/PlugIns/GramWalletNotificationServiceExtension.appex',
+                    'io.gramwallet.app.notification-service', 'Notification'))
+        profiles = {}
+        for kind, relative, identifier, executable in bundles:
+            self.bundle(root, relative, identifier, executable)
+            profiles[f'{kind.upper()}_PROFILE'] = self.profile(f'gramwallet-{kind}', identifier, groups)
+        archive = self.path('gramwallet.tar')
+        with tarfile.open(archive, 'w') as tar:
+            tar.add(os.path.join(root, app), arcname=app)
+        return archive, profiles
+
+    def test_signs_gram_wallet_with_its_own_entitlements(self):
+        with open(self.rcodesign, 'a') as file:
+            file.write('for arg in "$@"; do case "$arg" in *app.entitlements.plist) cp "$arg" "$(dirname "$0")/signed.plist" ;; esac; done\n')
+        archive, profiles = self.gramwallet()
+
+        result = self.run_script(archive, **profiles)
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        with open(self.path('signed.plist'), 'rb') as file:
+            entitlements = plistlib.load(file)
+        self.assertEqual(['group.io.gramwallet.app', 'group.io.gramwallet.app.keychain'],
+                         entitlements['com.apple.security.application-groups'])
+        self.assertIn('applinks:connect.gramwallet.io', entitlements['com.apple.developer.associated-domains'])
+        self.assertEqual('production', entitlements['aps-environment'])
+
+    def test_refuses_gram_wallet_with_the_profiles_of_preview(self):
+        archive, _ = self.gramwallet()
+
+        self.assert_refused(self.run_script(archive), 'is issued for TEAM.org.mytonwallet.app.preview, not TEAM.io.gramwallet.app')
+
+    def test_refuses_an_app_it_has_no_entitlements_for(self):
+        self.bundle(self.path('other'), 'Other.app', 'org.mytonwallet.app', 'Other')
+        archive = self.path('other.tar')
+        with tarfile.open(archive, 'w') as tar:
+            tar.add(self.path('other/Other.app'), arcname='Other.app')
+
+        self.assert_refused(self.run_script(archive), 'no signing setup for app org.mytonwallet.app')
+
     def test_the_ipa_carries_only_the_signed_app(self):
         result = self.run_script(self.app_tar(extra=[self.member('beside.txt'), self.member('Folder')]))
 
@@ -175,7 +220,7 @@ class SignIpaTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.path('calls')))
 
     def test_refuses_an_app_without_its_wallet_keychain_group(self):
-        directory = self.entitlements_dir('MyTonWallet_Preview.entitlements', ['group.org.mytonwallet.app.preview'])
+        directory = self.entitlements_dir('MyWallet_Preview.entitlements', ['group.org.mytonwallet.app.preview'])
 
         result = self.run_script(self.app_tar(), ENTITLEMENTS_DIR=directory)
 
@@ -185,7 +230,7 @@ class SignIpaTest(unittest.TestCase):
 
     def test_refuses_an_app_joining_another_wallet_keychain_group(self):
         groups = ['group.org.mytonwallet.app.preview.keychain', 'group.org.mytonwallet.app.keychain']
-        directory = self.entitlements_dir('MyTonWallet_Preview.entitlements', groups)
+        directory = self.entitlements_dir('MyWallet_Preview.entitlements', groups)
         profile = self.profile('app', 'org.mytonwallet.app.preview', groups)
 
         result = self.run_script(self.app_tar(), ENTITLEMENTS_DIR=directory, APP_PROFILE=profile)

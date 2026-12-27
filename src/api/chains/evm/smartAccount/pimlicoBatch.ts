@@ -11,7 +11,7 @@ import type { EvmMetaTransaction } from './types';
 
 import { logDebugError } from '../../../../util/logs';
 import { normalizeAddress } from '../address';
-import { EVM_CHAIN_IDS } from '../constants';
+import { EVM_CHAIN_IDS, EVM_PAYMASTER_MAX_DEBIT_BY_CHAIN } from '../constants';
 import { MODULAR_ACCOUNT_GLOBAL_OWNER_NONCE_KEY, PIMLICO_SINGLETON_PAYMASTER_ADDRESS } from './constants';
 import {
   hashUserOperationV07,
@@ -48,18 +48,10 @@ const PAYMASTER_UINT128_BYTES = 16;
 const PAYMASTER_UINT256_BYTES = 32;
 const NATIVE_WEI_SCALE = 10n ** 18n;
 
-const PAYMASTER_DEBIT_TOLERANCE_BY_CHAIN: Partial<Record<EVMChain, bigint>> = {
-  ethereum: 800_000n, // 0.8
-  base: 100_000n, // 0.1
-  bnb: 5n * 10n ** 17n, // 0.5
-  arbitrum: 100_000n, // 0.1
-  optimism: 100_000n, // 0.1
-};
-
 function getPaymasterDebitTolerance(chainId: bigint) {
   const chain = EVM_CHAIN_IDS[`eip155:${chainId}`]?.chain as EVMChain | undefined;
 
-  return chain ? PAYMASTER_DEBIT_TOLERANCE_BY_CHAIN[chain] : undefined;
+  return chain ? EVM_PAYMASTER_MAX_DEBIT_BY_CHAIN[chain] : undefined;
 }
 
 /** Whether signing accepts a fee-token debit this large on the chain. A quote the estimate returns must pass it. */

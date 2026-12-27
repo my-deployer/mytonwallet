@@ -1,8 +1,9 @@
 import '../../../../global/actions/api/portfolio';
 import '../../../../global/actions/api/wallet';
+import '../../../../global/actions/ui/customizeWallet';
 import '../../../../global/actions/ui/misc';
 
-import React from '../../../../lib/teact/teact';
+import React, { onFullyIdle } from '../../../../lib/teact/teact';
 import TeactDOM from '../../../../lib/teact/teact-dom';
 import { getActions, getGlobal, setGlobal } from '../../../../global';
 
@@ -149,4 +150,73 @@ it('keeps Portfolio navigation and its own history requests available', async ()
   expect(getGlobal().portfolio?.error).toBeUndefined();
   expect(getChangeButton().textContent).toContain('10%');
   expect(getChangeButton().textContent).toContain('$10');
+});
+
+describe('card context menu', () => {
+  let portals: HTMLDivElement;
+
+  beforeEach(() => {
+    portals = document.createElement('div');
+    portals.id = 'portals';
+    document.body.appendChild(portals);
+  });
+
+  afterEach(async () => {
+    portals.remove();
+    await new Promise<void>(onFullyIdle);
+  });
+
+  async function openContextMenu(target: Element) {
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    target.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    await pause(50);
+    const menus = portals.querySelectorAll('.menu-bubble.shown');
+    expect(menus).toHaveLength(1);
+    return menus[0];
+  }
+
+  it('opens Customize Wallet directly from the single Customize row', async () => {
+    await renderCard();
+    const menu = await openContextMenu(root.querySelector('[data-card-face] canvas')!);
+    const items = menu.querySelectorAll('button');
+    expect(items).toHaveLength(1);
+    expect(items[0].textContent).toBe('Customize');
+    items[0].click();
+    await pause(50);
+    expect(getGlobal().isCustomizeWalletModalOpen).toBe(true);
+    expect(getGlobal().customizeWalletReturnTo).toBeUndefined();
+  });
+
+  it('keeps the balance right click exclusive to the base currency menu', async () => {
+    await renderCard();
+    const menu = await openContextMenu(root.querySelector('[aria-keyshortcuts="Alt+ArrowDown"]')!);
+    expect(menu.textContent).toContain('US Dollar');
+    expect(menu.textContent).toContain('Euro');
+  });
+
+  it('leaves a touch hold on the card alone even with 3D motion disabled', async () => {
+    await renderCard();
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'pointerType', { value: 'touch' });
+    root.querySelector('[data-card-face] canvas')!.dispatchEvent(event);
+    await pause(50);
+    expect(portals.querySelector('.menu-bubble.shown')).toBeNull();
+  });
+
+  it('distinguishes a touch hold from the next right click when contextmenu has no pointer type', async () => {
+    await renderCard();
+    const artwork = root.querySelector('[data-card-face] canvas')!;
+    const touch = { pointerType: 'touch' };
+    artwork.dispatchEvent(Object.assign(new MouseEvent('pointerdown', { bubbles: true }), touch));
+    artwork.dispatchEvent(Object.assign(new MouseEvent('pointerup', { bubbles: true }), touch));
+    artwork.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+    await pause(50);
+    expect(portals.querySelector('.menu-bubble.shown')).toBeNull();
+
+    const down = new MouseEvent('pointerdown', { bubbles: true, button: 2 });
+    artwork.dispatchEvent(Object.assign(down, { pointerType: 'mouse' }));
+    const menu = await openContextMenu(artwork);
+    expect(menu.textContent).toBe('Customize');
+  });
 });

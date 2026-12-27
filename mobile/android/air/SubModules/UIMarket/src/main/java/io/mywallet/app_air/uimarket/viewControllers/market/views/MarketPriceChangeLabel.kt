@@ -50,9 +50,7 @@ internal class MarketPriceChangeLabel(context: Context) : WLabel(context) {
                 )
             }
             setSpan(
-                ForegroundColorSpan(
-                    if (token.isPositive) WColor.Green.color else WColor.Red.color
-                ),
+                ForegroundColorSpan(token.changeColor.color),
                 changeStart,
                 formattedText.length,
                 Spannable.SPAN_EXCLUSIVE_EXCLUSIVE

@@ -57,6 +57,8 @@ struct ActivityDetailsView: View {
                     
                     encryptedCommentSection
                     
+                    auctionBeneficiaryWarning
+                    
                     actionsRow
                 }
                 .onGeometryChange(for: CGFloat.self, of: { [ns] in $0.frame(in: .named(ns)).height }, action: { maxY in
@@ -224,6 +226,7 @@ struct ActivityDetailsView: View {
             } else {
                 peerAddress
             }
+            auctionBeneficiaryAddress
             InsetSection {
                 nftCollection
                 // The record of reserve keys moves no money, so it lists no amount
@@ -318,6 +321,37 @@ struct ActivityDetailsView: View {
         }
     }
 
+    /// Where a Teleitem auction the wallet started pays its proceeds, when that is another address
+    private var auctionBeneficiary: String? {
+        guard activity.type == .nftAuctionStart else { return nil }
+        return activity.transaction?.extra?.auctionBeneficiary?.nilIfEmpty
+    }
+
+    @ViewBuilder
+    var auctionBeneficiaryWarning: some View {
+        if auctionBeneficiary != nil {
+            WarningView(text: lang("$auction_beneficiary_warning"))
+                .padding(.horizontal, 16)
+        }
+    }
+
+    @ViewBuilder
+    var auctionBeneficiaryAddress: some View {
+        if let auctionBeneficiary, case .transaction(let tx) = activity {
+            let chain = getChainByTokenId(tx.tokenId) ?? FALLBACK_CHAIN
+            InsetSection {
+                InsetCell {
+                    TappableAddressFull(
+                        accountContext: model.accountContext,
+                        model: AddressViewModel(chain: chain, apiAddress: auctionBeneficiary)
+                    )
+                }
+            } header: {
+                Text(lang("Proceeds Recipient"))
+            }
+        }
+    }
+
     @ViewBuilder
     var nftCollection: some View {
         if let nft = activity.transaction?.nft {
@@ -363,16 +397,23 @@ struct ActivityDetailsView: View {
            let cex = swap.cex,
            !isInternalSwap(swap) {
             let isToWallet = getSwapType(from: swap.from, to: swap.to, accountChains: model.accountContext.account.supportedChains) == .crosschainToWallet
-            let token = isToWallet ? swap.displayFromToken : swap.displayToToken
+            let chain = swapChain(for: isToWallet ? swap.from : swap.to)
             let address = isToWallet ? cex.payinAddress : cex.payoutAddress
             if !address.isEmpty {
+                let label = if isToWallet {
+                    lang("Payment Address")
+                } else if let chain {
+                    L10n.yourBlockchainAddress(blockchain: chain.title)
+                } else {
+                    lang("Your address")
+                }
                 InsetDetailCell {
-                    Text(isToWallet ? lang("Payment Address") : L10n.yourBlockchainAddress(blockchain: token.name))
+                    Text(label)
                         .foregroundStyle(Color.air.secondaryLabel)
                 } value: {
                     CopyableAddressText(
                         address: address,
-                        copyToastMessage: L10n.chainAddressCopied(chain: token.chain.title)
+                        copyToastMessage: chain.map { L10n.chainAddressCopied(chain: $0.title) } ?? lang("Address was copied!")
                     )
                 }
             }
@@ -401,9 +442,13 @@ struct ActivityDetailsView: View {
         }
     }
 
+    private func swapChain(for tokenId: String) -> ApiChain? {
+        getChainByTokenId(tokenId) ?? TokenStore.getToken(tokenIdOrAddress: tokenId)?.chain
+    }
+
     private func isInternalSwap(_ swap: ApiSwapActivity) -> Bool {
-        let fromChain = swap.displayFromToken.chain
-        let toChain = swap.displayToToken.chain
+        guard let fromChain = swapChain(for: swap.from),
+              let toChain = swapChain(for: swap.to) else { return false }
         if fromChain == toChain && fromChain.isOnchainSwapSupported { return true }
         let account = model.accountContext.account
         return account.supports(chain: fromChain)
@@ -421,7 +466,7 @@ struct ActivityDetailsView: View {
                 let amount = TokenAmount(transaction.amount, token)
                 let inToken = transaction.type == .approval
                     ? transaction.formatApprovalAmount(token: token)
-                    : amount.formatted(.defaultAdaptive, showMinus: false)
+                    : amount.formatted(.defaultAdaptive, showMinus: false, roundHalfUp: false)
                 let curr = TokenStore.baseCurrency
                 let token = TokenStore.getToken(tokenId: activity.tokenId)
                 let shouldShowEquivalent = transaction.type != .approval && token?.price != nil
@@ -615,7 +660,7 @@ struct ActivityDetailsView: View {
     var perpsDepositSwapId: some View {
         if let perpsDeposit = activity.transaction?.extra?.perpsDeposit {
             InsetDetailCell {
-                Text(L10n.swapIdForProvider(provider: ApiSwapCexLabel.nearIntents.providerName))
+                Text(L10n.swapIdForProvider(provider: perpsDeposit.providerName))
                     .foregroundStyle(Color.air.secondaryLabel)
                     .fixedSize(horizontal: false, vertical: true)
             } value: {

@@ -1,6 +1,7 @@
-import type { SimpleStorage, StorageKey, StorageValue } from '../types';
+import type { SimpleStorage } from '../types';
 
 import { bufferFromBase64, bufferFromString, hexFromArrayBuffer } from '../../util/casting';
+import { createMemoryStorage } from '../../../tests/helpers/enclaveStorage';
 import { clearPasscodeFailures } from './passcodeLimit';
 
 import PasscodeAuth from './PasscodeAuth';
@@ -8,27 +9,6 @@ import PasscodeAuth from './PasscodeAuth';
 const LEGACY_ITERATIONS = 100000;
 const CURRENT_ITERATIONS = 600000;
 const PLAINTEXT = new Uint8Array([1, 2, 3, 4]);
-
-function createMemoryStorage(): SimpleStorage {
-  const map = new Map<string, StorageValue>();
-
-  return {
-    getItem: (name) => Promise.resolve(map.get(name)),
-    setItem: (name, value) => {
-      map.set(name, value);
-      return Promise.resolve();
-    },
-    removeItem: (name) => {
-      map.delete(name);
-      return Promise.resolve();
-    },
-    clear: () => {
-      map.clear();
-      return Promise.resolve();
-    },
-    getAllKeys: () => Promise.resolve([...map.keys()] as StorageKey[]),
-  };
-}
 
 function getKeyError(auth: PasscodeAuth, token: string) {
   try {
@@ -41,7 +21,8 @@ function getKeyError(auth: PasscodeAuth, token: string) {
 }
 
 async function setupPasscode(storage: SimpleStorage, passcode: string) {
-  await new PasscodeAuth(storage).setup(passcode);
+  const { entries } = await new PasscodeAuth(storage).setup(passcode);
+  await storage.setItems(entries);
 }
 
 async function deriveVerifierHex(passcode: string, saltBase64: string, iterations: number) {
@@ -91,7 +72,7 @@ async function readSalts(storage: SimpleStorage) {
 describe('PasscodeAuth', () => {
   beforeEach(() => clearPasscodeFailures());
 
-  it('stops checking passcodes after five wrong ones in a row until a new passcode is set', async () => {
+  it('stops checking passcodes after five wrong ones in a row', async () => {
     const storage = createMemoryStorage();
     await setupPasscode(storage, '123456');
     const auth = new PasscodeAuth(storage);
@@ -101,9 +82,6 @@ describe('PasscodeAuth', () => {
     }
     await expect(auth.authorize(false, '000000')).rejects.toMatchObject({ code: 'passcode_cooldown' });
     await expect(auth.authorize(false, '123456')).rejects.toMatchObject({ code: 'passcode_cooldown' });
-
-    await setupPasscode(storage, '654321');
-    await expect(auth.authorize(false, '654321')).resolves.toBeDefined();
   });
 
   describe('iteration count', () => {
@@ -111,12 +89,13 @@ describe('PasscodeAuth', () => {
     it('sets up a passcode in the record a build without the count can open', async () => {
       const storage = createMemoryStorage();
       const auth = new PasscodeAuth(storage);
-      const { token } = await auth.setup('123456');
+      const { session, entries } = await auth.setup('123456');
+      await storage.setItems(entries);
       const { salt, verifierSalt } = await readSalts(storage);
 
       expect(await storage.getItem('PasscodeAuth:verifier'))
         .toBe(await deriveVerifierHex('123456', verifierSalt, LEGACY_ITERATIONS));
-      await expectSameKey(await deriveKek('123456', salt, LEGACY_ITERATIONS), auth.getKey(token));
+      await expectSameKey(await deriveKek('123456', salt, LEGACY_ITERATIONS), auth.getKey(session.token));
     });
 
     it('opens a passcode whose record names the current count', async () => {

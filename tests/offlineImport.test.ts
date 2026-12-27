@@ -1,3 +1,5 @@
+import { mnemonicToSeedSync } from 'bip39';
+
 import type { ApiNetwork } from '../src/api/types';
 
 import { DEFAULT_WALLET_VERSION } from '../src/config';
@@ -47,15 +49,16 @@ jest.mock('../src/api/chains/evm/wallet', () => {
   };
 });
 
-import { getWalletFromBip39Mnemonic as getEvmWalletFromBip39Mnemonic } from '../src/api/chains/evm/auth';
+import { getWalletFromBip39Seed as getEvmWalletFromBip39Seed } from '../src/api/chains/evm/auth';
 import { getWalletBalance as getEvmWalletBalance } from '../src/api/chains/evm/wallet';
-import { getWalletFromBip39Mnemonic as getSolanaWalletFromBip39Mnemonic } from '../src/api/chains/solana/auth';
+import { getWalletFromBip39Seed as getSolanaWalletFromBip39Seed } from '../src/api/chains/solana/auth';
 import { getWalletBalance as getSolanaWalletBalance } from '../src/api/chains/solana/wallet';
-import { getWalletFromBip39Mnemonic, getWalletFromMnemonic, getWalletFromPrivateKey } from '../src/api/chains/ton/auth';
+import { getWalletFromBip39Seed, getWalletFromMnemonic, getWalletFromPrivateKey } from '../src/api/chains/ton/auth';
 
 describe('Offline wallet import fallbacks', () => {
-  const mnemonicBip39 = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
-    .split(' ');
+  const seedBip39 = mnemonicToSeedSync(
+    'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
+  );
 
   test('TON: getWalletFromMnemonic falls back to default version when network calls fail', async () => {
     const wallet = await getWalletFromMnemonic('mainnet' as ApiNetwork, Array(24).fill('abandon'));
@@ -71,44 +74,48 @@ describe('Offline wallet import fallbacks', () => {
     expect(wallet.publicKey).toBeTruthy();
   });
 
-  test('TON: getWalletFromBip39Mnemonic falls back when network calls fail', async () => {
-    const wallets = await getWalletFromBip39Mnemonic('mainnet' as ApiNetwork, mnemonicBip39);
+  test('TON: getWalletFromBip39Seed falls back when network calls fail', async () => {
+    const wallets = await getWalletFromBip39Seed('mainnet' as ApiNetwork, seedBip39);
     expect(wallets.length).toBeGreaterThan(0);
     expect(wallets[0].version).toBe(DEFAULT_WALLET_VERSION);
     expect(wallets[0].derivation?.index).toBe(0);
   });
 
-  test('Solana: getWalletFromBip39Mnemonic falls back to default derivation when RPC fails', async () => {
-    const wallets = await getSolanaWalletFromBip39Mnemonic('mainnet' as ApiNetwork, mnemonicBip39);
+  // EVM and Solana discovery throws offline: the import repeats it, then takes the chain's offline default wallet
+  // and warns about the chain (`discoverChainWallets` in src/api/methods/auth.ts)
+  test.each([
+    ['ApiServerError', undefined],
+    ['TypeError', new TypeError('Failed to fetch')],
+  ])('Solana: getWalletFromBip39Seed throws on a %s from RPC, and derives offline on request', async (_, error) => {
+    if (error) {
+      (getSolanaWalletBalance as jest.Mock).mockImplementationOnce(() => {
+        throw error;
+      });
+    }
+
+    await expect(getSolanaWalletFromBip39Seed('mainnet' as ApiNetwork, seedBip39)).rejects.toThrow();
+
+    const wallets = await getSolanaWalletFromBip39Seed('mainnet' as ApiNetwork, seedBip39, undefined, true);
     expect(wallets.length).toBeGreaterThan(0);
     expect(wallets[0].address).toBeTruthy();
     expect(wallets[0].derivation?.index).toBe(0);
   });
 
-  test('Solana: getWalletFromBip39Mnemonic falls back on non-ApiServerError RPC failures', async () => {
-    (getSolanaWalletBalance as jest.Mock).mockImplementationOnce(() => {
-      throw new TypeError('Failed to fetch');
-    });
+  test.each([
+    ['ApiServerError', undefined],
+    ['TypeError', new TypeError('Failed to fetch')],
+  ])('EVM: getWalletFromBip39Seed throws on a %s from RPC, and derives offline when told to', async (_, error) => {
+    if (error) {
+      (getEvmWalletBalance as jest.Mock).mockImplementationOnce(() => {
+        throw error;
+      });
+    }
 
-    const wallets = await getSolanaWalletFromBip39Mnemonic('mainnet' as ApiNetwork, mnemonicBip39);
-    expect(wallets.length).toBeGreaterThan(0);
-    expect(wallets[0].address).toBeTruthy();
-    expect(wallets[0].derivation?.index).toBe(0);
-  });
+    await expect(getEvmWalletFromBip39Seed('ethereum', 'mainnet' as ApiNetwork, seedBip39)).rejects.toThrow();
 
-  test('EVM: getWalletFromBip39Mnemonic falls back to default derivation when RPC fails', async () => {
-    const wallets = await getEvmWalletFromBip39Mnemonic('ethereum', 'mainnet' as ApiNetwork, mnemonicBip39);
-    expect(wallets.length).toBeGreaterThan(0);
-    expect(wallets[0].address).toBeTruthy();
-    expect(wallets[0].derivation?.index).toBe(0);
-  });
-
-  test('EVM: getWalletFromBip39Mnemonic falls back on non-ApiServerError RPC failures', async () => {
-    (getEvmWalletBalance as jest.Mock).mockImplementationOnce(() => {
-      throw new TypeError('Failed to fetch');
-    });
-
-    const wallets = await getEvmWalletFromBip39Mnemonic('ethereum', 'mainnet' as ApiNetwork, mnemonicBip39);
+    const wallets = await getEvmWalletFromBip39Seed(
+      'ethereum', 'mainnet' as ApiNetwork, seedBip39, undefined, true,
+    );
     expect(wallets.length).toBeGreaterThan(0);
     expect(wallets[0].address).toBeTruthy();
     expect(wallets[0].derivation?.index).toBe(0);

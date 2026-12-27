@@ -26,11 +26,15 @@ protocol RootSearchToolbarHost: AnyObject {
     var showsRootSearchToolbar: Bool { get }
     /// What the toolbar's field searches on the page shown
     var searchScope: RootSearchScope { get }
+    var searchOriginScreen: UIViewController? { get }
     /// Whether Home's banners float above the root tabs' toolbar while Wallet is not the first tab, rather than stay
     /// where the layout keeps them, such as in a sidebar
     var canFloatPromotions: Bool { get }
     /// The loaded root screens the floating banners cover, which keep their content clear of them
     var promotionOverlayContentControllers: [UIViewController] { get }
+    /// Whether Home is the screen in front. The floating banners stand over every root tab, and the stories of the
+    /// year open by themselves over Home only.
+    var isHomeInFrontOfPromotions: Bool { get }
     var searchToolbarVerticalEdge: UIRectEdge? { get }
     /// Whether the toolbar shows the account button where the user puts it; the split layout keeps the settings in
     /// its sidebar instead
@@ -45,6 +49,8 @@ protocol RootSearchToolbarHost: AnyObject {
 }
 
 extension RootSearchToolbarHost {
+    var isHomeInFrontOfPromotions: Bool { true }
+
     var searchToolbarVerticalEdge: UIRectEdge? {
         guard #available(iOS 27.1, *), let view = searchNavigationController?.view else { return nil }
         let isLTR = view.effectiveUserInterfaceLayoutDirection == .leftToRight
@@ -59,6 +65,7 @@ extension RootSearchToolbarHost {
     var isToolbarAccountsShown: Bool { true }
     var searchSideView: UIView? { nil }
     var searchScope: RootSearchScope { .everything }
+    var searchOriginScreen: UIViewController? { searchNavigationController?.topViewController }
     func searchToolbarWillDetach() {}
     func searchToolbarGeometryDidChange() {}
     func setSearchVisible(_ isVisible: Bool, coordinator: (any UIViewControllerTransitionCoordinator)?) {}
@@ -185,6 +192,7 @@ final class RootSearchToolbarController: NSObject {
     }
 
     func attach(to host: any RootSearchToolbarHost) {
+        promotionOverlay.isHomeInFront = { [weak self] in self?.host?.isHomeInFrontOfPromotions ?? true }
         guard let navigation = host.searchNavigationController else { return }
         if sharedMainNavigationController !== navigation {
             if !isMigrating { discardSearch() }
@@ -283,6 +291,7 @@ final class RootSearchToolbarController: NSObject {
     private let searchToolbarDisplacementView = WTouchPassView()
     private static var searchPlaceholder: String { lang("Search or Ask") }
     private static var searchShortPlaceholder: String { lang("Search") }
+    private var fieldScope: RootSearchScope = .everything
     /// The top of the toolbar, which the toasts of the screens over it rest above, as the Agent's rest above its field
     private let toastBoundary = UILayoutGuide()
     let searchToolbar = UniversalSearchFieldView(configuration: .init(
@@ -324,6 +333,11 @@ final class RootSearchToolbarController: NSObject {
     var isSearchVisible: Bool {
         guard let universalSearchViewController else { return false }
         return sharedMainNavigationController?.topViewController === universalSearchViewController
+    }
+    /// Whether the search is in the stack, on top or under a screen pushed from it
+    var isSearchOpen: Bool {
+        guard let universalSearchViewController else { return false }
+        return sharedMainNavigationController?.viewControllers.contains { $0 === universalSearchViewController } == true
     }
     private weak var activeSharedBottomToolbarProvider: (any SharedBottomToolbarContentProviding)?
     private(set) var isClosingSearch = false
@@ -425,6 +439,8 @@ final class RootSearchToolbarController: NSObject {
         guard !isMigrating, navigationController === sharedMainNavigationController else {
             return
         }
+
+        updateFieldScope()
         host?.setSearchVisible(
             viewController is RootSearchViewController,
             coordinator: navigationController.transitionCoordinator
@@ -434,7 +450,7 @@ final class RootSearchToolbarController: NSObject {
         if isShowingRoot, installHomeNftSelectionToolbarIfNeeded(in: navigationController) {
             return
         }
-        let provider = sideBarEdge == nil ? viewController as? any SharedBottomToolbarContentProviding : nil
+        let provider = findSharedBottomToolbarProvider(for: viewController, isShowingRoot: isShowingRoot)
         let targetPresentation: UniversalSearchFieldPresentation = viewController is RootSearchViewController
             ? .search
             : sharedBottomToolbarPresentation(isShowingRoot: isShowingRoot, provider: provider)
@@ -590,6 +606,27 @@ final class RootSearchToolbarController: NSObject {
         updateRootChromeVisibility(for: navigationController, showing: viewController)
     }
 
+    /// The field names what it searches on the page shown before it is opened as well
+    private func updateFieldScope() {
+        let scope = host?.searchScope ?? .everything
+        guard !isSearchVisible, scope != fieldScope else { return }
+
+        fieldScope = scope
+        var configuration = searchToolbar.configuration
+        Self.setPlaceholders(for: scope, in: &configuration)
+        searchToolbar.configuration = configuration
+    }
+
+    private static func setPlaceholders(for scope: RootSearchScope, in configuration: inout UniversalSearchFieldConfiguration) {
+        if case .tab(let id) = scope, let tabSearch = AppTabAddons.addon(for: id)?.search {
+            configuration.placeholder = tabSearch.placeholder()
+            configuration.shortPlaceholder = nil
+        } else {
+            configuration.placeholder = searchPlaceholder
+            configuration.shortPlaceholder = searchShortPlaceholder
+        }
+    }
+
     private func updateSharedBottomToolbar(
         provider: (any SharedBottomToolbarContentProviding)?,
         targetPresentation: UniversalSearchFieldPresentation,
@@ -664,7 +701,13 @@ final class RootSearchToolbarController: NSObject {
                 _ = searchToolbar.focus()
             }
             bottomGradientView.alpha = showsBottomGradient(for: targetPresentation) ? 1 : 0
-            navigationController.view.layoutIfNeeded()
+            // Closing search can run this animation while UIKit attaches the destination's keyboard guide.
+            // Laying out the whole navigation view here reenters the same Auto Layout pass.
+            if sourcePresentation == .search {
+                searchToolbarViewportView.layoutIfNeeded()
+            } else {
+                navigationController.view.layoutIfNeeded()
+            }
         } completion: { [weak self, weak navigationController] context in
             if let keyboardAnimationID {
                 self?.finishSearchToolbarKeyboardAnimation(keyboardAnimationID)
@@ -736,11 +779,12 @@ final class RootSearchToolbarController: NSObject {
         for viewController: UIViewController,
         in navigationController: WNavigationController
     ) {
+        updateFieldScope()
         let isShowingRoot = navigationController.viewControllers.first === viewController
         if isShowingRoot, installHomeNftSelectionToolbarIfNeeded(in: navigationController) {
             return
         }
-        let provider = sideBarEdge == nil ? viewController as? any SharedBottomToolbarContentProviding : nil
+        let provider = findSharedBottomToolbarProvider(for: viewController, isShowingRoot: isShowingRoot)
         let targetPresentation: UniversalSearchFieldPresentation = viewController is RootSearchViewController
             ? .search
             : sharedBottomToolbarPresentation(isShowingRoot: isShowingRoot, provider: provider)
@@ -876,6 +920,16 @@ final class RootSearchToolbarController: NSObject {
     func setSideTabBarFrame(_ frame: CGRect?, in view: UIView) {
         sideTabBarFrame = frame.map { searchToolbarHostView.convert($0, from: view) }
         updateSearchToolbarGeometry(for: searchToolbar.presentation)
+    }
+
+    private func findSharedBottomToolbarProvider(
+        for viewController: UIViewController,
+        isShowingRoot: Bool
+    ) -> (any SharedBottomToolbarContentProviding)? {
+        let showsFullToolbar = isShowingRoot && host?.showsRootSearchToolbar == true
+        guard sideBarEdge == nil, !showsFullToolbar else { return nil }
+
+        return viewController as? any SharedBottomToolbarContentProviding
     }
 
     private func sharedBottomToolbarPresentation(
@@ -1067,6 +1121,9 @@ final class RootSearchToolbarController: NSObject {
         searchToolbar.onToolbarActionTap = { [weak self] id in
             self?.activeSharedBottomToolbarProvider?.performSharedBottomToolbarAction(id: id)
         }
+        searchToolbar.onDisabledToolbarActionTap = { [weak self] id, sourceView in
+            self?.activeSharedBottomToolbarProvider?.explainDisabledSharedBottomToolbarAction(id: id, from: sourceView)
+        }
         searchToolbar.onAccountsTap = {
             AppActions.showSettings(section: nil)
         }
@@ -1112,8 +1169,8 @@ final class RootSearchToolbarController: NSObject {
         actionsMenuInteraction = interaction
     }
 
-    private func prepareSearchToolbarKeyboardAnimation() -> UUID {
-        let hostView = searchToolbarHostView
+    private func prepareSearchToolbarKeyboardAnimation() -> UUID? {
+        guard let hostView = searchToolbarViewportView.superview else { return nil }
         let animationID = UUID()
         searchToolbarKeyboardAnimationID = animationID
         // The live guide can move before UIKit posts the keyboard notification.
@@ -1127,11 +1184,12 @@ final class RootSearchToolbarController: NSObject {
     private func finishSearchToolbarKeyboardAnimation(_ animationID: UUID) {
         guard searchToolbarKeyboardAnimationID == animationID else { return }
         searchToolbarKeyboardAnimationID = nil
+        guard let hostView = searchToolbarViewportView.superview else { return }
         // Keep unfocused Search at the bottom even if another field owns the keyboard.
         UIView.performWithoutAnimation {
             searchToolbarKeyboardConstraint?.constant = 0
             searchToolbarKeyboardConstraint?.isActive = !isToolbarEditing
-            searchToolbarHostView.layoutIfNeeded()
+            hostView.layoutIfNeeded()
         }
     }
 
@@ -1169,8 +1227,9 @@ final class RootSearchToolbarController: NSObject {
     }
 
     private func animateToolbarKeyboard(overlap: CGFloat, duration: TimeInterval, options: UIView.AnimationOptions) {
-        let hostView = searchToolbarHostView
-        guard let constraint = searchToolbarKeyboardConstraint else { return }
+        // The constraint can outlive the navigation view whose safe area it targets
+        guard let hostView = searchToolbarViewportView.superview,
+              let constraint = searchToolbarKeyboardConstraint else { return }
         let isKeyboardShown = overlap > 0
         guard !constraint.isActive || constraint.constant != -overlap
             || isKeyboardShown != isToolbarKeyboardShown else { return }
@@ -1183,6 +1242,7 @@ final class RootSearchToolbarController: NSObject {
             constraint.isActive = true
         }
         hostView.layoutIfNeeded()
+        guard searchToolbarKeyboardAnimationID == animationID else { return }
         constraint.constant = -overlap
         isToolbarKeyboardShown = isKeyboardShown
         updateSearchToolbarGeometry(for: searchToolbar.presentation)
@@ -1470,11 +1530,12 @@ final class RootSearchToolbarController: NSObject {
         var configuration = searchToolbar.configuration
         configuration.text = initialQuery
         configuration.autocomplete = nil
-        if case .tab(let id) = scope, let tabSearch = AppTabAddons.addon(for: id)?.search {
-            configuration.placeholder = tabSearch.placeholder()
-            configuration.shortPlaceholder = nil
-        }
-        let search = RootSearchViewController(configuration: configuration, scope: scope)
+        if scope != fieldScope { Self.setPlaceholders(for: scope, in: &configuration) }
+        let search = RootSearchViewController(
+            configuration: configuration,
+            scope: scope,
+            origin: (host?.searchOriginScreen as? any SearchOriginProviding)?.searchOrigin
+        )
         search.restoresKeyboard = focusKeyboard
         search.fieldAccessibilityIdentifier = searchToolbar.compactAccessibilityIdentifier
         if scope == .everything {
@@ -1580,12 +1641,8 @@ final class RootSearchToolbarController: NSObject {
         var configuration = searchToolbar.configuration
         configuration.text = ""
         configuration.autocomplete = nil
-        // A tab's own search names what it searches in its placeholder, so leaving it brings the toolbar's own back.
-        // Any other search took the toolbar's placeholders and leaves them as they are.
-        if search.tabSearch != nil {
-            configuration.placeholder = Self.searchPlaceholder
-            configuration.shortPlaceholder = Self.searchShortPlaceholder
-        }
+        // A search of the resting field's scope took its placeholders and leaves them as they are
+        if search.scope != fieldScope { Self.setPlaceholders(for: fieldScope, in: &configuration) }
         searchToolbar.configuration = configuration
     }
 
@@ -1713,7 +1770,8 @@ final class RootSearchToolbarController: NSObject {
                 AppActions.openInBrowser(
                     url,
                     title: title,
-                    injectDappConnect: true
+                    injectDappConnect: true,
+                    historyTag: "explore"
                 )
             }
 
@@ -1770,6 +1828,9 @@ final class RootSearchToolbarController: NSObject {
                 injectDappConnect: true,
                 historyTag: "explore"
             )
+
+        case .appLink(let url):
+            _ = WalletContextManager.delegate?.handleDeeplink(url: url, source: .exploreSearchBar)
 
         case .google(let query):
             guard let url = UniversalSearchWebIntent.googleSearchURL(for: query) else { return }
@@ -1949,7 +2010,7 @@ extension RootSearchToolbarController: RootAgentBarHost {
 
 @MainActor
 private final class RootBottomGradientView: UIView {
-    weak var toolbarView: UIView?
+    weak var toolbarView: UniversalSearchFieldView?
     private let gradientLayer = CAGradientLayer()
 
     override init(frame: CGRect) {
@@ -1971,8 +2032,11 @@ private final class RootBottomGradientView: UIView {
               toolbarView.alpha > 0.01,
               toolbarView.isUserInteractionEnabled else { return false }
         // Absorb touches beside and below the toolbar, keeping content above it interactive.
-        return super.point(inside: point, with: event)
-            && convert(point, to: toolbarView).y >= toolbarView.bounds.minY
+        let toolbarPoint = convert(point, to: toolbarView)
+        guard super.point(inside: point, with: event), toolbarPoint.y >= toolbarView.bounds.minY else { return false }
+        guard let circle = toolbarView.loneCircleTouchFrame else { return true }
+
+        return (circle.minX...circle.maxX).contains(toolbarPoint.x)
     }
 
     override func layoutSubviews() {

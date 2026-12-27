@@ -13,8 +13,10 @@
 
   @include mixins.respond-above(xs) {
     justify-content: center;
-    border-radius: var(--border-radius-default);
+    border-radius: var(--border-radius-block);
     background: var(--color-background-first);
+
+    corner-shape: squircle;
   }
 }
 
@@ -37,9 +39,11 @@
 
   height: 100%;
   padding: 2rem 0;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   background: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .sticker {
@@ -129,9 +133,11 @@
   width: 100%;
   height: 100%;
   padding-top: 1rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 // The card of `listGroup`, so the history skeleton lies where the history comes
@@ -140,15 +146,22 @@
 
   height: 100%;
   padding-top: 1rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .listGroupExternalScroll {
   overflow: visible;
   height: auto;
   min-height: 100%;
+}
+
+// A preview has no date at the top, so its first activity starts at the top of the card, as the assets above it do
+.listGroupPreview {
+  padding-top: 0;
 }
 
 .animateOpacity {

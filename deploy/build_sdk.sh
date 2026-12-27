@@ -40,10 +40,10 @@ echo "Agent API for this SDK: $AGENT_API_URL"
 
 # Build SDKs
 rm -rf dist-air
-SDK_OUTPUT_CLEAN=1 IS_GRAM_WALLET=0 vite build --config vite-air.config.ts
-SDK_OUTPUT_CLEAN=0 IS_GRAM_WALLET=1 vite build --config vite-air.config.ts
+SDK_OUTPUT_CLEAN=1 IS_GRAMWALLET=0 vite build --config vite-air.config.ts
+SDK_OUTPUT_CLEAN=0 IS_GRAMWALLET=1 vite build --config vite-air.config.ts
 
-for sdk in dist-air/mytonwallet-sdk.js dist-air/gramwallet-sdk.js; do
+for sdk in dist-air/mywallet-sdk.js dist-air/gramwallet-sdk.js; do
   if [ ! -s "$sdk" ]; then
     echo "SDK build produced no $sdk" >&2
     exit 1
@@ -54,15 +54,15 @@ mkdir -p dist
 bash ./deploy/copy_to_dist.sh
 
 IOS_LEGACY_TARGET="mobile/ios/Air/SubModules/WalletResources/Resources/JS"
-IOS_MYWALLET_TARGET="mobile/ios/App/App/Resources/MyTonWallet/JS"
-IOS_GRAM_TARGET="mobile/ios/App/App/Resources/GramWallet/JS"
-ANDROID_MYWALLET_TARGET="mobile/android/app/src/mytonwallet/assets/js"
-ANDROID_GRAM_TARGET="mobile/android/app/src/gram/assets/js"
+IOS_MYWALLET_TARGET="mobile/ios/App/App/Resources/MyWallet/JS"
+IOS_GRAMWALLET_TARGET="mobile/ios/App/App/Resources/GramWallet/JS"
+ANDROID_MYWALLET_TARGET="mobile/android/app/src/mywallet/assets/js"
+ANDROID_GRAMWALLET_TARGET="mobile/android/app/src/gramwallet/assets/js"
 
 mkdir -p "$IOS_MYWALLET_TARGET"
-mkdir -p "$IOS_GRAM_TARGET"
+mkdir -p "$IOS_GRAMWALLET_TARGET"
 mkdir -p "$ANDROID_MYWALLET_TARGET"
-mkdir -p "$ANDROID_GRAM_TARGET"
+mkdir -p "$ANDROID_GRAMWALLET_TARGET"
 
 # Copy SDKs to iOS target-specific asset dirs
 rm -f "$IOS_LEGACY_TARGET"/*-sdk.js "$IOS_LEGACY_TARGET"/*-sdk.js.LICENSE.txt
@@ -71,26 +71,26 @@ rm -f \
   "$IOS_MYWALLET_TARGET"/*-sdk.js \
   "$IOS_MYWALLET_TARGET"/*-sdk.js.LICENSE.txt \
   "$IOS_MYWALLET_TARGET"/agent-*-config.json
-cp dist-air/mytonwallet-sdk.js "$IOS_MYWALLET_TARGET/"
+cp dist-air/mywallet-sdk.js "$IOS_MYWALLET_TARGET/"
 
 rm -f \
-  "$IOS_GRAM_TARGET"/*-sdk.js \
-  "$IOS_GRAM_TARGET"/*-sdk.js.LICENSE.txt \
-  "$IOS_GRAM_TARGET"/agent-*-config.json
-cp dist-air/gramwallet-sdk.js "$IOS_GRAM_TARGET/"
+  "$IOS_GRAMWALLET_TARGET"/*-sdk.js \
+  "$IOS_GRAMWALLET_TARGET"/*-sdk.js.LICENSE.txt \
+  "$IOS_GRAMWALLET_TARGET"/agent-*-config.json
+cp dist-air/gramwallet-sdk.js "$IOS_GRAMWALLET_TARGET/"
 
 # Copy SDKs to Android flavor-specific asset dirs
 rm -f \
   "$ANDROID_MYWALLET_TARGET"/*-sdk.js \
   "$ANDROID_MYWALLET_TARGET"/*-sdk.js.LICENSE.txt \
   "$ANDROID_MYWALLET_TARGET"/agent-*-config.json
-cp dist-air/mytonwallet-sdk.js "$ANDROID_MYWALLET_TARGET/"
+cp dist-air/mywallet-sdk.js "$ANDROID_MYWALLET_TARGET/"
 
 rm -f \
-  "$ANDROID_GRAM_TARGET"/*-sdk.js \
-  "$ANDROID_GRAM_TARGET"/*-sdk.js.LICENSE.txt \
-  "$ANDROID_GRAM_TARGET"/agent-*-config.json
-cp dist-air/gramwallet-sdk.js "$ANDROID_GRAM_TARGET/"
+  "$ANDROID_GRAMWALLET_TARGET"/*-sdk.js \
+  "$ANDROID_GRAMWALLET_TARGET"/*-sdk.js.LICENSE.txt \
+  "$ANDROID_GRAMWALLET_TARGET"/agent-*-config.json
+cp dist-air/gramwallet-sdk.js "$ANDROID_GRAMWALLET_TARGET/"
 
 # What actually shipped, read back out of the copies instead of trusted from the commands that made
 # them. Every check above runs before the copy, so a target directory still holding an older bundle
@@ -99,13 +99,13 @@ cp dist-air/gramwallet-sdk.js "$ANDROID_GRAM_TARGET/"
 # and this job can be compared directly.
 echo "Shipped SDK bundles:"
 node ./deploy/report_sdk_assets.js \
-  dist-air/mytonwallet-sdk.js \
-  "$IOS_MYWALLET_TARGET/mytonwallet-sdk.js" \
-  "$ANDROID_MYWALLET_TARGET/mytonwallet-sdk.js"
+  dist-air/mywallet-sdk.js \
+  "$IOS_MYWALLET_TARGET/mywallet-sdk.js" \
+  "$ANDROID_MYWALLET_TARGET/mywallet-sdk.js"
 node ./deploy/report_sdk_assets.js \
   dist-air/gramwallet-sdk.js \
-  "$IOS_GRAM_TARGET/gramwallet-sdk.js" \
-  "$ANDROID_GRAM_TARGET/gramwallet-sdk.js"
+  "$IOS_GRAMWALLET_TARGET/gramwallet-sdk.js" \
+  "$ANDROID_GRAMWALLET_TARGET/gramwallet-sdk.js"
 
 # Build .xcstrings from YAML locale files when Xcode is available. Local Agent launchers reuse the
 # checked-in compiled strings so the acceptance cycle stays offline.
@@ -121,6 +121,11 @@ if [ "${MOBILE_SDK_SKIP_IOS_LOCALIZATIONS:-0}" != "1" ] && command -v xcrun > /d
   "$PY_VENV_DIR/bin/python" -m pip install --disable-pip-version-check -r "$PY_SCRIPTS_DIR/requirements.txt"
 
   "$PY_VENV_DIR/bin/python" "$PY_SCRIPTS_DIR/import_localizations.py"
+fi
+
+# SwiftPM resolves the local binary target before Xcode starts compiling Swift.
+if command -v xcrun > /dev/null 2>&1; then
+  bash mobile/dictation/build.sh ios
 fi
 
 echo "SDK build completed and copied to mobile platforms"

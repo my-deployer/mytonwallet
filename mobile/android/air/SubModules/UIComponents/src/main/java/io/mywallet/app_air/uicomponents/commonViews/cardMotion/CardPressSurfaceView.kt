@@ -13,6 +13,12 @@ class CardPressSurfaceView(context: Context) : WView(context) {
     private val touchInverse = Matrix()
     private val values = FloatArray(9)
 
+    /** Whether the subtree shows in perspective */
+    val isTilted: Boolean get() = !projection.isIdentity
+
+    /** Called after each change of the pose */
+    var onPoseChange: (() -> Unit)? = null
+
     init {
         // ViewGroup can bypass draw() for a container without its own background.
         setWillNotDraw(false)
@@ -29,6 +35,7 @@ class CardPressSurfaceView(context: Context) : WView(context) {
         projection.setValues(values)
         projection.invert(inverse)
         invalidate()
+        onPoseChange?.invoke()
     }
 
     override fun draw(canvas: Canvas) {

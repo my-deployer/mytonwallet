@@ -8,6 +8,8 @@ private let MINIMUM_ARC: CGFloat = 0.12
 /// user, a symbol takes the ring's place.
 @MainActor
 public final class OperationStatusView: UIView {
+    /// The ring's track is its color at this opacity, as are the steps to come of an operation's plan
+    static let trackOpacity: CGFloat = 0.2
     private let size: CGFloat
     private let track = CAShapeLayer()
     private let arc = CAShapeLayer()
@@ -124,7 +126,7 @@ public final class OperationStatusView: UIView {
 
     private func updateColors() {
         let color = makeColor(phase ?? .inProgress).resolvedColor(with: traitCollection)
-        track.strokeColor = color.withAlphaComponent(0.2).cgColor
+        track.strokeColor = color.withAlphaComponent(Self.trackOpacity).cgColor
         arc.strokeColor = color.cgColor
         symbol.tintColor = color
     }

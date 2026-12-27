@@ -105,7 +105,7 @@ final class AgentVoiceBlobView: UIView {
             presence = presenceStart.from + (1 - presenceStart.from) * easeAgentVoiceProgress(CGFloat(progress))
             if progress >= 1 { self.presenceStart = nil }
         }
-        if !UIAccessibility.isReduceMotionEnabled {
+        if !AgentVoiceRecordingMetrics.isVoiceStill {
             outerMotion.advance(by: CGFloat(elapsed))
             innerMotion.advance(by: CGFloat(elapsed))
         }
@@ -117,7 +117,7 @@ final class AgentVoiceBlobView: UIView {
 
     func startAnimating(at now: CFTimeInterval = CACurrentMediaTime()) {
         lastFrameTime = nil
-        if UIAccessibility.isReduceMotionEnabled {
+        if AgentVoiceRecordingMetrics.isVoiceStill {
             presence = 1
         } else {
             presenceStart = (now, presence)
@@ -177,7 +177,7 @@ final class AgentVoiceBlobView: UIView {
 
     private func render() {
         guard bounds.width > 0 else { return }
-        let isStill = UIAccessibility.isReduceMotionEnabled
+        let isStill = AgentVoiceRecordingMetrics.isVoiceStill
         outerWaveDiameter = (Self.outerWave.min + (Self.outerWave.max - Self.outerWave.min) * presentationLevel) * presence
         innerWaveDiameter = (AgentVoiceRecordingMetrics.centreDiameter * outerWaveDiameter).squareRoot()
         let outer = outerMotion.makeOutline(diameter: outerWaveDiameter, isStill: isStill)

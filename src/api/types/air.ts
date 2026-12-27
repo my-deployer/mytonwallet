@@ -15,7 +15,12 @@ interface AirBridge {
 }
 
 interface AndroidAppBridge {
-  nativeCall(requestNumber: number, methodName: string, arg0?: unknown, arg1?: unknown): void;
+  /**
+   * Takes a JSON array that names the call and holds its short arguments, then, after a line break, an optional
+   * payload that the bridge passes on unparsed, such as an update or a stored value. Only the main frame of the
+   * bundled SDK page is heard.
+   */
+  postMessage(message: string): void;
 }
 
 export type AirWindow = Window & typeof globalThis & {

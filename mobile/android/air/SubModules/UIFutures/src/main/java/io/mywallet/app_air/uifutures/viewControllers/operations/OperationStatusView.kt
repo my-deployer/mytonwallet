@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
@@ -20,7 +21,7 @@ import kotlin.math.min
 
 /**
  * A ring that fills with an operation's progress and turns while it runs. Once the operation ends or waits for the
- * user, a symbol takes the ring's place.
+ * user, a symbol takes the ring's place. The accent colors the ring and the symbol that waits for the user.
  */
 @SuppressLint("ViewConstructor")
 class OperationStatusView(context: Context, private val sizeDp: Int) : View(context) {
@@ -49,7 +50,7 @@ class OperationStatusView(context: Context, private val sizeDp: Int) : View(cont
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        color = android.graphics.Color.WHITE
+        color = Color.WHITE
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -120,6 +121,8 @@ class OperationStatusView(context: Context, private val sizeDp: Int) : View(cont
         }
         fillPaint.color = color
         ringPaint.color = color
+        // A white symbol, as a white accent draws it, keeps its mark dark
+        glyphPaint.color = if (color == Color.WHITE) Color.BLACK else Color.WHITE
         invalidate()
     }
 

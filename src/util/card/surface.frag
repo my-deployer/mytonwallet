@@ -12,9 +12,9 @@ uniform sampler2D u_backdrop;
 uniform vec2 size, tilt, touchPosition;
 uniform float cornerRadius;
 uniform float shine;
-uniform vec2 gramShape;
-uniform float time, blobTime, seed, intensity, touchOpacity, touchExtent, gramRotation, activity, contrastColor, contrastOpacity;
-uniform int materialPreset, customSurface, gram, spotCount, renderPass;
+uniform vec2 gramwalletShape;
+uniform float time, blobTime, seed, intensity, touchOpacity, touchExtent, gramwalletRotation, activity, contrastColor, contrastOpacity;
+uniform int materialPreset, customSurface, gramwallet, spotCount, renderPass;
 in vec2 v_uv;
 out vec4 outputColor;
 const float PI=3.141592653589793;
@@ -23,7 +23,7 @@ struct CardUniforms {
  vec2 size; float time; float strength; float seed; vec2 materialTilt;
  int customSurface; int shineStyle; float materialEmboss; int materialPreset;
  float materialIntensity; float materialBevel;
- float gramRotation; vec2 telegramShape;
+ float gramwalletRotation; vec2 telegramShape;
 };
 
 float clamp01(float x){return clamp(x,0.0,1.0);}
@@ -55,7 +55,7 @@ float cardTelegramLightField(vec2 uv, CardUniforms u) {
     vec2 radial = radius > 0.0001 ? position / radius : vec2(1.0, 0.0);
     vec2 tangent = vec2(-radial.y, radial.x);
     vec2 idleDirection = normalize(vec2(1.0, -aspect));
-    float c = cos(u.gramRotation), s = sin(u.gramRotation);
+    float c = cos(u.gramwalletRotation), s = sin(u.gramwalletRotation);
     vec2 keyDirection = vec2(idleDirection.x * c - idleDirection.y * s,
                                 idleDirection.x * s + idleDirection.y * c);
     float alignment = dot(tangent, keyDirection);
@@ -183,10 +183,10 @@ const float radii[20]=float[](6.0,3.0,4.0,2.5,3.0,8.0,3.5,4.0,5.0,3.0,7.5,3.0,4.
 void main(){
  CardUniforms u;
  u.size=size;u.time=time;u.strength=customSurface==1?15.0:0.0;u.seed=seed;
- u.materialTilt=tilt;u.customSurface=customSurface;u.shineStyle=gram==1?3:0;
+ u.materialTilt=tilt;u.customSurface=customSurface;u.shineStyle=gramwallet==1?3:0;
  u.materialEmboss=.4;u.materialPreset=materialPreset;
  u.materialIntensity=intensity;u.materialBevel=.4;
- u.gramRotation=gramRotation;u.telegramShape=gramShape;
+ u.gramwalletRotation=gramwalletRotation;u.telegramShape=gramwalletShape;
 
  vec2 uv=v_uv;
  vec3 color;
@@ -211,7 +211,7 @@ void main(){
    color=mix(color,overlay,a*contrastOpacity);color=mix(color,vec3(contrastColor),a*.16);
   }
 
-  if(gram==1){
+  if(gramwallet==1){
    float grain=texture(u_brush,uv).r;
    vec3 brushed=mix(1.0-2.0*(1.0-color)*(1.0-grain),2.0*color*grain,lessThanEqual(color,vec3(.5)));
    color=mix(color,brushed,.15);
@@ -228,7 +228,7 @@ void main(){
   color=cardMaterial(uv,color,u);
  }
 
- if(gram==1&&renderPass!=1){
+ if(gramwallet==1&&renderPass!=1){
   vec2 artworkPosition=uv*vec2(400,232);
   vec2 pixel=fwidth(artworkPosition);
 

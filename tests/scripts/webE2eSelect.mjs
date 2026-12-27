@@ -20,6 +20,8 @@ const REPO_DIR = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const CASES_DIR = 'tests/playwright/web';
 const AREAS_PATH = `${CASES_DIR}/areas.json`;
 const SPEC_SUFFIX = '.spec.ts';
+const SETUP_SUFFIX = '.setup.ts';
+const TYPE_DECLARATION_PATTERN = /^(?:export\s+)?(?:type|interface)\s/;
 const SMOKE = 'smoke';
 // The pull request projects leave these folders out, see `CASE_GROUPS` in `playwright.config.ts`
 const UNRUN_FOLDERS = new Set(['deferred', 'deadClicks']);
@@ -92,6 +94,10 @@ const REGEXP_LITERAL_PATTERN = new RegExp(
 );
 // A case regular expression without a word this long, such as `/^\d+$/`, matches too many strings to tell cases apart
 const REGEXP_WORD_PATTERN = new RegExp(`\\p{L}{${MIN_STRING_LENGTH},}`, 'u');
+const REGEXP_WORDS_PATTERN = new RegExp(`\\p{L}{${MIN_STRING_LENGTH},}`, 'gu');
+const REGEXP_ESCAPE_OR_CLASS_PATTERN = /\[(?:[^\]\\]|\\.)*\]|\\./g;
+// Any character, any non-space or a negated class, repeated
+const REGEXP_WILDCARD_PATTERN = /(?:^|[^\\])\.[*+{]|\\[SWD][*+{]|\[\^[^\]]*\][*+{]/;
 // A quoted literal that Playwright finds inside a longer text, ignoring case: the text of `toContainText`, `getByText`
 // and the like, a `name` or `hasText` option, a `:has-text()` selector, or an unquoted `text=` selector, alone or after
 // `>>`, as a quoted one matches the whole text; the exact text of `toHaveText` is a part of itself
@@ -160,6 +166,8 @@ export function selectCases(changed, areas, repoDir, patches = new Map()) {
     stringKeys: new Map(),
     commentPaths: [],
     helperNames: new Map(),
+    unshownStringPaths: [],
+    sharedHelperPaths: [],
   };
   const picked = new Set();
   const addRuns = (path, runs) => {
@@ -228,6 +236,13 @@ export function formatSummary(selection) {
   for (const path of selection.commentPaths) {
     text += `Only comments changed in \`${path}\`, so it runs no cases.\n\n`;
   }
+  for (const path of selection.unshownStringPaths) {
+    text += `\`${path}\` changes no string the app showed before, so it runs no cases.\n\n`;
+  }
+  for (const path of selection.sharedHelperPaths) {
+    text += `\`${path}\` reaches cases of more than ${MAX_TRACED_AREAS} folders by a change that cannot be traced to `
+      + 'the names they use, so it runs smoke.\n\n';
+  }
   for (const [path, { keys, runs }] of selection.stringKeys) {
     text += `\`${path}\` changes the strings of ${keys.map((key) => `\`${key}\``).slice(0, SUMMARY_ROWS_LIMIT).join(', ')}, `
       + `so it runs the ${runs.length} cases that look for their old or new text or name the keys.\n\n`;
@@ -260,8 +275,13 @@ function findRuns(path, context, selection) {
   }
   if (path === EN_STRINGS_PATH) {
     const strings = findChangedStrings(context.patches.get(path));
-    if (strings) return findStringUsers(path, strings, context, selection);
+    if (strings?.keys.length) return findStringUsers(path, strings, context, selection);
+    if (strings) {
+      selection.unshownStringPaths.push(path);
+      return [];
+    }
   }
+  if (isTypeOnlySource(path, context)) return [];
 
   const rule = matchRule(path, context.rules);
   // A traced file's own rule wins unless it is the catch-all smoke rule
@@ -274,9 +294,38 @@ function findRuns(path, context, selection) {
   }
   if (path.startsWith(`${CASES_DIR}/`)) {
     // A helper that no case or setup imports runs nothing
-    return findHelperUserRuns(path, context, selection) ?? findDependentRuns(path, context);
+    return findHelperUserRuns(path, context, selection)
+      ?? capSharedHelperRuns(path, findDependentRuns(path, context), selection);
   }
   return undefined;
+}
+
+// A file beside the case folders, as the fixtures are, whose diff cannot be traced to the names its users take and
+// whose importers reach many folders, is shared enough to run smoke, as a source file is
+function capSharedHelperRuns(path, runs, selection) {
+  // A setup makes the wallet of the cases of its project, which smoke may leave out
+  if (dirname(path) !== CASES_DIR || path.endsWith(SETUP_SUFFIX)) return runs;
+  const folders = new Set(runs.filter((run) => run !== SMOKE).map((run) => run.split('/')[0]));
+  if (folders.size <= MAX_TRACED_AREAS) return runs;
+  selection.sharedHelperPaths.push(path);
+  return [SMOKE];
+}
+
+// Types leave nothing in the bundle; both sides of the diff count, as one that drops the last enum still changes the
+// code of the files that use it
+function isTypeOnlySource(path, context) {
+  const patch = context.patches.get(path);
+  if (!patch || !path.startsWith('src/') || !path.endsWith('.ts') || !isFile(join(context.repoDir, path))) return false;
+  const text = readText(path, context);
+  const oldText = rebuildOldText(text, patch.replaceAll('\r', ''));
+  return oldText !== undefined && [text, oldText].every((side) => readStatements(side)?.every(isTypeOnlyStatement));
+}
+
+function isTypeOnlyStatement({ kind, code }) {
+  if (kind === 'declaration') return TYPE_DECLARATION_PATTERN.test(code);
+  if (kind === 'import') return /^import\s+type\b/.test(code);
+  if (kind === 'reexport' || kind === 'exportList') return /^export\s+type\b/.test(code);
+  return false;
 }
 
 function isVersionBump(patch) {
@@ -393,12 +442,7 @@ function findCaseTextUsers(isUser, context) {
 // when a changed line has no key of its own and its hunk shows none above it
 export function findChangedStrings(patch) {
   if (!patch) return undefined;
-  const keys = new Set();
-  const texts = new Set();
-  const labels = new Set();
-  const starts = new Set();
-  const ends = new Set();
-  const values = new Set();
+  const byKey = new Map();
   let key;
   for (const line of patch.split('\n')) {
     if (line.startsWith('@@')) {
@@ -412,34 +456,48 @@ export function findChangedStrings(patch) {
     if (!line.startsWith('+') && !line.startsWith('-')) continue;
     if (!body.trim()) continue;
     if (!key) return undefined;
-    keys.add(key);
+    if (!byKey.has(key)) {
+      byKey.set(key, {
+        texts: [], labels: [], starts: [], ends: [], values: [], isKeyLineAdded: false, hasRemoved: false,
+      });
+    }
+    const strings = byKey.get(key);
+    if (line.startsWith('-')) strings.hasRemoved = true;
+    else if (match) strings.isKeyLineAdded = true;
     const field = body.match(PLURAL_FIELD_PATTERN)?.[0];
-    const value = (match ? body.slice(match[0].length) : body.slice(field?.length ?? 0)).trim().replace(/^[|>][-+]?$/, '').replace(/^(['"])(.*)\1$/, '$2');
-    if (value) values.add(value);
+    const rawValue = (match ? body.slice(match[0].length) : body.slice(field?.length ?? 0)).trim();
+    if (!rawValue || /^[|>][-+]?$/.test(rawValue)) continue;
+    const value = rawValue.replace(/^(['"])(.*)\1$/, '$2');
+    if (value) strings.values.push(value);
     // The parts between placeholders and markup, as a case looks for the text the app shows
     const pieces = value.split(/%[\w-]+%|\*\*|\\n|<[^>]*>/).map((part) => part.trim());
     const parts = pieces.filter(Boolean);
-    parts.filter((part) => part.length >= MIN_STRING_LENGTH).forEach((part) => texts.add(part));
+    strings.texts.push(...parts.filter((part) => part.length >= MIN_STRING_LENGTH));
     // A short label, such as `Send`, is found only as a whole quoted string or at an end of a regex, and a short piece
     // at an end of a longer text, such as `Fee` in `Fee %fee%`, only at that end of a regex
     // A line inside a multi-line value has no end of the text
     if (!match && !field) continue;
     if (pieces.length === 1) {
-      if (value.length < MIN_STRING_LENGTH) labels.add(value);
+      if (value.length < MIN_STRING_LENGTH) strings.labels.push(value);
     } else {
       const shownPieces = value.replace(/\*\*|<[^>]*>/g, '').split(PLACEHOLDER_PATTERN).map((piece) => piece.trim());
       const isShortWord = (piece) => piece.length < MIN_STRING_LENGTH && /\w/.test(piece);
-      if (isShortWord(shownPieces[0])) starts.add(shownPieces[0]);
-      if (isShortWord(shownPieces.at(-1))) ends.add(shownPieces.at(-1));
+      if (isShortWord(shownPieces[0])) strings.starts.push(shownPieces[0]);
+      if (isShortWord(shownPieces.at(-1))) strings.ends.push(shownPieces.at(-1));
     }
   }
+  // A key the diff only adds showed nowhere before, unless code showed it as itself, as `lang` falls back to the key
+  const isNew = ([name, strings]) => strings.isKeyLineAdded && !strings.hasRemoved
+    && (name.startsWith('$') || strings.values.every((value) => value === name));
+  const changed = [...byKey].filter((entry) => !isNew(entry));
+  const collect = (field) => [...new Set(changed.flatMap(([, strings]) => strings[field]))].sort();
   return {
-    keys: [...keys].sort(),
-    texts: [...texts].sort(),
-    labels: [...labels].sort(),
-    starts: [...starts].sort(),
-    ends: [...ends].sort(),
-    values: [...values].sort(),
+    keys: changed.map(([name]) => name).sort(),
+    texts: collect('texts'),
+    labels: collect('labels'),
+    starts: collect('starts'),
+    ends: collect('ends'),
+    values: collect('values'),
   };
 }
 
@@ -475,9 +533,10 @@ function findStringUsers(path, { keys, texts, labels, starts, ends, values }, co
   const lowerSamples = samples.map((sample) => normalizeWhitespace(sample).toLowerCase());
   const shownPatterns = filled.flatMap((value) => buildShownPatterns(value.toLowerCase()));
   function isRegExpUser(text, casePath) {
-    return readRegExps(text, casePath, context).some((regExp) => samples.some((sample) => regExp.test(sample))
-      || [...new Set(regExp.source.match(/\w+/g))].some((word) => filled
-        .some((value) => isFilledMatch(regExp, value, word))));
+    return readRegExps(text, casePath, context)
+      .some((regExp) => samples.some((sample) => isOwnWordMatch(regExp, sample))
+        || [...new Set(regExp.source.match(/\w+/g))].some((word) => filled
+          .some((value) => isFilledMatch(regExp, value, word))));
   }
   function isLiteralUser(text, casePath) {
     return readLiterals(text, casePath, context)
@@ -531,16 +590,32 @@ function isFilledMatch(regExp, value, word) {
   const fills = [];
   let shift = 0;
   const sample = value.replace(PLACEHOLDER_PATTERN, (placeholder, index) => {
-    fills.push([index + shift, index + shift + word.length]);
-    shift += word.length - placeholder.length;
-    return word;
+    const fill = placeholder === '%count%' && !/^\d+$/.test(word) ? '1' : word;
+    fills.push([index + shift, index + shift + fill.length]);
+    shift += fill.length - placeholder.length;
+    return fill;
   });
   const match = regExp.exec(sample);
   if (!match) return false;
   const end = match.index + match[0].length;
   const fillLength = fills
     .reduce((length, [start, stop]) => length + Math.max(0, Math.min(end, stop) - Math.max(match.index, start)), 0);
-  return match[0].length - fillLength >= MIN_STRING_LENGTH;
+  return match[0].length - fillLength >= MIN_STRING_LENGTH && hasOwnWord(regExp, match, fills);
+}
+
+function isOwnWordMatch(regExp, sample) {
+  const match = regExp.exec(sample);
+  return Boolean(match) && hasOwnWord(regExp, match, []);
+}
+
+// A regex of wildcards around short alternatives, as a log filter's `/^.{0,120}(fee|max|error).{0,120}$/` is, matches
+// almost any text, so its match counts only where a long word of the regex itself shows outside the filled placeholders
+function hasOwnWord(regExp, match, fills) {
+  if (!REGEXP_WILDCARD_PATTERN.test(regExp.source)) return true;
+  const text = match[0].split('').map((char, index) => (fills
+    .some(([start, stop]) => match.index + index >= start && match.index + index < stop) ? ' ' : char)).join('');
+  const words = regExp.source.replace(REGEXP_ESCAPE_OR_CLASS_PATTERN, ' ').match(REGEXP_WORDS_PATTERN) ?? [];
+  return words.some((word) => text.toLowerCase().includes(word.toLowerCase()));
 }
 
 function readRegExps(text, path, context) {

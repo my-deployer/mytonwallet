@@ -15,7 +15,6 @@ import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
 import { buildMarketSections } from './helpers/buildMarketSections';
 
 import { useDeviceScreen } from '../../hooks/useDeviceScreen';
-import useHideHomeToolbar from '../../hooks/useHideHomeToolbar';
 import useHistoryBack from '../../hooks/useHistoryBack';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
@@ -111,8 +110,6 @@ function Market({
   );
 
   const openedSection = sections?.find(({ id }) => id === openedSectionId);
-
-  useHideHomeToolbar(Boolean(isActive && openedSection));
 
   const handleTokenClick = useLastCallback((tokenId: string) => {
     // The token screen opens on top of the market, so the wallet tab stays as it is

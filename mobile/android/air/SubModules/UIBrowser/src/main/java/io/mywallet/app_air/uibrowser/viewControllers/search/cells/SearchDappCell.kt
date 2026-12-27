@@ -6,6 +6,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import io.mywallet.app_air.uibrowser.search.SearchTarget
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
@@ -26,8 +27,10 @@ import io.mywallet.app_air.walletcore.moshi.ApiDapp
 import io.mywallet.app_air.walletcore.moshi.IDapp
 
 @SuppressLint("ViewConstructor")
-class SearchDappCell(context: Context, private val onTap: (site: IDapp) -> Unit) :
-    WCell(context, LayoutParams(MATCH_PARENT, 60.dp)),
+internal class SearchDappCell(
+    context: Context,
+    private val onTap: (target: SearchTarget.Dapp) -> Unit
+) : WCell(context, LayoutParams(MATCH_PARENT, 60.dp)),
     WThemedView {
 
     private val openButtonRipple = WRippleDrawable.create(16f.dp)
@@ -71,9 +74,7 @@ class SearchDappCell(context: Context, private val onTap: (site: IDapp) -> Unit)
         setPadding(10.dp, 0, 10.dp, 0)
         background = openButtonRipple
         setOnClickListener {
-            site?.let {
-                onTap(it)
-            }
+            target?.let(onTap)
         }
     }
 
@@ -99,20 +100,24 @@ class SearchDappCell(context: Context, private val onTap: (site: IDapp) -> Unit)
         }
 
         setOnClickListener {
-            site?.let {
-                onTap(it)
-            }
+            target?.let(onTap)
         }
     }
 
-    var site: IDapp? = null
+    private var target: SearchTarget.Dapp? = null
+    private val site: IDapp? get() = target?.dapp
     var isLastItem = false
     private var hasOpaqueBackground = true
-    fun configure(site: IDapp, isLastItem: Boolean, hasOpaqueBackground: Boolean = true) {
-        this.site = site
+    fun configure(
+        target: SearchTarget.Dapp,
+        isLastItem: Boolean,
+        hasOpaqueBackground: Boolean = true
+    ) {
+        val site = target.dapp
+        this.target = target
         this.isLastItem = isLastItem
         this.hasOpaqueBackground = hasOpaqueBackground
-        dappImageView.set(Content.ofUrl(site.iconUrl ?: ""))
+        dappImageView.set(Content.ofDapp(site.iconUrl))
         titleLabel.text = site.name
         titleLabel.isSelected = false
         subtitleLabel.text = when (site) {

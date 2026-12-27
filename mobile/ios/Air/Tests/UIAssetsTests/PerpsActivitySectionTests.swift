@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import UIKit
-import UIComponents
+@testable import UIComponents
 import WalletCore
 import WalletContext
 @testable import UIAssets
@@ -42,6 +42,22 @@ struct PerpsActivitySectionTests {
               amount: .init("$125"), detail: lang("Trade Size"))
     }
 
+    @Test func homeListsTheLatestThreeActionsByDefaultAndOpensTheRest() {
+        let section = PerpsActivitySectionDataProvider()
+        section.activities = (0..<7).map {
+            .init(id: "fill-\($0)", event: .opened, title: "Opened SOL", badge: "10x Long", date: "Aug 10 · 12:05",
+                  amount: .init("$125"), detail: lang("Invested"))
+        }
+        var showsAll = false
+        section.onShowAll = { showsAll = true }
+        #expect(section.itemIdentifiers.count == 4)
+        #expect(Array(section.itemIdentifiers.prefix(3)) == (0..<3).map { "fill-\($0)" })
+        section.didSelect(itemIdentifier: section.itemIdentifiers[3])
+        #expect(showsAll)
+        section.activities = []
+        #expect(section.itemIdentifiers.isEmpty)
+    }
+
     @Test func removedRowsCannotOpenReceipts() {
         let section = PerpsActivitySectionDataProvider()
         section.activities = [activity()]
@@ -63,15 +79,20 @@ struct PerpsActivitySectionTests {
         {"coin":"xyz:BTC","oid":1,"time":1786454400000,"px":"100","sz":"0.1","fee":"0","feeToken":"USDC",
          "eventKind":"reduced","positionSide":"long","notional":"10","netPnl":"-2"}
         """.utf8))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        // The trade was made on Aug 11, 2026 at 13:20 UTC
+        let nextDay = Date(timeIntervalSince1970: 1_786_540_800)
         for (event, title) in [(ApiPerpsFillEvent.opened, "Opened BTC"), (.increased, "Increased BTC"),
                                 (.reduced, "Reduced BTC"), (.closed, "Closed BTC"), (.liquidated, "Liquidated BTC")] {
             fill.eventKind = event
-            let row = PerpsTradeActivity(fill: fill, asset: asset)
+            var row = PerpsTradeActivity(fill: fill, asset: asset)
             #expect(row.title == title)
             #expect(row.badge == "Long")
-            #expect(row.amount.text == (event.realizesProfitLoss ? PerpsFormatting.profitLoss("-2").text : PerpsFormatting.money("10")))
+            #expect(row.amount.text == (event.realizesProfitLoss ? "-" + signSpace + "$2" : "$10"))
             #expect(row.detail == lang(event.realizesProfitLoss ? "Loss" : "Trade Size"))
-            #expect(row.date.contains(" · "))
+            row.timestampDisplayMode = .dateWhenOlderThanTwelveHours
+            #expect(row.formatDate(relativeTo: nextDay, calendar: calendar, locale: Locale(identifier: "en_US_POSIX")) == "Aug 11")
         }
         fill.positionSide = .short
         #expect(PerpsTradeActivity(fill: fill, asset: asset).badge == "Short")
@@ -84,14 +105,15 @@ struct PerpsActivitySectionTests {
         """.utf8))
         var fill = try JSONDecoder().decode(ApiPerpsFill.self, from: Data("""
         {"coin":"xyz:BTC","oid":1,"time":1786454400000,"px":"100","sz":"0.1","fee":"0","feeToken":"USDC",
-         "eventKind":"opened","positionSide":"long","notional":"400","collateralAfter":"120"}
+         "eventKind":"opened","positionSide":"long","notional":"400","collateralAfter":"120.47"}
         """.utf8))
-        #expect(PerpsTradeActivity(fill: fill, asset: asset).amount.text == PerpsFormatting.roundedMoney("120"))
+        // Invested keeps its cents, as on Android and Classic
+        #expect(PerpsTradeActivity(fill: fill, asset: asset).amount.text == "$120.47")
         fill.eventKind = .increased
-        #expect(PerpsTradeActivity(fill: fill, asset: asset).amount.text == PerpsFormatting.roundedMoney("400"))
+        #expect(PerpsTradeActivity(fill: fill, asset: asset).amount.text == "$400")
         #expect(PerpsTradeActivity(fill: fill, asset: asset).detail == lang("Trade Size"))
         fill.collateralBefore = "100"
-        #expect(PerpsTradeActivity(fill: fill, asset: asset).amount.text == PerpsFormatting.roundedMoney("20"))
+        #expect(PerpsTradeActivity(fill: fill, asset: asset).amount.text == "$20.47")
         #expect(PerpsTradeActivity(fill: fill, asset: asset).detail == lang("Invested"))
     }
 

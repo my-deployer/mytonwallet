@@ -25,6 +25,7 @@ for path in $changed; do
     docs/features/feature-flags/server-config.md) exit 1 ;;
     mobile/ios/Air/SubModules/WalletCore/Updates/UpdateConfig.swift) exit 1 ;;
     mobile/android/air/SubModules/WalletCore/src/main/java/io/mywallet/app_air/walletcore/moshi/api/ApiUpdate.kt) exit 1 ;;
+    .github/workflows/package-and-publish.yml) exit 1 ;;
     mobile/*) continue ;;
     *.test.*|*.spec.*|test.*|spec.*|*/test.*|*/spec.*|*/__tests__/*) exit 1 ;;
     dev/*|autopilot/*|tests/maestro/*|tests/scripts/*|deploy/*|.github/*|.claude/*) ;;
@@ -41,7 +42,8 @@ for path in $changed; do
     dev/netlify-ignore.sh|dev/simple-tests-untouched*|dev/ciSettle*|dev/checkPrTitle*) exit 1 ;;
     dev/checkAgentV2Contract*) exit 1 ;;
     dev/electronWinSign*|dev/electron-win-package/*|dev/digicertSigningCertificate*|dev/electronBundleEnv*) exit 1 ;;
-    dev/headless*|dev/jestForChanges*|dev/gramReleaseDispatch*|tests/scripts/testnetProxy*|tests/scripts/webE2eS*) exit 1 ;;
+    dev/electronIdentity*) exit 1 ;;
+    dev/headless*|dev/jestForChanges*|dev/gramwalletReleaseDispatch*|tests/scripts/testnetProxy*|tests/scripts/webE2eS*) exit 1 ;;
     tests/scripts/broadcastGuard*|tests/scripts/solanaPass*|tests/scripts/evmPass*|tests/scripts/passLimits*) exit 1 ;;
     tests/scripts/playwrightReport*) exit 1 ;;
     dev/*|tests/scripts/*) ;;

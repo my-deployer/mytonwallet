@@ -8,6 +8,7 @@ import android.webkit.WebView
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import io.mywallet.app_air.walletbasecontext.logger.Logger
 import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import io.mywallet.app_air.walletcore.WalletCore
@@ -44,7 +45,7 @@ class TonConnectInjectedInterface(
 
     private var liveAccountId = accountId
 
-    // Every frame gets the `_mytonwallet` object; only main-frame messages from http(s) origins
+    // Every frame gets the `_mywalletAirBridge` object; only main-frame messages from http(s) origins
     // are handled.
     private val messageListener =
         WebViewCompat.WebMessageListener { _, message, sourceOrigin, isMainFrame, _ ->
@@ -149,7 +150,19 @@ class TonConnectInjectedInterface(
         } catch (_: Throwable) {
             return
         }
-        webView.post { invokeFunc(invoke, context) }
+        webView.post {
+            // The page controls the arguments, and a malformed one must not crash the app
+            try {
+                invokeFunc(invoke, context)
+            } catch (e: Exception) {
+                Logger.w(
+                    Logger.LogTag.TON_CONNECT,
+                    "invokeFunc rejected name=${invoke.name} error=${e.javaClass.simpleName}"
+                )
+                webView.unlockTouch()
+                sendInvokeError(context, invoke.invocationId)
+            }
+        }
     }
 
     private fun invokeFunc(invoke: DAppInject.FunctionInvoke, context: DappMessageContext) {

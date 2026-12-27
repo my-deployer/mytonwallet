@@ -51,22 +51,22 @@ final class CardMotionRenderingTests: XCTestCase {
         XCTAssertTrue(CATransform3DIsIdentity(view.layer.transform))
     }
 
-    func testStillArtworkUsesOnDemandFramesWhileGramKeepsAnimating() async throws {
+    func testStillArtworkUsesOnDemandFramesWhileGramWalletKeepsAnimating() async throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 232))
         window.rootViewController = UIViewController()
         window.isHidden = false
         defer { window.isHidden = true }
         let host = try XCTUnwrap(window.rootViewController?.view)
-        for artwork in [CardSurfaceConfiguration.DefaultArtwork.myWallet, .gramWallet] {
-            var surface: CardSurfaceConfiguration = artwork == .myWallet ? .myWallet : .gramWallet
-            surface.motion = artwork == .myWallet ? .myDefault : .gramDefault
+        for artwork in [CardSurfaceConfiguration.DefaultArtwork.mywallet, .gramwallet] {
+            var surface: CardSurfaceConfiguration = artwork == .mywallet ? .mywallet : .gramwallet
+            surface.motion = artwork == .mywallet ? .mywalletDefault : .gramwalletDefault
             let renderer = try XCTUnwrap(CardBackgroundMetalView(image: CardDefaultBackground.artwork(artwork).image,
                 seed: nil, defaultArtwork: artwork))
             renderer.frame = host.bounds
             host.addSubview(renderer)
             renderer.configure(animateBackground: true, shine: true, light: .init(), surface: surface)
-            XCTAssertEqual(renderer.isPaused, artwork == .myWallet)
-            if artwork == .myWallet {
+            XCTAssertEqual(renderer.isPaused, artwork == .mywallet)
+            if artwork == .mywallet {
                 try await Task.sleep(for: .milliseconds(150))
                 let count = renderer.submittedFrameCount
                 try await Task.sleep(for: .milliseconds(150))
@@ -85,16 +85,18 @@ final class CardMotionRenderingTests: XCTestCase {
         }
     }
 
-    func testHomeProfilesRenderMaterialsTouchAndGramSoftLight() async throws {
+    func testHomeProfilesRenderMaterialsTouchAndGramWalletSoftLight() async throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 232))
         window.rootViewController = UIViewController()
         window.isHidden = false
         defer { window.isHidden = true }
         let host = try XCTUnwrap(window.rootViewController?.view)
-        let profiles: [CardMotionPreset] = [.myDefault, .standard, .silver, .gold, .platinum, .black, .gramDefault]
+        let profiles: [CardMotionPreset] = [
+            .mywalletDefault, .standard, .silver, .gold, .platinum, .black, .gramwalletDefault,
+        ]
         var outputs = Set<Data>()
         for preset in profiles {
-            var surface: CardSurfaceConfiguration = preset == .gramDefault ? .gramWallet : .myWallet
+            var surface: CardSurfaceConfiguration = preset == .gramwalletDefault ? .gramwallet : .mywallet
             surface.motion = preset
             surface.touchSpotEnabled = true
             let renderer = try XCTUnwrap(CardBackgroundMetalView(
@@ -105,7 +107,7 @@ final class CardMotionRenderingTests: XCTestCase {
             renderer.layoutIfNeeded()
             var light = CardSurfaceLight(tilt: CGPoint(x: 0.4, y: -0.3), activity: 0.8,
                                          borderTilt: CGPoint(x: 0.4, y: -0.3))
-            light.gramReflection = CardGramReflectionPose()
+            light.gramwalletReflection = CardGramWalletReflectionPose()
             renderer.configure(animateBackground: false, shine: true, light: light, surface: surface)
             renderer.showFrame(time: 3, strength: 0)
             let resting = try await pixels(renderer)
@@ -117,19 +119,19 @@ final class CardMotionRenderingTests: XCTestCase {
             XCTAssertNotEqual(resting, touched, "Touch glow remains independent of the surface-shine master switch")
             renderer.removeFromSuperview()
         }
-        XCTAssertEqual(outputs.count, profiles.count, "Chosen materials and Gram reflection must produce distinct GPU frames")
+        XCTAssertEqual(outputs.count, profiles.count, "Chosen materials and Gram Wallet reflection must produce distinct GPU frames")
     }
 
-    func testGramReusesSurfaceWhileStarsAnimateAndInvalidatesForLightAndSize() async throws {
+    func testGramWalletReusesSurfaceWhileStarsAnimateAndInvalidatesForLightAndSize() async throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 232))
         window.rootViewController = UIViewController(); window.isHidden = false
         defer { window.isHidden = true }
         let host = try XCTUnwrap(window.rootViewController?.view)
-        var surface = CardSurfaceConfiguration.gramWallet; surface.motion = .gramDefault
-        let image = CardDefaultBackground.artwork(.gramWallet).image
-        let renderer = try XCTUnwrap(CardBackgroundMetalView(image: image, seed: nil, defaultArtwork: .gramWallet))
+        var surface = CardSurfaceConfiguration.gramwallet; surface.motion = .gramwalletDefault
+        let image = CardDefaultBackground.artwork(.gramwallet).image
+        let renderer = try XCTUnwrap(CardBackgroundMetalView(image: image, seed: nil, defaultArtwork: .gramwallet))
         renderer.frame = host.bounds; host.addSubview(renderer)
-        var light = CardSurfaceLight(); light.gramReflection = .init(rotation: 0.5)
+        var light = CardSurfaceLight(); light.gramwalletReflection = .init(rotation: 0.5)
         renderer.configure(animateBackground: false, shine: true, light: light, surface: surface)
         let original = try await pixels(renderer), count = renderer.backgroundPassCount
         light.activity = 0.8
@@ -137,12 +139,12 @@ final class CardMotionRenderingTests: XCTestCase {
         let animated = try await pixels(renderer)
         XCTAssertNotEqual(animated, original, "Star appearance remains live while its underlying reflection is cached")
         XCTAssertEqual(renderer.backgroundPassCount, count)
-        let reference = try XCTUnwrap(CardBackgroundMetalView(image: image, seed: nil, defaultArtwork: .gramWallet))
+        let reference = try XCTUnwrap(CardBackgroundMetalView(image: image, seed: nil, defaultArtwork: .gramwallet))
         reference.frame = host.bounds; host.addSubview(reference)
         reference.configure(animateBackground: false, shine: true, light: light, surface: surface)
         let uncached = try await pixels(reference)
         XCTAssertEqual(animated, uncached, "Reusing the base must be pixel-identical to recomputing it")
-        light.gramReflection = .init(rotation: -0.6)
+        light.gramwalletReflection = .init(rotation: -0.6)
         renderer.configure(animateBackground: false, shine: true, light: light, surface: surface)
         let moved = try await pixels(renderer)
         XCTAssertNotEqual(moved, animated); XCTAssertEqual(renderer.backgroundPassCount, count + 1)

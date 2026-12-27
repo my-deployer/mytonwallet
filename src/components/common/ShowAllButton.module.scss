@@ -77,3 +77,38 @@
 
   background: var(--color-accent-10o);
 }
+
+// The row with a menu behind ⋯ at its end, as the row of Activity on the wallet screen of iOS and Android
+.withMenu {
+  position: relative;
+}
+
+.menuButton {
+  cursor: var(--custom-cursor, pointer);
+
+  position: absolute;
+  top: 50%;
+  inset-inline-end: 0.5rem;
+  transform: translateY(-50%);
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: none;
+
+  font-size: 1rem;
+  color: var(--color-accent);
+
+  background: none;
+
+  @media (hover: hover) {
+    &:hover,
+    &:focus-visible {
+      color: var(--color-accent-button-background-hover);
+    }
+  }
+}

@@ -1,9 +1,11 @@
 import type { ElementRef, FC, TeactNode } from '../lib/teact/teact';
 
 import type { ApiOperation, ApiTokenWithPrice, ApiTransaction } from '../api/types';
+import type { OperationDisplayData } from '../global/helpers/operationDisplay';
 import type {
   Account, AddonId, AddonProviderTerms, GlobalState, LangCode, NavigationTab,
 } from '../global/types';
+import type { LangFn } from '../util/langProvider';
 
 /**
  * Code that some trees leave out, which the shared UI reaches only through this interface. An addon module is
@@ -83,29 +85,40 @@ export interface UiAddon {
 }
 
 export interface UiAddonOperations {
-  /** The banners of the account's operations of the addon */
-  selectBanners: (global: GlobalState, operations: ApiOperation[]) => UiAddonOperationBanner[];
+  /** The kinds of long operation the addon adds, by `ApiOperation['kind']`, which the shared banners show */
+  kinds: Record<string, UiAddonOperationKind>;
+  /** How each kind reads on its banner and what the banner's buttons do, by kind, loaded once one shows */
+  loadViews: () => Promise<Record<string, UiAddonOperationView>>;
+  /**
+   * The operations whose banners wait, keeping their slots, while a toast or a confirmation of the addon shows them.
+   * The same reference while they stay the same.
+   */
+  selectHeldIds: (global: GlobalState, operations: ApiOperation[]) => readonly string[];
   /** The activity whose transfer started the operation, which shows how the operation goes */
   getActivityId: (operation: ApiOperation) => string | undefined;
-  /** The banner of one of the operations, loaded once one shows */
-  loadBanner: () => Promise<FC<UiAddonOperationBannerProps>>;
 }
 
-export interface UiAddonOperationBanner {
-  id: string;
-  createdAt: number;
-  /** One that stopped or waits for the user takes `stopped` */
-  slot: 'inProgress' | 'stopped';
-  /** The tokens whose pages show it */
-  tokenIds: string[];
-  /** A toast tells of the operation now, or its confirmation sends it, so it holds its slot without a banner */
-  isHidden?: boolean;
+export interface UiAddonOperationKind {
+  /** The tokens the operation moves, whose pages show its banner */
+  getTokenIds: (operation: ApiOperation) => string[];
+  /** The Futures market the operation trades, whose page shows its banner, as the Futures screen then does */
+  getFuturesAssetId?: (operation: ApiOperation) => string | undefined;
 }
 
-export interface UiAddonOperationBannerProps {
-  operationId: string;
-  accountId?: string;
-  operation?: ApiOperation;
+export interface UiAddonOperationView {
+  /**
+   * Undefined for an operation the kind can't show; `buildOperationDisplayData` applies the shared rules. With
+   * `isSensitiveDataHidden`, no amount shows
+   */
+  buildDisplayData: (
+    lang: LangFn, operation: ApiOperation, options?: { isSensitiveDataHidden?: boolean },
+  ) => OperationDisplayData | undefined;
+  /** Opens the operation's screen, or the confirmation it waits for */
+  open: (operation: ApiOperation) => void;
+  /** Continues one that waits for the user */
+  finish: (operation: ApiOperation) => void;
+  /** Starts again what stopped */
+  retry: (operation: ApiOperation) => void;
 }
 
 export interface UiAddonSearch {
@@ -117,7 +130,7 @@ export interface UiAddonSearch {
   showAllLabel: string;
   /** Called as the app's search opens while the addon is enabled */
   onOpen?: (global: GlobalState) => void;
-  /** The items the addon shows at once, which match by title as soon as a query is typed */
+  /** The items the addon's home shows, in its order, which match by title as soon as a query is typed */
   selectFeatured: (global: GlobalState) => UiAddonSearchItem[] | undefined;
   /** The query `find` gets, empty for one too short to search */
   normalizeQuery: (query: string) => string;
@@ -138,6 +151,7 @@ export interface UiAddonSearchPanelProps {
 }
 
 export interface UiAddonSearchItem {
+  originalTitle?: string;
   /** Unique among the addon's items */
   key: string;
   title: string;

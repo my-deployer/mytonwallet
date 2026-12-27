@@ -1,5 +1,6 @@
 import {
   Interface,
+  isError,
   keccak256,
   type TransactionRequest,
   type TypedDataField,
@@ -20,7 +21,7 @@ import type {
   ApiSubmitOnchainSwapTransferResult,
 } from '../../types/swap';
 import type { EvmMetaTransaction } from './smartAccount/types';
-import { ApiCommonError, ApiTransactionError } from '../../types';
+import { ApiCommonError, ApiSwapError, ApiTransactionError } from '../../types';
 
 import { parseAccountId } from '../../../util/account';
 import { bigintMax, bigintMultiplyToNumber } from '../../../util/bigint';
@@ -474,20 +475,6 @@ export function encodeLifiPermit2Call(
   ]);
 }
 
-function getLifiPermit2TypedDataSignature(
-  signer: ReturnType<typeof getSignerFromPrivateKey>,
-  typedData: ReturnType<typeof buildLifiPermit2TypedData>,
-) {
-  return signer.signTypedData(typedData.domain, typedData.types, typedData.message);
-}
-
-async function getLifiPermit2Signature(
-  signer: ReturnType<typeof getSignerFromPrivateKey>,
-  typedData: ReturnType<typeof buildLifiPermit2TypedData>,
-) {
-  return getLifiPermit2TypedDataSignature(signer, typedData);
-}
-
 async function readLifiPermit2Nonce(
   provider: ReturnType<typeof getEvmProvider>,
   permit2Proxy: string,
@@ -529,7 +516,7 @@ export async function buildSignedLifiPermit2Transaction(
   const nonce = await readLifiPermit2Nonce(provider, payload.lifiPermit2.permit2Proxy, address);
   const deadline = BigInt(Math.floor(Date.now() / 1000) + payload.lifiPermit2.deadlineSeconds);
   const typedData = buildLifiPermit2TypedData(payload, nonce, deadline);
-  const signature = await getLifiPermit2Signature(signer, typedData);
+  const signature = await signer.signTypedData(typedData.domain, typedData.types, typedData.message);
   const data = encodeLifiPermit2Call(payload, nonce, deadline, signature, address);
 
   return {
@@ -914,7 +901,8 @@ async function submitRegularUniswapSwap(
     return { txHash: lastHash };
   } catch (err) {
     logDebugError(`evm:${chain}:submitRegularUniswapSwap`, err);
-    return { error: ApiTransactionError.UnsuccesfulTransfer };
+    if (isGasEstimateRevert(err)) throw err;
+    return { error: toSwapSendError(err) };
   }
 }
 
@@ -994,7 +982,8 @@ export async function submitLifiPermit2Swap(
     return { txHash: response.hash };
   } catch (err) {
     logDebugError(`evm:${chain}:submitLifiPermit2Swap`, err);
-    return { error: ApiTransactionError.UnsuccesfulTransfer };
+    if (isGasEstimateRevert(err)) throw err;
+    return { error: toSwapSendError(err) };
   }
 }
 
@@ -1035,18 +1024,19 @@ export async function submitOnchainSwapTransfer(
     return submitVtTransfer(chain, network, options, historyAddress, onUpdate);
   }
 
-  onUpdate({
-    type: 'newLocalActivities',
-    accountId,
-    activities: [localSwap],
-  });
-
   try {
     const privateKey = await fetchPrivateKeyString(chain, accountId, enclaveToken, account);
 
+    // A swap whose key could not be read is never sent, so it shows nothing in the history
     if (!privateKey) {
       return { error: ApiCommonError.InvalidPassword };
     }
+
+    onUpdate({
+      type: 'newLocalActivities',
+      accountId,
+      activities: [localSwap],
+    });
 
     let txHash: string;
 
@@ -1080,6 +1070,8 @@ export async function submitOnchainSwapTransfer(
         }], gaslessOptions);
 
         if ('error' in result) {
+          if (options.isFailureKept?.(result.error)) return { error: result.error };
+
           onUpdate({
             type: 'newLocalActivities',
             accountId,
@@ -1107,6 +1099,8 @@ export async function submitOnchainSwapTransfer(
         );
 
         if ('error' in result) {
+          if (options.isFailureKept?.(result.error)) return { error: result.error };
+
           onUpdate({
             type: 'newLocalActivities',
             accountId,
@@ -1147,6 +1141,8 @@ export async function submitOnchainSwapTransfer(
           );
 
           if ('error' in result) {
+            if (options.isFailureKept?.(result.error)) return { error: result.error };
+
             onUpdate({
               type: 'newLocalActivities',
               accountId,
@@ -1163,6 +1159,8 @@ export async function submitOnchainSwapTransfer(
           const result = await submitBatchUserOp(chain, network, address, privateKey, calls);
 
           if ('error' in result) {
+            if (options.isFailureKept?.(result.error)) return { error: result.error };
+
             onUpdate({
               type: 'newLocalActivities',
               accountId,
@@ -1182,6 +1180,8 @@ export async function submitOnchainSwapTransfer(
         );
 
         if ('error' in result) {
+          if (options.isFailureKept?.(result.error)) return { error: result.error };
+
           onUpdate({
             type: 'newLocalActivities',
             accountId,
@@ -1223,6 +1223,12 @@ export async function submitOnchainSwapTransfer(
     return { activityId: updatedSwap.id, submittedHashes: [txHash] };
   } catch (err) {
     logDebugError(`evm:${chain}:submitOnchainSwapTransfer`, err);
+    // The caller that keeps a swap open follows it for long, so it has to know of a revert that came before the send
+    const error = options.isFailureKept && isGasEstimateRevert(err)
+      ? ApiSwapError.SafetyCheckFailed : toSwapSendError(err);
+    // A swap left open is the caller's to send later or to follow, by the error itself
+    const isUnsent = error !== ApiTransactionError.UnsuccesfulTransfer;
+    if (options.isFailureKept?.(isUnsent ? error : err)) throw err;
 
     onUpdate({
       type: 'newLocalActivities',
@@ -1231,9 +1237,28 @@ export async function submitOnchainSwapTransfer(
     });
 
     await patchSwapItem({
-      address: historyAddress, swapId, authToken, error: errorToString(err),
+      address: historyAddress,
+      swapId,
+      authToken,
+      error: error === ApiTransactionError.InsufficientBalance ? error : errorToString(err),
     });
 
-    return { error: ApiTransactionError.UnsuccesfulTransfer };
+    return { error };
   }
+}
+
+function isGasEstimateRevert(err: unknown) {
+  return isError(err, 'CALL_EXCEPTION') && err.action === 'estimateGas';
+}
+
+/**
+ * The node refuses a transaction the wallet cannot fund before accepting it, and a payload that does not match the swap
+ * is not signed, so neither swap was sent
+ */
+function toSwapSendError(err: unknown) {
+  if (err instanceof EvmSwapBindingError) return ApiSwapError.SafetyCheckFailed;
+
+  return isError(err, 'INSUFFICIENT_FUNDS')
+    ? ApiTransactionError.InsufficientBalance
+    : ApiTransactionError.UnsuccesfulTransfer;
 }

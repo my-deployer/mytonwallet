@@ -34,7 +34,7 @@ export function createPostMessageInterface(
   channel?: string,
   target: DedicatedWorkerGlobalScope | Worker | Window = self as DedicatedWorkerGlobalScope,
   shouldIgnoreErrors?: boolean,
-  allowedOrigin?: string,
+  shouldAcceptOwnMessagesOnly = false,
 ) {
   let unsubscribeErrorHandler: VoidFunction | undefined;
 
@@ -53,9 +53,7 @@ export function createPostMessageInterface(
   }
 
   function handleMessage(e: OriginMessageEvent) {
-    // When listening on a shared Window (e.g. the Enclave), only same-origin callers are trusted;
-    // a cross-origin dApp iframe reaching `window.parent` posts with its own origin and is rejected
-    if (allowedOrigin && e.origin !== allowedOrigin) return;
+    if (shouldAcceptOwnMessagesOnly && !checkIsOwnWindowMessage(target as Window, e)) return;
 
     if (e.data?.channel === channel) {
       void onMessage(api, e.data, sendToOrigin);
@@ -78,7 +76,7 @@ export function createReverseIFrameInterface(
   api: ApiConfig,
   targetOrigin: string,
   target: Window,
-  channel?: string,
+  channel: string,
 ) {
   function sendToOrigin(data: WorkerMessageData, transferables?: Transferable[]) {
     data.channel = channel;
@@ -315,6 +313,14 @@ async function onMessage(
       break;
     }
   }
+}
+
+function checkIsOwnWindowMessage(page: Window, event: MessageEvent) {
+  if (event.source !== page) return false;
+
+  // On a `file://` page, Electron gives `null` as the origin of a message and `file://` as the origin of the page.
+  // The two never match, so such a page relies on the source check alone.
+  return page.location.protocol === 'file:' || event.origin === page.location.origin;
 }
 
 function isTransferable(obj: any) {

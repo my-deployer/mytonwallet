@@ -7,7 +7,6 @@ import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.style.ReplacementSpan
 import android.util.AttributeSet
-import android.widget.Toast
 import androidx.appcompat.widget.AppCompatTextView
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
@@ -15,6 +14,7 @@ import io.mywallet.app_air.uicomponents.extensions.setPaddingDp
 import io.mywallet.app_air.uicomponents.helpers.ClipboardHelpers
 import io.mywallet.app_air.uicomponents.helpers.HapticType
 import io.mywallet.app_air.uicomponents.helpers.Haptics
+import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
@@ -60,7 +60,7 @@ class CopyTextView @JvmOverloads constructor(
             }
             Haptics.play(this, HapticType.LIGHT_TAP)
             clipToast?.let {
-                Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                ToastHelper.showCopied(context, it)
             }
         }
 

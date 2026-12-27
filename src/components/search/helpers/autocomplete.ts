@@ -85,6 +85,7 @@ function getAutocompleteTarget(
     case 'addonItem':
     case 'addonSearch':
     case 'searchWeb':
+    case 'retryLookup':
       return {};
   }
 }

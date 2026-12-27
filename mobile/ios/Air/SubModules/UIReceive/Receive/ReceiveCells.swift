@@ -49,7 +49,7 @@ struct AddressCell: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(Color.air.tint)
-            .accessibilityLabel(lang("Open in Explorer"))
+            .accessibilityLabel(lang("View on Explorer"))
             .accessibilityIdentifier("receive_open_explorer")
             .padding(.trailing, -10)
         }

@@ -31,6 +31,8 @@
 
   background-color: var(--color-background-second);
 
+  corner-shape: squircle;
+
   &.interactive {
     cursor: var(--custom-cursor, pointer);
   }
@@ -70,8 +72,12 @@
 
   background: none;
 
+  corner-shape: squircle;
+
   &.small {
     border-radius: min(0.4375rem, 25%);
+
+    corner-shape: squircle;
   }
 }
 

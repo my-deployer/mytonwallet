@@ -47,29 +47,32 @@ data class ActivityExtra(
     // Only for TON liquidity deposit and withdrawal
     @Json(name = "dex") val dex: MApiSwapDexLabel? = null,
     @Json(name = "marketplace") val marketplace: String? = null,
+    // Where a Teleitem auction the wallet started pays its proceeds, set only when that is not the wallet (TON only)
+    @Json(name = "auctionBeneficiary") val auctionBeneficiary: String? = null,
     @Json(name = "queryId") val queryId: String? = null,
     @Json(name = "isOurSwapFee") val isOurSwapFee: Boolean? = null,
-    @Json(name = "mtwAggregator") val mtwAggregator: ApiMwAggregator? = null,
+    @Json(name = "mtwAggregator") val mtwAggregator: ApiMyWalletAggregator? = null,
     @Json(name = "reconciliation") val reconciliation: ApiActivityReconciliation? = null,
     // Set on the transfer of a Futures deposit paid through NEAR Intents
     @Json(name = "perpsDeposit") val perpsDeposit: ApiActivityPerpsDeposit? = null
 )
 
-// The NEAR Intents exchange that carries a Futures deposit to the Futures balance, on the transfer that
-// pays for it. `backendSwapId` and `status` come with the swap the backend keeps for the deposit: the
-// chain confirms the transfer long before the exchange ends, so such a deposit is over only once
-// `status` says so. A deposit the backend keeps no swap for has neither, and ends with its transfer.
+// The NEAR Intents or Relay exchange that carries a Futures deposit to the Futures balance, on the
+// transfer that pays for it. A standalone deposit carries the provider status without a backend swap ID.
+// Older deposits with no status end with the chain transfer.
 @JsonClass(generateAdapter = true)
 data class ApiActivityPerpsDeposit(
     // The swap the backend keeps for the deposit. That swap is hidden and may be gone from the store,
     // so a pending deposit is refreshed by this ID.
     @Json(name = "backendSwapId") val backendSwapId: String = "",
-    // The exchange's ID, as a NEAR Intents swap of the wallet shows its Swap ID
+    // The exchange's ID, as a swap of the wallet shows its Swap ID
     @Json(name = "swapId") val swapId: String,
     // The address the transfer was sent to. The NEAR Intents explorer finds the exchange by it.
     @Json(name = "depositAddress") val depositAddress: String,
     // The memo the transfer was sent with
     @Json(name = "depositMemo") val depositMemo: String? = null,
+    // The exchange's source, `nearIntents` or `relay`. The Relay explorer finds a Relay exchange by `swapId`.
+    @Json(name = "source") val source: String? = null,
     // `pending` until the exchange credits the Futures balance or gives the deposit up; then
     // `completed`, `failed` or `refunded`. Kept as the SDK spells it, so an unknown status decodes too.
     @Json(name = "status") val status: String = ""
@@ -77,6 +80,13 @@ data class ApiActivityPerpsDeposit(
     // The user still waits for the exchange, whatever the chain says about the transfer
     val isPending: Boolean
         get() = status == "pending"
+
+    val isRelay: Boolean
+        get() = source == "relay"
+
+    // The exchange, as the Swap ID row names it
+    val providerName: String
+        get() = if (isRelay) "Relay" else "NEAR Intents"
 }
 
 // The journal activity that the swap the backend keeps for a Futures deposit funds
@@ -220,26 +230,34 @@ data class ApiFuturesActivityOperation(
     /** Exchange order id, once the order was accepted: the Futures history names the same order by it */
     @Json(name = "orderId") val orderId: Long? = null,
     /** What the fill of a reduce or a close realized, in USDC, before fees: positive is a profit */
-    @Json(name = "realizedPnl") val realizedPnl: String? = null
+    @Json(name = "realizedPnl") val realizedPnl: String? = null,
+    @Json(name = "isMarginTopUp") val isMarginTopUp: Boolean? = null
 ) {
     /** The event of the Futures history the trade is. A leverage change is none. */
     val fillEventKind: String?
         get() = FILL_EVENT_BY_KIND[kind]
 
-    /**
-     * The market and the position of the trade, as in "BTC 10x Long". A market the catalogue has not loaded is named
-     * by the ticker of its id, as in "BTC" for `hyperliquid:hl:BTC`.
-     */
-    val positionLabel: String
-        get() {
-            val symbol = PerpsStore.assetsById[assetId]?.symbol ?: assetId.substringAfterLast(':')
-            val position = leverage?.let { "${it}x ${side.title}" } ?: side.title
-            return if (LocaleController.isRTL) {
-                "\u200F$symbol \u2068$position\u2069"
-            } else {
-                "$symbol $position"
-            }
+    /** The kind of the trade as the Futures history names it. A leverage change is none. */
+    val tradeType: MApiPerpsActivityType?
+        get() = when (kind) {
+            "open" -> MApiPerpsActivityType.OPENED
+            "increase" -> MApiPerpsActivityType.INCREASED
+            "reduce" -> MApiPerpsActivityType.REDUCED
+            "close" -> MApiPerpsActivityType.CLOSED
+            "liquidate" -> MApiPerpsActivityType.LIQUIDATED
+            else -> null
         }
+
+    /**
+     * The ticker of the market, as in "BTC". A market the catalogue has not loaded is named by the ticker of its id, as
+     * in "BTC" for `hyperliquid:hl:BTC`.
+     */
+    val symbol: String
+        get() = PerpsStore.assetsById[assetId]?.symbol ?: assetId.substringAfterLast(':')
+
+    /** The side and the leverage, as in "10x Long", as the trade's badge in the Futures history */
+    val badgeText: String
+        get() = leverage?.let { "${it}x ${side.title}" } ?: side.title
 
     private companion object {
         val FILL_EVENT_BY_KIND = mapOf(
@@ -327,7 +345,9 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
             get() {
                 CoreAddon.describeTransfer(this)?.let { return it.title }
                 val transactionTime: ApiTransactionType.TransactionTime = when {
-                    isEmulation -> ApiTransactionType.TransactionTime.FUTURE
+                    isEmulation || status == ApiTransactionStatus.FAILED ->
+                        ApiTransactionType.TransactionTime.FUTURE
+
                     else -> ApiTransactionType.TransactionTime.PAST
                 }
                 val isPast = transactionTime == ApiTransactionType.TransactionTime.PAST
@@ -541,7 +561,7 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
         @Json(name = "direction") val direction: String,
         /** `pending`, `deposited`, `executed` for a deposit; `executed`, `withdrawPending`, `withdrawn` otherwise */
         @Json(name = "stage") val stage: String,
-        /** Of a deposit: `bridge` burns USDC on Arbitrum, `nearIntents` swaps another asset */
+        /** Of a deposit: `bridge` burns USDC on Arbitrum, `nearIntents` and `relay` swap another asset */
         @Json(name = "source") val source: String? = null,
         @Json(name = "deposit") val deposit: MApiPerpsActivityDeposit? = null,
         @Json(name = "withdrawal") val withdrawal: MApiPerpsActivityWithdrawal? = null
@@ -570,19 +590,27 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
         val token: MToken?
             get() = TokenStore.getToken(tokenId)
 
-        /** The trade the wallet asked for, or the bare transfer when it funds or settles no trade */
+        /**
+         * The trade the wallet asked for, named as the Futures history names it, as in "Closed BTC", or the bare transfer
+         * when it funds or settles no trade
+         */
         override val title: String
-            get() = LocaleController.getString(
-                when (operation?.kind) {
-                    "open" -> "\$futures_operation_open"
-                    "increase" -> "\$futures_operation_increase"
-                    "reduce" -> "\$futures_operation_reduce"
-                    "close" -> "\$futures_operation_close"
-                    "leverage" -> "\$futures_operation_leverage"
-                    "liquidate" -> "Position Liquidated"
-                    else -> if (isDeposit) "Futures Deposit" else "Futures Withdrawal"
+            get() {
+                val operation = operation
+                    ?: return LocaleController.getString(
+                        if (isDeposit) "Futures Deposit" else "Futures Withdrawal"
+                    )
+                if (operation.isMarginTopUp == true) {
+                    val key = if (status == STATUS_COMPLETED) "Margin Added" else "Add Margin"
+                    return LocaleController.getString(key) + " · " + operation.symbol
                 }
-            )
+                val tradeType = operation.tradeType
+                    ?: return LocaleController.getString("\$futures_operation_leverage")
+                return LocaleController.getStringWithKeyValues(
+                    tradeType.titleKey,
+                    listOf("%asset%" to operation.symbol)
+                )
+            }
 
         companion object {
             const val STATUS_PENDING = "pending"
@@ -824,6 +852,7 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
             if (tokenPrice != comparing.tokenPrice) return true
             if (extra?.reconciliation != comparing.extra?.reconciliation) return true
             if (extra?.perpsDeposit != comparing.extra?.perpsDeposit) return true
+            if (extra?.auctionBeneficiary != comparing.extra?.auctionBeneficiary) return true
             if (traceId != comparing.traceId) return true
             if (externalMsgHashNorm != comparing.externalMsgHashNorm) return true
             if (this is Swap && comparing is Swap) {
@@ -973,7 +1002,7 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
             .appendPath("tx")
             .appendPath(chain.name)
             .appendPath(txHash)
-        return ExplorerHelpers.mwScanUrl(network, urlBuilder)
+        return ExplorerHelpers.universalShortUrl(network, urlBuilder)
     }
 
     val tagText: String?
@@ -1130,9 +1159,7 @@ enum class ApiTransactionType {
             DNS_DELETE to R.drawable.ic_act_ton_dns,
             DNS_RENEW to R.drawable.ic_act_ton_dns,
             LIQUIDITY_DEPOSIT to R.drawable.ic_act_liquidity_provided,
-            LIQUIDITY_WITHDRAW to R.drawable.ic_act_liquidity_withdrawn,
-            PERPS_DEPOSIT to R.drawable.ic_act_liquidity_provided,
-            PERPS_WITHDRAW to R.drawable.ic_act_liquidity_withdrawn
+            LIQUIDITY_WITHDRAW to R.drawable.ic_act_liquidity_withdrawn
         )
     }
 
@@ -1269,8 +1296,8 @@ enum class ApiTransactionType {
             mapOf(
                 // (incoming past,present,future), (outgoing past,present,future)
                 NFT_TRADE to Pair(
-                    Triple("NFT Sold", "Selling NFT", "Sell NFT"),
-                    Triple("NFT Bought", "Buying NFT", "Buy NFT")
+                    Triple("Sold NFT", "Selling NFT", "\$sell_nft_action"),
+                    Triple("Bought NFT", "Buying NFT", "\$buy_nft_action")
                 )
             )
         }
@@ -1317,7 +1344,7 @@ data class ApiTransactionMetadata(
 )
 
 @JsonClass(generateAdapter = true)
-data class ApiMwAggregator(
+data class ApiMyWalletAggregator(
     @Json(name = "traceId") val traceId: String? = null,
     @Json(name = "swapIds") val swapIds: List<String>? = null,
     @Json(name = "from") val from: String? = null,

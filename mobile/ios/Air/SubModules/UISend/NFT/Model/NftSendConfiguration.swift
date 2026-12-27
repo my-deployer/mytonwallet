@@ -7,4 +7,5 @@ struct NftSendConfiguration: Equatable, Sendable {
     let nfts: [ApiNft]
     let chain: ApiChain
     let initialComment: String
+    var isTestCardReturn = false
 }

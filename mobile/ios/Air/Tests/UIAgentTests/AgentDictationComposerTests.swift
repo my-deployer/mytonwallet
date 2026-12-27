@@ -498,11 +498,266 @@ final class AgentDictationComposerTests: XCTestCase {
     /// sharpens out of its blur in 0.15 s
     @MainActor
     func testTranscriptCharactersComeFastAndWithinTheCap() {
-        XCTAssertEqual(TextViewCharacterReveal.getCharacterStep(characterCount: 1), 0.006, accuracy: 0.00001)
-        XCTAssertEqual(TextViewCharacterReveal.getCharacterStep(characterCount: 100), 0.006, accuracy: 0.00001)
-        XCTAssertEqual(TextViewCharacterReveal.getCharacterStep(characterCount: 201), 0.004, accuracy: 0.00001)
-        XCTAssertEqual(TextViewCharacterReveal.getCharacterStep(characterCount: 1000) * 999, 0.8, accuracy: 0.00001)
+        func getDueTimes(characterCount: Int) -> [TimeInterval] {
+            let text = DictationText(text: "", selection: NSRange(location: 0, length: 0))
+            text.hear(String(repeating: "a", count: characterCount), at: 0)
+            return text.snapshot(at: .infinity).parts.flatMap { part -> [TimeInterval] in
+                guard case .dictated(let characters) = part else { return [] }
+                return characters.map(\.dueAt)
+            }
+        }
+        XCTAssertEqual(getDueTimes(characterCount: 2)[1], 0.006, accuracy: 0.00001)
+        XCTAssertEqual(getDueTimes(characterCount: 100)[1], 0.006, accuracy: 0.00001)
+        XCTAssertEqual(getDueTimes(characterCount: 201)[1], 0.004, accuracy: 0.00001)
+        XCTAssertEqual(getDueTimes(characterCount: 1000).last ?? 0, 0.8, accuracy: 0.00001)
         XCTAssertEqual(TextViewCharacterReveal.sharpenDuration, 0.15)
+    }
+
+    /// Words recognition may still revise show dimmed, and brighten from the moment it commits them, keeping their keys
+    @MainActor
+    func testWordsRecognitionMayReviseShowDimmedUntilItCommitsThem() {
+        let text = DictationText(text: "", selection: NSRange(location: 0, length: 0))
+        func getCharacters(at now: TimeInterval) -> [DictationCharacter] {
+            text.snapshot(at: now).parts.flatMap { part -> [DictationCharacter] in
+                guard case .dictated(let characters) = part else { return [] }
+                return characters
+            }
+        }
+        // "How much" is committed, "did I" not yet
+        text.hear("How much did I", at: 0, stableLength: 8)
+        let heard = getCharacters(at: 1)
+        XCTAssertEqual(heard.filter(\.isTentative).map(\.text).joined(), " did I")
+
+        text.hear("How much did I spend", at: 1, stableLength: 14)
+        let after = getCharacters(at: 2)
+        XCTAssertEqual(after.filter(\.isTentative).map(\.text).joined(), " spend")
+        XCTAssertEqual(after.prefix(14).map(\.key), heard.map(\.key))
+        XCTAssertEqual(Set(after[8..<14].map(\.confirmedAt)), [1])
+        XCTAssertEqual(Set(after.prefix(8).map(\.confirmedAt)), [-.infinity])
+        XCTAssertEqual(TextViewCharacterReveal.tentativeOpacity, 0.5)
+    }
+
+    /// A character recognition may still revise shows dimmed while it comes in, its glow as well as its colour
+    @MainActor
+    func testCharacterRecognitionMayReviseComesInWithItsGlowDimmed() throws {
+        let textView = UITextView()
+        let glow = NSShadow()
+        glow.shadowColor = UIColor.systemBlue
+        glow.shadowBlurRadius = 4
+        let reveal = TextViewCharacterReveal(
+            in: textView,
+            isAnimated: true,
+            look: { _, textColor, _, _ in [.foregroundColor: textColor, .shadow: glow] },
+            onTextChanged: {},
+            onFinished: {}
+        )
+        defer { reveal.drop() }
+        reveal.hear("a", stableLength: 0)
+
+        let storage = textView.textStorage
+        let color = try XCTUnwrap(storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor)
+        let shown = try XCTUnwrap(storage.attribute(.shadow, at: 0, effectiveRange: nil) as? NSShadow)
+        let glowColor = try XCTUnwrap(shown.shadowColor as? UIColor)
+        XCTAssertEqual(color.cgColor.alpha, 0.5, accuracy: 0.001)
+        XCTAssertEqual(glowColor.cgColor.alpha, 0.5, accuracy: 0.001, "The glow dims with the character")
+        XCTAssertEqual(shown.shadowBlurRadius, 4)
+    }
+
+    /// A heard word recognition may still revise shows dimmed; once the user corrects a letter of it, the whole word is
+    /// the user's and shows in the text's own look, not only the letter the user typed
+    @MainActor
+    func testWordTheUserCorrectsShowsWholeInTheTextsOwnLook() {
+        let textView = UITextView()
+        let reveal = TextViewCharacterReveal(in: textView, isAnimated: false, onTextChanged: {}, onFinished: {})
+        reveal.hear("mach", stableLength: 0)
+        let storage = textView.textStorage
+        func getAlpha(at index: Int) -> CGFloat {
+            (storage.attribute(.foregroundColor, at: index, effectiveRange: nil) as? UIColor)?.cgColor.alpha ?? 1
+        }
+        XCTAssertEqual(textView.text, "mach")
+        XCTAssertLessThan(getAlpha(at: 0), 1, "Dimmed while recognition may revise it")
+
+        storage.replaceCharacters(in: NSRange(location: 1, length: 1), with: "u")
+        textView.selectedRange = NSRange(location: 2, length: 0)
+        reveal.textDidChange()
+
+        XCTAssertEqual(textView.text, "much")
+        XCTAssertEqual((0..<4).map(getAlpha), [1, 1, 1, 1], "The whole corrected word shows in full")
+    }
+
+    /// In a script written without spaces each character is a word: what recognition hears on after the user moves the
+    /// caret still comes in, no space keeps it apart from such text, and an edit makes only its characters the user's
+    func testScriptWithoutSpacesTakesEachCharacterAsAWord() {
+        for (heard, heardOn, shown) in [
+            ("你好", "你好世界", "世界你好"),
+            ("สวัสดี", "สวัสดีครับ", "ครับสวัสดี"),
+            ("iPhone很好", "iPhone很好用", "用iPhone很好"),
+        ] {
+            let text = DictationText(text: "", selection: NSRange(location: 0, length: 0))
+            text.hear(heard, at: 0)
+            text.select(NSRange(location: 0, length: 0), at: 1)
+            text.hear(heardOn, at: 1)
+            XCTAssertEqual(text.snapshot(at: 2).text, shown)
+        }
+
+        let draft = DictationText(text: "我想", selection: NSRange(location: 2, length: 0))
+        draft.hear("你好", at: 0)
+        XCTAssertEqual(draft.snapshot(at: 1).text, "我想你好")
+
+        let edited = DictationText(text: "", selection: NSRange(location: 0, length: 0))
+        edited.hear("你号世界", at: 0)
+        edited.edit(text: "你好世界", selection: NSRange(location: 2, length: 0), at: 1)
+        edited.hear("你号世界", at: 1)
+        XCTAssertEqual(edited.snapshot(at: 2).text, "你好世界")
+        XCTAssertEqual(edited.typedText, "好")
+
+        let typedOn = DictationText(text: "", selection: NSRange(location: 0, length: 0))
+        typedOn.hear("你好", at: 0)
+        typedOn.edit(text: "你好吗", selection: NSRange(location: 3, length: 0), at: 1)
+        XCTAssertEqual(typedOn.typedText, "吗")
+    }
+
+    /// What a recording hears goes at the caret, a space apart, and never rewrites a word the user corrected; and
+    /// cancelling the recording must not take away what the user typed while it was made
+    func testDictationGoesAtTheCaretAndCancellingKeepsWhatTheUserTyped() {
+        let text = DictationText(text: "Buy  now", selection: NSRange(location: 4, length: 0))
+        text.hear("How mach", at: 0)
+        XCTAssertEqual(text.snapshot(at: 1).text, "Buy How mach now")
+
+        text.edit(text: "Buy How much now", selection: NSRange(location: 12, length: 0), at: 1)
+        text.hear("How match did", at: 1)
+        XCTAssertEqual(text.snapshot(at: 2).text, "Buy How much did now", "The corrected word stays, the next goes at the caret")
+
+        text.select(NSRange(location: 0, length: 0), at: 2)
+        text.hear("How match did I", at: 2)
+        XCTAssertEqual(text.snapshot(at: 3).text, "I Buy How much did now")
+        XCTAssertEqual(text.typedText, "Buy much now", "Cancelling keeps the corrected word and takes the rest")
+    }
+
+    /// Cancelling after the user corrects one heard word keeps that word alone, a space apart from the user's text, and
+    /// takes away the rest of what the recording heard
+    func testCancellingKeepsOnlyTheWordsTheUserEdited() {
+        let text = DictationText(text: "Hello later", selection: NSRange(location: 5, length: 0))
+        text.hear("one two three", at: 0)
+        text.edit(text: "Hello one too three later", selection: NSRange(location: 12, length: 0), at: 1)
+
+        XCTAssertEqual(text.snapshot(at: 1).text, "Hello one too three later")
+        XCTAssertEqual(text.typedText, "Hello too later")
+    }
+
+    /// Typing on at the end of a heard word makes it the user's, so cancelling keeps the whole word, not the letters
+    /// typed; and where the caret split what the recording heard, an edit keeps only the word it changes
+    func testCancellingKeepsAWordTypedOnAndOnlyTheEditedWordOfASplitText() {
+        let word = DictationText(text: "", selection: NSRange(location: 0, length: 0))
+        word.hear("cat", at: 0)
+        word.edit(text: "cats", selection: NSRange(location: 4, length: 0), at: 1)
+        XCTAssertEqual(word.typedText, "cats")
+
+        let split = DictationText(text: "", selection: NSRange(location: 0, length: 0))
+        split.hear("one two three", at: 0)
+        split.select(NSRange(location: 4, length: 0), at: 1)
+        split.edit(text: "one too three", selection: NSRange(location: 6, length: 0), at: 1)
+        XCTAssertEqual(split.snapshot(at: 1).text, "one too three")
+        XCTAssertEqual(split.typedText, "too")
+
+        // A word the caret split goes whole as an edit takes either part
+        let splitWord = DictationText(text: "", selection: NSRange(location: 0, length: 0))
+        splitWord.hear("one two", at: 0)
+        splitWord.select(NSRange(location: 5, length: 0), at: 1)
+        splitWord.edit(text: "one too", selection: NSRange(location: 6, length: 0), at: 1)
+        XCTAssertEqual(splitWord.typedText, "too")
+    }
+
+    /// Deleting a heard word leaves the words beside it as heard, so cancelling takes them away
+    func testCancellingTakesTheWordsBesideADeletedOne() {
+        let text = DictationText(text: "", selection: NSRange(location: 0, length: 0))
+        text.hear("one two six", at: 0)
+        text.edit(text: "one six", selection: NSRange(location: 4, length: 0), at: 1)
+        XCTAssertEqual(text.snapshot(at: 1).text, "one six")
+        XCTAssertEqual(text.typedText, "")
+    }
+
+    /// The edit is where the caret shows it, also among repeated words: deleting the draft's "one " before the heard
+    /// "one" leaves the heard one, which cancelling takes away
+    func testEditAmongRepeatedWordsIsWhereTheCaretShowsIt() {
+        let text = DictationText(text: "one ", selection: NSRange(location: 4, length: 0))
+        text.hear("one", at: 0)
+        text.edit(text: "one", selection: NSRange(location: 0, length: 0), at: 1)
+        XCTAssertEqual(text.snapshot(at: 1).text, "one")
+        XCTAssertEqual(text.typedText, "")
+    }
+
+    /// A word the user edited stays theirs while recognition takes it back for a while, so it doesn't come in again as
+    /// recognition hears it once more
+    func testWordTheUserEditedDoesNotComeInAgainAfterRecognitionTakesItBack() {
+        let text = DictationText(text: "", selection: NSRange(location: 0, length: 0))
+        text.hear("one two", at: 0)
+        text.edit(text: "one too", selection: NSRange(location: 7, length: 0), at: 1)
+        text.hear("one", at: 1)
+        text.hear("one two three", at: 2)
+        XCTAssertEqual(text.snapshot(at: 3).text, "one too three")
+    }
+
+    /// Words recognition hears in place of the user's that keep few of their letters, as "two three" for "one", take
+    /// their place one for one, so the words after them still come in
+    func testWordsHeardAfterARewriteOfTheUsersWordsStillComeIn() {
+        let text = DictationText(text: "", selection: NSRange(location: 0, length: 0))
+        text.hear("one", at: 0)
+        text.select(NSRange(location: 0, length: 0), at: 1)
+        text.hear("two three", at: 1)
+        XCTAssertEqual(text.snapshot(at: 2).text, "three one")
+    }
+
+    /// Words recognition joins or splits right after the caret moved away from them must not swallow the words heard
+    /// after them, which go where the caret now is
+    func testWordsHeardAfterJoinedOrSplitOnesStillComeIn() {
+        let joined = DictationText(text: "", selection: NSRange(location: 0, length: 0))
+        joined.hear("May Wallet", at: 0)
+        joined.select(NSRange(location: 0, length: 0), at: 1)
+        joined.hear("MyWallet please", at: 1)
+        XCTAssertEqual(joined.snapshot(at: 2).text, "please May Wallet")
+
+        let split = DictationText(text: "", selection: NSRange(location: 0, length: 0))
+        split.hear("MyWallet", at: 0)
+        split.select(NSRange(location: 0, length: 0), at: 1)
+        split.hear("My Wallet please", at: 1)
+        XCTAssertEqual(split.snapshot(at: 2).text, "please MyWallet")
+    }
+
+    /// An emoji the user swaps while dictating for one that shares its first UTF-16 unit, as 😃 does 😀's, stays
+    /// whole rather than turning into a replacement character, and so does one beside it as the other goes
+    func testEmojiTheUserChangesWhileDictatingStaysWhole() {
+        let text = DictationText(text: "a😀", selection: NSRange(location: 3, length: 0))
+        text.hear("hello", at: 0)
+        XCTAssertEqual(text.snapshot(at: 1).text, "a😀 hello")
+
+        text.edit(text: "a😃 hello", selection: NSRange(location: 3, length: 0), at: 1)
+        XCTAssertEqual(text.snapshot(at: 1).text, "a😃 hello")
+        XCTAssertEqual(text.typedText, "a😃")
+
+        text.edit(text: "a😃😀 hello", selection: NSRange(location: 5, length: 0), at: 1)
+        text.edit(text: "a😀 hello", selection: NSRange(location: 1, length: 0), at: 1)
+        XCTAssertEqual(text.snapshot(at: 1).text, "a😀 hello")
+        XCTAssertEqual(text.typedText, "a😀")
+
+        let change = DictationText.findChange(from: "a😀", to: "a😃")
+        XCTAssertEqual([change.start, change.oldEnd, change.newEnd], [1, 3, 3])
+    }
+
+    /// The caret goes wherever the user puts it in what the recording heard, inside a word too, instead of jumping to
+    /// the end of the dictated text
+    func testTheCaretStaysWhereverTheUserPutsItInTheDictatedText() {
+        let text = DictationText(text: "Hey there", selection: NSRange(location: 4, length: 0))
+        text.hear("How much did", at: 0)
+        for caret in [10, 16] {
+            text.select(NSRange(location: caret, length: 0), at: 1)
+            let snapshot = text.snapshot(at: 1)
+            XCTAssertEqual(snapshot.text, "Hey How much did there")
+            XCTAssertEqual(snapshot.selection, NSRange(location: caret, length: 0))
+        }
+        text.hear("How much did I", at: 1)
+        XCTAssertEqual(text.snapshot(at: 2).text, "Hey How much did I there")
+        XCTAssertEqual(text.typedText, "Hey there")
     }
 
     /// The field doesn't glow while the user records: its lights and its rim glow once the recording is finished, while
@@ -670,7 +925,7 @@ final class AgentDictationComposerTests: XCTestCase {
     }
 
     /// Recording hands-free puts the cancelling cross in the field's leading end, which cancels when tapped and goes as
-    /// the recording ends, and the voice in the placeholder's place. No caret blinks in the field meanwhile.
+    /// the recording ends, and the voice in the placeholder's place. The caret stays, for typing beside the recording.
     @MainActor
     func testHandsFreeRecordingPutsTheCrossInTheField() async throws {
         UIView.setAnimationsEnabled(false)
@@ -708,20 +963,22 @@ final class AgentDictationComposerTests: XCTestCase {
         window.layoutIfNeeded()
         let field = composer.inputBackgroundFrame
         XCTAssertNil(composer.placeholderFrame, "The voice takes the placeholder's place")
-        XCTAssertEqual(textView.tintColor, .clear, "No caret while recording")
+        XCTAssertNotEqual(textView.tintColor, .clear, "The caret stays for typing beside the recording")
 
         let cross = try XCTUnwrap(findRecordingCancel(in: composer), "The cross shows")
         let crossFrame = cross.convert(cross.bounds, to: composer)
         XCTAssertTrue(field.insetBy(dx: -0.5, dy: -0.5).contains(crossFrame), "Inside the field")
         XCTAssertLessThan(crossFrame.midX, field.midX, "At the leading end")
         XCTAssertTrue(composer.hitTest(CGPoint(x: crossFrame.midX, y: crossFrame.midY), with: nil) === cross)
+        let voice = try XCTUnwrap(composer.hitTest(CGPoint(x: field.midX, y: field.midY), with: nil))
+        XCTAssertTrue(voice.isDescendant(of: textView), "A tap on the voice goes to the empty field, for typing")
 
         scheduler.advance(by: 1)
         controller.finish()
         for _ in 0..<200 where controller.state.phase != .idle { await Task.yield() }
         window.layoutIfNeeded()
         XCTAssertEqual(composer.textLeadingInset, AgentComposerMetrics.contentHorizontalInset)
-        XCTAssertNotEqual(textView.tintColor, .clear, "The caret is back")
+        XCTAssertNotEqual(textView.tintColor, .clear, "The caret stays")
         XCTAssertNil(findRecordingCancel(in: composer), "The cross goes with the recording")
 
         // The cross cancels
@@ -1119,6 +1376,41 @@ final class AgentDictationComposerTests: XCTestCase {
         }
     }
 
+    /// With the app's animations off a transcript goes into the field whole at once, in the text colour, even where
+    /// UIKit's animations are on, as after a relaunch
+    @MainActor
+    func testTranscriptGoesInAtOnceWhileTheAppsAnimationsAreOff() throws {
+        try useSettingsDatabase()
+        let wereAnimationsEnabled = AppStorageHelper.animations
+        AppStorageHelper.animations = false
+        UIView.setAnimationsEnabled(true)
+        defer { AppStorageHelper.animations = wereAnimationsEnabled }
+        let transcript = "Раз два три четыре пять шесть семь"
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let composer = AgentComposerView()
+        window.addSubview(composer)
+        NSLayoutConstraint.activate([
+            composer.leadingAnchor.constraint(equalTo: window.leadingAnchor),
+            composer.trailingAnchor.constraint(equalTo: window.trailingAnchor),
+            composer.bottomAnchor.constraint(equalTo: window.bottomAnchor)
+        ])
+        window.layoutIfNeeded()
+        let textView = try XCTUnwrap(descendants(of: composer).compactMap { $0 as? AgentComposerTextView }.first)
+        let textColor = try XCTUnwrap(textView.typingAttributes[.foregroundColor] as? UIColor)
+
+        composer.revealDictatedText(transcript)
+
+        XCTAssertEqual(textView.text, transcript)
+        XCTAssertTrue(textView.layer.animationKeys()?.isEmpty ?? true, "Without a fade")
+        let storage = textView.textStorage
+        storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { attributes, range, _ in
+            XCTAssertEqual(attributes[.foregroundColor] as? UIColor, textColor, "\(range) in the text colour")
+            XCTAssertNil(attributes[.shadow], "\(range) sharp")
+        }
+    }
+
     /// The recording panel shows no time: what letting go does, a hands-free recording's voice, or the recognition
     @MainActor
     func testRecordingPanelShowsNoTimer() {
@@ -1223,7 +1515,7 @@ final class AgentDictationComposerTests: XCTestCase {
     }
 
     @MainActor
-    func testHoldingDictationKeepsKeyboardFocusAndBlocksInputThroughRecognition() async throws {
+    func testHoldingDictationKeepsKeyboardFocusAndBlocksInputWhileHeld() async throws {
         let scheduler = AgentDictationTestScheduler()
         let recorder = AgentDictationTestRecorder()
         var isRecordingReady = false
@@ -1273,17 +1565,19 @@ final class AgentDictationComposerTests: XCTestCase {
 
         XCTAssertEqual(controller.state.phase, .recognizing)
         XCTAssertTrue(textView.isFirstResponder)
-        textView.insertText("Blocked while recognizing")
-        textView.deleteBackward()
-        XCTAssertEqual(composer.draftText, " ")
+        XCTAssertTrue(textView.isHidden, "The field with nothing but a space shows the recording's row in its place")
+        textView.insertText("!")
+        XCTAssertEqual(composer.draftText, " !", "Typing goes on once the finger has let go")
+        XCTAssertFalse(textView.isHidden, "What the user types shows at once, before recognition ends")
         for _ in 0..<100 where transcription == nil { await Task.yield() }
         let pendingTranscription = try XCTUnwrap(transcription)
         controller.cancel()
         pendingTranscription.resume(returning: .init(outcome: .noSpeech))
         for _ in 0..<100 { await Task.yield() }
         XCTAssertTrue(textView.isFirstResponder)
-        textView.insertText("Typing resumes")
-        XCTAssertEqual(composer.draftText, " Typing resumes")
+        XCTAssertEqual(composer.draftText, " !", "A recording that heard nothing leaves what the user typed")
+        textView.insertText(" Typing resumes")
+        XCTAssertEqual(composer.draftText, " ! Typing resumes")
     }
 
     @MainActor

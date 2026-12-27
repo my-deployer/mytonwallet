@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import UIComponents
 import WalletContext
@@ -92,8 +93,8 @@ final class AgentV2Model: AgentModel {
         coordinator.isInputBlockedByLimit
     }
 
-    /// What Contact Support among the starter hints did
-    enum StarterHintSupportRequest: Equatable {
+    /// What Contact Support did after checking the server's chats
+    enum SupportRequestOutcome: Equatable {
         case requested
         /// The chat support already has, which takes the request instead
         case opened(ApiAgentV2ThreadSummary)
@@ -153,19 +154,29 @@ final class AgentV2Model: AgentModel {
         canRequestSupport && v2Backend.hasLoadedSupportHintThreads
     }
 
-    /// Contact Support among the starter hints: the chat support has, active last, takes it, or this empty chat asks.
-    /// It waits for the server's chats; a list that fails to load drops it, as does a chat that `hasStayedOnScreen`
-    /// finds the user has left meanwhile.
-    func requestSupportFromStarterHint(hasStayedOnScreen: () -> Bool) async -> StarterHintSupportRequest {
-        guard canRequestSupportFromHint else { return .dropped }
+    func canRequestSupportFromChat(_ source: ApiAgentV2EntryPoint.SupportRequestSource) -> Bool {
+        switch source {
+        case .menu: canRequestSupport && isMenuSupportRequestVisible
+        case .starterHint: canRequestSupportFromHint && isSupportEntryPointEnabled(.agentStarterHint)
+        case .header: false
+        }
+    }
+
+    /// The chat support has, active last, takes the request, or this chat asks.
+    /// A failed list load or a change of wallet or screen drops the confirmed request.
+    func requestSupportOpeningExistingThread(
+        source: ApiAgentV2EntryPoint.SupportRequestSource,
+        isConfirmationCurrent: () -> Bool
+    ) async -> SupportRequestOutcome {
+        guard isConfirmationCurrent(), canRequestSupportFromChat(source) else { return .dropped }
         let questionCount = sentQuestionCount
         // A question the user sent meanwhile keeps the chat and drops the request, also once its answer has ended
         guard let threads = await v2Backend.loadSupportThreads(), sentQuestionCount == questionCount,
-              canRequestSupportFromHint, hasStayedOnScreen() else { return .dropped }
-        if let thread = AgentSupportRequest.findSupportThread(in: threads), thread.id != threadId {
-            return .opened(thread)
+              isConfirmationCurrent(), canRequestSupportFromChat(source) else { return .dropped }
+        if let thread = AgentSupportRequest.findSupportThread(in: threads) {
+            return thread.id == threadId ? .dropped : .opened(thread)
         }
-        return requestSupport(source: .starterHint) ? .requested : .dropped
+        return requestSupport(source: source) ? .requested : .dropped
     }
 
     var seenMessageCount: Int? {
@@ -970,6 +981,8 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
     private var statusMessageID: AgentItemID?
     private var failureCaptionIDByNativeID: [String: AgentItemID] = [:]
     private var lastHints: [AgentHint] = []
+    /// The snow suggestion follows whether the snow can fall
+    private var canFallObservation: AnyCancellable?
     /// The server's chats have loaded for the starter hint's Contact Support, which waits for them
     private(set) var hasLoadedSupportHintThreads = false
     private var supportHintThreadsTask: Task<Void, Never>?
@@ -1038,6 +1051,7 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
     func attach(to context: AgentBackendContext) {
         self.context = context
         coordinator.addObserver(self)
+        canFallObservation = AgentSnowfallView.observeCanFall { [weak self] in self?.synchronizeHints() }
         synchronizeHints(force: true)
         synchronizeMessages()
         notifyStateChanged()
@@ -1045,6 +1059,7 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
 
     func detach() {
         coordinator.removeObserver(self)
+        canFallObservation = nil
         context = nil
     }
 

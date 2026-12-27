@@ -1,16 +1,20 @@
 import type { AuthType, EnclaveSession } from '../global/types';
-import type { AnyAuth, AnyBiometricAuthClass, SimpleStorage } from './types';
+import type { AnyAuth, AnyBiometricAuthClass, AuthRecords, AuthSetup, SimpleStorage, StorageKey } from './types';
 
+import { IS_HEADLESS } from '../config';
+import { MASTER_KEY_STORAGE_KEY_PREFIX, SECRET_STORAGE_KEY_PREFIX } from './config';
+import { logDebugError } from '../util/logs';
 import { randomBytes } from '../util/random';
 import safeExec, { safeExecAsync } from '../util/safeExec';
+import { createTaskQueue } from '../util/schedulers';
 import { deriveKeyFromRandom } from './auth/deriveKey';
-import { decrypt, encrypt } from './aes';
+import { clearPasscodeFailures } from './auth/passcodeLimit';
+import { decrypt, encrypt, fingerprintEncryptedSecret } from './aes';
 import { EnclaveError } from './errors';
 
 import PasscodeAuth from './auth/PasscodeAuth';
 
-const MASTER_KEY_STORAGE_KEY_PREFIX = 'encryptedMasterKey:auth-';
-const SECRET_STORAGE_KEY_PREFIX = 'encryptedSecret#';
+const AUTH_SETUP_LOCK_NAME = 'enclave:authSetup';
 
 let isSettingUpAuth = false;
 
@@ -23,6 +27,7 @@ let BiometricAuthClass: AnyBiometricAuthClass;
  * never rebound, no writer can drop what another one registered while it was awaiting.
  */
 const auths = new Map<AuthType, AnyAuth>();
+const secretWrites = createTaskQueue(1);
 
 let resolveBiometricAuthClass: NoneToVoidFunction | undefined;
 const biometricAuthClassReady = new Promise<void>((resolve) => {
@@ -64,33 +69,22 @@ export function setupAuth(
 export async function setupAuth(
   authType: AuthType, passcodeOrIsLong?: string | boolean, usageCount?: number,
 ) {
-  // Raised before the first await, so a second caller is turned away while the storage still looks
-  // empty to it - the check below alone would let both through and both would write a master key
-  if (isSettingUpAuth) {
-    throw new EnclaveError('auth_setup_in_progress', 'Enclave: an auth setup is already in progress');
-  }
-
-  isSettingUpAuth = true;
-
-  try {
+  return runAuthSetup(async () => {
     await assertNoMasterKey();
 
     const auth = initAuth(authType);
-    const session = auth.type === 'passcode'
+    const setup = auth.type === 'passcode'
       ? await auth.setup(passcodeOrIsLong as string)
       : await auth.setup(undefined, passcodeOrIsLong as boolean, usageCount);
-    const encryptKey = auth.getKey(session.token, true);
 
-    await setupMasterKey(auth, encryptKey, randomBytes(32));
+    await storeAuth(auth, setup, randomBytes(32));
 
     // The storage held no master key, so whatever was registered before could not unlock anything
     auths.clear();
     auths.set(auth.type, auth);
 
-    return session;
-  } finally {
-    isSettingUpAuth = false;
-  }
+    return setup.session;
+  });
 }
 
 export function migrateAuth(
@@ -117,32 +111,72 @@ export async function migrateAuth(
    */
   usageCount?: number,
 ): Promise<EnclaveSession | undefined> {
-  const currentAuth = resolveAuth(currentToken);
-  const currentKek = currentAuth.getKey(currentToken);
-  const masterKeyAb = await retrieveMasterKeyAb(currentAuth, currentKek);
+  return runAuthSetup(async () => {
+    const currentAuth = resolveAuth(currentToken);
+    // Only the passcode may change itself: another session proves a different way in, and a replace would drop it
+    if (newAuthType === 'passcode' && currentAuth.type !== 'passcode' && await isAuthProvisioned('passcode')) {
+      throw new EnclaveError('wrong_auth', 'Enclave: only a passcode session changes the passcode');
+    }
 
-  const newAuth = initAuth(newAuthType);
-  const newSession = newAuth.type === 'passcode'
-    ? await newAuth.setup(passcode!)
-    : await newAuth.setup(undefined, false, usageCount);
-  const newKek = newAuth.getKey(newSession.token, true);
+    const currentKek = currentAuth.getKey(currentToken);
+    const masterKeyAb = await retrieveMasterKeyAb(currentAuth, currentKek);
 
-  await setupMasterKey(newAuth, newKek, masterKeyAb);
+    const newAuth = initAuth(newAuthType);
+    const setup = newAuth.type === 'passcode'
+      ? await newAuth.setup(passcode!)
+      : await newAuth.setup(
+        undefined,
+        false,
+        usageCount,
+        !(shouldReplace && currentAuth.type === 'passcode') && await hasWorkingPasscode(),
+      );
+    const replacedAuth = shouldReplace && currentAuth.type !== newAuth.type ? currentAuth : undefined;
+    const replacedRecords = replacedAuth && await readRecords(replacedAuth);
 
-  if (shouldReplace) {
-    if (currentAuth.type !== newAuth.type) {
-      await storage.removeItem(buildMasterKeyStorageKeyPrefix(currentAuth));
-      await currentAuth.destroy();
-      auths.delete(currentAuth.type);
-    } else {
+    await storeAuth(newAuth, setup, masterKeyAb, replacedAuth);
+
+    auths.set(newAuth.type, newAuth);
+
+    if (replacedAuth) {
+      auths.delete(replacedAuth.type);
+      await destroyRemovedAuth(replacedAuth, replacedRecords);
+    } else if (shouldReplace) {
       currentAuth.clearSession();
     }
+
+    return setup.session;
+  });
+}
+
+/**
+ * `isSettingUpAuth` is raised before the first `await`. So a second setup or change fails before it reads the storage.
+ * Two setups that run together would both find no master key and both write one. Two changes that run together would
+ * both report success, but only the later write would stay.
+ *
+ * Tabs share the storage but not the flag, so a Web Lock guards the setup between tabs. The second tab fails at once
+ * instead of waiting, because the first one can show a biometric prompt for a long time.
+ */
+async function runAuthSetup<T>(setup: () => Promise<T>) {
+  if (isSettingUpAuth) throw buildSetupInProgressError();
+
+  isSettingUpAuth = true;
+
+  try {
+    const locks = IS_HEADLESS ? undefined : navigator.locks;
+    if (!locks) return await setup();
+
+    return await locks.request(AUTH_SETUP_LOCK_NAME, { ifAvailable: true }, (lock) => {
+      if (!lock) throw buildSetupInProgressError();
+
+      return setup();
+    });
+  } finally {
+    isSettingUpAuth = false;
   }
+}
 
-  // Auths of other types stay as they are, e.g. biometric survives a passcode change
-  auths.set(newAuth.type, newAuth);
-
-  return newSession;
+function buildSetupInProgressError() {
+  return new EnclaveError('auth_setup_in_progress', 'Enclave: an auth setup is already in progress');
 }
 
 function initAuth(authType: AuthType) {
@@ -194,9 +228,27 @@ export async function authorizeOrThrow(
   const auth = await restoreAuth(authType);
   if (!auth) throw new EnclaveError('auth_not_configured', `Enclave: no ${authType} auth is configured`);
 
-  return auth.type === 'passcode'
-    ? auth.authorize(isLong!, passcode!, usageCount)
-    : auth.authorize(isLong, undefined, usageCount);
+  const repair = storage.pendingRepair?.keys.size ? storage.pendingRepair : undefined;
+  const reads = repair ? (usageCount ?? 1) + 1 : usageCount;
+  const session = auth.type === 'passcode'
+    ? await auth.authorize(isLong!, passcode!, reads)
+    : await auth.authorize(isLong, undefined, reads, await hasWorkingPasscode());
+
+  if (repair) {
+    try {
+      const masterKey = await retrieveMasterKey(auth, session.token);
+      await secretWrites.run(() => repair.verify((value) => decrypt(value, masterKey)));
+    } catch {
+      logDebugError('Enclave: could not verify the repaired wallet');
+    }
+  }
+
+  return session;
+}
+
+// Biometric key material that cannot leave this Mac is safe to keep only where a passcode still opens the master key
+async function hasWorkingPasscode() {
+  return await isAuthProvisioned('passcode') && PasscodeAuth.opensMasterKey(storage);
 }
 
 /**
@@ -235,15 +287,14 @@ export async function hasStoredSecrets() {
 }
 
 /**
- * Storage outlives the in-memory auth instances: `setAuths` builds them from `authTypes`, which is UI
- * state and can be absent while the Enclave is configured on disk - after an interrupted migration, or a
- * lost cache. Authorizing has to work in exactly that state, so it rebuilds the instance and registers
- * it, which is what the later `resolveAuth` of the issued token looks up.
+ * The storage, not the registry, decides whether an auth can authorize. `setAuths` registers auths from
+ * `authTypes`, which is UI state saved seconds after the storage changes. So it can register an auth whose
+ * copy of the master key is gone: that auth gets no session and shows no prompt, and stays registered so
+ * that removing it again still revokes what it keeps outside the storage. `authTypes` can also lack an auth
+ * the storage holds - after an interrupted migration, or a lost cache. Then the instance is built and
+ * registered here, which is what the later `resolveAuth` of the issued token looks up.
  */
 async function restoreAuth(authType: AuthType) {
-  const existing = auths.get(authType);
-  if (existing) return existing;
-
   if (!await isAuthProvisioned(authType)) return undefined;
 
   if (authType === 'biometric') {
@@ -291,9 +342,28 @@ export async function sign(id: string, data: Buffer, token: string) {
   throw new Error('Enclave: sign() is not yet implemented');
 }
 
-async function setupMasterKey(auth: AnyAuth, kek: CryptoKey, masterKeyAb: ArrayBuffer) {
-  const encryptedMasterKey = await encrypt(masterKeyAb, kek);
-  await storage.setItem(buildMasterKeyStorageKeyPrefix(auth), encryptedMasterKey);
+/**
+ * The records of `auth`, its wrapped master key and the removal of `replacedAuth` go in one `setItems` call.
+ * If this write fails, the storage stays as it was, but a Telegram setup has already replaced the token in Telegram.
+ */
+async function storeAuth(
+  auth: AnyAuth, { session, entries }: AuthSetup, masterKeyAb: ArrayBuffer, replacedAuth?: AnyAuth,
+) {
+  try {
+    const encryptedMasterKey = await encrypt(masterKeyAb, auth.getKey(session.token, true));
+    await storage.setItems([
+      ...entries,
+      [buildMasterKeyStorageKeyPrefix(auth), encryptedMasterKey],
+      ...(replacedAuth ? buildRemovalEntries(replacedAuth) : []),
+    ]);
+  } catch (err) {
+    auth.clearSession();
+    throw err;
+  }
+
+  if (auth.type === 'passcode') {
+    await clearPasscodeFailures();
+  }
 }
 
 async function retrieveMasterKey(auth: AnyAuth, token: string) {
@@ -309,11 +379,18 @@ async function retrieveMasterKeyAb(auth: AnyAuth, kek: CryptoKey) {
     throw new EnclaveError('master_key_missing', `Enclave: no master key for the ${auth.type} auth`);
   }
 
-  return decrypt(encryptedMasterKey, kek, true);
+  const masterKeyAb = await decrypt(encryptedMasterKey, kek, true);
+  if (auth.type === 'passcode') await auth.recordOpensMasterKey();
+
+  return masterKeyAb;
 }
 
 function buildMasterKeyStorageKeyPrefix(auth: AnyAuth) {
   return `${MASTER_KEY_STORAGE_KEY_PREFIX}${auth.type}` as const;
+}
+
+function buildSecretStorageKey(id: string) {
+  return `${SECRET_STORAGE_KEY_PREFIX}${id}` as const;
 }
 
 /**
@@ -341,32 +418,114 @@ export async function exportSecret(id: string, token: string) {
   return secret;
 }
 
+/**
+ * Reads several secrets for one use of the session: the master key is opened once and every secret is
+ * decrypted with it. A storage migration reads every account it upgrades this way, so the authorization
+ * that hands it a token needs no budget sized to the accounts. An id with no secret stored, or with one
+ * that does not decrypt or waits for the check after a repair, is left out of the result rather than failing the others.
+ */
+export async function exportSecrets(ids: string[], token: string) {
+  const auth = resolveAuth(token);
+  const masterKey = await retrieveMasterKey(auth, token);
+  const secrets: Record<string, string> = {};
+
+  for (const id of ids) {
+    const encryptedSecret = await readAvailableSecret(id);
+    if (!encryptedSecret) continue;
+
+    try {
+      secrets[id] = await decrypt(encryptedSecret, masterKey);
+    } catch (err) {
+      logDebugError('exportSecrets: damaged secret', id, err);
+    }
+  }
+
+  return secrets;
+}
+
 export async function duplicateSecret(fromId: string, toId: string) {
   const encryptedSecret = await loadEncryptedSecret(fromId);
 
   await storeEncryptedSecret(toId, encryptedSecret);
 }
 
-export function removeSecret(id: string) {
-  return storage.removeItem(`${SECRET_STORAGE_KEY_PREFIX}${id}`);
+export async function getSecretFingerprint(id: string) {
+  const encryptedSecret = await storage.getItem(buildSecretStorageKey(id));
+  return encryptedSecret ? fingerprintEncryptedSecret(encryptedSecret) : undefined;
 }
 
-export async function removeAuth(authType: AuthType) {
+/**
+ * `secretWrites` runs the check and the removal in one step, and every save of a secret waits for this step.
+ * So the removal never takes a secret that was saved after the check.
+ */
+export function removeSecretIfStored(id: string, fingerprint: string) {
+  return secretWrites.run(async () => {
+    const storageKey = buildSecretStorageKey(id);
+    const encryptedSecret = await storage.getItem(storageKey);
+    if (encryptedSecret && await fingerprintEncryptedSecret(encryptedSecret) === fingerprint) {
+      await storage.removeItem(storageKey);
+    }
+  });
+}
+
+// Taking a way in away changes how the wallet is protected, so it needs a live session like reading a secret
+export async function removeAuth(authType: AuthType, token: string) {
+  // The session must prove a way in that stays, or a user who forgot it would remove the one they still have
+  if (getTokenAuthType(token) === authType) {
+    throw new EnclaveError('wrong_auth', 'Enclave: an auth is removed only with a session of another auth');
+  }
+
+  const remainingAuth = resolveAuth(token);
+  // A passcode change that an older build cut short left a passcode that checks out but no longer opens the master key
+  await retrieveMasterKeyAb(remainingAuth, remainingAuth.getKey(token));
+
   const auth = auths.get(authType);
   if (!auth) return;
 
-  await auth.destroy();
-  await storage.removeItem(buildMasterKeyStorageKeyPrefix(auth));
-
+  const records = await readRecords(auth);
+  await storage.setItems(buildRemovalEntries(auth));
   auths.delete(authType);
+
+  await destroyRemovedAuth(auth, records);
 }
 
-/** Resets the entire enclave, destroying all auth methods and secrets */
-export async function reset() {
-  await Promise.all([...auths.values()].map((auth) => auth.destroy()));
-  auths.clear();
+// What an auth keeps outside the storage is found through its records, which are gone by the time it is destroyed
+async function readRecords(auth: AnyAuth): Promise<AuthRecords> {
+  const values = await Promise.all(auth.storageKeys.map((key) => storage.getItem(key)));
 
-  await storage.clear();
+  return Object.fromEntries(auth.storageKeys.map((key, i) => [key, values[i]]));
+}
+
+function buildRemovalEntries(auth: AnyAuth): [StorageKey, undefined][] {
+  return [buildMasterKeyStorageKeyPrefix(auth), ...auth.storageKeys].map((key) => [key, undefined]);
+}
+
+/**
+ * What a removed auth keeps outside the storage cannot unlock anything without its records in the storage.
+ * So a failed revoke is only logged, and the removal stays.
+ */
+async function destroyRemovedAuth(auth: AnyAuth, records: AuthRecords | undefined) {
+  try {
+    await auth.destroy(records);
+  } catch (err) {
+    logDebugError('Enclave: revoke a removed auth', err);
+  }
+}
+
+/**
+ * Resets the entire enclave, destroying all auth methods and secrets.
+ * If the storage cannot be cleared, every auth stays as it was.
+ */
+export async function reset() {
+  const removed = await Promise.all([...auths.values()].map(async (auth) => [auth, await readRecords(auth)] as const));
+  await secretWrites.run(() => storage.clear());
+
+  // Telegram may never answer its prompt. The app must be able to clear its cache as soon as the keys are gone.
+  for (const [auth, records] of removed) {
+    void destroyRemovedAuth(auth, records);
+  }
+
+  auths.clear();
 }
 
 async function retrieveSecret(id: string, token: string) {
@@ -377,12 +536,17 @@ async function retrieveSecret(id: string, token: string) {
 }
 
 function storeEncryptedSecret(id: string, encryptedSecret: string) {
-  return storage.setItem(`${SECRET_STORAGE_KEY_PREFIX}${id}`, encryptedSecret);
+  return secretWrites.run(() => storage.setItem(buildSecretStorageKey(id), encryptedSecret));
 }
 
 async function loadEncryptedSecret(id: string) {
-  const encryptedSecret = await storage.getItem(`${SECRET_STORAGE_KEY_PREFIX}${id}`);
+  const encryptedSecret = await readAvailableSecret(id);
   if (!encryptedSecret) throw new EnclaveError('secret_missing', `Enclave: no secret for ${id}`);
 
   return encryptedSecret;
+}
+
+async function readAvailableSecret(id: string) {
+  const key = buildSecretStorageKey(id);
+  return storage.pendingRepair?.keys.has(key) ? undefined : storage.getItem(key);
 }

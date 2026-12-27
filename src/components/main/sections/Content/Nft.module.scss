@@ -188,7 +188,9 @@ $gapSize: 0.5rem;
   aspect-ratio: 1;
   width: 100%;
   max-width: 100%;
-  border-radius: var(--border-radius-normal);
+  border-radius: var(--border-radius-media);
+
+  corner-shape: squircle;
 }
 
 .imageWrapper {
@@ -242,12 +244,14 @@ $gapSize: 0.5rem;
 
   width: 100%;
   height: 100%;
-  border-radius: var(--border-radius-normal);
+  border-radius: var(--border-radius-media);
 
   object-fit: cover;
   filter: brightness(1);
 
   transition: filter 300ms, transform 300ms, opacity 300ms !important;
+
+  corner-shape: squircle;
 
   // Safari blinks what is drawn over the image, such as the menu button, when the image starts scaling on hover, unless
   // their layers exist beforehand. Other engines do not, and there a layer per tile only adds compositing work to every

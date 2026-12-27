@@ -1,7 +1,6 @@
 
 import Foundation
 import SwiftUI
-import WalletContext
 
 /// FB18199844
 ///
@@ -21,18 +20,19 @@ extension View {
     @ViewBuilder
     public func touchGesture(_ binding: Binding<Bool>) -> some View {
         if #available(iOS 18, *) {
+            let cancel = {
+                guard binding.wrappedValue else { return }
+                withTransaction(Transaction(animation: nil)) { binding.wrappedValue = false }
+            }
             self.gesture(
                 TouchGesture(
                     onBegan: { binding.wrappedValue = true },
                     onChanged: { _ in },
                     onEnded: { binding.wrappedValue = false },
-                    onCancelled: {
-                        var t = Transaction()
-                        t.animation = nil
-                        withTransaction(t) { binding.wrappedValue = false }
-                    }
+                    onCancelled: cancel
                 )
             )
+            .onDisappear(perform: cancel)
         } else {
             self.simultaneousGesture(
                 DragGesture(minimumDistance: 0)
@@ -69,24 +69,33 @@ struct TouchGesture: UIGestureRecognizerRepresentable {
     }
     
     func handleUIGestureRecognizerAction(_ gestureRecognizer: UILongPressGestureRecognizer, context: Context) {
+        let coordinator = context.coordinator
         switch gestureRecognizer.state {
         case .began:
+            coordinator.pendingCancellation = nil
             onBegan()
             onChanged(gestureRecognizer)
-            context.coordinator.gestureStart = gestureRecognizer.location(in: nil)
+            coordinator.gestureStart = gestureRecognizer.location(in: nil)
         case .changed:
             onChanged(gestureRecognizer)
             let position = gestureRecognizer.location(in: nil)
-            if let gestureStart = context.coordinator.gestureStart {
+            if let gestureStart = coordinator.gestureStart {
                 let translation = abs(position.x - gestureStart.x) + abs(position.y - gestureStart.y)
                 if translation > 16 {
                     gestureRecognizer.state = .cancelled
                 }
             }
         case .ended:
+            coordinator.pendingCancellation = nil
             onEnded()
         case .cancelled:
-            onCancelled()
+            // SwiftUI can cancel during a view update. A new press or teardown invalidates the queued reset.
+            coordinator.pendingCancellation = onCancelled
+            DispatchQueue.main.async { [weak coordinator] in
+                let cancel = coordinator?.pendingCancellation
+                coordinator?.pendingCancellation = nil
+                cancel?()
+            }
         default:
             break
         }
@@ -103,6 +112,7 @@ struct TouchGesture: UIGestureRecognizerRepresentable {
     class Coordinator: NSObject, UIGestureRecognizerDelegate {
         
         var gestureStart: CGPoint?
+        var pendingCancellation: (() -> Void)?
         
         // Key method for simultaneous recognition with ScrollView
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {

@@ -1,6 +1,9 @@
 import { getGlobal } from '../global';
 
 import { ANIMATION_LEVEL_MIN } from '../config';
+import { getClipBorderRadius } from './clipCornerRadius';
+
+type SlideTiming = number | ReturnType<typeof getSlideTiming>;
 
 // Larger than half of any capsule height, so the clip keeps the fully rounded ends at every width
 const CAPSULE_CLIP_RADIUS = '6.25rem';
@@ -11,16 +14,16 @@ const CAPSULE_CLIP_RADIUS = '6.25rem';
 
 // A lower height starts with a negative bottom inset, which keeps the old height visible and then cuts it away
 export function animateHeightReveal(
-  element: HTMLElement, fromHeight: number, toHeight: number, duration?: number, measuredBorderRadius?: string,
+  element: HTMLElement, fromHeight: number, toHeight: number, timing?: SlideTiming, measuredBorderRadius?: string,
 ) {
   if (getIsAnimationDisabled()) return;
 
-  const borderRadius = measuredBorderRadius ?? getComputedStyle(element).borderRadius;
+  const borderRadius = measuredBorderRadius ?? getClipBorderRadius(getComputedStyle(element));
 
   element.animate([
     { clipPath: `inset(0 0 ${toHeight - fromHeight}px round ${borderRadius})` },
     { clipPath: `inset(0 round ${borderRadius})` },
-  ], getTiming(element, duration));
+  ], getTiming(element, timing));
 }
 
 export function animateFadeIn(element: HTMLElement) {
@@ -41,14 +44,14 @@ export function animateContentShift(element: HTMLElement, scrollContainerSelecto
 }
 
 // The element has already moved to its new position, and it starts `x` and `y` pixels away from it
-export function animateShift(element: HTMLElement, x: number, y: number, duration?: number, easing?: string) {
+export function animateShift(element: HTMLElement, x: number, y: number, timing?: SlideTiming, easing?: string) {
   if (getIsAnimationDisabled()) return;
 
   element.animate([
     { transform: `translate(${x}px, ${y}px)` },
     { transform: 'none' },
   ], {
-    ...getTiming(element, duration),
+    ...getTiming(element, timing),
     ...(easing && { easing }),
     // A shift that starts while another one runs continues from where the element is, without a jump
     composite: 'add',
@@ -95,10 +98,10 @@ function getIsAnimationDisabled() {
   return getGlobal().settings.animationLevel === ANIMATION_LEVEL_MIN;
 }
 
-// Without `duration`, the timing comes from `--slide-transition`. Reading it measures the element,
-// so a caller in the mutation phase (a layout effect) passes `duration`.
-function getTiming(element: HTMLElement, duration?: number) {
-  return duration ? { duration, easing: 'ease' } : getSlideTiming(element);
+// A caller in the mutation phase passes a duration or the timing read in the measure phase.
+function getTiming(element: HTMLElement, timing?: SlideTiming) {
+  if (typeof timing === 'object') return timing;
+  return timing ? { duration: timing, easing: 'ease' } : getSlideTiming(element);
 }
 
 function buildCapsuleClipPath(startInset: number, endInset: number, isRtl?: boolean) {
@@ -108,7 +111,7 @@ function buildCapsuleClipPath(startInset: number, endInset: number, isRtl?: bool
 }
 
 // Platforms override `--slide-transition`, so the timing is read from it rather than hardcoded
-function getSlideTiming(element: HTMLElement) {
+export function getSlideTiming(element: HTMLElement) {
   const value = getComputedStyle(element).getPropertyValue('--slide-transition').trim();
 
   return {

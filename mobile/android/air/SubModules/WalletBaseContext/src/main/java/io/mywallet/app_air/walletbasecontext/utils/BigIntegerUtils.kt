@@ -1,5 +1,6 @@
 package io.mywallet.app_air.walletbasecontext.utils
 
+import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.models.MBaseCurrency
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -13,6 +14,10 @@ const val decimalSeparator = '.'
 // (U+2009) at just 0.06em, while U+2006 renders ~0.167em consistently in all fonts.
 @Suppress("PropertyName")
 const val thinSpace = '\u2006'
+
+// In right-to-left text the digit groups around U+2006 swap places, while a no-break space keeps the number whole
+val groupingSeparator: Char
+    get() = if (LocaleController.isRTL) NBSP.first() else thinSpace
 
 @Suppress("PropertyName")
 const val signSpace = '\u200A'

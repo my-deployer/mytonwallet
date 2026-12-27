@@ -36,6 +36,8 @@ interface IHomeAssetsCell {
 
     val isDraggingCollectible: Boolean
 
+    val isShowingCollectibles: Boolean get() = false
+
     val isInDragMode: Boolean
     val isInSelectionMode: Boolean
     fun startSorting()

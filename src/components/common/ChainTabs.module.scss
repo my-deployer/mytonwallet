@@ -1,0 +1,79 @@
+@use "sass:map";
+
+@use "../../styles/mixins";
+
+.tabs {
+  --tab-gap-size: 0;
+
+  flex-grow: 0;
+  align-items: center;
+  align-self: center;
+  justify-content: safe center !important;
+
+  width: fit-content;
+  max-width: calc(100% - 2rem);
+  height: 2.125rem;
+  margin: 0 auto 0.5rem;
+  padding: 0.1875rem;
+  border-radius: 6.25rem;
+
+  background-color: var(--color-background-first);
+}
+
+.tabsOverlay {
+  --tab-gap-size: 0;
+  --tab-tap-inset: 0;
+
+  top: 0.1875rem;
+
+  align-items: center;
+  justify-content: safe center !important;
+
+  min-width: 100%;
+  padding: 0 0.1875rem;
+
+  background-color: var(--color-activity-blue-background) !important;
+
+  @include mixins.transition('background-color 200ms, clip-path var(--slide-transition)', !important);
+
+  @include mixins.byChainClass() using ($variables) {
+    background-color: map.get($variables, tabBackground) !important;
+  }
+}
+
+.tab {
+  position: relative;
+  flex-grow: 0 !important;
+
+  @include mixins.byChainClass() using ($variables) {
+    &:global(.current-tab) {
+      color: map.get($variables, tabColor);
+    }
+  }
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: var(--tab-tap-inset, -0.1875rem 0);
+  }
+}
+
+.tabs.tabsOnArtwork {
+  grid-column: 2;
+
+  max-width: 100%;
+  margin: 0;
+
+  color: #FFFFFF;
+
+  background-color: rgba(0, 0, 0, 0.16);
+}
+
+.tabsOverlay.tabsOverlayOnArtwork {
+  color: #FFFFFF;
+  background-color: rgba(255, 255, 255, 0.16) !important;
+}
+
+.tab.tabOnArtwork {
+  --tab-hover-color: currentColor;
+}

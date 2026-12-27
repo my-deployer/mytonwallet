@@ -31,7 +31,7 @@ struct UniversalSearchAppEntryTests {
         })
         let presentation = presenter.presentation(
             for: UniversalSearchResultSnapshot(
-                query: UniversalSearchQuery("wallet"), hits: hits, totalHitCount: hits.count,
+                query: UniversalSearchQuery("wallet"), hits: hits,
                 corpusRevision: 1, rankingPolicyVersion: "test", generatedAt: Date()
             ),
             context: UniversalSearchContext(scopeID: "test", network: "mainnet", localeIdentifier: "en")
@@ -81,7 +81,7 @@ struct UniversalSearchAppEntryTests {
         #expect(ids.contains("action:fund"))
         #expect(ids.contains("setting:appearance"))
         #expect(ids.isDisjoint(with: [
-            "action:send", "action:swap", "action:earn", "action:buy-with-card", "action:sell",
+            "action:send", "action:swap", "action:earn", "action:buyWithCard", "action:sell",
             "setting:dapps", "setting:wallet-versions", "setting:security", "setting:subwallets",
         ]))
         let enabled = UniversalSearchAppEntries.available(in: .init(

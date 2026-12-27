@@ -132,6 +132,22 @@ describe('preserveActivityStatusProgress', () => {
     });
   });
 
+  it('hides a swap another took over, also one the feed already shows', () => {
+    const cex = {
+      payinAddress: 'deposit', payoutAddress: 'destination', transactionId: 'provider-id', status: 'waiting' as const,
+    };
+    const shown = projectSwapActivities([], [swapActivity({ status: 'pendingTrusted', cex })], {
+      fromTime: 0, toTime: NOW,
+    });
+    expect(hiddenIds(shown)).toEqual([]);
+
+    // The route's new swap took the hop over, and the row of the given-up one comes again with the flag
+    const update = reconcileActivityUpdate(shown, [swapActivity({ status: 'pendingTrusted', cex, isReplaced: true })]);
+
+    expect(hiddenIds(update.upsert)).toEqual([shown[0].id]);
+    expect(hiddenIds(update.confirmedActivities)).toEqual([shown[0].id]);
+  });
+
   it('preserves existing transaction ETA when incoming REST activity has no ETA and status is not older', () => {
     const existing = transactionActivity({ etaSeconds: 600, status: 'pending' });
     const incoming = transactionActivity({ etaSeconds: undefined, status: 'pending' });
@@ -1109,7 +1125,9 @@ describe('Near Intents perps deposits', () => {
   });
 
   it('keeps the swap of the deposit when the chain transaction replaces the local row', () => {
-    const perpsDeposit = { swapId: 'swap-1', depositAddress: 'UQDeposit' };
+    const perpsDeposit = {
+      source: 'nearIntents' as const, swapId: 'swap-1', depositAddress: 'UQDeposit', status: 'pending' as const,
+    };
     const local = transactionActivity({
       id: `${hash}:0:local`,
       type: 'perps_deposit',
@@ -1129,6 +1147,10 @@ describe('Near Intents perps deposits', () => {
     const result = reconcileActivityUpdate([local], [confirmed], []);
 
     expect(result.confirmedActivities[0].extra).toEqual({ queryId: '7', perpsDeposit });
+    const settled = { ...confirmed, extra: { perpsDeposit: { ...perpsDeposit, status: 'refunded' as const } } };
+    expect(preserveActivityStatusProgress(settled, confirmed)).toMatchObject({
+      type: 'perps_deposit', status: 'failed', extra: { perpsDeposit: { status: 'refunded' } },
+    });
   });
 
   describe('kept by the backend as a swap', () => {
@@ -1157,7 +1179,11 @@ describe('Near Intents perps deposits', () => {
     });
     const confirmed = transactionActivity({ id: hash, isIncoming: false, status: 'completed' });
     const pendingDeposit = {
-      backendSwapId: '4242', swapId: 'a16d2003', depositAddress: '0xDepositAddress', status: 'pending' as const,
+      backendSwapId: '4242',
+      source: 'nearIntents' as const,
+      swapId: 'a16d2003',
+      depositAddress: '0xDepositAddress',
+      status: 'pending' as const,
     };
 
     it('stays the deposit activity, and its swap never shows', () => {
@@ -1170,7 +1196,8 @@ describe('Near Intents perps deposits', () => {
     });
 
     it('is followed from the moment its swap arrives, on a transfer that so far only named the exchange', () => {
-      const sent = { ...local, extra: { perpsDeposit: { swapId: 'a16d2003', depositAddress: '0xDepositAddress' } } };
+      const perpsDeposit = { source: 'nearIntents' as const, swapId: 'a16d2003', depositAddress: '0xDepositAddress' };
+      const sent = { ...local, extra: { perpsDeposit } };
 
       const result = reconcileActivityUpdate([sent], [depositSwap], []);
 
@@ -1192,7 +1219,9 @@ describe('Near Intents perps deposits', () => {
       const named = {
         ...confirmed,
         type: 'perps_deposit' as const,
-        extra: { perpsDeposit: { swapId: 'a16d2003', depositAddress: '0xDepositAddress' } },
+        extra: {
+          perpsDeposit: { source: 'nearIntents' as const, swapId: 'a16d2003', depositAddress: '0xDepositAddress' },
+        },
       };
 
       const result = reconcileActivityUpdate([followed], [named], []);

@@ -69,10 +69,10 @@ export function openWalletConnectPage(connector: TonConnect, walletInfo: WalletI
   }
 }
 
-export async function handleTonConnectButtonClick(tonConnect: TonConnect, mwWalletInfo: WalletInfoRemote) {
+export async function handleTonConnectButtonClick(tonConnect: TonConnect, mywalletInfo: WalletInfoRemote) {
   if (tonConnect.connected) await tonConnect.disconnect();
 
-  openWalletConnectPage(tonConnect, mwWalletInfo);
+  openWalletConnectPage(tonConnect, mywalletInfo);
 }
 
 export async function sendTransaction(tonConnect: TonConnect, options: SendTxOptions) {

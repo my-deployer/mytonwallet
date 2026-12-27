@@ -12,8 +12,10 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
 import android.graphics.Shader
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import io.mywallet.app_air.uicomponents.AnimationConstants
@@ -55,11 +57,58 @@ class WGradientMaskView(child: View) : FrameLayout(child.context) {
             updateAnimationState(animated = false)
         }
 
+    /** Keeps the shimmer as it is, neither moving nor starting nor stopping, while the view itself moves */
+    var isHeld: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value) {
+                animator.pause()
+            } else {
+                animator.resume()
+                updateAnimationState(animated = true)
+            }
+        }
+
+    // A neighbouring tab can stay attached and shown while outside the window
+    private val visibleRect = Rect()
+    private val visibilityListener = ViewTreeObserver.OnPreDrawListener {
+        if (isLoading && isAnimationAllowed && !isHeld) updateVisibility(animated = false)
+        true
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        updateAnimationState(animated = false)
+    }
+
+    override fun onDetachedFromWindow() {
+        onDestroy()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != VISIBLE) stopMasking(animated = false)
+    }
+
     private fun updateAnimationState(animated: Boolean) {
+        if (!isAttachedToWindow) return
+        viewTreeObserver.removeOnPreDrawListener(visibilityListener)
+        if (isHeld) return
         if (isLoading && isAnimationAllowed) {
+            viewTreeObserver.addOnPreDrawListener(visibilityListener)
+            updateVisibility(animated)
+        } else {
+            stopMasking(animated && isAnimationAllowed)
+        }
+    }
+
+    private fun updateVisibility(animated: Boolean) {
+        if (windowVisibility == VISIBLE && isShown && getGlobalVisibleRect(visibleRect)) {
             startMasking(animated)
         } else {
-            stopMasking(animated)
+            stopMasking(animated = false)
         }
     }
 
@@ -77,10 +126,15 @@ class WGradientMaskView(child: View) : FrameLayout(child.context) {
 
     private var linearGradient: LinearGradient? = null
     private val gradientMatrix = Matrix()
-    private val maskPaint = Paint().apply {
+    private val gradientPaint = Paint().apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+    }
+    private val contentFadePaint = Paint().apply {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
     }
-    private val gradientPaint = Paint()
+    private val addLayerPaint = Paint().apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+    }
     private var isAnimating = false
     private var fadeAlpha = 0f
     private var fadeAnimator: ValueAnimator? = null
@@ -110,7 +164,7 @@ class WGradientMaskView(child: View) : FrameLayout(child.context) {
             gradientColors,
             positions,
             Shader.TileMode.MIRROR
-        )
+        ).apply { setLocalMatrix(gradientMatrix) }
 
         gradientPaint.shader = linearGradient
     }
@@ -124,14 +178,7 @@ class WGradientMaskView(child: View) : FrameLayout(child.context) {
     private var isFadingOut = false
 
     private fun startMasking(animated: Boolean) {
-        if (isAnimating && !isFadingOut) {
-            if (!animated && fadeAlpha < 1f) {
-                cancelFade()
-                fadeAlpha = 1f
-                invalidate()
-            }
-            return
-        }
+        if (isAnimating && !isFadingOut) return
         isAnimating = true
         isFadingOut = false
         updateGradient()
@@ -199,36 +246,33 @@ class WGradientMaskView(child: View) : FrameLayout(child.context) {
             return
         }
 
-        // Draw main content
-        if (fadeAlpha < 1) {
-            val previousAlpha = alpha
-            alpha = 1 - fadeAlpha
-            super.dispatchDraw(canvas)
-            alpha = previousAlpha
-        }
-
         val child = getChildAt(0)
         val left = -_additionalWidth
         val top = -child.height.toFloat()
         val right = (width + _additionalWidth)
         val bottom = (height + child.height).toFloat()
 
+        val gradientAlpha = (255 * fadeAlpha).toInt()
         val saveCount = canvas.saveLayer(left, top, right, bottom, null)
         try {
-            gradientPaint.alpha = (255 * fadeAlpha).toInt()
-            canvas.drawRect(left, top, right, bottom, gradientPaint)
-
-            val childSave = canvas.saveLayer(left, top, right, bottom, maskPaint)
             super.dispatchDraw(canvas)
-            canvas.restoreToCount(childSave)
+            if (gradientAlpha < 255) {
+                // The content fades out under the gradient that fades in. The two add up: drawn over
+                // each other, they would dim the content below the gradient halfway
+                contentFadePaint.alpha = 255 - gradientAlpha
+                canvas.drawRect(left, top, right, bottom, contentFadePaint)
+                canvas.saveLayer(left, top, right, bottom, addLayerPaint)
+                super.dispatchDraw(canvas)
+            }
+            gradientPaint.alpha = gradientAlpha
+            canvas.drawRect(left, top, right, bottom, gradientPaint)
         } finally {
             canvas.restoreToCount(saveCount)
         }
     }
 
     fun onDestroy() {
-        animator.cancel()
-        fadeAnimator?.cancel()
-        fadeAnimator = null
+        viewTreeObserver.removeOnPreDrawListener(visibilityListener)
+        stopMasking(animated = false)
     }
 }

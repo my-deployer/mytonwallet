@@ -3,7 +3,7 @@ package io.mywallet.app_air.walletcore.models
 import io.mywallet.app_air.walletcore.TON_USDT_TOKEN_ID
 import io.mywallet.app_air.walletcore.api.ArgumentsBuilder
 import io.mywallet.app_air.walletcore.models.MintCardPaymentToken.USDT
-import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
+import io.mywallet.app_air.walletcore.moshi.ApiMyWalletCardType
 import io.mywallet.app_air.walletcore.moshi.ApiTokenWithPrice
 import io.mywallet.app_air.walletcore.moshi.MApiAnyDisplayError
 import io.mywallet.app_air.walletcore.moshi.MApiCheckTransactionDraftResult
@@ -75,13 +75,13 @@ class MCardsInfoTest {
         val json =
             """{"gold":{"all":10,"notMinted":5,"price":1.250000001,"paymentTokenId":"ton:native"}}"""
         val card =
-            checkNotNull(MCardsInfo.fromJson(JSONObject(json))?.get(ApiMwCardType.GOLD))
+            checkNotNull(MCardsInfo.fromJson(JSONObject(json))?.get(ApiMyWalletCardType.GOLD))
         val gram = token("ton:native", "GRAM", 9)
         val payment = payment(card)
         assertEquals(BigInteger.valueOf(1_250_000_001L), payment.amount)
         assertEquals(BigInteger.valueOf(1_265_000_001L), payment.requiredTonBalance)
         assertEquals("1.250000001 GRAM", payment.priceText)
-        val options = payment.transferOptions("0-mainnet", ApiMwCardType.GOLD, "")
+        val options = payment.transferOptions("0-mainnet", ApiMyWalletCardType.GOLD, "")
         val args = ArgumentsBuilder(MoshiBuilder.build())
             .jsObject(options, MApiSubmitTransferOptions::class.java)
             .build()
@@ -106,7 +106,7 @@ class MCardsInfoTest {
         )) {
             val json = """{"gold":{"all":10,"notMinted":5,"price":1.25,$fields}}"""
             val card =
-                checkNotNull(MCardsInfo.fromJson(JSONObject(json))?.get(ApiMwCardType.GOLD))
+                checkNotNull(MCardsInfo.fromJson(JSONObject(json))?.get(ApiMyWalletCardType.GOLD))
             assertNull(fields, card.paymentToken)
         }
     }
@@ -138,7 +138,7 @@ class MCardsInfoTest {
         assertEquals(TON_USDT_TOKEN_ID, usdt.token.tokenId)
         assertEquals(
             USDT_ADDRESS,
-            usdt.transferOptions("0-mainnet", ApiMwCardType.GOLD, "token").tokenAddress
+            usdt.transferOptions("0-mainnet", ApiMyWalletCardType.GOLD, "token").tokenAddress
         )
         assertEquals(BigInteger.valueOf(33_000_000L), usdt.requiredTonBalance)
         assertEquals("1\u2006799 USD₮", usdt.priceText)
@@ -182,7 +182,7 @@ class MCardsInfoTest {
     private fun goldCard(price: Double, tokenAddressJson: String?): MCardInfo {
         val tokenAddressField = tokenAddressJson?.let { ""","tokenAddress":$it""" } ?: ""
         val json = """{"gold":{"all":10,"notMinted":5,"price":$price$tokenAddressField}}"""
-        return checkNotNull(MCardsInfo.fromJson(JSONObject(json))?.get(ApiMwCardType.GOLD))
+        return checkNotNull(MCardsInfo.fromJson(JSONObject(json))?.get(ApiMyWalletCardType.GOLD))
     }
 
     private fun payment(cardInfo: MCardInfo): MintCardPayment<ApiTokenWithPrice> {
@@ -249,11 +249,11 @@ class MCardsInfoTest {
         val usdt = payment(goldCard(price = 19.99, tokenAddressJson = "\"$USDT_ADDRESS\""))
         val options = usdt.transferOptions(
             "0-mainnet",
-            ApiMwCardType.GOLD,
+            ApiMyWalletCardType.GOLD,
             "token",
             MintCardGaslessStep.SubmitGasless(availableDiesel, gaslessFee)
         )
-        assertEquals(ApiMwCardType.GOLD, options.mintCardType)
+        assertEquals(ApiMyWalletCardType.GOLD, options.mintCardType)
         assertEquals(USDT_ADDRESS, options.tokenAddress)
         assertEquals(BigInteger.valueOf(19_990_000), options.amount)
         assertEquals(BigInteger.valueOf(30_000), options.dieselAmount)

@@ -1,16 +1,16 @@
 import type { StorageKey } from '../storages/types';
 import type { ApiAccountAny, ApiNetwork, OnApiUpdate } from '../types';
 
-import { IS_AIR_APP, IS_EXTENSION, IS_GRAM_WALLET } from '../../config';
+import { IS_AIR_APP, IS_EXTENSION, IS_GRAMWALLET } from '../../config';
 import { parseAccountId } from '../../util/account';
 import { omit } from '../../util/iteratees';
 import { storage } from '../storages';
 
 // The retired trimmed TON Wallet builds silently mirrored every wallet onto the opposite network: importing a wallet
 // created an invisible twin (same key, same contract) on testnet for a mainnet wallet and vice versa. The full builds
-// now serving that storage (wallet.ton.org web and the store extension updated to Gram) expose the network switcher
-// and per-account logout, where those hidden twins make `signOut` adopt a twin instead of resetting and let a
-// "log out" leave the same secret behind.
+// now serving that storage (wallet.ton.org web and the store extension updated to Gram Wallet) expose the network
+// switcher and per-account logout, where those hidden twins make `signOut` adopt a twin instead of resetting and let
+// a "log out" leave the same secret behind.
 //
 // This is a boot-time idempotent purge, NOT a state migration: the twin population is defined by the build flavor,
 // not the state version, so it must not ride a stateVersion bump. The `coreTwinsPurged` marker keeps it decoupled.
@@ -69,7 +69,7 @@ export function findRemovableTwinIds(
 export async function purgeCoreTwins(onUpdate: OnApiUpdate) {
   // The web upgrade removes old hidden mirrors to fix logout. Store-extension upgrades preserve both network records
   // because users can have account state and dApp permissions attached to each record.
-  if (!IS_GRAM_WALLET || IS_AIR_APP || IS_EXTENSION) return;
+  if (!IS_GRAMWALLET || IS_AIR_APP || IS_EXTENSION) return;
 
   if (await storage.getItem('coreTwinsPurged' as StorageKey)) return;
 

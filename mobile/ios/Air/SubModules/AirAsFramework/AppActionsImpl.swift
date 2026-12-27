@@ -1,5 +1,6 @@
 
 import Foundation
+import Ledger
 import ProtectedAction
 import UIKit
 import SwiftUI
@@ -7,6 +8,7 @@ import UIComponents
 import UIAgent
 import WalletCore
 import WalletContext
+import WalletCoreTypes
 import UISwap
 import UITransaction
 import UIQRScan
@@ -21,6 +23,7 @@ import UIToken
 import UIInAppBrowser
 import UIPortfolio
 import UIProtectedAction
+import UniversalSearchWalletCore
 import UniformTypeIdentifiers
 import Dependencies
 
@@ -45,6 +48,26 @@ private func isPortfolioHomeURL(_ url: URL) -> Bool {
         return splitRouter
     }
     return TopTabsRootContainerRouter()
+}
+
+/// Shows the token of a link. A flow that is open, such as Send, keeps its state under the token's screen.
+@MainActor func showLinkedToken(_ token: ApiToken) {
+    guard topViewController()?.presentingViewController != nil else {
+        AppActions.showToken(accountSource: .current, token: token, isInModal: false)
+        return
+    }
+
+    Task {
+        let tokenVC: TokenVC = await TokenVC(accountSource: .current, token: token, isInModal: true)
+        tokenVC.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak tokenVC] _ in
+            tokenVC?.dismiss(animated: true)
+        })
+        tokenVC.navigationItem.leftBarButtonItem?.accessibilityIdentifier = "nav_close"
+        topViewController()?.present(walletActionNavigationController(rootViewController: tokenVC), animated: true)
+        if #available(iOS 18.4, *) {
+            TokenSpotlightIndexer.shared.recordOpened(token)
+        }
+    }
 }
 
 @MainActor
@@ -122,7 +145,7 @@ private class AppActionsImpl: AppActionsProtocol {
     }
 
     static func openTipsChannel() {
-        let channel = Language.current == .ru ? MW_TIPS_CHANNEL_NAME_RU : MW_TIPS_CHANNEL_NAME
+        let channel = Language.current == .ru ? MYWALLET_TIPS_CHANNEL_NAME_RU : MYWALLET_TIPS_CHANNEL_NAME
         UIApplication.shared.open(URL(string: "https://t.me/\(channel)")!)
     }
 
@@ -347,7 +370,7 @@ private class AppActionsImpl: AppActionsProtocol {
 
         case .address(address: let address, possibleChains: _):
             AppActions.showSend(accountContext: accountContext, prefilledValues: .init(
-                address: address
+                address: address, requiresPasscode: true
             ))
         }
     }
@@ -366,7 +389,7 @@ private class AppActionsImpl: AppActionsProtocol {
     
     static func showActivityDetails(accountId: String, activity: ApiActivity, context: ActivityDetailsContext) {
         Task {
-            let storedActivity = await ActivityStore.getActivity(accountId: accountId, activityId: activity.id)
+            let storedActivity = await ActivityStore.getCurrentVersion(accountId: accountId, activity: activity)
             // Details that come after the app locks, as those a tapped toast waited for, would show over the lock screen
             guard AirLauncher.isAppUnlocked else { return }
             let currentActivity = storedActivity ?? activity
@@ -375,7 +398,12 @@ private class AppActionsImpl: AppActionsProtocol {
                 await showFuturesWalletActivity(accountId: accountId, activity: perps, context: context)
                 return
             }
-            presentActivityDetails(accountId: accountId, activity: currentActivity, context: context)
+            presentActivityDetails(
+                accountId: accountId,
+                activity: currentActivity,
+                sentActivity: currentActivity.id == activity.id ? nil : activity,
+                context: context
+            )
         }
     }
 
@@ -393,8 +421,12 @@ private class AppActionsImpl: AppActionsProtocol {
         }
     }
 
-    private static func presentActivityDetails(accountId: String, activity: ApiActivity, context: ActivityDetailsContext) {
-        let vc = ActivityDetailsVC(activity: activity, accountSource: .accountId(accountId), context: context)
+    private static func presentActivityDetails(
+        accountId: String, activity: ApiActivity, sentActivity: ApiActivity? = nil, context: ActivityDetailsContext
+    ) {
+        let vc = ActivityDetailsVC(
+            activity: activity, sentActivity: sentActivity, accountSource: .accountId(accountId), context: context
+        )
 
         if context.isTransactionConfirmation {
             guard let navigationController = topViewController() as? UINavigationController else { return }
@@ -412,6 +444,17 @@ private class AppActionsImpl: AppActionsProtocol {
             vc.prepareForPresentation(from: presenter)
             presenter.present(navigationController, animated: true)
         }
+    }
+
+    static func makeAddLedgerChainViewController(
+        accountId: String,
+        chain: ApiChain,
+        onDone: @escaping @MainActor () -> Void
+    ) -> UIViewController {
+        let model = LedgerAddAccountModel(mode: .addChain(accountId: accountId, chain: chain))
+        let viewController = LedgerAddAccountVC(model: model)
+        viewController.onDone = { _ in onDone() }
+        return viewController
     }
 
     static func makeProtectedActionActivityDetailsPresentation(
@@ -819,6 +862,32 @@ private class AppActionsImpl: AppActionsProtocol {
         rootContainerRouter.showTab(.market)
     }
 
+    static func showFutures() {
+        if let presenter = topViewController() {
+            let isFlowOpen = presenter.presentingViewController != nil
+            // A market or position pushed over Futures Home should still be there after Close.
+            if isFlowOpen, (presenter as? UINavigationController)?.visibleViewController is PerpsTabVC {
+                return
+            }
+            // The expanded browser is a child of the root rather than a presented screen
+            let isBrowserExpanded = presenter.descendantViewController(of: MinimizableSheetContainerViewController.self)?
+                .sheetController.state == .expanded
+            // In the top tabs layout, Settings is on the stack the tabs share, which switching the tab drops
+            let isSettingsOpen = presenter.descendantViewController(of: TopTabsRootViewController.self)?
+                .currentTabId == .settings
+            // Switching the tab discards the search and its query in either layout, also under a screen pushed from it
+            let isSearchOpen = presenter.descendantViewController(of: AdaptiveRootViewController.self)?
+                .searchController.isSearchOpen == true
+            // Over an open flow, such as Send, the browser, Settings or Search, the tab would switch beneath it or drop
+            // it, so Futures opens over it instead, and Close goes back to it
+            if isFlowOpen || isBrowserExpanded || isSettingsOpen || isSearchOpen {
+                presentTabModally(.futures, from: presenter, makePath: { _ in [] })
+                return
+            }
+        }
+        rootContainerRouter.showTab(.futures, popToRoot: true)
+    }
+
     static func followOperation(_ operation: ApiOperation) {
         OperationToastController.shared.show(operation)
     }
@@ -847,10 +916,12 @@ private class AppActionsImpl: AppActionsProtocol {
         guard let account = AccountStore.account else { return }
         let accountId = account.id
         let network = account.network
+        let chain = ApiChain.ton
 
         Task {
             do {
-                guard let nft = try await Api.fetchNftByAddress(network: network, nftAddress: nftAddress) else {
+                guard chain.isValidAddress(nftAddress),
+                      let nft = try await Api.fetchNftByAddress(chain: chain, network: network, nftAddress: nftAddress) else {
                     AppActions.showError(error: DisplayError(text: lang("$nft_not_found")))
                     return
                 }
@@ -884,12 +955,18 @@ private class AppActionsImpl: AppActionsProtocol {
         pushIfNeeded(vc, push: true)
     }
     
-    static func showReceive(accountContext: AccountContext, chain: ApiChain?, buyingToken: String?) {
-        guard accountContext.account.supportsReceive else { return }
-        let receiveVC = ReceiveVC(accountContext: accountContext, chain: chain, buyingToken: buyingToken)
+    static func showReceive(accountContext: AccountContext, chain: ApiChain?, buyingToken: String?,
+                            isAccountSwitchingAllowed: Bool, onDismiss: (() -> Void)?) {
+        guard accountContext.account.supportsReceive, let presenter = topViewController() else {
+            onDismiss?()
+            return
+        }
+        let receiveVC = ReceiveVC(accountContext: accountContext, chain: chain, buyingToken: buyingToken,
+                                  isAccountSwitchingAllowed: isAccountSwitchingAllowed)
         let navigationController = WNavigationController(rootViewController: receiveVC)
         navigationController.preferredContentSize = CGSize(width: 580, height: 740)
-        topViewController()?.present(navigationController, animated: true)
+        navigationController.onPresentationDismissed = onDismiss
+        presenter.present(navigationController, animated: true)
     }
 
     static func showRenewDomain(accountSource: AccountSource, nftsToRenew: [String]) {
@@ -916,7 +993,8 @@ private class AppActionsImpl: AppActionsProtocol {
 
     static func showQuantumProtection(accountContext: AccountContext) {
         guard accountContext.account.supportsReserveKeys else { return }
-        rootContainerRouter.showSettings(path: [QuantumProtectionVC(accountContext: accountContext, isOpenedFromBanner: true)])
+        // Home's banners also show over other tabs and in the sidebar, and the screen opens over Home from any of them
+        rootContainerRouter.pushOnHomeRoot(QuantumProtectionVC(accountContext: accountContext))
     }
 
     static func showSettings(section: AppSettingsSection?) {
@@ -995,7 +1073,7 @@ private class AppActionsImpl: AppActionsProtocol {
         topViewController()?.present(walletActionNavigationController(rootViewController: vc, preferredContentSize: buyAndSellSheetSize), animated: true)
     }
 
-    static func showTokenTrade(accountContext: AccountContext, token: ApiToken, isBuying: Bool, onDismiss: (() -> Void)?) async {
+    static func showTokenTrade(accountContext: AccountContext, token: ApiToken, isBuying: Bool, buyUsdc: String?, onDismiss: (() -> Void)?) async {
         guard accountContext.account.supportsSwap else {
             await showSwap(accountContext: accountContext, defaultSellingToken: isBuying ? nil : token.tokenId,
                            defaultBuyingToken: isBuying ? token.tokenId : nil, defaultSellingAmount: nil,
@@ -1007,11 +1085,13 @@ private class AppActionsImpl: AppActionsProtocol {
         isShowingSwap = true
         defer { isShowingSwap = false }
         let context = AccountContext(accountId: accountContext.account.id)
-        let request = ApiSwapDefaultsRequest(accountContext: context, tokenIn: isBuying ? nil : token, tokenOut: isBuying ? token : nil)
+        var request = ApiSwapDefaultsRequest(accountContext: context, tokenIn: isBuying ? nil : token, tokenOut: isBuying ? token : nil)
+        request.buyUsdc = buyUsdc
         let defaults = (try? await Api.resolveSwapDefaults(request))
             ?? ApiSwapDefaults(tokenIn: request.tokenIn, tokenOut: request.tokenOut)
         guard !Task.isCancelled else { return }
-        let vc = SwapVC(accountContext: context, defaults: defaults, tradeDirection: isBuying ? .buy : .sell)
+        let vc = SwapVC(accountContext: context, defaults: defaults, isAccountSwitchingAllowed: buyUsdc == nil,
+                        tradeDirection: isBuying ? .buy : .sell, buyUsdc: buyUsdc)
         let nc = walletActionNavigationController(rootViewController: vc, preferredContentSize: sendAndSwapSheetSize)
         nc.onPresentationDismissed = onDismiss
         nc.sheetPresentationController?.detents = [.large()]
@@ -1024,7 +1104,7 @@ private class AppActionsImpl: AppActionsProtocol {
     }
     
     @discardableResult
-    static func showSwap(accountContext: AccountContext, defaultSellingToken: String?, defaultBuyingToken: String?, defaultSellingAmount: Double?, defaultBuyingAmount: Double?, push: Bool?, isAccountSwitchingAllowed: Bool, notice: String?, onDismiss: ((_ isSent: Bool) -> Void)?) async -> Bool {
+    static func showSwap(accountContext: AccountContext, defaultSellingToken: String?, defaultBuyingToken: String?, defaultSellingAmount: MDouble?, defaultBuyingAmount: Double?, push: Bool?, isAccountSwitchingAllowed: Bool, notice: String?, onDismiss: ((_ isSent: Bool) -> Void)?) async -> Bool {
         // A swap that does not open is left at once, so a screen waiting for it comes back
         if accountContext.account.supportsSwap != true {
             AppActions.showError(error: DisplayError(text: lang("Swap is not supported on this account.")))
@@ -1062,11 +1142,7 @@ private class AppActionsImpl: AppActionsProtocol {
             isAccountSwitchingAllowed: isAccountSwitchingAllowed,
             notice: notice
         )
-        // The swap is replaced by its activity's details once sent, so the sheet keeps the swap screen to ask it
-        var onPresentationDismissed: (() -> Void)?
-        if let onDismiss {
-            onPresentationDismissed = { [swapVC] in onDismiss(swapVC.isSwapSent) }
-        }
+        let onPresentationDismissed = onDismiss.map(swapVC.makeDismissalHandler)
         var isShown = false
         await withCheckedContinuation { continuation in
             isShown = pushIfNeeded(swapVC, push: push, preferredContentSize: sendAndSwapSheetSize, onPresentationDismissed: onPresentationDismissed) {
@@ -1122,32 +1198,12 @@ private class AppActionsImpl: AppActionsProtocol {
             guard let navigationController, let source,
                   navigationController.topViewController === source else { return }
             navigationController.pushViewController(tokenVC, animated: true)
+            WalletCoreSearchInteractionStore.openings.recordSelection(
+                of: TokenSearchMetadata.entityID(tokenId: token.tokenId),
+                scopeID: AccountIdProvider(source: accountSource).accountId
+            )
             if #available(iOS 18.4, *) {
                 TokenSpotlightIndexer.shared.recordOpened(token)
-            }
-        }
-    }
-
-    static func showTokenByAddress(chain: ApiChain, tokenAddress: String) {
-        guard AccountStore.accountId != nil else { return }
-        guard chain.isSupported else { return }
-
-        Task {
-            do {
-                let tokenId = try await Api.buildTokenId(chain: chain, tokenAddress: tokenAddress)
-                guard let token = TokenStore.getToken(tokenId: tokenId) else {
-                    await MainActor.run {
-                        AppActions.showError(error: DisplayError(text: lang("$unknown_token_address")))
-                    }
-                    return
-                }
-                await MainActor.run {
-                    showToken(accountSource: .current, token: token, isInModal: false)
-                }
-            } catch {
-                await MainActor.run {
-                    AppActions.showError(error: DisplayError(text: lang("$unknown_token_address")))
-                }
             }
         }
     }
@@ -1167,6 +1223,41 @@ private class AppActionsImpl: AppActionsProtocol {
     static func showUpgradeCard(accountContext: AccountContext) {
         log.info("showUpgradeCard")
         guard !ConfigStore.shared.shouldRestrictBuyNfts else { return }
+        let account = accountContext.account
+        guard account.supportsSend, account.supports(chain: .ton) else {
+            openCardPurchase(accountContext: accountContext)
+            return
+        }
+        Task {
+            do {
+                var configDate = Date.distantPast
+                // The SDK polls card prices and accepts card payments for the current wallet only
+                if !accountContext.isCurrent {
+                    configDate = .now
+                    try await AccountStore.activateAccount(accountId: account.id)
+                }
+                await waitForCards(accountContext: accountContext, configAfter: configDate)
+                // The app may have locked or switched the wallet meanwhile
+                guard AirLauncher.isAppUnlocked, accountContext.isCurrent else { return }
+                openCardPurchase(accountContext: accountContext)
+            } catch {
+                guard AirLauncher.isAppUnlocked else { return }
+                AppActions.showError(error: error)
+            }
+        }
+    }
+
+    /// Returns once the wallet has cards on sale or a config received after `date`, or after 3 seconds without either
+    private static func waitForCards(accountContext: AccountContext, configAfter date: Date) async {
+        let deadline = Date.now.addingTimeInterval(3)
+        while accountContext.config.cardsInfo == nil,
+              accountContext.config.receivedAt ?? .distantPast <= date,
+              .now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    private static func openCardPurchase(accountContext: AccountContext) {
         guard accountContext.config.cardsInfo != nil
                 || accountContext.activePromotion?.cardOverlay?.onClickAction == .openMintCardModal else {
             AppActions.openInBrowser(
@@ -1180,9 +1271,9 @@ private class AppActionsImpl: AppActionsProtocol {
         showMintCard(accountContext: accountContext)
     }
 
-    static func showMintCard(accountContext: AccountContext, initialType: ApiMwCardType?, awaitedSwapUntil: Date?) {
+    static func showMintCard(accountContext: AccountContext, initialType: ApiMyWalletCardType?, awaitedSwapUntil: Date?) {
         // The card entry points and the mint link all end here, so a link cannot open what the buttons hide
-        guard !ConfigStore.shared.shouldRestrictBuyNfts, !(topViewController() is MintCardVC) else { return }
+        guard !ConfigStore.shared.shouldRestrictBuyNfts, !(topWViewController() is MintCardVC) else { return }
         let vc = MintCardVC(accountContext: accountContext, initialType: initialType, awaitedSwapUntil: awaitedSwapUntil)
         let nc = WNavigationController(rootViewController: vc)
         nc.preferredContentSize = CGSize(width: 580, height: 940)

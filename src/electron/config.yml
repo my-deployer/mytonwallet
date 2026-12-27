@@ -1,6 +1,6 @@
 productName: "My Wallet"
-# Without this key electron-builder derives the copyright from package.json `author`, which is the
-# legacy brand and shows up in the macOS About panel.
+# Without this key electron-builder derives the copyright from package.json `author`, which names the
+# product rather than the company and shows up in the macOS About panel.
 copyright: "Copyright © 2026 My Wallet Apps Ltd."
 # Pinned by config.test.ts: change ONLY together with ARTIFACT_NAME_BASE in
 # package-and-publish.yml (workflow artifact names must match electron-builder output) and the
@@ -20,6 +20,8 @@ extraMetadata:
   # `CFBundleName` has no say in either path. The user-visible name is `productName` above, which
   # never reaches the packaged package.json and is safe to change. Enforced by `config.test.ts`.
   productName: "MyTonWallet"
+# Stops the build before signing when the packed shell and the identity it is packed under disagree
+afterPack: "./dev/electronIdentity.cjs"
 # Without these, anyone who can launch the app runs code inside the signed main process, which the
 # keychain entry trusts, and decrypts the Touch ID secret through `safeStorage` without Touch ID:
 # `ELECTRON_RUN_AS_NODE=1`, `NODE_OPTIONS=--require=...`, `--inspect` or a modified `app.asar`.
@@ -88,7 +90,13 @@ mac:
   target:
     target: "default"
     arch: ["x64", "arm64"]
+  # Restricted entitlements in it name the keychain access group of the Touch ID item. macOS kills a build
+  # carrying them at launch unless the embedded profile allows them and lists the signing certificate.
   entitlements: "public/electron-entitlements.mac.plist"
+  provisioningProfile: "src/electron/developerId.provisionprofile"
+  extraResources:
+    - from: "dist-electron-native/keychain.node"
+      to: "keychain.node"
   extendInfo:
     NSMicrophoneUsageDescription: "The microphone is used to dictate messages to the agent."
   icon: "public/icon-electron-macos.icns"

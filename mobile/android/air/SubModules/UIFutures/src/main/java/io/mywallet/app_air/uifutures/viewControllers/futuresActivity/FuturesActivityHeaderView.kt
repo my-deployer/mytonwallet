@@ -9,9 +9,13 @@ import android.text.SpannableStringBuilder
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import androidx.core.view.isGone
+import io.mywallet.app_air.uicomponents.commonViews.successToast.SuccessToastSpinningAssets
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
+import io.mywallet.app_air.uicomponents.helpers.toFuturesMoneyString
 import io.mywallet.app_air.uicomponents.image.Content
 import io.mywallet.app_air.uicomponents.image.WCustomImageView
 import io.mywallet.app_air.uicomponents.widgets.WLabel
@@ -19,7 +23,10 @@ import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.uicomponents.widgets.sensitiveDataContainer.WSensitiveDataContainer
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toFuturesAmountString
+import io.mywallet.app_air.uifutures.viewControllers.futures.cells.currencySignRange
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toWithdrawalUsdcText
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.wrapLtrInRtl
+import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.futuresPaymentSymbol
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
@@ -33,16 +40,28 @@ import kotlin.math.abs
 class FuturesActivityHeaderView(
     context: Context,
     asset: MApiPerpsListedAsset?,
-    private val side: MApiPerpsSide,
-    badgeText: String,
-    /** Nothing for a trade the venue has not reported yet */
-    private val amount: Double?,
-    private val previousAmount: Double? = null,
+    /** The direction, with [badgeText] on it under the icon; none for a withdrawal */
+    private val side: MApiPerpsSide?,
+    badgeText: String?,
+    /** None while it isn't known, which leaves the icon alone */
+    private var amount: Double?,
+    private var previousAmount: Double? = null,
+    /** A plus on a positive amount; a negative one always shows its minus */
     private val showsSign: Boolean = false,
+    /** Colors the whole amount, as a result's tone does */
     private val amountColor: WColor? = null,
-    isSensitiveData: Boolean = false
+    isSensitiveData: Boolean = false,
+    /** The icon without a market, such as USDC's */
+    iconContent: Content? = null,
+    /** Under the amount, such as a result's "Profit" or "Loss" */
+    caption: String? = null,
+    /** Between the coin and the amount */
+    amountGap: Float = 16f,
+    /** A token's symbol after the amount, as a withdrawal's USDC, in place of dollars */
+    private val amountSymbol: String? = null
 ) : WView(context, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)),
-    WThemedView {
+    WThemedView,
+    SuccessToastSpinningAssets {
 
     private val iconView = WCustomImageView(context)
 
@@ -67,21 +86,49 @@ class FuturesActivityHeaderView(
         this.isSensitiveData = isSensitiveData
     }
 
+    private val captionLabel = WLabel(context).apply {
+        setStyle(CAPTION_SIZE)
+        setSingleLine()
+        gravity = Gravity.CENTER
+    }
+
+    // Above a passcode the coin turns three times as it flies into the toast, and its leverage flies off with it
+    override val spinningAssets: List<Pair<View, Int>>
+        get() = listOf(iconView to COIN_TURNS)
+
+    override val assetAttachments: Map<Int, View>
+        get() = if (tagLabel.isGone) emptyMap() else mapOf(0 to tagLabel)
+
     init {
         addView(iconView, LayoutParams(ICON_SIZE.dp, ICON_SIZE.dp))
         addView(tagLabel, LayoutParams(WRAP_CONTENT, TAG_HEIGHT.dp))
         addView(amountView, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        addView(captionLabel, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         setConstraints {
             toTop(iconView)
             toCenterX(iconView)
             topToBottom(tagLabel, iconView, TAG_OVERLAP - TAG_HEIGHT.toFloat())
             toCenterX(tagLabel)
-            topToBottom(amountView, iconView, 16f)
+            topToBottom(amountView, iconView, amountGap)
             toCenterX(amountView)
-            toBottom(amountView)
+            topToBottom(captionLabel, amountView, CAPTION_GAP)
+            toCenterX(captionLabel)
+            toBottom(captionLabel)
         }
-        asset?.image?.let { iconView.set(Content.ofUrl(it, asset.isRwaStock)) }
+        (
+            asset?.image?.let {
+                Content.ofIcon(it, asset.isRwaStock)
+            } ?: iconContent
+            )?.let(iconView::set)
+        tagLabel.isGone = side == null || badgeText == null
+        amountView.isGone = amount == null
+        setCaption(caption)
         updateTheme()
+    }
+
+    private fun setCaption(caption: String?) {
+        captionLabel.text = caption
+        captionLabel.isGone = caption == null
     }
 
     override fun updateTheme() {
@@ -96,15 +143,25 @@ class FuturesActivityHeaderView(
         )
         amountLabel.setTextColor((amountColor ?: WColor.PrimaryText).color)
         amountLabel.text = amountText()
+        captionLabel.setTextColor(WColor.SecondaryText.color)
+    }
+
+    /** The amount, and the one before it, once the venue reports them, such as added margin's */
+    fun updateAmount(before: Double?, after: Double?) {
+        previousAmount = before
+        amount = after
+        amountView.isGone = after == null
+        amountLabel.text = amountText()
     }
 
     private fun amountText(): CharSequence {
-        val text = amount?.let(::balanceText) ?: return UNKNOWN_AMOUNT
+        val text = balanceText(amount ?: return "")
         val previousText = previousAmount?.let(::balanceText)
             ?.takeIf { it.toString() != text.toString() }
             ?: return text
+        // Each amount is wrapped, or a symbol such as BTC turns the line left to right while the arrow stays mirrored
         return SpannableStringBuilder()
-            .append(previousText)
+            .append(wrapLtrInRtl(previousText))
             .append(
                 ARROW_PLACEHOLDER,
                 VerticalImageSpan(
@@ -116,7 +173,7 @@ class FuturesActivityHeaderView(
                 ),
                 Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
             )
-            .append(text)
+            .append(wrapLtrInRtl(text))
     }
 
     private fun arrowDrawable() =
@@ -128,25 +185,80 @@ class FuturesActivityHeaderView(
             }
 
     private fun balanceText(value: Double): CharSequence {
+        amountSymbol?.let { return tokenText(value, it) }
         val sign = when {
-            !showsSign || value == 0.0 -> ""
-            value > 0 -> "+"
-            else -> "−"
+            value < 0 -> "−"
+            showsSign && value > 0 -> "+"
+            else -> ""
         }
-        val text = sign + abs(value).toFuturesAmountString()
-        val fractionStart = text.indexOf('.').takeIf { it >= 0 } ?: text.length
-        return SpannableString(text).apply {
+        // With its cents, as Invested
+        val text = sign + abs(value).toFuturesMoneyString()
+        val currencyRange = text.currencySignRange()
+        val fractionEnd = text.indexOfLast { it.isDigit() } + 1
+        val fractionStart = text.indexOf('.').takeIf { it in 0 until fractionEnd } ?: fractionEnd
+        val styledText = SpannableString(text).apply {
             if (amountColor == null) {
+                // The sign and the currency sign are dimmed wherever the currency puts its sign
                 val secondary = WColor.SecondaryText.color
+                if (sign.isNotEmpty()) {
+                    setSpan(
+                        ForegroundColorSpan(secondary),
+                        0,
+                        sign.length,
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                if (!currencyRange.isEmpty()) {
+                    setSpan(
+                        ForegroundColorSpan(secondary),
+                        currencyRange.first,
+                        currencyRange.last + 1,
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                if (fractionStart < fractionEnd) {
+                    setSpan(
+                        ForegroundColorSpan(secondary),
+                        fractionStart,
+                        fractionEnd,
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+            }
+            if (fractionStart < fractionEnd) {
                 setSpan(
-                    ForegroundColorSpan(secondary),
-                    0,
-                    sign.length + 1,
+                    RelativeSizeSpan(DECIMALS_SIZE / AMOUNT_SIZE),
+                    fractionStart,
+                    fractionEnd,
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
+            }
+            // A sign after the amount, as "₽", takes the size of the fraction it follows
+            if (!currencyRange.isEmpty() && currencyRange.first >= fractionEnd) {
+                setSpan(
+                    RelativeSizeSpan(DECIMALS_SIZE / AMOUNT_SIZE),
+                    currencyRange.first,
+                    currencyRange.last + 1,
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+        }
+        return if (sign.isEmpty()) styledText else wrapLtrInRtl(styledText)
+    }
+
+    // The amount in the token, its decimals in the secondary color from ten on and its symbol always, as iOS shows a
+    // withdrawal's
+    private fun tokenText(value: Double, symbol: String): CharSequence {
+        val text = value.toWithdrawalUsdcText().replace(futuresPaymentSymbol, symbol)
+        val symbolStart = text.lastIndexOf(symbol).takeIf { it > 0 } ?: text.length
+        val fractionStart = text.indexOf('.').takeIf { it in 0 until symbolStart } ?: symbolStart
+        val secondary = WColor.SecondaryText.color
+        return SpannableString(text).apply {
+            val secondaryStart = if (abs(value) >= 10) fractionStart else symbolStart
+            if (secondaryStart < text.length) {
                 setSpan(
                     ForegroundColorSpan(secondary),
-                    fractionStart,
+                    secondaryStart,
                     text.length,
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
@@ -164,6 +276,7 @@ class FuturesActivityHeaderView(
 
     private companion object {
         const val ICON_SIZE = 80
+        const val COIN_TURNS = 3
         const val TAG_HEIGHT = 28
         const val TAG_BORDER = 2
         const val TAG_HORIZONTAL_PADDING = 8
@@ -171,6 +284,7 @@ class FuturesActivityHeaderView(
         const val AMOUNT_SIZE = 36f
         const val DECIMALS_SIZE = 28f
         const val ARROW_PLACEHOLDER = "→"
-        const val UNKNOWN_AMOUNT = "—"
+        const val CAPTION_SIZE = 15f
+        const val CAPTION_GAP = 4f
     }
 }

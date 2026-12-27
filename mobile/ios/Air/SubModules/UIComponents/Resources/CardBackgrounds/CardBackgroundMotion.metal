@@ -73,9 +73,9 @@ struct CardUniforms {
     float2 materialTilt;
     float4 starAppearance; // inside/outside size, inside/outside opacity
     float2 telegramShape; // angular width and softness
-    float4 gramControl; // rotation, balance, behavior mode, v2 energy
-    float4 gramLight;
-    float4 gramView;
+    float4 gramwalletControl; // rotation, balance, behavior mode, v2 energy
+    float4 gramwalletLight;
+    float4 gramwalletView;
 };
 
 // Sampling rotates in canonical card points, preserving circles on a wide card.
@@ -90,16 +90,16 @@ static float2 cardBlobSamplePosition(float2 uv, constant CardUniforms &u, uint i
     return point - cardBlobOffset(u.blobTime * 0.7, u.seed, index);
 }
 
-// New Gram input models share both shine profiles and the exact star coverage.
+// New Gram Wallet input models share both shine profiles and the exact star coverage.
 // A small anisotropic material approximation: a fixed distant lamp, a perspective
 // viewer and a radial brushed face. Half-vector azimuth rotates the reflection;
 // incident angle and specular alignment change its energy continuously.
-static float2 cardGramReflection(float2 uv, constant CardUniforms &u) {
-    if (u.gramControl.z > 3.5) { return float2(u.gramControl.x, clamp(u.gramControl.w, 0.0, 1.0)); }
-    if (u.gramControl.z < 2.5) { return float2(u.gramControl.x, 1.0); }
+static float2 cardGramWalletReflection(float2 uv, constant CardUniforms &u) {
+    if (u.gramwalletControl.z > 3.5) { return float2(u.gramwalletControl.x, clamp(u.gramwalletControl.w, 0.0, 1.0)); }
+    if (u.gramwalletControl.z < 2.5) { return float2(u.gramwalletControl.x, 1.0); }
     float2 point = float2(uv.x - 0.5, (0.5 - uv.y) * u.size.y / max(u.size.x, 1.0));
-    float3 light = u.gramLight.xyz / max(length(u.gramLight.xyz), 0.0001);
-    float3 eye = u.gramView.xyz - float3(point * 0.35, 0);
+    float3 light = u.gramwalletLight.xyz / max(length(u.gramwalletLight.xyz), 0.0001);
+    float3 eye = u.gramwalletView.xyz - float3(point * 0.35, 0);
     float3 view = eye / max(length(eye), 0.0001);
     float3 halfSum = light + view;
     float3 halfway = halfSum / max(length(halfSum), 0.0001);
@@ -128,8 +128,8 @@ static float cardTelegramLightField(float2 uv, constant CardUniforms &u) {
     // Convert UIKit's downward Y into the material's upward Y.
     float2 tiltDirection = float2(-u.tilt.x, u.tilt.y);
     float turn = clamp(dot(tiltDirection, perpendicular) / max(abs(perpendicular.y), 0.0001), -1.0, 1.0);
-    float2 control = cardGramReflection(uv, u);
-    float angle = u.gramControl.z > 0.5 ? control.x : turn * M_PI_F / 2.0;
+    float2 control = cardGramWalletReflection(uv, u);
+    float angle = u.gramwalletControl.z > 0.5 ? control.x : turn * M_PI_F / 2.0;
     float c = cos(angle), s = sin(angle);
     float2 keyDirection = float2(idleDirection.x * c - idleDirection.y * s,
                                 idleDirection.x * s + idleDirection.y * c);
@@ -151,8 +151,8 @@ static float cardTelegramLightField(float2 uv, constant CardUniforms &u) {
     float lobeBalance = mix(0.72, 1.0, 0.5 + 0.5 * dot(radial, keyDirection));
     // Regularize only the subpixel center, avoiding a directional pinprick.
     float centerAA = smoothstep(0.0, 2.0 / max(u.size.x, 1.0), radius);
-    float balance = u.gramControl.z > 1.5 && u.gramControl.z < 2.5
-        ? 1.0 + 0.65 * clamp(u.gramControl.y, -1.0, 1.0) * dot(radial, keyDirection) : 1.0;
+    float balance = u.gramwalletControl.z > 1.5 && u.gramwalletControl.z < 2.5
+        ? 1.0 + 0.65 * clamp(u.gramwalletControl.y, -1.0, 1.0) * dot(radial, keyDirection) : 1.0;
     return mix(0.086, field * lobeBalance * balance, centerAA) * baseWidth / wedgeWidth * control.y;
 }
 
@@ -188,15 +188,15 @@ static float cardLightField(float2 uv, constant CardUniforms &u, texture2d<float
         return mix(blurred, crisp, clamp(-u.linearBlur / 40.0, 0.0, 1.0));
     }
     constexpr sampler sampleLight(coord::normalized, address::clamp_to_edge, filter::linear);
-    float2 control = cardGramReflection(uv, u);
-    float direction = u.gramControl.z > 0.5 ? -control.x : u.tilt.x * M_PI_F / 2 + u.tilt.y * M_PI_F / 3;
+    float2 control = cardGramWalletReflection(uv, u);
+    float direction = u.gramwalletControl.z > 0.5 ? -control.x : u.tilt.x * M_PI_F / 2 + u.tilt.y * M_PI_F / 3;
     float angle = -M_PI_F / 2 + direction;
     float c = cos(angle), s = sin(angle);
     float2 local = float2(c * point.x + s * point.y, -s * point.x + c * point.y) / u.size.x;
     float balance = 1.0;
-    if (u.gramControl.z > 1.5 && u.gramControl.z < 2.5) {
+    if (u.gramwalletControl.z > 1.5 && u.gramwalletControl.z < 2.5) {
         float2 axis = float2(cos(angle - M_PI_F / 5), sin(angle - M_PI_F / 5));
-        balance += 0.65 * clamp(u.gramControl.y, -1.0, 1.0) * dot(point / max(length(point), 0.001), axis);
+        balance += 0.65 * clamp(u.gramwalletControl.y, -1.0, 1.0) * dot(point / max(length(point), 0.001), axis);
     }
     return light.sample(sampleLight, local / 1.5 + 0.5).a * balance * control.y;
 }

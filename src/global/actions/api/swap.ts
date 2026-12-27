@@ -1,4 +1,5 @@
 import type {
+  ApiActivity,
   ApiChain,
   ApiCheckTransactionDraftResult,
   ApiSubmitGasfullTransferOptions,
@@ -9,9 +10,10 @@ import type {
   ApiSwapEstimateRequest,
   ApiSwapEstimateVariant,
   ApiSwapHistoryItem,
+  ApiSwapRouteQuote,
   ApiTransferPayload,
 } from '../../../api/types';
-import type { DieselStatus, GlobalState } from '../../types';
+import type { AccountState, DieselStatus, GlobalState } from '../../types';
 import { ApiTransactionError } from '../../../api/types';
 import { SWAP_ROUTERS_UNAVAILABLE_ERROR, URANUS_PRICE_DRIFT_ERROR } from '../../../api/types/swap';
 import { MintCardState } from '../../types';
@@ -29,6 +31,7 @@ import {
   TONCOIN,
 } from '../../../config';
 import { Big } from '../../../lib/big.js';
+import { getPendingBalanceDeposit } from '../../../util/activities';
 import { bigintMax } from '../../../util/bigint';
 import { getDoesUsePinPad } from '../../../util/biometrics';
 import { getChainConfig, getEvmChains, getIsSupportedChain } from '../../../util/chain';
@@ -43,10 +46,12 @@ import generateUniqueId from '../../../util/generateUniqueId';
 import { vibrateOnError } from '../../../util/haptics';
 import { mapValues, pick } from '../../../util/iteratees';
 import { logDebugError } from '../../../util/logs';
+import { getDefaultRampCurrency } from '../../../util/rampCurrencies';
 import { pause } from '../../../util/schedulers';
+import { canAutoSubmitCexDeposit, shouldBlockUnsupportedNearIntentsMemo } from '../../../util/swap/cexDeposit';
 import { isSwapPairInAccountScope } from '../../../util/swap/isSwapPairValid';
 import { findNativeToken, getChainByTokenId, getIsNativeToken, getNativeToken } from '../../../util/tokens';
-import { callApi } from '../../../api';
+import { callApi, callApiWithThrow } from '../../../api';
 import { resolveSwapDefaults } from '../../../api/common/swapDefaults';
 import { addActionHandler, getActions, getGlobal, setGlobal } from '../..';
 import { runActivityUpdateInOrder } from '../../helpers/activityUpdateQueue';
@@ -55,7 +60,7 @@ import {
   selectCexSwapRefreshContextActivities,
   selectPendingBackendSwapActivities,
 } from '../../helpers/cexSwapRefresh';
-import { withEnclaveSessionRelease } from '../../helpers/enclave';
+import { dropEnclaveSessionHold, holdEnclaveSession, withEnclaveSessionRelease } from '../../helpers/enclave';
 import {
   getSwapEstimateResetParams,
   getUsableSwapHint,
@@ -95,11 +100,20 @@ import {
   selectSwapRoute,
   selectSwapType,
   selectToken,
+  selectTradeCardCurrencies,
 } from '../../selectors';
 import { getIsAccountSwitchCurrent, switchAccount } from './auth';
 
 const WAIT_FOR_CEX_DEPOSIT_ADDRESS = 5 * 1000;
 const UNSUPPORTED_NEAR_INTENTS_MEMO_ERROR = 'Unsupported deposit memo for source chain';
+/**
+ * The answers of a route estimate that tell nothing of the route itself, so a refetch keeps the route the form shows
+ * through them, as through a failed call, rather than drop what the user reviewed
+ */
+const TRANSIENT_ROUTE_ERRORS = new Set([
+  SwapErrorType.QuoteUnavailable, SwapErrorType.ServiceUnavailable, SwapErrorType.UnexpectedError,
+]);
+
 const SERVER_ERRORS_MAP = {
   'Insufficient liquidity': SwapErrorType.NotEnoughLiquidity,
   'Tokens must be different': SwapErrorType.InvalidPair,
@@ -279,25 +293,32 @@ addActionHandler('startSwap', (global, actions, payload) => {
   setGlobal(global);
 });
 
-addActionHandler('startTokenTrade', (global, actions, { tokenId, direction }) => {
+addActionHandler('startTokenTrade', (global, actions, { tokenId, direction, buyUsdc }) => {
   const isBuy = direction === 'buy';
   // The counter token picked by hand last time comes back; otherwise the pair is resolved from the balances.
-  const rememberedTokenId = selectCurrentAccountState(global)?.tradeCounterTokenIds?.[direction];
+  const rememberedTokenId = !buyUsdc ? selectCurrentAccountState(global)?.tradeCounterTokenIds?.[direction] : undefined;
   const counterTokenId = getAvailableCounterTokenId(global, tokenId, rememberedTokenId);
   const tokenInId = isBuy ? counterTokenId : tokenId;
   const tokenOutId = isBuy ? tokenId : counterTokenId;
 
+  const defaults = fillMissingSwapToken(global, tokenInId, tokenOutId, buyUsdc);
   global = clearCurrentSwap(global);
   global = updateCurrentSwap(global, {
-    tokenInId,
-    tokenOutId,
-    ...fillMissingSwapToken(global, tokenInId, tokenOutId),
+    tokenInId: defaults?.tokenInId ?? tokenInId,
+    tokenOutId: defaults?.tokenOutId ?? tokenOutId,
     state: SwapState.Initial,
     swapId: generateUniqueId(),
     inputSource: SwapInputSource.In,
     tradeDirection: direction,
   });
 
+  if (isBuy && buyUsdc) {
+    const tradeCardCurrency = defaults?.preferCard ? getDefaultRampCurrency(
+      new Set(selectTradeCardCurrencies(global)), global.settings.baseCurrency, global.restrictions.countryCode,
+    ) : undefined;
+    global = updateCurrentSwap(global, { tradeCardCurrency, isTradeAmountInToken: true });
+    global = updateTradeAmount(global, { amount: buyUsdc });
+  }
   setGlobal(global);
 });
 
@@ -390,12 +411,12 @@ addActionHandler('cancelSwap', (global, actions, { shouldReset } = {}) => {
   global = returnToMintCard(global);
 
   if (shouldReset) {
-    const { tokenInId, tokenOutId } = global.currentSwap;
+    const { tokenInId, tokenOutId, isPairOutdated } = global.currentSwap;
 
     global = clearCurrentSwap(global);
     global = updateCurrentSwap(global, {
-      tokenInId,
-      tokenOutId,
+      tokenInId: isPairOutdated ? DEFAULT_SWAP_FIRST_TOKEN_ID : tokenInId,
+      tokenOutId: isPairOutdated ? DEFAULT_SWAP_SECOND_TOKEN_ID : tokenOutId,
       amountIn: undefined,
       amountOut: undefined,
       inputSource: SwapInputSource.In,
@@ -817,22 +838,6 @@ function showUnsupportedNearIntentsMemoError(updateSwap: typeof updateCurrentSwa
   }));
 }
 
-function canAutoSubmitCexDeposit(chain: string, memo?: string) {
-  return !memo || canAutoSubmitCexMemo(chain);
-}
-
-export function shouldBlockUnsupportedNearIntentsMemo(
-  cexLabel: string | undefined,
-  chain: string,
-  memo?: string,
-) {
-  return cexLabel === 'near-intents' && Boolean(memo) && !canAutoSubmitCexMemo(chain);
-}
-
-function canAutoSubmitCexMemo(chain: string) {
-  return chain === 'ton' || chain === 'solana';
-}
-
 addActionHandler('updateSwapMfaRequestStatus', async (global) => {
   const { mfaRequestHash, swapId } = global.currentSwap;
   if (!mfaRequestHash || !swapId) return;
@@ -980,6 +985,18 @@ export async function estimateSwap(global: GlobalState, shouldStop: () => boolea
   const isOnChain = swapType === SwapType.OnChain;
   const canUseBackendDexRoute = isOnChain || swapType === SwapType.CrosschainInsideWallet;
 
+  // A pair already quoted as a route has no quote of its own, so a refetch asks for the route alone. The quote is
+  // dropped once the pair changes, and a pair the route no longer serves is asked for again as a pair.
+  const isQuotedAsRoute = canUseBackendDexRoute && Boolean(global.currentSwap.swapRoute);
+  // Why no route serves the pair, for a tester, shown with the pair's own refusal
+  let routeDebugSummary: string | undefined;
+  if (isQuotedAsRoute) {
+    const routeEstimate = await estimateSwapRoute(global, shouldStop, true);
+    if (routeEstimate.result !== undefined || shouldStop()) return routeEstimate.result;
+    routeDebugSummary = routeEstimate.unservedDebugSummary;
+    global = getGlobal();
+  }
+
   const from = tokenIn.tokenId;
   const to = tokenOut.tokenId;
 
@@ -1073,15 +1090,24 @@ export async function estimateSwap(global: GlobalState, shouldStop: () => boolea
       ? SwapErrorType.UnexpectedError
       : SERVER_ERRORS_MAP[errorText as keyof typeof SERVER_ERRORS_MAP] ?? SwapErrorType.QuoteUnavailable;
 
+    // A pair no provider quotes may still be quoted as a route through native coins
+    if (errorType === SwapErrorType.InvalidPair && canUseBackendDexRoute && !isQuotedAsRoute) {
+      const routeEstimate = await estimateSwapRoute(global, shouldStop);
+      if (routeEstimate.result !== undefined || shouldStop()) return routeEstimate.result;
+      routeDebugSummary = routeEstimate.unservedDebugSummary;
+      global = getGlobal();
+    }
+
     logDebugError('estimateSwap', errorText, estimate);
 
+    const pairDebugSummary = estimate && 'debug' in estimate ? estimate.debug?.summary : undefined;
     return {
       ...getSwapEstimateResetParams(global),
       // Keep the fee that enabled diesel; otherwise the next poll falls back to gasfull and oscillates.
       ...(shouldTryDiesel ? { networkFee: global.currentSwap.networkFee } : undefined),
       errorType,
       swapHint: estimate && 'hint' in estimate ? getUsableSwapHint(global, estimate.hint) : undefined,
-      estimateDebugSummary: estimate && 'debug' in estimate ? estimate.debug?.summary : undefined,
+      estimateDebugSummary: [pairDebugSummary, routeDebugSummary].filter(Boolean).join('\n\n') || undefined,
     };
   }
 
@@ -1281,9 +1307,6 @@ addActionHandler('setSwapCexAddress', (global, actions, { toAddress }) => {
 });
 
 addActionHandler('updatePendingSwaps', async (global, actions, payload) => {
-  // The backend transport follows the swaps itself and pushes every change of their rows
-  if (selectIsTransportEnabled(global)) return;
-
   const accountId = selectCurrentAccountId(global);
   if (!accountId) return;
 
@@ -1292,17 +1315,19 @@ addActionHandler('updatePendingSwaps', async (global, actions, payload) => {
     if (selectCurrentAccountId(global) !== accountId) return;
 
     const { activities } = selectAccountState(global, accountId) ?? {};
-    if (!activities) return;
-
-    const pendingSwaps = selectPendingBackendSwapActivities(global, accountId);
-    const items = getPolledBackendSwapIds(activities, pendingSwaps).map((id) => ({ id, chain: 'ton' as const }));
-    if (!items.length) return;
+    // The transport pushes swap rows. A standalone Futures deposit is tracked on its outgoing transfer.
+    const hasTransport = selectIsTransportEnabled(global);
+    const pendingSwaps = hasTransport ? [] : selectPendingBackendSwapActivities(global, accountId);
+    const items = hasTransport || !activities ? [] : getPolledBackendSwapIds(activities, pendingSwaps)
+      .map((id) => ({ id, chain: 'ton' as const }));
+    const context = getPendingSwapsContext(activities, items.length > 0, pendingSwaps, payload?.contextActivities);
+    if (!items.length && !context.some(getPendingBalanceDeposit)) return;
 
     const result = await callApi(
       'fetchSwaps',
       accountId,
       items,
-      selectCexSwapRefreshContextActivities(activities, pendingSwaps, payload?.contextActivities),
+      context,
       { forceProviderRefresh: payload?.forceProviderRefresh },
     );
     const patch = result?.patch;
@@ -1317,6 +1342,19 @@ addActionHandler('updatePendingSwaps', async (global, actions, payload) => {
     setGlobal(global);
   });
 });
+
+/** The rows `fetchSwaps` reads: those of the polled swaps, or with no swap to poll, the Futures deposits */
+function getPendingSwapsContext(
+  activities: AccountState['activities'],
+  hasItems: boolean,
+  pendingSwaps: ApiActivity[],
+  contextActivities?: ApiActivity[],
+) {
+  if (!activities) return [];
+  if (!hasItems) return Object.values(activities.byId).filter((row) => row.extra?.perpsDeposit);
+
+  return selectCexSwapRefreshContextActivities(activities, pendingSwaps, contextActivities);
+}
 
 function convertTransferFeesToSwapFees(
   txDraft: Pick<ApiCheckTransactionDraftResult, 'explainedFee'>,
@@ -1340,6 +1378,246 @@ function convertTransferFeesToSwapFees(
 }
 
 export type SwapEstimateResult = Partial<GlobalState['currentSwap']> | 'rateLimited' | undefined;
+
+/** A route's estimate; with no `result`, `unservedDebugSummary` tells a tester why no route serves the pair */
+interface SwapRouteEstimateResult {
+  result: SwapEstimateResult;
+  unservedDebugSummary?: string;
+}
+
+/**
+ * Quotes a pair no provider quotes as a route through native coins. Undefined when there is no such route, so the
+ * caller keeps the pair's own refusal. The form then shows the whole route, with the fees of its first hop. A refetch
+ * of a route the form shows keeps it when the call fails or answers an error that tells nothing of the route
+ * (`isRouteShown`), as for a rate limit, and asks again: only the backend's refusal of the route lets the pair be
+ * quoted on its own, and a refusal such as too small an amount is shown as the form's error. The backend's diagnostics
+ * of the search, given to a tester wallet alone, are shown as a pair's estimate shows its own
+ */
+async function estimateSwapRoute(
+  global: GlobalState, shouldStop: () => boolean, isRouteShown = false,
+): Promise<SwapRouteEstimateResult> {
+  const { amountIn, inputSource, isMaxAmount, slippage } = global.currentSwap;
+  const tokenIn = selectCurrentSwapTokenIn(global);
+  const tokenOut = selectCurrentSwapTokenOut(global);
+  const accountId = selectCurrentAccountId(global);
+
+  if (
+    !tokenIn || !tokenOut || !accountId || !amountIn
+    // A route is quoted by its input, and the most of a native coin depends on the first hop's fee
+    || inputSource !== SwapInputSource.In
+    || (isMaxAmount && getIsNativeToken(tokenIn.tokenId))
+    || !getIsSupportedChain(tokenIn.chain)
+    || !getIsSupportedChain(tokenOut.chain)
+  ) {
+    return { result: undefined };
+  }
+
+  const quote = await callApi('swapRouteEstimate', accountId, {
+    from: tokenIn.tokenId, to: tokenOut.tokenId, fromAmount: amountIn, slippage,
+    nativeBalances: selectNativeBalances(global),
+  });
+  if (shouldStop()) return { result: undefined };
+  if (!quote) return { result: isRouteShown ? 'rateLimited' : undefined };
+
+  if ('error' in quote) {
+    if (quote.error.includes('requests limit')) return { result: 'rateLimited' };
+    const errorType = SERVER_ERRORS_MAP[quote.error as keyof typeof SERVER_ERRORS_MAP]
+      ?? SwapErrorType.QuoteUnavailable;
+    if (errorType === SwapErrorType.InvalidPair) {
+      return { result: undefined, unservedDebugSummary: quote.debug?.summary };
+    }
+    if (isRouteShown && TRANSIENT_ROUTE_ERRORS.has(errorType)) return { result: 'rateLimited' };
+    logDebugError('estimateSwapRoute', quote.error);
+    return {
+      result: { ...getSwapEstimateResetParams(getGlobal()), errorType, estimateDebugSummary: quote.debug?.summary },
+    };
+  }
+
+  // The diagnostics are shown, not kept with the quote the swap starts from
+  const { debug, ...routeQuote } = quote;
+
+  const { estimate: firstHop } = routeQuote.hops[0];
+  // The user accepts the terms of an exchange a hop goes through, as of any swap on it
+  const cexHop = routeQuote.hops.find(({ estimate }) => estimate.route === 'cex')?.estimate;
+  // The wallet pays only the first hop's fee up front: a later hop on the same chain pays from what the first delivers.
+  // An exchange deposit is priced by the wallet's own transfer, as a direct exchange swap is, and a check that could not
+  // price it leaves the fee unknown rather than the route's estimate
+  let networkFee = firstHop.route === 'dex' ? firstHop.networkFee : undefined;
+  let realNetworkFee = firstHop.route === 'dex' ? firstHop.realNetworkFee : undefined;
+  if (firstHop.route === 'cex') {
+    const txDraft = await callApi('checkTransactionDraft', tokenIn.chain, {
+      accountId,
+      toAddress: getChainConfig(tokenIn.chain).feeCheckAddress,
+      tokenAddress: tokenIn.tokenAddress,
+      amount: getIsNativeToken(tokenIn.tokenId) ? fromDecimal(amountIn, tokenIn.decimals) : undefined,
+    });
+    if (shouldStop()) return { result: undefined };
+    if (txDraft) ({ networkFee, realNetworkFee } = convertTransferFeesToSwapFees(txDraft, tokenIn.chain));
+  }
+
+  const result: SwapEstimateResult = {
+    ...getSwapEstimateResetParams(getGlobal()),
+    amountOut: routeQuote.toAmount,
+    quotedAmountOut: routeQuote.toAmount,
+    amountOutMin: routeQuote.toMinAmount,
+    priceImpact: routeQuote.impact,
+    route: firstHop.route,
+    dieselStatus: 'not-available',
+    networkFee,
+    realNetworkFee,
+    swapFee: firstHop.swapFee,
+    swapFeePercent: firstHop.route === 'dex' ? firstHop.swapFeePercent : undefined,
+    ourFee: firstHop.ourFee ?? '0',
+    ourFeePercent: firstHop.ourFeePercent ?? 0,
+    ...(cexHop?.route === 'cex' && {
+      currentCexLabel: cexHop.cexLabel,
+      currentCexProviderName: cexHop.providerName,
+      currentCexTermsOfUseUrl: cexHop.termsOfUseUrl,
+      currentCexPrivacyPolicyUrl: cexHop.privacyPolicyUrl,
+      currentCexAmlKycPolicyUrl: cexHop.amlKycPolicyUrl,
+    }),
+    // An unpriced first hop may cost more gas than the wallet has, which would show only once the route runs
+    errorType: networkFee === undefined ? SwapErrorType.UnexpectedError : undefined,
+    estimateDebugSummary: debug?.summary,
+    swapRoute: firstHop.route === 'cex' && networkFee !== undefined
+      ? withDepositFee(routeQuote, tokenIn.chain, networkFee)
+      : routeQuote,
+  };
+  return { result };
+}
+
+/**
+ * The route with the fee of an exchange deposit its first hop makes, which the wallet prices itself, among the fees by
+ * chain the confirmation shows: the backend counts there only the fees of DEX hops
+ */
+function withDepositFee(quote: ApiSwapRouteQuote, chain: ApiChain, fee: string): ApiSwapRouteQuote {
+  const chainFee = quote.networkFeeByChain[chain];
+  return {
+    ...quote,
+    networkFeeByChain: { ...quote.networkFeeByChain, [chain]: Big(chainFee ?? 0).plus(fee).toString() },
+  };
+}
+
+/** The account's native coins by chain, decimal, of the chains whose balances are known */
+function selectNativeBalances(global: GlobalState) {
+  const byChain = selectCurrentAccount(global)?.byChain ?? {};
+  const byTokenId = selectCurrentAccountState(global)?.balances?.byTokenId;
+  const balances: Partial<Record<ApiChain, string>> = {};
+
+  for (const chain of Object.keys(byChain) as ApiChain[]) {
+    if (!getIsSupportedChain(chain)) continue;
+    const { tokenId, decimals } = getNativeToken(chain);
+    const balance = byTokenId?.[tokenId];
+    if (balance !== undefined) balances[chain] = toDecimal(balance, decimals);
+  }
+
+  return balances;
+}
+
+/**
+ * Starts the route the form shows. The SDK keeps the authorization for the hops that follow the first, so the session
+ * is not released here; progress shows on the operation's banner.
+ */
+addActionHandler('submitSwapRoute', async (global, actions, { enclaveToken }) => {
+  const { swapRoute } = global.currentSwap;
+  const accountId = selectCurrentAccountId(global);
+  if (!swapRoute || !accountId) {
+    actions.releaseEnclaveSession({ enclaveToken });
+    return;
+  }
+
+  // The user may close the form and open another swap while the route starts, whose draft its answer must leave alone
+  const isFormIntact = () => {
+    const current = getGlobal();
+    return selectCurrentAccountId(current) === accountId
+      && current.currentSwap.swapRoute?.routeId === swapRoute.routeId;
+  };
+
+  holdEnclaveSession(enclaveToken);
+  setGlobal(updateCurrentSwap(global, { isLoading: true, error: undefined }));
+  try {
+    await callApiWithThrow('swapRouteStart', accountId, enclaveToken, swapRoute);
+  } catch (err) {
+    if (dropEnclaveSessionHold(enclaveToken)) actions.releaseEnclaveSession({ enclaveToken });
+    if (!isFormIntact()) return;
+    setGlobal(updateCurrentSwap(getGlobal(), {
+      isLoading: undefined, error: err instanceof Error ? err.message : String(err),
+    }));
+    return;
+  }
+
+  dropEnclaveSessionHold(enclaveToken);
+  if (!isFormIntact()) return;
+  setGlobal(updateLastSwapPair(updateCurrentSwap(getGlobal(), { isLoading: undefined })));
+  actions.cancelSwap({ shouldReset: true });
+});
+
+/** Opens how a swap route goes, as a tap on its banner asks */
+addActionHandler('openSwapRoute', async (global, actions, { operationId, accountId }) => {
+  const operation = selectAccountState(global, accountId)?.operations?.find(({ id }) => id === operationId);
+  if (operation?.kind !== 'swapRoute' || !await switchToRouteAccount(global, accountId)) return;
+  setGlobal(updateCurrentSwap(getGlobal(), {
+    state: SwapState.RouteProgress,
+    routeOperationId: operationId,
+    isLoading: undefined,
+    error: undefined,
+  }));
+});
+
+/**
+ * Opens the authorization of the steps a route has left, as its banner asks once the SDK holds no authorization: the
+ * hops of a swap route, or the swap, the deposit and the order of a Futures route order
+ */
+addActionHandler('startSwapRouteFinish', async (global, actions, { operationId, accountId }) => {
+  const operation = selectAccountState(global, accountId)?.operations?.find(({ id }) => id === operationId);
+  if ((operation?.kind !== 'swapRoute' && operation?.kind !== 'futuresRouteOrder')
+    || !await switchToRouteAccount(global, accountId)) return;
+  setGlobal(updateCurrentSwap(getGlobal(), {
+    state: SwapState.RouteFinish,
+    routeOperationId: operationId,
+    routeHopsLeft: operation.steps.filter(({ state }) => state !== 'done').length,
+    isLoading: undefined,
+    error: undefined,
+  }));
+});
+
+/**
+ * Makes the route's wallet the open one. False when the switch failed or a later one took its place, as the screen of
+ * the route would then open over another wallet.
+ */
+async function switchToRouteAccount(global: GlobalState, accountId: string) {
+  if (selectCurrentAccountId(global) === accountId) return true;
+  const switchId = await switchAccount(global, accountId);
+  return getIsAccountSwitchCurrent(switchId) && selectCurrentAccountId(getGlobal()) === accountId;
+}
+
+addActionHandler('finishSwapRoute', async (global, actions, { enclaveToken }) => {
+  const { routeOperationId } = global.currentSwap;
+  if (!routeOperationId) {
+    actions.releaseEnclaveSession({ enclaveToken });
+    return;
+  }
+  // As for a start: a form the user moved on from meanwhile is left as it is
+  const isFormIntact = () => getGlobal().currentSwap.routeOperationId === routeOperationId;
+
+  holdEnclaveSession(enclaveToken);
+  setGlobal(updateCurrentSwap(global, { isLoading: true, error: undefined }));
+  try {
+    await callApiWithThrow('operationsResume', routeOperationId, enclaveToken);
+  } catch (err) {
+    if (dropEnclaveSessionHold(enclaveToken)) actions.releaseEnclaveSession({ enclaveToken });
+    if (!isFormIntact()) return;
+    setGlobal(updateCurrentSwap(getGlobal(), {
+      isLoading: undefined, error: err instanceof Error ? err.message : String(err),
+    }));
+    return;
+  }
+
+  // The SDK keeps the authorization for the hops that are left
+  dropEnclaveSessionHold(enclaveToken);
+  if (!isFormIntact()) return;
+  actions.cancelSwap({ shouldReset: true });
+});
 
 let isEstimatingSwap = false;
 
@@ -1438,7 +1716,7 @@ function chooseSwapEstimate(
  * the default token in the empty slot, but `isSwapFormFilled` would stay false and the swap would never
  * be estimated.
  */
-function fillMissingSwapToken(global: GlobalState, tokenInId?: string, tokenOutId?: string) {
+function fillMissingSwapToken(global: GlobalState, tokenInId?: string, tokenOutId?: string, buyUsdc?: string) {
   if (!tokenInId === !tokenOutId) {
     return undefined;
   }
@@ -1449,6 +1727,7 @@ function fillMissingSwapToken(global: GlobalState, tokenInId?: string, tokenOutI
   const defaults = givenToken ? resolveSwapDefaults({
     tokenIn: tokenInId ? givenToken : undefined,
     tokenOut: tokenOutId ? givenToken : undefined,
+    buyUsdc,
     accountChains: selectCurrentAccountChainDisplay(global)?.orderedChains ?? [],
     network: selectCurrentNetwork(global),
     balancesUsdByTokenId: mapValues(balancesByTokenId, (balance, tokenId) => {
@@ -1463,6 +1742,7 @@ function fillMissingSwapToken(global: GlobalState, tokenInId?: string, tokenOutI
   return {
     tokenInId: tokenInId || defaults?.tokenIn?.tokenId || fallbackTokenId,
     tokenOutId: tokenOutId || defaults?.tokenOut?.tokenId || fallbackTokenId,
+    ...(defaults?.preferCard && { preferCard: true }),
   };
 }
 

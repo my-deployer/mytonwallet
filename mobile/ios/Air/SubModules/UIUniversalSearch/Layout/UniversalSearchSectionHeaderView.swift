@@ -135,23 +135,14 @@ final class UniversalSearchSectionHeaderView: UICollectionReusableView {
             } else {
                 updates()
             }
-        case .text(let text):
+        case .text(let text), .action(let text):
+            let isAction = onAccessoryTap != nil
             toggleConfiguration = nil
             toggleStack.isHidden = true
             textAccessoryButton.isHidden = false
-            textAccessoryButton.isUserInteractionEnabled = onAccessoryTap != nil
-            textAccessoryButton.isAccessibilityElement = onAccessoryTap != nil
-            textAccessoryButton.setAttributedTitle(
-                NSAttributedString(
-                    string: text,
-                    attributes: [
-                        .font: WTypography.uiFont(.subheadline),
-                        .foregroundColor: UIColor.air.secondaryLabel,
-                    ]
-                ),
-                for: .normal
-            )
-            textAccessoryButton.accessibilityLabel = text
+            textAccessoryButton.isUserInteractionEnabled = isAction
+            textAccessoryButton.isAccessibilityElement = isAction
+            configureTextButton(title: text, color: isAction ? tintColor : .air.secondaryLabel)
         case nil:
             toggleConfiguration = nil
             toggleStack.isHidden = true
@@ -172,6 +163,10 @@ final class UniversalSearchSectionHeaderView: UICollectionReusableView {
 
     override func tintColorDidChange() {
         super.tintColorDidChange()
+        if textAccessoryButton.isUserInteractionEnabled, let title = textAccessoryButton.accessibilityLabel {
+            configureTextButton(title: title, color: tintColor)
+        }
+
         guard let toggleConfiguration else { return }
         configureToggleButton(
             primaryToggleButton,
@@ -185,6 +180,22 @@ final class UniversalSearchSectionHeaderView: UICollectionReusableView {
             isSelected: toggleConfiguration.selected == .secondary,
             isEnabled: toggleConfiguration.selected != .secondary && onAccessoryTap != nil
         )
+    }
+
+    private func configureTextButton(title: String, color: UIColor) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: WTypography.uiFont(.subheadline),
+            .foregroundColor: color,
+        ]
+        textAccessoryButton.setAttributedTitle(NSAttributedString(string: title, attributes: attributes), for: .normal)
+        textAccessoryButton.setAttributedTitle(
+            NSAttributedString(
+                string: title,
+                attributes: attributes.merging([.foregroundColor: color.withAlphaComponent(0.45)]) { _, highlighted in highlighted }
+            ),
+            for: .highlighted
+        )
+        textAccessoryButton.accessibilityLabel = title
     }
 
     private func configureToggleButton(

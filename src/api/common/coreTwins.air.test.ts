@@ -7,11 +7,11 @@ jest.mock('../storages', () => ({
   },
 }));
 
-// Force the Gram Air flavor: native storage never held auto-mirrored twins, while a user may have deliberately
+// Force the Gram Wallet Air flavor: native storage never held auto-mirrored twins, while a user may have deliberately
 // added the same mnemonic on both networks - so `purgeCoreTwins` must gate out entirely and touch nothing.
 jest.mock('../../config', () => ({
   ...jest.requireActual('../../config'),
-  IS_GRAM_WALLET: true,
+  IS_GRAMWALLET: true,
   IS_AIR_APP: true,
 }));
 
@@ -30,7 +30,7 @@ function tonAccount(publicKey: string): ApiAccountAny {
   } as ApiAccountAny;
 }
 
-describe('purgeCoreTwins on the Gram Air build', () => {
+describe('purgeCoreTwins on the Gram Wallet Air build', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it('returns early without purging and without setting the marker', async () => {

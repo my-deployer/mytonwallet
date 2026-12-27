@@ -54,8 +54,8 @@ private struct SendDappContentView: View {
                 }
 
                 let combinedInfo = request.combinedInfo
-                if combinedInfo.isDangerous {
-                    SendDappWarningView()
+                if combinedInfo.isDangerous || combinedInfo.isUnknown {
+                    SendDappWarningView(isDangerous: combinedInfo.isDangerous, dangerTitle: combinedInfo.dangerTitle)
                         .padding(.horizontal, 16)
                 } else if combinedInfo.hasStateInit {
                     WarningView(text: lang("$signature_warning"), kind: .warning)

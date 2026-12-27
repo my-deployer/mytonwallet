@@ -38,7 +38,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Contact Support, which ends the starter suggestions; the client offers it, never the server's catalog */
 internal const val AGENT_SUPPORT_HINT_ID = "client.supportRequest"
-private const val MAX_AGENT_STARTER_HINTS = 5
+internal const val MAX_AGENT_STARTER_HINTS = 5
 
 /** In-app support opens from one entry point at least, so the chats follow support and take its requests */
 internal val isAgentSupportVisible: Boolean
@@ -188,10 +188,6 @@ internal fun getAgentLogsRequestState(
         else -> AgentLogsRequestState.SHAREABLE
     }
 }
-
-/** Reserves the last starter hint for Contact Support. */
-internal fun appendAgentSupportHint(hints: List<AgentHint>): List<AgentHint> =
-    hints.take(MAX_AGENT_STARTER_HINTS - 1) + makeAgentSupportHint()
 
 internal fun makeAgentSupportHint(): AgentHint {
     val title = LocaleController.getString("\$agent_support_contact")

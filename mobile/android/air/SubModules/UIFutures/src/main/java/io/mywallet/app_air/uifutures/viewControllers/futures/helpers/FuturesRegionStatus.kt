@@ -15,7 +15,7 @@ internal fun regionStatus(access: PerpsRegionAccess): StatusRow {
         }
     )
     return StatusRow(
-        IconsR.drawable.ic_world,
+        IconsR.drawable.ic_lock,
         title,
         isWarning = true,
         message = access.refusalCode?.let(LocaleController::getString)

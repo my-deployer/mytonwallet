@@ -4,6 +4,7 @@ import React from '../../../lib/teact/teact';
 import buildClassName from '../../../util/buildClassName';
 import { PERPS_ROW_AMOUNT_MASK } from '../helpers/sensitiveDataMasks';
 
+import AnimatedCounter from '../../ui/AnimatedCounter';
 import SensitiveData from '../../ui/SensitiveData';
 
 import styles from './BalanceRow.module.scss';
@@ -37,7 +38,7 @@ function BalanceRow({
           seed={seed}
           className={buildClassName(styles.value, valueClassName)}
         >
-          {value}
+          <AnimatedCounter text={value} />
         </SensitiveData>
         <span className={styles.subtitle}>{subtitle}</span>
         {Boolean(note) && <span className={styles.subtitle}>{note}</span>}

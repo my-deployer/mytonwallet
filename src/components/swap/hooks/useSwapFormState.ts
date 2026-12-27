@@ -17,7 +17,7 @@ export default function useSwapFormState(
   currentSwap: GlobalState['currentSwap'],
   tokens: UserSwapToken[] | undefined,
   swapType: SwapType,
-  isGaslessPreferred?: boolean,
+  isGaslessPreferred: boolean,
 ) {
   const {
     tokenInId,
@@ -137,6 +137,8 @@ export default function useSwapFormState(
 
   const isPriceImpactError = priceImpact >= MAX_PRICE_IMPACT_VALUE;
   const isCrosschain = route === 'cex';
+  // An exchange quotes no price impact, but a route has its own, of all its hops, whichever venue its first hop goes on
+  const isPriceImpactHidden = isCrosschain && !currentSwap.swapRoute;
 
   return {
     currentTokenInTokenId,
@@ -157,5 +159,6 @@ export default function useSwapFormState(
     hasFeeError,
     isPriceImpactError,
     isCrosschain,
+    isPriceImpactHidden,
   };
 }

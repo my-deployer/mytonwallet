@@ -38,6 +38,7 @@ interface OwnProps {
   isSlideActive: boolean;
   currentSlide: ChangePasscodeSlide;
   isLoading?: boolean;
+  getEnclaveToken: () => string | undefined;
   onSlideChange: (slide: ChangePasscodeSlide) => void;
   onComplete: NoneToVoidFunction;
   onCancel: NoneToVoidFunction;
@@ -48,6 +49,7 @@ function ChangePasscodeFlow({
   isSlideActive,
   currentSlide,
   isLoading,
+  getEnclaveToken,
   onSlideChange,
   onComplete,
   onCancel,
@@ -71,6 +73,7 @@ function ChangePasscodeFlow({
   const handleNewPasscodeSubmit = useLastCallback((passcode: string) => {
     changePasscode({
       passcode,
+      enclaveToken: getEnclaveToken(),
       onSuccess: () => {
         if (getDoesUsePinPad()) {
           cleanup();

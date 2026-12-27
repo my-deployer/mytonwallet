@@ -1,0 +1,193 @@
+// The dots of a plan's steps. A pending step takes the track grey of the status ring, laid over the card's background so
+// the line of the list doesn't show through it. A step that moves on changes in place, so its dot and the segment
+// leading to it ease into their new look.
+
+@use "../../styles/mixins";
+
+.rail {
+  display: flex;
+  align-items: center;
+  height: 0.75rem;
+}
+
+.railItem {
+  display: flex;
+  flex: 1;
+  align-items: center;
+}
+
+.railItem_first {
+  flex: none;
+}
+
+.segment {
+  flex: 1;
+  height: 0.125rem;
+  background-color: var(--color-separator);
+
+  @include mixins.transition(background-color 300ms);
+}
+
+.segment_filled {
+  background-color: var(--color-accent);
+}
+
+.dot {
+  position: relative;
+
+  flex-shrink: 0;
+
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+
+  @include mixins.transition(background-color 300ms, border-color 300ms);
+}
+
+.dot_pending {
+  background: linear-gradient(var(--color-separator), var(--color-separator)), var(--color-background-first);
+}
+
+.dot_done,
+.dot_active {
+  background-color: var(--color-accent);
+}
+
+// A ring that grows from the dot while it fades, while the step runs
+.dot_active::after {
+  content: "";
+
+  position: absolute;
+  inset: -0.25rem;
+
+  border: 0.125rem solid var(--color-accent);
+  border-radius: 50%;
+
+  opacity: 0;
+
+  animation: operation-step-halo 1.4s ease-out infinite;
+
+  :global(html.animation-level-0) & {
+    display: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    display: none;
+  }
+}
+
+@keyframes operation-step-halo {
+  from {
+    transform: scale(0.6);
+    opacity: 0.7;
+  }
+
+  to {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+}
+
+.dot_needsAction {
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 0.1875rem solid var(--color-accent);
+  background-color: var(--color-background-first);
+}
+
+// A border's dashes spread unevenly on so small a circle, so six even ones are drawn, one of them on top
+.dot_unknown {
+  width: 0.75rem;
+  height: 0.75rem;
+  background:
+    radial-gradient(
+      circle closest-side,
+      var(--color-background-first) calc(100% - 0.125rem),
+      transparent calc(100% - 0.125rem)
+    ),
+    repeating-conic-gradient(from -17.5deg, var(--color-accent) 0 35deg, transparent 0 60deg);
+}
+
+.dot_failed {
+  width: 0.75rem;
+  height: 0.75rem;
+  background-color: var(--color-red);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 1.125rem;
+
+  margin: 0;
+  padding: 1rem;
+  border-radius: 1.5rem;
+
+  list-style: none;
+
+  background-color: var(--color-background-first);
+}
+
+.row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.375rem minmax(0, 1fr);
+  column-gap: 0.75rem;
+}
+
+// From the centre of the row's dot to the centre of the next row's, across the gap between them
+.line {
+  position: absolute;
+  top: 0.625rem;
+  bottom: -1.75rem;
+  inset-inline-start: 0.625rem;
+
+  width: 0.125rem;
+
+  background-color: var(--color-separator);
+
+  @include mixins.transition(background-color 300ms);
+}
+
+.line_filled {
+  background-color: var(--color-accent);
+}
+
+.rowDot {
+  display: grid;
+  place-items: center;
+  height: 1.25rem;
+}
+
+.rowTexts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.rowTitle {
+  font-size: 1rem;
+  line-height: 1.25rem;
+  color: var(--color-black);
+}
+
+.detail,
+.status {
+  font-size: 0.875rem;
+  line-height: 1.125rem;
+  color: var(--color-gray-2);
+}
+
+.status_accent {
+  color: var(--color-accent);
+}
+
+.status_positive {
+  color: var(--color-green);
+}
+
+.status_negative {
+  color: var(--color-red);
+}

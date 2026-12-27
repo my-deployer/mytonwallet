@@ -74,11 +74,11 @@ class ExploreCategoryCell(
     private val otherImg4 = WCustomImageView(context).apply {
         defaultRounding = Content.Rounding.Radius(7f.dp)
     }
-    private val imageSize = (cellWidth - 54.dp) / 2 + 2 * imagesPadding.dp
+    private val imageSize = (cellWidth - 54.dp) / 2
+    private val smallImageSize = ((imageSize - 12f.dp) / 2).roundToInt()
 
     private val otherSitesView = WView(context).apply {
         id = UIComponentsR.id.explore_other_sites
-        val smallImageSize = ((imageSize - 2 * imagesPadding.dp - 12f.dp) / 2).roundToInt()
         addView(otherImg1, ViewGroup.LayoutParams(smallImageSize, smallImageSize))
         addView(otherImg2, ViewGroup.LayoutParams(smallImageSize, smallImageSize))
         addView(otherImg3, ViewGroup.LayoutParams(smallImageSize, smallImageSize))
@@ -96,10 +96,11 @@ class ExploreCategoryCell(
     }
 
     private val containerView = WView(context).apply {
-        addView(img1, ViewGroup.LayoutParams(imageSize, imageSize))
-        addView(img2, ViewGroup.LayoutParams(imageSize, imageSize))
-        addView(img3, ViewGroup.LayoutParams(imageSize, imageSize))
-        addView(otherSitesView, ViewGroup.LayoutParams(imageSize, imageSize))
+        val paddedSize = imageSize + 2 * imagesPadding.dp
+        addView(img1, ViewGroup.LayoutParams(paddedSize, paddedSize))
+        addView(img2, ViewGroup.LayoutParams(paddedSize, paddedSize))
+        addView(img3, ViewGroup.LayoutParams(paddedSize, paddedSize))
+        addView(otherSitesView, ViewGroup.LayoutParams(paddedSize, paddedSize))
 
         setConstraints {
             toStart(img1, 12f - imagesPadding)
@@ -199,27 +200,21 @@ class ExploreCategoryCell(
 
             if (sites.isNotEmpty()) {
                 img1.set(
-                    Content.ofUrl(
-                        sites[0].iconUrl ?: ""
-                    )
+                    Content.ofIcon(sites[0].iconUrl ?: "", shownSize = imageSize)
                 )
             } else {
                 img1.clear()
             }
             if (sites.size > 1) {
                 img2.set(
-                    Content.ofUrl(
-                        sites[1].iconUrl ?: ""
-                    )
+                    Content.ofIcon(sites[1].iconUrl ?: "", shownSize = imageSize)
                 )
             } else {
                 img2.clear()
             }
             if (sites.size > 2) {
                 img3.set(
-                    Content.ofUrl(
-                        sites[2].iconUrl ?: ""
-                    )
+                    Content.ofIcon(sites[2].iconUrl ?: "", shownSize = imageSize)
                 )
             } else {
                 img3.clear()
@@ -229,7 +224,9 @@ class ExploreCategoryCell(
             for (i in otherImages.indices) {
                 val site = sites.getOrNull(i + 3)
                 if (site != null) {
-                    otherImages[i].set(Content.ofUrl(site.iconUrl ?: ""))
+                    otherImages[i].set(
+                        Content.ofIcon(site.iconUrl ?: "", shownSize = smallImageSize)
+                    )
                     otherImages[i].isGone = false
                 } else {
                     otherImages[i].clear()

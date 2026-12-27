@@ -132,6 +132,7 @@ public class TokenSelectionVC: WViewController {
     private let onlySupportedChains: Bool
     private let chainFilter: ApiChain?
     private let allowedTokenIds: Set<String>?
+    private let tradeAssets: [ApiToken]?
     private let fiatOptions: [FiatOption]
     private let externalBalances: [ExternalBalance]
     private let isTokenTrade: Bool
@@ -172,6 +173,7 @@ public class TokenSelectionVC: WViewController {
                 onlySupportedChains: Bool,
                 chainFilter: ApiChain? = nil,
                 allowedTokenIds: Set<String>? = nil,
+                tradeAssets: [ApiToken]? = nil,
                 fiatOptions: [FiatOption] = [],
                 externalBalances: [ExternalBalance] = [],
                 isTokenTrade: Bool = false) {
@@ -185,7 +187,8 @@ public class TokenSelectionVC: WViewController {
         self.isModal = isModal
         self.onlySupportedChains = onlySupportedChains
         self.chainFilter = chainFilter
-        self.allowedTokenIds = allowedTokenIds
+        self.allowedTokenIds = allowedTokenIds ?? tradeAssets.map { Set($0.map(\.tokenId)) }
+        self.tradeAssets = tradeAssets
         self.fiatOptions = fiatOptions
         self.externalBalances = externalBalances
         self.isTokenTrade = isTokenTrade
@@ -374,7 +377,7 @@ public class TokenSelectionVC: WViewController {
     }
     
     private func filterTokens() {
-        let keyword = self.keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let keyword = self.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         let shouldIncludeChain = { [account, onlySupportedChains, chainFilter] (chain: ApiChain) -> Bool in
             if let chainFilter, chain != chainFilter {
                 return false
@@ -391,7 +394,11 @@ public class TokenSelectionVC: WViewController {
             return true
         }
 
-        let sourceAssets: [ApiToken] = if onlySupportedChains {
+        let sourceAssets: [ApiToken] = if let tradeAssets {
+            tradeAssets.filter { [balances = $account.balances] token in
+                (balances[token.tokenId] ?? 0) == 0
+            }
+        } else if onlySupportedChains {
             Array(TokenStore.tokens.values)
         } else {
             TokenStore.swapAssets ?? []
@@ -473,7 +480,7 @@ public class TokenSelectionVC: WViewController {
             showingStablecoins = remainingAssets.filter(isStablecoin)
             let stablecoinTokenIds = Set(showingStablecoins.map(\.tokenId))
             showingPopularTokens = remainingAssets.filter {
-                !stablecoinTokenIds.contains($0.tokenId) && $0.isPopular == true
+                !stablecoinTokenIds.contains($0.tokenId) && (tradeAssets != nil || $0.isPopular == true)
             }
             showingAllAssets = []
         } else {

@@ -5,7 +5,8 @@ import React, {
 
 import { requestForcedReflow, requestMeasure } from '../../lib/fasterdom/fasterdom';
 import buildClassName from '../../util/buildClassName';
-import { animateHeightReveal, animateShift } from '../../util/layoutChangeAnimation';
+import { getClipBorderRadius } from '../../util/clipCornerRadius';
+import { animateHeightReveal, animateShift, getSlideTiming } from '../../util/layoutChangeAnimation';
 
 import useFlag from '../../hooks/useFlag';
 import useLang from '../../hooks/useLang';
@@ -17,13 +18,15 @@ import futuresStyles from './Futures.module.scss';
 
 interface OwnProps {
   description?: string;
+  descriptionAction?: TeactNode;
+  isFullDescription?: boolean;
   className?: string;
   /** The `InfoMetric` rows under the description */
   children?: TeactNode;
 }
 
 /** The Info card of a market: its description, cut to a few lines until Show More or a click on it, and its figures */
-function Info({ description, className, children }: OwnProps) {
+function Info({ description, descriptionAction, isFullDescription, className, children }: OwnProps) {
   const lang = useLang();
   const rootRef = useRef<HTMLElement>();
   const descriptionRef = useRef<HTMLDivElement>();
@@ -80,18 +83,19 @@ function Info({ description, className, children }: OwnProps) {
       const cardHeight = root.getBoundingClientRect().height;
       // A taller chart can keep the row height unchanged even when the description expands.
       const panelsOffset = panels ? panelsBottom - panels.getBoundingClientRect().bottom : 0;
-      const rootBorderRadius = getComputedStyle(root).borderRadius;
-      const paragraphBorderRadius = getComputedStyle(paragraph).borderRadius;
+      const timing = getSlideTiming(root);
+      const rootBorderRadius = getClipBorderRadius(getComputedStyle(root));
+      const paragraphBorderRadius = getClipBorderRadius(getComputedStyle(paragraph));
 
       return () => {
-        animateHeightReveal(root, cardHeight + offset, cardHeight, undefined, rootBorderRadius);
-        animateHeightReveal(paragraph, descriptionHeight, height, undefined, paragraphBorderRadius);
-        animateShift(toggle, 0, offset);
-        animateShift(metricsRef.current!, 0, offset);
+        animateHeightReveal(root, cardHeight + offset, cardHeight, timing, rootBorderRadius);
+        animateHeightReveal(paragraph, descriptionHeight, height, timing, paragraphBorderRadius);
+        animateShift(toggle, 0, offset, timing);
+        animateShift(metricsRef.current!, 0, offset, timing);
 
         if (panels && panelsOffset) {
           for (let element = panels.nextElementSibling; element; element = element.nextElementSibling) {
-            if (element instanceof HTMLElement) animateShift(element, 0, panelsOffset);
+            if (element instanceof HTMLElement) animateShift(element, 0, panelsOffset, timing);
           }
         }
       };
@@ -101,7 +105,7 @@ function Info({ description, className, children }: OwnProps) {
   // The line clamp cuts only a long description, and the panel width sets how many lines it takes. `ResizeObserver`
   // reports the first size right away and runs outside the fasterdom phases, so a measure task reads the sizes.
   useEffect(() => {
-    if (!description || isDescriptionExpanded) return undefined;
+    if (!description || isDescriptionExpanded || isFullDescription) return undefined;
 
     const element = descriptionRef.current!;
     const observer = new ResizeObserver(() => {
@@ -115,9 +119,9 @@ function Info({ description, className, children }: OwnProps) {
     observer.observe(element);
 
     return () => observer.disconnect();
-  }, [description, isDescriptionExpanded]);
+  }, [description, isDescriptionExpanded, isFullDescription]);
 
-  const canToggleDescription = Boolean(description) && isDescriptionClamped;
+  const canToggleDescription = Boolean(description) && isDescriptionClamped && !isFullDescription;
 
   return (
     <section ref={rootRef} className={buildClassName(styles.root, className)}>
@@ -129,7 +133,7 @@ function Info({ description, className, children }: OwnProps) {
           className={buildClassName(
             styles.description,
             futuresStyles.description,
-            !isDescriptionExpanded && futuresStyles.descriptionCollapsed,
+            !isFullDescription && !isDescriptionExpanded && futuresStyles.descriptionCollapsed,
             canToggleDescription && futuresStyles.descriptionToggleable,
           )}
           onClick={canToggleDescription ? handleDescriptionClick : undefined}
@@ -147,6 +151,8 @@ function Info({ description, className, children }: OwnProps) {
             {lang(isDescriptionExpanded ? 'Show Less' : 'Show More')}
           </button>
         )}
+
+        {descriptionAction}
 
         <div ref={metricsRef} className={styles.metrics}>{children}</div>
       </div>

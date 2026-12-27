@@ -3,7 +3,6 @@ package io.mywallet.app_air.walletcore
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.webkit.WebView
 import com.android.installreferrer.api.InstallReferrerClient
 import com.android.installreferrer.api.InstallReferrerStateListener
 import io.mywallet.app_air.walletcontext.installationStorage.PlaySnapshot
@@ -46,7 +45,7 @@ internal class ReferrerCollection(
         fun finish(status: String, details: ReferrerSnapshot? = null) {
             if (!attempt.compareAndSet(token, settled)) return
             val isPersisted = try {
-                val source = details?.let { sanitizeInstallAttribution(it.raw) }
+                val parsed = details?.let { parsePlayReferrer(it.raw) }
                 val metadata = details?.let {
                     readPlayInstallMetadata(it.seconds, it.version)
                 }
@@ -56,7 +55,8 @@ internal class ReferrerCollection(
                         metadata?.installedAt,
                         metadata?.installVersion ?: "",
                         status,
-                        source
+                        parsed?.source,
+                        invalidSourceReason = parsed?.invalidSourceReason
                     )
                 )
                 true
@@ -111,7 +111,7 @@ internal class ReferrerCollection(
 
 object InstallReferrerChannel {
     private var collection: ReferrerCollection? = null
-    private val bridges = mutableListOf<WeakReference<WebView>>()
+    private val bridges = mutableListOf<WeakReference<JSWebViewBridge>>()
     private var context: Context? = null
     private val retryHandler by lazy { Handler(Looper.getMainLooper()) }
     private val retryStart = Runnable {
@@ -119,7 +119,7 @@ object InstallReferrerChannel {
     }
     private var retryDelay = 500L
 
-    fun deliver(context: Context, webView: WebView) = WInstallationStorage.enqueue {
+    fun deliver(context: Context, webView: JSWebViewBridge) = WInstallationStorage.enqueue {
         this.context = context.applicationContext
         synchronized(bridges) {
             bridges.removeAll { it.get() == null || it.get() === webView }
@@ -186,10 +186,7 @@ object InstallReferrerChannel {
         current.forEach { bridge ->
             bridge.post {
                 runCatching {
-                    bridge.evaluateJavascript(
-                        "window.airBridge?.handleInstallationStateChange?.()",
-                        null
-                    )
+                    bridge.evaluateInPage("window.airBridge?.handleInstallationStateChange?.()")
                 }
             }
         }

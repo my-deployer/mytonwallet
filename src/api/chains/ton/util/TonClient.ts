@@ -12,6 +12,12 @@ import { fetchWithRetry } from '../../../../util/fetch';
 import { ApiServerError } from '../../../errors';
 import { classifyBroadcastFailure, parseTonExitCode } from './broadcastOutcome';
 
+export class TonGetMethodError extends Error {
+  constructor(readonly exitCode: number) {
+    super(`Unable to execute get method. Got exit_code: ${exitCode}`);
+  }
+}
+
 export type TonClientParameters = {
   endpoint: string;
   apiKey?: string;
@@ -106,8 +112,11 @@ export class TonClient {
   /** Runs a get method, throwing on a non-zero exit code. */
   async runMethod(address: Address, name: string, stack: TupleItem[] = []) {
     const result = await this.runGetMethod(address, name, stack);
+    if (!Number.isInteger(result?.exit_code)) {
+      throw new ApiServerError('Invalid TON get method exit code');
+    }
     if (result.exit_code !== 0) {
-      throw new Error(`Unable to execute get method. Got exit_code: ${result.exit_code}`);
+      throw new TonGetMethodError(result.exit_code);
     }
 
     return { gas_used: result.gas_used, stack: parseStack(result.stack) };

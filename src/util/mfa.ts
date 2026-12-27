@@ -1,5 +1,5 @@
-import { IS_GRAM_WALLET } from '../config';
+import { IS_GRAMWALLET } from '../config';
 
 export function buildMfaStartParam(id: string) {
-  return `${IS_GRAM_WALLET ? 'g' : 'm'}_${id}`;
+  return `${IS_GRAMWALLET ? 'g' : 'm'}_${id}`;
 }

@@ -3,6 +3,7 @@ package io.mywallet.app_air.uicomponents.commonViews
 import android.R
 import android.annotation.SuppressLint
 import android.os.Build
+import android.text.InputType
 import android.text.Spanned
 import android.text.TextWatcher
 import android.util.TypedValue
@@ -193,6 +194,15 @@ class AddressInputLayout(
         }
     }.apply {
         background = null
+        // An address or a domain, so the keyboard neither suggests nor corrects words, which keyboards such as
+        // Gboard honour only for the visible-password variation; it still wraps, and the font is set below
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        // The password variation would let autofill services offer saved passwords here or save the address as one
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
+        }
         hint = LocaleController.getString("Address or Domain")
         typeface = WFont.Regular.typeface
         layoutParams = LayoutParams(MATCH_PARENT, WRAP_CONTENT)
@@ -485,6 +495,12 @@ class AddressInputLayout(
         setAutocompleteResult(AutocompleteResult(savedAddress = savedAddress, isScam = true))
     }
 
+    /** Drops the name or the scam mark shown over the address, which stays in the field */
+    fun clearAutocompleteResult() {
+        autocompleteResult = null
+        hideOverlayViews()
+    }
+
     private fun setAutocompleteResult(autocompleteResult: AutocompleteResult) {
         this.autocompleteResult = autocompleteResult
         textField.setTextIfDiffer(autocompleteResult.address(activeChain.name))
@@ -568,7 +584,8 @@ class AddressInputLayout(
             this.autocompleteResult = null
             return
         }
-        val address = autocompleteResult.address(activeChain.name)?.formatStartEndAddress()
+        val fullAddress = autocompleteResult.address(activeChain.name)
+        val address = fullAddress?.formatStartEndAddress()
         if (address == null) {
             this.autocompleteResult = null
             return
@@ -577,7 +594,8 @@ class AddressInputLayout(
             if (isScam) {
                 append(" ", scamLabelSpan, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 append(" ")
-            } else {
+            }
+            if (name != null && name != fullAddress) {
                 inSpans(WTypefaceSpan(WFont.Medium.typeface, WColor.PrimaryText.color)) {
                     append("$name · ")
                 }

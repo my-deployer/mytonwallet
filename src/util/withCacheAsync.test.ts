@@ -1,3 +1,4 @@
+import { CircuitOpenError } from './circuitBreaker';
 import { createUrgentFetchDemand, FetchDemand } from './fetchDemand';
 import withCacheAsync, { withFetchDemandCacheAsync } from './withCacheAsync';
 
@@ -46,6 +47,65 @@ describe('withFetchDemandCacheAsync', () => {
 
     finishWork();
     await Promise.all([fromBackground, fromUrgentCaller]);
+    expect(workDemand.isUrgent()).toBe(false);
+  });
+
+  it('lends the urgency of the caller that starts the work before the first request reads it', async () => {
+    const cached = withFetchDemandCacheAsync((demand: FetchDemand) => Promise.resolve(demand.isUrgent()), 'never');
+
+    expect(await cached(createUrgentFetchDemand())).toBe(true);
+    expect(await cached()).toBe(false);
+  });
+
+  it.each([
+    ['no demand', undefined],
+    ['a background demand', new FetchDemand()],
+  ])('starts the work again for urgent callers that joined work the breaker refused to a caller with %s',
+    async (_, starterDemand) => {
+      const fn = jest.fn((demand: FetchDemand) => (
+        demand.isUrgent() ? Promise.resolve('answer') : Promise.reject(new CircuitOpenError('host'))
+      ));
+      const cached = withFetchDemandCacheAsync(fn, 'never');
+
+      await Promise.all([
+        expect(cached(starterDemand)).rejects.toBeInstanceOf(CircuitOpenError),
+        expect(cached(createUrgentFetchDemand())).resolves.toBe('answer'),
+        expect(cached(createUrgentFetchDemand())).resolves.toBe('answer'),
+        expect(cached()).rejects.toBeInstanceOf(CircuitOpenError),
+      ]);
+      expect(fn).toHaveBeenCalledTimes(2);
+    });
+
+  it('starts refused work again only once when urgency does not lift the refusal', async () => {
+    const fn = jest.fn((_demand: FetchDemand) => Promise.reject(new CircuitOpenError('host')));
+    const cached = withFetchDemandCacheAsync(fn, 'never');
+
+    await Promise.all([
+      expect(cached()).rejects.toBeInstanceOf(CircuitOpenError),
+      expect(cached(createUrgentFetchDemand())).rejects.toBeInstanceOf(CircuitOpenError),
+    ]);
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not start the work again for an urgent caller when the work failed with another error', async () => {
+    const fn = jest.fn((_demand: FetchDemand) => Promise.reject(new Error('network')));
+    const cached = withFetchDemandCacheAsync(fn, 'never');
+
+    await Promise.all([
+      expect(cached()).rejects.toThrow('network'),
+      expect(cached(createUrgentFetchDemand())).rejects.toThrow('network'),
+    ]);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes back the urgency lent to work that throws before it returns a promise', async () => {
+    let workDemand!: FetchDemand;
+    const cached = withFetchDemandCacheAsync((demand: FetchDemand): Promise<string> => {
+      workDemand = demand;
+      throw new Error('thrown at once');
+    }, 'never');
+
+    await expect(cached(createUrgentFetchDemand())).rejects.toThrow('thrown at once');
     expect(workDemand.isUrgent()).toBe(false);
   });
 
@@ -151,6 +211,24 @@ describe('withCacheAsync', () => {
     expect(await cached('a')).toBe(false);
 
     expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects a caller that joined a call which then throws before it returns a promise', async () => {
+    const fn = jest.fn((_key: string) => Promise.resolve('answer'));
+    const cached = withCacheAsync(fn, 'never');
+    let joined!: Promise<string>;
+    fn.mockImplementationOnce(() => {
+      joined = cached('a');
+      throw new Error('thrown at once');
+    });
+
+    const started = cached('a');
+
+    await Promise.all([
+      expect(started).rejects.toThrow('thrown at once'),
+      expect(joined).rejects.toThrow('thrown at once'),
+    ]);
+    expect(fn).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the answers of two wrappers of one function apart', async () => {

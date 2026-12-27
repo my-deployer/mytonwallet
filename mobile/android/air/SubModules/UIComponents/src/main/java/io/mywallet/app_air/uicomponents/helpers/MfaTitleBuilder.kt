@@ -16,8 +16,9 @@ import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
 
 /**
  * Builds the "Confirm with [TG icon] Telegram" title used across the MFA screens.
- * Replaces the literal " Telegram" word in the localised string with an inline
- * 32dp Telegram icon followed by the word.
+ * Puts an inline 32dp Telegram icon before the word "Telegram". The icon is drawn
+ * over a no-break space and joined to the word by a word joiner, so a wrapping title
+ * moves the icon to the next line with the word.
  */
 fun buildConfirmWithTelegramTitle(context: Context): CharSequence {
     val telegram = "Telegram"
@@ -58,7 +59,7 @@ fun buildConfirmWithTelegramTitle(context: Context): CharSequence {
         }
     }
 
-    builder.insert(idx, " ")
+    builder.insert(idx, "\u00A0\u2060")
     builder.setSpan(span, idx, idx + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     return builder
 }

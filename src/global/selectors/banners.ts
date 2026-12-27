@@ -28,6 +28,8 @@ export function selectReserveKeyAddress(global: GlobalState) {
   }
   // The record is a transfer, so a wallet that cannot send while its 2FA is being removed cannot publish it either
   if (selectIsCurrentAccountReadOnly(global)) return undefined;
+  // A wallet the home screen calls a potential scam cannot sign the record, and a top-up there is lost
+  if (wallet.extensionState?.hasUnknownExtension && !wallet.extensionState.isSignatureAllowed) return undefined;
   // A wallet under the multisig scam warning is not invited to pay for anything
   if (selectIsMultisigAccount(global, global.currentAccountId!)) return undefined;
 

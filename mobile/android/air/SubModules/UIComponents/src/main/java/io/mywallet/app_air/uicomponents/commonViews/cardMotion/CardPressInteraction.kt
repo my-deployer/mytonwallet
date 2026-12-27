@@ -186,18 +186,6 @@ class CardPressInteraction(
         if (returningToRest) scheduleFrame()
     }
 
-    /** Reparenting the same visible card pauses callbacks, not its spring state. */
-    fun pauseForReparent() {
-        deactivate(animated = true)
-        if (framePosted) Choreographer.getInstance().removeFrameCallback(frameCallback)
-        framePosted = false
-        lastFrameNanos = 0L
-    }
-
-    fun resumeAfterReparent() {
-        if (returningToRest && !motion.isSettled) scheduleFrame()
-    }
-
     fun reset() {
         returningToRest = false
         if (pointerId != MotionEvent.INVALID_POINTER_ID) cancelChildren()

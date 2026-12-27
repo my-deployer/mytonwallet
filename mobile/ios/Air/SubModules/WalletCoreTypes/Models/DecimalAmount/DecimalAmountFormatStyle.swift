@@ -58,11 +58,7 @@ public struct DecimalAmountFormatStyle<Kind: DecimalBackingType>: FormatStyle {
     
     public func format(_ value: FormatInput) -> String {
         let prefix = precision?.prefix ?? ""
-        let minDecimals: Int? = if value.amount == 0 {
-            nil
-        } else {
-            minDecimals ?? adaptivePreset?.minDecimals
-        }
+        let minDecimals = minDecimals ?? (value.amount == 0 ? nil : adaptivePreset?.minDecimals)
         let resolvedMaxDecimals = adaptivePreset?.resolve(value) ?? maxDecimals
         let maxDecimals: Int? = if let resolvedMaxDecimals, let minDecimals {
             max(resolvedMaxDecimals, minDecimals)
@@ -83,6 +79,17 @@ public struct DecimalAmountFormatStyle<Kind: DecimalBackingType>: FormatStyle {
             isShortened: adaptivePreset == .baseCurrencyEquivalentShortened,
             zeroCountSubscriptMinCount: zeroCountSubscriptMinCount
         )
+    }
+
+    /// The amount rounded as `format` shows it, so that amounts shown side by side can be added up
+    public func shownAmount(_ value: FormatInput) -> FormatInput {
+        let minDecimals: Int? = value.amount == 0 ? nil : minDecimals ?? adaptivePreset?.minDecimals
+        guard let resolvedMaxDecimals = adaptivePreset?.resolve(value) ?? maxDecimals else { return value }
+        let decimals = minDecimals.map { max(resolvedMaxDecimals, $0) } ?? resolvedMaxDecimals
+        guard decimals < value.decimals else { return value }
+        var shown = value
+        shown.amount = value.amount.rounded(digitsToRound: value.decimals - decimals, roundHalfUp: roundHalfUp)
+        return shown
     }
 }
 

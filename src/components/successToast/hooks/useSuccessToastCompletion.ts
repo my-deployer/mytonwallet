@@ -1,13 +1,16 @@
 import { useEffect } from '../../../lib/teact/teact';
-import { getActions } from '../../../global';
+import { getActions, getGlobal } from '../../../global';
 
 import type { SuccessToastType } from '../../../global/types';
+
+import { ANIMATION_LEVEL_MIN } from '../../../config';
 
 import useCurrentOrPrev from '../../../hooks/useCurrentOrPrev';
 import useLastCallback from '../../../hooks/useLastCallback';
 import useTimeout from '../../../hooks/useTimeout';
 
-// By then the success toast veil covers the confirmation
+// By then the success toast veil covers the confirmation. With animations off nothing covers it, and the flow closes
+// at once
 const CLOSE_DELAY = 150;
 
 /** Returns the last screen before `isComplete`, as the success toast copies it while the flow closes under its veil */
@@ -24,7 +27,8 @@ export default function useSuccessToastCompletion<Screen>(
     if (isComplete) getActions().showSuccessToast(getLastToast());
   }, [isComplete, getLastToast]);
 
-  useTimeout(onClose, isComplete ? CLOSE_DELAY : undefined);
+  const closeDelay = getGlobal().settings.animationLevel === ANIMATION_LEVEL_MIN ? 0 : CLOSE_DELAY;
+  useTimeout(onClose, isComplete ? closeDelay : undefined);
 
   return shownScreen;
 }

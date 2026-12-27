@@ -88,6 +88,11 @@ public final class HomeAccountSelector: UIView, UICollectionViewDelegate {
         set { viewModel.onSelect = newValue }
     }
 
+    package var onOpenPortfolio: (AccountContext) -> Void {
+        get { viewModel.onOpenPortfolio }
+        set { viewModel.onOpenPortfolio = newValue }
+    }
+
     public func setCardEffectsActive(_ active: Bool) {
         viewModel.isVisible = active
         if active { prepareNeighborBackgrounds() }
@@ -294,7 +299,7 @@ public final class HomeAccountSelector: UIView, UICollectionViewDelegate {
             for id in neighbors {
                 guard !Task.isCancelled, let self, window != nil, viewModel.isVisible,
                       !viewModel.isAccountScrolling else { return }
-                await MwCardBackgroundView.prepareBackground(nft: accountContext(for: id).nft)
+                await WalletCardBackgroundView.prepareBackground(nft: accountContext(for: id).nft)
             }
         }
     }

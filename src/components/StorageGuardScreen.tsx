@@ -1,4 +1,5 @@
-import React, { memo, useRef } from '../lib/teact/teact';
+import type { TeactNode } from '../lib/teact/teact';
+import React, { useRef } from '../lib/teact/teact';
 
 import type { StorageEngineCheck } from '../util/storageEngineGuard';
 
@@ -19,9 +20,14 @@ import Button from './ui/Button';
 import authStyles from './auth/Auth.module.scss';
 import styles from './StorageGuardScreen.module.scss';
 
-interface OwnProps {
-  reason: Exclude<StorageEngineCheck, 'passed'>;
+export interface StorageGuardContent {
+  title: string;
+  sentences: string[];
 }
+
+type OwnProps =
+  | { reason: Exclude<StorageEngineCheck, 'passed'> | 'walletStorageUnavailable' | 'siteUnavailable' }
+  | { content: StorageGuardContent; children: TeactNode };
 
 const CONTENT = {
   newerEngine: {
@@ -34,19 +40,33 @@ const CONTENT = {
     sentences: ['Part of the app didn\'t load.', 'Check your connection and try again.'],
     action: 'Try Again',
   },
+  walletStorageUnavailable: {
+    title: 'Couldn\'t open your wallets',
+    sentences: [
+      'The wallet file is in use or can\'t be read right now.',
+      'Close other apps that may be using it and try again.',
+    ],
+    action: 'Try Again',
+  },
+  siteUnavailable: {
+    title: 'No connection',
+    sentences: [`${APP_NAME} needs the internet to open.`, 'Check your connection and try again.'],
+    action: 'Try Again',
+  },
 };
 
 // Shown in place of the app, with no language pack loaded, so the text is English only
-function StorageGuardScreen({ reason }: OwnProps) {
-  const content = CONTENT[reason];
+function StorageGuardScreen(props: OwnProps) {
+  const reason = 'reason' in props ? props.reason : undefined;
+  const content = 'reason' in props ? CONTENT[props.reason] : props.content;
   const interactionRef = useRef<HTMLDivElement>();
   const [isExportingLogs, markExportingLogs, unmarkExportingLogs] = useFlag();
 
   const handleActionClick = useLastCallback(() => {
-    if (reason === 'notLoaded') {
-      window.location.reload();
-    } else {
+    if (reason === 'newerEngine') {
       window.open(APP_INSTALL_URL, '_blank', 'noopener');
+    } else {
+      window.location.reload();
     }
   });
 
@@ -91,18 +111,20 @@ function StorageGuardScreen({ reason }: OwnProps) {
             ))}
           </p>
 
-          <div className={buildClassName(authStyles.buttons, styles.buttons)}>
-            <Button isPrimary className={authStyles.btn} onClick={handleActionClick}>
-              {content.action}
-            </Button>
-            <Button
-              isText
-              className={buildClassName(authStyles.btn, authStyles.btn_text)}
-              onClick={handleSupportClick}
-            >
-              Contact Support
-            </Button>
-          </div>
+          {'reason' in props ? (
+            <div className={buildClassName(authStyles.buttons, styles.buttons)}>
+              <Button isPrimary className={authStyles.btn} onClick={handleActionClick}>
+                {CONTENT[props.reason].action}
+              </Button>
+              <Button
+                isText
+                className={buildClassName(authStyles.btn, authStyles.btn_text)}
+                onClick={handleSupportClick}
+              >
+                Contact Support
+              </Button>
+            </div>
+          ) : props.children}
         </div>
 
         <button type="button" className={styles.logsButton} disabled={isExportingLogs} onClick={handleLogsClick}>
@@ -114,4 +136,4 @@ function StorageGuardScreen({ reason }: OwnProps) {
   );
 }
 
-export default memo(StorageGuardScreen);
+export default StorageGuardScreen;

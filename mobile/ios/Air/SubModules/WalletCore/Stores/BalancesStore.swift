@@ -21,13 +21,13 @@ public final class AccountBalances: Sendable {
             return _byChain.withLock { $0 }
         }
 
-        fileprivate func replace(chain: ApiChain, balances: [String: BigInt]) {
+        @MainActor fileprivate func replace(chain: ApiChain, balances: [String: BigInt]) {
             withMutation(keyPath: \._byChain) {
                 _byChain.withLock { $0[chain] = balances }
             }
         }
 
-        fileprivate func replaceAll(byChain: [ApiChain: [String: BigInt]]) {
+        @MainActor fileprivate func replaceAll(byChain: [ApiChain: [String: BigInt]]) {
             withMutation(keyPath: \._byChain) {
                 _byChain.withLock { $0 = byChain }
             }
@@ -49,11 +49,11 @@ public final class AccountBalances: Sendable {
         Self.flatten(byChain: state.byChain)
     }
 
-    func replace(chain: ApiChain, balances: [String: BigInt]) {
+    @MainActor func replace(chain: ApiChain, balances: [String: BigInt]) {
         state.replace(chain: chain, balances: balances)
     }
 
-    func replaceAll(byChain: [ApiChain: [String: BigInt]]) {
+    @MainActor func replaceAll(byChain: [ApiChain: [String: BigInt]]) {
         state.replaceAll(byChain: byChain)
     }
 
@@ -74,13 +74,15 @@ public actor _BalancesStore: WalletCoreData.EventsObserver {
     nonisolated private let byAccountId: ByAccountIdStore<AccountBalances> = .init(initialValue: { AccountBalances(accountId: $0) })
     private var db: (any DatabaseWriter)?
 
-    private init() {}
-
-    public func use(db: any DatabaseWriter) {
+    public func use(db: any DatabaseWriter) async {
         self.db = db
-        loadFromDb()
-
-        WalletCoreData.add(eventObserver: self)
+        let balancesByAccountId = loadFromDb(db)
+        await MainActor.run {
+            for (accountId, byChain) in balancesByAccountId {
+                byAccountId.for(accountId: accountId).replaceAll(byChain: byChain)
+            }
+            WalletCoreData.addImmediately(eventObserver: self)
+        }
     }
 
     public func clean() {
@@ -96,28 +98,22 @@ public actor _BalancesStore: WalletCoreData.EventsObserver {
     }
 
     @MainActor public func walletCore(event: WalletCoreData.Event) {
-        Task {
-            await handleEvent(event)
-        }
-    }
-
-    private func handleEvent(_ event: WalletCoreData.Event) {
         switch event {
         case .updateBalances(let update):
-            handleUpdate(update)
+            byAccountId.for(accountId: update.accountId).replace(chain: update.chain, balances: update.balances)
+            Task { await persist(update) }
         case .accountDeleted(let accountId):
-            handleAccountDeleted(accountId: accountId)
+            byAccountId.existing(accountId: accountId)?.replaceAll(byChain: [:])
+            byAccountId.remove(accountId: accountId)
         case .accountsReset:
-            clean()
+            byAccountId.removeAll()
         default:
             break
         }
     }
 
-    private func handleUpdate(_ update: ApiUpdate.UpdateBalances) {
+    private func persist(_ update: ApiUpdate.UpdateBalances) {
         let accountId = update.accountId
-        applyInMemory(accountId: accountId, chain: update.chain, balances: update.balances)
-
         do {
             guard let db else {
                 assertionFailure("database not ready")
@@ -133,27 +129,14 @@ public actor _BalancesStore: WalletCoreData.EventsObserver {
                 try row.upsert(db)
             }
         } catch {
-            log.error("handleUpdate failed accountId=\(accountId, .public) chain=\(update.chain.rawValue, .public) error=\(error, .public)")
+            log.error("persist failed accountId=\(accountId, .public) chain=\(update.chain.rawValue, .public) error=\(error, .public)")
         }
 
         WalletCoreData.notify(event: .rawBalancesChanged(accountId: accountId))
     }
 
-    private func handleAccountDeleted(accountId: String) {
-        byAccountId.existing(accountId: accountId)?.replaceAll(byChain: [:])
-        byAccountId.remove(accountId: accountId)
-    }
-
-    private func applyInMemory(accountId: String, chain: ApiChain, balances: [String: BigInt]) {
-        byAccountId.for(accountId: accountId).replace(chain: chain, balances: balances)
-    }
-
-    private func loadFromDb() {
+    private func loadFromDb(_ db: any DatabaseWriter) -> [String: [ApiChain: [String: BigInt]]] {
         do {
-            guard let db else {
-                assertionFailure("database not ready")
-                return
-            }
             let rows = try db.read { db in
                 try MAccountBalances.fetchAll(db)
             }
@@ -161,11 +144,10 @@ public actor _BalancesStore: WalletCoreData.EventsObserver {
             for row in rows {
                 balancesByAccountId[row.accountId, default: [:]][row.chain] = row.balances
             }
-            for (accountId, byChain) in balancesByAccountId {
-                byAccountId.for(accountId: accountId).replaceAll(byChain: byChain)
-            }
+            return balancesByAccountId
         } catch {
             log.error("balances initial load: \(error, .public)")
+            return [:]
         }
     }
 

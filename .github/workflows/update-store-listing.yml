@@ -10,7 +10,7 @@ on:
       variant:
         description: App
         type: choice
-        options: [mytonwallet, gram]
+        options: [mywallet, gramwallet]
         required: true
       target:
         description: iOS version or Android version code (required). Firefox version for version-specific fields (optional).
@@ -47,7 +47,7 @@ jobs:
           PLATFORM: ${{ inputs.platform }}
           FIREFOX_DRY_RUN: ${{ inputs.firefox_dry_run }}
         run: |
-          if [[ "$PLATFORM" == firefox && "$APP_VARIANT" != mytonwallet ]]; then
+          if [[ "$PLATFORM" == firefox && "$APP_VARIANT" != mywallet ]]; then
             echo "::error::My Wallet is the only published Firefox add-on."; exit 1
           fi
           if [[ "$PLATFORM" != ios && "$LISTING_MODE" == promotional_text ]]; then
@@ -88,11 +88,11 @@ jobs:
         with:
           lane: update_listing
           auth-key-base64: ${{ secrets.IOS_AUTH_KEY_BASE64 }}
-          gram-auth-key-base64: ${{ secrets.IOS_GRAM_AUTH_KEY_BASE64 }}
+          gramwallet-auth-key-base64: ${{ secrets.IOS_GRAMWALLET_AUTH_KEY_BASE64 || secrets.IOS_GRAM_AUTH_KEY_BASE64 }} # legacy fallback
           key-id: ${{ vars.IOS_AUTH_KEY_ID }}
           issuer-id: ${{ vars.IOS_AUTH_KEY_ISSUER_ID }}
-          gram-key-id: ${{ vars.IOS_GRAM_AUTH_KEY_ID }}
-          gram-issuer-id: ${{ vars.IOS_GRAM_AUTH_KEY_ISSUER_ID }}
+          gramwallet-key-id: ${{ vars.IOS_GRAMWALLET_AUTH_KEY_ID || vars.IOS_GRAM_AUTH_KEY_ID }} # legacy fallback
+          gramwallet-issuer-id: ${{ vars.IOS_GRAMWALLET_AUTH_KEY_ISSUER_ID || vars.IOS_GRAM_AUTH_KEY_ISSUER_ID }} # legacy fallback
       - name: Stage the Google Play listing
         if: inputs.platform == 'android'
         working-directory: mobile/android

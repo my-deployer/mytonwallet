@@ -3,7 +3,7 @@ import React, { useRef } from '../../lib/teact/teact';
 
 import type { ApiBaseCurrency } from '../../api/types';
 import type { AccountBalance } from '../../global/selectors';
-import type { PerpsCurrency } from '../../global/types';
+import type { PerpsCurrency, PerpsState } from '../../global/types';
 import type { SearchResult, SearchSection, SearchSectionKey } from './types';
 
 import buildClassName from '../../util/buildClassName';
@@ -13,6 +13,7 @@ import { getIsRwaStockToken } from '../../util/tokens';
 import { IS_TOUCH_ENV } from '../../util/windowEnvironment';
 import { getUiAddon } from '../../addons';
 import buildAgentV2StarterHintEntryPoint from '../agent/helpers/buildAgentV2StarterHintEntryPoint';
+import { ROWS_PER_COLUMN } from './helpers/sections';
 
 import { useDeviceScreen } from '../../hooks/useDeviceScreen';
 import useDragScroll from '../../hooks/useDragScroll';
@@ -42,6 +43,8 @@ interface OwnProps {
   baseCurrency: ApiBaseCurrency;
   /** The currency of the prices and the positions of futures markets */
   perpsCurrency: PerpsCurrency;
+  /** The live data of futures markets, whose rows show its mark price */
+  perpsLiveContextById?: PerpsState['liveContextById'];
   isSensitiveDataHidden?: boolean;
   areTokenNamesLocalized?: boolean;
   areChainBadgesShown?: boolean;
@@ -50,7 +53,6 @@ interface OwnProps {
   onSupportClick: NoneToVoidFunction;
 }
 
-const ROWS_PER_COLUMN = 3;
 const HINT_ROW_COUNT = 3;
 const MODE_SWITCH_DURATION_MS = 250;
 
@@ -96,6 +98,7 @@ const BEST_MATCH_TITLE_KEYS: Record<SearchResult['kind'], string> = {
   searchWeb: 'Search in Google',
   openWebsite: 'Open Website',
   openInApp: 'Open in App',
+  retryLookup: 'View Wallet',
 };
 
 /**
@@ -109,7 +112,7 @@ const BEST_MATCH_TITLE_KEYS: Record<SearchResult['kind'], string> = {
  */
 function SearchResultSection({
   section: {
-    key, results, isLoading, suggestions, emptyMode,
+    key, results, loadingIndex, suggestions, emptyMode,
   },
   firstIndex,
   activeIndex,
@@ -119,6 +122,7 @@ function SearchResultSection({
   isModeSwitchAnimated,
   baseCurrency,
   perpsCurrency,
+  perpsLiveContextById,
   isSensitiveDataHidden,
   areTokenNamesLocalized,
   areChainBadgesShown,
@@ -130,9 +134,12 @@ function SearchResultSection({
   const { isPortrait } = useDeviceScreen();
   const rootRef = useRef<HTMLDivElement>();
   const isBestMatch = key === 'bestMatch';
-  // The skeleton of a looked up wallet and the best match take one place, which the panel keeps for both
-  const isBestMatchPlace = isBestMatch || key === 'viewWallet';
-  const title = lang(isBestMatch ? getBestMatchTitleKey(results[0]) : SECTION_TITLE_KEYS[key]);
+  const isLookupPending = isBestMatch && !results.length;
+  const title = lang(
+    isBestMatch && results.length
+      ? getBestMatchTitleKey(results[0])
+      : SECTION_TITLE_KEYS[key === 'bestMatch' ? 'viewWallet' : key],
+  );
 
   // Set for the cross-fade between the two lists, the only height change that plays out. A section changes its
   // height for a new query as well, but the sections around it change along with it then. A query typed during
@@ -173,6 +180,7 @@ function SearchResultSection({
         isSelected={rowIndex === activeIndex}
         baseCurrency={baseCurrency}
         perpsCurrency={perpsCurrency}
+        liveMarkPx={result.kind === 'futuresMarket' ? perpsLiveContextById?.[result.asset.id]?.markPx : undefined}
         isSensitiveDataHidden={isSensitiveDataHidden}
         areTokenNamesLocalized={areTokenNamesLocalized}
         areChainBadgesShown={areChainBadgesShown}
@@ -182,12 +190,22 @@ function SearchResultSection({
     );
   }
 
-  function renderColumns() {
+  function renderRows() {
+    const rows: TeactNode[] = results.map(renderResult);
+
+    if (loadingIndex !== undefined) {
+      rows.splice(loadingIndex, 0, <SearchResultSkeleton key="loading" isBestMatch={isBestMatch} />);
+    }
+
+    return rows.length > ROWS_PER_COLUMN ? renderColumns(rows) : <div>{rows}</div>;
+  }
+
+  function renderColumns(rows: TeactNode[]) {
     return (
       <SideScroll className={buildClassName(styles.carousel, !isPortrait && styles.carouselLandscape, 'no-scrollbar')}>
-        {split(results, ROWS_PER_COLUMN).map((column, columnIndex) => (
+        {split(rows, ROWS_PER_COLUMN).map((column, columnIndex) => (
           <div key={columnIndex} className={buildClassName(styles.column, !isPortrait && styles.columnLandscape)}>
-            {column.map((result, index) => renderResult(result, columnIndex * ROWS_PER_COLUMN + index))}
+            {column}
           </div>
         ))}
       </SideScroll>
@@ -233,10 +251,7 @@ function SearchResultSection({
   }
 
   function renderContent() {
-    if (isLoading) return <SearchResultSkeleton />;
-    if (suggestions) return renderHints(suggestions);
-
-    return results.length > ROWS_PER_COLUMN ? renderColumns() : <div>{results.map(renderResult)}</div>;
+    return suggestions ? renderHints(suggestions) : renderRows();
   }
 
   return (
@@ -246,10 +261,10 @@ function SearchResultSection({
         <span className={styles.title}>{title}</span>
         {headerControl}
       </div>
-      {isBestMatchPlace && (
+      {isBestMatch && (
         <Transition
           name={isModeSwitchAnimated ? 'fade' : 'none'}
-          activeKey={isLoading ? 0 : 1}
+          activeKey={isLookupPending ? 0 : 1}
           shouldCleanup
           className={styles.modeTransition}
           slideClassName={styles.modeSlide}
@@ -259,7 +274,7 @@ function SearchResultSection({
           {renderContent()}
         </Transition>
       )}
-      {!isBestMatchPlace && (emptyMode ? (
+      {!isBestMatch && (emptyMode ? (
         <Transition
           name={isModeSwitchAnimated ? 'fade' : 'none'}
           activeKey={emptyMode.mode === 'recent' ? 0 : 1}

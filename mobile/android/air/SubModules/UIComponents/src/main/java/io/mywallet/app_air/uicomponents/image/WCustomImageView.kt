@@ -5,11 +5,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.util.AttributeSet
 import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toDrawable
 import com.facebook.cache.common.SimpleCacheKey
 import com.facebook.drawee.backends.pipeline.Fresco
@@ -20,12 +22,14 @@ import com.facebook.drawee.generic.GenericDraweeHierarchyBuilder
 import com.facebook.drawee.generic.RoundingParams
 import com.facebook.drawee.view.SimpleDraweeView
 import com.facebook.fresco.ui.common.OnFadeListener
+import com.facebook.imagepipeline.common.ImageDecodeOptions
 import com.facebook.imagepipeline.common.ResizeOptions
 import com.facebook.imagepipeline.image.ImageInfo
 import com.facebook.imagepipeline.request.BasePostprocessor
 import com.facebook.imagepipeline.request.ImageRequest
 import com.facebook.imagepipeline.request.ImageRequestBuilder
 import io.mywallet.app_air.uicomponents.drawable.ContentGradientDrawable
+import io.mywallet.app_air.uicomponents.drawable.DappIconDrawable
 import io.mywallet.app_air.uicomponents.drawable.InitialsDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setRounding
@@ -119,6 +123,40 @@ open class WCustomImageView @JvmOverloads constructor(
     var chainSize: Int = CHAIN_SIZE.dp
     var chainSizeGap: Float = 1.5f.dp
 
+    /** Whether the chain shows on the icon; without it the icon shows whole, as the toast after an action shows it */
+    var isChainShown = true
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    /** Where the chain shows in the view, or null without one */
+    val chainBounds: Rect?
+        get() {
+            if (chainDrawable == null || chainSize <= 0) return null
+            return Rect(
+                (measuredWidth - chainSize + chainOffsetX).toInt(),
+                (measuredHeight - chainSize + chainOffsetY).toInt(),
+                (measuredWidth + chainOffsetX).toInt(),
+                (measuredHeight + chainOffsetY).toInt()
+            )
+        }
+
+    /** The chain alone, as it shows in the view, at the size of [chainBounds] */
+    fun drawChain(): Bitmap? {
+        val drawable = chainDrawable ?: return null
+        val bounds = chainBounds?.takeIf { !it.isEmpty } ?: return null
+        val image = try {
+            createBitmap(bounds.width(), bounds.height())
+        } catch (_: OutOfMemoryError) {
+            return null
+        }
+        drawable.setBounds(0, 0, bounds.width(), bounds.height())
+        drawable.draw(Canvas(image))
+        return image
+    }
+
     init {
         id = generateViewId()
         isFocusable = false
@@ -151,7 +189,7 @@ open class WCustomImageView @JvmOverloads constructor(
     }
 
     override fun onDraw(canvas: Canvas) {
-        val needClip = chainDrawable != null && chainSize > 0
+        val needClip = isChainShown && chainDrawable != null && chainSize > 0
         if (needClip) {
             canvas.save()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -232,6 +270,7 @@ open class WCustomImageView @JvmOverloads constructor(
     private val controllerListener = object : BaseControllerListener<ImageInfo>() {
         override fun onRelease(id: String?) {
             if (id != null && currentControllerId != null && id != currentControllerId) return
+            isImageShown = false
             fadeListener?.onShownImmediately()
         }
 
@@ -276,6 +315,12 @@ open class WCustomImageView @JvmOverloads constructor(
                                 if (content.decodeSize > 0) {
                                     setResizeOptions(
                                         ResizeOptions(content.decodeSize, content.decodeSize)
+                                    )
+                                    // For the pictures that `SvgDecoder` draws
+                                    setImageDecodeOptions(
+                                        ImageDecodeOptions.newBuilder()
+                                            .setMaxDimensionPx(content.decodeSize)
+                                            .build()
                                     )
                                 }
                             }.build()
@@ -364,6 +409,8 @@ open class WCustomImageView @JvmOverloads constructor(
 
             is Content.Placeholder.Initials ->
                 InitialsDrawable(placeholder.text, getRoundingMode(content))
+
+            is Content.Placeholder.Dapp -> DappIconDrawable(context, getRoundingMode(content))
         }
     }
 

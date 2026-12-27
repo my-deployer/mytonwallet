@@ -1164,7 +1164,7 @@ internal class HomeToolbar(
             24f.dp,
             GlassProviders.pill(WColor.SearchFieldBackground),
             root = glassRoot
-        )
+        ).apply { partGroup = this@HomeToolbar }
         for (background in toolbarBackgroundsSync.views) {
             background.id = View.generateViewId()
             background.visibility = View.GONE
@@ -1177,7 +1177,7 @@ internal class HomeToolbar(
                 SEARCH_HEIGHT.dp / 2f,
                 GlassProviders.pill(WColor.SearchFieldBackground),
                 root = glassRoot
-            )
+            ).apply { partGroup = this@HomeToolbar }
         }
         // On the backgrounds, under the buttons
         toolbarFreePlace.id = View.generateViewId()

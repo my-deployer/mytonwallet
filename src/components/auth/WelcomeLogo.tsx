@@ -1,6 +1,6 @@
 import React, { memo } from '../../lib/teact/teact';
 
-import { APP_NAME, IS_GRAM_WALLET } from '../../config';
+import { APP_NAME, IS_GRAMWALLET } from '../../config';
 import buildClassName from '../../util/buildClassName';
 
 import useFlag from '../../hooks/useFlag';
@@ -11,7 +11,7 @@ import useTimeout from '../../hooks/useTimeout';
 import styles from './Auth.module.scss';
 
 import logoWebpPath from '../../assets/logo.webp';
-import gramWalletLogoPath from '../../assets/logoGramWallet.svg';
+import gramwalletLogoPath from '../../assets/logoGramWallet.svg';
 
 function WelcomeLogo() {
   const [isReady, markReady] = useFlag();
@@ -23,7 +23,7 @@ function WelcomeLogo() {
   return (
     <img
       ref={ref}
-      src={IS_GRAM_WALLET ? gramWalletLogoPath : logoWebpPath}
+      src={IS_GRAMWALLET ? gramwalletLogoPath : logoWebpPath}
       alt={APP_NAME}
       className={buildClassName(styles.logo, isAnimated && styles.logoReadyToScale)}
       onLoad={markReady}

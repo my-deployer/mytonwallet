@@ -240,7 +240,6 @@ Total: Toplam
 Zoom Out: Tüm Zamanlar
 Yesterday: Dün
 Now: Şimdi
-$receive_description: Cüzdan bakiyesini artırmak için bu QR'yi tarayın veya adresi paylaşın.
 Wrong password, please try again.: Yanlış parola, lütfen tekrar deneyin.
 Appearance: Görünüm
 Light: Açık
@@ -386,6 +385,10 @@ Add: Ekle
 Try Again: Yeniden dene
 Driver: Sürücü
 Unlock it and open the %chain% App: Cihazın kilidi açın ve %chain% uygulamasını başlatın
+"Add more networks?": "Başka ağlar eklensin mi?"
+"%chain% is added. You can also add other networks of this Ledger. Each one asks you to open its app on the device.": "%chain% eklendi. Bu Ledger'ın diğer ağlarını da ekleyebilirsiniz. Her biri için cihazda ilgili uygulamayı açmanız gerekir."
+"Ledger can't sign messages on %chain%.": "Ledger, %chain% üzerinde mesaj imzalayamaz."
+Added: "Eklendi"
 Maybe you need to check the password or change the driver.: Şifreyi kontrol etmeniz veya sürücüyü değiştirmeniz gerekebilir.
 Confirm via Ledger: Ledger aracılığıyla onaylayın
 $ledger_confirm_progress: "%total% işlemden %current%. işlemi onayla"
@@ -864,6 +867,14 @@ Reset Palette: Paleti sıfırla
 Notifications & Sounds: Bildirimler ve sesler
 Sounds: Sesler
 Push Notifications: Anlık Bildirimler
+Wallet Notifications: "Cüzdan Bildirimleri"
+Transactions: "İşlemler"
+Staking Rewards: "Staking Ödülleri"
+Domain Expiry: "Alan Adı Süresinin Dolması"
+Support Replies: "Destek Yanıtları"
+Product News & Offers: "Yenilikler ve Teklifler"
+Changes haven’t synced yet: "Değişiklikler henüz eşitlenmedi"
+Enable Notifications: "Bildirimleri Etkinleştir"
 Select up to %count% wallets for notifications: Bildirimler için en fazla %count% cüzdan seçin
 Accumulated Rewards: Birikmiş ödüller
 $swap_reverse_prohibited: Bu token çifti için satın alma miktarını ayarlamak imkansız
@@ -959,6 +970,10 @@ $buy_nft_action: NFT satın alma
 Sold NFT: NFT satıldı
 Selling NFT: NFT satılıyor
 $sell_nft_action: NFT sat
+Proceeds Recipient: Gelir alıcısı
+$auction_beneficiary_warning: Bu açık artırmanın geliri bu cüzdana değil, başka bir adrese gidiyor.
+$auction_third_party_proceeds: "Bu işlemden sonra geliri üçüncü bir taraf alacak."
+$dangerous_transaction_warning: "Bu işlem büyük olasılıkla bir dolandırıcılık."
 Receiving: Alınıyor
 $receive_action: Alım
 Change Palette: Paleti Değiştir
@@ -1203,6 +1218,7 @@ No Ledger wallets yet: Henüz Ledger cüzdanı yok
 No view wallets yet: Henüz görüntüleme cüzdanı yok
 View wallets can receive assets, but you cannot use them to send or sign transactions.: Görüntüleme cüzdanları varlık alabilir, ancak gönderme veya işlem imzalama için kullanılamaz.
 Add the first one to track balances and activity for any address.: Herhangi bir adresin bakiyelerini ve aktivitelerini takip etmek için ilk cüzdanı ekleyin.
+Show in public profile: Herkese açık profilde göster
 Customize Wallet: Cüzdanı özelleştir
 "Select the card stored in this wallet:": "Bu cüzdanda saklanan kartı seçin:"
 This card will be installed for this wallet and will be displayed on the home screen and in the wallets list.: Bu kart bu cüzdan için yüklenecek ve ana ekranda ve cüzdanlar listesinde görüntülenecektir.
@@ -1234,7 +1250,7 @@ Sell on Card: Karta sat
 Sell %symbol%: "%symbol% sat"
 $connect_dapp_description: Bağlı uygulamalar yalnızca cüzdan adresinizi görebilir ve izniniz olmadan varlıklarınızı taşıyamaz.
 $connect_dapp_title: '%name% ile bağlanılsın mı?'
-$connect_dapp_no_compatible_wallets_found: Bu bağlantı için çok zincirli (multichain) bir cüzdan gerekir. Mevcut cüzdanız yalnızca TON destekler ve başka çok zincirli cüzdanınız yok. Yeni bir multichain cüzdan oluşturmak için aşağıdaki düğmeye basın.
+$connect_dapp_no_compatible_wallets_found: Bu bağlantı için çok zincirli (multichain) bir cüzdan gerekir. Mevcut cüzdanınızda bu uygulamanın ihtiyaç duyduğu ağlar yok ve bu uygulamaya bağlanabilecek çok zincirli bir cüzdanınız yok. Yeni bir multichain cüzdan oluşturmak için aşağıdaki düğmeye basın.
 Choose Wallet: Cüzdan seç
 Wallet to use on %host%: '%host% için cüzdan'
 Selected Wallet: Seçili cüzdan
@@ -1245,6 +1261,8 @@ Connect Wallet: Cüzdanı bağla
 Create Multichain Wallet: Çok zincirli cüzdan oluştur
 Select multichain wallet: Çok zincirli cüzdan seç
 Connect Anyway: Yine de bağlan
+Send Anyway: Yine de gönder
+Confirm Anyway: Yine de onayla
 Insufficient Fee: Yetersiz ücret
 Waiting for a View deeplink to display a wallet address.: Bir cüzdan adresi görüntülemek için bir View deeplink'i bekleniyor.
 Adding wallets is not available in explorer mode: Cüzdan eklemek, kaşif modunda kullanılamaz
@@ -1436,6 +1454,10 @@ $agent_error_transcription_unavailable: "Sesli giriş şu anda kullanılamıyor.
 $agent_dictation_start: "Dikte et"
 $agent_dictation_finish: "Dikteyi bitir"
 $agent_dictation_recognizing: "Tanınıyor…"
+$agent_dictation_downloading: "Konuşma tanıma modeli indiriliyor…"
+$agent_dictation_progress: "Konuşma tanıma modeli indiriliyor — %percent% (%size% MB)"
+$agent_dictation_waiting: "Bağlantı bekleniyor…"
+$agent_dictation_interrupted: "Dikte durdu. Göndermeden önce metni kontrol edin."
 $agent_dictation_no_speech: "Konuşma duyulmadı. Mikrofona daha yakın konuşup tekrar deneyin."
 $agent_dictation_time_left: "%seconds% sn kaldı"
 $agent_dictation_time_left_short: "%seconds% sn"
@@ -1831,7 +1853,6 @@ State init supplied without message body: Mesaj gövdesi olmadan durum başlatma
 Swap Failed: Takas başarısız oldu
 The wallet is ready: Cüzdan hazır
 Unexpected error. Please let the support know.: Beklenmeyen bir hata oluştu. Lütfen destek ekibine bildirin.
-Unlock it and open the TON App: Cihazın kilidini açın ve TON uygulamasını başlatın
 Use 4-digit Passcode: 4 haneli geçiş kodu kullan
 Use 6-digit Passcode: 6 haneli geçiş kodu kullan
 $authorize_token_fee_capitalized: "%token% ücretini onayla"
@@ -1921,14 +1942,14 @@ $relative_today: bugün
 $relative_tomorrow: yarın
 P&L Change: Kâr/Zarar değişimi
 $swap_cex_support: "Bir şeyler ters giderse %support% ile iletişime geçin ve bu **harici takas ID’sini** sağlayın:"
-$swap_cex_hold_support: "Sağlayıcı incelemesini geçmek için lütfen %support% ile iletişime geçin ve bu **harici takas ID’sini** sağlayın:"
+$swap_cex_hold_support: "Sağlayıcı bu takası inceleme için beklemeye aldı. %support% ile iletişime geçin ve bu **harici takas ID’sini** sağlayın:"
 $swap_cex_provider_support: "%provider% desteği"
 External Exchange ID Copied: Harici takas ID’si kopyalandı
 Email: E-posta
 $swap_cex_support_footer_email: "Bir şeyler ters giderse %support% ile %email% adresinden iletişime geçin ve takas ID’sini sağlayın."
-$swap_cex_hold_support_footer_email: "Sağlayıcı incelemesini geçmek için %support% ile %email% adresinden iletişime geçin ve takas ID’sini sağlayın."
+$swap_cex_hold_support_footer_email: "Sağlayıcı bu takası inceleme için beklemeye aldı. %support% ile %email% adresinden iletişime geçin ve takas ID’sini sağlayın."
 $swap_cex_support_footer: "Bir şeyler ters giderse %support% ile iletişime geçin ve takas ID’sini sağlayın."
-$swap_cex_hold_support_footer: "Sağlayıcı incelemesini geçmek için %support% ile iletişime geçin ve takas ID’sini sağlayın."
+$swap_cex_hold_support_footer: "Sağlayıcı bu takası inceleme için beklemeye aldı. %support% ile iletişime geçin ve takas ID’sini sağlayın."
 Choose Token: Token seçin
 You don't have any eligible tokens for this payment: Bu ödeme için uygun token'ınız yok
 Buy, swap, or receive a supported token to continue.: Devam etmek için desteklenen bir token satın alın, takas edin veya alın.
@@ -1994,15 +2015,15 @@ $enclave_migration_damaged_title: Cüzdan Verileri Bozuk
 $enclave_migration_damaged_message: |
   Sorun parolada değil. Cüzdanlarınızdan birinin kayıtlı verileri okunamıyor, bu yüzden güncelleme durduruldu ve diğer cüzdanlarınız önceki biçiminde kaldı.
 
-  Uygulamayı yeniden yüklemeyin ve verilerini temizlemeyin: bu, hâlâ sağlam olan cüzdanları siler. Lütfen %support_link% ile iletişime geçin, onları kurtarmanıza yardımcı olacağız.
-$enclave_recovery_required_tooltip: Bu cüzdanın kayıtlı verileri okunamıyor. Bu cüzdanı silmeyin ve uygulama verilerini temizlemeyin, kurtarmak için destek ile iletişime geçin.
+  Uygulamayı yeniden yüklemeyin ve verilerini temizlemeyin: bu, hem sağlam cüzdanları hem de hâlâ okumayı deneyebileceğimiz bozuk verileri siler. %support_link% ile iletişime geçin: ne olduğunu inceleyip neler yapılabileceğini size bildireceğiz.
+$enclave_recovery_required_tooltip: Bu cüzdanın kayıtlı verileri okunamıyor. Bu cüzdanı silmeyin, uygulama verilerini temizlemeyin ve destek ile iletişime geçin.
 $logout_recovery_required_warning: Bu cüzdanın kayıtlı verileri okunamıyor, bu yüzden gizli kelimeleri gösterilemiyor. Silmek, bu cihazda kalan tek kopyayı yok eder ve gizli kelimeler olmadan cüzdan kurtarılamaz.
 $logout_recovery_required_accounts_warning: "%links% cüzdanlarının kayıtlı verileri okunamıyor, bu yüzden gizli kelimeler gösterilemiyor. Silmek, bu cihazda kalan tek kopyayı yok eder ve gizli kelimeler olmadan kurtarılamazlar."
 $enclave_migration_interrupted_title: Güncelleme Yarıda Kesildi
 $enclave_migration_interrupted_message: |
   Cüzdan verilerinizi güncellemeye yönelik önceki bir deneme yarıda kaldı ve bu ekrandan sürdürülemiyor. Burada tekrar denemek yardımcı olmaz.
 
-  Uygulamayı yeniden yüklemeyin ve verilerini temizlemeyin: cüzdanlarınız hâlâ bu cihazda saklanıyor. Lütfen %support_link% ile iletişime geçin, güncellemeyi tamamlamanıza yardımcı olacağız.
+  Uygulamayı yeniden yüklemeyin ve verilerini temizlemeyin: cüzdanlarınız hâlâ bu cihazda saklanıyor. Aşağıdaki düğmeyle kayıtları dışa aktarın ve %support_link% adresine gönderin: ne olduğunu onlardan göreceğiz ve neler yapılabileceğini size bildireceğiz.
 EIP-712 typed data: EIP-712 tipli veri
 Primary type: Birincil tür
 Deprecated Website: Kullanımdan Kaldırılmış Web Sitesi
@@ -2219,6 +2240,7 @@ $perps_open_interest_hint: "Bu vadeli işlem piyasasında şu anda açık olan s
 "Position Opened": "Pozisyon açıldı"
 "Fees": "Ücretler"
 "Transfer ID": "Transfer kimliği"
+"Operation ID": "Operasyon kimliği"
 
 "Equity": "Pozisyon değeri"
 "Profit and Loss": "Kâr ve zarar"
@@ -2228,7 +2250,7 @@ $perps_open_interest_hint: "Bu vadeli işlem piyasasında şu anda açık olan s
 "Close Position": "Pozisyonu kapat"
 "PerpsEditPositionAction": "Düzenle"
 "PerpsClosePositionAction": "Kapat"
-"$perps_invested_hint": "Bu pozisyon için kullanılan kendi paranızın tutarı. Örneğin, 5x kaldıraçla $100 yatırırsanız yatırdığınız tutar $100, pozisyon büyüklüğünüz ise $500 olur."
+"$perps_invested_hint": "Bu pozisyona yatırdığınız para, transfer ve açılış ücretleri düşüldükten sonra. Örneğin, 5x kaldıraçla %amount% yatırırsanız pozisyon büyüklüğü %size% olur."
 "$perps_entry_price_hint": "Bu pozisyonun açıldığı ortalama fiyat."
 "$perps_funding_payments_hint": "Uzun ve kısa pozisyon sahipleri arasındaki dönemsel ödemeler. Fonlama oranına bağlı olarak pozisyonunuz açıkken fonlama ödeyebilir veya alabilirsiniz."
 
@@ -2252,10 +2274,15 @@ $perps_open_interest_hint: "Bu vadeli işlem piyasasında şu anda açık olan s
 "You Received": "Aldınız"
 "Position Increased": "Pozisyon artırıldı"
 "Position Reduced": "Pozisyon azaltıldı"
+"Position Partially Closed": "Pozisyon kısmen kapatıldı"
+"Close the Rest": "Kalanı kapat"
+"$perps_partial_close_rest_open": "Pozisyonun kalanı hâlâ açık"
 "Position Closed": "Pozisyon kapatıldı"
 "Position Liquidated": "Pozisyon likide edildi"
 "Profit": "Kâr"
 "Loss": "Zarar"
+"Est. Profit": "Tahmini kâr"
+"Est. Loss": "Tahmini zarar"
 "$perps_current_value_hint": "Pozisyonunuzun kâr veya zararı dâhil olmak üzere yatırdığınız tutarın güncel değeri."
 "$perps_price_when_opened": "Açılıştaki %asset% fiyatı"
 "$perps_price_now": "Şimdiki %asset% fiyatı"
@@ -2294,6 +2321,7 @@ $perps_open_interest_hint: "Bu vadeli işlem piyasasında şu anda açık olan s
 "PerpsSwitchesToUnifiedAccount": "Bu emir Hyperliquid hesabınızı da Unified moduna geçirir; böylece tek bir USDC bakiyesi tüm piyasaları karşılar."
 "PerpsAmountTooSmall": "Bu tutar piyasanın alt sınırının altında."
 "$perps_minimum_amount": "Minimum tutar: %amount% %symbol%."
+"$perps_minimum_value": "Minimum tutar: %amount%."
 "$perps_minimum_reduction": "Köprü ücretini karşılamak için tutarı %amount% USDC'den fazla azaltın."
 "$perps_required_balance": "Gerekli: ücretler dâhil %required% USDC. Vadeli işlem bakiyesinde kullanılabilir: %available% USDC."
 "$perps_available_balance": "Vadeli işlem bakiyesinde kullanılabilir: %available% USDC. İşlem ücretlerine pay bırakmak için tutarı azalt."
@@ -2356,6 +2384,7 @@ Could not save the image. Please try again.: Görsel kaydedilemedi. Lütfen tekr
 "Unsupported Token": "Desteklenmeyen token"
 "PerpsReviewUpdated": "Fiyatlar güncellendi. Onaylamadan önce emri tekrar inceleyin."
 "PerpsOrderTooSmall": "Minimum emir değeri 10 USD’dir."
+"$perps_order_too_small": "Minimum emir değeri: %amount%."
 "PerpsOrderNotFilled": "Emir, incelenen fiyattan gerçekleşemedi. Yenileyip tekrar deneyin."
 "PerpsInsufficientMargin": "Bu emir için yeterli teminat yok. Pozisyonunuzu yenileyip tutarı ayarlayın."
 "PerpsOrderRejected": "Borsa bu emri reddetti. Pozisyonunuzu yenileyip emri tekrar inceleyin."
@@ -2377,21 +2406,21 @@ Could not save the image. Please try again.: Görsel kaydedilemedi. Lütfen tekr
 "PerpsReviewPositionSizeHint": "Kaldıraç dikkate alındığında pozisyonunuzun toplam değeri.\n\nÖrneğin, %leverage%x kaldıraçla %collateral% yatırırsanız pozisyon büyüklüğünüz %position_size% olur.\n\nNihai büyüklük biraz farklı olabilir: piyasa büyüklüğü yuvarlar ve emri güncel fiyattan gerçekleştirir."
 "PerpsPositionSizeEstimateHint": "Pozisyon büyüklüğü tahminidir. Piyasa emir büyüklüğünü yuvarlar, bu yüzden nihai pozisyon büyüklüğü farklı olabilir."
 "PerpsUnallocatedCollateralHint": "Piyasanın işlem büyüklüğüne yuvarlama, bir miktar USDC’yi pozisyon dışında bırakabilir. Bu fonlar vadeli işlem hesabınızda kalır; ücret değildir."
-"PerpsOnboardingTitle": "Vadeli işlemler\n%app_name% içinde!"
-"PerpsOnboardingDescription": "Birkaç dokunuşla long veya short açın."
+"PerpsOnboardingTitle": "Vadeli işlemler"
+"PerpsOnboardingDescription": "İlk işleminizden önce temelleri öğrenin."
 "PerpsOnboardingOpen": "Nasıl çalıştığını gör"
 "PerpsStoryIntroTitle": "Sürekli vadeli işlemlerle tanışın"
-"PerpsStoryIntroBody": "Varlık fiyatının hem yükselişine hem de düşüşüne pozisyon açın."
+"PerpsStoryIntroBody": "Fiyat yükselirken de düşerken de kazanın."
 "PerpsStoryLongTitle": "Yükseliş mi bekliyorsunuz? Uzun pozisyon açın"
-"PerpsStoryLongBody": "Fiyat yükselirse kâr, düşerse zarar edersiniz."
+"PerpsStoryLongBody": "Fiyat yükselir — kazanırsınız.\nDüşer — kaybedersiniz."
 "PerpsStoryShortTitle": "Düşüş mü bekliyorsunuz? Kısa pozisyon açın"
-"PerpsStoryShortBody": "Fiyat düşerse kâr, yükselirse zarar edersiniz."
-"PerpsStoryLeverageTitle": "Kaldıraç sonucu büyütür"
-"PerpsStoryLeverageBody": "Teminat, pozisyondaki kendi paranızdır. 5× kaldıraçla $10, $50 değerinde bir pozisyonu kontrol eder — kâr ve zararlar da 5 kat büyür."
-"PerpsStoryLiquidationTitle": "Pozisyonunuz otomatik olarak kapanabilir"
-"PerpsStoryLiquidationBody": "Buna likidasyon denir: zararlar nedeniyle teminat yetersiz kalırsa pozisyonunuz kapatılabilir. Likidasyon fiyatını takip edin."
-"PerpsStoryFundingTitle": "Fonlama, yatırımcılar arasındaki bir ödemedir"
-"PerpsStoryFundingBody": "Fonlama oranı pozitif olduğunda Uzun pozisyondakiler Kısa pozisyondakilere ödeme yapar. Negatif olduğunda Kısa pozisyondakiler Uzun pozisyondakilere ödeme yapar."
+"PerpsStoryShortBody": "Fiyat düşer — kazanırsınız.\nYükselir — kaybedersiniz."
+"PerpsStoryLeverageTitle": "Kaldıraç sonucu katlar"
+"PerpsStoryLeverageBody": "%leverage%× ile $10, %position%’lık bir pozisyonu yönetir.\nKâr ve zarar da %leverage% kat büyür."
+"PerpsStoryLiquidationTitle": "Likidasyon riski"
+"PerpsStoryLiquidationBody": "Zararlar fonlarınızı eritirse pozisyon likide edilir. Likidasyon fiyatını takip edin."
+"PerpsStoryFundingTitle": "Fonlama oranı"
+"PerpsStoryFundingBody": "Pozitifse uzunlar kısalara öder.\nNegatifse kısalar uzunlara öder."
 "PerpsStoryStart": "Başla"
 
 "Withdrawal": "Çekim"
@@ -2416,7 +2445,7 @@ $enclave_data_missing_message: |
 
   Cüzdanlarınızın gizli kelimeleri sizdeyse tüm cüzdanlardan çıkıp onları yeniden içe aktarabilirsiniz.
 
-Install the TON App on your Ledger and try again.: TON Uygulamasını Ledger'ınıza yükleyin ve tekrar deneyin.
+Install the %chain% App on your Ledger and try again.: "%chain% Uygulamasını Ledger'ınıza yükleyin ve tekrar deneyin."
 Liked: Beğenildi
 Disliked: Beğenilmedi
 $agent_feedback_liked_toast: "Asistan daha çok böyle yanıt verecek."
@@ -2429,12 +2458,13 @@ $agent_chats_unavailable: "Sohbetler yüklenemedi"
 "PerpsAvailable": "Kullanılabilir"
 "PerpsWithdraw": "Çek"
 "PerpsBalanceWithdrawalTitle": "Cüzdana çek"
-"PerpsWithdrawalFromHyperliquid": "Hyperliquid’den"
+"PerpsWithdrawalFromHyperliquid": "Vadeli işlem bakiyesinden"
 "PerpsWithdrawalToWallet": "Arbitrum cüzdanına"
 "PerpsWithdrawalDestinationWallet": "Cüzdana"
 "PerpsWithdrawalComplete": "Çekim tamamlandı"
 "PerpsWithdrawalInWallet": "%amount% Arbitrum’daki cüzdanınızda."
-"PerpsBalanceWithdrawalNote": "USDC birkaç dakika içinde Arbitrum cüzdanınıza ulaşır. Çekimin gazını karşılamak için 0,03 USDC Hyperliquid’de kalır."
+"PerpsBalanceWithdrawalNote": "USDC birkaç dakika içinde Arbitrum cüzdanınıza ulaşır. Çekimin gazını karşılamak için 0,03 USDC vadeli işlem bakiyenizde kalır."
+"PerpsBalanceDepositUpdated": "Ödeme değişti. Onaylamadan önce tutarı kontrol et."
 "PerpsBalanceWithdrawalUpdated": "Vadeli işlem bakiyen değişti. Onaylamadan önce tutarı kontrol et."
 "PerpsWithdrawalStatus": "Çekim durumu"
 "PerpsWithdrawalCompleted": "Çekim gönderildi"
@@ -2456,8 +2486,11 @@ $agent_support_waiting: "Temsilci bekleniyor"
 $agent_support_label: "Destek"
 $agent_support_placeholder: "Mesaj"
 "PerpsStoryFinaleTitle": "Vadeli işlemleri denemeye hazır mısınız?"
-"PerpsStoryFinaleBody": "Bir piyasa seçin, pozisyon açın ve doğrudan %app_name% üzerinden takip edin!"
+"PerpsStoryFinaleBody": "Bir piyasa seçin ve pozisyonu\ndoğrudan %app_name% içinde açın."
 "PerpsStoryViewMarkets": "Piyasaları Gör"
+"Positive Rate": "Pozitif oran"
+"Negative Rate": "Negatif oran"
+"Liquidation": "Likidasyon"
 Unlink Wallet: Cüzdanın bağlantısını kaldır
 Confirm Unlinking: Bağlantıyı Kaldırmayı Onayla
 Domain Unlinked: Alan adının bağlantısı kaldırıldı
@@ -2476,15 +2509,6 @@ $send_only_chain_and_token: Bu adrese yalnızca %symbol%, %tokenSymbol% veya di�
 $agent_digest_unavailable: "Bu özet artık kullanılamıyor"
 $agent_digest_title: "Günün öne çıkanları"
 $agent_digest_discussion_title: "%date% haberleri"
-$agent_digest_meta:
-  oneValue: "%count% haber"
-  otherValue: "%count% haber"
-$agent_digest_more:
-  oneValue: "ve %count% haber daha — akışta yukarıda"
-  otherValue: "ve %count% haber daha — akışta yukarıda"
-$agent_digest_more_count:
-  oneValue: "ve %count% haber daha"
-  otherValue: "ve %count% haber daha"
 $agent_digest_time: "Özet saati"
 $agent_digest_time_hint: "Bildirimler kapalı olsa bile özet bu saatte akışınızda görünür."
 $agent_digest_notifications_off: "Kapalı"
@@ -2494,7 +2518,7 @@ $agent_digest_notifications_every: "Her haber"
 $agent_dictation_microphone_denied_device: "Dikte etmek için cihaz ayarlarından mikrofon erişimine izin verin."
 "$perps_funding_usdc_fees": "Pozisyon açmak için Arbitrum’da en az %minUSDC% USDC gerekir: %amount% USDC artı %fees% USDC ücret."
 "$perps_funding_usdc_increase_fees": "Bu pozisyonu artırmak için Arbitrum’da en az %minUSDC% USDC gerekir: %amount% USDC artı %fees% USDC ücret."
-"PerpsOrderNotPlaced": "Emir verilmedi. Bunun için aktarılan USDC Hyperliquid bakiyenizde kalır."
+"PerpsOrderNotPlaced": "Emir verilmedi. Bunun için aktarılan USDC vadeli işlem bakiyenizde kalır."
 $agent_feedback_support_liked_toast: "Teşekkürler! Değerlendirmeniz destek ekibine iletilecek."
 $agent_feedback_support_disliked_toast: "Destek ekibi bu yanıtı inceleyecek."
 $agent_support_contact: "Destekle iletişime geç"
@@ -2604,9 +2628,6 @@ $search_request_blocked_by_security_policy: "Bu istek güvenlik politikası nede
 "Futures Balance": "Vadeli İşlem Bakiyesi"
 "$perps_funding_not_enough": "yetersiz"
 "PerpsBalanceHint": "Vadeli işlem hesabınızdaki kullanılabilir USDC. Bu bakiye hiçbir pozisyonda kullanılmaz. Yeni işlemler açmak için kullanabilir veya çekebilirsiniz."
-$agent_digest_more_below:
-  oneValue: "ve %count% haber daha — akışta aşağıda"
-  otherValue: "ve %count% haber daha — akışta aşağıda"
 $agent_news_all_caught_up: "🎉 Tüm yenileri okudunuz"
 $news_explore: "Kripto haberleri ve özetler"
 "PerpsAddingAmount": "%amount% ekleniyor"
@@ -2619,6 +2640,8 @@ $news_explore: "Kripto haberleri ve özetler"
 "$perps_status_restricted": "Vadeli işlemler bölgenizde kullanılamıyor"
 "PerpsRegionCloseOnly": "Bölgenizde pozisyon açmak ve pozisyonları artırmak kullanılamıyor. Yine de pozisyonları kapatabilir ve para çekebilirsiniz."
 "PerpsRegionRestricted": "Bölgenizde vadeli işlem yapmak kullanılamıyor. Yine de Vadeli İşlem Bakiyenizi çekebilirsiniz."
+"PerpsDeposit": "Yatır"
+"PerpsDepositRequiresUnified": "Para yatırmak için birleşik bir Hyperliquid hesabı gerekir."
 "PerpsBalance": "Vadeli işlem bakiyesi"
 "PerpsBalanceHelp": "Vadeli işlem hesabındaki kullanılabilir USDC. Açık pozisyonlarda kullanılmaz. Yeni işlemler açmak için kullanabilir veya çekebilirsin."
 "PerpsTooLittleToWithdraw": "Çekim için bakiye yetersiz"
@@ -2775,6 +2798,33 @@ $try_again_in_minutes:
   zeroValue: "%count% dakika sonra tekrar deneyin"
   oneValue: "%count% dakika sonra tekrar deneyin"
   otherValue: "%count% dakika sonra tekrar deneyin"
+
+"Potential Scam Wallet": "Olası Dolandırıcılık Cüzdanı"
+"Unknown Extension Connected": "Bilinmeyen Uzantı Bağlı"
+"$wallet_extension_warning_text": "Onayınız olmadan para gönderebilir. Siz bağladıysanız kullandığınız hizmette devre dışı bırakın. Aksi takdirde burada para tutmayın. %extension_warning_link%"
+"$wallet_extension_signature_disabled_warning_text": "Bu cüzdanı bilinmeyen bir uzantı kontrol ediyor — %app_name% üzerinden **para çekemezsiniz**. Cüzdana para yatırmayın. Cüzdan sizinse uzantıyı bağladığınız hizmette devre dışı bırakın. %extension_warning_link%"
+"PerpsToFuturesBalance": "Vadeli işlemler bakiyesine"
+"PerpsKeepFundsOnExchange": "Fonları borsa bakiyesinde tut"
+"Position Margin": "Pozisyon teminatı"
+"PerpsOpenSwapFeesHint": "İşlem ve ağ ücretlerini içerir. Dönüşüm maliyetleri takas kuruna zaten yansıtılmıştır."
+"PerpsFreeRemainder": "Kalan kullanılabilir tutar"
+"PerpsFreeRemainderHint": "Girilen tutarın pozisyon açıldıktan sonra vadeli işlemler bakiyenizde kullanılabilir kalacak kısmı."
+"$perps_fee_changed_size": "Ağ ücreti arttı. Pozisyon büyüklüğü %previous% iken %current% oldu."
+$storage_low_space: Diskte az yer kaldı. Biraz yer açıp tekrar deneyin.
+$wallet_storage_full: Cüzdan verileri için yeterli alan yok.
+push_perps_position_liquidated: "%symbol% pozisyonunuz likide edildi"
+push_perps_position_partially_liquidated: "%symbol% pozisyonunuzun bir kısmı likide edildi"
+"Add Margin": "Teminat Ekle"
+"Margin Added": "Teminat Eklendi"
+"Position": "Pozisyon"
+"Margin": "Teminat"
+"Remove Margin": "Teminatı Azalt"
+"Margin Removed": "Teminat Azaltıldı"
+"Max Removable": "Çekilebilecek tutar"
+"PerpsMarginRemovalWarning": "Teminatı azaltmak likidasyon fiyatını güncel fiyata yaklaştırır."
+"$perps_margin_minimum": "Teminatta en az %amount% bırakın."
+"$perps_margin_removable": "En fazla %amount% çekebilirsiniz."
+"PerpsMarginRemovalUnavailable": "Bu pozisyonun teminatı azaltılamaz."
 $qday_foreign_keys_error: "Bu işlem, cüzdanınızın oluşturmadığı yedek anahtarları kaydediyor. İmzalanmadı."
 $qday_signing_data: "Yedek anahtar yayını"
 $qday_bound_wallet: "Bu anahtarlara bağlı cüzdan"
@@ -2816,13 +2866,21 @@ $qp_added: "Eklendi"
 $qp_reason: "Neden"
 $qp_needed_balance: "Gereken bakiye"
 Add Funds: "Yükleme"
-$wallet_storage_full: Cüzdan verileri için yeterli alan yok.
 $qp_pending: "TON bekleniyor"
 $qp_ml_hash_info: "İlk yedek anahtarın parmak izi. Anahtarın gerçekliğini doğrulamak için kullanılabilir."
 $qp_slh_hash_info: "İkinci yedek anahtarın parmak izi. Ek güvenilirlik için bu anahtar farklı bir algoritmayla oluşturulur."
 $qp_history_added: "Kayıt eklendi"
 $qp_history_not_added: "Kayıt eklenmedi"
 $qp_history_added_short: "Eklendi"
+push_operation_title: "Tamamlamak için onaylayın"
+push_operation_needs_confirmation: "%title% onayınızı bekliyor"
+push_operation_completed: "%title% tamamlandı"
+push_operation_stopped: "%title%: uygulamada ilgilenmeniz gerekiyor"
+push_operation_cancelled: "%title% iptal edildi"
+"PerpsNetworkFeeChanged": "Ağ ücreti arttı"
+$auto_updates_switch_failed: "Otomatik güncelleme ayarı değiştirilemedi. Lütfen daha sonra tekrar deneyin."
+$wallet_save_unavailable: Uygulama cüzdanınızın kayıtlı kopyasını şu anda okuyamadığı için bu değişiklik kaydedilmedi. Uygulamayı yeniden başlatıp tekrar deneyin.
+$wallet_file_unavailable: "Uygulama cüzdanınızın kayıtlı kopyasını şu anda okuyamıyor. Uygulamayı yeniden başlatıp tekrar deneyin."
 $qp_mismatch: "Ağdaki yedek anahtarlar bu cüzdanın kurtarma ifadesiyle eşleşmiyor."
 $qp_unsupported_version: "Bu cüzdan, ağda yayımlanan yedek anahtarların biçimini desteklemiyor."
 "$mint_countdown_years": " yıl"
@@ -2838,3 +2896,97 @@ Black Card: Siyah Kart
 "$mint_card_awaiting_previous_fee": "Ücreti token ile ödenen önceki transferiniz hâlâ yolda. Tamamlandığında tekrar deneyin."
 "$mint_card_insufficient_for_gasless_fee": "Bakiyeniz kartı karşılıyor ancak üstüne %fee% ağ ücretini karşılamıyor."
 $mint_card_top_up_token: Kartı mint etmek için %token% bakiyeni yükle.
+"Withdraw to": "Çekim hedefi"
+"$perps_direction_leverage": "%direction% %leverage%x"
+"PerpsBalanceDepositInvalid": "Ödeme bilgileri artık geçerli değil. Yatırma işlemini tekrar kontrol et."
+"PerpsBalanceDepositRefreshed": "Fiyat teklifi güncellendi. Onaylamadan önce ödeme bilgilerini kontrol et."
+$swap_route_description: "Hiçbir sağlayıcı bu çifti doğrudan takas etmiyor, bu yüzden takas %route% üzerinden adım adım yapılır ve her adım bu onayla imzalanır."
+$swap_route_gas_reserve: "Gas için ayrılan"
+$swap_route_finish_description: "Onayladığınızda takas bir sonraki adımla devam eder."
+$swap_route_title_in_progress: "%from%, %to% ile takas ediliyor"
+$swap_route_title_completed: "%from%, %to% ile takas edildi"
+$swap_route_title_failed: "%from% → %to% takası durdu"
+$swap_route_needs_confirmation: "Takasa devam etmek için onaylayın"
+$swap_route_hop_in_progress: "Adım %from% → %to%"
+$swap_route_funds: "%amount% cüzdanınızda."
+$swap_route_stopped: "Takas durdu."
+$swap_route_not_sent: "Hiçbir şey takas edilmedi."
+$swap_route_price_moved: "Fiyat kayma sınırının dışına çıktı."
+$swap_route_no_quote: "Hiçbir sağlayıcı bir sonraki adım için fiyat vermedi."
+$swap_route_hop_not_sent: "Bir sonraki adım gönderilmedi."
+$swap_route_hop_not_arrived: "Bir sonraki adımın coini ulaşmadı veya harcandı."
+$swap_route_hop_failed: "Takasın bir adımı başarısız oldu."
+$swap_route_hop_short: "Bir adım beklenenden az teslim etti."
+$swap_route_hop_uncertain: "Bir adımın sonucu henüz bilinmiyor. Etkinliğinizi kontrol edin."
+$swap_route_hop_expired: "Bir sonraki adımı bir gün içinde kimse onaylamadı."
+$futures_route_finish_description: "Onayladığınızda pozisyon açılır."
+$futures_route_price_moved: "Fiyat, onayınızdan bu yana çok fazla değişti."
+$futures_route_open_not_sent: "Emir gönderilmedi."
+$futures_route_open_expired: "Emri bir gün içinde kimse onaylamadı."
+$futures_route_swap: "Takas"
+$futures_route_gas_reserve: "Ağ ücreti için ayrılan"
+$futures_route_gas_reserve_hint: "Bu kadar %coin%, yatırma işleminin ağ ücretini ödemek için cüzdanınızda kalır. Ücretin kullanmadığı kısım cüzdanınızda kalır."
+$futures_route_notice: "Önce %from%, %to% ile takas edilir, ardından pozisyon açılır. O zamana kadar %asset% fiyatı %percent% oranından fazla değişirse veya pozisyon burada gösterilenden azını alacaksa emir gönderilmez ve %to% cüzdanınızda kalır."
+$futures_route_size_hint: "Büyüklük, takasın ne kadar %to% getirdiğine bağlıdır."
+$futures_route_increase_notice: "Önce %from%, %to% ile takas edilir, ardından pozisyon artırılır. O zamana kadar %asset% fiyatı %percent% oranından fazla değişirse veya pozisyon burada gösterilenden azını alacaksa emir gönderilmez ve %to% cüzdanınızda kalır."
+$futures_route_increase_finish_description: "Onayladığınızda pozisyon artırılır."
+"PerpsRouteUnavailable": "Şu anda bu token ile ödeme yapılamıyor. Başka bir token seçin."
+Open Saved Wallets: Kayıtlı Cüzdanları Aç
+$agent_snow_start: "Kar yağsın"
+$agent_snow_stop: "Karı durdur"
+$swap_safety_check_failed: "Bu takas güvenlik nedeniyle engellendi. Hiçbir varlık gönderilmedi."
+$year_recap_banner_title: "%year% Yılınızın Özeti"
+$year_recap_banner_text: "Takaslar, transferler, staking ve daha fazlası."
+$year_recap_banner_button: "İzle"
+$year_recap_heading: "Yılın Özeti"
+$year_recap_cover_title: "Koca 12 ay\nbir dakikada"
+$year_recap_cover_picture_title: "Peki sizin yılınız\nnasıl geçti?"
+$year_recap_swaps_title_top_volume: "Takas hacminde\nilk %percent% içindesiniz!"
+$year_recap_swaps_title_top_count: "Takas sayısında\nilk %percent% içindesiniz!"
+$year_recap_swaps_title_one: "Kırk kere düşünüp\nbir kere takas ettiniz"
+$year_recap_swaps_title_few: "Siz sağlamcı bir\nyatırımcısınız"
+$year_recap_swaps_title_many: "Değişmeyen tek şey\ndeğişimin kendisi"
+$year_recap_swaps_title_most: "Coinlerin doğadaki\nsonsuz döngüsü!"
+$year_recap_transfers_title_received: "Doğru strateji\ntam da bu!"
+$year_recap_transfers_title_sent: "Coinlere de biraz\ntemiz hava lazım"
+$year_recap_transfers_title_equal: "Yıl berabere bitti,\ndostluk kazandı!"
+$year_recap_transfers_title_only_received: "Misafir geldiler,\nkalıcı oldular"
+$year_recap_transfers_title_only_sent: "Noel Baba’nın da\nistatistikleri aynı!"
+$year_recap_favorite_chain: "Favori ağ"
+$year_recap_favorite_chain_title: "En çok bu ağı\ntercih ettiniz"
+$year_recap_staking_income: "Staking geliri"
+$year_recap_staking_title_top: "Staking gelirinde\nilk %percent% içindesiniz!"
+$year_recap_staking_title_few: "Ne demişler,\nhiç yoktan iyidir!"
+$year_recap_staking_title_many: "Yılbaşı çerezinin\nparası çıktı!"
+$year_recap_staking_title_most: "Boş durmak da\nustalık ister!"
+$year_recap_stars_bought: "Satın alınan yıldızlar"
+$year_recap_stars_title_top: "Yıldız alımında\nilk %percent% içindesiniz!"
+$year_recap_stars_title_few: "Küçük ama size ait\nbir takımyıldız!"
+$year_recap_stars_title_many: "Bu yıl yıldızınız\nresmen parladı!"
+$year_recap_stars_title_most: "Gökyüzünde bile\nbu kadarı yok!"
+$year_recap_gifts_received: "Alınan hediyeler"
+$year_recap_gifts_title_top: "Hediye sayısında\nilk %percent% içindesiniz!"
+$year_recap_gifts_title_one: "Yılın hediyesi,\nrakibi bile yok!"
+$year_recap_gifts_title_few: "Her birini adıyla\ntanıyorsunuz"
+$year_recap_gifts_title_many: "Fazla hediye\ngöz çıkarmaz!"
+$year_recap_peak_portfolio: "Portföy zirvesi"
+$year_recap_peak_title: "En zengin gününüz:\n%date%"
+$year_recap_finale_heading: "%year% yılında\ngörüşürüz!"
+$year_recap_next: "İleri"
+$year_recap_choose_picture: "Görsel Seçin"
+$year_recap_share_picture: "Bu Görseli Paylaş"
+$year_recap_save_all: "Tümünü Kaydet"
+$year_recap_saved: "Kaydedildi"
+$year_recap_photos_denied: "Görselleri kaydetmek için Ayarlar’dan Fotoğraflar erişimine izin verin."
+$year_recap_summary_heading: "Yılımın Özeti"
+$year_recap_summary_title: "%app_name% ile yılımın özeti"
+$year_recap_swaps: "Takaslar"
+$year_recap_transfers: "Transferler"
+$year_recap_stars: "Yıldızlar"
+$year_recap_gifts: "Hediyeler"
+$import_discovery_incomplete: "Şu ağlar içe aktarma sırasında yanıt vermedi: %chains%. Orada fonlarınız vardıysa ve şimdi göremiyorsanız, cüzdanı yeniden içe aktarın."
+"$perps_payment_token_unavailable": "Şu anda %token% ile ödeme yapılamıyor. Başka bir token seçin."
+"PerpsOrderSizeRounding": "Bu tutar piyasanın lot büyüklüğüne uymuyor. Farklı bir tutar deneyin."
+push_year_recap_title: "%year% Yılınızın Özeti"
+push_year_recap_body: "Takaslar, transferler, staking ve daha fazlası."
+"PerpsOrderNotSigned": "Verileri kontrolden geçmediği için emir imzalanmadı. Hiçbir şey gönderilmedi."

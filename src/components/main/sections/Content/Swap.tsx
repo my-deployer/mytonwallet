@@ -13,7 +13,7 @@ import {
 } from '../../../../util/activities';
 import { getAssetAmountFractionDigits } from '../../../../util/assetPrecision';
 import buildClassName from '../../../../util/buildClassName';
-import { formatTime } from '../../../../util/dateFormat';
+import { formatTime, formatTimeOrShortDay } from '../../../../util/dateFormat';
 import { formatCurrencyExtended } from '../../../../util/formatNumber';
 import { getLifiReceivedToken } from '../../../../util/swap/lifiHistory';
 
@@ -38,6 +38,7 @@ type OwnProps = {
   accountChains: Account['byChain'] | undefined;
   isSensitiveDataHidden?: boolean;
   isFuture?: boolean;
+  isPreview?: boolean;
   onClick?: (id: string) => void;
 };
 
@@ -55,6 +56,7 @@ function Swap({
   accountChains,
   isSensitiveDataHidden,
   isFuture,
+  isPreview,
   onClick,
 }: OwnProps) {
   const lang = useLang();
@@ -197,7 +199,7 @@ function Swap({
       return <div />;
     }
 
-    const date: string | TeactNode[] = formatTime(timestamp);
+    const date: string | TeactNode[] = isPreview ? formatTimeOrShortDay(lang.code!, timestamp) : formatTime(timestamp);
     let state = '';
     const cexStatus = cex?.status;
 

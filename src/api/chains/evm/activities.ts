@@ -21,6 +21,7 @@ import { fetchEvmWallet } from './util/account';
 import { isUnlimitedEvmAllowance } from './util/allowance';
 import { collectZerionApprovals } from './util/approvals';
 import { getEvmProvider } from './util/client';
+import { getZerionNextPageCursor } from './util/cursor';
 import { updateTokensMetadataByAddress } from './util/metadata';
 import { collectZerionTxTokenAddresses, getZerionFungibleTokenId } from './util/tokens';
 import { untrackableRegistry } from './util/untrackable';
@@ -38,6 +39,9 @@ import { ApiServerError } from '../../errors';
 import { PIMLICO_SINGLETON_PAYMASTER_ADDRESS } from './smartAccount/constants';
 import { normalizeAddress } from './address';
 import { getApiChainByZerionChain, getEvmApiUrl, getZerionChainByApiChain } from './constants';
+
+// Zerion refuses a request for a larger page
+const HISTORY_PAGE_LIMIT = 100;
 
 export async function fetchActivitySlice(
   chain: EVMChain,
@@ -117,6 +121,7 @@ export async function getTokenActivitySlice(
   return { activities, hasMore };
 }
 
+/** Reads the newest transactions of an address, page by page when `limit` is over the largest page */
 export async function fetchEvmTxs(options: {
   chain: EVMChain;
   network: ApiNetwork;
@@ -146,32 +151,42 @@ export async function fetchEvmTxs(options: {
       : getTokenById(tokenId)?.tokenAddress
     : undefined;
   const zerionChain = getZerionChainByApiChain(chain);
+  const pageLimit = limit === undefined ? undefined : Math.min(limit, HISTORY_PAGE_LIMIT);
 
   const params = {
     'filter[min_mined_at]': fromTimestamp ? fromTimestamp + SEC : undefined,
     'filter[max_mined_at]': toTimestamp ? toTimestamp - SEC : undefined,
-    'page[size]': limit,
+    'page[size]': pageLimit,
     'filter[chain_ids]': isCrossChain ? undefined : zerionChain,
     'filter[fungible_implementations]': tokenAddress ? `${zerionChain}:${tokenAddress.toLowerCase()}` : undefined,
     'filter[search_query]': hash,
   };
 
-  try {
-    const data = await fetchJson<ZerionTransactionsResponse>(
-      `${getEvmApiUrl(network)}/v1/wallets/${address}/transactions/`,
-      params,
-      { signal },
-    );
+  const txs: ZerionTransaction[] = [];
+  let cursor: string | undefined;
 
-    return data.data;
+  try {
+    do {
+      const { data, links } = await fetchJson<ZerionTransactionsResponse>(
+        `${getEvmApiUrl(network)}/v1/wallets/${address}/transactions/`,
+        { ...params, 'page[after]': cursor },
+        { signal },
+      );
+
+      txs.push(...data);
+      cursor = pageLimit !== undefined && data.length >= pageLimit ? getZerionNextPageCursor(links) : undefined;
+    } while (cursor && txs.length < limit!);
+
+    return txs.slice(0, limit);
   } catch (err) {
     throwIfAborted(signal);
     // Only a plain address-scoped history request (no hash, no token filter) proves the ADDRESS
     // itself is untrackable. A 4xx on a hash- or token-scoped request can be caused by those
     // params rather than the address, so marking here would wrongly freeze a real wallet - e.g.
-    // fetchEvmTx() below fetches a user's own outgoing tx by hash with address = the user's own
-    // address, and a 400 there must not blank that user's history and balances.
-    const isAddressScopedHistory = !hash && !tokenId;
+    // `fetchEvmTx` below reads a tx by hash with address = the user's own address, and a 400 there
+    // must not blank that user's history and balances. A 4xx on a later page follows a page the
+    // address was tracked for.
+    const isAddressScopedHistory = !hash && !tokenId && !txs.length;
     if (
       isUntrackableGuarded && isAddressScopedHistory
       && err instanceof ApiServerError && isNegativeCacheableStatus(err.statusCode)
@@ -185,26 +200,41 @@ export async function fetchEvmTxs(options: {
   }
 }
 
+/** Reads a transaction from the side of `walletAddress`, or of its sender when Zerion finds nothing for that wallet */
 export async function fetchEvmTx(
   chain: EVMChain,
   network: ApiNetwork,
   hash: string,
+  walletAddress: string,
 ): Promise<ZerionTransaction | undefined> {
-  // We nned to get unparsed tx from node first
+  const walletTx = walletAddress ? await fetchEvmTxByAddress(chain, network, hash, walletAddress) : undefined;
+
+  if (walletTx) {
+    return walletTx;
+  }
+
   const transfer = await getEvmProvider(network, chain).getTransaction(hash);
 
-  if (!transfer) {
-    return undefined;
+  return transfer ? fetchEvmTxByAddress(chain, network, hash, transfer.from) : undefined;
+}
+
+async function fetchEvmTxByAddress(chain: EVMChain, network: ApiNetwork, hash: string, address: string) {
+  const lowerCaseHash = hash.toLowerCase();
+
+  try {
+    const txs = await fetchEvmTxs({ chain, network, hash, address: normalizeAddress(address) });
+
+    // The hash is only a search query for Zerion, so it may answer with other transactions
+    return txs.find((tx) => tx.attributes.hash.toLowerCase() === lowerCaseHash);
+  } catch (err) {
+    // Zerion has no answer for this address and hash
+    if (err instanceof ApiServerError && isNegativeCacheableStatus(err.statusCode)) {
+      logDebugError('fetchEvmTxByAddress', chain, err);
+      return undefined;
+    }
+
+    throw err;
   }
-
-  // Then get it parsed by participant address & hash from Zerion
-  const tx = await fetchEvmTxs({ chain, network, hash, address: transfer.from });
-
-  if (!tx.length) {
-    return undefined;
-  }
-
-  return tx[0];
 }
 
 export async function collectTokensFromTransactions(
@@ -354,7 +384,7 @@ function transformEvmSwap(
   const zerionChain = getZerionChainByApiChain(chain);
 
   const feeActId = findPimlicoFeeAct(tx)?.id;
-  const isFeeLeg = (actId?: string) => feeActId !== undefined && actId === feeActId;
+  const isFeeLeg = (actId: string) => feeActId !== undefined && actId === feeActId;
   const inAsset = tx.attributes.transfers.find((e) =>
     e.direction === 'in'
     && 'fungible_info' in e

@@ -6,7 +6,7 @@
 
 @use "mixins";
 
-@use "mwCustomCard";
+@use "mywalletCustomCard";
 
 @use "scssVariables" as v;
 
@@ -370,6 +370,12 @@ a {
   100% {
     background-position: -450% 0;
   }
+}
+
+// The glyph of a short position's trade turned upside down, so its chart falls (`getPerpsActionIcon`)
+.perps-glyph-falling::before {
+  transform: scaleY(-1);
+  display: inline-block;
 }
 
 // Unlike `.glare-text`, whose `background-clip: text` ignores the opacity and transforms of animated descendants

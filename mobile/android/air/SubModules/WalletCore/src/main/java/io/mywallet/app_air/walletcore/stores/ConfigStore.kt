@@ -38,6 +38,9 @@ object ConfigStore : IStore {
     var isFuturesEnabled = false
         private set
 
+    @Volatile
+    private var enabledFeatures: Set<BackendFeature> = emptySet()
+
     /**
      * Whether Futures is known to be off: the backend config has come and says so. Until it comes nothing is known,
      * and the wallet lists a perps operation as its row meanwhile.
@@ -78,6 +81,12 @@ object ConfigStore : IStore {
     private var restrictedFeatures: Set<RestrictedFeature>? = null
 
     private var configPerpsRegionAccess = PerpsRegionAccess.AVAILABLE
+
+    private var futuresFootnotes: Map<*, *>? = null
+
+    /** The backend's text at the end of Futures home, in English for a language it does not name */
+    fun futuresFootnote(langCode: String): String? =
+        (futuresFootnotes?.get(langCode) ?: futuresFootnotes?.get("en")) as? String
 
     @Volatile
     var seasonalThemeOverride: SeasonalTheme? = null
@@ -184,9 +193,17 @@ object ConfigStore : IStore {
             ?.mapNotNullTo(mutableSetOf()) { name ->
                 RestrictedFeature.entries.firstOrNull { it.value == name }
             }
+        val enabledNames = config.enabledFeatures as? List<*>
+        enabledFeatures = BackendFeature.entries.filterTo(mutableSetOf()) {
+            enabledNames?.contains(it.value) == true
+        }
         val oldPerpsRegionAccess = perpsRegionAccess
         configPerpsRegionAccess = PerpsRegionAccess.fromValue(config.perpsRegionAccess)
-        if (perpsRegionAccess != oldPerpsRegionAccess) {
+        val oldFuturesFootnotes = futuresFootnotes
+        futuresFootnotes = config.futuresFootnote as? Map<*, *>
+        if (perpsRegionAccess != oldPerpsRegionAccess ||
+            futuresFootnotes != oldFuturesFootnotes
+        ) {
             WalletCore.notifyEvent(WalletEvent.PerpsUpdated)
         }
 
@@ -213,6 +230,9 @@ object ConfigStore : IStore {
         val cachedNames = WCacheStorage.getRestrictedFeatures()
         if (names != cachedNames) WCacheStorage.setRestrictedFeatures(names)
     }
+
+    /** Off until this run's config comes, so a cached one cannot bring back a feature the backend turned off */
+    fun isEnabled(feature: BackendFeature): Boolean = feature in enabledFeatures
 
     fun isRestricted(feature: RestrictedFeature): Boolean =
         restrictedFeatures?.contains(feature) ?: when (feature) {

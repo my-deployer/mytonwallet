@@ -41,13 +41,12 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
         case input
         case sourceUpdate
         case modeToggle
-        case interaction
 
         var updateStyle: ResultsUpdateStyle {
             switch self {
             case .input, .sourceUpdate:
                 .none
-            case .modeToggle, .interaction:
+            case .modeToggle:
                 .diffable
             }
         }
@@ -66,19 +65,30 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
     private let presenter: UniversalSearchResultsPresenter
     private let querySources: [any UniversalSearchQuerySource]
     private let interactionStore: WalletCoreSearchInteractionStore
-    private let interactionSource: WalletCoreSearchInteractionSource
     private let userDefaults: UserDefaults
     private let perpsStore: PerpsStore
+    private let contextProvider: @MainActor () -> UniversalSearchContext
+    private let clearSearches: @MainActor (_ accountID: String) -> Void
     private let secretCheck: @concurrent @Sendable (String) async -> Bool
 
+    private var origin: SearchSectionID?
+    private var hasSecretQuery = false
     private var routesByItemID: [String: UniversalSearchFeatureRoute] = [:]
+    private var failedLookupsByItemID: [String: SearchLookup] = [:]
+    private var lookupsBySourceID: [SearchSourceID: [SearchLookup: SearchLookupState]] = [:]
+    private var retriesBySourceID: [SearchSourceID: @Sendable (SearchLookup) -> Void] = [:]
     private var queryTask: Task<Void, Never>?
     private var renderTask: Task<Void, Never>?
+    /// Opens a result once its text is checked, unless the query changes or another result is picked before
+    private var openingTask: Task<Void, Never>?
     private var querySourceTasks: [Task<Void, Never>] = []
     private var querySourcesGeneration: UInt64?
     private var queryGeneration: UInt64 = 0
     private var renderGeneration: UInt64 = 0
     private var currentQuery = ""
+    private var queriedAt = Date()
+    /// What had been opened when the query was typed. Its results keep their order however the history changes after that.
+    private var selections: [SearchEntityID: SearchInteractionSignal] = [:]
     private var currentContext: UniversalSearchContext?
     private var browseSelectedModes: [String: UniversalSearchBrowseMode] {
         get {
@@ -90,6 +100,8 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
             userDefaults.set(newValue.mapValues(\.rawValue), forKey: BROWSE_SELECTED_MODES_KEY)
         }
     }
+    /// The query whose results the list shows, which stays the earlier one until the first results of the typed one
+    private var presentedQuery: String?
     private var lastAutocomplete: UniversalSearchAutocomplete?
     private var hasPresentedBrowseContent = false
     private var isStarted = false
@@ -107,6 +119,8 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
         interactionStore: WalletCoreSearchInteractionStore = .shared,
         userDefaults: UserDefaults = .standard,
         perpsStore: PerpsStore = .shared,
+        contextProvider: @escaping @MainActor () -> UniversalSearchContext = { WalletCoreUniversalSearchFactory.currentContext() },
+        clearSearches: (@MainActor (_ accountID: String) -> Void)? = nil,
         // Without `@concurrent` in the type, Swift doesn't return to the main actor after the default check
         secretCheck: @escaping @concurrent @Sendable (String) async -> Bool = SearchSecret.isContained(in:)
     ) {
@@ -124,29 +138,43 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
         })
         self.querySources = querySources ?? [
             UniversalSearchAgentConversationQuerySource(),
-            WalletCoreWalletAddressQuerySource(),
-            WalletCoreTokenAddressQuerySource(registry: entityRegistry),
+            WalletCoreAddressQuerySource(registry: entityRegistry),
         ] + UniversalSearchSourceAddons.hooks.all.flatMap { $0.makeQuerySources() }
         self.interactionStore = interactionStore
-        self.interactionSource = WalletCoreSearchInteractionSource(store: interactionStore)
         self.userDefaults = userDefaults
         self.perpsStore = perpsStore
+        self.contextProvider = contextProvider
+        self.clearSearches = clearSearches ?? UniversalSearchBrowserHistorySource.clearSearches
         self.secretCheck = secretCheck
 
         screen.onSelect = { [weak self] item in
-            guard let self, let route = routesByItemID[item.id] else { return }
+            guard let self else { return }
+            if let lookup = failedLookupsByItemID[item.id] {
+                retriesBySourceID.values.forEach { $0(lookup) }
+                return
+            }
+
+            guard let route = routesByItemID[item.id] else { return }
+
+            openingTask?.cancel()
             guard let text = route.sentText, SearchSecret.canBeContained(in: text) else {
                 open(item, route: route)
                 return
             }
+
             // A search or a page saved by an older version may hold a secret, which then stays closed
-            Task { [weak self] in
-                guard let self, await !secretCheck(text) else { return }
+            openingTask = Task { [weak self] in
+                guard let self, await !secretCheck(text), !Task.isCancelled else { return }
                 open(item, route: route)
             }
         }
         screen.onHeaderAccessoryTap = { [weak self] section in
-            self?.toggleBrowseMode(for: section)
+            guard let self else { return }
+            if case .action = section.headerAccessory {
+                clearRecentSearches()
+            } else {
+                toggleBrowseMode(for: section)
+            }
         }
     }
 
@@ -156,13 +184,16 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
         querySourceTasks.forEach { $0.cancel() }
     }
 
-    public func start(initialQuery: String = "") {
+    /// `origin` is the section of the screen the search opened from, which stays until the search closes
+    public func start(initialQuery: String = "", origin: SearchSectionID? = nil) {
         guard !isStarted else { return }
         isStarted = true
+        self.origin = origin
         indexService?.add(observer: self)
-        currentContext = WalletCoreUniversalSearchFactory.currentContext()
+        currentContext = contextProvider()
         updateQuery(initialQuery)
         observeFuturesRows()
+        UniversalSearchPresentationAddons.hooks.all.forEach { $0.searchDidOpen() }
     }
 
     public func stop() {
@@ -178,8 +209,7 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
         queryTask = nil
         renderTask = nil
         querySourceTasks = []
-        querySourcesGeneration = nil
-        routesByItemID = [:]
+        resetQueryState()
         let sourceIDs = querySources.map(\.sourceID)
         Task { [coordinator] in
             for sourceID in sourceIDs {
@@ -190,27 +220,28 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
 
     public func updateQuery(_ text: String) {
         currentQuery = text
+        queriedAt = Date()
         queryGeneration &+= 1
         let generation = queryGeneration
         queryTask?.cancel()
         renderTask?.cancel()
         querySourceTasks.forEach { $0.cancel() }
         querySourceTasks = []
-        querySourcesGeneration = nil
-        routesByItemID = [:]
+        resetQueryState()
         shownFuturesRows = [:]
 
         let query = UniversalSearchQuery(text)
         trendingFutures = query.isEmpty ? readTrendingFutures() : []
 
-        let context = WalletCoreUniversalSearchFactory.currentContext()
+        let context = contextProvider()
+        selections = readSelections(for: context)
         let inputStartedAt = CFAbsoluteTimeGetCurrent()
         queryTask = Task { [weak self] in
             guard let self else { return }
             await removeQuerySourceSnapshots()
             guard generation == queryGeneration,
                   text == currentQuery,
-                  context == WalletCoreUniversalSearchFactory.currentContext() else {
+                  context == contextProvider() else {
                 return
             }
             if query.isEmpty {
@@ -231,6 +262,17 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
                 inputStartedAt: inputStartedAt
             )
         }
+    }
+
+    private func resetQueryState() {
+        openingTask?.cancel()
+        openingTask = nil
+        querySourcesGeneration = nil
+        routesByItemID = [:]
+        failedLookupsByItemID = [:]
+        lookupsBySourceID = [:]
+        retriesBySourceID = [:]
+        hasSecretQuery = false
     }
 
     private func refreshVisibleResults(for context: UniversalSearchContext) async {
@@ -292,7 +334,7 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
               expectedQueryGeneration == queryGeneration,
               expectedRenderGeneration == renderGeneration,
               UniversalSearchQuery(currentQuery).isEmpty,
-              context == WalletCoreUniversalSearchFactory.currentContext() else {
+              context == contextProvider() else {
             return
         }
 
@@ -348,19 +390,36 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
     ) async {
         guard await coordinator.currentContext() == context else { return }
         let hasSecret = await secretCheck(text)
+        guard !Task.isCancelled,
+              expectedQueryGeneration == queryGeneration,
+              context == contextProvider() else { return }
+
+        hasSecretQuery = hasSecret
+        let query = makeQuery(text)
+        // The sources send the query out of the app. Their requests show as pending from the first results on.
+        if !hasSecret {
+            startQuerySources(query: query, context: context, generation: expectedQueryGeneration)
+        }
+
         let actorSearchStartedAt = CFAbsoluteTimeGetCurrent()
-        let snapshot = await coordinator.search(text, limit: 64)
+        let snapshot = await coordinator.search(query, origin: origin, selections: selections, queriedAt: queriedAt)
         let actorSearchMilliseconds = elapsedMilliseconds(since: actorSearchStartedAt)
         guard !Task.isCancelled,
               expectedQueryGeneration == queryGeneration,
               expectedRenderGeneration == renderGeneration,
               text == currentQuery,
-              context == WalletCoreUniversalSearchFactory.currentContext() else {
+              context == contextProvider() else {
             return
         }
 
         let projectionStartedAt = CFAbsoluteTimeGetCurrent()
-        let presentation = presenter.presentation(for: snapshot, context: context, hasSecret: hasSecret)
+        let presentation = presenter.presentation(
+            for: snapshot,
+            lookups: lookupsBySourceID.values.reduce(into: [:]) { $0.merge($1) { state, _ in state } },
+            origin: origin,
+            context: context,
+            hasSecret: hasSecret
+        )
         let projectionMilliseconds = elapsedMilliseconds(since: projectionStartedAt)
         let transitionStartedAt = CFAbsoluteTimeGetCurrent()
         apply(
@@ -373,22 +432,14 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
 #if DEBUG
             let inputToVisibleMilliseconds = inputStartedAt.map(elapsedMilliseconds(since:))
             log.info(
-                "query visible trigger=\(trigger.rawValue, .public) chars=\(text.count, .public) corpus=\(snapshot.corpusDocumentCount, .public) hits=\(snapshot.totalHitCount, .public) sections=\(presentation.sections.count, .public) engine_top=\(snapshot.hits.first?.id.rawValue ?? "none", .public) engine_match=\(String(describing: snapshot.hits.first?.match.kind), .public) engine_field=\(String(describing: snapshot.hits.first?.match.fieldKind), .public) visible_top=\(presentation.preselectedItemID ?? "none", .public) engine_ms=\(formatted(snapshot.engineElapsedMilliseconds), .public) actor_search_ms=\(formatted(actorSearchMilliseconds), .public) projection_ms=\(formatted(projectionMilliseconds), .public) transition_ms=\(formatted(elapsedMilliseconds(since: transitionStartedAt)), .public) input_to_visible_ms=\(formatted(inputToVisibleMilliseconds), .public)"
+                "query visible trigger=\(trigger.rawValue, .public) chars=\(text.count, .public) corpus=\(snapshot.corpusDocumentCount, .public) hits=\(snapshot.hits.count, .public) sections=\(presentation.sections.count, .public) engine_top=\(snapshot.hits.first?.id.rawValue ?? "none", .public) engine_match=\(String(describing: snapshot.hits.first?.match.kind), .public) engine_field=\(String(describing: snapshot.hits.first?.match.fieldKind), .public) visible_top=\(presentation.preselectedItemID ?? "none", .public) engine_ms=\(formatted(snapshot.engineElapsedMilliseconds), .public) actor_search_ms=\(formatted(actorSearchMilliseconds), .public) projection_ms=\(formatted(projectionMilliseconds), .public) transition_ms=\(formatted(elapsedMilliseconds(since: transitionStartedAt)), .public) input_to_visible_ms=\(formatted(inputToVisibleMilliseconds), .public)"
             )
 #endif
-        }
-        // The sources send the query out of the app
-        if !hasSecret {
-            startQuerySources(
-                query: snapshot.query,
-                context: context,
-                generation: expectedQueryGeneration
-            )
         }
 #if DEBUG
         let inputToScheduleMilliseconds = inputStartedAt.map(elapsedMilliseconds(since:))
         log.info(
-            "query scheduled trigger=\(trigger.rawValue, .public) chars=\(text.count, .public) corpus=\(snapshot.corpusDocumentCount, .public) hits=\(snapshot.totalHitCount, .public) engine_top=\(snapshot.hits.first?.id.rawValue ?? "none", .public) visible_top=\(presentation.preselectedItemID ?? "none", .public) engine_ms=\(formatted(snapshot.engineElapsedMilliseconds), .public) actor_search_ms=\(formatted(actorSearchMilliseconds), .public) projection_ms=\(formatted(projectionMilliseconds), .public) input_to_schedule_ms=\(formatted(inputToScheduleMilliseconds), .public)"
+            "query scheduled trigger=\(trigger.rawValue, .public) chars=\(text.count, .public) corpus=\(snapshot.corpusDocumentCount, .public) hits=\(snapshot.hits.count, .public) engine_top=\(snapshot.hits.first?.id.rawValue ?? "none", .public) visible_top=\(presentation.preselectedItemID ?? "none", .public) engine_ms=\(formatted(snapshot.engineElapsedMilliseconds), .public) actor_search_ms=\(formatted(actorSearchMilliseconds), .public) projection_ms=\(formatted(projectionMilliseconds), .public) input_to_schedule_ms=\(formatted(inputToScheduleMilliseconds), .public)"
         )
 #endif
     }
@@ -400,107 +451,114 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
     ) {
         guard querySourcesGeneration != generation else { return }
         querySourcesGeneration = generation
-        querySourceTasks = querySources.map { source in
-            Task { [weak self] in
-                guard let self else { return }
-                let startedAt = CFAbsoluteTimeGetCurrent()
-                do {
-                    for try await sourceSnapshot in source.snapshots(
-                        for: query,
-                        context: context
-                    ) {
-                        guard !Task.isCancelled,
-                              generation == queryGeneration,
-                              query.text == currentQuery,
-                              context == WalletCoreUniversalSearchFactory.currentContext(),
-                              sourceSnapshot.sourceID == source.sourceID else {
-                            return
-                        }
-                        let snapshot = stamped(
-                            sourceSnapshot,
-                            queryGeneration: generation
-                        )
-                        let wasApplied = await coordinator.replace(
-                            snapshot,
-                            ifContext: context
-                        )
-                        guard wasApplied else { continue }
-                        guard !Task.isCancelled,
-                              generation == queryGeneration,
-                              query.text == currentQuery,
-                              context == WalletCoreUniversalSearchFactory.currentContext() else {
-                            await coordinator.remove(
-                                sourceID: snapshot.sourceID,
-                                ifRevision: snapshot.revision
-                            )
-                            return
-                        }
-#if DEBUG
-                        log.info(
-                            "query source ready id=\(source.sourceID, .public) docs=\(snapshot.documents.count, .public) elapsed_ms=\(formatted(elapsedMilliseconds(since: startedAt)), .public)"
-                        )
-#endif
-                        scheduleSearch(
-                            query.text,
-                            context: context,
-                            queryGeneration: generation,
-                            trigger: .querySource,
-                            inputStartedAt: nil
-                        )
-                    }
-                } catch is CancellationError {
-                    return
-                } catch {
-#if DEBUG
-                    log.error(
-                        "query source failed id=\(source.sourceID, .public) error=\(String(describing: error), .public)"
-                    )
-#endif
+        // A page or a link names what to open, and a query without words, such as `!!!`, has nothing to look for
+        guard query.termCount > 0,
+              [.words, .address].contains(UniversalSearchQueryTarget(query, intent: .init(query.trimmedText))) else { return }
+
+        querySourceTasks = querySources.compactMap { source in
+            guard let lookups = source.lookups(for: query, context: context) else { return nil }
+
+            lookupsBySourceID[source.sourceID] = lookups.reduce(into: [:]) { $0[$1] = .loading }
+            return Task { [weak self] in
+                for await update in source.updates(for: query, context: context) {
+                    guard let self, await apply(update, of: source, context: context, generation: generation) else { return }
                 }
+                self?.finish(source, context: context, generation: generation)
             }
         }
     }
 
+    /// Returns whether the source may go on: a reply to an earlier query changes nothing, even if the same text is
+    /// typed again
+    private func apply(
+        _ update: UniversalSearchQueryUpdate,
+        of source: any UniversalSearchQuerySource,
+        context: UniversalSearchContext,
+        generation: UInt64
+    ) async -> Bool {
+        guard isCurrent(context: context, generation: generation), update.snapshot.sourceID == source.sourceID else {
+            return false
+        }
+
+        let snapshot = stamped(update.snapshot, queryGeneration: generation)
+        guard await coordinator.replace(snapshot, ifContext: context) else { return true }
+        guard isCurrent(context: context, generation: generation) else {
+            await coordinator.remove(sourceID: snapshot.sourceID, ifRevision: snapshot.revision)
+            return false
+        }
+
+        lookupsBySourceID[source.sourceID] = update.lookups
+        retriesBySourceID[source.sourceID] = update.retry
+        scheduleSearch(
+            currentQuery,
+            context: context,
+            queryGeneration: generation,
+            trigger: .querySource,
+            inputStartedAt: nil
+        )
+        return true
+    }
+
+    private func finish(_ source: any UniversalSearchQuerySource, context: UniversalSearchContext, generation: UInt64) {
+        guard isCurrent(context: context, generation: generation),
+              lookupsBySourceID[source.sourceID]?.isEmpty == false else { return }
+
+        lookupsBySourceID[source.sourceID] = [:]
+        scheduleSearch(
+            currentQuery,
+            context: context,
+            queryGeneration: generation,
+            trigger: .querySource,
+            inputStartedAt: nil
+        )
+    }
+
+    private func isCurrent(context: UniversalSearchContext, generation: UInt64) -> Bool {
+        !Task.isCancelled && isStarted && generation == queryGeneration
+            && context == contextProvider()
+    }
+
+    private func makeQuery(_ text: String) -> UniversalSearchQuery {
+        guard case .openWebsite(let page, _) = UniversalSearchWebIntent(text) else { return UniversalSearchQuery(text) }
+
+        return UniversalSearchQuery(text, identifier: WalletCorePageIdentity.canonicalURL(page))
+    }
+
     private func removeQuerySourceSnapshots() async {
-        for source in querySources where !source.keepsSnapshotUntilReplaced {
+        for source in querySources {
             await coordinator.remove(sourceID: source.sourceID)
         }
     }
 
-    private func recordSelection(of entityID: SearchEntityID) {
-        let context = WalletCoreUniversalSearchFactory.currentContext()
-        guard let scopeID = context.scopeID else { return }
-        interactionStore.recordSelection(of: entityID, scopeID: scopeID)
-        let interactionSource = interactionSource
-        let coordinator = coordinator
-        Task {
-            guard let snapshot = try? await interactionSource.snapshot(for: context) else { return }
-            guard await coordinator.replace(snapshot, ifContext: context) else { return }
-            guard isStarted, UniversalSearchQuery(currentQuery).isEmpty else { return }
-            scheduleBrowse(
-                context: context,
-                queryGeneration: queryGeneration,
-                trigger: .interaction
-            )
-        }
+    private func readSelections(for context: UniversalSearchContext) -> [SearchEntityID: SearchInteractionSignal] {
+        context.scopeID.map(interactionStore.selections(scopeID:)) ?? [:]
+    }
+
+    /// The identifiers of past searches hold their text, so the selections of them go as well
+    private func clearRecentSearches() {
+        guard let accountID = currentContext?.scopeID else { return }
+
+        clearSearches(accountID)
+        interactionStore.removeSelections(scopeID: accountID, where: UniversalSearchBrowserHistorySource.isSearchID)
+        selections = selections.filter { !UniversalSearchBrowserHistorySource.isSearchID($0.key) }
     }
 
     private func open(_ item: UniversalSearchItem, route: UniversalSearchFeatureRoute) {
-        if shouldRecordSelection(of: item) {
-            recordSelection(of: SearchEntityID(item.id))
+        if shouldRecordSelection(of: item, route: route), let accountID = contextProvider().scopeID {
+            interactionStore.recordSelection(of: SearchEntityID(item.id), scopeID: accountID)
         }
+
         onSelectRoute?(route)
     }
 
-    private func shouldRecordSelection(of item: UniversalSearchItem) -> Bool {
-        if item.id == UniversalSearchResultsPresenter.startAgentConversationItemID {
-            return false
-        }
+    /// Only results that search found count, not its own actions, and nothing opened from a query with a secret
+    private func shouldRecordSelection(of item: UniversalSearchItem, route: UniversalSearchFeatureRoute) -> Bool {
+        if hasSecretQuery || item.id == UniversalSearchResultsPresenter.startAgentConversationItemID { return false }
+        if case .tabSearch = route { return false }
+
         return switch item.content {
-        case .askAgent, .google, .openWebsite:
-            false
-        default:
-            true
+        case .askAgent, .google, .openWebsite, .prompt: false
+        default: true
         }
     }
 
@@ -511,7 +569,7 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
         }
         browseSelectedModes[section.id] = selected == .primary ? .trending : .recent
         scheduleBrowse(
-            context: WalletCoreUniversalSearchFactory.currentContext(),
+            context: contextProvider(),
             queryGeneration: queryGeneration,
             trigger: .modeToggle
         )
@@ -565,7 +623,8 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
             expiresAt: snapshot.expiresAt,
             staleUntil: snapshot.staleUntil,
             documents: snapshot.documents,
-            signalContributions: snapshot.signalContributions
+            signalContributions: snapshot.signalContributions,
+            lists: snapshot.lists
         )
     }
 
@@ -575,16 +634,21 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
         completion: (() -> Void)? = nil
     ) {
         routesByItemID = presentation.routesByItemID
+        failedLookupsByItemID = presentation.failedLookupsByItemID
         shownFuturesRows = readFuturesRows()
         let autocomplete = autocomplete(for: presentation)
         if autocomplete != lastAutocomplete {
             lastAutocomplete = autocomplete
             onAutocompleteChange?(autocomplete)
         }
+
+        let isNewQuery = currentQuery != presentedQuery
+        presentedQuery = currentQuery
         screen.setSections(
             presentation.sections,
             preselectedItemID: presentation.preselectedItemID,
-            animated: updateStyle.animatesDifferences
+            animated: updateStyle.animatesDifferences,
+            scrollsToTop: isNewQuery
         ) {
             completion?()
         }
@@ -615,10 +679,10 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
                 suggestion: result.title,
                 actionTitle: lang("Open")
             )
-        case .openWebsite:
+        case .openWebsite(let result):
             return UniversalSearchAutocomplete(
                 suggestion: typedText,
-                actionTitle: lang("Open Website")
+                actionTitle: result.subtitle
             )
         case .token(let result):
             let isFuturesMarket = if case .futuresMarket = presentation.routesByItemID[preselectedItemID] {
@@ -674,7 +738,7 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
                 suggestion: domain,
                 actionTitle: result.title
             )
-        case .google, .prompt, .resolvingDomain, .note:
+        case .google, .prompt, .loading, .note:
             return nil
         }
     }
@@ -719,6 +783,11 @@ extension UniversalSearchFeatureSession: UniversalSearchIndexServiceObserver {
         if currentContext != update.context {
             currentContext = update.context
             hasPresentedBrowseContent = false
+            // The requests for the previous wallet's results end, and the next search starts them again
+            querySourceTasks.forEach { $0.cancel() }
+            querySourceTasks = []
+            resetQueryState()
+            selections = readSelections(for: update.context)
             apply(.empty, updateStyle: .none)
         }
         switch update.kind {

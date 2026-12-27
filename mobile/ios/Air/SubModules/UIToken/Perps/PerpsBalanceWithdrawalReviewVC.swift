@@ -29,7 +29,7 @@ public struct PerpsBalanceWithdrawalReviewDisplayData: PerpsReviewData {
     }
 
     public var formattedReceiveAmount: String {
-        receiveAmount.optionalAmount == nil ? "—" : receiveAmount.formatted(.defaultAdaptive)
+        receiveAmount.optionalAmount == nil ? "—" : DecimalAmountFormatStyle<ApiToken>().format(receiveAmount)
     }
 
     var feeRows: [PerpsFeeRow] {

@@ -102,23 +102,23 @@ function isWalletChain(chain: string): chain is ApiChain {
 
 /**
  * Applies a `balances` push: its off-catalog tokens are cached first, so the balances never reference a token the
- * app has no metadata for. The sidecar does not reach the app update. The tokens are the whole app's, and the balances
- * are not applied once `getIsStopped` tells the subscription is gone.
+ * app has no metadata for. The app update takes its type from here and only the balances from the push. The tokens are
+ * the whole app's, and the balances are not applied once `getIsStopped` tells the subscription is gone.
  */
 export async function applyBalancesPush(
-  { tokens, ...update }: BackendTransportPushEventMap['balances'],
+  { accountId, chain, balances, tokens }: BackendTransportPushEventMap['balances'],
   onUpdate: OnApiUpdate,
   getIsStopped: () => boolean,
 ) {
   await ingestOffCatalogTokens(tokens, onUpdate);
   if (getIsStopped()) return;
 
-  onUpdate(update);
+  onUpdate({ type: 'updateBalances', accountId, chain, balances });
 }
 
 /** Applies an `activities` push the way a slice is applied: tokens cached, activities restored */
 export async function applyActivitiesPush(
-  { tokens, nfts, ...update }: BackendTransportPushEventMap['activities'],
+  { accountId, chain, activities, pendingActivities, tokens, nfts }: BackendTransportPushEventMap['activities'],
   onUpdate: OnApiUpdate,
   getIsStopped: () => boolean,
 ) {
@@ -126,10 +126,12 @@ export async function applyActivitiesPush(
   if (getIsStopped()) return;
 
   onUpdate({
-    ...update,
-    activities: restoreActivities(update.activities, nfts),
-    ...(update.pendingActivities && {
-      pendingActivities: restoreActivities(update.pendingActivities, nfts),
+    type: 'newActivities',
+    accountId,
+    ...(chain && { chain }),
+    activities: restoreActivities(activities, nfts),
+    ...(pendingActivities && {
+      pendingActivities: restoreActivities(pendingActivities, nfts),
     }),
   });
 }

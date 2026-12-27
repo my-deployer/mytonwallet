@@ -25,6 +25,24 @@ public enum HomePromotionStackStyle: Equatable, Sendable {
     case overlay
 }
 
+public struct HomePromotionAccessibilityIdentifiers: Sendable {
+    public static let `default` = HomePromotionAccessibilityIdentifiers(
+        card: "promotion.body",
+        action: "promotion.action",
+        dismiss: "promotion.dismiss"
+    )
+
+    public var card: String
+    public var action: String
+    public var dismiss: String
+
+    public init(card: String, action: String, dismiss: String) {
+        self.card = card
+        self.action = action
+        self.dismiss = dismiss
+    }
+}
+
 /// The caller owns ordering, dismissal, and navigation. Only the first banner is interactive.
 public struct HomePromotionStack: View {
     public var promotions: [ApiPromotion]
@@ -32,6 +50,7 @@ public struct HomePromotionStack: View {
     public var animation: Animation?
     public var transition: AnyTransition
     public var loadingActionId: String?
+    public var accessibilityIdentifiers: [String: HomePromotionAccessibilityIdentifiers]
     public var onAction: (ApiPromotion) -> Void
     public var onDismiss: (ApiPromotion) -> Void
 
@@ -67,10 +86,12 @@ public struct HomePromotionStack: View {
         animation: Animation? = .spring(response: 0.4, dampingFraction: 0.85),
         transition: AnyTransition = HomePromotionStack.defaultTransition,
         loadingActionId: String? = nil,
+        accessibilityIdentifiers: [String: HomePromotionAccessibilityIdentifiers] = [:],
         onAction: @escaping (ApiPromotion) -> Void,
         onDismiss: @escaping (ApiPromotion) -> Void
     ) {
         self.loadingActionId = loadingActionId
+        self.accessibilityIdentifiers = accessibilityIdentifiers
         self.promotions = promotions
         self.style = style
         self.animation = animation
@@ -111,6 +132,7 @@ public struct HomePromotionStack: View {
                                     isLoading: promotion.id == loadingActionId,
                                     style: style,
                                     depth: index,
+                                    accessibilityIdentifiers: accessibilityIdentifiers[promotion.id] ?? .default,
                                     onAction: { onAction(promotion) },
                                     onDismiss: { onDismiss(promotion) }
                                 )
@@ -179,6 +201,7 @@ private struct HomePromotionBanner: View {
     var style = HomePromotionStackStyle.inline
     /// The place in the stack, 0 for the front card
     var depth = 0
+    var accessibilityIdentifiers = HomePromotionAccessibilityIdentifiers.default
     let onAction: () -> Void
     let onDismiss: () -> Void
 
@@ -283,7 +306,7 @@ private struct HomePromotionBanner: View {
                 .onHover { isHovering = $0 }
                 .accessibilityLabel("\(localized(banner.title)). \(String(description.characters))")
                 .accessibilityHint(localized(banner.actionButton.title))
-                .accessibilityIdentifier("promotion.body")
+                .accessibilityIdentifier(accessibilityIdentifiers.card)
         }
         .overlay(alignment: .topTrailing) {
             Button(action: onDismiss) {
@@ -295,7 +318,7 @@ private struct HomePromotionBanner: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(lang("Close"))
-            .accessibilityIdentifier("promotion.dismiss")
+            .accessibilityIdentifier(accessibilityIdentifiers.dismiss)
             .padding(PromotionBannerMetrics.closeButtonInset)
             .opacity(showsContent ? 1 : 0)
         }
@@ -360,7 +383,7 @@ private struct HomePromotionBanner: View {
         .buttonStyle(PromotionActionButtonStyle())
         .onHover { isActionHovering = $0 }
         .disabled(isLoading)
-        .accessibilityIdentifier("promotion.action")
+        .accessibilityIdentifier(accessibilityIdentifiers.action)
     }
 }
 

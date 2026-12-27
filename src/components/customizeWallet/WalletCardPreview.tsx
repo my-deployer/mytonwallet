@@ -5,10 +5,10 @@ import React, {
 import type { ApiBaseCurrency, ApiCurrencyRates, ApiNft } from '../../api/types';
 import type { Account, UserToken } from '../../global/types';
 
-import { IS_GRAM_WALLET } from '../../config';
+import { IS_GRAMWALLET } from '../../config';
 import buildClassName from '../../util/buildClassName';
 import { calculateFullBalance } from '../../util/calculateFullBalance';
-import { getShortCurrencySymbol } from '../../util/formatNumber';
+import { getIsCurrencySymbolAtStart, getShortCurrencySymbol } from '../../util/formatNumber';
 import { IS_IOS, IS_SAFARI } from '../../util/windowEnvironment';
 
 import useCardArtwork from '../../hooks/useCardArtwork';
@@ -52,7 +52,8 @@ function WalletCardPreview({
   const amountRef = useRef<HTMLDivElement>();
   const { cardRef, controller, handleMotionFrame } = useCardController();
   const shortBaseSymbol = getShortCurrencySymbol(baseCurrency);
-  const { nft: shownCardNft, imageUrl: cardImageUrl } = useCardArtwork(previewCardNft, IS_GRAM_WALLET);
+  const isSymbolAtStart = getIsCurrencySymbolAtStart(shortBaseSymbol);
+  const { nft: shownCardNft, imageUrl: cardImageUrl } = useCardArtwork(previewCardNft, IS_GRAMWALLET);
   const { classNames: customCardClassName, withTextGradient } = useCardCustomization(shownCardNft);
 
   const { isPortrait } = useDeviceScreen();
@@ -83,14 +84,14 @@ function WalletCardPreview({
         <div className={styles.walletName}>{accountTitle}</div>
         <div ref={amountRef} className={buildClassName(styles.primaryValue, 'rounded-font')}>
           <span className={buildClassName(styles.currencySwitcher, withTextGradient && 'gradientText')}>
-            {shortBaseSymbol.length === 1 && <span className={styles.currencySymbol}>{shortBaseSymbol}</span>}
+            {isSymbolAtStart && <span className={styles.currencySymbol}>{shortBaseSymbol}</span>}
             <AnimatedCounter isDisabled={noAnimationCounter} text={primaryWholePart ?? ''} />
             {primaryFractionPart && (
               <span className={styles.primaryFractionPart}>
                 <AnimatedCounter isDisabled={noAnimationCounter} text={`.${primaryFractionPart}`} />
               </span>
             )}
-            {shortBaseSymbol.length > 1 && (
+            {!isSymbolAtStart && (
               <span className={styles.primaryFractionPart}>&nbsp;{shortBaseSymbol}</span>
             )}
           </span>
@@ -107,7 +108,7 @@ function WalletCardPreview({
         <CardSurface
           nft={shownCardNft}
           imageUrl={cardImageUrl}
-          isGram={IS_GRAM_WALLET}
+          isGramWallet={IS_GRAMWALLET}
           isDark={Boolean(isDark)}
           isDisabled={Boolean(isTiltDisabled)}
           noSwitchAnimation={isAnimationDisabled}

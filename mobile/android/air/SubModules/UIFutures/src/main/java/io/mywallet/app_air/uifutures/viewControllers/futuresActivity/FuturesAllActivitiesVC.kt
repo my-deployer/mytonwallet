@@ -17,6 +17,7 @@ import io.mywallet.app_air.uicomponents.widgets.WCell
 import io.mywallet.app_air.uicomponents.widgets.WRecyclerView
 import io.mywallet.app_air.uifutures.FuturesScreen
 import io.mywallet.app_air.uifutures.viewControllers.futures.cells.FuturesActivityRowCell
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsRouter
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
@@ -26,22 +27,25 @@ import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.utils.IndexPath
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
-import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
 import io.mywallet.app_air.walletcore.stores.AccountStore
+import io.mywallet.app_air.walletcore.stores.OperationsStore
 import io.mywallet.app_air.walletcore.stores.PerpsStore
 import java.lang.ref.WeakReference
 import java.util.Date
 import kotlin.math.max
 
 /** Presents the whole history, as the home screen's Show All Actions does. */
-internal fun WViewController.presentAllFuturesActivities(coin: String?) {
-    presentInNavigation(FuturesAllActivitiesVC(context, coin))
+internal fun WViewController.presentAllFuturesActivities() {
+    presentInNavigation(FuturesAllActivitiesVC(context, account = displayedAccount))
 }
 
-/** The full, paged perps history of an account, or one market's; opened from Show All Actions. */
+/** The full, paged perps history of an account, opened from Show All Actions, with its orders under way among it */
 @SuppressLint("ViewConstructor")
-class FuturesAllActivitiesVC(context: Context, private val coin: String?) :
-    WViewController(context),
+class FuturesAllActivitiesVC(
+    context: Context,
+    /** The account of the screen it opened from, which it keeps showing */
+    account: DisplayedAccount? = null
+) : WViewController(context),
     FuturesScreen,
     WRecyclerViewAdapter.WRecyclerViewDataSource,
     WalletCore.EventObserver {
@@ -51,9 +55,9 @@ class FuturesAllActivitiesVC(context: Context, private val coin: String?) :
     override val shouldDisplayBottomBar = true
 
     override val displayedAccount =
-        DisplayedAccount(AccountStore.activeAccountId, AccountStore.isPushedTemporary)
+        account ?: DisplayedAccount(AccountStore.activeAccountId, AccountStore.isPushedTemporary)
 
-    private var activities: List<MApiPerpsFill>? = null
+    private var activities: List<FuturesActivityEntry>? = null
     private var hasMore = false
 
     private var oldActivityIds: Set<String>? = null
@@ -143,7 +147,12 @@ class FuturesAllActivitiesVC(context: Context, private val coin: String?) :
     }
 
     override fun onWalletEvent(walletEvent: WalletEvent) {
-        if (walletEvent == WalletEvent.PerpsUpdated) rebuild()
+        if (walletEvent == WalletEvent.PerpsUpdated ||
+            walletEvent == WalletEvent.BaseCurrencyChanged ||
+            walletEvent == WalletEvent.OperationsUpdated
+        ) {
+            rebuild()
+        }
     }
 
     override fun viewWillAppear() {
@@ -171,13 +180,18 @@ class FuturesAllActivitiesVC(context: Context, private val coin: String?) :
             return
         }
         val accountId = displayedAccount.accountId
-        activities = PerpsStore.fillsFor(accountId)?.filter { coin == null || it.coin == coin }
+        // The account's orders, as iOS lists them on this screen
+        accountId?.let(OperationsStore::load)
+        val orders = FuturesOperationActivity.make(accountId)
+        activities = PerpsStore.activitiesFor(accountId)?.let { fills ->
+            FuturesActivityEntry.merge(orders, fills)
+        }
         hasMore = PerpsStore.hasMoreFills(accountId)
         isApplyingUpdate = oldActivityIds != null && WGlobalStorage.getAreAnimationsActive()
         rvAdapter.reloadData()
         recyclerView.post {
             isApplyingUpdate = false
-            oldActivityIds = activities?.mapTo(HashSet()) { it.identity }
+            oldActivityIds = activities?.mapTo(HashSet()) { it.key }
             oldFirstActivityTime = activities?.firstOrNull()?.time
         }
     }
@@ -197,7 +211,7 @@ class FuturesAllActivitiesVC(context: Context, private val coin: String?) :
 
     override fun recyclerViewCellItemId(rv: RecyclerView, indexPath: IndexPath): String? =
         when (indexPath.section) {
-            ACTIVITY_SECTION -> activities?.getOrNull(indexPath.row)?.identity
+            ACTIVITY_SECTION -> activities?.getOrNull(indexPath.row)?.key
             else -> null
         }
 
@@ -210,8 +224,14 @@ class FuturesAllActivitiesVC(context: Context, private val coin: String?) :
 
     override fun recyclerViewCellView(rv: RecyclerView, cellType: WCell.Type): WCell =
         when (cellType) {
-            ACTIVITY_CELL -> FuturesActivityRowCell(context, ::presentFuturesActivity)
+            ACTIVITY_CELL -> FuturesActivityRowCell(
+                context,
+                ::presentFuturesActivity,
+                onOperationTap = { OperationsRouter.open(this, it) }
+            )
+
             EMPTY_VIEW_CELL -> EmptyCell(context)
+
             else -> SkeletonCell(context, drawsBackground = false)
         }
 
@@ -225,10 +245,19 @@ class FuturesAllActivitiesVC(context: Context, private val coin: String?) :
                 val activities = activities ?: return
                 val activity = activities.getOrNull(indexPath.row) ?: return
                 if (indexPath.row >= activities.size - LOAD_MORE_THRESHOLD) loadMore()
-                (cellHolder.cell as? FuturesActivityRowCell)?.configure(
-                    activity,
-                    positioning(activities, indexPath.row)
-                )
+                val cell = cellHolder.cell as? FuturesActivityRowCell ?: return
+                val positioning = positioning(activities, indexPath.row)
+                when (activity) {
+                    is FuturesActivityEntry.Trade ->
+                        cell.configure(
+                            activity.fill,
+                            positioning,
+                            activity.withdrawalStop,
+                            activity.failedOrder
+                        )
+
+                    is FuturesActivityEntry.Order -> cell.configure(activity.operation, positioning)
+                }
             }
 
             EMPTY_VIEW_SECTION -> (cellHolder.cell as EmptyCell).let { cell ->
@@ -253,14 +282,14 @@ class FuturesAllActivitiesVC(context: Context, private val coin: String?) :
 
     /** Only activity newer than what was shown is new; an older page just extends the list. */
     private fun positioning(
-        activities: List<MApiPerpsFill>,
+        activities: List<FuturesActivityEntry>,
         row: Int
     ): FuturesActivityRowCell.Positioning {
         val activity = activities[row]
         val date = Date(activity.time)
         val isFirstInDay = row == 0 || !date.isSameDayAs(Date(activities[row - 1].time))
         val isNew = isApplyingUpdate &&
-            oldActivityIds?.contains(activity.identity) == false &&
+            oldActivityIds?.contains(activity.key) == false &&
             activity.time > (oldFirstActivityTime ?: Long.MIN_VALUE)
         return FuturesActivityRowCell.Positioning(
             isFirst = row == 0,

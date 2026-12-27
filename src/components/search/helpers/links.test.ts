@@ -1,5 +1,7 @@
 import { SELF_PROTOCOL, SELF_UNIVERSAL_URLS } from '../../../util/deeplink/constants';
-import { buildLinkResult, getIsOpeningLink } from './links';
+import { makeSearchSite } from '../../../../tests/helpers/search';
+import { buildLinkResult, findPageDocuments } from './links';
+import { buildAppDocuments, buildRecentSearchDocuments, buildSiteDocuments } from './sources';
 
 const SECRET_WORDS = 'abandon ability able about above absent absorb abstract absurd abuse access accident'.split(' ');
 
@@ -13,6 +15,17 @@ describe('buildLinkResult', () => {
     });
   });
 
+  it('ignores the case of the scheme', () => {
+    expect(buildLinkResult('HTTPS://Fragment.com/Numbers')).toMatchObject({ url: 'https://fragment.com/Numbers' });
+  });
+
+  it.each(['javascript:alert(1)', 'JavaScript:alert(document.domain)', 'data:text/html,1'])(
+    'takes no script for a website: %s',
+    (query) => {
+      expect(buildLinkResult(query)).toBeUndefined();
+    },
+  );
+
   it('takes no text with spaces, without a dot or without a top-level domain for a website', () => {
     expect(buildLinkResult('fragment .com')).toBeUndefined();
     expect(buildLinkResult('10')).toBeUndefined();
@@ -20,12 +33,14 @@ describe('buildLinkResult', () => {
     expect(buildLinkResult('ftp://fragment.com')).toBeUndefined();
   });
 
-  it('takes a domain of a network for a wallet, not a website, but a page under it for a website', () => {
+  it('takes a bare domain of a network for a wallet, but a link to it or a page under it for a website', () => {
     expect(buildLinkResult('wallet.ton')).toBeUndefined();
-    expect(buildLinkResult('durov.t.me')).toBeUndefined();
-    expect(buildLinkResult('https://foundation.ton')).toBeUndefined();
-    expect(buildLinkResult('https://durov.t.me/')).toBeUndefined();
+    expect(buildLinkResult('Durov.T.me')).toBeUndefined();
 
+    expect(buildLinkResult('https://foundation.ton')).toEqual({
+      kind: 'openWebsite', url: 'https://foundation.ton/', title: 'https://foundation.ton',
+    });
+    expect(buildLinkResult('durov.t.me/')?.kind).toBe('openWebsite');
     expect(buildLinkResult('https://durov.t.me/channel')).toEqual({
       kind: 'openWebsite', url: 'https://durov.t.me/channel', title: 'https://durov.t.me/channel',
     });
@@ -61,17 +76,24 @@ describe('buildLinkResult', () => {
   });
 });
 
-describe('getIsOpeningLink', () => {
+describe('findPageDocuments', () => {
   const link = buildLinkResult('https://App.Ston.fi:443')!;
 
-  it('matches an app or a site of the same page, ignoring the case of the host and a default port', () => {
-    expect(getIsOpeningLink({ kind: 'app', url: 'https://app.ston.fi', name: 'STON.fi' }, link)).toBe(true);
-    expect(getIsOpeningLink({ kind: 'site', url: 'https://app.ston.fi/', title: 'STON.fi' }, link)).toBe(true);
+  function findKinds(url: string) {
+    return findPageDocuments([
+      ...buildAppDocuments([makeSearchSite(url, 'STON.fi')]),
+      ...buildSiteDocuments([url]),
+      ...buildRecentSearchDocuments([{ query: url, date: 1 }]),
+    ], link).map(({ payload }) => payload.kind);
+  }
+
+  it('finds an app and a site of the same page, ignoring the case of the host and a default port', () => {
+    expect(findKinds('https://app.ston.fi')).toEqual(['app', 'site']);
+    expect(findKinds('https://app.ston.fi/')).toEqual(['app', 'site']);
   });
 
-  it('tells another page, scheme or result kind apart', () => {
-    expect(getIsOpeningLink({ kind: 'site', url: 'https://app.ston.fi/swap', title: 'STON.fi' }, link)).toBe(false);
-    expect(getIsOpeningLink({ kind: 'site', url: 'http://app.ston.fi', title: 'STON.fi' }, link)).toBe(false);
-    expect(getIsOpeningLink({ kind: 'searchWeb', query: 'app.ston.fi' }, link)).toBe(false);
+  it('tells another page or scheme apart', () => {
+    expect(findKinds('https://app.ston.fi/swap')).toEqual([]);
+    expect(findKinds('http://app.ston.fi')).toEqual([]);
   });
 });

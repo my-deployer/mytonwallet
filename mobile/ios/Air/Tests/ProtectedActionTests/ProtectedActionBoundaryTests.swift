@@ -9,13 +9,13 @@ import WalletContext
 struct ProtectedActionBoundaryTests {
     @Test
     func `single hardware operation classifies success and failure`() async {
-        let successful = HardwareOperation<Int>.single {
+        let successful = HardwareOperation<Int>.single(chain: .ton) {
             ActionSubmissionReceipt(payload: 42)
         }
-        let notCommitted = HardwareOperation<Int>.single {
+        let notCommitted = HardwareOperation<Int>.single(chain: .ton) {
             throw DisplayError(text: "Rejected")
         }
-        let indeterminate = HardwareOperation<Int>.single {
+        let indeterminate = HardwareOperation<Int>.single(chain: .ton) {
             throw TestError.failed
         }
         let context = HardwareOperationContext { _, _ in }
@@ -41,7 +41,7 @@ struct ProtectedActionBoundaryTests {
             ApiMfaProtectedResult.self,
             from: Data("{\"error\":\"\(errorCode)\"}".utf8)
         )
-        let operation = HardwareOperation<ApiMfaProtectedResult>.single {
+        let operation = HardwareOperation<ApiMfaProtectedResult>.single(chain: .ton) {
             ActionSubmissionReceipt(activityIds: [try response.requireActivityId()])
         }
 
@@ -64,7 +64,7 @@ struct ProtectedActionBoundaryTests {
             ApiMfaProtectedResult.self,
             from: Data(#"{"activityId":"stake-activity"}"#.utf8)
         )
-        let operation = HardwareOperation<ApiMfaProtectedResult>.single {
+        let operation = HardwareOperation<ApiMfaProtectedResult>.single(chain: .ton) {
             ActionSubmissionReceipt(activityIds: [try response.requireActivityId()])
         }
 
@@ -83,7 +83,7 @@ struct ProtectedActionBoundaryTests {
             ApiMfaProtectedResult.self,
             from: Data("{\"error\":\"\(errorCode)\"}".utf8)
         )
-        let operation = HardwareOperation<ApiMfaProtectedResult>.single {
+        let operation = HardwareOperation<ApiMfaProtectedResult>.single(chain: .ton) {
             ActionSubmissionReceipt(activityIds: [try response.requireActivityId()])
         }
 
@@ -102,7 +102,7 @@ struct ProtectedActionBoundaryTests {
     @Test
     func `staking hardware response without an activity or error remains indeterminate`() async throws {
         let response = try JSONDecoder().decode(ApiMfaProtectedResult.self, from: Data("{}".utf8))
-        let operation = HardwareOperation<ApiMfaProtectedResult>.single {
+        let operation = HardwareOperation<ApiMfaProtectedResult>.single(chain: .ton) {
             ActionSubmissionReceipt(activityIds: [try response.requireActivityId()])
         }
 

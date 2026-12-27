@@ -221,7 +221,8 @@ private enum RememberedSessionAuth: AuthSupportProtocol {
     static let isBiometricRecoveryRequired = false
     static let shouldOfferBiometricRecovery = false
     static let accountsSupportAppLock = true
-    static let hasPendingMultichainUpgrade = false
+    static let isStorageMigrationPending = false
+    static let isSecretMigrationRunning = false
     static let cooldownRemaining: TimeInterval? = nil
     static var status: AuthStatus {
         AuthStatus(
@@ -233,6 +234,7 @@ private enum RememberedSessionAuth: AuthSupportProtocol {
     }
 
     static func rememberedToken() async -> EnclaveToken? { EnclaveToken("passcode:remembered") }
+    static func runSecretMigrationsIfPending(enclaveToken: EnclaveToken) {}
     static func invalidateSessions() async {}
     static func setPasscode(_ passcode: String, sessionKind: AuthSessionKind) async throws -> EnclaveToken { throw UnexpectedCall.error }
     static func changePasscode(to newPasscode: String, using authorizationToken: EnclaveToken) async throws { throw UnexpectedCall.error }

@@ -29,9 +29,42 @@ import {
 const ACCOUNT_ID = '0-mainnet';
 
 describe('mergePerpsHistory', () => {
+  it('keeps a confirmed withdrawal when a delayed page updates the trade', () => {
+    const fill = buildFill('close', 1);
+    const withdrawal = {
+      status: 'completed', amount: '10', receivedAmount: '9.8', bridgeFee: '0.2', txHash: '0xpaid',
+    } as const;
+    const history = mergePerpsHistory(buildPage([{ ...fill, withdrawal }]));
+    const delayed = mergePerpsHistory(buildPage([{
+      ...fill, fee: '0.1', withdrawal: { ...withdrawal, status: 'pending', txHash: undefined },
+    }]), history);
+
+    expect(delayed.fills[0]).toMatchObject({ fee: '0.1', withdrawal });
+  });
+
+  it('advances the journal independently and keeps the settled status across a stale refresh', () => {
+    const entry = {
+      kind: 'marginTopUp', activityId: 'a', positionId: 'p', assetId: 'btc', side: 'long',
+      leverage: 2, marginAmount: '1', status: 'pending', timestamp: 9,
+    } as const;
+    const first = { ...buildPage([], 'trades'), marginTopUps: [entry], nextMarginTopUpCursor: 'older' };
+    const next = mergePerpsHistory({
+      ...buildPage([]), marginTopUps: [{ ...entry, activityId: 'b', timestamp: 5 }], nextMarginTopUpCursor: 'oldest',
+    }, mergePerpsHistory(first), { marginTopUpCursor: 'older' });
+    const settled = mergePerpsHistory({ ...first, marginTopUps: [{ ...entry, status: 'completed' }] }, next);
+    const history = mergePerpsHistory(first, settled);
+    expect(history.marginTopUps).toMatchObject([
+      { activityId: 'a', status: 'completed' }, { activityId: 'b', status: 'pending' },
+    ]);
+    expect(history.nextMarginTopUpCursor).toBe('oldest');
+    expect(history.nextCursor).toBe('trades');
+  });
+
   it('merges a page by stable keys, newest first, without duplicates', () => {
     const first = mergePerpsHistory(buildPage([buildFill('a', 3), buildFill('b', 2)], 'cursor-1'));
-    const next = mergePerpsHistory(buildPage([buildFill('b', 2), buildFill('d', 0)], 'cursor-2'), first, true);
+    const next = mergePerpsHistory(buildPage([buildFill('b', 2), buildFill('d', 0)], 'cursor-2'), first, {
+      cursor: 'cursor-1',
+    });
 
     expect(next.fills.map(({ activityId }) => activityId)).toEqual(['a', 'b', 'd']);
     expect(next.nextCursor).toBe('cursor-2');
@@ -41,7 +74,7 @@ describe('mergePerpsHistory', () => {
     const loaded = mergePerpsHistory(
       buildPage([buildFill('b', 1)], 'cursor-2'),
       mergePerpsHistory(buildPage([buildFill('a', 3)], 'cursor-1')),
-      true,
+      { cursor: 'cursor-1' },
     );
 
     const refreshed = mergePerpsHistory(buildPage([buildFill('new', 4), buildFill('a', 3)], 'cursor-1'), loaded);
@@ -73,6 +106,7 @@ describe('updatePerpsSnapshot', () => {
       accounts: { byId: { [ACCOUNT_ID]: { type: 'mnemonic', byChain: {} } } },
     }, ACCOUNT_ID, {
       ...buildPerpsMarketFixture(),
+      onboarding: { stories: [] },
       positions: [],
       totalEquity: '0',
       totalPnl: '0',
@@ -83,6 +117,7 @@ describe('updatePerpsSnapshot', () => {
     const { snapshot } = global.byAccountId[ACCOUNT_ID].perps!;
     expect(snapshot).not.toHaveProperty('assets');
     expect(snapshot).not.toHaveProperty('marketSections');
+    expect(snapshot).not.toHaveProperty('onboarding');
     expect(snapshot).toMatchObject({ positions: [], totalEquity: '0' });
   });
 
@@ -113,14 +148,29 @@ describe('updatePerpsSnapshot', () => {
 
 describe('updatePerpsMarketAsset', () => {
   it('puts the market of the detail into the catalogue and keeps its sparkline', () => {
-    const btc = { id: 'btc', context: { markPx: '100' }, sparkline: [1, 2] } as unknown as ApiPerpsMarketAsset;
+    const btc = {
+      id: 'btc', displayName: 'Bitcoin', context: { markPx: '100' }, sparkline: [1, 2],
+    } as unknown as ApiPerpsMarketAsset;
     const eth = { id: 'eth', context: { markPx: '10' } } as unknown as ApiPerpsMarketAsset;
-    const global = updatePerpsMarket(INITIAL_STATE, buildPerpsMarketFixture([btc, eth]));
+    const global = updatePerpsMarket(INITIAL_STATE, {
+      ...buildPerpsMarketFixture([btc, eth]),
+      marketSections: [
+        { id: 'movers', title: '', layout: 'largeHorizontal', hasMore: false, assets: [btc] },
+        { id: 'all', title: 'All', layout: 'rows', hasMore: false, assets: [eth, btc] },
+      ],
+    });
 
-    const fresh = { ...btc, context: { ...btc.context, markPx: '101' }, sparkline: undefined };
+    const fresh = { ...btc, context: { ...btc.context, markPx: '101' }, displayName: undefined, sparkline: undefined };
     const updated = updatePerpsMarketAsset(global, fresh);
 
-    expect(updated.perps.market!.assets).toEqual([{ ...fresh, sparkline: [1, 2] }, eth]);
+    expect(updated.perps.market!.assets).toEqual([{ ...btc, context: { markPx: '101' } }, eth]);
+    expect(updated.perps.market!.marketSections[0].assets[0]).toMatchObject({
+      displayName: 'Bitcoin', context: { markPx: '101' }, sparkline: [1, 2],
+    });
+    const delisted = updatePerpsMarketAsset(updated, { ...fresh, isDelisted: true });
+    const [movers, all] = delisted.perps.market!.marketSections;
+    expect(movers.assets[0]).toMatchObject({ id: 'btc', isDelisted: true, sparkline: [1, 2] });
+    expect(all.assets[1]).toMatchObject({ id: 'btc', isDelisted: true });
     expect(updatePerpsMarketAsset(global, { ...btc, id: 'sol' })).toBe(global);
   });
 });
@@ -235,6 +285,32 @@ describe('restorePerpsReadCache', () => {
 
     expect(restored.perps.chartsByAssetId.btc?.['1D']?.points).toEqual([[1, 2]]);
     expect(restored.byAccountId[ACCOUNT_ID].perps?.history).toMatchObject({ fills: [fill], isRestored: true });
+  });
+
+  it('restores standalone margin entries without carrying over the pagination cursor', () => {
+    const entry = {
+      kind: 'marginTopUp', activityId: 'a', positionId: 'p', assetId: 'btc', side: 'short',
+      leverage: 2, marginAmount: '2.1', status: 'completed', timestamp: 9,
+    } as const;
+    const saved = buildPerpsReadCache(updateAccountPerps(global, ACCOUNT_ID, {
+      history: { fills: [], marginTopUps: [entry], nextMarginTopUpCursor: 'older' },
+    }));
+    const history = restorePerpsReadCache(global, saved).byAccountId[ACCOUNT_ID].perps?.history;
+    expect(history?.marginTopUps).toEqual([entry]);
+    expect(history?.nextMarginTopUpCursor).toBeUndefined();
+  });
+
+  it('restores standalone leverage changes when there are no trades or margin additions', () => {
+    const entry = {
+      kind: 'leverage', activityId: 'a', positionId: 'p', assetId: 'btc', side: 'long',
+      toLeverage: 3, status: 'completed', timestamp: 9,
+    } as const;
+    const saved = buildPerpsReadCache(updateAccountPerps(global, ACCOUNT_ID, {
+      history: { fills: [], leverageChanges: [entry] },
+    }));
+
+    const history = restorePerpsReadCache(global, saved).byAccountId[ACCOUNT_ID]?.perps?.history;
+    expect(history?.leverageChanges).toEqual([entry]);
   });
 
   it('gives a saved history only to its wallet, not to a later wallet with the same account id', () => {

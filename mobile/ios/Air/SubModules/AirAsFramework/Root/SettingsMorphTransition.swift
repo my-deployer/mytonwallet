@@ -69,6 +69,7 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
     /// Moves the avatar to where it is at a frame's time and tells whether the flight is over
     private var flightStep: ((CFTimeInterval) -> Bool)?
 
+    private static let slideKey = "settingsMorphSlide"
     private static let slide = MorphSpring(response: SettingsMorphTiming.response,
                                           damping: SettingsMorphTiming.slideDamping,
                                           launch: SettingsMorphTiming.launchVelocity)
@@ -238,8 +239,6 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
         let wasAvatarHidden = largeAvatar.isHidden
         largeAvatar.isHidden = true
 
-        let fromTransform = fromView.transform
-        let toTransform = toView.transform
         let fromLeading = isPush ? rootFrames.leading : backFrame
         let toLeading = isPush ? backFrame : rootFrames.leading
         let fromTrailing = isPush ? rootFrames.trailing : trailingFrame
@@ -252,8 +251,8 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
             overlay.removeFromSuperview()
             barContents.forEach { $0.view.layer.mask = $0.mask }
             largeAvatar.isHidden = wasAvatarHidden
-            fromView.transform = fromTransform
-            toView.transform = toTransform
+            fromView.layer.removeAnimation(forKey: Self.slideKey)
+            toView.layer.removeAnimation(forKey: Self.slideKey)
         }
         var pendingPieces = 3
         let pieceDone = { [self] in
@@ -301,10 +300,7 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
             fade((0, T.pressGlow.duration)) { glows.forEach { $0.alpha = 0 } }
         }
 
-        animateSpring(Self.slide, { progress in
-            toView.transform = toTransform.translatedBy(x: (self.isPush ? screenWidth : -screenWidth * T.parallax) * (1 - progress), y: 0)
-            fromView.transform = fromTransform.translatedBy(x: (self.isPush ? -screenWidth * T.parallax : screenWidth) * progress, y: 0)
-        }, completion: pieceDone)
+        animateSlide(from: fromView.layer, to: toView.layer, width: screenWidth, completion: pieceDone)
 
         let start = isPush ? source.avatarFrame.center : largeFrame.center
         let end = isPush ? largeFrame.center : source.avatarFrame.center
@@ -391,20 +387,31 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
         }
     }
 
-    private func animateSpring(_ spring: MorphSpring, _ apply: @escaping (CGFloat) -> Void,
-                               completion: @escaping () -> Void) {
-        let duration = spring.settlingDuration
+    // Only the presentation layers move. Changing page geometry inside UIKit keyframes can
+    // pull hosted SwiftUI layers into the animation, where UIKit asks their delegate for a screen.
+    private func animateSlide(from: CALayer, to: CALayer, width: CGFloat, completion: @escaping () -> Void) {
+        let duration = Self.slide.settlingDuration
         let n = SettingsMorphTiming.keyframeCount
         let times = (0...n).map { Double($0) / Double(n) }
-        apply(0)
-        UIView.animateKeyframes(withDuration: duration, delay: 0, options: [.calculationModeLinear]) {
-            for index in 1...n {
-                let p = CGFloat(spring.value(at: times[index] * duration))
-                UIView.addKeyframe(withRelativeStartTime: times[index - 1], relativeDuration: times[index] - times[index - 1]) {
-                    apply(index == n ? 1 : p)
-                }
-            }
-        } completion: { _ in completion() }
+        let progress = times.map { $0 == 1 ? CGFloat(1) : CGFloat(Self.slide.value(at: $0 * duration)) }
+        let parallax = -width * SettingsMorphTiming.parallax
+        func slide(_ layer: CALayer, offset: (CGFloat) -> CGFloat) {
+            let transform = layer.transform
+            let animation = CAKeyframeAnimation(keyPath: "transform")
+            animation.values = progress.map { NSValue(caTransform3D: CATransform3DTranslate(transform, offset($0), 0, 0)) }
+            animation.keyTimes = times.map { NSNumber(value: $0) }
+            animation.duration = duration
+            animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            animation.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
+            animation.fillMode = .forwards
+            animation.isRemovedOnCompletion = false
+            layer.add(animation, forKey: Self.slideKey)
+        }
+        CATransaction.begin()
+        CATransaction.setCompletionBlock(completion)
+        slide(to) { (isPush ? width : parallax) * (1 - $0) }
+        slide(from) { (isPush ? parallax : width) * $0 }
+        CATransaction.commit()
     }
 
     private func animateLiquid(_ left: UIView, _ right: UIView,

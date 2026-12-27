@@ -15,11 +15,11 @@ struct PerpsOrderEstimateRefreshTests {
         #expect(state.data.status == .ready)
         var update = order()
         update.input.amount = .init(text: "20")
-        update.conversion = "0.005 BTC"
+        update.positionSize = "$40"
         update.availableCollateral = nil
         #expect(state.applyEstimateRefresh(update, for: refresh))
         #expect(state.data.input.amount.text == "20.00")
-        #expect(state.data.conversion == "0.005 BTC")
+        #expect(state.data.positionSize == "$40")
         #expect(state.data.availableCollateral?.text == "100")
         #expect(state.canReview)
         #expect(state.data.status == .ready)
@@ -92,6 +92,18 @@ struct PerpsOrderEstimateRefreshTests {
         #expect(state.update(data: funded, for: request))
         #expect(state.data.fundingRequirement == nil)
         #expect(state.estimateRefreshRequest != nil)
+    }
+
+    @Test(arguments: ["Insufficient liquidity", "PerpsBookUnavailable", "PerpsOrderSizeRounding"])
+    func liquidityReturningCanMakeTheSameAmountReviewable(code: String) throws {
+        var data = order()
+        data.status = try #require(PerpsOrderDisplayData.Status.bookFailure(code))
+        let state = PerpsOrderState(data: data) { _ in }
+        state.setEstimateRefreshActive(true)
+        #expect(!state.canReview)
+        let refresh = try #require(state.estimateRefreshRequest)
+        #expect(state.applyEstimateRefresh(order(), for: refresh))
+        #expect(state.canReview)
     }
 
     private func order() -> PerpsOrderDisplayData {

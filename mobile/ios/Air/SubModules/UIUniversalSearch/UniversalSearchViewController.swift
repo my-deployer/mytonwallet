@@ -58,6 +58,7 @@ public final class UniversalSearchViewController: UIViewController, UICollection
     private enum HeaderAccessoryVisualSignature: Equatable {
         case toggle(primary: String, secondary: String, selected: Int)
         case text(String)
+        case action(String)
 
         @MainActor init(_ accessory: UniversalSearchSection.HeaderAccessory) {
             switch accessory {
@@ -69,6 +70,8 @@ public final class UniversalSearchViewController: UIViewController, UICollection
                 )
             case .text(let text):
                 self = .text(text)
+            case .action(let title):
+                self = .action(title)
             }
         }
     }
@@ -113,7 +116,7 @@ public final class UniversalSearchViewController: UIViewController, UICollection
             actionTitle: String?
         )
         case wallet(id: String, title: String, subtitle: String, isSubtitleSensitive: Bool)
-        case resolvingDomain(id: String, domain: String)
+        case loading(id: String, text: String)
         case shortcut(id: String, title: String, subtitle: String?)
         case askAgent(id: String, query: String)
         case recentSearch(id: String, title: String, subtitle: String)
@@ -164,8 +167,8 @@ public final class UniversalSearchViewController: UIViewController, UICollection
                     subtitle: result.subtitle,
                     isSubtitleSensitive: result.isSubtitleSensitive
                 )
-            case .resolvingDomain(let domain):
-                self = .resolvingDomain(id: item.id, domain: domain)
+            case .loading(let text):
+                self = .loading(id: item.id, text: text)
             case .shortcut(let result):
                 self = .shortcut(id: item.id, title: result.title, subtitle: result.subtitle)
             case .askAgent(let query):
@@ -254,6 +257,7 @@ public final class UniversalSearchViewController: UIViewController, UICollection
         _ sections: [UniversalSearchSection],
         preselectedItemID: String?,
         animated: Bool = true,
+        scrollsToTop: Bool = false,
         completion: (() -> Void)? = nil
     ) {
         guard isViewLoaded else {
@@ -263,6 +267,14 @@ public final class UniversalSearchViewController: UIViewController, UICollection
             completion?()
             return
         }
+
+        if scrollsToTop {
+            collectionView.setContentOffset(
+                CGPoint(x: collectionView.contentOffset.x, y: -collectionView.adjustedContentInset.top),
+                animated: false
+            )
+        }
+
         applySnapshot(
             sections: sections,
             preselectedItemID: preselectedItemID,
@@ -367,13 +379,13 @@ public final class UniversalSearchViewController: UIViewController, UICollection
     }
 
     private func configureDataSource() {
-        let resolvingDomainRegistration = UICollectionView.CellRegistration<
-            UniversalSearchResolvingDomainCell,
+        let loadingRegistration = UICollectionView.CellRegistration<
+            UniversalSearchLoadingCell,
             ItemIdentifier
         > { [weak self] cell, _, identifier in
             guard let item = self?.itemsByIdentifier[identifier],
-                  case .resolvingDomain(let domain) = item.content else { return }
-            cell.configure(domain: domain)
+                  case .loading(let text) = item.content else { return }
+            cell.configure(text: text)
         }
 
         let textRegistration = UICollectionView.CellRegistration<
@@ -512,9 +524,9 @@ public final class UniversalSearchViewController: UIViewController, UICollection
             guard let self, let item = itemsByIdentifier[identifier] else { return nil }
             let cell: UICollectionViewCell
             switch item.content {
-            case .resolvingDomain:
+            case .loading:
                 cell = collectionView.dequeueConfiguredReusableCell(
-                    using: resolvingDomainRegistration,
+                    using: loadingRegistration,
                     for: indexPath,
                     item: identifier
                 )
@@ -594,10 +606,9 @@ public final class UniversalSearchViewController: UIViewController, UICollection
         animated: Bool = false
     ) {
         guard let section = sectionModel(at: indexPath.section) else { return }
-        let onAccessoryTap: (() -> Void)? = if case .toggle = section.headerAccessory {
-            { [weak self] in self?.onHeaderAccessoryTap?(section) }
-        } else {
-            nil
+        let onAccessoryTap: (() -> Void)? = switch section.headerAccessory {
+        case .toggle, .action: { [weak self] in self?.onHeaderAccessoryTap?(section) }
+        case .text, nil: nil
         }
         header.configure(
             section: section,
@@ -615,8 +626,8 @@ public final class UniversalSearchViewController: UIViewController, UICollection
     ) {
         snapshotGeneration &+= 1
         let generation = snapshotGeneration
+        let newSectionsByID = Self.indexedSections(newSections)
         sections = newSections
-        sectionsByID = Self.indexedSections(newSections)
         preselectedItemID = newPreselectedItemID
 
         var newItemsByIdentifier: [ItemIdentifier: UniversalSearchItem] = [:]
@@ -649,6 +660,7 @@ public final class UniversalSearchViewController: UIViewController, UICollection
         )
         guard newVisualSignature != presentationVisualSignature else {
             itemsByIdentifier = newItemsByIdentifier
+            sectionsByID = newSectionsByID
             completion?()
             return
         }
@@ -666,7 +678,9 @@ public final class UniversalSearchViewController: UIViewController, UICollection
         if !identifiersToReconfigure.isEmpty {
             snapshot.reconfigureItems(identifiersToReconfigure)
         }
+        // The layout still asks for the old sections until the snapshot is applied
         itemsByIdentifier.merge(newItemsByIdentifier) { _, new in new }
+        sectionsByID.merge(newSectionsByID) { _, new in new }
 
         let finish = { [weak self] in
             guard let self else {
@@ -675,6 +689,7 @@ public final class UniversalSearchViewController: UIViewController, UICollection
             }
             if generation == snapshotGeneration {
                 itemsByIdentifier = newItemsByIdentifier
+                sectionsByID = newSectionsByID
                 applyPreselection()
             }
             completion?()
@@ -825,7 +840,8 @@ public final class UniversalSearchViewController: UIViewController, UICollection
         default:
             (0, 0)
         }
-        let reservesTopHit = model.items.contains { if case .resolvingDomain = $0.content { true } else { false } }
+        let reservesTopHit = sectionIndex == 0 && model.items.count == 1
+            && model.items.contains { if case .loading = $0.content { true } else { false } }
         let preselectedItemInset: CGFloat = preselectedIdentifier()?.sectionID == model.id || reservesTopHit ? 4 : 0
         section.contentInsets = NSDirectionalEdgeInsets(
             top: promptInsets.top + preselectedItemInset,

@@ -72,9 +72,7 @@ final class AdaptiveRootViewController: UIViewController, VisibleContentProvidin
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if let config = ConfigStore.shared.config {
-            handleConfig(config)
-        }
+        offerRequiredUpdate()
     }
 
     override func viewDidLayoutSubviews() {
@@ -188,16 +186,16 @@ final class AdaptiveRootViewController: UIViewController, VisibleContentProvidin
     }
 
     func walletCore(event: WalletCoreData.Event) {
-        if case .configChanged = event, let config = ConfigStore.shared.config {
-            handleConfig(config)
+        if case .configChanged = event {
+            offerRequiredUpdate()
         }
     }
 
-    private func handleConfig(_ config: ApiUpdate.UpdateConfig) {
-        if config.isAppUpdateRequired == true {
-            AppActions.showToast(message: L10n.updateAppName(appName: APP_NAME), duration: nil) {
-                UIApplication.shared.open(URL(string: APP_INSTALL_URL)!)
-            }
+    /// A toast under the lock screen would hide before anyone sees it, so a locked app offers the update once unlocked
+    func offerRequiredUpdate() {
+        guard ConfigStore.shared.config?.isAppUpdateRequired == true, AirLauncher.isAppUnlocked else { return }
+        AppActions.showToast(message: L10n.updateAppName(appName: APP_NAME), duration: nil) {
+            UIApplication.shared.open(URL(string: APP_INSTALL_URL)!)
         }
     }
 }

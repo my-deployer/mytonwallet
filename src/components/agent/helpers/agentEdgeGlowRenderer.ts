@@ -17,26 +17,44 @@ const COS_45_DEGREES = 0.7071;
 /**
  * Where a point lies relative to a rounded rectangle centred at the origin: its signed distance from the edge, and
  * where along the edge the point of it nearest lies, clockwise from the middle of the top edge, with the edge's length
- * in `total`. The edge glow and the field's rim share them, as their iOS shaders do.
+ * in `total`. The edge glow and the field's rim share them, as their iOS shaders do. With `u_squircle` set, the
+ * corners are squircles (CSS `superellipse(2)`) rather than quarter circles.
  */
 export const ROUNDED_RECT_GLSL = `
 const float HALF_PI = 1.5707963;
 const float PI = 3.1415927;
+const float SQUIRCLE_QUARTER_ARC = 1.7544244;
+
+uniform float u_squircle;
+
+float getCornerNorm(vec2 v) {
+  if (u_squircle < 0.5) return length(v);
+  vec2 squared = v * v;
+  return sqrt(sqrt(dot(squared * squared, vec2(1.0))));
+}
+
+// The 4-norm grows slower than the distance away from the axes, so a squircle corner divides by its gradient
+float getCornerDistance(vec2 corner, float radius) {
+  float norm = getCornerNorm(corner);
+  if (u_squircle < 0.5 || norm < 1e-3) return norm - radius;
+  return (norm - radius) * norm * norm * norm / length(corner * corner * corner);
+}
 
 float getRoundedRectDistance(vec2 p, vec2 halfSize, float radius) {
   vec2 q = abs(p) - halfSize + radius;
-  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+  return getCornerDistance(max(q, 0.0), radius) + min(max(q.x, q.y), 0.0);
 }
 
 float getBorderAlong(vec2 local, vec2 halfSize, float radius, out float total) {
   vec2 inner = max(halfSize - radius, 0.0);
-  float arc = HALF_PI * radius;
+  float arc = (u_squircle < 0.5 ? HALF_PI : SQUIRCLE_QUARTER_ARC) * radius;
+  float arcPerAngle = arc / HALF_PI;
   total = 4.0 * (inner.x + inner.y + arc);
   vec2 q = clamp(local, -inner, inner);
   vec2 d = local - q;
   vec2 border;
   if (length(d) > 1e-3) {
-    border = q + normalize(d) * radius;
+    border = q + d / getCornerNorm(d) * radius;
   } else if (inner.y - abs(local.y) < inner.x - abs(local.x)) {
     border = vec2(local.x, sign(local.y) * halfSize.y);
   } else {
@@ -58,10 +76,10 @@ float getBorderAlong(vec2 local, vec2 halfSize, float radius, out float total) {
   vec2 v = border - centre;
   float angle = atan(v.x, -v.y);
   if (angle < 0.0) angle += 2.0 * PI;
-  if (angle <= HALF_PI) return inner.x + radius * angle;
-  if (angle <= PI) return inner.x + arc + 2.0 * inner.y + radius * (angle - HALF_PI);
-  if (angle <= 1.5 * PI) return 3.0 * inner.x + 2.0 * arc + 2.0 * inner.y + radius * (angle - PI);
-  return 3.0 * inner.x + 3.0 * arc + 4.0 * inner.y + radius * (angle - 1.5 * PI);
+  if (angle <= HALF_PI) return inner.x + arcPerAngle * angle;
+  if (angle <= PI) return inner.x + arc + 2.0 * inner.y + arcPerAngle * (angle - HALF_PI);
+  if (angle <= 1.5 * PI) return 3.0 * inner.x + 2.0 * arc + 2.0 * inner.y + arcPerAngle * (angle - PI);
+  return 3.0 * inner.x + 3.0 * arc + 4.0 * inner.y + arcPerAngle * (angle - 1.5 * PI);
 }
 `;
 
@@ -194,8 +212,8 @@ void main() {
 `;
 
 interface AgentEdgeGlowRenderer {
-  /** Fits the drawing to the glow's box, in CSS pixels, with the radius of its rounded corners */
-  resize: (width: number, height: number, cornerRadius: number) => void;
+  /** Fits the drawing to the glow's box, in CSS pixels, with the radius and shape of its rounded corners */
+  resize: (width: number, height: number, cornerRadius: number, isSquircle?: boolean) => void;
   /** Draws the glow `time` seconds into its motion, in the Agent's colours for the theme */
   render: (time: number, isDark: boolean) => void;
   destroy: NoneToVoidFunction;
@@ -219,6 +237,7 @@ export function createAgentEdgeGlowRenderer(canvas: HTMLCanvasElement): AgentEdg
   const sizeLocation = gl.getUniformLocation(program, 'u_size');
   const pixelRatioLocation = gl.getUniformLocation(program, 'u_pixelRatio');
   const radiusLocation = gl.getUniformLocation(program, 'u_radius');
+  const squircleLocation = gl.getUniformLocation(program, 'u_squircle');
   const timeLocation = gl.getUniformLocation(program, 'u_time');
   const blueLocation = gl.getUniformLocation(program, 'u_blue');
   const purpleLocation = gl.getUniformLocation(program, 'u_purple');
@@ -226,6 +245,7 @@ export function createAgentEdgeGlowRenderer(canvas: HTMLCanvasElement): AgentEdg
   let width = 0;
   let height = 0;
   let radius = 0;
+  let squircle = 0;
   let pixelRatio = 1;
   let vertexCount = 0;
 
@@ -236,10 +256,11 @@ export function createAgentEdgeGlowRenderer(canvas: HTMLCanvasElement): AgentEdg
   gl.clearColor(0, 0, 0, 0);
 
   return {
-    resize(nextWidth, nextHeight, cornerRadius) {
+    resize(nextWidth, nextHeight, cornerRadius, isSquircle) {
       width = nextWidth;
       height = nextHeight;
       radius = Math.min(cornerRadius, width / 2, height / 2);
+      squircle = isSquircle ? 1 : 0;
       pixelRatio = Math.min(MAX_PIXEL_RATIO, window.devicePixelRatio || 1);
       canvas.width = Math.max(1, Math.ceil(width * pixelRatio));
       canvas.height = Math.max(1, Math.ceil(height * pixelRatio));
@@ -258,6 +279,7 @@ export function createAgentEdgeGlowRenderer(canvas: HTMLCanvasElement): AgentEdg
       gl.uniform2f(sizeLocation, width, height);
       gl.uniform1f(pixelRatioLocation, pixelRatio);
       gl.uniform1f(radiusLocation, radius);
+      gl.uniform1f(squircleLocation, squircle);
       // The time wraps with the motion, which keeps it precise however long the glow runs
       gl.uniform1f(timeLocation, time % MOTION_PERIOD);
       gl.uniform3f(blueLocation, blue[0] / 255, blue[1] / 255, blue[2] / 255);
@@ -276,8 +298,8 @@ export function createAgentEdgeGlowRenderer(canvas: HTMLCanvasElement): AgentEdg
 }
 
 // The four strips the glow lies in: deep enough that they cover the band where it curves in along a rounded corner,
-// whose inner edge is a quarter circle reaching furthest on the diagonal, and the bottom one as tall as the lights
-// reach
+// whose inner edge, a quarter circle or a squircle, reaches furthest on the diagonal, and the bottom one as tall as
+// the lights reach
 function buildStripVertices(width: number, height: number, radius: number) {
   const innerRadius = Math.max(0, radius - GLOW_DEPTH);
   const depth = Math.ceil(Math.max(GLOW_DEPTH, radius - innerRadius * COS_45_DEGREES)) + 2;

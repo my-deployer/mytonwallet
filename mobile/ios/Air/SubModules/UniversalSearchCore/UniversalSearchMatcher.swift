@@ -21,30 +21,28 @@ public struct SearchMatch: Hashable, Sendable {
     public let totalTermCount: Int
     /// Query terms matched as whole words or word prefixes, including metadata qualifiers.
     public let wordMatchCount: Int
-    public let usedTransliteration: Bool
-    public let matchedValue: String
-
-    public var coverage: Double {
-        guard totalTermCount > 0 else { return 0 }
-        return Double(matchedTermCount) / Double(totalTermCount)
-    }
 
     public init(
         kind: SearchMatchKind,
         fieldKind: SearchFieldKind,
         matchedTermCount: Int,
         totalTermCount: Int,
-        wordMatchCount: Int? = nil,
-        usedTransliteration: Bool,
-        matchedValue: String
+        wordMatchCount: Int? = nil
     ) {
         self.kind = kind
         self.fieldKind = fieldKind
         self.matchedTermCount = matchedTermCount
         self.totalTermCount = totalTermCount
         self.wordMatchCount = wordMatchCount ?? (kind >= .wordPrefix ? matchedTermCount : 0)
-        self.usedTransliteration = usedTransliteration
-        self.matchedValue = matchedValue
+    }
+
+    public var relevanceBand: SearchRelevanceBand {
+        SearchRelevanceBand(kind: kind, field: fieldKind)
+    }
+
+    /// Whether every query term is a whole word or the beginning of one, with the strongest match no weaker than that
+    public var coversEveryWord: Bool {
+        relevanceBand >= .term && wordMatchCount == totalTermCount
     }
 }
 
@@ -52,18 +50,18 @@ public struct UniversalSearchMatchingPolicy: Hashable, Sendable {
     public let minimumPrefixLength: Int
     public let minimumSubstringLength: Int
     public let minimumFuzzyLength: Int
-    public let maximumEditDistance: Int
+    public let minimumFragmentLength: Int
 
     public init(
         minimumPrefixLength: Int = 1,
         minimumSubstringLength: Int = 2,
         minimumFuzzyLength: Int = 4,
-        maximumEditDistance: Int = 1
+        minimumFragmentLength: Int = 4
     ) {
         self.minimumPrefixLength = max(1, minimumPrefixLength)
         self.minimumSubstringLength = max(1, minimumSubstringLength)
         self.minimumFuzzyLength = max(1, minimumFuzzyLength)
-        self.maximumEditDistance = max(0, maximumEditDistance)
+        self.minimumFragmentLength = max(1, minimumFragmentLength)
     }
 
     public static let `default` = Self()
@@ -87,27 +85,27 @@ public struct UniversalSearchMatcher: Sendable {
         _ indexedDocument: IndexedSearchDocument,
         query: UniversalSearchQuery
     ) -> SearchMatch? {
-        guard !query.isEmpty else { return nil }
-
         let document = indexedDocument.document
-        let preparedFields = indexedDocument.fields
+        let fields = indexedDocument.fields
 
-        if let exactIdentifier = bestExactIdentifier(in: preparedFields, query: query) {
-            return exactIdentifier.searchMatch(
-                matchedTermCount: query.termCount,
-                totalTermCount: query.termCount
-            )
+        if let exactIdentifier = bestExactIdentifier(in: fields, query: query) {
+            return makeWholeQueryMatch(exactIdentifier, query: query)
         }
 
-        guard !query.requiresExactIdentifierMatch else { return nil }
-        guard document.matchRequirement != .exactIdentifier else { return nil }
+        guard !query.normalizedText.isEmpty else { return nil }
 
-        let phraseMatch = bestPhraseMatch(in: preparedFields, query: query)
+        if query.requiresExactIdentifierMatch {
+            guard document.isSavedWallet else { return nil }
+
+            let names = fields.filter { $0.field.kind == .title || $0.field.kind == .alias }
+            return bestPhraseMatch(in: names, query: query).map { makeWholeQueryMatch($0, query: query) }
+        }
+
+        let phraseMatch = [bestPhraseMatch(in: fields, query: query), bestFragmentMatch(in: fields, query: query)]
+            .compactMap { $0 }
+            .max()
         if let phraseMatch, phraseMatch.relevanceBand >= .phrase {
-            return phraseMatch.searchMatch(
-                matchedTermCount: query.termCount,
-                totalTermCount: query.termCount
-            )
+            return makeWholeQueryMatch(phraseMatch, query: query)
         }
 
         var termMatches: [MatchCandidate] = []
@@ -116,7 +114,7 @@ public struct UniversalSearchMatcher: Sendable {
         for term in query.normalizedText.terms {
             let isStopWord = query.isStopWord(term)
             guard let match = bestMatch(
-                for: term, in: preparedFields, requiresExactWord: isStopWord
+                for: term, in: fields, requiresExactWord: isStopWord
             ) else { continue }
             termMatches.append(match.candidate)
             if match.hasWordMatch { wordMatchCount += 1 }
@@ -125,17 +123,25 @@ public struct UniversalSearchMatcher: Sendable {
         let strongest = hasMeaningfulMatch ? termMatches.max() : nil
         // Metadata phrases must not mask stronger name/symbol matches on this entity.
         if let phraseMatch, strongest.map({ $0 < phraseMatch }) ?? true {
-            return phraseMatch.searchMatch(
-                matchedTermCount: query.termCount,
-                totalTermCount: query.termCount
-            )
+            return makeWholeQueryMatch(phraseMatch, query: query)
         }
         guard let strongest else { return nil }
 
-        return strongest.searchMatch(
+        return SearchMatch(
+            kind: strongest.kind,
+            fieldKind: strongest.fieldKind,
             matchedTermCount: termMatches.count,
             totalTermCount: query.termCount,
             wordMatchCount: wordMatchCount
+        )
+    }
+
+    private func makeWholeQueryMatch(_ candidate: MatchCandidate, query: UniversalSearchQuery) -> SearchMatch {
+        SearchMatch(
+            kind: candidate.kind,
+            fieldKind: candidate.fieldKind,
+            matchedTermCount: query.termCount,
+            totalTermCount: query.termCount
         )
     }
 
@@ -144,19 +150,11 @@ public struct UniversalSearchMatcher: Sendable {
         query: UniversalSearchQuery
     ) -> MatchCandidate? {
         fields
-            .filter { field in
-                field.field.matchPolicy == .exact
-                    || [.identifier, .address, .domain].contains(field.field.kind)
+            .filter {
+                $0.isIdentifier && $0.normalizedIdentifier == query.normalizedIdentifier
+                    && (!$0.field.isCaseSensitive || $0.field.value == query.identifier)
             }
-            .filter { $0.normalizedIdentifier == query.normalizedIdentifier }
-            .map {
-                MatchCandidate(
-                    kind: .exactIdentifier,
-                    fieldKind: $0.field.kind,
-                    usedTransliteration: false,
-                    matchedValue: $0.field.value
-                )
-            }
+            .map { MatchCandidate(kind: .exactIdentifier, fieldKind: $0.field.kind) }
             .max()
     }
 
@@ -164,32 +162,35 @@ public struct UniversalSearchMatcher: Sendable {
         in fields: [PreparedSearchField],
         query: UniversalSearchQuery
     ) -> MatchCandidate? {
-        var candidates: [MatchCandidate] = []
-
+        var best: MatchCandidate?
         for field in fields where field.field.matchPolicy == .text {
-            for (queryIndex, queryPhrase) in query.normalizedText.phraseAlternatives.enumerated() {
-                for (fieldIndex, fieldPhrase) in field.normalizedText.phraseAlternatives.enumerated() {
-                    let kind: SearchMatchKind?
-                    if fieldPhrase == queryPhrase {
-                        kind = .exactPhrase
-                    } else if queryPhrase.count >= policy.minimumPrefixLength,
-                              fieldPhrase.hasPrefix(queryPhrase) {
-                        kind = .phrasePrefix
-                    } else {
-                        kind = nil
-                    }
-                    if let kind {
-                        candidates.append(MatchCandidate(
-                            kind: kind,
-                            fieldKind: field.field.kind,
-                            usedTransliteration: queryIndex > 0 || fieldIndex > 0,
-                            matchedValue: field.field.value
-                        ))
-                    }
+            for queryPhrase in query.normalizedText.phraseAlternatives {
+                for fieldPhrase in field.normalizedText.phraseAlternatives
+                    where fieldPhrase.utf8.starts(with: queryPhrase.utf8) {
+                    let isWhole = fieldPhrase.utf8.count == queryPhrase.utf8.count
+                    let candidate = MatchCandidate(kind: isWhole ? .exactPhrase : .phrasePrefix, fieldKind: field.field.kind)
+                    best = best.map { max($0, candidate) } ?? candidate
                 }
             }
         }
-        return candidates.max()
+
+        return best
+    }
+
+    /// Punctuation belongs to an identifier, so a fragment of one is looked for before the query is split into words
+    private func bestFragmentMatch(
+        in fields: [PreparedSearchField],
+        query: UniversalSearchQuery
+    ) -> MatchCandidate? {
+        let fragment = SearchWord(query.normalizedIdentifier.unicodeScalars)
+        return fields
+            .filter { hasFragment(fragment, in: $0) }
+            .map { MatchCandidate(kind: .substring, fieldKind: $0.field.kind) }
+            .max()
+    }
+
+    func hasFragment(_ fragment: SearchWord, in field: PreparedSearchField) -> Bool {
+        fragment.count >= policy.minimumFragmentLength && field.fragmentSource.hasPart(fragment)
     }
 
     private func bestMatch(
@@ -200,78 +201,36 @@ public struct UniversalSearchMatcher: Sendable {
         var best: MatchCandidate?
         var hasWordMatch = false
 
-        for field in fields where field.field.matchPolicy == .text {
-            for (queryIndex, queryAlternative) in queryTerm.alternatives.enumerated() {
-                for fieldTerm in field.normalizedText.terms {
-                    for (fieldIndex, fieldAlternative) in fieldTerm.alternatives.enumerated() {
-                        guard let kind = matchKind(
-                            query: queryAlternative,
-                            candidate: fieldAlternative
-                        ), !requiresExactWord || kind == .exactWord else { continue }
-                        hasWordMatch = hasWordMatch || kind >= .wordPrefix
+        func add(_ kind: SearchMatchKind, _ field: PreparedSearchField) {
+            hasWordMatch = hasWordMatch || kind >= .wordPrefix
+            let candidate = MatchCandidate(kind: kind, fieldKind: field.field.kind)
+            best = best.map { max($0, candidate) } ?? candidate
+        }
 
-                        let candidate = MatchCandidate(
-                            kind: kind,
-                            fieldKind: field.field.kind,
-                            usedTransliteration: queryIndex > 0 || fieldIndex > 0,
-                            matchedValue: field.field.value
-                        )
-                        if best == nil || candidate > best! {
-                            best = candidate
-                        }
+        for field in fields {
+            for queryWord in queryTerm.words {
+                switch field.field.matchPolicy {
+                case .text:
+                    for fieldWord in field.normalizedText.terms.lazy.flatMap(\.words) {
+                        guard let kind = queryWord.matchKind(in: fieldWord, policy: policy),
+                              !requiresExactWord || kind == .exactWord else { continue }
+                        add(kind, field)
                     }
+                case .fragment:
+                    if !requiresExactWord, hasFragment(queryWord, in: field) { add(.substring, field) }
+                case .exact:
+                    break
                 }
             }
         }
+
         return best.map { ($0, hasWordMatch) }
     }
+}
 
-    private func matchKind(query: String, candidate: String) -> SearchMatchKind? {
-        if candidate == query {
-            return .exactWord
-        }
-        if query.count >= policy.minimumPrefixLength, candidate.hasPrefix(query) {
-            return .wordPrefix
-        }
-        if query.count >= policy.minimumSubstringLength, candidate.contains(query) {
-            return .substring
-        }
-        if query.count >= policy.minimumFuzzyLength,
-           candidate.count >= policy.minimumFuzzyLength,
-           editDistance(query, candidate, limit: policy.maximumEditDistance) <= policy.maximumEditDistance {
-            return .fuzzy
-        }
-        return nil
-    }
-
-    private func editDistance(_ lhs: String, _ rhs: String, limit: Int) -> Int {
-        let left = Array(lhs)
-        let right = Array(rhs)
-        guard abs(left.count - right.count) <= limit else { return limit + 1 }
-        guard !left.isEmpty else { return right.count }
-        guard !right.isEmpty else { return left.count }
-
-        var previous = Array(0...right.count)
-        for (leftIndex, leftCharacter) in left.enumerated() {
-            var current = Array(repeating: 0, count: right.count + 1)
-            current[0] = leftIndex + 1
-            var rowMinimum = current[0]
-
-            for (rightIndex, rightCharacter) in right.enumerated() {
-                let substitutionCost = leftCharacter == rightCharacter ? 0 : 1
-                current[rightIndex + 1] = min(
-                    current[rightIndex] + 1,
-                    previous[rightIndex + 1] + 1,
-                    previous[rightIndex] + substitutionCost
-                )
-                rowMinimum = min(rowMinimum, current[rightIndex + 1])
-            }
-            if rowMinimum > limit {
-                return limit + 1
-            }
-            previous = current
-        }
-        return previous[right.count]
+private extension SearchDocument {
+    var isSavedWallet: Bool {
+        kind == .wallet && !signals.traits.contains(.external)
     }
 }
 
@@ -279,19 +238,25 @@ struct PreparedSearchField: Hashable, Sendable {
     let field: SearchField
     let normalizedText: NormalizedSearchText
     let normalizedIdentifier: String
+    let fragmentSource: SearchWord
 
     init(_ field: SearchField) {
         self.field = field
-        self.normalizedText = SearchTextNormalizer.normalize(field.value)
+        self.normalizedText = field.matchPolicy == .text
+            ? SearchTextNormalizer.normalize(field.value)
+            : NormalizedSearchText(terms: [])
         self.normalizedIdentifier = SearchTextNormalizer.normalizeIdentifier(field.value)
+        self.fragmentSource = field.matchPolicy == .fragment ? SearchWord(normalizedIdentifier.unicodeScalars) : []
+    }
+
+    var isIdentifier: Bool {
+        field.matchPolicy != .text || [.identifier, .address, .domain].contains(field.kind)
     }
 }
 
 private struct MatchCandidate: Comparable {
     let kind: SearchMatchKind
     let fieldKind: SearchFieldKind
-    let usedTransliteration: Bool
-    let matchedValue: String
 
     var relevanceBand: SearchRelevanceBand {
         SearchRelevanceBand(kind: kind, field: fieldKind)
@@ -307,21 +272,6 @@ private struct MatchCandidate: Comparable {
         if lhs.fieldKind.rankingPriority != rhs.fieldKind.rankingPriority {
             return lhs.fieldKind.rankingPriority < rhs.fieldKind.rankingPriority
         }
-        if lhs.usedTransliteration != rhs.usedTransliteration {
-            return lhs.usedTransliteration && !rhs.usedTransliteration
-        }
-        return lhs.matchedValue > rhs.matchedValue
-    }
-
-    func searchMatch(matchedTermCount: Int, totalTermCount: Int, wordMatchCount: Int? = nil) -> SearchMatch {
-        SearchMatch(
-            kind: kind,
-            fieldKind: fieldKind,
-            matchedTermCount: matchedTermCount,
-            totalTermCount: totalTermCount,
-            wordMatchCount: wordMatchCount,
-            usedTransliteration: usedTransliteration,
-            matchedValue: matchedValue
-        )
+        return !lhs.fieldKind.isOwnName && rhs.fieldKind.isOwnName
     }
 }

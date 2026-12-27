@@ -10,8 +10,9 @@ export function hexFromBigInt(bi: bigint) {
   return bi.toString(16);
 }
 
-export function bufferFromBigInt(bi: bigint) {
-  return bufferFromHex(hexFromBigInt(bi));
+/** Without `byteLength` leading zero bytes are dropped, so pass it for values of a fixed size, such as hashes */
+export function bufferFromBigInt(bi: bigint, byteLength = 0) {
+  return bufferFromHex(hexFromBigInt(bi).padStart(byteLength * 2, '0'));
 }
 
 export function bufferFromString(s: string) {
@@ -136,18 +137,14 @@ export function hexFromBase64Url(base64Url: string) {
   return hexFromBase64(base64FromBase64Url(base64Url));
 }
 
-export function base64UrlFromBuffer(b: Buffer) {
-  return b.toString('base64')
+export function base64UrlFromBase64(base64: string) {
+  return base64
     .replace(/\+/g, '-')
     .replace(/\//g, '_');
 }
 
-export function base64UrlFromBigInt(bi: bigint) {
-  return base64UrlFromBuffer(bufferFromBigInt(bi));
-}
-
-export function bigIntLeFromBigInt(bi: bigint) {
-  return bigIntFromBuffer(bufferFromBigInt(bi).reverse());
+export function base64UrlFromBuffer(b: Buffer) {
+  return base64UrlFromBase64(b.toString('base64'));
 }
 
 const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';

@@ -36,6 +36,8 @@ enum AgentVCLayout {
     static let scrollToBottomButtonSpacing: CGFloat = AgentComposerMetrics.actionCircleSpacing
     /// Messages fade out under the composer over this height above its field
     static let bottomEdgeFadeHeight: CGFloat = 28
+    /// The height over which the composer's backdrop fades in at its top
+    static let bottomEdgeEffectSize: CGFloat = bottomEdgeFadeHeight + 24
     static let minimumTypingStatusDuration: TimeInterval = 1.2
     static let sentUserMessageFlyUpDuration: TimeInterval = 0.3
     static let typingIndicatorRevealGap: TimeInterval = 0.18
@@ -132,7 +134,9 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
     private lazy var chatActions = AgentChatActions(
         model: model, viewController: self,
         cancelDictation: { [weak self] in self?.dictationController.cancel() },
-        refreshNavigationItemMenu: { [weak self] in self?.refreshNavigationItemMenu() }
+        refreshNavigationItemMenu: { [weak self] in self?.refreshNavigationItemMenu() },
+        getDisappearanceCount: { [weak self] in self?.disappearanceCount },
+        openSupportThread: { [weak self] in self?.openSupportThread($0) }
     )
     private lazy var typingStatusPacing = AgentTypingStatusPacing(
         minimumDuration: AgentVCLayout.minimumTypingStatusDuration,
@@ -198,7 +202,12 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
     /// The failure Retry was tapped on, which stays, its Retry dimmed, until the chat loads or fails again
     private var retriedLoadError: String?
     private(set) var navigationBarBackground: UIView?
-    private let bottomEdgeEffectView = EdgeEffectView()
+    let bottomEdgeEffectView = EdgeEffectView()
+    private(set) var snowfallView: AgentSnowfallView?
+    /// The chat's snow at the last update, which tells whether new snow begins at the top
+    private(set) var snowState = AgentSnowState()
+    /// The chat is on screen: `viewIsAppearing` has run, and `viewDidDisappear` hasn't since
+    private var isChatOnScreen = false
     /// Runs around the display's edge while the Agent thinks
     let thinkingGlowView = AgentEdgeGlowView()
     private lazy var contentLayoutGuideWidthConstraint: NSLayoutConstraint = {
@@ -415,6 +424,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
     }
 
     public func walletCore(event: WalletCoreData.Event) {
+        if case .configChanged = event, isViewLoaded { updateSnowfall() }
         guard case .agentThreadDeleted(let threadId) = event,
               (model as? AgentV2Model)?.threadId == threadId else { return }
         isThreadDeleted = true
@@ -448,7 +458,86 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
         refreshNavigationTitle()
         updateAccessibilityStatus()
         updateThinkingVisuals()
+        updateSnowfall()
+        saveSnowChangeDates()
+        snowfallView?.isChatShown = true
+        isChatOnScreen = true
         updateSendButtonState()
+    }
+
+    /// Shows or stops the snow to match the chat's messages and the New Year theme
+    func updateSnowfall() {
+        let previousState = snowState
+        if AgentSnowfallView.isAvailable {
+            let chat = model as? AgentV2Model
+            // The cached messages are only the chat's latest ones
+            let mayHaveOlderMessages = chat?.olderMessagesCursor != nil || chat?.isShowingCachedMessages == true
+            let earlierChangeDates = mayHaveOlderMessages
+                ? chat?.threadId.map(AgentSnowRequests.shared.getChangeDates(threadId:)) ?? []
+                : []
+            snowState = AgentSnowState(
+                of: model.itemIDs.compactMap(model.item(for:)), earlierChangeDates: earlierChangeDates
+            )
+            // No messages in sight while older ones remain to load: the chat is swapping its cached messages for loaded ones
+            if !snowState.hasMessages, chat?.olderMessagesCursor != nil {
+                snowState = previousState
+                return
+            }
+        } else {
+            snowState = AgentSnowState()
+        }
+        let isSnowing = snowState.isFalling
+        guard isSnowing != (snowfallView != nil) else { return }
+        guard isSnowing else {
+            snowfallView?.stopAndRemove()
+            snowfallView = nil
+            return
+        }
+        let snowfallView = AgentSnowfallView()
+        snowfallView.fallsIn = snowState.isTakingEffect || previousState.pendingPhrase == .start
+        snowfallView.translatesAutoresizingMaskIntoConstraints = false
+        view.insertSubview(snowfallView, belowSubview: collectionView)
+        NSLayoutConstraint.activate([
+            snowfallView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            snowfallView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            snowfallView.topAnchor.constraint(equalTo: view.topAnchor),
+            snowfallView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        if let navigationBarBackground {
+            let headerView = snowfallView.headerView
+            headerView.translatesAutoresizingMaskIntoConstraints = false
+            view.insertSubview(headerView, aboveSubview: navigationBarBackground)
+            NSLayoutConstraint.activate([
+                headerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                headerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                headerView.topAnchor.constraint(equalTo: view.topAnchor),
+                headerView.bottomAnchor.constraint(equalTo: navigationBarBackground.bottomAnchor),
+            ])
+        }
+        let footerView = snowfallView.footerView
+        footerView.translatesAutoresizingMaskIntoConstraints = false
+        view.insertSubview(footerView, aboveSubview: bottomEdgeEffectView)
+        NSLayoutConstraint.activate([
+            footerView.leadingAnchor.constraint(equalTo: bottomEdgeEffectView.leadingAnchor),
+            footerView.trailingAnchor.constraint(equalTo: bottomEdgeEffectView.trailingAnchor),
+            footerView.topAnchor.constraint(equalTo: bottomEdgeEffectView.topAnchor),
+            footerView.bottomAnchor.constraint(equalTo: bottomEdgeEffectView.bottomAnchor),
+        ])
+        self.snowfallView = snowfallView
+        snowfallView.isChatShown = view.window != nil
+        if isChatOnScreen, !snowfallView.fallsIn {
+            snowfallView.fadeIn()
+        }
+    }
+
+    /// Saves the dates the chat's snow began and stopped. The cached messages may be out of date, and a new timeline
+    /// can come in steps that mix old and new messages, so the dates are saved only from live messages once the chat
+    /// has settled. A phrase counts only if the Agent writes something on it, so its date waits until the Agent is
+    /// done.
+    func saveSnowChangeDates() {
+        guard let chat = model as? AgentV2Model, let threadId = chat.threadId, snowState.hasMessages,
+              !chat.isShowingCachedMessages, !snowState.isTakingEffect else { return }
+        AgentSnowRequests.shared.setChangeDates(snowState.changeDates, threadId: threadId)
     }
 
     @objc private func handleDidBecomeActive() {
@@ -519,6 +608,8 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
 
     public override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        snowfallView?.isChatShown = false
+        isChatOnScreen = false
         pendingAnswerStop = nil
         hasLeftScreen = true
         // Rows that were dissolving as the chat went are gone when it shows again
@@ -751,7 +842,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
             collectionView.topEdgeEffect.isHidden = true
             collectionView.bottomEdgeEffect.isHidden = true
         }
-        bottomEdgeEffectView.update(content: .air.background, blur: true, alpha: 0.85, edge: .bottom, edgeSize: AgentVCLayout.bottomEdgeFadeHeight + 24)
+        bottomEdgeEffectView.update(content: .air.background, blur: true, alpha: 0.85, edge: .bottom, edgeSize: AgentVCLayout.bottomEdgeEffectSize)
 
         let dismissKeyboardTapGesture = UITapGestureRecognizer(target: self, action: #selector(handleCollectionViewTap))
         dismissKeyboardTapGesture.cancelsTouchesInView = false
@@ -1071,14 +1162,11 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
         updateNavigationMenuAvailability()
     }
 
-    /// The "…" button shows once the chat has something in it, or is about to: a question being answered shows it from
-    /// the start. A news discussion the user hasn't written in shows it while its menu has an item, such as Report a
-    /// Problem once the user has allowed the Agent, and dimmed from the start while that item is to come. It stays in
-    /// place while deletion closes the chat. Its menu opens with Contact Support while the chat offers it.
+    /// An untouched news discussion offers Copy until a chat action is available
     func updateNavigationMenuAvailability() {
         guard !isThreadDeleted else { return }
         let canUseMenu = model.isMenuSupportRequestVisible || model.canCloseSupport || chatActions.canDeleteChat
-            || model.canReportProblem
+            || model.canReportProblem || chatActions.newsPostToCopy != nil
         let hasMenu = canUseMenu || chatActions.willHaveMenu
         let menuItem = navigationItem.rightBarButtonItems?.first {
             AgentChatNavigation.findButton(in: $0)?.accessibilityIdentifier == AgentChatNavigation.menuButtonIdentifier
@@ -1465,13 +1553,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
 
     private func sendHint(_ hint: AgentHint) {
         if hint.isSupportRequest {
-            // The request waits for the server's chats, and a chat the user has left by then drops it
-            let disappearanceCount = disappearanceCount
-            chatActions.confirmStarterHintSupportRequest(
-                hasStayedOnScreen: { [weak self] in self?.disappearanceCount == disappearanceCount }
-            ) { [weak self] thread in
-                self?.openSupportThread(thread)
-            }
+            chatActions.confirmStarterHintSupportRequest()
             return
         }
         guard (model as? AgentV2Model)?.needsConsentToSend != true else {
@@ -1496,7 +1578,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
             text: hint.prompt,
             clearsComposerDraft: false,
             editingMessageID: nil,
-            source: .hint(id: hint.id, catalogVersion: hint.catalogVersion)
+            source: hint.isSnowRequest ? .composer : .hint(id: hint.id, catalogVersion: hint.catalogVersion)
         )
     }
 
@@ -1584,7 +1666,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
         hintsSectionView.isSupportRequestEnabled = (model as? AgentV2Model)?.canRequestSupportFromHint == true
     }
 
-    /// The chat support has takes the starter hint's request in this empty chat's place
+    /// The chat support has takes the request in this chat's place
     private func openSupportThread(_ thread: ApiAgentV2ThreadSummary) {
         guard let navigationController,
               let index = navigationController.viewControllers.firstIndex(of: self) else { return }
@@ -2226,3 +2308,7 @@ private func previewTabBarController() -> UITabBarController {
     previewTabBarController()
 }
 #endif
+
+extension AgentVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .chats }
+}

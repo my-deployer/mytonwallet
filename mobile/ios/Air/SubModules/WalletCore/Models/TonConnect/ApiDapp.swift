@@ -146,8 +146,8 @@ extension ApiDapp {
         public static let sample = ApiDapp(
             url: "https://static.mytonwallet.org",
             name: "Sample name",
-            iconUrl: "https://static.mytonwallet.org/explore-icons/mtwcards.webp",
-            manifestUrl: "https://static.mytonwallet.org/explore-icons/mtwcards.webp",
+            iconUrl: "https://static.mytonwallet.org/explore-icons/mwcards.webp",
+            manifestUrl: "https://static.mytonwallet.org/explore-icons/mwcards.webp",
             connectedAt: nil,
             urlTrustStatus: nil,
             sse: nil,
@@ -156,7 +156,7 @@ extension ApiDapp {
         public static let sampleList: [ApiDapp] = [
             ApiDapp(url: "https://static.mytonwallet.org",
                     name: "Sample name",
-                    iconUrl: "https://static.mytonwallet.org/explore-icons/mtwcards.webp",
+                    iconUrl: "https://static.mytonwallet.org/explore-icons/mwcards.webp",
                     manifestUrl: "https://fragment.com/tonconnect-manifest.json",
                     connectedAt: nil,
                     urlTrustStatus: nil,
@@ -197,33 +197,33 @@ extension ApiDapp {
     
 //    static let sampleList: [ApiDapp] = [
 //        ApiDapp(dictionary: [
-//            "url": "https://static.mytonwallet.org/explore-icons/mtwcards.webp#0",
-//            "iconUrl": "https://static.mytonwallet.org/explore-icons/mtwcards.webp#0",
+//            "url": "https://static.mytonwallet.org/explore-icons/mwcards.webp#0",
+//            "iconUrl": "https://static.mytonwallet.org/explore-icons/mwcards.webp#0",
 //            "name": "Sample 1",
 //        ]),
 //        ApiDapp(dictionary: [
-//            "url": "https://static.mytonwallet.org/explore-icons/mtwcards.webp#1",
-//            "iconUrl": "https://static.mytonwallet.org/explore-icons/mtwcards.webp#1",
+//            "url": "https://static.mytonwallet.org/explore-icons/mwcards.webp#1",
+//            "iconUrl": "https://static.mytonwallet.org/explore-icons/mwcards.webp#1",
 //             "name": "Sample 2",
 //        ]),
 //        ApiDapp(dictionary: [
-//            "url": "https://static.mytonwallet.org/explore-icons/mtwcards.webp#2",
-//            "iconUrl": "https://static.mytonwallet.org/explore-icons/mtwcards.webp#2",
+//            "url": "https://static.mytonwallet.org/explore-icons/mwcards.webp#2",
+//            "iconUrl": "https://static.mytonwallet.org/explore-icons/mwcards.webp#2",
 //            "name": "Sample 3",
 //        ]),
 //        ApiDapp(dictionary: [
-//            "url": "https://static.mytonwallet.org/explore-icons/mtwcards.webp#3",
-//            "iconUrl": "https://static.mytonwallet.org/explore-icons/mtwcards.webp#3",
+//            "url": "https://static.mytonwallet.org/explore-icons/mwcards.webp#3",
+//            "iconUrl": "https://static.mytonwallet.org/explore-icons/mwcards.webp#3",
 //            "name": "Sample 4",
 //        ]),
 //        ApiDapp(dictionary: [
-//            "url": "https://static.mytonwallet.org/explore-icons/mtwcards.webp#4",
-//            "iconUrl": "https://static.mytonwallet.org/explore-icons/mtwcards.webp#4",
+//            "url": "https://static.mytonwallet.org/explore-icons/mwcards.webp#4",
+//            "iconUrl": "https://static.mytonwallet.org/explore-icons/mwcards.webp#4",
 //            "name": "Sample 5",
 //        ]),
 //        ApiDapp(dictionary: [
-//            "url": "https://static.mytonwallet.org/explore-icons/mtwcards.webp#5",
-//            "iconUrl": "https://static.mytonwallet.org/explore-icons/mtwcards.webp#5",
+//            "url": "https://static.mytonwallet.org/explore-icons/mwcards.webp#5",
+//            "iconUrl": "https://static.mytonwallet.org/explore-icons/mwcards.webp#5",
 //            "name": "Sample 6",
 //        ]),
 //    ]

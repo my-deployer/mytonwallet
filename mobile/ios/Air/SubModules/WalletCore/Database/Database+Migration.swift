@@ -432,5 +432,29 @@ func makeMigrator() -> DatabaseMigrator {
         }
     }
 
+    migrator.registerMigration("v34") { db in
+        try db.alter(table: "settings") { t in
+            t.add(column: "futuresActivityLimit", .integer).notNull().defaults(to: 3)
+        }
+    }
+
+    migrator.registerMigration("v35") { db in
+        try db.alter(table: "account_settings") { t in
+            t.add(column: "syncedCardOwner", .text)
+        }
+    }
+
+    migrator.registerMigration("v36") { db in
+        try db.alter(table: "account_assets_and_activity_data") { t in
+            t.add(column: "hasScannedCardInventory", .boolean).notNull().defaults(to: false)
+        }
+    }
+
+    migrator.registerMigration("v37") { db in
+        try db.alter(table: "account_settings") { t in
+            t.add(column: "publicCard", .jsonText)
+        }
+    }
+
     return migrator
 }

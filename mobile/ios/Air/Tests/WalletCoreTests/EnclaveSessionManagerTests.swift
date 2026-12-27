@@ -104,6 +104,35 @@ struct EnclaveSessionManagerTests {
     }
 
     @Test
+    func `a reserved use stays with its holder until settled`() async throws {
+        let manager = SessionManager()
+        let key = SymmetricKey(data: Data(repeating: 7, count: 32))
+        let grant = try await manager.createSession(authType: .passcode, isLong: false, masterKey: key)
+
+        _ = try await manager.reserveUsage(token: grant.token)
+        for spends in [false, true] {
+            await #expect(throws: EnclaveError.self) {
+                try await manager.validateSessionAndGetMasterKey(token: grant.token, invalidateShortSession: spends)
+            }
+        }
+
+        await manager.settleReservedUsage(token: grant.token, spend: false)
+        #expect(try await manager.reserveUsage(token: grant.token).masterKey == key)
+        await manager.settleReservedUsage(token: grant.token, spend: true)
+        #expect(await manager.liveSessionCount == 0)
+    }
+
+    @Test
+    func `a reserved key carries the generation its session was created under`() async throws {
+        let manager = SessionManager()
+        let grant = try await manager.createSession(
+            authType: .passcode, isLong: false, masterKey: SymmetricKey(size: .bits256), keyGeneration: 7
+        )
+
+        #expect(try await manager.reserveUsage(token: grant.token).keyGeneration == 7)
+    }
+
+    @Test
     func `operation sessions are never discovered as remembered authorization`() async throws {
         let manager = SessionManager()
         for isLong in [false, true] {

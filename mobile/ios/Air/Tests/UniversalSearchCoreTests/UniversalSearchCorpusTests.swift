@@ -7,85 +7,58 @@ struct UniversalSearchCorpusTests {
     private let now = Date(timeIntervalSince1970: 2_000_000)
 
     @Test
-    func `recommendation source enriches trusted local document`() throws {
-        let entityID = SearchEntityID("token:ton:gram")
-        let localDocument = SearchDocument(
-            id: entityID,
-            kind: .token,
-            fields: [.init("Gram", kind: .title)],
-            signals: .init(traits: [.held], baseCurrencyValue: 100)
+    func `records of one entity are found by the fields of each and open as the most authoritative one`() throws {
+        let entityID = SearchEntityID("application:example.org")
+        let url = SearchAttributeKey("url")
+        let icon = SearchAttributeKey("icon")
+        let catalogue = SearchDocument(
+            id: entityID, kind: .application,
+            fields: [.init("Example", kind: .title)],
+            attributes: [.init(key: url, value: "https://example.org/")]
         )
-        let backendReplacement = SearchDocument(
-            id: entityID,
-            kind: .token,
-            fields: [.init("Untrusted replacement", kind: .title)]
-        )
-        let recommendation = SearchRankedSignal(
-            source: SearchSourceID("backend:trending"),
-            rank: 2
+        let connected = SearchDocument(
+            id: entityID, kind: .application,
+            fields: [.init("Example", kind: .title), .init("My Exchange", kind: .title)],
+            attributes: [.init(key: url, value: "https://www.example.org"), .init(key: icon, value: "icon.png")],
+            signals: .init(traits: [.connected])
         )
         let corpus = UniversalSearchCorpus(snapshots: [
-            snapshot(
-                id: "wallet-core",
-                authority: 100,
-                documents: [localDocument]
-            ),
-            snapshot(
-                id: "backend:trending",
-                authority: 10,
-                documents: [backendReplacement],
-                contributions: [
-                    .init(
-                        entityID: entityID,
-                        signals: .init(
-                            traits: [.trending],
-                            recommendation: recommendation
-                        )
-                    ),
-                ]
-            ),
+            snapshot(id: "connected", authority: 10, documents: [connected]),
+            snapshot(id: "catalogue", authority: 100, documents: [catalogue]),
         ])
 
-        let document = try #require(corpus.documents(at: now).first)
-
-        #expect(document.fields.first?.value == "Gram")
-        #expect(document.signals.traits.contains([.held, .trending]))
-        #expect(document.signals.baseCurrencyValue == 100)
-        #expect(document.signals.recommendation == recommendation)
+        let documents = corpus.documents(at: now)
+        let document = try #require(documents.first)
+        #expect(documents.count == 1)
+        #expect(document.fields.map(\.value) == ["Example", "My Exchange"])
+        #expect(document.attributeValue(for: url) == "https://example.org/")
+        #expect(document.attributeValue(for: icon) == "icon.png")
+        #expect(document.signals.traits == [.connected])
     }
 
     @Test
-    func `replacing or removing snapshot cannot leave stale signals behind`() throws {
+    func `replacing or removing snapshot cannot leave stale signals behind`() {
         let entityID = SearchEntityID("app:wallet")
         let document = SearchDocument(
             id: entityID,
             kind: .application,
             fields: [.init("Wallet", kind: .title)]
         )
-        let local = snapshot(id: "local", authority: 100, documents: [document])
-        let recommendation = snapshot(
-            id: "backend",
-            authority: 10,
-            contributions: [
-                .init(
-                    entityID: entityID,
-                    signals: .init(recommendation: .init(
-                        source: SearchSourceID("backend"),
-                        score: 1
-                    ))
-                ),
-            ]
-        )
-        var corpus = UniversalSearchCorpus(snapshots: [local, recommendation])
+        let connections = snapshot(id: "connections", authority: 10, contributions: [
+            .init(entityID: entityID, signals: .init(traits: .connected)),
+        ])
+        var corpus = UniversalSearchCorpus(snapshots: [
+            snapshot(id: "local", authority: 100, documents: [document]), connections,
+        ])
 
-        #expect(corpus.documents(at: now).first?.signals.recommendation != nil)
+        #expect(corpus.documents(at: now).first?.signals.traits == .connected)
 
-        corpus.replace(snapshot(id: "backend", authority: 10))
-        #expect(corpus.documents(at: now).first?.signals.recommendation == nil)
+        corpus.replace(snapshot(id: "connections", authority: 10))
+        #expect(corpus.documents(at: now).first?.signals.traits == [])
 
-        corpus.replace(recommendation)
-        corpus.remove(sourceID: SearchSourceID("backend"))
-        #expect(corpus.documents(at: now).first?.signals.recommendation == nil)
+        corpus.replace(connections)
+        corpus.remove(sourceID: SearchSourceID("connections"))
+        #expect(corpus.documents(at: now).first?.signals.traits == [])
     }
 
     @Test
@@ -119,38 +92,6 @@ struct UniversalSearchCorpusTests {
         #expect(corpus.documents(at: now).map(\.id) == [staleDocument.id])
         #expect(corpus.nextUsabilityBoundary(after: now) == now.addingTimeInterval(10))
         #expect(corpus.nextUsabilityBoundary(after: now.addingTimeInterval(11)) == nil)
-    }
-
-    @Test(arguments: [true, false])
-    func `connection and selection signals preserve latest usage without adding counts`(
-        connectionIsNewer: Bool
-    ) throws {
-        let entityID = SearchEntityID("application:app.1inch.io")
-        let earlier = now.addingTimeInterval(-60)
-        let connection = snapshot(
-            id: "wallet-core:connected-apps", authority: 100,
-            documents: [SearchDocument(
-                id: entityID, kind: .application,
-                fields: [.init("1inch", kind: .title)],
-                signals: .init(traits: [.connected], interaction: .init(
-                    lastSelectedAt: connectionIsNewer ? now : earlier, selectionCount: 1
-                ))
-            )]
-        )
-        let selections = snapshot(
-            id: "wallet-core:interactions", authority: 100,
-            contributions: [.init(entityID: entityID, signals: .init(interaction: .init(
-                lastSelectedAt: connectionIsNewer ? earlier : now, selectionCount: 4
-            )))]
-        )
-        var corpus = UniversalSearchCorpus(snapshots: [connection, selections])
-        corpus.replace(connection)
-        let document = try #require(corpus.documents(at: now).first)
-        #expect(document.signals.interaction?.lastSelectedAt == now)
-        #expect(document.signals.interaction?.selectionCount == 4)
-
-        corpus.remove(sourceID: connection.sourceID)
-        #expect(corpus.documents(at: now).isEmpty)
     }
 
     private func snapshot(

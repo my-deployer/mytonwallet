@@ -1,5 +1,5 @@
 import { toBase64Address } from '../../../chains/ton/util/tonCore';
-import { isTransferPayloadDangerous } from './index';
+import { getTransferPayloadDanger } from './index';
 
 const SIGNER = `0:${'5'.repeat(64)}`;
 const OTHER = `0:${'6'.repeat(64)}`;
@@ -18,28 +18,31 @@ function startAuction(beneficiaryAddress: string) {
   };
 }
 
-describe('isTransferPayloadDangerous', () => {
-  it('treats unknown payloads as dangerous', () => {
-    expect(isTransferPayloadDangerous({ type: 'unknown', base64: 'AA==' }, SIGNER)).toBe(true);
+describe('getTransferPayloadDanger', () => {
+  it('marks an unknown payload unknown, not dangerous', () => {
+    expect(getTransferPayloadDanger({ type: 'unknown', base64: 'AA==' }, SIGNER))
+      .toEqual({ isUnknown: true, isDangerous: false });
   });
 
   it('does not flag a start-auction that pays the signer', () => {
-    expect(isTransferPayloadDangerous(
+    expect(getTransferPayloadDanger(
       startAuction(toBase64Address(SIGNER, true, 'mainnet')),
       SIGNER,
-    )).toBe(false);
+    )).toEqual({ isUnknown: false, isDangerous: false });
   });
 
-  it('flags a start-auction whose beneficiary is not the signer', () => {
-    expect(isTransferPayloadDangerous(startAuction(OTHER), SIGNER)).toBe(true);
+  it('marks a start-auction whose beneficiary is not the signer dangerous, as it pays a third party', () => {
+    expect(getTransferPayloadDanger(startAuction(OTHER), SIGNER)).toEqual({
+      isUnknown: false, isDangerous: true, dangerTitle: '$auction_third_party_proceeds',
+    });
   });
 
-  it('flags a start-auction when the signer address is missing', () => {
-    expect(isTransferPayloadDangerous(startAuction(SIGNER))).toBe(true);
+  it('marks a start-auction unknown when the signer address is missing', () => {
+    expect(getTransferPayloadDanger(startAuction(SIGNER))).toEqual({ isUnknown: true, isDangerous: false });
   });
 
   it('does not flag a first-bid deploy that pays Fragment', () => {
-    expect(isTransferPayloadDangerous({
+    expect(getTransferPayloadDanger({
       type: 'teleitem:deploy',
       tokenName: 'alice',
       beneficiaryAddress: OTHER,
@@ -48,6 +51,6 @@ describe('isTransferPayloadDangerous', () => {
       minBidStep: 5,
       minExtendTime: 3600,
       duration: 86400,
-    }, SIGNER)).toBe(false);
+    }, SIGNER)).toEqual({ isUnknown: false, isDangerous: false });
   });
 });

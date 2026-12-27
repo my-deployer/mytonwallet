@@ -37,4 +37,8 @@
     <string name="push_domain_expires_today">دامنه \u2068%1$s\u2069 شما امروز منقضی می‌شود. لطفاً برای جلوگیری از از دست دادن دسترسی، آن را تمدید کنید</string>
     <string name="push_domain_expires_tomorrow">دامنه \u2068%1$s\u2069 شما فردا منقضی می‌شود. لطفاً برای جلوگیری از از دست دادن دسترسی، آن را تمدید کنید</string>
     <string name="push_domain_expires_in_days">دامنه \u2068%1$s\u2069 شما \u2066%2$s\u2069 روز دیگر منقضی می‌شود. لطفاً برای جلوگیری از از دست دادن دسترسی، آن را تمدید کنید</string>
+  <string name="push_perps_position_liquidated">موقعیت %1$s شما لیکویید شد</string>
+  <string name="push_perps_position_partially_liquidated">بخشی از موقعیت %1$s شما لیکویید شد</string>
+  <string name="push_year_recap_title">مرور سال %1$s شما</string>
+  <string name="push_year_recap_body">مبادله‌ها، انتقال‌ها، استیکینگ و موارد دیگر.</string>
 </resources>

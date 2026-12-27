@@ -6,52 +6,52 @@ private let STATUS_SIZE: CGFloat = 24
 private let CLOSE_SIZE: CGFloat = 44
 
 /// A row that follows one long operation where its funds show, and opens the operation's status. One in progress tells
-/// what is happening; one that stopped tells where its funds are, with Retry and a button that clears it; one that waits
-/// for the user offers the action it waits for. A tap, not a control, opens it, so a drag that starts on it still scrolls
-/// the page.
+/// what is happening; one that stopped tells where its funds are, with Retry and a button that clears it, or, when its
+/// result isn't known, reads as while it ran and tells where to look, with only that button; one that waits for the user
+/// offers the action it waits for. Under the status, a rail of dots shows the operation's plan of steps. A tap, not a
+/// control, opens it, so a drag that starts on it still scrolls the page.
 @MainActor
 public final class OperationBannerView: UIView {
     public private(set) var data: OperationDisplayData?
     private let statusView = OperationStatusView(size: STATUS_SIZE)
     private let titleLabel = UILabel()
     private let detailLabel = UILabel()
+    private let rail = OperationStepRailView()
     private let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))
     private let actionButton = UIButton(type: .system)
     private let closeButton = UIButton(type: .system)
     private let crossfade = ContentCrossfade()
     /// From the title's top to the status's bottom, which the status and the chevron center on
     private let textGuide = UILayoutGuide()
+    /// What a banner with its button beside the status has above the rail, laid out as that banner without a rail
+    private let aboveRailGuide = UILayoutGuide()
     private lazy var titleTrailing = titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.sideInset)
     private lazy var detailTrailing = detailLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor)
     private lazy var actionBelowClose = actionButton.topAnchor.constraint(greaterThanOrEqualTo: topAnchor,
                                                                           constant: Metrics.actionTopBelowClose)
-    /// No button: the banner ends under the status
-    private lazy var plainLayout = [bottomAnchor.constraint(equalTo: detailLabel.bottomAnchor, constant: Metrics.bottomInset)]
-    /// The button on a row of its own, under the close button
-    private lazy var stackedLayout = [
-        actionButton.topAnchor.constraint(greaterThanOrEqualTo: detailLabel.bottomAnchor, constant: 8),
-        actionButton.topAnchor.constraint(equalTo: detailLabel.bottomAnchor, constant: 8).withPriority(.defaultHigh),
-        bottomAnchor.constraint(equalTo: actionButton.bottomAnchor, constant: Metrics.actionInset),
-    ]
-    /// The button beside the status's last line, which wraps before it, so the banner stays low. A button kept under the
-    /// close button stands lower than that line, and the banner grows under it, the texts and the status in its middle.
-    private lazy var besideLayout = [
-        textGuide.centerYAnchor.constraint(equalTo: centerYAnchor).withPriority(.defaultHigh),
-        detailLabel.trailingAnchor.constraint(lessThanOrEqualTo: actionButton.leadingAnchor, constant: -10),
-        detailLabel.trailingAnchor.constraint(equalTo: actionButton.leadingAnchor, constant: -10).withPriority(.defaultHigh),
-        actionButton.bottomAnchor.constraint(greaterThanOrEqualTo: detailLabel.bottomAnchor),
-        actionButton.bottomAnchor.constraint(equalTo: detailLabel.bottomAnchor).withPriority(.defaultLow),
-        bottomAnchor.constraint(greaterThanOrEqualTo: detailLabel.bottomAnchor, constant: Metrics.besideTextInset),
-        bottomAnchor.constraint(greaterThanOrEqualTo: actionButton.bottomAnchor, constant: Metrics.besideTextInset),
-        bottomAnchor.constraint(equalTo: detailLabel.bottomAnchor, constant: Metrics.besideTextInset).withPriority(.defaultLow),
-    ]
-    private var isActionBeside = false
+    private var layout = Layout(action: .none, hasRail: false)
+    private var layoutConstraints: [Layout: [NSLayoutConstraint]] = [:]
+
+    private struct Layout: Hashable {
+        enum Action {
+            case none
+            /// Beside the status's last line
+            case beside
+            /// On a row of its own
+            case below
+        }
+
+        var action: Action
+        var hasRail: Bool
+    }
 
     /// As the banners on the wallet home that offer a better staking
     private enum Metrics {
         static let topInset: CGFloat = 14
         static let bottomInset: CGFloat = 16
         static let sideInset: CGFloat = 16
+        /// Between the status, or a button beside it, and the rail, and between the rail and a button below it
+        static let railSpacing: CGFloat = 8
         static let closeInset: CGFloat = 5
         /// The title's room before the close button
         static let closeReserve: CGFloat = 30
@@ -105,12 +105,14 @@ public final class OperationBannerView: UIView {
         closeButton.setImage(UIImage.airBundle("PromotionClose").withRenderingMode(.alwaysOriginal), for: .normal)
         closeButton.accessibilityLabel = lang("Close")
         closeButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
+        rail.isHidden = true
         // The button over the close button's touch area where they meet, as it stands just under the cross
-        for view in [statusView, titleLabel, detailLabel, chevron, closeButton, actionButton] {
+        for view in [statusView, titleLabel, detailLabel, rail, chevron, closeButton, actionButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
         addLayoutGuide(textGuide)
+        addLayoutGuide(aboveRailGuide)
         NSLayoutConstraint.activate([
             titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: Metrics.topInset),
             titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.topInset).withPriority(.defaultLow),
@@ -134,7 +136,12 @@ public final class OperationBannerView: UIView {
             actionButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.actionInset),
             actionButton.heightAnchor.constraint(equalToConstant: Metrics.actionHeight),
             actionButton.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.leadingAnchor),
-        ] + plainLayout + [detailTrailing])
+            // Under a button beside the status too
+            rail.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            rail.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.sideInset),
+            rail.heightAnchor.constraint(equalToConstant: OperationStepRailView.height),
+            aboveRailGuide.topAnchor.constraint(equalTo: topAnchor),
+        ] + constraints(for: layout))
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleTap)))
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -144,22 +151,69 @@ public final class OperationBannerView: UIView {
     public override func layoutSubviews() {
         super.layoutSubviews()
         // The texts' width decides whether the button fits beside the status
-        if updateActionLayout() { super.layoutSubviews() }
+        if updateLayout() { super.layoutSubviews() }
     }
 
     /// Puts the button beside the status's last line when it takes little of the texts' width, as the banners of a
-    /// better staking do, and else on a row of its own. Whether the layout changed.
-    @discardableResult func updateActionLayout(forWidth proposedWidth: CGFloat? = nil) -> Bool {
+    /// better staking do, and else on a row of its own, and the rail under the status. Whether the layout changed.
+    @discardableResult func updateLayout(forWidth proposedWidth: CGFloat? = nil) -> Bool {
         let hasAction = !actionButton.isHidden
         let width = proposedWidth ?? (bounds.width > 0 ? bounds.width : window?.bounds.width ?? 0)
         let textsWidth = width - 2 * Metrics.sideInset - STATUS_SIZE - 12
         let isBeside = hasAction && actionButton.intrinsicContentSize.width <= textsWidth * Metrics.besideActionShare
-        let layout = hasAction ? (isBeside ? besideLayout : stackedLayout) : plainLayout
-        guard !layout.allSatisfy(\.isActive) || isBeside != isActionBeside else { return false }
-        isActionBeside = isBeside
-        NSLayoutConstraint.deactivate(plainLayout + stackedLayout + besideLayout + [detailTrailing])
-        NSLayoutConstraint.activate(layout + (isBeside ? [] : [detailTrailing]))
+        let next = Layout(action: hasAction ? (isBeside ? .beside : .below) : .none, hasRail: !rail.isHidden)
+        guard next != layout else { return false }
+        NSLayoutConstraint.deactivate(constraints(for: layout))
+        layout = next
+        NSLayoutConstraint.activate(constraints(for: next))
         return true
+    }
+
+    private func constraints(for layout: Layout) -> [NSLayoutConstraint] {
+        if let constraints = layoutConstraints[layout] { return constraints }
+        let constraints = makeConstraints(layout)
+        layoutConstraints[layout] = constraints
+        return constraints
+    }
+
+    private func makeConstraints(_ layout: Layout) -> [NSLayoutConstraint] {
+        let railUnderStatus = layout.hasRail
+            ? [rail.topAnchor.constraint(equalTo: detailLabel.bottomAnchor, constant: Metrics.railSpacing)] : []
+        switch layout.action {
+        case .none:
+            // The banner ends under the status, or under the rail
+            let last = layout.hasRail ? rail.bottomAnchor : detailLabel.bottomAnchor
+            return railUnderStatus + [detailTrailing, bottomAnchor.constraint(equalTo: last, constant: Metrics.bottomInset)]
+        case .below:
+            // The button on a row of its own, under the close button, with the rail between the status and the button
+            let above = layout.hasRail ? rail.bottomAnchor : detailLabel.bottomAnchor
+            return railUnderStatus + [
+                detailTrailing,
+                actionButton.topAnchor.constraint(greaterThanOrEqualTo: above, constant: 8),
+                actionButton.topAnchor.constraint(equalTo: above, constant: 8).withPriority(.defaultHigh),
+                bottomAnchor.constraint(equalTo: actionButton.bottomAnchor, constant: Metrics.actionInset),
+            ]
+        case .beside:
+            // The button beside the status's last line, which wraps before it, so the banner stays low. A button kept under
+            // the close button stands lower than that line, and the banner grows under it, the texts and the status in its
+            // middle. A rail goes under both, as far below the lower of them as below the status.
+            let area = layout.hasRail ? aboveRailGuide : nil
+            let bottom = area?.bottomAnchor ?? bottomAnchor
+            let railUnderArea = layout.hasRail ? [
+                rail.topAnchor.constraint(equalTo: aboveRailGuide.bottomAnchor, constant: Metrics.railSpacing - Metrics.besideTextInset),
+                bottomAnchor.constraint(equalTo: rail.bottomAnchor, constant: Metrics.bottomInset),
+            ] : []
+            return railUnderArea + [
+                textGuide.centerYAnchor.constraint(equalTo: area?.centerYAnchor ?? centerYAnchor).withPriority(.defaultHigh),
+                detailLabel.trailingAnchor.constraint(lessThanOrEqualTo: actionButton.leadingAnchor, constant: -10),
+                detailLabel.trailingAnchor.constraint(equalTo: actionButton.leadingAnchor, constant: -10).withPriority(.defaultHigh),
+                actionButton.bottomAnchor.constraint(greaterThanOrEqualTo: detailLabel.bottomAnchor),
+                actionButton.bottomAnchor.constraint(equalTo: detailLabel.bottomAnchor).withPriority(.defaultLow),
+                bottom.constraint(greaterThanOrEqualTo: detailLabel.bottomAnchor, constant: Metrics.besideTextInset),
+                bottom.constraint(greaterThanOrEqualTo: actionButton.bottomAnchor, constant: Metrics.besideTextInset),
+                bottom.constraint(equalTo: detailLabel.bottomAnchor, constant: Metrics.besideTextInset).withPriority(.defaultLow),
+            ]
+        }
     }
 
     /// Only the buttons take touches of their own, so a touch anywhere else on the row highlights it
@@ -192,22 +246,25 @@ public final class OperationBannerView: UIView {
         titleLabel.applyTextStyle(.calloutEmphasized)
         detailLabel.applyTextStyle(.supporting)
         let actionTitle = Self.makeActionTitle(data)
-        statusView.configure(phase: data.phase, progress: data.progress, animated: isAnimated)
+        statusView.configure(phase: data.shownPhase, progress: data.progress, animated: isAnimated)
         crossfade.apply(to: self, animated: isAnimated) { [self] in
             titleLabel.text = data.title
             detailLabel.text = data.status
-            detailLabel.textColor = OperationCardView.makeStatusColor(data.phase)
-            chevron.isHidden = actionTitle != nil
+            detailLabel.textColor = OperationCardView.makeStatusColor(data.shownPhase)
+            // The close button of an operation that stopped takes the chevron's corner
+            chevron.isHidden = actionTitle != nil || data.isClosable
             actionButton.configuration?.title = actionTitle
             // The title sizes the button now, so the texts beside it can't take its room in the same layout
             actionButton.updateConfiguration()
             actionButton.invalidateIntrinsicContentSize()
             actionButton.isHidden = actionTitle == nil
-            closeButton.isHidden = data.phase != .failed
-            actionBelowClose.isActive = actionTitle != nil && data.phase == .failed
-            titleTrailing.constant = -Metrics.sideInset - (data.phase == .failed ? Metrics.closeReserve
+            closeButton.isHidden = !data.isClosable
+            actionBelowClose.isActive = actionTitle != nil && data.isClosable
+            titleTrailing.constant = -Metrics.sideInset - (data.isClosable ? Metrics.closeReserve
                 : actionTitle == nil ? chevron.intrinsicContentSize.width + 12 : 0)
-            updateActionLayout()
+            rail.configure(data.steps)
+            rail.isHidden = data.steps.count < 2
+            updateLayout()
         }
         accessibilityLabel = [data.title, data.status].joined(separator: ", ")
         accessibilityIdentifier = "operations.banner." + data.id
@@ -218,7 +275,7 @@ public final class OperationBannerView: UIView {
                 return true
             })
         }
-        if data.phase == .failed {
+        if data.isClosable {
             actions.append(UIAccessibilityCustomAction(name: lang("Close")) { [weak self] _ in
                 self?.close()
                 return true
@@ -243,7 +300,8 @@ public final class OperationBannerView: UIView {
 
     private func performAction() {
         guard let data else { return }
-        if data.phase == .failed {
+        // Closing the rest of a position makes the close again, as a retry does
+        if data.phase == .failed || data.leavesPositionOpen {
             AppActions.retryOperation(id: data.id)
         } else {
             AppActions.continueOperation(id: data.id)
@@ -256,12 +314,14 @@ public final class OperationBannerView: UIView {
         AppActions.continueOperation(id: data.id)
     }
 
-    /// An operation that stopped is retried, and one that waits for the user offers what it waits for
+    /// An operation that stopped is retried, unless what it did may have gone through, one that waits for the user offers
+    /// what it waits for, and a close that left the rest of the position open offers to close it
     private static func makeActionTitle(_ data: OperationDisplayData) -> String? {
         switch data.phase {
-        case .failed: lang("Retry")
+        case .failed: data.isOutcomeUnknown ? nil : lang("Retry")
         case .needsAction: data.actionTitle
-        case .inProgress, .completed: nil
+        case .completed: data.leavesPositionOpen ? data.actionTitle : nil
+        case .inProgress: nil
         }
     }
 }
@@ -287,7 +347,7 @@ public final class OperationBannerCell: UICollectionViewCell {
     public override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         let attributes = layoutAttributes.copy() as! UICollectionViewLayoutAttributes
         // The banner's width decides whether its button fits beside its status
-        banner.updateActionLayout(forWidth: attributes.size.width)
+        banner.updateLayout(forWidth: attributes.size.width)
         let target = CGSize(width: attributes.size.width, height: UIView.layoutFittingCompressedSize.height)
         attributes.size.height = ceil(contentView.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required,
                                                                          verticalFittingPriority: .fittingSizeLevel).height)

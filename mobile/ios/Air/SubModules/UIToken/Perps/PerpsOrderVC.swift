@@ -16,6 +16,7 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
         Task { await self?.selectAccount(accountId) }
     }
     private var infoButton: TradeInfoBarButton?
+    private var editTabs: WSegmentedControl?
     private var didRefreshInitialFunding = false
     private var isVisible = false
     /// Called as the form appears and disappears
@@ -27,7 +28,7 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
     private let loadEstimate: (@MainActor (PerpsOrderInput) async throws -> PerpsOrderDisplayData)?
     private let loadLeverageEstimate: ((PerpsOrderInput) async throws -> PerpsOrderDisplayData.LeverageEstimate)?
     private lazy var estimateRefresh = DraftEngine<PerpsOrderState.EstimateRefreshRequest, Bool>(
-        debounce: { _, _ in .seconds(10) }, refreshInterval: .seconds(10), load: { [weak self] request, _ in
+        debounce: { _, _ in .seconds(1) }, refreshInterval: .seconds(10), load: { [weak self] request, _ in
             guard let self, let loadEstimate = self.loadEstimate else { return false }
             let data = try await loadEstimate(request.input)
             return self.state.applyEstimateRefresh(data, for: request)
@@ -83,14 +84,36 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
         if active { estimateRefresh.resume() } else { estimateRefresh.pause() }
     }
 
+    public func selectMargin(target: String) {
+        state.switchEditMode(toMargin: true, target: target)
+        didRefreshInitialFunding = true
+    }
+
     public func refreshFunding() {
         hasPendingFundingRefresh = false
         state.request(.refreshFunding)
     }
 
+    /// The user has changed the amount of the position on the form
+    public var hasPositionChanges: Bool { state.hasPositionChanges }
+
+    /// The dollars that a larger amount of an edit adds, and the source that pays for them
+    public var increase: (dollars: Double, sourceTokenId: String)? { state.increase }
+
+    /// A review or another screen is over the form
+    public var isCovered: Bool {
+        presentedViewController != nil || navigationController.map { $0.topViewController !== self } ?? false
+    }
+
+    public var paymentFeeTokenId: String? { state.data.paymentFee?.tokenId }
+
+    public func updateFeeBalance(_ balance: BigInt) {
+        state.updateFeeBalance(balance)
+    }
+
     public var depositShortfallTokenId: String? {
         guard case .unavailable(_, true) = state.data.status else { return nil }
-        return state.data.paymentToken.tokenId
+        return state.data.feeTokenId ?? state.data.paymentToken.tokenId
     }
 
     private var canRefreshBlockedFunding: Bool {
@@ -104,8 +127,7 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
             hasPendingFundingRefresh = true
             return
         }
-        guard presentedViewController == nil,
-              navigationController.map({ $0.topViewController === self }) ?? true else { return }
+        guard !isCovered else { return }
         refreshFunding()
     }
 
@@ -116,9 +138,9 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
         state.update(data: data, for: request)
     }
 
-    /// Shows the streamed mark price in the title without a new estimate
-    public func showPrice(_ price: String) {
-        state.showPrice(price)
+    /// Shows the streamed mark price and converts an amount to coins at it, without a new estimate
+    public func showPrice(_ price: String, markPrice: Decimal?) {
+        state.showPrice(price, markPrice: markPrice)
     }
 
     /// Origin tokens the payment picker offers. A late catalogue does not replace the quote on screen.
@@ -126,11 +148,9 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
         state.setDepositCatalogue(assets)
     }
 
-    /// Pays with the wallet's token while nothing but the default is chosen, as an order starts paying with the largest
-    /// supported token of a wallet without USDC
+    /// Pays with the token, or with the Futures balance by the ID of `hyperliquidUsdc`, unless the user has picked a source
     public func preselectFunding(tokenId: String) {
-        guard state.data.input.funding == .bridge, state.data.input.deposit == nil else { return }
-        state.selectFunding(tokenId: tokenId)
+        state.preselectFunding(tokenId: tokenId)
     }
 
     public override func viewDidLoad() {
@@ -147,24 +167,7 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
         accountSwitcher.button.accessibilityIdentifier = "futures_order_account"
         if #available(iOS 27.1, *) { accountSwitcher.barButtonItem.axisBehavior = .verticalPreferred }
         observe { [weak self] in self?.updateAccountSwitcher() }
-        let state = state
-        navigationItem.titleView = HostingView {
-            WithPerceptionTracking {
-                NavigationHeader {
-                    ViewThatFits(in: .horizontal) {
-                        Text(verbatim: state.data.title(compact: false))
-                        Text(verbatim: state.data.title(compact: true))
-                    }
-                } subtitle: {
-                    Text(verbatim: lang("Price") + " " + state.data.price)
-                }
-                .accessibilityElement(children: .combine)
-                // VoiceOver reads the full title even when the compact one is shown.
-                .accessibilityLabel(Text(verbatim: state.data.title(compact: false) + ", " + lang("Price") + " " + state.data.price))
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("futures_order_title")
-            }
-        }
+        observe { [weak self] in self?.updateTitle() }
         configureInfoButton()
         if loadEstimate != nil {
             estimateRefresh.onLoad = { [weak self] _ in
@@ -190,13 +193,77 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
     }
 
     public func walletCore(event: WalletCoreData.Event) {
-        if case .swapTokensChanged = event {
+        switch event {
+        case .swapTokensChanged:
             state.updateSwapAssets()
+        case let .updatePerpsPreviewPrice(accountId, assetId):
+            if state.data.account?.id == accountId, state.data.token.tokenId == "perps/" + assetId,
+               (estimateRefreshFailures == 0 || state.data.status.needsBook),
+               state.estimateRefreshRequest != nil {
+                estimateRefresh.refresh()
+            }
+        default:
+            break
+        }
+    }
+
+    /// The form of a position whose margin can change has its tabs in place of the title
+    private func updateTitle() {
+        let allowsMargin = state.data.allowsMargin
+        let selectedId = (state.data.input.isMargin ? EditTab.margin : .position).rawValue
+        if allowsMargin, let editTabs {
+            if editTabs.model.selection?.item1 != selectedId { editTabs.model.selection = .init(item1: selectedId) }
+        } else if allowsMargin {
+            let tabs = makeEditTabs(selectedId: selectedId)
+            tabs.embed(in: navigationItem)
+            editTabs = tabs
+        } else if editTabs != nil || navigationItem.titleView == nil {
+            editTabs = nil
+            navigationItem.titleView = makeTitle()
+        }
+    }
+
+    private func makeEditTabs(selectedId: String) -> WSegmentedControl {
+        let model = SegmentedControlModel(
+            items: [(EditTab.position, lang("Position")), (EditTab.margin, lang("Margin"))].map { tab, title in
+                SegmentedControlItem(id: tab.rawValue, title: title, isDeletable: false,
+                                     accessibilityIdentifier: "futures_order_mode_\(tab.rawValue)", viewController: PerpsOrderTabContent())
+            },
+            selection: .init(item1: selectedId),
+            capsuleColor: .air.darkCapsule,
+            style: .header
+        )
+        model.onSelect = { [weak self] item in self?.state.switchEditMode(toMargin: item.id == EditTab.margin.rawValue) }
+        let tabs = WSegmentedControl(model: model, isGlassInteractive: true)
+        tabs.accessibilityIdentifier = "futures_order_mode"
+        return tabs
+    }
+
+    private func makeTitle() -> UIView {
+        let state = state
+        return HostingView {
+            WithPerceptionTracking {
+                NavigationHeader {
+                    ViewThatFits(in: .horizontal) {
+                        Text(verbatim: state.data.title(compact: false))
+                        Text(verbatim: state.data.title(compact: true))
+                    }
+                } subtitle: {
+                    Text(verbatim: state.data.priceText)
+                }
+                .accessibilityElement(children: .combine)
+                // VoiceOver reads the full title even when the compact one is shown.
+                .accessibilityLabel(Text(verbatim: state.data.title(compact: false) + ", " + lang("Price") + " " + state.data.price))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("futures_order_title")
+            }
         }
     }
 
     private func updateAccountSwitcher() {
-        guard state.data.editingPosition == nil, onSelectAccount != nil, let account = state.data.account else {
+        // The form of a position keeps its account, and its info button takes this place
+        guard state.data.editingPosition == nil else { return }
+        guard onSelectAccount != nil, let account = state.data.account else {
             navigationItem.leftBarButtonItem = nil
             return
         }
@@ -230,9 +297,13 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
         let info = TradeInfoMenu.barButton(accessibilityIdentifier: "futures_order_info") { [weak self] in
             guard let self, isVisible else { return nil }
             let state = state
-            var items: [ContextMenuItem] = [
-                TradeInfoMenu.row(title: lang("Fee"), value: { state.data.fee ?? "—" }, help: lang("PerpsFeeEstimateHint")),
-            ]
+            var items: [ContextMenuItem] = []
+            if state.data.editingPosition != nil {
+                items.append(TradeInfoMenu.row(title: lang("Current Price"), value: { state.data.price }))
+            }
+            items.append(
+                TradeInfoMenu.row(title: lang("Fee"), value: { state.data.fee ?? "—" }, help: lang("PerpsFeeEstimateHint"))
+            )
             if state.data.networkFee != nil {
                 items.append(TradeInfoMenu.row(title: lang("Network Fee"), value: { state.data.networkFee ?? "—" }, help: lang("$perps_network_fee_hint")))
             }
@@ -254,7 +325,11 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
         }
         info.button.setImage(UIImage(systemName: "info"), for: .normal)
         info.button.accessibilityLabel = lang("Info")
-        navigationItem.rightBarButtonItems = (navigationItem.rightBarButtonItems ?? []) + [info.item]
+        if state.data.editingPosition != nil {
+            navigationItem.leftBarButtonItem = info.item
+        } else {
+            navigationItem.rightBarButtonItems = (navigationItem.rightBarButtonItems ?? []) + [info.item]
+        }
         infoButton = info
     }
 
@@ -270,8 +345,10 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
                 self?.state.selectFunding(.balance)
             }
         }
-        let selection = TokenSelectionVC(showOnlyMyAssets: true, myAssetsDisplayMode: .swap, title: lang("Pay With"), delegate: self,
-                                         isModal: true, onlySupportedChains: false, allowedTokenIds: state.fundingTokenIds,
+        let usdc = PerpsSDKAdapter.usdc
+        let tokens = state.fundingTokenIds.sorted().compactMap { $0 == usdc.tokenId ? usdc : TokenStore.getToken(tokenId: $0) }
+        let selection = TokenSelectionVC(myAssetsDisplayMode: .swap, title: lang("Pay With"), delegate: self,
+                                         isModal: true, onlySupportedChains: true, tradeAssets: tokens,
                                          externalBalances: futuresBalance.map { [$0] } ?? [], isTokenTrade: true)
         let navigation = WNavigationController(rootViewController: selection)
         navigation.sheetPresentationController?.detents = [.large()]
@@ -305,6 +382,18 @@ extension PerpsOrderVC: TokenSelectionVCDelegate {
         dismiss(animated: true)
         state.selectFunding(tokenId: token.tokenId)
     }
+}
+
+private enum EditTab: String {
+    case position, margin
+}
+
+/// The tabs switch the form in place, so they have no pages of their own
+private final class PerpsOrderTabContent: UIViewController, WSegmentedControllerContent {
+    var onScroll: ((CGFloat) -> Void)?
+    var scrollingView: UIScrollView? { nil }
+    func scrollToTop(animated: Bool) {}
+    func calculateHeight(isHosted: Bool) -> CGFloat { 0 }
 }
 
 private extension PerpsOrderDisplayData {

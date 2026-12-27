@@ -6,7 +6,7 @@ import WalletCore
 public enum AssetInfoFormatting {
     public static func compactCurrency(_ value: Double, currency: MBaseCurrency, maximumFractionDigits: Int = 2) -> String {
         let number = compactNumber(value, maximumFractionDigits: maximumFractionDigits)
-        return currency.sign.count == 1 && currency.sign != "₽"
+        return currency.sign.count == 1 && !currency.isSignAfterAmount
             ? "\(currency.sign)\(number)"
             : "\(number) \(currency.sign)"
     }

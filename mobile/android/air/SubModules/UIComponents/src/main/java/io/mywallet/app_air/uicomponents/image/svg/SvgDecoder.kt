@@ -29,7 +29,7 @@ class SvgDecoder : ImageDecoder {
         val stream = encodedImage.inputStream ?: return null
         return try {
             val svg = stream.use { SVG.getFromInputStream(it) }
-            val (width, height) = renderSize(svg)
+            val (width, height) = prepareRenderSize(svg, options.maxDimensionPx)
             svg.setDocumentWidth(width.toFloat())
             svg.setDocumentHeight(height.toFloat())
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -45,17 +45,22 @@ class SvgDecoder : ImageDecoder {
         }
     }
 
-    private fun renderSize(svg: SVG): Pair<Int, Int> {
+    // An icon fills its square, so the shorter side of the picture is the one that covers [iconSize]
+    private fun prepareRenderSize(svg: SVG, iconSize: Int): Pair<Int, Int> {
         val intrinsicW = svg.documentWidth
         val intrinsicH = svg.documentHeight
         if (intrinsicW <= 0f || intrinsicH <= 0f) {
             return DEFAULT_SIZE to DEFAULT_SIZE
         }
-        val maxDimension = maxOf(intrinsicW, intrinsicH)
-        if (maxDimension <= MAX_SIZE) {
-            return intrinsicW.toInt().coerceAtLeast(1) to intrinsicH.toInt().coerceAtLeast(1)
+        val scale = minOf(
+            1f,
+            MAX_SIZE / maxOf(intrinsicW, intrinsicH),
+            iconSize / minOf(intrinsicW, intrinsicH)
+        )
+        // Without a `viewBox`, shrinking the viewport clips paths drawn in absolute coordinates
+        if (scale < 1f && svg.documentViewBox == null) {
+            svg.setDocumentViewBox(0f, 0f, intrinsicW, intrinsicH)
         }
-        val scale = MAX_SIZE / maxDimension
         return (intrinsicW * scale).toInt().coerceAtLeast(1) to
             (intrinsicH * scale).toInt().coerceAtLeast(1)
     }

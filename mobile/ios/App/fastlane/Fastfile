@@ -41,22 +41,22 @@ def build_meta_line(version)
   parts.join(' · ')
 end
 
-$variant = env_value('APP_VARIANT', 'mytonwallet').downcase
+$variant = env_value('APP_VARIANT', 'mywallet').downcase
 $variant_config = {
-  'mytonwallet' => {
+  'mywallet' => {
     app_identifier: 'org.mytonwallet.app',
     app_identifier_widget: 'org.mytonwallet.app.AirWidget',
     app_identifier_notification: 'org.mytonwallet.app.notification-service',
     profile_name: 'MyTonWallet Production profile',
     profile_name_widget: 'MyTonWallet Production profile - Widget',
     profile_name_notification: 'MyTonWallet Production profile - NSE',
-    scheme: 'MyTonWallet',
+    scheme: 'MyWallet',
     scheme_widget: 'AirWidgetExtension',
-    scheme_notification: 'MyTonWalletNotificationServiceExtension',
-    plist_path: '../../App/App/Resources/MyTonWallet/Info.plist',
+    scheme_notification: 'MyWalletNotificationServiceExtension',
+    plist_path: '../../App/App/Resources/MyWallet/Info.plist',
     testflight_group: 'MTW external group',
   },
-  'gram' => {
+  'gramwallet' => {
     app_identifier: 'io.gramwallet.app',
     app_identifier_widget: 'io.gramwallet.app.widget',
     app_identifier_notification: 'io.gramwallet.app.notification-service',
@@ -632,7 +632,8 @@ platform :ios do
 
       UI.important("Internal TestFlight upload succeeded; external beta submission skipped because another #{version} build is in review")
     else
-      expire_older_beta_reviews(version) if distribute_external
+      # A master build carries a higher version than the release candidate in review, which it must not cancel
+      expire_older_beta_reviews(version) if distribute_external && env_value('IS_RELEASE_CANDIDATE')
     end
   end
 
@@ -664,6 +665,8 @@ platform :ios do
       skip_metadata: false,
       precheck_include_in_app_purchases: false,
       submit_for_review: true,
+      # Left out, a new version keeps App Store Connect's own mode, which may release it to users on approval
+      automatic_release: false,
       submission_information: {
         add_id_info_uses_idfa: false
       },

@@ -14,9 +14,9 @@
 		A11AB0000000000000000013 /* AirUILab in Frameworks */ = {isa = PBXBuildFile; productRef = A11AB0000000000000000011 /* AirUILab */; };
 		A11AB0000000000000000014 /* WalletResources in Frameworks */ = {isa = PBXBuildFile; productRef = A11AB0000000000000000012 /* WalletResources */; };
 		A11AB0000000000000000017 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 59D100062F90000100FACE01 /* Assets.xcassets */; };
-		210369CA9C0F830790249E00 /* MyTonWalletApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F19F5D2CECB4EB00ACE1B9 /* MyTonWalletApp.swift */; };
+		210369CA9C0F830790249E00 /* MyWalletApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F19F5D2CECB4EB00ACE1B9 /* MyWalletApp.swift */; };
 		27F19F5E2CECB4EB00ACE1B9 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F19F5C2CECB4EB00ACE1B9 /* main.swift */; };
-		27F19F5F2CECB4EB00ACE1B9 /* MyTonWalletApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F19F5D2CECB4EB00ACE1B9 /* MyTonWalletApp.swift */; };
+		27F19F5F2CECB4EB00ACE1B9 /* MyWalletApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F19F5D2CECB4EB00ACE1B9 /* MyWalletApp.swift */; };
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		581C041C2F7131F50021E2E3 /* HomeScreenQuickAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 581C041B2F7131F50021E2E3 /* HomeScreenQuickAction.swift */; };
 		581C041E2F7131F50021E2E3 /* HomeScreenQuickAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 581C041B2F7131F50021E2E3 /* HomeScreenQuickAction.swift */; };
@@ -47,7 +47,7 @@
 		58E2E5582E15210500B90FFD /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58E2E5572E15210500B90FFD /* SceneDelegate.swift */; };
 		58F631DB2EB8CDFA00A90B79 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58E2E5572E15210500B90FFD /* SceneDelegate.swift */; };
 		58F631DC2EB8CDFA00A90B79 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F19F5C2CECB4EB00ACE1B9 /* main.swift */; };
-		58F631DD2EB8CDFA00A90B79 /* MyTonWalletApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F19F5D2CECB4EB00ACE1B9 /* MyTonWalletApp.swift */; };
+		58F631DD2EB8CDFA00A90B79 /* MyWalletApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F19F5D2CECB4EB00ACE1B9 /* MyWalletApp.swift */; };
 		58F631DE2EB8CDFA00A90B79 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		58F632092EB8CDFA00A90B79 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 585CF17A2E6E1CE100A5804F /* AppIcon.icon */; };
 		58F6320B2EB8CDFA00A90B79 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = CEE7F3EF2CE1FBCE009D2B34 /* GoogleService-Info.plist */; };
@@ -58,7 +58,7 @@
 		59C000012F81000100ABCD01 /* GramWalletWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 59C000292F81000100ABCD01 /* GramWalletWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		59C000042F81000100ABCD01 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58E2E5572E15210500B90FFD /* SceneDelegate.swift */; };
 		59C000052F81000100ABCD01 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F19F5C2CECB4EB00ACE1B9 /* main.swift */; };
-		59C000062F81000100ABCD01 /* MyTonWalletApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F19F5D2CECB4EB00ACE1B9 /* MyTonWalletApp.swift */; };
+		59C000062F81000100ABCD01 /* MyWalletApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F19F5D2CECB4EB00ACE1B9 /* MyWalletApp.swift */; };
 		59C000072F81000100ABCD01 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		59C000082F81000100ABCD01 /* HomeScreenQuickAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 581C041B2F7131F50021E2E3 /* HomeScreenQuickAction.swift */; };
 		59C0000F2F81000100ABCD01 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 59C000272F81000100ABCD01 /* AppIcon.icon */; };
@@ -88,7 +88,7 @@
 		59C100032FB1000100BEEF01 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 59A4C2E62F4D1001009A1B2C /* Localizable.xcstrings */; };
 		59C100122FB1000100BEEF01 /* WalletCoreTypes in Frameworks */ = {isa = PBXBuildFile; productRef = 59C100142FB1000100BEEF01 /* WalletCoreTypes */; };
 		59C100132FB1000100BEEF01 /* WalletContext in Frameworks */ = {isa = PBXBuildFile; productRef = 59C100152FB1000100BEEF01 /* WalletContext */; };
-		59C200012FB2000100BEEF01 /* MyTonWalletNotificationServiceExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 59C200052FB2000100BEEF01 /* MyTonWalletNotificationServiceExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		59C200012FB2000100BEEF01 /* MyWalletNotificationServiceExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 59C200052FB2000100BEEF01 /* MyWalletNotificationServiceExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		59C200022FB2000100BEEF01 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59C100062FB1000100BEEF01 /* NotificationService.swift */; };
 		59C200032FB2000100BEEF01 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 59A4C2E62F4D1001009A1B2C /* Localizable.xcstrings */; };
 		59C200122FB2000100BEEF01 /* WalletCoreTypes in Frameworks */ = {isa = PBXBuildFile; productRef = 59C200142FB2000100BEEF01 /* WalletCoreTypes */; };
@@ -170,7 +170,7 @@
 		0A3D7D70D6B454EB3FCD3925 /* WalletCoreTypes in Frameworks */ = {isa = PBXBuildFile; productRef = 621F5A4244DD3D45AA6CD334 /* WalletCoreTypes */; };
 		4A3AD854E07B90CFE15307D0 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 59A4C2E62F4D1001009A1B2C /* Localizable.xcstrings */; };
 		B131FBB1637116E92B263C10 /* AirWidgetExtension_Preview.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 3A23B953F860A34F51B53A53 /* AirWidgetExtension_Preview.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		AD0BB56E2A4824C113E0F946 /* MyTonWalletNotificationServiceExtension_Preview.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0D4AE6D87BFC4883C67A2CE8 /* MyTonWalletNotificationServiceExtension_Preview.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AD0BB56E2A4824C113E0F946 /* MyWalletNotificationServiceExtension_Preview.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0D4AE6D87BFC4883C67A2CE8 /* MyWalletNotificationServiceExtension_Preview.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		27CBA9209E4350D4529C3A1C /* FirebaseCrashlytics in Frameworks */ = {isa = PBXBuildFile; productRef = FB3619C41945E4C156541E59 /* FirebaseCrashlytics */; };
 /* End PBXBuildFile section */
 
@@ -201,9 +201,9 @@
 			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 59C2000A2FB2000100BEEF01;
-			remoteInfo = MyTonWalletNotificationServiceExtension;
+			remoteInfo = MyWalletNotificationServiceExtension;
 		};
-		D95850000000000000000007 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = 504EC2FC1FED79650016851F /* Project object */; proxyType = 1; remoteGlobalIDString = 58F631D52EB8CDFA00A90B79; remoteInfo = MyTonWallet_AirOnly; };
+		D95850000000000000000007 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = 504EC2FC1FED79650016851F /* Project object */; proxyType = 1; remoteGlobalIDString = 58F631D52EB8CDFA00A90B79; remoteInfo = MyWallet_AirOnly; };
 		1AC98BF6E7C704FD1603A0F1 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
@@ -216,7 +216,7 @@
 			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 8899BD7C441D1AD668D34564;
-			remoteInfo = MyTonWalletNotificationServiceExtension_Preview;
+			remoteInfo = MyWalletNotificationServiceExtension_Preview;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -258,7 +258,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				582009D62E820AD40010E2B5 /* AirWidgetExtension.appex in Embed Foundation Extensions */,
-				59C200012FB2000100BEEF01 /* MyTonWalletNotificationServiceExtension.appex in Embed Foundation Extensions */,
+				59C200012FB2000100BEEF01 /* MyWalletNotificationServiceExtension.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -302,7 +302,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				B131FBB1637116E92B263C10 /* AirWidgetExtension_Preview.appex in Embed Foundation Extensions */,
-				AD0BB56E2A4824C113E0F946 /* MyTonWalletNotificationServiceExtension_Preview.appex in Embed Foundation Extensions */,
+				AD0BB56E2A4824C113E0F946 /* MyWalletNotificationServiceExtension_Preview.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -321,12 +321,12 @@
 		27CBE7962CAEECD000FB0398 /* SwiftKeychainWrapper.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = SwiftKeychainWrapper.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		27CBE7C82CAF044A00FB0398 /* SwiftKeychainWrapperLib.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = SwiftKeychainWrapperLib.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		27F19F5C2CECB4EB00ACE1B9 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
-		27F19F5D2CECB4EB00ACE1B9 /* MyTonWalletApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyTonWalletApp.swift; sourceTree = "<group>"; };
-		47944749FD2D0A00CA7F241E /* MyTonWallet_Preview.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MyTonWallet_Preview.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		504EC3041FED79650016851F /* MyTonWallet.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MyTonWallet.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		27F19F5D2CECB4EB00ACE1B9 /* MyWalletApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyWalletApp.swift; sourceTree = "<group>"; };
+		47944749FD2D0A00CA7F241E /* MyWallet_Preview.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MyWallet_Preview.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		504EC3041FED79650016851F /* MyWallet.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MyWallet.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		504EC3071FED79650016851F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		579622823A5A8EDC7EE38C44 /* MyTonWallet_Preview.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = MyTonWallet_Preview.entitlements; sourceTree = "<group>"; };
+		579622823A5A8EDC7EE38C44 /* MyWallet_Preview.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = MyWallet_Preview.entitlements; sourceTree = "<group>"; };
 		581C041B2F7131F50021E2E3 /* HomeScreenQuickAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeScreenQuickAction.swift; sourceTree = "<group>"; };
 		581C04212F7138A00021E2E3 /* WalletAppShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletAppShortcuts.swift; sourceTree = "<group>"; };
 		582009A92E820A840010E2B5 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
@@ -351,9 +351,9 @@
 		58B1A72D2E87030400880BB1 /* ChartStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChartStyle.swift; sourceTree = "<group>"; };
 		58B1A72F2E87036900880BB1 /* ActionsStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionsStyle.swift; sourceTree = "<group>"; };
 		58E2E5572E15210500B90FFD /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
-		58F631D42EB8CD8D00A90B79 /* MyTonWallet_AirOnly-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "MyTonWallet_AirOnly-Info.plist"; sourceTree = "<group>"; };
-		58F6322E2EB8CDFA00A90B79 /* MyTonWallet_AirOnly.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MyTonWallet_AirOnly.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		58F632312EB8CE9C00A90B79 /* MyTonWallet_AirOnly.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MyTonWallet_AirOnly.entitlements; sourceTree = "<group>"; };
+		58F631D42EB8CD8D00A90B79 /* MyWallet_AirOnly-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "MyWallet_AirOnly-Info.plist"; sourceTree = "<group>"; };
+		58F6322E2EB8CDFA00A90B79 /* MyWallet_AirOnly.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MyWallet_AirOnly.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		58F632312EB8CE9C00A90B79 /* MyWallet_AirOnly.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MyWallet_AirOnly.entitlements; sourceTree = "<group>"; };
 		59A4C2E62F4D1001009A1B2C /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		59B6E9A12F7B0001001A2B3C /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		59C000252F81000100ABCD01 /* GramWallet.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GramWallet.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -368,13 +368,13 @@
 		59C100062FB1000100BEEF01 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		59C100072FB1000100BEEF01 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		59C100082FB1000100BEEF01 /* GramWalletNotificationServiceExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = GramWalletNotificationServiceExtension.entitlements; sourceTree = "<group>"; };
-		59C200052FB2000100BEEF01 /* MyTonWalletNotificationServiceExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MyTonWalletNotificationServiceExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		59C200082FB2000100BEEF01 /* MyTonWalletNotificationServiceExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MyTonWalletNotificationServiceExtension.entitlements; sourceTree = "<group>"; };
+		59C200052FB2000100BEEF01 /* MyWalletNotificationServiceExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MyWalletNotificationServiceExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		59C200082FB2000100BEEF01 /* MyWalletNotificationServiceExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MyWalletNotificationServiceExtension.entitlements; sourceTree = "<group>"; };
 		59D100062F90000100FACE01 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		59F100102FB0000100CAFE01 /* JS */ = {isa = PBXFileReference; lastKnownFileType = folder; path = JS; sourceTree = "<group>"; };
 		59F100112FB0000100CAFE01 /* JS */ = {isa = PBXFileReference; lastKnownFileType = folder; path = JS; sourceTree = "<group>"; };
-		CAC3D6138B5E7B5AF24B8370 /* MyTonWallet_Preview-Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = "MyTonWallet_Preview-Info.plist"; sourceTree = "<group>"; };
-		CE138AE22AC7209B00BE5802 /* MyTonWallet.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MyTonWallet.entitlements; sourceTree = "<group>"; };
+		CAC3D6138B5E7B5AF24B8370 /* MyWallet_Preview-Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = "MyWallet_Preview-Info.plist"; sourceTree = "<group>"; };
+		CE138AE22AC7209B00BE5802 /* MyWallet.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MyWallet.entitlements; sourceTree = "<group>"; };
 		CEE7F3EF2CE1FBCE009D2B34 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
 		B9C000000000000000000005 /* KeychainTransferTests.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainTransferTests.swift; sourceTree = "<group>";
@@ -399,10 +399,10 @@
 		D95850000000000000000003 /* AppIntentsSearchTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AppIntentsSearchTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3A23B953F860A34F51B53A53 /* AirWidgetExtension_Preview.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AirWidgetExtension_Preview.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		5663045062B6137CBCEAAD3C /* AirWidgetExtension_Preview.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AirWidgetExtension_Preview.entitlements; sourceTree = "<group>"; };
-		0D4AE6D87BFC4883C67A2CE8 /* MyTonWalletNotificationServiceExtension_Preview.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MyTonWalletNotificationServiceExtension_Preview.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		73C3935DEC3982FF8EA9F6D9 /* MyTonWalletNotificationServiceExtension_Preview.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MyTonWalletNotificationServiceExtension_Preview.entitlements; sourceTree = "<group>"; };
-		FE6EB98E31626F33B669A2B7 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "GoogleService-Info.plist"; path = "App/Resources/MyTonWalletPreview/GoogleService-Info.plist"; sourceTree = SOURCE_ROOT; };
-		9B733B273BA94472BA091DA3 /* PreviewAppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = PreviewAppIcon.icon; path = MyTonWalletPreview/PreviewAppIcon.icon; sourceTree = "<group>"; };
+		0D4AE6D87BFC4883C67A2CE8 /* MyWalletNotificationServiceExtension_Preview.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MyWalletNotificationServiceExtension_Preview.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		73C3935DEC3982FF8EA9F6D9 /* MyWalletNotificationServiceExtension_Preview.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MyWalletNotificationServiceExtension_Preview.entitlements; sourceTree = "<group>"; };
+		FE6EB98E31626F33B669A2B7 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "GoogleService-Info.plist"; path = "App/Resources/MyWalletPreview/GoogleService-Info.plist"; sourceTree = SOURCE_ROOT; };
+		9B733B273BA94472BA091DA3 /* PreviewAppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = PreviewAppIcon.icon; path = MyWalletPreview/PreviewAppIcon.icon; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -579,7 +579,7 @@
 		271019712CBE6BA800972D1A /* Resources */ = {
 			isa = PBXGroup;
 			children = (
-				59D100082F90000100FACE01 /* MyTonWallet */,
+				59D100082F90000100FACE01 /* MyWallet */,
 				59D100092F90000100FACE01 /* GramWallet */,
 				9B733B273BA94472BA091DA3 /* PreviewAppIcon.icon */,
 				59A4C2E62F4D1001009A1B2C /* Localizable.xcstrings */,
@@ -591,7 +591,7 @@
 			isa = PBXGroup;
 			children = (
 				27F19F5C2CECB4EB00ACE1B9 /* main.swift */,
-				27F19F5D2CECB4EB00ACE1B9 /* MyTonWalletApp.swift */,
+				27F19F5D2CECB4EB00ACE1B9 /* MyWalletApp.swift */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				58E2E5572E15210500B90FFD /* SceneDelegate.swift */,
 				581C041B2F7131F50021E2E3 /* HomeScreenQuickAction.swift */,
@@ -638,17 +638,17 @@
 				D95850000000000000000003 /* AppIntentsSearchTests.xctest */,
 				B9C000000000000000000007 /* KeychainIntegrationTests.xctest */,
 				B9C000000000000000000014 /* KeychainTestHost.app */,
-				504EC3041FED79650016851F /* MyTonWallet.app */,
+				504EC3041FED79650016851F /* MyWallet.app */,
 				582009C72E820AD20010E2B5 /* AirWidgetExtension.appex */,
-				58F6322E2EB8CDFA00A90B79 /* MyTonWallet_AirOnly.app */,
+				58F6322E2EB8CDFA00A90B79 /* MyWallet_AirOnly.app */,
 				59C000252F81000100ABCD01 /* GramWallet.app */,
 				59C000292F81000100ABCD01 /* GramWalletWidgetExtension.appex */,
 				59C100052FB1000100BEEF01 /* GramWalletNotificationServiceExtension.appex */,
-				59C200052FB2000100BEEF01 /* MyTonWalletNotificationServiceExtension.appex */,
-				47944749FD2D0A00CA7F241E /* MyTonWallet_Preview.app */,
+				59C200052FB2000100BEEF01 /* MyWalletNotificationServiceExtension.appex */,
+				47944749FD2D0A00CA7F241E /* MyWallet_Preview.app */,
 				A11AB0000000000000000002 /* MyLab.app */,
 				3A23B953F860A34F51B53A53 /* AirWidgetExtension_Preview.appex */,
-				0D4AE6D87BFC4883C67A2CE8 /* MyTonWalletNotificationServiceExtension_Preview.appex */,
+				0D4AE6D87BFC4883C67A2CE8 /* MyWalletNotificationServiceExtension_Preview.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -708,15 +708,15 @@
 			isa = PBXGroup;
 			children = (
 				582009EE2E822C860010E2B5 /* AirWidgetExtension.entitlements */,
-				CE138AE22AC7209B00BE5802 /* MyTonWallet.entitlements */,
-				58F632312EB8CE9C00A90B79 /* MyTonWallet_AirOnly.entitlements */,
+				CE138AE22AC7209B00BE5802 /* MyWallet.entitlements */,
+				58F632312EB8CE9C00A90B79 /* MyWallet_AirOnly.entitlements */,
 				59C000282F81000100ABCD01 /* GramWallet.entitlements */,
 				59C0002A2F81000100ABCD01 /* GramWalletWidgetExtension.entitlements */,
 				59C100082FB1000100BEEF01 /* GramWalletNotificationServiceExtension.entitlements */,
-				59C200082FB2000100BEEF01 /* MyTonWalletNotificationServiceExtension.entitlements */,
-				579622823A5A8EDC7EE38C44 /* MyTonWallet_Preview.entitlements */,
+				59C200082FB2000100BEEF01 /* MyWalletNotificationServiceExtension.entitlements */,
+				579622823A5A8EDC7EE38C44 /* MyWallet_Preview.entitlements */,
 				5663045062B6137CBCEAAD3C /* AirWidgetExtension_Preview.entitlements */,
-				73C3935DEC3982FF8EA9F6D9 /* MyTonWalletNotificationServiceExtension_Preview.entitlements */,
+				73C3935DEC3982FF8EA9F6D9 /* MyWalletNotificationServiceExtension_Preview.entitlements */,
 			);
 			path = Entitlements;
 			sourceTree = "<group>";
@@ -730,7 +730,7 @@
 			path = NotificationServiceExtension;
 			sourceTree = "<group>";
 		};
-		59D100082F90000100FACE01 /* MyTonWallet */ = {
+		59D100082F90000100FACE01 /* MyWallet */ = {
 			isa = PBXGroup;
 			children = (
 				59F100102FB0000100CAFE01 /* JS */,
@@ -738,10 +738,10 @@
 				585CF17A2E6E1CE100A5804F /* AppIcon.icon */,
 				CEE7F3EF2CE1FBCE009D2B34 /* GoogleService-Info.plist */,
 				504EC3131FED79650016851F /* Info.plist */,
-				58F631D42EB8CD8D00A90B79 /* MyTonWallet_AirOnly-Info.plist */,
-				CAC3D6138B5E7B5AF24B8370 /* MyTonWallet_Preview-Info.plist */,
+				58F631D42EB8CD8D00A90B79 /* MyWallet_AirOnly-Info.plist */,
+				CAC3D6138B5E7B5AF24B8370 /* MyWallet_Preview-Info.plist */,
 			);
-			path = MyTonWallet;
+			path = MyWallet;
 			sourceTree = "<group>";
 		};
 		59D100092F90000100FACE01 /* GramWallet */ = {
@@ -791,9 +791,9 @@
 			productReference = A11AB0000000000000000002 /* MyLab.app */;
 			productType = "com.apple.product-type.application";
 		};
-		504EC3031FED79650016851F /* MyTonWallet */ = {
+		504EC3031FED79650016851F /* MyWallet */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 504EC3161FED79650016851F /* Build configuration list for PBXNativeTarget "MyTonWallet" */;
+			buildConfigurationList = 504EC3161FED79650016851F /* Build configuration list for PBXNativeTarget "MyWallet" */;
 			buildPhases = (
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
@@ -807,7 +807,7 @@
 				582009D52E820AD40010E2B5 /* PBXTargetDependency */,
 				59C2000E2FB2000100BEEF01 /* PBXTargetDependency */,
 			);
-			name = MyTonWallet;
+			name = MyWallet;
 			packageProductDependencies = (
 				5864B2EC2F6C04B00083626C /* AirAsFramework */,
 				59E0000A2FA0000100BEEF01 /* WalletResources */,
@@ -816,7 +816,7 @@
 				59F100162FB0000100C0FF01 /* FirebaseCrashlytics */,
 			);
 			productName = App;
-			productReference = 504EC3041FED79650016851F /* MyTonWallet.app */;
+			productReference = 504EC3041FED79650016851F /* MyWallet.app */;
 			productType = "com.apple.product-type.application";
 		};
 		582009C62E820AD20010E2B5 /* AirWidgetExtension */ = {
@@ -844,9 +844,9 @@
 			productReference = 582009C72E820AD20010E2B5 /* AirWidgetExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
-		58F631D52EB8CDFA00A90B79 /* MyTonWallet_AirOnly */ = {
+		58F631D52EB8CDFA00A90B79 /* MyWallet_AirOnly */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 58F6322B2EB8CDFA00A90B79 /* Build configuration list for PBXNativeTarget "MyTonWallet_AirOnly" */;
+			buildConfigurationList = 58F6322B2EB8CDFA00A90B79 /* Build configuration list for PBXNativeTarget "MyWallet_AirOnly" */;
 			buildPhases = (
 				58F631D92EB8CDFA00A90B79 /* Sources */,
 				58F631E12EB8CDFA00A90B79 /* Frameworks */,
@@ -857,7 +857,7 @@
 			);
 			dependencies = (
 			);
-			name = MyTonWallet_AirOnly;
+			name = MyWallet_AirOnly;
 			packageProductDependencies = (
 				5864B2E82F6C049D0083626C /* AirAsFramework */,
 				59E0000C2FA0000100BEEF01 /* WalletResources */,
@@ -865,7 +865,7 @@
 				238EDAED8A39AE9B0BC5976B /* FirebaseMessaging */,
 			);
 			productName = App;
-			productReference = 58F6322E2EB8CDFA00A90B79 /* MyTonWallet_AirOnly.app */;
+			productReference = 58F6322E2EB8CDFA00A90B79 /* MyWallet_AirOnly.app */;
 			productType = "com.apple.product-type.application";
 		};
 		59C000332F81000100ABCD01 /* GramWallet */ = {
@@ -942,9 +942,9 @@
 			productReference = 59C100052FB1000100BEEF01 /* GramWalletNotificationServiceExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
-		59C2000A2FB2000100BEEF01 /* MyTonWalletNotificationServiceExtension */ = {
+		59C2000A2FB2000100BEEF01 /* MyWalletNotificationServiceExtension */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 59C200112FB2000100BEEF01 /* Build configuration list for PBXNativeTarget "MyTonWalletNotificationServiceExtension" */;
+			buildConfigurationList = 59C200112FB2000100BEEF01 /* Build configuration list for PBXNativeTarget "MyWalletNotificationServiceExtension" */;
 			buildPhases = (
 				59C2000D2FB2000100BEEF01 /* Sources */,
 				59C2000C2FB2000100BEEF01 /* Frameworks */,
@@ -954,18 +954,18 @@
 			);
 			dependencies = (
 			);
-			name = MyTonWalletNotificationServiceExtension;
+			name = MyWalletNotificationServiceExtension;
 			packageProductDependencies = (
 				59C200142FB2000100BEEF01 /* WalletCoreTypes */,
 				59C200152FB2000100BEEF01 /* WalletContext */,
 			);
-			productName = MyTonWalletNotificationServiceExtension;
-			productReference = 59C200052FB2000100BEEF01 /* MyTonWalletNotificationServiceExtension.appex */;
+			productName = MyWalletNotificationServiceExtension;
+			productReference = 59C200052FB2000100BEEF01 /* MyWalletNotificationServiceExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
-		7388E62D305CB72073B797EA /* MyTonWallet_Preview */ = {
+		7388E62D305CB72073B797EA /* MyWallet_Preview */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = E7E6A44CCDF5260ACDE65F97 /* Build configuration list for PBXNativeTarget "MyTonWallet_Preview" */;
+			buildConfigurationList = E7E6A44CCDF5260ACDE65F97 /* Build configuration list for PBXNativeTarget "MyWallet_Preview" */;
 			buildPhases = (
 				4A9ADD0EA4262D6167811F4D /* Sources */,
 				DAB051B80AFAD29AE0FE9976 /* Frameworks */,
@@ -979,7 +979,7 @@
 				96AA7DED6703F1A02F0AE213 /* PBXTargetDependency */,
 				504E978BDC039E3BB1F1DED2 /* PBXTargetDependency */,
 			);
-			name = MyTonWallet_Preview;
+			name = MyWallet_Preview;
 			packageProductDependencies = (
 				753F88850EDD2EDED1236C11 /* AirAsFramework */,
 				59E0000E2FA0000100BEEF01 /* WalletResources */,
@@ -987,8 +987,8 @@
 				59F100152FB0000100C0FF03 /* FirebaseMessaging */,
 				FB3619C41945E4C156541E59 /* FirebaseCrashlytics */,
 			);
-			productName = MyTonWallet_Preview;
-			productReference = 47944749FD2D0A00CA7F241E /* MyTonWallet_Preview.app */;
+			productName = MyWallet_Preview;
+			productReference = 47944749FD2D0A00CA7F241E /* MyWallet_Preview.app */;
 			productType = "com.apple.product-type.application";
 		};
 		B9C00000000000000000000B /* KeychainIntegrationTests */ = {
@@ -1050,9 +1050,9 @@
 			productReference = 3A23B953F860A34F51B53A53 /* AirWidgetExtension_Preview.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
-		8899BD7C441D1AD668D34564 /* MyTonWalletNotificationServiceExtension_Preview */ = {
+		8899BD7C441D1AD668D34564 /* MyWalletNotificationServiceExtension_Preview */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 108F1EBEA36257A6540839EA /* Build configuration list for PBXNativeTarget "MyTonWalletNotificationServiceExtension_Preview" */;
+			buildConfigurationList = 108F1EBEA36257A6540839EA /* Build configuration list for PBXNativeTarget "MyWalletNotificationServiceExtension_Preview" */;
 			buildPhases = (
 				F8A349812CF167236CBD115A /* Sources */,
 				80C2739EBE5B1FDC24FD416B /* Frameworks */,
@@ -1062,13 +1062,13 @@
 			);
 			dependencies = (
 			);
-			name = MyTonWalletNotificationServiceExtension_Preview;
+			name = MyWalletNotificationServiceExtension_Preview;
 			packageProductDependencies = (
 				621F5A4244DD3D45AA6CD334 /* WalletCoreTypes */,
 				E648045615F744FD6CFDE311 /* WalletContext */,
 			);
-			productName = MyTonWalletNotificationServiceExtension_Preview;
-			productReference = 0D4AE6D87BFC4883C67A2CE8 /* MyTonWalletNotificationServiceExtension_Preview.appex */;
+			productName = MyWalletNotificationServiceExtension_Preview;
+			productReference = 0D4AE6D87BFC4883C67A2CE8 /* MyWalletNotificationServiceExtension_Preview.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
@@ -1137,17 +1137,17 @@
 				D95850000000000000000009 /* AppIntentsSearchTests */,
 				B9C000000000000000000017 /* KeychainTestHost */,
 				B9C00000000000000000000B /* KeychainIntegrationTests */,
-				504EC3031FED79650016851F /* MyTonWallet */,
-				58F631D52EB8CDFA00A90B79 /* MyTonWallet_AirOnly */,
+				504EC3031FED79650016851F /* MyWallet */,
+				58F631D52EB8CDFA00A90B79 /* MyWallet_AirOnly */,
 				582009C62E820AD20010E2B5 /* AirWidgetExtension */,
 				59C000332F81000100ABCD01 /* GramWallet */,
 				59C000342F81000100ABCD01 /* GramWalletWidgetExtension */,
 				59C1000A2FB1000100BEEF01 /* GramWalletNotificationServiceExtension */,
-				59C2000A2FB2000100BEEF01 /* MyTonWalletNotificationServiceExtension */,
-				7388E62D305CB72073B797EA /* MyTonWallet_Preview */,
+				59C2000A2FB2000100BEEF01 /* MyWalletNotificationServiceExtension */,
+				7388E62D305CB72073B797EA /* MyWallet_Preview */,
 				A11AB0000000000000000001 /* MyLab */,
 				B3F13F86E58E7B7A7DE70286 /* AirWidgetExtension_Preview */,
-				8899BD7C441D1AD668D34564 /* MyTonWalletNotificationServiceExtension_Preview */,
+				8899BD7C441D1AD668D34564 /* MyWalletNotificationServiceExtension_Preview */,
 			);
 		};
 /* End PBXProject section */
@@ -1282,7 +1282,7 @@
 			files = (
 				65C5B0BAE3D9A00A06DDBF32 /* SceneDelegate.swift in Sources */,
 				BBBE0A7A3FE5AE7B3AEF04AE /* main.swift in Sources */,
-				210369CA9C0F830790249E00 /* MyTonWalletApp.swift in Sources */,
+				210369CA9C0F830790249E00 /* MyWalletApp.swift in Sources */,
 				74CBF4B1480ADEF6F8B6CE71 /* AppDelegate.swift in Sources */,
 				A95570473A46014B40615A92 /* HomeScreenQuickAction.swift in Sources */,
 				581C04262F7138A00021E2E3 /* WalletAppShortcuts.swift in Sources */,
@@ -1295,7 +1295,7 @@
 			files = (
 				58E2E5582E15210500B90FFD /* SceneDelegate.swift in Sources */,
 				27F19F5E2CECB4EB00ACE1B9 /* main.swift in Sources */,
-				27F19F5F2CECB4EB00ACE1B9 /* MyTonWalletApp.swift in Sources */,
+				27F19F5F2CECB4EB00ACE1B9 /* MyWalletApp.swift in Sources */,
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				581C041C2F7131F50021E2E3 /* HomeScreenQuickAction.swift in Sources */,
 				581C04222F7138A00021E2E3 /* WalletAppShortcuts.swift in Sources */,
@@ -1328,7 +1328,7 @@
 			files = (
 				58F631DB2EB8CDFA00A90B79 /* SceneDelegate.swift in Sources */,
 				58F631DC2EB8CDFA00A90B79 /* main.swift in Sources */,
-				58F631DD2EB8CDFA00A90B79 /* MyTonWalletApp.swift in Sources */,
+				58F631DD2EB8CDFA00A90B79 /* MyWalletApp.swift in Sources */,
 				58F631DE2EB8CDFA00A90B79 /* AppDelegate.swift in Sources */,
 				581C041E2F7131F50021E2E3 /* HomeScreenQuickAction.swift in Sources */,
 				581C04242F7138A00021E2E3 /* WalletAppShortcuts.swift in Sources */,
@@ -1341,7 +1341,7 @@
 			files = (
 				59C000042F81000100ABCD01 /* SceneDelegate.swift in Sources */,
 				59C000052F81000100ABCD01 /* main.swift in Sources */,
-				59C000062F81000100ABCD01 /* MyTonWalletApp.swift in Sources */,
+				59C000062F81000100ABCD01 /* MyWalletApp.swift in Sources */,
 				59C000072F81000100ABCD01 /* AppDelegate.swift in Sources */,
 				59C000082F81000100ABCD01 /* HomeScreenQuickAction.swift in Sources */,
 				581C04252F7138A00021E2E3 /* WalletAppShortcuts.swift in Sources */,
@@ -1441,13 +1441,13 @@
 		};
 		59C2000E2FB2000100BEEF01 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = 59C2000A2FB2000100BEEF01 /* MyTonWalletNotificationServiceExtension */;
+			target = 59C2000A2FB2000100BEEF01 /* MyWalletNotificationServiceExtension */;
 			targetProxy = 59C200042FB2000100BEEF01 /* PBXContainerItemProxy */;
 		};
 		B9C00000000000000000000D /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency; target = B9C000000000000000000017 /* KeychainTestHost */;
 		};
-		D95850000000000000000008 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 58F631D52EB8CDFA00A90B79 /* MyTonWallet_AirOnly */; targetProxy = D95850000000000000000007 /* PBXContainerItemProxy */; };
+		D95850000000000000000008 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 58F631D52EB8CDFA00A90B79 /* MyWallet_AirOnly */; targetProxy = D95850000000000000000007 /* PBXContainerItemProxy */; };
 		96AA7DED6703F1A02F0AE213 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = B3F13F86E58E7B7A7DE70286 /* AirWidgetExtension_Preview */;
@@ -1455,7 +1455,7 @@
 		};
 		504E978BDC039E3BB1F1DED2 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = 8899BD7C441D1AD668D34564 /* MyTonWalletNotificationServiceExtension_Preview */;
+			target = 8899BD7C441D1AD668D34564 /* MyWalletNotificationServiceExtension_Preview */;
 			targetProxy = 35B963654903156A3358F799 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
@@ -1511,12 +1511,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = PreviewAppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
-				CODE_SIGN_ENTITLEMENTS = Entitlements/MyTonWallet_Preview.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Entitlements/MyWallet_Preview.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3517;
 				DEVELOPMENT_TEAM = Y54Z4K69Z9;
-				INFOPLIST_FILE = App/Resources/MyTonWallet/MyTonWallet_Preview-Info.plist;
+				INFOPLIST_FILE = App/Resources/MyWallet/MyWallet_Preview-Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1659,12 +1659,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
-				CODE_SIGN_ENTITLEMENTS = Entitlements/MyTonWallet.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Entitlements/MyWallet.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3517;
 				DEVELOPMENT_TEAM = Y54Z4K69Z9;
-				INFOPLIST_FILE = App/Resources/MyTonWallet/Info.plist;
+				INFOPLIST_FILE = App/Resources/MyWallet/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1690,13 +1690,13 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
-				CODE_SIGN_ENTITLEMENTS = Entitlements/MyTonWallet.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Entitlements/MyWallet.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3517;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = Y54Z4K69Z9;
-				INFOPLIST_FILE = App/Resources/MyTonWallet/Info.plist;
+				INFOPLIST_FILE = App/Resources/MyWallet/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1809,12 +1809,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
-				CODE_SIGN_ENTITLEMENTS = Entitlements/MyTonWallet_AirOnly.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Entitlements/MyWallet_AirOnly.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3517;
 				DEVELOPMENT_TEAM = Y54Z4K69Z9;
-				INFOPLIST_FILE = "App/Resources/MyTonWallet/MyTonWallet_AirOnly-Info.plist";
+				INFOPLIST_FILE = "App/Resources/MyWallet/MyWallet_AirOnly-Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1840,12 +1840,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
-				CODE_SIGN_ENTITLEMENTS = Entitlements/MyTonWallet_AirOnly.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Entitlements/MyWallet_AirOnly.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3517;
 				DEVELOPMENT_TEAM = Y54Z4K69Z9;
-				INFOPLIST_FILE = "App/Resources/MyTonWallet/MyTonWallet_AirOnly-Info.plist";
+				INFOPLIST_FILE = "App/Resources/MyWallet/MyWallet_AirOnly-Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1891,7 +1891,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = io.gramwallet.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG GRAM_WALLET";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG GRAMWALLET";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -1923,7 +1923,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = io.gramwallet.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = GRAM_WALLET;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = GRAMWALLET;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -1965,7 +1965,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG GRAM_WALLET $(inherited)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG GRAMWALLET $(inherited)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
@@ -2008,7 +2008,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "GRAM_WALLET $(inherited)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "GRAMWALLET $(inherited)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
@@ -2050,7 +2050,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG GRAM_WALLET $(inherited)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG GRAMWALLET $(inherited)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -2088,7 +2088,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "GRAM_WALLET $(inherited)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "GRAMWALLET $(inherited)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -2101,7 +2101,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
 				CLANG_ENABLE_OBJC_WEAK = YES;
-				CODE_SIGN_ENTITLEMENTS = Entitlements/MyTonWalletNotificationServiceExtension.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Entitlements/MyWalletNotificationServiceExtension.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3517;
@@ -2141,7 +2141,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
 				CLANG_ENABLE_OBJC_WEAK = YES;
-				CODE_SIGN_ENTITLEMENTS = Entitlements/MyTonWalletNotificationServiceExtension.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Entitlements/MyWalletNotificationServiceExtension.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3517;
@@ -2178,13 +2178,13 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = PreviewAppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
-				CODE_SIGN_ENTITLEMENTS = Entitlements/MyTonWallet_Preview.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Entitlements/MyWallet_Preview.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3517;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = Y54Z4K69Z9;
-				INFOPLIST_FILE = App/Resources/MyTonWallet/MyTonWallet_Preview-Info.plist;
+				INFOPLIST_FILE = App/Resources/MyWallet/MyWallet_Preview-Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -2296,7 +2296,7 @@
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = MyTonWallet_AirOnly;
+				TEST_TARGET_NAME = MyWallet_AirOnly;
 			};
 			name = Debug;
 		};
@@ -2313,7 +2313,7 @@
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = MyTonWallet_AirOnly;
+				TEST_TARGET_NAME = MyWallet_AirOnly;
 			};
 			name = Release;
 		};
@@ -2410,7 +2410,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
 				CLANG_ENABLE_OBJC_WEAK = YES;
-				CODE_SIGN_ENTITLEMENTS = Entitlements/MyTonWalletNotificationServiceExtension_Preview.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Entitlements/MyWalletNotificationServiceExtension_Preview.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3517;
@@ -2450,7 +2450,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
 				CLANG_ENABLE_OBJC_WEAK = YES;
-				CODE_SIGN_ENTITLEMENTS = Entitlements/MyTonWalletNotificationServiceExtension_Preview.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Entitlements/MyWalletNotificationServiceExtension_Preview.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 3517;
@@ -2503,7 +2503,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		504EC3161FED79650016851F /* Build configuration list for PBXNativeTarget "MyTonWallet" */ = {
+		504EC3161FED79650016851F /* Build configuration list for PBXNativeTarget "MyWallet" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				504EC3171FED79650016851F /* Debug */,
@@ -2521,7 +2521,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		58F6322B2EB8CDFA00A90B79 /* Build configuration list for PBXNativeTarget "MyTonWallet_AirOnly" */ = {
+		58F6322B2EB8CDFA00A90B79 /* Build configuration list for PBXNativeTarget "MyWallet_AirOnly" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				58F6322C2EB8CDFA00A90B79 /* Debug */,
@@ -2557,7 +2557,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		59C200112FB2000100BEEF01 /* Build configuration list for PBXNativeTarget "MyTonWalletNotificationServiceExtension" */ = {
+		59C200112FB2000100BEEF01 /* Build configuration list for PBXNativeTarget "MyWalletNotificationServiceExtension" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				59C2000F2FB2000100BEEF01 /* Debug */,
@@ -2566,7 +2566,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		E7E6A44CCDF5260ACDE65F97 /* Build configuration list for PBXNativeTarget "MyTonWallet_Preview" */ = {
+		E7E6A44CCDF5260ACDE65F97 /* Build configuration list for PBXNativeTarget "MyWallet_Preview" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				194F61494DCC08445F401170 /* Release */,
@@ -2595,7 +2595,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		108F1EBEA36257A6540839EA /* Build configuration list for PBXNativeTarget "MyTonWalletNotificationServiceExtension_Preview" */ = {
+		108F1EBEA36257A6540839EA /* Build configuration list for PBXNativeTarget "MyWalletNotificationServiceExtension_Preview" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				579D6A1DEA29513A857CA7D4 /* Debug */,

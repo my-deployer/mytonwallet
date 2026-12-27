@@ -1,6 +1,6 @@
 import type { DeveloperSettingsOverrideValue, GlobalState, ProviderTerms } from '../types';
 
-import { ANIMATION_LEVEL_MIN, IS_GRAM_WALLET } from '../../config';
+import { ANIMATION_LEVEL_MIN, IS_GRAMWALLET } from '../../config';
 import { getProviderTermsVersion } from '../helpers/providerTerms';
 
 function selectOverriddenValue<Value>(
@@ -44,7 +44,7 @@ export function selectIsGaslessPreferred(global: GlobalState) {
 
 // Gram Wallet always shows the 3D diamond for GRAM, other builds only after the developer override
 export function selectIsGramDiamondEnabled(global: GlobalState) {
-  return IS_GRAM_WALLET || Boolean(selectDeveloperSettingsOverrides(global)?.isGramDiamondEnabled);
+  return IS_GRAMWALLET || Boolean(selectDeveloperSettingsOverrides(global)?.isGramDiamondEnabled);
 }
 
 /**
@@ -54,6 +54,13 @@ export function selectIsGramDiamondEnabled(global: GlobalState) {
 export function selectIs3dCardDisabled(global: GlobalState) {
   return Boolean(global.settings.is3dCardDisabled)
     || global.settings.animationLevel === ANIMATION_LEVEL_MIN;
+}
+
+const DEFAULT_HOME_ACTIVITY_PREVIEW_LIMIT = 5;
+
+/** How many of the newest activities Activity shows on Home in the portrait layout */
+export function selectHomeActivityPreviewLimit(global: GlobalState) {
+  return global.settings.homeActivityPreviewLimit ?? DEFAULT_HOME_ACTIVITY_PREVIEW_LIMIT;
 }
 
 export function selectAreProviderTermsAccepted(global: GlobalState, terms: ProviderTerms = 'thirdPartyProviders') {

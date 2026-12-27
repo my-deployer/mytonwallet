@@ -45,6 +45,12 @@
   inset-inline-end: 1rem;
 }
 
+.buttonCentered {
+  inset-inline: 0;
+  max-width: 100%;
+  margin-inline: auto;
+}
+
 .hidden {
   pointer-events: none;
   visibility: hidden;

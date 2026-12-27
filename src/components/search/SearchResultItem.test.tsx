@@ -8,7 +8,6 @@ import type { SearchResult } from './types';
 
 import { WHOLE_PART_DELIMITER } from '../../config';
 import { pause } from '../../util/schedulers';
-import { formatPerpsMoney } from '../futures/helpers/formatPerps';
 
 import SearchResultItem from './SearchResultItem';
 
@@ -26,7 +25,8 @@ const BTC_MARKET = {
   symbol: 'BTC',
   displayName: 'Bitcoin',
   chain: 'hyperliquid',
-  context: { markPx: '64000' },
+  szDecimals: 5,
+  context: { markPx: '64000.18' },
 } as ApiPerpsMarketAsset;
 
 const USD: PerpsCurrency = { code: 'USD', rate: '1' };
@@ -86,6 +86,37 @@ describe('SearchResultItem of a token', () => {
   });
 });
 
+describe('SearchResultItem of a typed address', () => {
+  const address = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
+
+  it('names the chain of a token found by its contract address', async () => {
+    await renderResult({ kind: 'token', token: CHEAP_TOKEN });
+    expect(root.textContent).not.toContain('TON');
+
+    await renderResult({ kind: 'token', token: CHEAP_TOKEN, isAtAddress: true });
+    expect(root.textContent).toContain('TON · $0.5');
+  });
+
+  it('names every chain of a wallet that several share', async () => {
+    await renderResult({ kind: 'externalWallet', chains: ['ethereum', 'base'], address });
+
+    expect(root.textContent).toContain('Ethereum, Base');
+  });
+
+  it('offers to repeat a failed lookup', async () => {
+    const onOpen = jest.fn();
+    const result: SearchResult = { kind: 'retryLookup', target: 'token' };
+    TeactDOM.render(
+      <SearchResultItem id="row" result={result} baseCurrency="USD" perpsCurrency={USD} onOpen={onOpen} />, root,
+    );
+    await pause(RENDER_DELAY_MS);
+
+    expect(root.textContent).toBe('Failed to LoadRetry');
+    root.querySelector<HTMLElement>('[role="option"]')!.click();
+    expect(onOpen).toHaveBeenCalledWith(result);
+  });
+});
+
 describe('SearchResultItem of a Futures market', () => {
   function render(position?: ApiPerpsAccountPosition) {
     return renderResult({ kind: 'futuresMarket', asset: BTC_MARKET, position });
@@ -101,7 +132,7 @@ describe('SearchResultItem of a Futures market', () => {
   it('shows the name, the mark price and the ticker of a market without a position', async () => {
     await render();
 
-    expect(getParts()).toEqual({ text: `Bitcoin${formatPerpsMoney('64000', USD)}`, end: 'BTC' });
+    expect(getParts()).toEqual({ text: `Bitcoin$64${WHOLE_PART_DELIMITER}000`, end: 'BTC' });
   });
 
   it.each([
@@ -110,7 +141,8 @@ describe('SearchResultItem of a Futures market', () => {
   ] as const)('shows the side, the leverage and the value of a %s position', async (side, leverage, label) => {
     await render(makePosition(side, leverage));
 
-    expect(getParts().end).toBe(`${label}$1${WHOLE_PART_DELIMITER}251`);
+    // The value reads as on the position's screen: up to two fraction digits, cut down
+    expect(getParts().end).toBe(`${label}$1${WHOLE_PART_DELIMITER}250.5`);
   });
 });
 

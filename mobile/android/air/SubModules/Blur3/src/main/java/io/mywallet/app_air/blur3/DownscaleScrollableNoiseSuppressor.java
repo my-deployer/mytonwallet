@@ -117,8 +117,11 @@ public class DownscaleScrollableNoiseSuppressor {
     public class DownscaledRenderNode {
         private final RenderNode renderNodeOriginalWithOffset = new RenderNode(null);
         private final RenderNode[] renderNodeDownsampled;
+        // The finished picture of each downsampled node, see `setShared`
+        private final RenderNode[] renderNodeFinished;
         private final RenderNode[] renderNodeRestored;
         private final boolean simpleMode;
+        private boolean isShared;
 
         private int scaleX, scaleY;
         private float scrollX, scrollY;
@@ -129,8 +132,10 @@ public class DownscaleScrollableNoiseSuppressor {
 
         public DownscaledRenderNode(String name, int subeffects, boolean simpleModeNotAllowed) {
             renderNodeDownsampled = new RenderNode[1 + subeffects];
+            renderNodeFinished = new RenderNode[1 + subeffects];
             for (int a = 0; a < (subeffects + 1); a++) {
                 renderNodeDownsampled[a] = new RenderNode(name + "_down_" + subeffects);
+                renderNodeFinished[a] = new RenderNode(name + "_finished_" + subeffects);
             }
             if (subeffects > 0 || simpleModeNotAllowed) {
                 renderNodeRestored = new RenderNode[1 + subeffects];
@@ -142,6 +147,20 @@ public class DownscaleScrollableNoiseSuppressor {
             }
             simpleMode = renderNodeRestored == renderNodeDownsampled;
             scaleX = scaleY = 1;
+        }
+
+        /**
+         * Several drawables over one part each show their own piece of it, and a node runs its effect again for every
+         * piece. A shared part keeps the finished picture in a layer, so that its effect runs once.
+         */
+        public void setShared(boolean isShared) {
+            if (this.isShared == isShared) {
+                return;
+            }
+            this.isShared = isShared;
+            for (RenderNode renderNode : renderNodeFinished) {
+                renderNode.setUseCompositingLayer(isShared, null);
+            }
         }
 
         public void setPrimaryEffect(RenderEffect renderEffect) {
@@ -239,10 +258,15 @@ public class DownscaleScrollableNoiseSuppressor {
                     renderNodeDownsampled[a].setPivotX(0);
                     renderNodeDownsampled[a].setPivotY(0);
                 } else {
+                    renderNodeFinished[a].setPosition(0, 0, downsampledWidth, downsampledHeight);
+                    canvas = renderNodeFinished[a].beginRecording(downsampledWidth, downsampledHeight);
+                    canvas.drawRenderNode(renderNodeDownsampled[a]);
+                    renderNodeFinished[a].endRecording();
+
                     renderNodeRestored[a].setPosition(0, 0, originalWidth * k, originalHeight * k);
                     canvas = renderNodeRestored[a].beginRecording(originalWidth * k, originalHeight * k);
                     canvas.scale(scaleRevX, scaleRevY);
-                    canvas.drawRenderNode(renderNodeDownsampled[a]);
+                    canvas.drawRenderNode(renderNodeFinished[a]);
                     renderNodeRestored[a].endRecording();
                 }
             }
@@ -466,6 +490,14 @@ public class DownscaleScrollableNoiseSuppressor {
             this.position.bottom = roundUp(position.bottom, 16);
         }
 
+        /**
+         * In glass mode, only the weak blur gets a layer. The strong one mostly has a single drawable, so a layer would
+         * save nothing, and it would keep the old blur around a small change: a layer redraws only what changed.
+         */
+        private void setShared(boolean isShared) {
+            (renderNodesForGlass != null ? renderNodesForGlass : renderNodesForBlur).setShared(isShared);
+        }
+
         public void invalidate() {
             if (renderNodesForGlass != null) {
                 renderNodesForGlass.invalidateRenderNodes(renderNode);
@@ -505,6 +537,11 @@ public class DownscaleScrollableNoiseSuppressor {
         for (int a = 0; a < rectRenderNodesCount; a++) {
             rectRenderNodes.get(a).setPosition(positions.get(a));
         }
+    }
+
+    /** Tells whether several drawables show the part, each its own piece of it */
+    public void setPartShared(int index, boolean isShared) {
+        rectRenderNodes.get(index).setShared(isShared);
     }
 
     private int recordingIndex;

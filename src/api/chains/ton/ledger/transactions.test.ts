@@ -1,5 +1,5 @@
 import { DeviceModelId } from '@ledgerhq/devices';
-import { Address, beginCell, Cell, internal, SendMode } from '@ton/core';
+import { Address, beginCell, Cell, comment as buildComment, internal, SendMode } from '@ton/core';
 import type { TonPayloadFormat } from '@ton-community/ton-ledger';
 import nacl from 'tweetnacl';
 
@@ -8,6 +8,7 @@ import type { ApiTonWalletVersion, PreparedTransactionToSign, TokenTransferBodyP
 import { DEFAULT_WALLET_VERSION, TON_TSUSDE } from '../../../../config';
 import { logDebug, logDebugError } from '../../../../util/logs';
 import { randomBytes } from '../../../../util/random';
+import { buildTokenTransferBody } from '../util';
 import { encryptMessageComment } from '../util/encryption';
 import {
   buildJettonClaimPayload,
@@ -15,9 +16,6 @@ import {
   buildLiquidStakingDepositBody,
   buildLiquidStakingWithdrawBody,
   buildLiquidStakingWithdrawCustomPayload,
-  buildTokenTransferBody,
-  commentToBytes,
-  packBytesAsSnakeCell,
   packBytesAsSnakeForEncryptedData,
   resolveTokenWallet,
 } from '../util/tonCore';
@@ -343,7 +341,7 @@ describe('tonPayloadToLedgerPayload', () => {
     comment: () => {
       const comment = 'Hello, world';
       return {
-        tonPayload: packBytesAsSnakeCell(commentToBytes(comment)),
+        tonPayload: buildComment(comment),
         ledgerPayload: {
           type: 'comment',
           text: comment,
@@ -352,7 +350,7 @@ describe('tonPayloadToLedgerPayload', () => {
     },
 
     'Ledger-invalid comment': {
-      tonPayload: packBytesAsSnakeCell(commentToBytes('😎👍')),
+      tonPayload: buildComment('😎👍'),
       ledgerPayload: 'unsafe',
     },
 
@@ -389,7 +387,7 @@ describe('tonPayloadToLedgerPayload', () => {
     },
 
     'NFT with payload': () => {
-      const payload = packBytesAsSnakeCell(commentToBytes('Hello, world'));
+      const payload = buildComment('Hello, world');
       const forwardAmount = 20n;
       return {
         tonPayload: buildNftTransferPayload({

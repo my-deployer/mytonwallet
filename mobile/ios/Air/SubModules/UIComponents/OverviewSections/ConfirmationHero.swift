@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import WalletContext
 import WalletCore
 
@@ -19,6 +20,10 @@ extension EnvironmentValues {
     @Entry public var confirmationAssetIndex = 0
 }
 
+/// Draws an asset of a confirmation's header alone, from the view the header is in and the asset's frame in it; nil if it
+/// can't, as for an NFT whose picture hasn't come
+public typealias ConfirmationAssetPicture = @MainActor (_ header: UIView, _ frame: CGRect) -> UIImage?
+
 /// The assets of a confirmation's header on their way into the toast after the action, as Telegram's gift flies from its
 /// sheet into the chat: where each stands in the header, and whether they have left it, copies of them flying on in their
 /// place
@@ -34,6 +39,13 @@ public final class ConfirmationAssetFlight: ObservableObject {
     /// What stands on an asset without spinning with it, such as a position's leverage, which flies off with it and fades
     /// on the way, by the asset's place
     public fileprivate(set) var attachments: [Int: CGRect] = [:]
+    /// How many times each asset turns, by its place: a coin three times, an NFT once
+    public fileprivate(set) var turns: [Int: Double] = [:]
+    /// Each asset's picture alone by its place, as a row of overlapping assets has one for each, so that it can turn as
+    /// a solid without the asset over it, which a picture of the header would cut it by
+    public fileprivate(set) var pictures: [Int: ConfirmationAssetPicture] = [:]
+    /// The places of the assets that spin as solids over the header, whose own hide under them
+    @Published public var solids: Set<Int> = []
     @Published public var isLifted = false
     /// The attachments have left the header a moment before the assets, so the stills of the assets show them alone
     @Published public var areAttachmentsLifted = false
@@ -45,9 +57,11 @@ public extension View {
     /// Spins about its upright axis while the confirmation's header it is in flies into the toast after the action:
     /// `turns` times, as a coin three times and an NFT once, turning like a card, setting off `index` steps after the
     /// first of a row of them, so a row spins in a wave, and all ending together. A row of overlapping assets gives each
-    /// one's `cornerRadius`, for the flight to keep its shape apart from the others.
-    func confirmationAssetSpin(turns: Double, index: Int = 0, cornerRadius: CGFloat? = nil) -> some View {
-        modifier(ConfirmationAssetSpin(turns: turns, index: index, cornerRadius: cornerRadius))
+    /// one's `cornerRadius`, for the flight to keep its shape apart from the others, and its `picture` alone, for it to
+    /// turn as a solid.
+    func confirmationAssetSpin(turns: Double, index: Int = 0, cornerRadius: CGFloat? = nil,
+                               picture: ConfirmationAssetPicture? = nil) -> some View {
+        modifier(ConfirmationAssetSpin(turns: turns, index: index, cornerRadius: cornerRadius, picture: picture))
     }
 
     /// Stands on the asset at `index`, or on the asset it is in, without spinning with it, as a position's leverage on
@@ -77,6 +91,7 @@ private struct ConfirmationAssetSpin: ViewModifier {
     let turns: Double
     let index: Int
     let cornerRadius: CGFloat?
+    let picture: ConfirmationAssetPicture?
 
     func body(content: Content) -> some View {
         let delay = Double(index) * 0.1
@@ -86,9 +101,11 @@ private struct ConfirmationAssetSpin: ViewModifier {
             // Picking up speed gently, then slowing into place
             .animation(.timingCurve(0.45, 0, 0.25, 1, duration: max((spin ?? 1) - delay, 0.3)).delay(delay),
                        value: spin == nil)
+            .onAppear { SolidAssetView.prepare() }
         if let flight {
             spinning.modifier(
-                ConfirmationAssetLift(flight: flight, index: index, isAttachment: false, cornerRadius: cornerRadius)
+                ConfirmationAssetLift(flight: flight, index: index, isAttachment: false, turns: turns,
+                                      cornerRadius: cornerRadius, picture: picture)
             )
         } else {
             spinning
@@ -101,7 +118,9 @@ private struct ConfirmationAssetLift: ViewModifier {
     @ObservedObject var flight: ConfirmationAssetFlight
     let index: Int
     let isAttachment: Bool
+    var turns: Double = 0
     var cornerRadius: CGFloat?
+    var picture: ConfirmationAssetPicture?
 
     func body(content: Content) -> some View {
         content
@@ -111,9 +130,19 @@ private struct ConfirmationAssetLift: ViewModifier {
                 } else {
                     flight.frames[index] = $0
                     flight.cornerRadii[index] = cornerRadius
+                    flight.turns[index] = turns
+                    flight.pictures[index] = picture
                 }
             }
-            .opacity((isAttachment ? flight.areAttachmentsLifted : flight.isLifted) ? 0 : 1)
+            // A stock's corners change in place once its round artwork loads
+            .onChange(of: cornerRadius) { cornerRadius in
+                if !isAttachment { flight.cornerRadii[index] = cornerRadius }
+            }
+            .opacity(isHidden ? 0 : 1)
+    }
+
+    private var isHidden: Bool {
+        isAttachment ? flight.areAttachmentsLifted : flight.isLifted || flight.solids.contains(index)
     }
 }
 
@@ -166,6 +195,7 @@ public struct ConfirmationAssetIcons: View {
     static let ringWidth: CGFloat = 2
 
     private let assets: [ConfirmationAsset]
+    @ObservedObject private var stockArtworkShapes = StockArtworkShapes.shared
 
     public init(_ assets: [ConfirmationAsset]) {
         self.assets = Array(assets.prefix(10))
@@ -181,17 +211,84 @@ public struct ConfirmationAssetIcons: View {
                         .accessibilityHidden(!(assets.count == 1 && isDiamond(assets[index])))
                         .overlay {
                             if assets.count > 1 {
-                                RoundedRectangle(cornerRadius: getCornerRadius(for: assets[index]))
+                                RoundedRectangle(cornerRadius: getCornerRadius(for: assets[index]),
+                                                 style: getCornerStyle(for: assets[index]))
                                     .strokeBorder(Color.air.sheetBackground, lineWidth: Self.ringWidth)
                             }
                         }
                         .confirmationAssetSpin(turns: isNft(assets[index]) ? 1 : 3, index: index,
-                                               cornerRadius: getCornerRadius(for: assets[index]))
+                                               cornerRadius: getCornerRadius(for: assets[index]),
+                                               picture: makePicture(of: assets[index]))
                 }
             }
             .frame(maxWidth: .infinity)
         }
         .frame(height: Self.size)
+    }
+
+    /// An asset of several drawn alone as the row shows it, ringed in the sheet's color, so that it can turn as a solid
+    /// without the one over it: a token from its icon in the header, and an NFT from its picture, filling its square
+    /// with its corners rounded, or its ring alone while the picture hasn't come, as the row shows it then
+    private func makePicture(of asset: ConfirmationAsset) -> ConfirmationAssetPicture? {
+        guard assets.count > 1 else { return nil }
+        let (size, ringWidth, cornerRadius) = (Self.size, Self.ringWidth, getCornerRadius(for: asset))
+        let isRound = getCornerStyle(for: asset) == .circular
+        return { header, frame in
+            let bounds = CGRect(x: 0, y: 0, width: size, height: size)
+            let drawAsset: () -> Void
+            switch asset {
+            case .token:
+                guard let icon = Self.findIcon(in: header, at: frame) else { return nil }
+                drawAsset = { icon.drawHierarchy(in: bounds, afterScreenUpdates: false) }
+            case .nft(let nft):
+                let loaded: UIImage?
+                if let nft {
+                    loaded = NftImage.getLoadedImage(of: nft)
+                } else {
+                    loaded = UIImage.airBundle("NoNftImage2")
+                }
+                guard let image = loaded, image.size.width > 0, image.size.height > 0 else {
+                    drawAsset = {}
+                    break
+                }
+                drawAsset = {
+                    UIBezierPath(roundedRect: bounds, cornerRadius: cornerRadius).addClip()
+                    let scale = max(size / image.size.width, size / image.size.height)
+                    let drawn = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+                    image.draw(in: CGRect(x: (size - drawn.width) / 2, y: (size - drawn.height) / 2,
+                                          width: drawn.width, height: drawn.height))
+                }
+            }
+            let format = UIGraphicsImageRendererFormat(for: header.traitCollection)
+            format.opaque = false
+            return UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
+                drawAsset()
+                let inside = bounds.insetBy(dx: ringWidth / 2, dy: ringWidth / 2)
+                let ring = isRound
+                    ? UIBezierPath(ovalIn: inside)
+                    : UIBezierPath(roundedRect: inside, cornerRadius: cornerRadius - ringWidth / 2)
+                ring.lineWidth = ringWidth
+                UIColor.air.sheetBackground.resolvedColor(with: header.traitCollection).setStroke()
+                ring.stroke()
+            }
+        }
+    }
+
+    /// A token's icon in the header at `frame`, its own view, which draws alone
+    private static func findIcon(in header: UIView, at frame: CGRect) -> IconView? {
+        var views = header.subviews
+        while !views.isEmpty {
+            let view = views.removeFirst()
+            if let icon = view as? IconView, !icon.isHidden {
+                let place = icon.convert(icon.bounds, to: header)
+                if abs(place.midX - frame.midX) < 1, abs(place.midY - frame.midY) < 1,
+                   abs(place.width - frame.width) < 1 {
+                    return icon
+                }
+            }
+            views += view.subviews
+        }
+        return nil
     }
 
     private func isNft(_ asset: ConfirmationAsset) -> Bool {
@@ -216,11 +313,19 @@ public struct ConfirmationAssetIcons: View {
         }
     }
 
+    /// Round for a token, a stock's tile where its icon shows one, and rounded by 16 pt for an NFT, so the asset keeps
+    /// its shape as it flies into the toast
     private func getCornerRadius(for asset: ConfirmationAsset) -> CGFloat {
         switch asset {
-        case .token: Self.size / 2
+        case .token(let token):
+            stockArtworkShapes.showsTile(token) ? Self.size * stockTokenCornerRadiusRatio : Self.size / 2
         case .nft: 16
         }
+    }
+
+    private func getCornerStyle(for asset: ConfirmationAsset) -> RoundedCornerStyle {
+        if case .token(let token) = asset, !stockArtworkShapes.showsTile(token) { return .circular }
+        return .continuous
     }
 }
 

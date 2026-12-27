@@ -27,13 +27,15 @@ const SPECIAL_CHARS_REGEX = /[`!@#$%^&*()_+\-=\]{};':"\\|,.<>?~]/;
 interface OwnProps {
   isActive?: boolean;
   isLoading?: boolean;
+  error?: string;
   formId: string;
   onCancel: NoneToVoidFunction;
   onSubmit: (password: string, isPasswordNumeric: boolean, onError: NoneToVoidFunction) => void;
+  onUpdate?: NoneToVoidFunction;
 }
 
 function CreatePasswordForm({
-  isActive, isLoading, formId, onCancel, onSubmit,
+  isActive, isLoading, error, formId, onCancel, onSubmit, onUpdate,
 }: OwnProps) {
   const lang = useLang();
   const isMobile = IS_IOS || IS_ANDROID;
@@ -69,6 +71,8 @@ function CreatePasswordForm({
 
   const handleFirstPasswordChange = useLastCallback((value: string) => {
     setFirstPassword(value);
+    onUpdate?.();
+
     if (isJustSubmitted) {
       setIsJustSubmitted(false);
     }
@@ -76,6 +80,8 @@ function CreatePasswordForm({
 
   const handleSecondPasswordChange = useLastCallback((value: string) => {
     setSecondPassword(value);
+    onUpdate?.();
+
     if (isJustSubmitted) {
       setIsJustSubmitted(false);
     }
@@ -116,6 +122,14 @@ function CreatePasswordForm({
   });
 
   function renderErrors() {
+    if (error) {
+      return (
+        <div className={buildClassName(styles.errors, styles.error)}>
+          {lang(error)}
+        </div>
+      );
+    }
+
     if (isPasswordsNotEqual) {
       return (
         <div className={buildClassName(styles.errors, styles.error)}>

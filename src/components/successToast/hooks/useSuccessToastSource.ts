@@ -1,6 +1,7 @@
 import type { ElementRef } from '../../../lib/teact/teact';
 import { useEffect } from '../../../lib/teact/teact';
 
+import getCanAnimate from '../../agent/helpers/getCanAnimate';
 import { warmUpEdgeLight } from '../helpers/edgeLight';
 
 // After the screen transition, which the GPU setup would otherwise slow down
@@ -17,7 +18,7 @@ export default function useSuccessToastSource(ref: ElementRef<HTMLElement>) {
     sources.push(element);
     let releaseLight: NoneToVoidFunction | undefined;
     const warmUpTimeout = window.setTimeout(() => {
-      releaseLight = warmUpEdgeLight();
+      if (getCanAnimate()) releaseLight = warmUpEdgeLight();
     }, LIGHT_WARM_UP_DELAY);
 
     return () => {

@@ -47,10 +47,10 @@ describe('EVM preview of a transaction a dApp serialized', () => {
     ['a contract call for Ethereum', contractCall(1)],
     ['a contract call for Polygon testnet', contractCall(80002)],
     ['a contract call for a chain the wallet does not know', contractCall(777_777)],
-  ])('shows %s as dangerous on Polygon mainnet and simulates nothing', async (_name, rawTx) => {
+  ])('shows %s as unknown on Polygon mainnet and simulates nothing', async (_name, rawTx) => {
     const { transfers, emulation } = await parseTransactionForPreview('polygon', rawTx, WALLET, 'mainnet');
 
-    expect(transfers).toEqual([expect.objectContaining({ chain: 'polygon', isDangerous: true, rawPayload: rawTx })]);
+    expect(transfers).toEqual([expect.objectContaining({ chain: 'polygon', isUnknown: true, rawPayload: rawTx })]);
     expect(emulation).toBeUndefined();
     expect(fetchJson).not.toHaveBeenCalled();
     expect(getEvmProvider).not.toHaveBeenCalled();
@@ -59,7 +59,7 @@ describe('EVM preview of a transaction a dApp serialized', () => {
   it('previews a plain transfer for the session chain', async () => {
     const { transfers, emulation } = await parseTransactionForPreview('polygon', plainTransfer(137), WALLET, 'mainnet');
 
-    expect(transfers).toEqual([expect.objectContaining({ isDangerous: false })]);
+    expect(transfers).toEqual([expect.objectContaining({ isUnknown: false })]);
     expect(emulation?.activities).toEqual([expect.objectContaining({ amount: -AMOUNT })]);
   });
 });

@@ -72,7 +72,9 @@ private enum TestAuth: AuthSupportProtocol {
 
     static let state = UnfairLock(initialState: State())
     static let accountsSupportAppLock = true
-    static let hasPendingMultichainUpgrade = false
+    static let isStorageMigrationPending = false
+    static let isSecretMigrationRunning = false
+    static func runSecretMigrationsIfPending(enclaveToken: EnclaveToken) {}
     static let cooldownRemaining: TimeInterval? = nil
     static var status: AuthStatus {
         AuthStatus(

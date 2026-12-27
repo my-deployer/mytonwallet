@@ -47,6 +47,7 @@ describe('error encoding', () => {
     const error = Object.assign(new Error('PerpsAmountTooSmall'), {
       minimumAmount: '10.004',
       isMinimumExclusive: true,
+      network: 'TON',
       attempt: 2,
       requiredBalance: undefined,
       availableBalance: { amount: '1' },
@@ -58,8 +59,8 @@ describe('error encoding', () => {
     );
     const decoded = decodeError(response.error!);
 
-    expect(response.error!.fields).toEqual({ minimumAmount: '10.004', isMinimumExclusive: true });
-    expect(decoded).toMatchObject({ minimumAmount: '10.004', isMinimumExclusive: true });
+    expect(response.error!.fields).toEqual({ minimumAmount: '10.004', isMinimumExclusive: true, network: 'TON' });
+    expect(decoded).toMatchObject({ minimumAmount: '10.004', isMinimumExclusive: true, network: 'TON' });
     expect(decoded).not.toHaveProperty('attempt');
     expect(decoded).not.toHaveProperty('availableBalance');
     expect(decoded).not.toHaveProperty('cause');

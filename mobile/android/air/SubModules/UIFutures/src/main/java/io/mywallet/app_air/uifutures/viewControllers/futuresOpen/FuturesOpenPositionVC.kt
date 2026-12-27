@@ -7,6 +7,7 @@ import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.widgets.menu.WMenuPopup
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.fundingText
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.FuturesAmountVC
+import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.FuturesOrderPrefill
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.MIN_HYPERLIQUID_BALANCE
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesEditPositionView
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.formatOrderFee
@@ -23,26 +24,32 @@ import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.PerpsStore
 import java.math.BigDecimal
+import java.math.RoundingMode
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
-/** Opens an isolated long or short with the entered margin and the picked leverage. */
+/** Opens an isolated long or short with the entered budget and the picked leverage. */
 @SuppressLint("ViewConstructor")
 class FuturesOpenPositionVC(
     context: Context,
     private val asset: MApiPerpsListedAsset,
     private val side: MApiPerpsSide,
     override val displayName: String,
-    collateralUsdc: String? = null,
-    leverage: Int? = null
+    budget: String? = null,
+    leverage: Int? = null,
+    isFromBalance: Boolean = false,
+    /** What a retried order fills the form in with */
+    private val prefill: FuturesOrderPrefill? = null
 ) : FuturesAmountVC(context) {
     @Suppress("PropertyName")
     override val TAG = "FuturesOpenPosition"
 
     override val model =
-        FuturesOpenPositionModel(asset, side, displayedAccount.accountId, collateralUsdc, leverage)
+        FuturesOpenPositionModel(asset, side, displayedAccount.accountId, budget, leverage).apply {
+            if (budget != null) selectFunding(isFromBalance)
+        }
     private var fundingJob: Job? = null
     private var lastCheckedFundingLeverage: Int? = null
     private var prefetchedFunding: PrefetchedFunding? = null
@@ -82,19 +89,32 @@ class FuturesOpenPositionVC(
     override val explanationKeys = listOf("\$perps_position_size_hint")
 
     override fun setupViews() {
+        prefill?.let(model::prefill)
         super.setupViews()
-        refreshEmptyFunding()
+        refreshFunding()
     }
 
     override fun onWalletEvent(walletEvent: WalletEvent) {
         when (walletEvent) {
+            is WalletEvent.PerpsPreviewPriceChanged -> {
+                if (walletEvent.accountId == displayedAccount.accountId &&
+                    walletEvent.assetId == model.asset.id
+                ) {
+                    refreshEstimate()
+                }
+            }
+
             WalletEvent.BalanceChanged -> onBalanceChanged()
 
             WalletEvent.TokensChanged -> onTokensChanged()
 
+            WalletEvent.BaseCurrencyChanged -> onBaseCurrencyChanged()
+
             // A streamed price moves only the shown price; the estimate follows its own refreshes
             WalletEvent.PerpsPricesUpdated -> {
-                PerpsStore.assetsById[model.asset.id]?.let { model.asset = it }
+                val asset = PerpsStore.assetsById[model.asset.id]
+                if (asset == null || asset == model.asset) return
+                model.asset = asset
                 updatePriceSubtitle()
                 amountView.render()
             }
@@ -131,16 +151,6 @@ class FuturesOpenPositionVC(
     }
 
     override fun scheduleEstimate() {
-        model.pendingFraction?.let { percent ->
-            val key = model.currentKey
-            val draft = model.draft(key.copy(amount = "")).copy(fraction = percent)
-            estimate(isDebounced = false) {
-                val result = previewFuturesQuote(displayedAccount.accountId, draft)
-                model.updateAvailableCollateral(result.funding, key.isFromBalance)
-                model.applyFractionResult(result)
-            }
-            return
-        }
         if (model.margin <= 0 || model.isFundingSourceLoading) {
             cancelEstimate()
             return
@@ -148,21 +158,27 @@ class FuturesOpenPositionVC(
         val key = model.currentKey
         estimate {
             val result = previewFuturesQuote(displayedAccount.accountId, model.draft(key))
-            model.updateAvailableCollateral(result.funding, key.isFromBalance)
             model.setEstimate(key, result)
         }
     }
 
     override fun reviewRequest(): ReviewRequest {
         val key = model.currentKey
-        return ReviewRequest(model.draft(key)) { model.setEstimate(key, it) }
+        return ReviewRequest(model.draft(key)) { model.setEstimate(key, it, fromReview = true) }
     }
 
     override fun menuItems(): List<WMenuPopup.Item> = listOfNotNull(
         model.currentEstimate?.formatOrderFee()?.let { menuItem("Fee", it) },
-        model.currentEstimate?.networkFeeText()?.let { menuItem("Network Fee", it) },
-        menuItem("Funding Rate", asset.context?.fundingText()).apply { hasSeparator = true }
+        model.currentEstimate?.networkFeeText(shouldRoundUsdc = true)?.let {
+            menuItem("Network Fee", it)
+        },
+        menuItem("Funding Rate", fundingRateText()).apply { hasSeparator = true }
     )
+
+    // An isolate, as `wrapLtrInRtl` would reverse the letters of the translated interval
+    private fun fundingRateText(): String? = model.asset.context?.fundingText()?.let {
+        if (LocaleController.isRTL) "\u2066$it\u2069" else it
+    }
 
     private fun refreshMissingFunding() {
         if (fundingJob?.isActive == true) return
@@ -202,12 +218,14 @@ class FuturesOpenPositionVC(
         }
 
         fundingJob = scope.launch {
-            if (canCheckDefaultFunding()) {
-                val balanceKey = model.currentKey.copy(amount = "", isFromBalance = true)
-                val preview = previewFuturesQuote(
-                    accountId,
-                    model.draft(balanceKey).copy(fraction = 100)
+            val balance = model.hyperliquidBalance
+            if (balance != null && canCheckDefaultFunding()) {
+                val balanceKey = model.currentKey.copy(
+                    amount = balance.setScale(2, RoundingMode.DOWN).toPlainString(),
+                    isFromBalance = true,
+                    deposit = null
                 )
+                val preview = previewFuturesQuote(accountId, model.draft(balanceKey))
                 if (model.leverage == balanceKey.leverage && canCheckDefaultFunding()) {
                     val isConclusive = preview.quote != null ||
                         preview.error == "PerpsAmountTooSmall" ||
@@ -215,7 +233,6 @@ class FuturesOpenPositionVC(
                     lastCheckedFundingLeverage = balanceKey.leverage.takeIf { isConclusive }
                     if (preview.quote != null) {
                         model.selectDefaultFunding()
-                        model.updateAvailableCollateral(preview.funding, isFromBalance = true)
                     }
                 }
             }
@@ -237,7 +254,6 @@ class FuturesOpenPositionVC(
             }
             val funding = prefetched ?: loadFuturesFunding(accountId, model.draft(key))
             model.emptyFunding = funding
-            model.updateAvailableCollateral(funding, key.isFromBalance)
             amountView.render()
         }
     }
@@ -250,7 +266,7 @@ class FuturesOpenPositionVC(
         SystemClock.elapsedRealtime() - startedAt < FUNDING_PREFETCH_MAX_AGE_MS
 
     private fun prefetchFunding(accountId: String?): PrefetchedFunding {
-        val key = model.currentKey.copy(amount = "")
+        val key = model.currentKey.copy(amount = "", deposit = null)
         val walletDraft = model.draft(key.copy(isFromBalance = false))
         val futuresDraft = model.draft(key.copy(isFromBalance = true))
         return PrefetchedFunding(
@@ -285,6 +301,7 @@ class FuturesOpenPositionVC(
                     listOf("%asset%" to displayName)
                 ),
                 markPrice = model.markPrice,
+                sizeDecimals = model.asset.szDecimals,
                 estimate = model.liquidationPrice?.let { FuturesLeverageVC.Estimate(it) },
                 loadEstimate = if (margin > 0 && accountId != null) {
                     { leverage ->

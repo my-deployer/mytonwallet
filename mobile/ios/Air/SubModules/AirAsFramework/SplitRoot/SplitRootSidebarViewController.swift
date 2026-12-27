@@ -2,6 +2,7 @@ import UIKit
 import ContextMenuKit
 import UIComponents
 import UIHome
+import UIPortfolio
 import UISettings
 import WalletCore
 import WalletContext
@@ -42,6 +43,9 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
     }
 
     private let viewModel: SplitRootViewModel
+    /// Whether Home is the screen in front, which the split root tells. The sidebar stays beside every section, and the
+    /// stories of the year open by themselves beside Home only.
+    var isHomeInFront: @MainActor () -> Bool = { true }
     
     private let accountSelector = HomeAccountSelector(accountSource: .current, mode: .sidebar)
     private let accountSelectorGradientLeading = EdgeGradientView()
@@ -81,13 +85,15 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
             let accountId = updateStatusAccountContext.accountId
             // Read before the short circuits so that a change of its inputs, such as the balance, starts its lookup
             let invites = updateStatusAccountContext.shouldInviteToQuantumProtection
+            let hasYearRecap = updateStatusAccountContext.shouldInviteToYearRecap
             let hasRecovery = updateStatusAccountContext.account.type == .mnemonic
                 && updateStatusAccountContext.account.getChainInfo(chain: .ton)?.mfaRecovery?.isRunning == true
-            let hasBanners = hasRecovery || invites
+            let hasBanners = hasRecovery || invites || hasYearRecap
                 || !updateStatusAccountContext.config.banners.home.isEmpty
             let bannersAccountId = hasBanners ? accountId : nil
             // The split layout has no Home of the current account, so the record waiting for the network settles here
             Task { await self.updateStatusAccountContext.settleQuantumProtection() }
+            Task { [updateStatusAccountContext] in await updateStatusAccountContext.settleYearRecap() }
             let multisigWarningAccountId = updateStatusAccountContext.account.byChain.values.contains { $0.isMultisig == true } ? accountId : nil
             guard self.bannersAccountId != bannersAccountId || self.multisigWarningAccountId != multisigWarningAccountId else { return }
             self.bannersAccountId = bannersAccountId
@@ -136,6 +142,7 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
     
     private func setupViews() {
         navigationItem.titleView = updateStatusView
+        updateStatusView.accessibilityIdentifier = "sidebar_wallet_name"
         let titleMenuInteraction = ContextMenuInteraction(
             triggers: [.longPress],
             pressAnimation: .default(transformMode: .sublayerTransform)
@@ -208,6 +215,14 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
         accountSelector.onSelect = { [weak self] accountId in
             self?.selectAccount(accountId)
         }
+        accountSelector.onOpenPortfolio = { accountContext in
+            if accountContext.source == .current,
+               let portfolio = topWViewController()?.navigationController?.topViewController as? PortfolioVC,
+               portfolio.followsCurrentAccount {
+                return
+            }
+            AppActions.showPortfolio(accountContext: accountContext)
+        }
     }
     
     private func setupCollectionView() {
@@ -259,9 +274,11 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
         collectionView.verticalScrollIndicatorInsets.top = sidebarTopContentInset
         collectionView.delegate = self
 
-        let bannersRegistration = UICollectionView.CellRegistration<UICollectionViewCell, String> { cell, _, accountId in
+        let bannersRegistration = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, accountId in
             cell.contentConfiguration = UIHostingConfiguration {
-                HomeAccountBannersView(accountContext: AccountContext(accountId: accountId))
+                HomeAccountBannersView(accountContext: AccountContext(accountId: accountId), isHomeInFront: { [weak self] in
+                    self?.isHomeInFront() ?? false
+                })
             }
             .background { Color.clear }
             .margins(.all, 0)
@@ -307,6 +324,7 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
             showBalance: true,
             normalBackground: .clear,
             showCurrentAccountHighlight: true,
+            accessibilityIdentifier: "wallet_switcher_account",
             contextMenuConfigurationProvider: { accountId in
                 WalletNameContextMenu.makeConfiguration(accountId: { accountId })
             }
@@ -345,11 +363,15 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
             case .banners(let accountId):
                 return collectionView.dequeueConfiguredReusableCell(using: bannersRegistration, for: indexPath, item: accountId)
             case .tab(let tab):
-                return collectionView.dequeueConfiguredReusableCell(using: tabRegistration, for: indexPath, item: tab)
+                let cell = collectionView.dequeueConfiguredReusableCell(using: tabRegistration, for: indexPath, item: tab)
+                cell.accessibilityIdentifier = "tab_\(tab.rawValue)"
+                return cell
             case .account(let accountId):
                 return collectionView.dequeueConfiguredReusableCell(using: accountRegistration, for: indexPath, item: accountId)
             case .walletSettings, .addAccount:
-                return collectionView.dequeueConfiguredReusableCell(using: actionRegistration, for: indexPath, item: item)
+                let cell = collectionView.dequeueConfiguredReusableCell(using: actionRegistration, for: indexPath, item: item)
+                cell.accessibilityIdentifier = item == .addAccount ? "wallet_switcher_add" : "wallet_switcher_manage"
+                return cell
             }
         }
         setupTabReordering()

@@ -20,6 +20,7 @@ import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.commonViews.AddressInputLayout
 import io.mywallet.app_air.uicomponents.commonViews.cells.HeaderCell
 import io.mywallet.app_air.uicomponents.commonViews.cells.activity.ActivitySingleTagView
+import io.mywallet.app_air.uicomponents.commonViews.confirmation.ConfirmationAsset
 import io.mywallet.app_air.uicomponents.commonViews.toast.ToastManager
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
@@ -335,13 +336,22 @@ class LinkToWalletVC(context: Context, val nft: ApiNft, private val isUnlinking:
                 (availableHeight * PasscodeScreenView.TOP_HEADER_MAX_HEIGHT_RATIO).roundToInt()
             return PasscodeHeaderSendView(
                 WeakReference(this),
-                headerHeight
+                headerHeight,
+                PasscodeHeaderSendView.TEXT_TITLE_SIZE_SP
             ).apply {
                 config(
-                    Content.ofUrl(nft.image ?: ""),
-                    confirmTitle,
-                    nft.name ?: "",
-                    Content.Rounding.Radius(12f.dp)
+                    listOf(ConfirmationAsset.Nft(nft)),
+                    PasscodeHeaderSendView.nftNameTitle(
+                        nft.name?.takeIf { it.isNotEmpty() } ?: LocaleController.getString("Domain")
+                    ),
+                    address?.takeIf { !isUnlinking }?.let {
+                        buildSendToSubtitle(
+                            LocaleController.getString("to"),
+                            it,
+                            MBlockchain.ton,
+                            displayedAccount.network
+                        )
+                    } ?: ""
                 )
             }
         }

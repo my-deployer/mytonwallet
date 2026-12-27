@@ -57,34 +57,55 @@ final class SegmentedControlRootHeaderTests: XCTestCase {
         }
     }
 
-    func testRootTabsAreSizedByTheirTitlesAndScrollOnNarrowPhoneHeader() throws {
-        for phoneWidth: CGFloat in [320, 375] {
-            let model = SegmentedControlModel(
-                items: ["Wallet", "Market", "Agent", "Explore"].map {
-                    SegmentedControlItem(id: $0, title: $0, viewController: Content())
-                },
-                selection: .init(item1: "Wallet"),
-                style: .compactRootHeader
-            )
-            let control = WSegmentedControl(model: model)
-            let headerWidth = phoneWidth - 32 - 44 - 10
-            control.frame = CGRect(x: 0, y: 0, width: headerWidth, height: 40)
-            control.layoutIfNeeded()
+    func testRootTabsScrollWhenFittingWouldCrowdTitlesOrShrinkTapTargets() throws {
+        for (titles, headerWidth) in [
+            (["Wallet", "Market", "Agent", "Explore"], CGFloat(234)),
+            (["X", "Market", "Agent", "Explore"], CGFloat(289)),
+        ] {
+            let (control, _) = makeControl(titles: titles, width: headerWidth)
+            let scroll = try XCTUnwrap(descendants(control).compactMap { $0 as? UIScrollView }.first)
+            XCTAssertTrue(scroll.isScrollEnabled)
+            XCTAssertGreaterThan(scroll.contentSize.width, scroll.bounds.width)
 
-            let layouts = try XCTUnwrap(model.itemLayouts())
-            XCTAssertEqual(layouts.map(\.id), ["Wallet", "Market", "Agent", "Explore"])
-            var previousMaxX: CGFloat = 0
-            for layout in layouts {
-                let textWidth = (layout.id as NSString).size(withAttributes: [.font: model.font]).width
-                XCTAssertEqual(layout.labelFrame.width, textWidth + 2 * model.constants.innerPadding, accuracy: 0.5)
-                XCTAssertGreaterThanOrEqual(layout.labelFrame.minX, previousMaxX - 0.5)
-                previousMaxX = layout.labelFrame.maxX
+            let labels = descendants(scroll).compactMap { $0 as? UILabel }
+            XCTAssertEqual(labels.map(\.text), titles)
+            for label in labels {
+                XCTAssertEqual(label.bounds.width - label.intrinsicContentSize.width, 36, accuracy: 1)
             }
-            let scrollView = try XCTUnwrap(descendants(control).compactMap { $0 as? UIScrollView }.first)
-            let contentWidth = model.calculateContentWidth(includeBackground: true)
-            XCTAssertEqual(scrollView.isScrollEnabled, contentWidth > headerWidth)
-            if contentWidth > headerWidth {
-                XCTAssertGreaterThan(scrollView.contentSize.width, scrollView.bounds.width)
+        }
+    }
+
+    func testFourRootTabsFitPhoneHeadersInBothDirections() throws {
+        let titles = ["Wallet", "Market", "Agent", "Explore"]
+        for direction in [UISemanticContentAttribute.forceLeftToRight, .forceRightToLeft] {
+            for phoneWidth: CGFloat in [375, 393] {
+                let headerWidth = phoneWidth - 32 - 44 - 10
+                let (control, _) = makeControl(titles: titles, width: headerWidth)
+                control.semanticContentAttribute = direction
+                control.setNeedsLayout()
+                control.layoutIfNeeded()
+
+                let scroll = try XCTUnwrap(descendants(control).compactMap { $0 as? UIScrollView }.first)
+                XCTAssertFalse(scroll.isScrollEnabled)
+                let labels = descendants(scroll).compactMap { $0 as? UILabel }
+                XCTAssertEqual(labels.map(\.text), titles)
+                for label in labels {
+                    XCTAssertGreaterThanOrEqual(label.bounds.width, label.intrinsicContentSize.width)
+                }
+                let targets = try XCTUnwrap(control.accessibilityElements as? [UIView])
+                XCTAssertEqual(targets.map(\.accessibilityLabel), titles)
+                let lens = try XCTUnwrap(descendants(control).compactMap { $0 as? WSegmentedControlLensView }.first)
+                for (index, target) in targets.enumerated() {
+                    control.setPagingProgress(CGFloat(index))
+                    let frame = target.convert(target.bounds, to: lens)
+                    XCTAssertGreaterThanOrEqual(frame.width, 44)
+                    XCTAssertGreaterThanOrEqual(frame.minX, -0.5)
+                    XCTAssertLessThanOrEqual(frame.maxX, lens.bounds.width + 0.5)
+                    XCTAssertTrue(target.accessibilityTraits.contains(.selected))
+                    let selection = try XCTUnwrap(lens.selectionFrame)
+                    XCTAssertEqual(selection.minX, frame.minX, accuracy: 0.5)
+                    XCTAssertEqual(selection.maxX, frame.maxX, accuracy: 0.5)
+                }
             }
         }
     }

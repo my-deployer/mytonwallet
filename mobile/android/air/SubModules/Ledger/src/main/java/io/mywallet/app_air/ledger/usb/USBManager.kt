@@ -191,7 +191,7 @@ class USBManager(val applicationContext: Context) {
 
     companion object {
         private const val ACTION_USB_PERMISSION =
-            "org.mytonwallet.app.USB_PERMISSION"
+            "io.mywallet.app_air.ledger.USB_PERMISSION"
 
         fun hexToBin(src: String): ByteArray? {
             val result = ByteArrayOutputStream()

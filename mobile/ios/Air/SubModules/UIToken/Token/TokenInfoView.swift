@@ -31,7 +31,7 @@ enum TokenInfoState: Equatable {
         case .details(let details):
             details.displayDescriptionText ?? lang("$token_info_no_description")
         case .summary(let summary):
-            summary.description ?? lang("$token_info_no_description")
+            summary.description ?? summary.descriptionStatus.fallbackText
         case .fallback(let description):
             description
         }
@@ -104,6 +104,8 @@ final class TokenInfoModel: ObservableObject {
 
     var onToggleRequested: (() -> Void)?
     var onTranslationRequested: (() -> Void)?
+    var onDescriptionAnimationEnd: (() -> Void)?
+    var allowsDescriptionInteraction = false
     private var presentationTask: Task<Void, Never>?
     private var preferredExpansion: Bool
 
@@ -139,6 +141,15 @@ final class TokenInfoModel: ObservableObject {
         // New values for the same rows keep the layout, so they replace the content in place.
         if !ownershipChanged, case .summary(let current) = self.state, case .summary(let next) = state,
            current.description == next.description, current.fields.map(\.id) == next.fields.map(\.id) {
+            self.state = state
+            return
+        }
+        // A switch between the original and a translation already read turns the description over in place, as in token
+        // details. A translation that arrives still comes in as a new state.
+        if !ownershipChanged, case .summary(let current) = self.state, case .summary(let next) = state,
+           current.fields.map(\.id) == next.fields.map(\.id),
+           let currentTranslation = current.translation?.state, let nextTranslation = next.translation?.state,
+           Set([currentTranslation, nextTranslation]) == [.original, .translated] {
             self.state = state
             return
         }
@@ -230,21 +241,22 @@ final class TokenInfoModel: ObservableObject {
         onToggleRequested?()
     }
 
+    /// The description animates the change itself and reports the end through `onDescriptionAnimationEnd`
     func toggleDescription() {
         guard !hasBalance, state.hasDescription else { return }
-        presentationTask?.cancel()
-        withTransaction(Transaction(animation: nil)) {
-            presentationOverlay = .content(currentPresentationSnapshot)
-            presentationOverlayOpacity = 1
-            contentOpacity = 0
-            showsFullDescription.toggle()
-            layoutRevision &+= 1
-            pendingPresentationRevision = layoutRevision
-        }
+        showsFullDescription.toggle()
+    }
+
+    func descriptionAnimationDidEnd() {
+        onDescriptionAnimationEnd?()
     }
 
     func showOriginalDescription() {
         showsOriginalDescription = true
+    }
+
+    func showTranslatedDescription() {
+        showsOriginalDescription = false
     }
 
     func setExpanded(_ isExpanded: Bool) {
@@ -311,6 +323,12 @@ struct TokenInfoView: View {
         // The UIKit host can still have the previous height while the new content is measured.
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
         .accessibilityElement(children: .contain)
+    }
+
+    /// A new state comes in under a crossfade from the old one and must take its final height at once, so the
+    /// description animates only the changes made in place
+    private var animatesDescriptionChanges: Bool {
+        model.presentationOverlay == nil
     }
 
     @ViewBuilder
@@ -401,10 +419,15 @@ struct TokenInfoView: View {
                         text: text,
                         color: state.hasDescription ? Color.air.primaryLabel : Color.air.secondaryLabel,
                         canToggle: state.hasDescription,
-                        showsFullDescription: showsFullDescription
+                        showsFullDescription: showsFullDescription,
+                        allowsInteraction: model.allowsDescriptionInteraction && state.hasDescription,
+                        animatesChanges: animatesDescriptionChanges,
+                        onToggleAnimationEnd: { model.descriptionAnimationDidEnd() }
                     ) {
                         model.requestToggle()
                     }
+                } else {
+                    loadingPlaceholder
                 }
             }
             .padding(.horizontal, 16)
@@ -450,8 +473,8 @@ struct TokenInfoView: View {
         let fields = tokenFields(details)
 
         return VStack(spacing: 0) {
-            if isUsingLocalizedDescription(details, showsOriginalDescription: showsOriginalDescription) {
-                translationAttribution
+            if hasTranslation(details) {
+                translationAttribution(showsOriginalDescription: showsOriginalDescription)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -481,7 +504,16 @@ struct TokenInfoView: View {
             if index > 0 {
                 divider
             }
-            AssetInfoMetricRow(title: field.title, info: field.info, value: field.value, isStale: isStale)
+            if let url = field.url {
+                Link(destination: url) {
+                    AssetInfoMetricRow(title: field.title, value: field.value, valueColor: Color(uiColor: .tintColor))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(lang("$token_info_open_in_browser_hint"))
+            } else {
+                AssetInfoMetricRow(title: field.title, info: field.info, value: field.value, isStale: isStale)
+            }
         }
     }
 
@@ -551,10 +583,6 @@ struct TokenInfoView: View {
             ZStack(alignment: .topLeading) {
                 if showsSkeleton {
                     loadingPlaceholder
-                        .skeletonContainer(
-                            isActive: true,
-                            shimmerReferenceHeight: TokenInfoModel.collapsedHeight
-                        )
                 }
 
                 statePresentation(
@@ -578,6 +606,7 @@ struct TokenInfoView: View {
             .frame(width: 184, height: 13)
             .frame(height: 19)
             .skeleton(cornerRadius: 4)
+            .skeletonContainer(isActive: true, shimmerReferenceHeight: TokenInfoModel.collapsedHeight)
     }
 
     @ViewBuilder
@@ -600,12 +629,13 @@ struct TokenInfoView: View {
                     expansionProgress: expansionProgress
                 )
             }
-        case .summary(let summary):
-            descriptionStack(
-                summary.description ?? lang("$token_info_no_description"),
-                color: summary.description == nil ? Color.air.secondaryLabel : Color.air.primaryLabel,
-                expansionProgress: expansionProgress
-            )
+        case .summary:
+            if let text = state.description {
+                descriptionStack(text, color: state.hasDescription ? Color.air.primaryLabel : Color.air.secondaryLabel,
+                                 expansionProgress: expansionProgress)
+            } else {
+                loadingPlaceholder
+            }
         case .fallback(let text):
             description(text, lineLimit: 1, color: Color.air.secondaryLabel)
         case .error:
@@ -618,7 +648,12 @@ struct TokenInfoView: View {
         color: Color,
         expansionProgress: CGFloat
     ) -> some View {
-        AssetInfoExpandableDescription(text: text, color: color, expansionProgress: expansionProgress)
+        AssetInfoExpandableDescription(
+            text: text,
+            color: color,
+            expansionProgress: expansionProgress,
+            animatesChanges: animatesDescriptionChanges
+        )
     }
 
     private func translationButton(_ translation: AssetInfoTranslation) -> some View {
@@ -646,17 +681,18 @@ struct TokenInfoView: View {
         .accessibilityIdentifier("token_info_translate")
     }
 
-    private var translationAttribution: some View {
-        HStack(spacing: 4) {
-            Text(lang("Translated from English"))
-                .foregroundStyle(Color.air.secondaryLabel)
-            Button(lang("Show Original")) {
-                model.showOriginalDescription()
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(Color(uiColor: .tintColor))
-        }
-        .textStyle(.footnote)
+    /// Where the description says it is a translation and offers the original, and once the original shows, offers
+    /// the translation back. The two lines take turns on one line's height while the description turns over.
+    private func translationAttribution(showsOriginalDescription: Bool) -> some View {
+        TokenInfoTranslationAttribution(
+            progress: showsOriginalDescription ? 1 : 0,
+            onShowOriginal: { model.showOriginalDescription() },
+            onShowTranslation: { model.showTranslatedDescription() }
+        )
+        .animation(
+            AppStorageHelper.animations && !UIAccessibility.isReduceMotionEnabled ? .easeInOut(duration: 0.3) : nil,
+            value: showsOriginalDescription
+        )
     }
 
     private func displayedDescription(
@@ -666,8 +702,8 @@ struct TokenInfoView: View {
         switch state {
         case .details(let details):
             displayedDescription(details, showsOriginalDescription: showsOriginalDescription)
-        case .summary(let summary):
-            summary.description ?? lang("$token_info_no_description")
+        case .summary:
+            state.description
         case .loading, .fallback, .error:
             nil
         }
@@ -682,13 +718,8 @@ struct TokenInfoView: View {
             : details.displayDescriptionText ?? lang("$token_info_no_description")
     }
 
-    private func isUsingLocalizedDescription(
-        _ details: ApiTokenDetails,
-        showsOriginalDescription: Bool
-    ) -> Bool {
-        !showsOriginalDescription
-            && details.localizedDescriptionText != nil
-            && details.originalDescriptionText != nil
+    private func hasTranslation(_ details: ApiTokenDetails) -> Bool {
+        details.localizedDescriptionText != nil && details.originalDescriptionText != nil
     }
 
     private func description(
@@ -892,3 +923,40 @@ extension ApiTokenDetails {
         }
 }
 #endif
+
+/// The line under a translated description: "Translated from English · Show Original" at 0, "Show Translation" at 1.
+/// The current line fades out before the other fades in, so the two never overlap.
+private struct TokenInfoTranslationAttribution: View, Animatable {
+    var progress: CGFloat
+    let onShowOriginal: () -> Void
+    let onShowTranslation: () -> Void
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let showsOriginal = progress >= 0.5
+        ZStack(alignment: .leading) {
+            HStack(spacing: 4) {
+                Text(lang("Translated from English"))
+                    .foregroundStyle(Color.air.secondaryLabel)
+                Button(lang("Show Original"), action: onShowOriginal)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color(uiColor: .tintColor))
+            }
+            .opacity(max(0, 1 - progress * 2))
+            .allowsHitTesting(!showsOriginal)
+            .accessibilityHidden(showsOriginal)
+
+            Button(lang("Show Translation"), action: onShowTranslation)
+                .buttonStyle(.plain)
+                .foregroundStyle(Color(uiColor: .tintColor))
+                .opacity(max(0, progress * 2 - 1))
+                .allowsHitTesting(showsOriginal)
+                .accessibilityHidden(!showsOriginal)
+        }
+        .textStyle(.footnote)
+    }
+}

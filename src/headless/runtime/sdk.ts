@@ -25,6 +25,8 @@ export function startSdk(paths: ProfilePaths, onUpdate: OnApiUpdate): Sdk {
     storage: { type: 'nodeFile', path: paths.storageFile },
     agentOverride: 'v1',
   });
+  // No lock screen runs the storage migrations here, so nothing else would let the held backend requests go
+  void connector.callApi('skipSecretMigrations').catch(() => undefined);
 
   return {
     call(name, ...args) {

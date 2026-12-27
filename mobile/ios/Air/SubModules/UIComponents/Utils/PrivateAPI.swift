@@ -84,6 +84,15 @@ public enum PrivateAPI {
         return filterClass.perform(filterWithType.selector, with: type)?.takeUnretainedValue() as? NSObject
     }
 
+    /// A `colorMatrix` filter for a layer's `filters`: four rows, for red, green, blue and alpha, of the weights of red,
+    /// green, blue and alpha and an offset
+    public static func makeColorMatrixFilter(_ matrix: [Float32]) -> NSObject? {
+        guard matrix.count == 20, let filter = makeFilter(colorMatrixFilterType.string) else { return nil }
+        var values = matrix
+        filter.setValue(NSValue(bytes: &values, objCType: "{CAColorMatrix=ffffffffffffffffffff}"), forKey: inputColorMatrix.string)
+        return filter
+    }
+
     public static func makeBackdropLayer() -> CALayer? {
         (NSClassFromString(backdropLayer.string) as? CALayer.Type)?.init()
     }

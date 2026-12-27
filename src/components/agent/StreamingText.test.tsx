@@ -804,6 +804,96 @@ describe('StreamingText', () => {
     }
   });
 
+  // The snow falls behind the messages, so an opaque cover over the settling text would hide the flakes behind it
+  it('puts no cover over the settling text of an answer the snow shows through, only its copy\'s glow', async () => {
+    const originalAnimate = Object.getOwnPropertyDescriptor(Element.prototype, 'animate');
+    const copyKeyframes: Keyframe[][] = [];
+
+    Object.defineProperty(Element.prototype, 'animate', {
+      configurable: true,
+      value: jest.fn(function animate(this: Element, keyframes: Keyframe[]) {
+        if (this.matches('[data-agent-streaming-reveal-edge-text]')) copyKeyframes.push(keyframes);
+        return buildAnimation();
+      }),
+    });
+    jest.spyOn(document, 'createRange').mockImplementation(buildRange);
+    // The shell's colour that gives the covers of the same answer their background without the snow (see above)
+    root.style.setProperty('--agent-reveal-edge-background', 'rgb(12, 34, 56)');
+    root.style.color = 'rgb(20, 20, 20)';
+    // The chat's root while the snow falls behind its messages
+    root.setAttribute('data-agent-conversation', '');
+    root.setAttribute('data-agent-see-through', 'true');
+
+    try {
+      await renderText({
+        text: 'Transparent shell edge',
+        isStreaming: true,
+        shouldAnimate: true,
+        revealSessionKey: 'see-through-edge',
+        shouldRevealFromStart: true,
+      });
+      await pause(80);
+
+      const covers = getRevealEdgeCovers();
+      expect(covers.length).toBeGreaterThan(0);
+      expect(covers.map((cover) => cover.style.backgroundColor).filter(Boolean)).toEqual([]);
+      // The copy draws no characters over the text, which shows in its own colour, only their glow
+      const keyframes = copyKeyframes.flat();
+      expect(keyframes.length).toBeGreaterThan(0);
+      expect(keyframes.every((keyframe) => 'textShadow' in keyframe)).toBe(true);
+      expect(keyframes.filter((keyframe) => 'color' in keyframe)).toEqual([]);
+    } finally {
+      restoreProperty(Element.prototype, 'animate', originalAnimate);
+    }
+  });
+
+  it('covers the settling text again that comes in after the snow stops showing through the answer', async () => {
+    const originalAnimate = Object.getOwnPropertyDescriptor(Element.prototype, 'animate');
+
+    Object.defineProperty(Element.prototype, 'animate', {
+      configurable: true,
+      value: jest.fn(() => buildAnimation()),
+    });
+    jest.spyOn(document, 'createRange').mockImplementation(buildRange);
+    root.style.setProperty('--agent-reveal-edge-background', 'rgb(12, 34, 56)');
+    root.style.color = 'rgb(20, 20, 20)';
+    root.setAttribute('data-agent-conversation', '');
+    root.setAttribute('data-agent-see-through', 'true');
+
+    try {
+      await renderText({
+        text: 'Snow behind the answer',
+        isStreaming: true,
+        shouldAnimate: true,
+        revealSessionKey: 'snow-stops',
+        shouldRevealFromStart: true,
+      });
+      await pause(80);
+
+      const seeThroughCovers = getRevealEdgeCovers();
+      expect(seeThroughCovers.length).toBeGreaterThan(0);
+      expect(seeThroughCovers.map((cover) => cover.style.backgroundColor).filter(Boolean)).toEqual([]);
+
+      // The snow stops while the answer streams
+      root.removeAttribute('data-agent-see-through');
+      await renderText({
+        text: 'Snow behind the answer, then none',
+        isStreaming: true,
+        shouldAnimate: true,
+        revealSessionKey: 'snow-stops',
+        shouldRevealFromStart: true,
+      });
+      await pause(80);
+
+      const laterCovers = getRevealEdgeCovers().filter((cover) => !seeThroughCovers.includes(cover));
+      expect(laterCovers.length).toBeGreaterThan(0);
+      expect(laterCovers.map((cover) => cover.style.backgroundColor))
+        .toEqual(laterCovers.map(() => 'rgb(12, 34, 56)'));
+    } finally {
+      restoreProperty(Element.prototype, 'animate', originalAnimate);
+    }
+  });
+
   it('composites translucent inline backgrounds into an opaque edge cover', async () => {
     const originalAnimate = Object.getOwnPropertyDescriptor(Element.prototype, 'animate');
     const getComputedStyle = window.getComputedStyle.bind(window);
@@ -1046,6 +1136,10 @@ describe('StreamingText', () => {
 
   function getTextElement() {
     return root.querySelector('[data-agent-streaming-text]') as HTMLElement;
+  }
+
+  function getRevealEdgeCovers() {
+    return Array.from(root.querySelectorAll<HTMLElement>('[data-agent-streaming-reveal-edge-cover]'));
   }
 });
 

@@ -7,11 +7,11 @@ import { getChainConfig } from '../../../util/chain';
 import { toDecimal } from '../../../util/decimals';
 import { fetchJson } from '../../../util/fetch';
 import { logDebugError } from '../../../util/logs';
+import { buildTokenId } from '../../../util/tokenId';
 import { getEvmProvider } from './util/client';
 import { updateTokensMetadataByAddress } from './util/metadata';
 import { updateActivityMetadata } from '../../common/helpers';
 import { getTokenById } from '../../common/tokens';
-import { buildTokenId } from '../../methods';
 import { normalizeAddress } from './address';
 import { EVM_RPC_URLS } from './constants';
 import { isTransactionOnChain } from './transactionChainId';
@@ -21,13 +21,14 @@ function normalizeHexTx(rawTx: string): string {
   return trimmed.startsWith('0x') ? trimmed : `0x${trimmed}`;
 }
 
-function getFakeTransfer(chain: EVMChain, rawTx: string, isDangerous: boolean): ApiDappTransfer {
+function getFakeTransfer(chain: EVMChain, rawTx: string, isUnknown: boolean): ApiDappTransfer {
   return {
     chain,
     toAddress: '',
     amount: 0n,
     rawPayload: normalizeHexTx(rawTx),
-    isDangerous,
+    isUnknown,
+    isDangerous: false,
     normalizedAddress: '',
     displayedToAddress: '',
     networkFee: 0n,
@@ -131,7 +132,7 @@ export async function parseTransactionForPreview(
 
   const nativeTokenId = getChainConfig(chain).nativeToken.tokenId;
   const wrongSigner = isWrongSigner(tx, address);
-  const isDangerousMeta = wrongSigner || !tx.to;
+  const isUnknownMeta = wrongSigner || !tx.to;
 
   let emulation: ApiEmulationResult | undefined = undefined;
   const transfers: ApiDappTransfer[] = [];
@@ -140,7 +141,7 @@ export async function parseTransactionForPreview(
   const fromAddr = resolveFromAddress(tx, address);
   const feeForActivity = networkFee > 0n ? networkFee : maxFeeFromSerializedTx(tx);
 
-  if (!isDangerousMeta && isPlainNativeTransfer(tx)) {
+  if (!isUnknownMeta && isPlainNativeTransfer(tx)) {
     const toAddr = normalizeAddress(tx.to!);
     const amount = tx.value ?? 0n;
 

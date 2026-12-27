@@ -75,7 +75,7 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
     }
 
     var estimateDebugSummary: String? {
-        estimate.current?.draft.stateUpdate?.response?.debugSummary
+        estimate.current?.draft.stateUpdate?.debugSummary
     }
 
     let input: SwapInputModel
@@ -102,7 +102,7 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
     init(
         delegate: SwapModelDelegate,
         defaults: ApiSwapDefaults,
-        defaultSellingAmount: Double?,
+        defaultSellingAmount: MDouble?,
         defaultBuyingAmount: Double? = nil,
         accountContext: AccountContext,
         estimateLoader: DraftEngine<SwapEstimateRequest, SwapEstimateUpdate>.Loader? = nil
@@ -122,7 +122,7 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
             accountContext: accountContext
         )
         inputModel.sellingAmount = sellingToken.flatMap { token in
-            defaultSellingAmount.flatMap { doubleToBigInt($0, decimals: token.decimals) }
+            defaultSellingAmount?.bigintAmount(decimals: token.decimals)
         }
         inputModel.buyingAmount = buyingToken.flatMap { token in
             defaultBuyingAmount.flatMap { doubleToBigInt($0, decimals: token.decimals) }
@@ -269,8 +269,7 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
     }
 
     var displayImpactWarning: Double? {
-        let presented = quotedSwapType(for: estimateState)
-        return flow(for: presented).priceImpactWarning(state: estimateState)
+        priceImpactWarning(state: estimateState)
     }
 
     var detailsSection: SwapDetailsSection {
@@ -360,8 +359,7 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
               let route = flow(for: presented).route(context: context, state: state) else {
             return nil
         }
-        guard route.allowsPriceImpactWarning,
-              let impact = flow(for: presented).priceImpactWarning(state: state) else {
+        guard route.allowsPriceImpactWarning, let impact = priceImpactWarning(state: state) else {
             return route
         }
         return .priceImpactWarning(impact: impact, next: route)
@@ -500,8 +498,18 @@ private extension SwapModel {
             slippage: request.slippage,
             previousNetworkFee: previousDex?.networkFee,
             previousDieselFee: previousDex?.dieselStatus == .available ? previousDex?.dieselFee : nil,
-            cexLabel: swapType == .onChain || swapType == .crosschainInsideWallet ? nil : previousResult?.cexEstimate?.cexLabel
+            cexLabel: swapType == .onChain || swapType == .crosschainInsideWallet ? nil : previousResult?.cexEstimate?.cexLabel,
+            // Only a route of this very pair is refetched as a route; a changed pair is quoted as a pair first
+            isQuotedAsRoute: previousResult?.routeQuote?.connects(selling.token.tokenId, to: buying.token.tokenId) ?? false
         )
+    }
+
+    /// A route of hops warns of its own impact, which counts every hop, whichever venue its first hop goes through
+    func priceImpactWarning(state: SwapEstimateModel) -> Double? {
+        guard let routeQuote = state.routeQuote else {
+            return flow(for: quotedSwapType(for: state)).priceImpactWarning(state: state)
+        }
+        return routeQuote.impactWarning
     }
 
     func recordEstimateOutcome(hasQuote: Bool) {

@@ -131,12 +131,14 @@ private func recoverAccountChain(from value: Any) -> AccountChain? {
     else {
         return nil
     }
-    return AccountChain(
+    var accountChain = AccountChain(
         address: address,
         domain: string(dict["domain"]),
         isMultisig: bool(dict["isMultisig"]),
         derivation: dict["derivation"].flatMap { try? JSONSerialization.decode(ApiDerivation.self, from: $0) }
     )
+    accountChain.ledgerIndex = (dict["ledgerIndex"] as? NSNumber)?.intValue
+    return accountChain
 }
 
 private func accountType(from dict: [String: Any]) -> AccountType {

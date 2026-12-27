@@ -243,7 +243,6 @@ Total: Итого
 Zoom Out: Весь период
 Yesterday: Вчера
 Now: Сейчас
-$receive_description: Отсканируйте QR или поделитесь этим адресом для пополнения кошелька.
 Wrong password, please try again.: Неправильный пароль, попробуйте ещё раз.
 Appearance: Внешний вид
 Light: Светлая
@@ -392,6 +391,10 @@ Add: Добавить
 Try Again: Повторить
 Driver: Драйвер
 Unlock it and open the %chain% App: Разблокируйте его и откройте приложение %chain%
+"Add more networks?": "Добавить другие сети?"
+"%chain% is added. You can also add other networks of this Ledger. Each one asks you to open its app on the device.": "%chain% добавлен. Можно добавить и другие сети этого Ledger. Для каждой нужно открыть её приложение на устройстве."
+"Ledger can't sign messages on %chain%.": "Ledger не может подписывать сообщения в сети %chain%."
+Added: "Добавлено"
 Maybe you need to check the password or change the driver.: Возможно, вам нужно проверить пароль или сменить драйвер.
 Confirm via Ledger: Подтвердить через Ledger
 $ledger_confirm_progress: "Подтвердите %current% из %total%"
@@ -762,13 +765,13 @@ Unnamed Collection: Безымянная коллекция
 Transaction ID Copied: Идентификатор транзакции скопирован
 External Exchange ID Copied: ID внешнего обмена скопирован
 $swap_cex_support: "Если что-то пошло не так, обратитесь в %support% и сообщите этот **ID внешнего обмена**:"
-$swap_cex_hold_support: "Пожалуйста, обратитесь в %support% и сообщите этот **ID внешнего обмена**, чтобы пройти проверку провайдера:"
+$swap_cex_hold_support: "Провайдер удерживает обмен для проверки. Обратитесь в %support% и сообщите этот **ID внешнего обмена**:"
 $swap_cex_provider_support: "поддержку %provider%"
 Email: Email
 $swap_cex_support_footer_email: "Если что-то пошло не так, обратитесь в %support% по адресу %email% и сообщите ID обмена."
-$swap_cex_hold_support_footer_email: "Для прохождения проверки провайдера обратитесь в %support% по адресу %email% и сообщите ID обмена."
+$swap_cex_hold_support_footer_email: "Провайдер удерживает обмен для проверки. Обратитесь в %support% по адресу %email% и сообщите ID обмена."
 $swap_cex_support_footer: "Если что-то пошло не так, обратитесь в %support% и сообщите ID обмена."
-$swap_cex_hold_support_footer: "Для прохождения проверки провайдера обратитесь в %support% и сообщите ID обмена."
+$swap_cex_hold_support_footer: "Провайдер удерживает обмен для проверки. Обратитесь в %support% и сообщите ID обмена."
 Your %blockchain% Address: Ваш адрес %blockchain%
 My %blockchain% Address: Мой адрес %blockchain%
 "%blockchain% Address": "Адрес %blockchain%"
@@ -885,6 +888,14 @@ Reset Palette: Сбросить палитру
 Notifications & Sounds: Уведомления и звуки
 Sounds: Звуки
 Push Notifications: Уведомления
+Wallet Notifications: "Уведомления кошельков"
+Transactions: "Транзакции"
+Staking Rewards: "Награды за стейкинг"
+Domain Expiry: "Срок действия доменов"
+Support Replies: "Ответы поддержки"
+Product News & Offers: "Новости и предложения"
+Changes haven’t synced yet: "Изменения ещё не синхронизированы"
+Enable Notifications: "Включить уведомления"
 Select up to %count% wallets for notifications: Выберите до %count% кошельков
 Accumulated Rewards: Накопленные награды
 $swap_reverse_prohibited: Указание суммы покупки невозможно для этой пары токенов
@@ -980,6 +991,10 @@ $buy_nft_action: Покупка NFT
 Sold NFT: Продан NFT
 Selling NFT: Продажа NFT
 $sell_nft_action: Продажа NFT
+Proceeds Recipient: Получатель выручки
+$auction_beneficiary_warning: Выручка от этого аукциона уйдёт на другой адрес, а не на этот кошелёк.
+$auction_third_party_proceeds: "После этой операции выручку получит третье лицо."
+$dangerous_transaction_warning: "Скорее всего, это мошенническая транзакция."
 Receiving: Получение
 $receive_action: Получение
 Change Palette: Изменить палитру
@@ -1005,6 +1020,7 @@ Upgrade for %amount% %currency%: Улучшить за %amount% %currency%
 This card has been sold out: Эта карта распродана
 "Mint starts in %time%": "Минт начнётся через %time%"
 "Congrats! Your first %card% comes at %percent% off.": "Поздравляем! Ваша первая %card% — со скидкой %percent%."
+"Most active users get %percent% off their first %card%. Trade or stake to qualify for next time!": "%card%: самые активные пользователи получают скидку %percent% на первую карту. Торгуйте или стейкайте, чтобы получить её в следующий раз!"
 "%amount% unique cards total":
   oneValue: "Всего %amount% уникальная карта"
   fewValue: "Всего %amount% уникальные карты"
@@ -1235,6 +1251,7 @@ No Ledger wallets yet: Кошельков Ledger пока нет
 No view wallets yet: Кошельков в режиме просмотра пока нет
 View wallets can receive assets, but you cannot use them to send or sign transactions.: Кошельки в режиме просмотра могут получать активы, но их нельзя использовать для отправки или подписания транзакций.
 Add the first one to track balances and activity for any address.: Добавьте первый, чтобы отслеживать баланс и активность любого адреса.
+Show in public profile: Показывать в публичном профиле
 Customize Wallet: Настроить кошелёк
 "Select the card stored in this wallet:": "Выберите карту, сохранённую в этом кошельке:"
 This card will be installed for this wallet and will be displayed on the home screen and in the wallets list.: Эта карта будет установлена для кошелька и отображаться на главном экране и в списке кошельков.
@@ -1266,7 +1283,7 @@ Sell on Card: Продать на карту
 Sell %symbol%: Продать %symbol%
 $connect_dapp_description: Подключённые приложения могут видеть только адрес вашего кошелька и не смогут перемещать ваши активы без вашего разрешения.
 $connect_dapp_title: Подключить к %name%?
-$connect_dapp_no_compatible_wallets_found: Для этого подключения нужен мультичейн-кошелёк. Текущий кошелёк поддерживает только TON, а других мультичейн-кошельков нет. Нажмите кнопку ниже, чтобы создать новый мультичейн-кошелёк.
+$connect_dapp_no_compatible_wallets_found: Для этого подключения нужен мультичейн-кошелёк. В текущем кошельке нет сетей, которые нужны этому приложению, а мультичейн-кошельков, которые могут к нему подключиться, нет. Нажмите кнопку ниже, чтобы создать новый мультичейн-кошелёк.
 Choose Wallet: Выбрать кошелёк
 Wallet to use on %host%: Кошелёк для %host%
 Selected Wallet: Выбранный кошелёк
@@ -1277,6 +1294,8 @@ Connect Wallet: Подключить кошелёк
 Create Multichain Wallet: Создать мультичейн-кошелёк
 Select multichain wallet: Выберите мультичейн-кошелёк
 Connect Anyway: Всё равно подключить
+Send Anyway: Всё равно отправить
+Confirm Anyway: Всё равно подтвердить
 Insufficient Fee: Недостаточно для комиссии
 Waiting for a View deeplink to display a wallet address.: Ожидание диплинка View для отображения адреса кошелька.
 Adding wallets is not available in explorer mode: Добавление кошельков недоступно в режиме обозревателя
@@ -1467,6 +1486,10 @@ $agent_error_transcription_unavailable: "Голосовой ввод сейча�
 $agent_dictation_start: "Диктовать"
 $agent_dictation_finish: "Завершить диктовку"
 $agent_dictation_recognizing: "Распознаю…"
+$agent_dictation_downloading: "Загружается модель распознавания речи…"
+$agent_dictation_progress: "Загружается модель распознавания речи — %percent% (%size% МБ)"
+$agent_dictation_waiting: "Ожидание подключения…"
+$agent_dictation_interrupted: "Диктовка прервалась. Проверьте текст перед отправкой."
 $agent_dictation_no_speech: "Не удалось расслышать речь. Говорите ближе к микрофону и попробуйте снова."
 $agent_dictation_time_left: "Осталось %seconds% с"
 $agent_dictation_time_left_short: "%seconds% с"
@@ -1873,7 +1896,6 @@ State init supplied without message body: Инициализация состо�
 Swap Failed: Обмен не выполнен
 The wallet is ready: Кошелёк готов
 Unexpected error. Please let the support know.: Непредвиденная ошибка. Пожалуйста, сообщите в поддержку.
-Unlock it and open the TON App: Разблокируйте устройство и откройте приложение TON
 Use 4-digit Passcode: Использовать 4-значный код
 Use 6-digit Passcode: Использовать 6-значный код
 $authorize_token_fee_capitalized: Подтвердить комиссию %token%
@@ -2031,7 +2053,7 @@ $enclave_migration_damaged_title: Данные кошелька поврежде
 $enclave_migration_damaged_message: |
   Дело не в пароле. Сохранённые данные одного из ваших кошельков не читаются, поэтому обновление остановилось, а остальные кошельки остались в прежнем формате.
 
-  Не переустанавливайте приложение и не очищайте его данные: это удалит кошельки, которые ещё целы. Пожалуйста, свяжитесь с %support_link%, и мы поможем их восстановить.
+  Не переустанавливайте приложение и не очищайте его данные: это удалит и целые кошельки, и повреждённые данные, которые ещё можно попробовать прочитать. Напишите в %support_link%: мы посмотрим, что произошло, и подскажем, что можно сделать.
 $enclave_recovery_required_tooltip: Сохранённые данные этого кошелька не читаются. Не удаляйте этот кошелёк, не очищайте данные приложения и напишите в поддержку.
 $logout_recovery_required_warning: Сохранённые данные этого кошелька не читаются, показать секретные слова невозможно. Удаление уничтожит единственную оставшуюся копию на этом устройстве, и без секретных слов кошелёк не восстановить.
 $logout_recovery_required_accounts_warning: Сохранённые данные %links% не читаются, показать секретные слова невозможно. Удаление уничтожит единственную оставшуюся копию этих кошельков на этом устройстве, и без секретных слов их не восстановить.
@@ -2039,7 +2061,7 @@ $enclave_migration_interrupted_title: Обновление было прерва
 $enclave_migration_interrupted_message: |
   Предыдущая попытка обновить данные кошелька остановилась на середине, и продолжить её с этого экрана нельзя. Повторный ввод здесь не поможет.
 
-  Не переустанавливайте приложение и не очищайте его данные: ваши кошельки по-прежнему хранятся на этом устройстве. Пожалуйста, свяжитесь с %support_link%, и мы поможем завершить обновление.
+  Не переустанавливайте приложение и не очищайте его данные: ваши кошельки по-прежнему хранятся на этом устройстве. Выгрузите логи кнопкой ниже и отправьте их в %support_link%: по ним мы увидим, что произошло, и подскажем, что можно сделать.
 Unexpected: Непредвиденная ошибка
 Bitcoin: Биткоин
 $dapp_transfer_tokens_burn: Сжигание %amount%
@@ -2235,7 +2257,7 @@ $perps_open_interest_hint: "Общая стоимость контрактов, 
 "Trading Fee": "Торговая комиссия"
 "Funding Payments": "Платежи финансирования"
 "Swap Fee": "Комиссия обмена"
-"Review": "Проверить"
+"Review": "Продолжить"
 "$perps_order_long": "Лонг %asset%"
 "$perps_order_short": "Шорт %asset%"
 "$perps_trading_fee_hint": "Комиссия за открытие этой позиции."
@@ -2261,6 +2283,7 @@ $perps_open_interest_hint: "Общая стоимость контрактов, 
 "Position Opened": "Позиция открыта"
 "Fees": "Комиссии"
 "Transfer ID": "ID перевода"
+"Operation ID": "ID операции"
 
 "Equity": "Стоимость позиции"
 "Profit and Loss": "Прибыль и убыток"
@@ -2270,7 +2293,7 @@ $perps_open_interest_hint: "Общая стоимость контрактов, 
 "Close Position": "Закрыть позицию"
 "PerpsEditPositionAction": "Изменить"
 "PerpsClosePositionAction": "Закрыть"
-"$perps_invested_hint": "Сумма ваших собственных средств, вложенных в эту позицию. Например, если вы вкладываете $100 с плечом 5x, вложенная сумма составляет $100, а размер позиции — $500."
+"$perps_invested_hint": "Ваши деньги, заложенные в эту позицию, за вычетом комиссий за перевод и открытие. Например, если вложить %amount% с плечом 5x, размер позиции будет %size%."
 "$perps_entry_price_hint": "Средняя цена открытия этой позиции."
 "$perps_funding_payments_hint": "Периодические платежи между трейдерами с длинными и короткими позициями. В зависимости от ставки финансирования вы можете платить или получать финансирование, пока ваша позиция открыта."
 
@@ -2294,10 +2317,15 @@ $perps_open_interest_hint: "Общая стоимость контрактов, 
 "You Received": "Вы получили"
 "Position Increased": "Позиция увеличена"
 "Position Reduced": "Позиция уменьшена"
+"Position Partially Closed": "Позиция закрыта частично"
+"Close the Rest": "Закрыть остаток"
+"$perps_partial_close_rest_open": "Остаток позиции ещё открыт"
 "Position Closed": "Позиция закрыта"
 "Position Liquidated": "Позиция ликвидирована"
 "Profit": "Прибыль"
 "Loss": "Убыток"
+"Est. Profit": "Ож. прибыль"
+"Est. Loss": "Ож. убыток"
 "$perps_current_value_hint": "Текущая стоимость вложенной суммы с учётом прибыли или убытка по позиции."
 "$perps_price_when_opened": "Цена %asset% при открытии"
 "$perps_price_now": "Цена %asset% сейчас"
@@ -2336,6 +2364,7 @@ $perps_open_interest_hint: "Общая стоимость контрактов, 
 "PerpsSwitchesToUnifiedAccount": "Этот ордер также переведёт ваш аккаунт Hyperliquid в режим Unified, и один баланс USDC будет покрывать все рынки."
 "PerpsAmountTooSmall": "Эта сумма ниже минимальной для рынка."
 "$perps_minimum_amount": "Минимальная сумма: %amount% %symbol%."
+"$perps_minimum_value": "Минимальная сумма: %amount%."
 "$perps_minimum_reduction": "Уменьшите сумму более чем на %amount% USDC, чтобы покрыть комиссию моста."
 "$perps_required_balance": "Нужно: %required% USDC с учётом комиссий. Доступно на балансе фьючерсов: %available% USDC."
 "$perps_available_balance": "Доступно на балансе фьючерсов: %available% USDC. Уменьшите сумму с учётом торговых комиссий."
@@ -2398,6 +2427,7 @@ Could not save the image. Please try again.: Не удалось сохрани�
 "Unsupported Token": "Токен не поддерживается"
 "PerpsReviewUpdated": "Цены обновились. Проверьте ордер ещё раз перед подтверждением."
 "PerpsOrderTooSmall": "Минимальная стоимость ордера — $10."
+"$perps_order_too_small": "Минимальная стоимость ордера — %amount%."
 "PerpsOrderNotFilled": "Не удалось исполнить ордер по указанной цене. Обновите данные и попробуйте ещё раз."
 "PerpsInsufficientMargin": "Недостаточно обеспечения для этого ордера. Обновите позицию и измените сумму."
 "PerpsOrderRejected": "Биржа отклонила ордер. Обновите позицию и проверьте ордер ещё раз."
@@ -2419,21 +2449,25 @@ Could not save the image. Please try again.: Не удалось сохрани�
 "PerpsReviewPositionSizeHint": "Общая стоимость вашей позиции с учётом плеча.\n\nНапример, если вы вкладываете %collateral% с плечом %leverage%x, размер позиции составляет %position_size%.\n\nИтоговый размер может немного отличаться: рынок округляет его и исполняет ордер по текущей цене."
 "PerpsPositionSizeEstimateHint": "Размер позиции указан приблизительно. Рынок округляет размер ордера, поэтому итоговый размер позиции может отличаться."
 "PerpsUnallocatedCollateralHint": "Из-за округления до допустимого размера сделки часть USDC может остаться вне позиции. Эти средства остаются на вашем фьючерсном счёте и не являются комиссией."
-"PerpsOnboardingTitle": "Фьючерсы\nв %app_name%!"
-"PerpsOnboardingDescription": "Торгуйте на росте\nи падении цен."
+"PerpsOnboardingTitle": "Фьючерсы"
+"PerpsOnboardingDescription": "Разберитесь в основах до первой сделки."
 "PerpsOnboardingOpen": "Как это работает"
 "PerpsStoryIntroTitle": "Встречайте\nбессрочные фьючерсы"
-"PerpsStoryIntroBody": "Теперь вы можете открывать позиции как на рост, так и на падение цены актива."
-"PerpsStoryLongTitle": "Ждёте роста? Это Long"
-"PerpsStoryLongBody": "Цена растёт — вы зарабатываете, падает — теряете."
-"PerpsStoryShortTitle": "Ждёте падения? Это Short"
-"PerpsStoryShortBody": "Здесь наоборот: цена падает — вы зарабатываете, растёт — теряете."
-"PerpsStoryLeverageTitle": "Плечо усиливает результат"
-"PerpsStoryLeverageBody": "Маржа — это ваши деньги в позиции. С плечом 5× сумма $10 позволяет открыть позицию на $50 — прибыль и убытки также увеличиваются в 5 раз."
-"PerpsStoryLiquidationTitle": "Позиция может закрыться сама"
-"PerpsStoryLiquidationBody": "Это ликвидация: если из-за убытков маржи становится недостаточно, позицию могут закрыть. Следите за ценой ликвидации."
-"PerpsStoryFundingTitle": "Funding — платёж между трейдерами"
-"PerpsStoryFundingBody": "При положительной ставке финансирования держатели Long платят держателям Short. При отрицательной — держатели Short платят держателям Long."
+"PerpsStoryIntroBody": "Зарабатывайте на росте и падении цены."
+"PerpsStoryLongTitle": "Ждёте роста? Это лонг"
+"PerpsStoryLongBody": "Цена растёт — вы зарабатываете.\nПадает — теряете."
+"PerpsStoryShortTitle": "Ждёте падения? Это шорт"
+"PerpsStoryShortBody": "Цена падает — вы зарабатываете.\nРастёт — теряете."
+"PerpsStoryLeverageTitle": "Плечо умножает результат"
+"PerpsStoryLeverageBody":
+  oneValue: "$10 с плечом %leverage%× — это позиция на %position%.\nПрибыль и убыток тоже растут в %leverage% раз."
+  fewValue: "$10 с плечом %leverage%× — это позиция на %position%.\nПрибыль и убыток тоже растут в %leverage% раза."
+  manyValue: "$10 с плечом %leverage%× — это позиция на %position%.\nПрибыль и убыток тоже растут в %leverage% раз."
+  otherValue: "$10 с плечом %leverage%× — это позиция на %position%.\nПрибыль и убыток тоже растут в %leverage% раза."
+"PerpsStoryLiquidationTitle": "Риск ликвидации"
+"PerpsStoryLiquidationBody": "Если убытки съедят ваши средства, позицию ликвидируют. Следите за ценой ликвидации."
+"PerpsStoryFundingTitle": "Ставка финансирования"
+"PerpsStoryFundingBody": "Когда она положительная, лонги платят шортам.\nКогда отрицательная — шорты лонгам."
 "PerpsStoryStart": "Начать"
 
 "Withdrawal": "Вывод"
@@ -2458,7 +2492,7 @@ $enclave_data_missing_message: |
 
   Если у вас есть секретные слова кошельков, можно выйти из всех кошельков и импортировать их заново.
 
-Install the TON App on your Ledger and try again.: Установите приложение TON на Ledger и попробуйте снова.
+Install the %chain% App on your Ledger and try again.: Установите приложение %chain% на Ledger и попробуйте снова.
 Liked: Понравилось
 Disliked: Не понравилось
 $agent_feedback_liked_toast: "Агент будет чаще отвечать так."
@@ -2471,12 +2505,13 @@ $agent_chats_unavailable: "Не удалось загрузить чаты"
 "PerpsAvailable": "Доступно"
 "PerpsWithdraw": "Вывести"
 "PerpsBalanceWithdrawalTitle": "Вывод в кошелёк"
-"PerpsWithdrawalFromHyperliquid": "С Hyperliquid"
+"PerpsWithdrawalFromHyperliquid": "С баланса фьючерсов"
 "PerpsWithdrawalToWallet": "В кошелёк Arbitrum"
 "PerpsWithdrawalDestinationWallet": "На кошелёк"
 "PerpsWithdrawalComplete": "Вывод завершён"
 "PerpsWithdrawalInWallet": "%amount% уже в кошельке на Arbitrum."
-"PerpsBalanceWithdrawalNote": "USDC поступят в кошелёк Arbitrum в течение нескольких минут. 0,03 USDC останутся на Hyperliquid для оплаты газа за вывод."
+"PerpsBalanceWithdrawalNote": "USDC поступят в кошелёк Arbitrum в течение нескольких минут. 0,03 USDC останутся на балансе фьючерсов для оплаты газа за вывод."
+"PerpsBalanceDepositUpdated": "Сумма платежа изменилась. Проверьте её перед подтверждением."
 "PerpsBalanceWithdrawalUpdated": "Баланс фьючерсов изменился. Проверьте сумму перед подтверждением."
 "PerpsWithdrawalStatus": "Статус вывода"
 "PerpsWithdrawalCompleted": "Вывод отправлен"
@@ -2498,8 +2533,11 @@ $agent_support_waiting: "Ждём оператора"
 $agent_support_label: "Поддержка"
 $agent_support_placeholder: "Сообщение"
 "PerpsStoryFinaleTitle": "Готовы попробовать фьючерсы?"
-"PerpsStoryFinaleBody": "Выбирайте рынок, открывайте позиции и следите за ними прямо в %app_name%!"
+"PerpsStoryFinaleBody": "Выберите рынок и откройте позицию\nпрямо в %app_name%."
 "PerpsStoryViewMarkets": "Посмотреть рынки"
+"Positive Rate": "Положительная ставка"
+"Negative Rate": "Отрицательная ставка"
+"Liquidation": "Ликвидация"
 Unlink Wallet: Отвязать кошелёк
 Confirm Unlinking: Подтвердить отвязку
 Domain Unlinked: Домен отвязан
@@ -2518,21 +2556,6 @@ $send_only_chain_and_token: Отправляйте на этот адрес то
 $agent_digest_unavailable: "Эта сводка больше недоступна"
 $agent_digest_title: "Главное за день"
 $agent_digest_discussion_title: "Новости %date%"
-$agent_digest_meta:
-  oneValue: "%count% новость"
-  fewValue: "%count% новости"
-  manyValue: "%count% новостей"
-  otherValue: "%count% новостей"
-$agent_digest_more:
-  oneValue: "и ещё %count% новость — они выше в ленте"
-  fewValue: "и ещё %count% новости — они выше в ленте"
-  manyValue: "и ещё %count% новостей — они выше в ленте"
-  otherValue: "и ещё %count% новостей — они выше в ленте"
-$agent_digest_more_count:
-  oneValue: "и ещё %count% новость"
-  fewValue: "и ещё %count% новости"
-  manyValue: "и ещё %count% новостей"
-  otherValue: "и ещё %count% новостей"
 $agent_digest_time: "Время сводки"
 $agent_digest_time_hint: "Сводка появится в ленте в это время, даже если уведомления выключены."
 $agent_digest_notifications_off: "Выключены"
@@ -2542,7 +2565,7 @@ $agent_digest_notifications_every: "Каждая новость"
 $agent_dictation_microphone_denied_device: "Разрешите доступ к микрофону в настройках устройства, чтобы диктовать."
 "$perps_funding_usdc_fees": "Чтобы открыть позицию, нужно не менее %minUSDC% USDC в Arbitrum: %amount% USDC и %fees% USDC на комиссии."
 "$perps_funding_usdc_increase_fees": "Чтобы увеличить эту позицию, нужно не менее %minUSDC% USDC в Arbitrum: %amount% USDC и %fees% USDC на комиссии."
-"PerpsOrderNotPlaced": "Ордер не был размещён. USDC, переведённые для него, остаются на балансе Hyperliquid."
+"PerpsOrderNotPlaced": "Ордер не был размещён. USDC, переведённые для него, остаются на балансе фьючерсов."
 $agent_feedback_support_liked_toast: "Спасибо! Оценка уйдёт команде поддержки."
 $agent_feedback_support_disliked_toast: "Команда поддержки разберёт этот ответ."
 $agent_support_contact: "Связаться с поддержкой"
@@ -2652,11 +2675,6 @@ $search_request_blocked_by_security_policy: "Запрос не может быт
 "Futures Balance": "Баланс фьючерсов"
 "$perps_funding_not_enough": "недостаточно"
 "PerpsBalanceHint": "Свободные USDC на вашем фьючерсном счёте. Они не задействованы ни в одной позиции — их можно использовать для открытия новых сделок или вывести."
-$agent_digest_more_below:
-  oneValue: "и ещё %count% новость — они ниже в ленте"
-  fewValue: "и ещё %count% новости — они ниже в ленте"
-  manyValue: "и ещё %count% новостей — они ниже в ленте"
-  otherValue: "и ещё %count% новостей — они ниже в ленте"
 $agent_news_all_caught_up: "🎉 Вы прочитали всё новое"
 $news_explore: "Новости крипторынка и сводки"
 "PerpsAddingAmount": "Пополняем на %amount%"
@@ -2669,6 +2687,8 @@ $news_explore: "Новости крипторынка и сводки"
 "$perps_status_restricted": "Фьючерсы недоступны в вашем регионе"
 "PerpsRegionCloseOnly": "Открывать и увеличивать позиции в вашем регионе нельзя. Вы по-прежнему можете закрывать позиции и выводить средства."
 "PerpsRegionRestricted": "Торговля фьючерсами недоступна в вашем регионе. Вы по-прежнему можете вывести баланс фьючерсов."
+"PerpsDeposit": "Внести"
+"PerpsDepositRequiresUnified": "Для пополнения нужен единый аккаунт Hyperliquid (Unified)."
 "PerpsBalance": "Баланс фьючерсов"
 "PerpsBalanceHelp": "Свободные USDC на фьючерсном счёте. Они не заняты в позициях: на них можно открывать новые сделки или вывести."
 "PerpsTooLittleToWithdraw": "Мало для вывода"
@@ -2828,6 +2848,33 @@ $try_again_in_minutes:
   oneValue: "Попробуйте снова через %count% минуту"
   fewValue: "Попробуйте снова через %count% минуты"
   manyValue: "Попробуйте снова через %count% минут"
+
+"Potential Scam Wallet": "Возможно, мошеннический кошелёк"
+"Unknown Extension Connected": "Подключено неизвестное расширение"
+"$wallet_extension_warning_text": "Оно может отправлять средства без вашего подтверждения. Если подключали его сами — отключите в сервисе, где подключали. Если нет — не храните здесь средства. %extension_warning_link%"
+"$wallet_extension_signature_disabled_warning_text": "Кошельком управляет неизвестное расширение — вывести средства через %app_name% **не получится**. Не пополняйте его. Если кошелёк ваш — отключите расширение в сервисе, где подключали. %extension_warning_link%"
+"PerpsToFuturesBalance": "На фьючерсный баланс"
+"PerpsKeepFundsOnExchange": "Оставить средства на балансе биржи"
+"Position Margin": "Обеспечение позиции"
+"PerpsOpenSwapFeesHint": "Здесь учтены торговая и сетевая комиссии. Расходы на обмен включены в курс."
+"PerpsFreeRemainder": "Свободный остаток"
+"PerpsFreeRemainderHint": "Часть введённой суммы, которая останется доступной на фьючерсном балансе после открытия позиции."
+"$perps_fee_changed_size": "Комиссия сети выросла. Размер позиции изменился с %previous% до %current%."
+$storage_low_space: На диске мало места. Освободите место и попробуйте снова.
+$wallet_storage_full: Недостаточно места для данных кошелька.
+push_perps_position_liquidated: "Ваша позиция %symbol% ликвидирована"
+push_perps_position_partially_liquidated: "Часть вашей позиции %symbol% ликвидирована"
+"Add Margin": "Добавить обеспечение"
+"Margin Added": "Обеспечение добавлено"
+"Position": "Позиция"
+"Margin": "Обеспечение"
+"Remove Margin": "Уменьшить обеспечение"
+"Margin Removed": "Обеспечение уменьшено"
+"Max Removable": "Можно снять"
+"PerpsMarginRemovalWarning": "Если уменьшить обеспечение, цена ликвидации приблизится к текущей цене."
+"$perps_margin_minimum": "Оставьте в обеспечении не меньше %amount%."
+"$perps_margin_removable": "Можно снять до %amount%."
+"PerpsMarginRemovalUnavailable": "Для этой позиции нельзя уменьшить обеспечение."
 $qday_foreign_keys_error: "Эта транзакция регистрирует запасные ключи, которые создал не ваш кошелёк. Она не подписана."
 $qday_signing_data: "Публикация запасных ключей"
 $qday_bound_wallet: "Кошелёк, к которому привязаны ключи"
@@ -2869,16 +2916,23 @@ $qp_added: "Добавлено"
 $qp_reason: "Причина"
 $qp_needed_balance: "Нужно на балансе"
 Add Funds: "Пополнить"
-$wallet_storage_full: Недостаточно места для данных кошелька.
 $qp_pending: "Ждём сеть TON"
 $qp_ml_hash_info: "Отпечаток первого запасного ключа. По нему можно проверить подлинность ключа."
 $qp_slh_hash_info: "Отпечаток второго запасного ключа. Для дополнительной надёжности этот ключ создан с помощью другого алгоритма."
 $qp_history_added: "Запись добавлена"
 $qp_history_not_added: "Запись не добавлена"
 $qp_history_added_short: "Добавлена"
+push_operation_title: "Подтвердите, чтобы завершить"
+push_operation_needs_confirmation: "%title% — ожидает вашего подтверждения"
+push_operation_completed: "%title% — выполнено"
+push_operation_stopped: "%title% — требуется ваше внимание в приложении"
+push_operation_cancelled: "%title% — отменено"
+"PerpsNetworkFeeChanged": "Комиссия сети выросла"
+$auto_updates_switch_failed: "Не удалось изменить настройку автообновлений. Попробуйте ещё раз позже."
+$wallet_save_unavailable: Изменение не сохранено, потому что приложение сейчас не может прочитать сохранённую копию кошелька. Перезапустите приложение и попробуйте ещё раз.
+$wallet_file_unavailable: "Приложение сейчас не может прочитать сохранённую копию кошелька. Перезапустите приложение и попробуйте ещё раз."
 $qp_mismatch: "Резервные ключи в сети не совпадают с ключами из секретной фразы этого кошелька."
 $qp_unsupported_version: "Кошелёк не поддерживает формат резервных ключей, опубликованных в сети."
-"Most active users get %percent% off their first %card%. Trade or stake to qualify for next time!": "%card%: самые активные пользователи получают скидку %percent% на первую карту. Торгуйте или стейкайте, чтобы получить её в следующий раз!"
 "$mint_countdown_years": " г"
 "$mint_countdown_months": " мес"
 "$mint_countdown_days": " д"
@@ -2892,3 +2946,97 @@ Black Card: Чёрная карта
 "$mint_card_awaiting_previous_fee": "Ваш предыдущий перевод с комиссией в токене ещё в пути. Попробуйте снова, когда он завершится."
 "$mint_card_insufficient_for_gasless_fee": "На балансе хватает на карту, но не на комиссию сети %fee% сверху."
 $mint_card_top_up_token: Для минта карты нужно пополнить баланс %token%.
+"Withdraw to": "Вывод на"
+"$perps_direction_leverage": "%direction% %leverage%x"
+"PerpsBalanceDepositInvalid": "Условия платежа больше не действуют. Проверьте пополнение ещё раз."
+"PerpsBalanceDepositRefreshed": "Котировка обновлена. Проверьте условия платежа перед подтверждением."
+$swap_route_description: "Ни один провайдер не меняет эту пару напрямую, поэтому обмен пройдёт через %route% в несколько шагов, каждый из них подписывается этим подтверждением."
+$swap_route_gas_reserve: "Оставлено на газ"
+$swap_route_finish_description: "Обмен продолжится со следующего шага после подтверждения."
+$swap_route_title_in_progress: "Обмен %from% на %to%"
+$swap_route_title_completed: "%from% обменян на %to%"
+$swap_route_title_failed: "Обмен %from% на %to% остановлен"
+$swap_route_needs_confirmation: "Подтвердите, чтобы продолжить обмен"
+$swap_route_hop_in_progress: "Шаг %from% → %to%"
+$swap_route_funds: "%amount% на вашем кошельке."
+$swap_route_stopped: "Обмен остановлен."
+$swap_route_not_sent: "Ничего не обменяно."
+$swap_route_price_moved: "Цена ушла за пределы проскальзывания."
+$swap_route_no_quote: "Ни один провайдер не дал котировку для следующего шага."
+$swap_route_hop_not_sent: "Следующий шаг не был отправлен."
+$swap_route_hop_not_arrived: "Монеты для следующего шага не пришли или уже потрачены."
+$swap_route_hop_failed: "Шаг обмена не удался."
+$swap_route_hop_short: "Шаг принёс меньше ожидаемого."
+$swap_route_hop_uncertain: "Исход шага пока неизвестен. Проверьте историю операций."
+$swap_route_hop_expired: "Следующий шаг не подтвердили в течение суток."
+$futures_route_finish_description: "Позиция откроется после подтверждения."
+$futures_route_price_moved: "Цена слишком сильно изменилась с момента подтверждения."
+$futures_route_open_not_sent: "Ордер не был отправлен."
+$futures_route_open_expired: "Ордер не подтвердили в течение суток."
+$futures_route_swap: "Обмен"
+$futures_route_gas_reserve: "Остаётся на комиссию сети"
+$futures_route_gas_reserve_hint: "Столько %coin% останется в кошельке, чтобы оплатить комиссию сети за депозит. Всё, что не уйдёт на комиссию, останется в кошельке."
+$futures_route_notice: "Сначала %from% обменивается на %to%, затем открывается позиция. Если за это время цена %asset% изменится больше чем на %percent% или позиция получила бы меньше, чем показано здесь, ордер не будет отправлен, а %to% останется в кошельке."
+$futures_route_size_hint: "Размер зависит от того, сколько %to% принесёт обмен."
+$futures_route_increase_notice: "Сначала %from% обменивается на %to%, затем позиция увеличивается. Если за это время цена %asset% изменится больше чем на %percent% или позиция получила бы меньше, чем показано здесь, ордер не будет отправлен, а %to% останется в кошельке."
+$futures_route_increase_finish_description: "Позиция увеличится после подтверждения."
+"PerpsRouteUnavailable": "Сейчас этим токеном нельзя оплатить. Выберите другой."
+Open Saved Wallets: Открыть сохранённые кошельки
+$agent_snow_start: "Пусть идёт снег"
+$agent_snow_stop: "Останови снег"
+$swap_safety_check_failed: "Обмен заблокирован в целях безопасности. Средства не отправлены."
+$year_recap_banner_title: "Итоги вашего %year% года"
+$year_recap_banner_text: "Обмены, переводы, стейкинг и не только."
+$year_recap_banner_button: "Смотреть"
+$year_recap_heading: "Итоги года"
+$year_recap_cover_title: "12 месяцев\nза одну минуту"
+$year_recap_cover_picture_title: "А как прошёл\nваш год?"
+$year_recap_swaps_title_top_volume: "Топ %percent% среди\nвсех по объёмам!"
+$year_recap_swaps_title_top_count: "Топ %percent% среди\nвсех по количеству!"
+$year_recap_swaps_title_one: "Семь раз отмерили,\nодин обменяли"
+$year_recap_swaps_title_few: "Вы осторожный\nтрейдер"
+$year_recap_swaps_title_many: "Всё течёт,\nвсё меняется"
+$year_recap_swaps_title_most: "Круговорот монет\nв природе!"
+$year_recap_transfers_title_received: "Это правильная\nстратегия!"
+$year_recap_transfers_title_sent: "Монетам полезен\nсвежий воздух"
+$year_recap_transfers_title_equal: "По итогам года\nпобедила дружба!"
+$year_recap_transfers_title_only_received: "Пришли в гости\nи остались жить"
+$year_recap_transfers_title_only_sent: "У Деда Мороза\nта же статистика!"
+$year_recap_favorite_chain: "Любимая сеть"
+$year_recap_favorite_chain_title: "Вы выбирали её\nчаще всего"
+$year_recap_staking_income: "Доход от стейкинга"
+$year_recap_staking_title_top: "Топ %percent% среди\nвсех по стейкингу!"
+$year_recap_staking_title_few: "Лучше, чем\nсовсем ничего!"
+$year_recap_staking_title_many: "На мандарины\nточно хватит!"
+$year_recap_staking_title_most: "Ничего не делать\nтоже надо уметь!"
+$year_recap_stars_bought: "Куплено звёзд"
+$year_recap_stars_title_top: "Топ %percent% среди\nвсех по звёздам!"
+$year_recap_stars_title_few: "Маленькое, но\nсвоё созвездие!"
+$year_recap_stars_title_many: "В этом году звёзды\nсошлись для вас!"
+$year_recap_stars_title_most: "Столько и на небе\nне увидишь!"
+$year_recap_gifts_received: "Получено подарков"
+$year_recap_gifts_title_top: "Топ %percent% среди\nвсех по подаркам!"
+$year_recap_gifts_title_one: "Подарок года,\nвне конкурса!"
+$year_recap_gifts_title_few: "Каждый можно\nзапомнить в лицо"
+$year_recap_gifts_title_many: "Подарков много\nне бывает!"
+$year_recap_peak_portfolio: "Пик портфолио"
+$year_recap_peak_title: "%date% вы были\nбогаче всего"
+$year_recap_finale_heading: "До встречи\nв %year%!"
+$year_recap_next: "Далее"
+$year_recap_choose_picture: "Выберите картинку"
+$year_recap_share_picture: "Поделиться этой картинкой"
+$year_recap_save_all: "Сохранить все"
+$year_recap_saved: "Сохранено"
+$year_recap_photos_denied: "Разрешите доступ к Фото в настройках, чтобы сохранять картинки."
+$year_recap_summary_heading: "Мои итоги года"
+$year_recap_summary_title: "Мои итоги года с %app_name%"
+$year_recap_swaps: "Обмены"
+$year_recap_transfers: "Переводы"
+$year_recap_stars: "Звёзды"
+$year_recap_gifts: "Подарки"
+$import_discovery_incomplete: "При импорте не ответили сети: %chains%. Если у вас там были средства и вы их не видите, импортируйте кошелёк ещё раз."
+"$perps_payment_token_unavailable": "Сейчас нельзя оплатить в %token%. Выберите другой токен."
+"PerpsOrderSizeRounding": "Сумму не удалось округлить до целого числа лотов. Измените сумму."
+push_year_recap_title: "Итоги вашего %year% года"
+push_year_recap_body: "Обмены, переводы, стейкинг и не только."
+"PerpsOrderNotSigned": "Ордер не подписан: его данные не прошли проверку. Ничего не отправлено."

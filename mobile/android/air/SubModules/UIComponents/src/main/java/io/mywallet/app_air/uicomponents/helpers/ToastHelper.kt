@@ -1,5 +1,7 @@
 package io.mywallet.app_air.uicomponents.helpers
 
+import android.content.Context
+import android.widget.Toast
 import androidx.annotation.DrawableRes
 import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.commonViews.toast.ToastManager
@@ -8,6 +10,23 @@ import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.models.MAccount
 
 object ToastHelper {
+    /**
+     * A short note in the app's own toast, as every toast of the app shows; the system's only where no screen of the
+     * app can show it
+     */
+    fun show(context: Context, text: CharSequence, @DrawableRes iconResId: Int? = null) {
+        val appContext = context.applicationContext
+        ToastManager.show(
+            ToastManager.Toast(iconResId = iconResId, text = text),
+            onUndelivered = { Toast.makeText(appContext, text, Toast.LENGTH_SHORT).show() }
+        )
+    }
+
+    /** That something was copied, in the app's own toast */
+    fun showCopied(context: Context, text: CharSequence) {
+        show(context, text, io.mywallet.app_air.icons.R.drawable.ic_copy)
+    }
+
     fun notifyViewWalletAdded(
         viewController: WViewController,
         account: MAccount? = null,

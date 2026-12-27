@@ -264,6 +264,35 @@ struct MarketSectionLayoutTests {
         #expect(selected == "$2")
     }
 
+    @Test(arguments: [UIEdgeInsets(top: 0, left: 334, bottom: 0, right: 0), UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 334)])
+    func tokenListRowsStandBesideTheSidebarOverItsBackground(sidebar: UIEdgeInsets) throws {
+        let list = MarketTokenListVC(title: "Market", tokens: section(.rows, count: 20).tokens, searchOrigin: .tokens) { _ in }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 874))
+        window.rootViewController = list
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        func firstRow() throws -> CGRect {
+            window.layoutIfNeeded()
+            let collection = try #require(list.view.subviews.lazy.compactMap { $0 as? UICollectionView }.first)
+            #expect(collection.frame == list.view.bounds)
+            let row = try #require(collection.cellForItem(at: .init(item: 0, section: 0)) as? MarketRowCell)
+            return row.convert(row.bounds, to: list.view)
+        }
+
+        let full = try firstRow()
+        #expect(full.minX == 0)
+        #expect(full.width == 1024)
+
+        list.additionalSafeAreaInsets = sidebar
+        let beside = try firstRow()
+        #expect(beside.minX == sidebar.left)
+        #expect(beside.width == 690)
+
+        list.additionalSafeAreaInsets = .zero
+        #expect(try firstRow() == full)
+    }
+
     private func makeView(_ data: MarketSectionDisplayData, width: CGFloat = 402) -> MarketSectionContentView {
         let view = MarketSectionContentView(frame: CGRect(x: 0, y: 0, width: width, height: MarketSectionContentView.height(for: data)))
         view.configure(data, onSeeAll: {}, onSelect: { _ in })

@@ -6,7 +6,6 @@ import type { AppReloadReason } from '../../global/types';
 import {
   APP_INSTALL_URL,
   APP_NAME,
-  APP_REPO_URL,
   IS_ANDROID_DIRECT,
   IS_FIREFOX_EXTENSION,
 } from '../../config';
@@ -27,11 +26,10 @@ interface StateProps {
   isAppUpdateAvailable?: boolean;
   isAppUpdateRequired?: boolean;
   appReloadReason?: AppReloadReason;
-  newAppVersion?: string;
 }
 
 function UpdateAvailable({
-  isAppUpdateAvailable, newAppVersion, isAppUpdateRequired, appReloadReason,
+  isAppUpdateAvailable, isAppUpdateRequired, appReloadReason,
 }: StateProps) {
   const lang = useLang();
 
@@ -49,7 +47,7 @@ function UpdateAvailable({
       return;
     }
 
-    void openUrl(getUrl(newAppVersion), { isExternal: true });
+    void openUrl(getUrl(), { isExternal: true });
   };
 
   if (!shouldRender) {
@@ -66,18 +64,11 @@ function UpdateAvailable({
 
 export default memo(withGlobal((global): StateProps => ({
   isAppUpdateAvailable: global.isAppUpdateAvailable,
-  newAppVersion: global.latestAppVersion,
   isAppUpdateRequired: global.isAppUpdateRequired,
   appReloadReason: global.appReloadReason,
 }))(UpdateAvailable));
 
-function getUrl(appVersion?: string) {
-  if (IS_ANDROID_DIRECT) {
-    return appVersion
-      ? `${APP_REPO_URL}/releases/download/v${encodeURIComponent(appVersion || '')}/${encodeURIComponent(APP_NAME)}.apk`
-      : 'https://github.com/mytonwallet-org/mytonwallet/releases/latest';
-  }
-
+function getUrl() {
   if (IS_CHROME_EXTENSION) {
     return `${APP_INSTALL_URL}${IS_EDGE ? 'edge-extension' : 'chrome-extension'}`;
   }

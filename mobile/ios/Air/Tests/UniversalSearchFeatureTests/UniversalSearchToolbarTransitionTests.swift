@@ -390,6 +390,37 @@ struct UniversalSearchToolbarTransitionTests {
         #expect(glassEffects(in: toolbar).count == 2)
     }
 
+    @Test
+    func `a button taken off the toolbar while another screen shows leaves no view behind`() throws {
+        let (window, toolbar) = makeToolbar()
+        defer { window.isHidden = true }
+        var configuration = HomeToolbarConfiguration()
+        configuration.setShown(true, .buy)
+        toolbar.setHomeConfiguration(configuration, animated: false)
+        toolbar.setPresentation(.homeToolbar, animated: false)
+        #expect(findView(identifier: "home_toolbar_buy_button", in: toolbar) != nil)
+
+        let push = try #require(toolbar.preparePresentationTransition(to: .empty))
+        toolbar.applyPreparedPresentationTransition(push)
+        toolbar.finishPreparedPresentationTransition(push, isCancelled: false)
+        toolbar.setHomeConfiguration(HomeToolbarConfiguration(), animated: false)
+        let pop = try #require(toolbar.preparePresentationTransition(to: .homeToolbar, navigationOperation: .pop))
+        toolbar.applyPreparedPresentationTransition(pop)
+        toolbar.finishPreparedPresentationTransition(pop, isCancelled: false)
+        #expect(findView(identifier: "home_toolbar_buy_button", in: toolbar) == nil)
+
+        // Added again while a layout pass is pending
+        toolbar.setNeedsLayout()
+        toolbar.setHomeConfiguration(configuration, animated: false)
+        try expectTapReaches(try #require(toolbar.getHomeItemSourceView(for: .buy)), in: window)
+    }
+
+    private func findView(identifier: String, in view: UIView) -> UIView? {
+        view.accessibilityIdentifier == identifier
+            ? view
+            : view.subviews.lazy.compactMap { findView(identifier: identifier, in: $0) }.first
+    }
+
     @Test(arguments: [
         [HomeToolbarItem.search, .accounts, .scan, .actions],
         [.accounts, .search, .scan, .actions],
@@ -738,6 +769,29 @@ struct UniversalSearchToolbarTransitionTests {
         #expect(toolbar.endEditing())
         #expect(!toolbar.isEditing)
         #expect(editingChanges == [true, false, true, false])
+    }
+
+    @Test(arguments: [false, true])
+    func `a lone search circle leaves its row to the screen only at rest`(isRTL: Bool) throws {
+        let (window, toolbar) = makeToolbar(isRTL: isRTL)
+        defer { window.isHidden = true }
+        toolbar.setPresentation(.homeToolbar, animated: false)
+        let middle = CGPoint(x: toolbar.bounds.midX, y: toolbar.bounds.midY)
+
+        let push = try #require(toolbar.preparePresentationTransition(to: .compactToolbar))
+        toolbar.applyPreparedPresentationTransition(push)
+        #expect(toolbar.hitTest(middle, with: nil) != nil)
+
+        toolbar.finishPreparedPresentationTransition(push, isCancelled: false)
+        #expect(toolbar.hitTest(middle, with: nil) == nil)
+        let circle = toolbar.searchButtonPresentationSourceView
+        #expect(toolbar.hitTest(circle.convert(CGPoint(x: circle.bounds.midX, y: circle.bounds.midY), to: toolbar), with: nil) != nil)
+
+        let pop = try #require(toolbar.preparePresentationTransition(to: .homeToolbar, navigationOperation: .pop))
+        #expect(toolbar.hitTest(middle, with: nil) != nil)
+        toolbar.applyPreparedPresentationTransition(pop)
+        toolbar.finishPreparedPresentationTransition(pop, isCancelled: true)
+        #expect(toolbar.hitTest(middle, with: nil) == nil)
     }
 
     @Test(arguments: [false, true])

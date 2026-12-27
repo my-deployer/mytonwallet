@@ -16,7 +16,7 @@ import {
   IS_EXPLORER,
   IS_EXTENSION,
   LANG_LIST,
-  MW_CARDS_WEBSITE,
+  MYWALLET_CARDS_WEBSITE,
   PROXY_HOSTS,
   SUPPORT_URL,
   SUPPORT_USERNAME,
@@ -62,6 +62,7 @@ import useFlag from '../../hooks/useFlag';
 import useHideBottomBar from '../../hooks/useHideBottomBar';
 import useHideHomeToolbar from '../../hooks/useHideHomeToolbar';
 import useHistoryBack from '../../hooks/useHistoryBack';
+import useHomeToolbarLook from '../../hooks/useHomeToolbarLook';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import usePrevious2 from '../../hooks/usePrevious2';
@@ -104,7 +105,7 @@ import helpcenterImg from '../../assets/settings/settings_helpcenter.svg';
 import installAppImg from '../../assets/settings/settings_install-app.svg';
 import installMobileImg from '../../assets/settings/settings_install-mobile.svg';
 import languageImg from '../../assets/settings/settings_language.svg';
-import mwCardsImg from '../../assets/settings/settings_mw-cards.svg';
+import mywalletCardsImg from '../../assets/settings/settings_mywallet-cards.svg';
 import notifications from '../../assets/settings/settings_notifications.svg';
 import portfolioImg from '../../assets/settings/settings_portfolio.svg';
 import quantumImg from '../../assets/settings/settings_quantum.svg';
@@ -131,7 +132,6 @@ type StateProps = {
   isCopyStorageEnabled?: boolean;
   supportAccountsCount?: number;
   isAgentSupportEntryVisible?: boolean;
-  arePushNotificationsAvailable?: boolean;
   isNftBuyingDisabled?: boolean;
   isViewMode: boolean;
   canPublishReserveKey: boolean;
@@ -169,7 +169,6 @@ function Settings({
   isCopyStorageEnabled,
   supportAccountsCount = SUPPORT_ACCOUNTS_COUNT_DEFAULT,
   isAgentSupportEntryVisible,
-  arePushNotificationsAvailable,
   isNftBuyingDisabled,
   isViewMode,
   canPublishReserveKey,
@@ -272,6 +271,8 @@ function Settings({
 
   useHideBottomBar(isOpen && !isInitialScreen);
   useHideHomeToolbar(isOpen && !isInitialScreen);
+  // The landscape toolbar hangs over the screens and is not hidden by `useHideHomeToolbar`, so its field hides by look
+  useHomeToolbarLook(isOpen && !isInitialScreen ? 'hidden' : undefined);
 
   const handlCloseDeveloperModal = useLastCallback(() => {
     setSettingsState({ state: SettingsState.Initial });
@@ -411,7 +412,8 @@ function Settings({
     const isEnabled = !isAutoUpdateEnabled;
     setIsAutoUpdateEnabled(isEnabled);
 
-    if (await window.electron?.setIsAutoUpdateEnabled?.(isEnabled) === false) {
+    const { switchAutoUpdates } = await import('../../util/electronWalletDesktop');
+    if (!await switchAutoUpdates(isEnabled)) {
       setIsAutoUpdateEnabled(!isEnabled);
     }
   });
@@ -680,13 +682,13 @@ function Settings({
               <img
                 className={styles.menuIcon}
                 src={notifications}
-                alt={arePushNotificationsAvailable ? lang('Notifications') : lang('Sounds')}
+                alt={lang('Sounds')}
               />
               <div className={styles.itemContent}>
                 <span className={styles.itemTitle}>
-                  {arePushNotificationsAvailable ? lang('Notifications') : lang('Sounds')}
+                  {lang('Sounds')}
                 </span>
-                <span className={styles.itemSubtitle}>{lang('Wallets, Sounds')}</span>
+                <span className={styles.itemSubtitle}>{lang('Sounds')}</span>
               </div>
               <i className={buildClassName(styles.iconChevronRight, 'icon-chevron-right')} aria-hidden />
             </div>
@@ -777,13 +779,13 @@ function Settings({
           <div className={styles.block}>
             {!isNftBuyingDisabled && (
               <a
-                href={MW_CARDS_WEBSITE}
+                href={MYWALLET_CARDS_WEBSITE}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={buildClassName(styles.item, styles.itemMenu)}
-                data-testid={getTestId('settings_item_mw_cards_nft')}
+                data-testid={getTestId('settings_item_mywallet_cards_nft')}
               >
-                <img className={styles.menuIcon} src={mwCardsImg} alt={lang('My Wallet Cards NFT')} />
+                <img className={styles.menuIcon} src={mywalletCardsImg} alt={lang('My Wallet Cards NFT')} />
                 <span className={styles.itemTitle}>{lang('My Wallet Cards NFT')}</span>
 
                 <i className={buildClassName(styles.iconChevronRight, 'icon-chevron-right')} aria-hidden />
@@ -807,7 +809,7 @@ function Settings({
             )}
             <div
               className={buildClassName(styles.item, styles.itemMenu)}
-              data-testid={getTestId('settings_item_about_mw')}
+              data-testid={getTestId('settings_item_about_app')}
               onClick={handleAboutOpen}
             >
               <img className={styles.menuIcon} src={aboutImg} alt="" />
@@ -1045,7 +1047,6 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     supportAccountsCount,
     isAgentSupportEntryVisible: selectIsAgentSupportEntryPointEnabled(global, 'settings'),
     isNftBuyingDisabled,
-    arePushNotificationsAvailable: global.pushNotifications.isAvailable,
     isViewMode: selectIsCurrentAccountViewMode(global),
     canPublishReserveKey: Boolean(selectReserveKeyAddress(global)),
     isReserveKeyReady: Boolean(reserveKeyPublication?.txHash),

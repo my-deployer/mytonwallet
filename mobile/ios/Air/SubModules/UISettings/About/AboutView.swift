@@ -53,7 +53,7 @@ struct AboutView: View {
 
     @ViewBuilder
     var headerIcon: some View {
-        if IS_GRAM_WALLET {
+        if IS_GRAMWALLET {
             GramDiamondWithParticles(diamondSize: 96)
                 .frame(width: 96, height: 96)
         } else {

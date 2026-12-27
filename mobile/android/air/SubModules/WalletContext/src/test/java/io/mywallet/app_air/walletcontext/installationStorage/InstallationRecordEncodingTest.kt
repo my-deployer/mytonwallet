@@ -2,6 +2,7 @@ package io.mywallet.app_air.walletcontext.installationStorage
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -45,6 +46,25 @@ class InstallationRecordEncodingTest {
     @Test
     fun documentsWrittenBeforeCollectedAtStayCanonical() {
         legacyDocuments.forEach { assertEquals(it, reencode(it)) }
+    }
+
+    @Test
+    fun onlyAnInvalidSourceMayPersistAnAllowlistedReason() {
+        val record = requireNotNull(installationRecordAdapter.fromJson(legacyDocuments[1]))
+        val rejected = record.play.latest.copy(
+            source = SourceSnapshot("", "direct", "invalid_source"),
+            invalidSourceReason = "invalid_slug"
+        )
+        val updated = record.copy(play = record.play.copy(latest = rejected))
+        val encoded = installationRecordAdapter.toJson(updated)
+        assertEquals(updated, installationRecordAdapter.fromJson(encoded))
+        assertEquals(encoded, reencode(encoded))
+        assertThrows(IllegalArgumentException::class.java) {
+            rejected.copy(invalidSourceReason = "secret.payload")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            record.play.latest.copy(invalidSourceReason = "invalid_slug")
+        }
     }
 
     @Test

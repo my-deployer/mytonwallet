@@ -9,9 +9,11 @@
   gap: 0.5rem;
 
   padding: 0.5rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 
   @include mixins.adapt-padding-to-scrollbar(0.5rem);
 
@@ -47,8 +49,8 @@
 
   @include mixins.card-image("../../assets/", "account_button_bg", v.$defaultCardGradient);
 
-  &:global(.gram) {
-    @include mixins.card-image("../../assets/", "account_button_gram_bg", v.$gramCardGradient);
+  &:global(.gramwallet) {
+    @include mixins.card-image("../../assets/", "account_button_gramwallet_bg", v.$gramwalletCardGradient);
   }
 
   &::after {

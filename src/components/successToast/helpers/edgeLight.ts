@@ -12,7 +12,7 @@ const DEPTH = 32;
 const MAX_PIXEL_RATIO = 2;
 const COS_45_DEGREES = 0.7071;
 const BRIGHT_BOOST = 1.6;
-export const CALM_IN_DURATION = 700;
+const CALM_IN_DURATION = 700;
 const CALM_OUT_DURATION = 400;
 // One spread of the bell, as a share of the height down the sides and of the width along the bottom
 const DOWN_SPREAD = 0.08;
@@ -126,7 +126,7 @@ interface Painter {
 interface DrawnLight {
   key: string;
   calm: HTMLCanvasElement[];
-  bright?: HTMLCanvasElement[];
+  bright: HTMLCanvasElement[];
 }
 
 const WARM_UP_SHAPE: LightShape = { width: 1, height: 1, radius: 0, pixelRatio: 1, colors: [[0, 0, 0], [0, 0, 0]] };
@@ -158,12 +158,12 @@ export function warmUpEdgeLight() {
 
 /** Returns `undefined` where WebGL can't draw the light */
 export function createEdgeLight(
-  width: number, height: number, radius: number, tone: SuccessToastTone, noWave?: boolean,
+  width: number, height: number, radius: number, tone: SuccessToastTone,
 ): EdgeLight | undefined {
   const pixelRatio = Math.min(MAX_PIXEL_RATIO, window.devicePixelRatio || 1);
   const strips = buildStrips(width, height, radius);
   const key = [width, height, radius, pixelRatio, tone].join();
-  const drawnLight = lastDrawnLight?.key === key && (noWave || lastDrawnLight.bright) ? lastDrawnLight : undefined;
+  const drawnLight = lastDrawnLight?.key === key ? lastDrawnLight : undefined;
   const painter = drawnLight ? undefined : takeWarmPainter() ?? createPainter();
   if (!drawnLight && !painter) return undefined;
 
@@ -200,7 +200,7 @@ export function createEdgeLight(
   let timeout: number | undefined;
   if (drawnLight) {
     copyStrips(drawnLight.calm, [calm]);
-    if (!noWave) copyStrips(drawnLight.bright!, [bright, leftCopies, rightCopies]);
+    copyStrips(drawnLight.bright, [bright, leftCopies, rightCopies]);
   } else {
     const shape: LightShape = {
       width, height, radius, pixelRatio, colors: TONE_COLORS[tone].map(parseColor) as [number[], number[]],
@@ -210,9 +210,9 @@ export function createEdgeLight(
     // `CALM_IN_DURATION`.
     const steps = [
       ...strips.map((strip, index) => () => painter!.draw(shape, strip, 0, [calm[index]])),
-      ...(noWave ? [] : strips.map((strip, index) => () => (
+      ...strips.map((strip, index) => () => (
         painter!.draw(shape, strip, BRIGHT_BOOST, [bright[index], leftCopies[index], rightCopies[index]])
-      ))),
+      )),
     ];
     const drawNext = () => {
       frame = requestAnimationFrame(() => {
@@ -222,7 +222,7 @@ export function createEdgeLight(
             drawNext();
           } else {
             painter!.release();
-            lastDrawnLight = { key, calm, bright: noWave ? undefined : bright };
+            lastDrawnLight = { key, calm, bright };
           }
         });
       });
@@ -239,26 +239,23 @@ export function createEdgeLight(
     },
     play({ fadeOutAt, waveAt, waveDuration }) {
       const total = fadeOutAt + CALM_OUT_DURATION;
-      const animations = [calmLayer.animate([
-        { offset: 0, opacity: 0, easing: 'ease-in-out' },
-        { offset: CALM_IN_DURATION / total, opacity: 1, easing: 'ease-in-out' },
-        { offset: fadeOutAt / total, opacity: 1, easing: 'ease-in-out' },
-        { offset: 1, opacity: 0 },
-      ], { duration: total, fill: 'forwards' })];
-
-      if (waveDuration) {
-        const states = getWaveStates();
-        const timing: KeyframeAnimationOptions = { duration: waveDuration, delay: waveAt, fill: 'both' };
-        const distances = states.map(({ share }) => getWaveDistance(share, width, height));
-        const bottomTop = height - alongHeight;
-        const inwards = distances.map((distance) => distance - (height - HANDOVER));
-        animations.push(
-          brightLayer.animate(states.map(({ strength }) => ({ opacity: strength })), timing),
-          ...downBand.move(distances.map((distance) => [0, distance - downHeight / 2]), timing),
-          ...leftBand.move(inwards.map((inward) => [inward - alongWidth / 2, bottomTop]), timing),
-          ...rightBand.move(inwards.map((inward) => [width - inward - alongWidth / 2, bottomTop]), timing),
-        );
-      }
+      const states = getWaveStates();
+      const timing: KeyframeAnimationOptions = { duration: waveDuration, delay: waveAt, fill: 'both' };
+      const distances = states.map(({ share }) => getWaveDistance(share, width, height));
+      const bottomTop = height - alongHeight;
+      const inwards = distances.map((distance) => distance - (height - HANDOVER));
+      const animations = [
+        calmLayer.animate([
+          { offset: 0, opacity: 0, easing: 'ease-in-out' },
+          { offset: CALM_IN_DURATION / total, opacity: 1, easing: 'ease-in-out' },
+          { offset: fadeOutAt / total, opacity: 1, easing: 'ease-in-out' },
+          { offset: 1, opacity: 0 },
+        ], { duration: total, fill: 'forwards' }),
+        brightLayer.animate(states.map(({ strength }) => ({ opacity: strength })), timing),
+        ...downBand.move(distances.map((distance) => [0, distance - downHeight / 2]), timing),
+        ...leftBand.move(inwards.map((inward) => [inward - alongWidth / 2, bottomTop]), timing),
+        ...rightBand.move(inwards.map((inward) => [width - inward - alongWidth / 2, bottomTop]), timing),
+      ];
 
       Promise.all(animations.map((animation) => animation.finished)).then(() => {
         requestMutation(() => element.remove());

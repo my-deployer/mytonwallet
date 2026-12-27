@@ -26,7 +26,21 @@ final class TokenTradeModel {
     private var isUsingMax = false
     @PerceptionIgnored @AccountContext var account: MAccount
 
-    init(swap: SwapModel, direction: TokenTradeDirection, token: ApiToken, accountContext: AccountContext) {
+    typealias CheckDraft = @Sendable (
+        ApiChain, ApiCheckTransactionDraftOptions
+    ) async throws -> ApiCheckTransactionDraftResult
+    private let checkDraft: CheckDraft
+
+    init(
+        swap: SwapModel,
+        direction: TokenTradeDirection,
+        token: ApiToken,
+        accountContext: AccountContext,
+        checkDraft: @escaping CheckDraft = { chain, options in
+            try await Api.checkTransactionDraft(chain: chain, options: options)
+        }
+    ) {
+        self.checkDraft = checkDraft
         self.swap = swap
         self.direction = direction
         self._account = accountContext
@@ -65,7 +79,8 @@ final class TokenTradeModel {
 
     var availableCardCurrencies: [MBaseCurrency] {
         guard account.network == .mainnet, !account.isView, !account.isHardware,
-              account.supports(chain: token.chain), token.isNative else { return [] }
+              account.supports(chain: token.chain),
+              token.isNative || (isBuying && token.isOnRampToken) else { return [] }
         if isBuying {
             guard token.chain.isOnrampSupported else { return [] }
             return OnRampCurrencyPolicy.supportedCurrencies(for: token.chain)
@@ -244,6 +259,17 @@ final class TokenTradeModel {
         }
     }
 
+    func prefillUsdc(_ amount: String, preferCard: Bool) {
+        guard isBuying, token.isOnRampToken else { return }
+        isTokenAmount = true
+        if preferCard {
+            let available = availableCardCurrencies
+            cardCurrency = available.contains(TokenStore.baseCurrency) ? TokenStore.baseCurrency : available.first
+        }
+        setInput(PerpsFormatting.parseAmount(amount, in: token))
+        updateSwapAmount()
+    }
+
     func selectCard(_ currency: MBaseCurrency) {
         guard availableCardCurrencies.contains(currency) else { return }
         let amount = typedTokenAmount
@@ -326,7 +352,8 @@ final class TokenTradeModel {
         guard let request = cardMaximumRequest else { return }
         do {
             var amount = try await SellFeeEstimate.maximumAmount(accountId: request.accountId, tokenId: token.tokenId,
-                                                                chain: token.chain, balance: request.balance) ?? 0
+                                                                chain: token.chain, balance: request.balance,
+                                                                checkDraft: checkDraft) ?? 0
             if let limit = Moonpay.Offramp.limitsByTokenId[token.tokenId] {
                 amount = min(amount, TokenAmount.fromDouble(limit, token).amount)
             }

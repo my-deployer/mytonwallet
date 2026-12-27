@@ -75,6 +75,8 @@ describe('the News picture viewer', () => {
   });
 
   it('does not reopen after closing before a pending picture selection', async () => {
+    // The imports schedule a frame on the real clock, and until it runs no later frame does
+    await pause(FRAME_FALLBACK_DELAY);
     jest.useFakeTimers();
     hasFakeTimers = true;
     const openMediaViewer = jest.spyOn(globalState.getActions(), 'openMediaViewer');

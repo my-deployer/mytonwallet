@@ -79,8 +79,13 @@ fun fadeOutSnapshot(host: ViewGroup, view: View) {
 /** Sets [label]'s text, fading the old text out as the new one fades in */
 fun crossFadeText(host: ViewGroup, label: TextView, text: String) {
     if (label.text.toString() == text) return
-    fadeOutSnapshot(host, label)
-    label.text = text
-    label.alpha = 0f
-    label.animate().alpha(1f).setDuration(CROSS_FADE_MS).start()
+    crossFade(host, label) { label.text = text }
+}
+
+/** Applies [change] to [view], fading its old look out as the new one fades in */
+fun crossFade(host: ViewGroup, view: View, change: () -> Unit) {
+    fadeOutSnapshot(host, view)
+    change()
+    view.alpha = 0f
+    view.animate().alpha(1f).setDuration(CROSS_FADE_MS).start()
 }

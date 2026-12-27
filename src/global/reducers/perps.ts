@@ -1,14 +1,16 @@
 import type {
+  ApiPerpsAccountSnapshot,
   ApiPerpsActivityHistory,
+  ApiPerpsActivityPageRequest,
   ApiPerpsDepositAsset,
   ApiPerpsFill,
-  ApiPerpsLivePrice,
   ApiPerpsMarketAsset,
   ApiPerpsMarketSnapshot,
   ApiPerpsOperation,
   ApiPerpsQuote,
   ApiPerpsSnapshot,
   ApiPriceHistoryPeriod,
+  ApiUpdatePerpsPrices,
 } from '../../api/types';
 import type { PerpsReadCache } from '../helpers/perpsReadCache';
 import type {
@@ -26,67 +28,66 @@ import type {
 
 import { areDeepEqual } from '../../util/areDeepEqual';
 import { omit, pick } from '../../util/iteratees';
-import { getPerpsFillKey } from '../helpers/perps';
+import { getPerpsFillKey, mergePerpsFill, mergePerpsJournalEntries } from '../helpers/perps';
 import { selectAccountState, selectIsWalletTabActive } from '../selectors/accounts';
 import { selectAccountPerps } from '../selectors/perps';
 import { updateAccountState } from './misc';
 
 const CHARTS_LIMIT = 24;
 export const MARKET_SNAPSHOT_KEYS: (keyof ApiPerpsMarketSnapshot)[] = [
-  'assets', 'marketSections', 'limits', 'assetsFetchedAt',
+  'assets', 'marketSections', 'limits', 'assetsFetchedAt', 'onboarding',
 ];
 
+/**
+ * The snapshot has the live data the stream had pushed by the time it was requested, and none from a stream that has
+ * ended. Live data that arrived while it was read may be newer, so it stays when `hasNewerLiveContexts` says so.
+ */
 export function updatePerpsMarket(
   global: GlobalState,
   market: ApiPerpsMarketSnapshot,
   langCode?: LangCode,
+  hasNewerLiveContexts?: boolean,
 ): GlobalState {
-  return updatePerps(global, { market: { ...market, langCode }, isMarketLoadFailed: undefined });
+  return updatePerps(global, {
+    market: { ...market, langCode },
+    isMarketLoadFailed: undefined,
+    liveContextById: hasNewerLiveContexts ? global.perps.liveContextById : undefined,
+  });
 }
 
-/** Puts the fresher market of its detail into the catalogue. The detail has no sparkline, so the old one stays. */
+/** Keep the presentation fields supplied by catalogue sections when the detail omits them. */
 export function updatePerpsMarketAsset(global: GlobalState, asset: ApiPerpsMarketAsset): GlobalState {
   const { market } = global.perps;
   const index = market?.assets.findIndex(({ id }) => id === asset.id) ?? -1;
   if (!market || index === -1) return global;
 
   const assets = [...market.assets];
-  assets[index] = { ...asset, sparkline: asset.sparkline ?? assets[index].sparkline };
+  const previous = assets[index];
+  const updated = {
+    ...asset,
+    displayName: asset.displayName ?? previous.displayName,
+    description: asset.description ?? previous.description,
+    label: asset.label ?? previous.label,
+    keywords: asset.keywords ?? previous.keywords,
+    tintColor: asset.tintColor ?? previous.tintColor,
+    sparkline: asset.sparkline ?? previous.sparkline,
+  };
+  assets[index] = updated;
+  const marketSections = market.marketSections.map((section) => {
+    const sectionIndex = section.assets.findIndex(({ id }) => id === asset.id);
+    if (sectionIndex === -1) return section;
 
-  return updatePerps(global, { market: { ...market, assets } });
+    const sectionAssets = [...section.assets];
+    sectionAssets[sectionIndex] = updated;
+    return { ...section, assets: sectionAssets };
+  });
+
+  return updatePerps(global, { market: { ...market, assets, marketSections } });
 }
 
-/**
- * Puts the streamed prices into the markets of the catalogue and its sections, and into the loaded details of the
- * markets, which the position screen prefers to the catalogue while they are newer
- */
-export function updatePerpsPrices(global: GlobalState, prices: Record<string, ApiPerpsLivePrice>): GlobalState {
-  const { market } = global.perps;
-  if (!market) return global;
-
-  const withPrice = <T extends ApiPerpsMarketAsset>(asset: T): T => {
-    const price = prices[asset.id];
-    return price ? { ...asset, context: { ...asset.context, ...price } } : asset;
-  };
-
-  global = updatePerps(global, { market: {
-    ...market,
-    assets: market.assets.map(withPrice),
-    marketSections: market.marketSections?.map((section) => ({ ...section, assets: section.assets.map(withPrice) })),
-  } });
-
-  // Only the details with a new price change, so the accounts without one keep their state
-  for (const accountId of Object.keys(global.byAccountId)) {
-    const marketDetailById = selectAccountState(global, accountId)?.perps?.marketDetailById;
-    if (!marketDetailById) continue;
-
-    for (const assetId of Object.keys(prices)) {
-      const asset = marketDetailById[assetId]?.asset;
-      if (asset) global = updatePerpsMarketDetail(global, accountId, assetId, { asset: withPrice(asset) });
-    }
-  }
-
-  return global;
+/** Keeps the live data of the markets apart from the catalogue, so only the views that show it redraw */
+export function updatePerpsLiveContexts(global: GlobalState, contexts: ApiUpdatePerpsPrices['prices']): GlobalState {
+  return updatePerps(global, { liveContextById: { ...global.perps.liveContextById, ...contexts } });
 }
 
 export function markPerpsMarketLoadFailed(global: GlobalState): GlobalState {
@@ -108,14 +109,16 @@ export function updateAccountPerps(
  * an absent snapshot. The last positions and totals stay with the new `unavailableDexs`, which mark them as
  * incomplete, and with the new `tradingAvailability`, which does not depend on the books.
  */
-export function updatePerpsSnapshot(global: GlobalState, accountId: string, snapshot: ApiPerpsSnapshot) {
+export function updatePerpsSnapshot(
+  global: GlobalState, accountId: string, snapshot: ApiPerpsSnapshot | ApiPerpsAccountSnapshot,
+) {
   const current = selectAccountPerps(global, accountId)?.snapshot;
   const isIncomplete = snapshot.unavailableDexs.length > 0;
 
   return updateAccountPerps(global, accountId, {
     snapshot: isIncomplete && current
       ? { ...current, unavailableDexs: snapshot.unavailableDexs, tradingAvailability: snapshot.tradingAvailability }
-      : omit(snapshot, MARKET_SNAPSHOT_KEYS),
+      : 'assets' in snapshot ? omit(snapshot, MARKET_SNAPSHOT_KEYS) : snapshot,
     isSnapshotLoadFailed: undefined,
   });
 }
@@ -168,15 +171,48 @@ export function updatePerpsChart(
 export function mergePerpsHistory(
   page: ApiPerpsActivityHistory,
   current?: PerpsHistoryState,
-  isNextPage?: boolean,
+  nextPage?: ApiPerpsActivityPageRequest,
 ): PerpsHistoryState {
   const currentFills = current?.fills ?? [];
-  const reachesLoadedPages = !current?.isRestored && hasCommonFill(currentFills, page.fills);
+  // A refresh can open a gap in one list while the other list still needs the requested page.
+  // Only advance a cursor that still points to that page.
+  const shouldKeepTradeCursor = nextPage
+    ? nextPage.cursor !== current?.nextCursor
+    : !current?.isRestored && hasCommonFill(currentFills, page.fills);
+  const currentIds = new Set(current?.marginTopUps?.map((entry) => entry.activityId));
+  const shouldKeepTopUpCursor = !page.marginTopUps || (nextPage
+    ? nextPage.marginTopUpCursor !== current?.nextMarginTopUpCursor
+    : !current?.isRestored && page.marginTopUps.some((entry) => currentIds.has(entry.activityId)));
 
   return {
-    fills: mergeFills(currentFills, page.fills),
-    nextCursor: isNextPage || !reachesLoadedPages ? page.nextCursor : current!.nextCursor,
-    fetchedAt: isNextPage ? current?.fetchedAt : Date.now(),
+    fills: mergePerpsFills(currentFills, page.fills),
+    ...((page.leverageChanges || current?.leverageChanges) && {
+      leverageChanges: mergePerpsJournalEntries(current?.leverageChanges, page.leverageChanges),
+    }),
+    marginTopUps: mergePerpsJournalEntries(current?.marginTopUps, page.marginTopUps),
+    nextMarginTopUpCursor: shouldKeepTopUpCursor ? current?.nextMarginTopUpCursor : page.nextMarginTopUpCursor,
+    nextCursor: shouldKeepTradeCursor ? current?.nextCursor : page.nextCursor,
+    fetchedAt: nextPage ? current?.fetchedAt : Date.now(),
+  };
+}
+
+/**
+ * A venue read can be a full page ahead of a stored push. Merge both journals, prefer pushed fills on a match
+ * and follow the newer page's cursor when the two pages do not meet.
+ */
+export function mergePerpsHistoryAfterPush(
+  page: ApiPerpsActivityHistory,
+  current: PerpsHistoryState,
+): PerpsHistoryState {
+  const isPushNewer = current.fills[0]?.time > page.fills[0]?.time;
+  const hasGap = page.nextCursor && !isPushNewer && !hasCommonFill(current.fills, page.fills);
+
+  return {
+    ...current,
+    fills: mergePerpsFills(page.fills, current.fills),
+    marginTopUps: mergePerpsJournalEntries(page.marginTopUps, current.marginTopUps),
+    leverageChanges: mergePerpsJournalEntries(page.leverageChanges, current.leverageChanges),
+    nextCursor: hasGap ? page.nextCursor : current.nextCursor,
   };
 }
 
@@ -186,10 +222,11 @@ function hasCommonFill(current: ApiPerpsFill[], next: ApiPerpsFill[]) {
   return next.some((fill) => keys.has(getPerpsFillKey(fill)));
 }
 
-function mergeFills(current: ApiPerpsFill[], next: ApiPerpsFill[]) {
+function mergePerpsFills(current: ApiPerpsFill[], next: ApiPerpsFill[]) {
   const byKey = new Map(current.map((fill) => [getPerpsFillKey(fill), fill]));
   for (const fill of next) {
-    byKey.set(getPerpsFillKey(fill), fill);
+    const key = getPerpsFillKey(fill);
+    byKey.set(key, mergePerpsFill(byKey.get(key), fill));
   }
 
   return [...byKey.values()].sort((a, b) => b.time - a.time);
@@ -341,9 +378,21 @@ export function setPerpsDepositAssets(global: GlobalState, assets: ApiPerpsDepos
   }
 
   const next = updatePerps(global, { depositAssets: assets });
-  if (keepsSelection || !next.perps.trade) return next;
-
-  return updatePerpsTrade(next, { depositTokenId: undefined });
+  const trade = next.perps.trade;
+  if (!trade || !selected) return next;
+  if (!keepsSelection) {
+    // An edit then pays with the USDC on Arbitrum, which a change of the margin has to name
+    return updatePerpsTrade(next, {
+      depositTokenId: undefined, preview: undefined, error: undefined,
+      ...(trade.kind === 'margin' && { fundingSource: 'bridge' }),
+    });
+  }
+  const previous = global.perps.depositAssets?.find((asset) => asset.tokenId === selected);
+  const current = assets.find((asset) => asset.tokenId === selected);
+  if (trade.step === 'form' && trade.kind === 'open' && previous?.priceUsd !== current?.priceUsd) {
+    return updatePerpsTrade(next, { preview: undefined, error: undefined });
+  }
+  return next;
 }
 
 export function clearPerpsTrade(global: GlobalState): GlobalState {

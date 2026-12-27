@@ -87,12 +87,14 @@ public final class UniversalSearchScreenViewController: UIViewController {
         _ sections: [UniversalSearchSection],
         preselectedItemID: String?,
         animated: Bool = true,
+        scrollsToTop: Bool = false,
         completion: (() -> Void)? = nil
     ) {
         resultsViewController.setSections(
             sections,
             preselectedItemID: preselectedItemID,
             animated: animated,
+            scrollsToTop: scrollsToTop,
             completion: completion
         )
     }

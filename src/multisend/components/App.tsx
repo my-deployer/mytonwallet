@@ -30,7 +30,7 @@ import TransferListPage from './TransferListPage';
 import styles from './App.module.scss';
 
 type OwnProps = {
-  mwWalletInfo?: WalletInfo;
+  mywalletInfo?: WalletInfo;
 };
 
 enum PageKey {
@@ -40,7 +40,7 @@ enum PageKey {
   ManageTransfer,
 }
 
-function App({ mwWalletInfo }: OwnProps) {
+function App({ mywalletInfo }: OwnProps) {
   const [wallet, setWallet] = useState<Wallet | undefined>();
   const [isLoading, setIsLoading] = useState(true);
   const [renderKey, setRenderKey] = useState<PageKey>(PageKey.Loading);
@@ -64,8 +64,8 @@ function App({ mwWalletInfo }: OwnProps) {
   }, [isLoading, wallet]);
 
   const handleConnectClick = useLastCallback(() => {
-    if (mwWalletInfo) {
-      void handleTonConnectButtonClick(mwWalletInfo);
+    if (mywalletInfo) {
+      void handleTonConnectButtonClick(mywalletInfo);
     }
   });
 

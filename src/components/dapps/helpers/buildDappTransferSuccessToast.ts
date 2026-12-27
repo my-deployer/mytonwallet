@@ -2,6 +2,7 @@ import type { SuccessToastAsset, SuccessToastType } from '../../../global/types'
 import type { LangFn } from '../../../util/langProvider';
 import type { ConfirmationAsset } from '../../common/helpers/confirmationHeader';
 
+import { isolateLtr } from '../../../util/stringFormat';
 import formatSuccessToastAmount from '../../successToast/helpers/formatSuccessToastAmount';
 
 interface Options {
@@ -9,16 +10,17 @@ interface Options {
   dappName: string;
   dappIconUrl?: string;
   isSensitiveDataHidden?: boolean;
+  externalMsgHashNorm?: string;
 }
 
 export default function buildDappTransferSuccessToast(lang: LangFn, {
-  assets, dappName, dappIconUrl, isSensitiveDataHidden,
+  assets, dappName, dappIconUrl, isSensitiveDataHidden, externalMsgHashNorm,
 }: Options): SuccessToastType {
   let subject;
   if (assets.length === 1) {
     const [asset] = assets;
     subject = asset.type === 'token'
-      ? formatSuccessToastAmount(asset.token, asset.amount, isSensitiveDataHidden)
+      ? isolateLtr(lang, formatSuccessToastAmount(asset.token, asset.amount, isSensitiveDataHidden))
       : asset.name || lang('NFT');
   } else {
     subject = assets.length ? lang('$many_transactions', assets.length, 'i') : lang('Unknown Transfer');
@@ -29,6 +31,7 @@ export default function buildDappTransferSuccessToast(lang: LangFn, {
     title: lang('Sent'),
     detail: `${subject} · ${dappName}`,
     assets: assets.length ? assets.map(convertAsset) : [{ type: 'image', url: dappIconUrl }],
+    target: externalMsgHashNorm ? { type: 'activityByHash', hash: externalMsgHashNorm } : undefined,
   };
 }
 

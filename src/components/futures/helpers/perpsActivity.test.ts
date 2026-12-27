@@ -8,8 +8,11 @@ import {
   buildPerpsActivityItems,
   buildPositionActivityItems,
   buildPositionChartAnnotations,
+  getPerpsActionIcon,
   getPerpsFillInvested,
+  getPerpsTradeAmount,
   mergeAccountFills,
+  mergeActivityOperations,
   readActivityLeverage,
 } from './perpsActivity';
 
@@ -25,18 +28,37 @@ const opening = {
   time: 5, positionOpenedAt: 5, eventKind: 'opened', px: '94000', size: '0.2', sizeAfter: '0.2',
 } as const;
 
+it('replaces only the local top-up with the same journal id, even for identical amounts and times', () => {
+  const entry = {
+    kind: 'marginTopUp', activityId: 'server', positionId: 'p', assetId: 'btc', side: 'long', marginAmount: '1',
+    leverage: 3, timestamp: 7, status: 'completed',
+  } as const;
+  const local = {
+    id: 'local', activityId: 'server', accountId: 'a', kind: 'marginTopUp', assetId: 'btc',
+    createdAt: 7, state: 'running', stage: 'trade',
+  } as const;
+  const entries = mergeActivityOperations(
+    [], [local, { ...local, id: 'other', activityId: 'other-id' }], undefined, [entry],
+  );
+  expect(entries.map((item) => 'operation' in item && item.operation)).toEqual([
+    expect.objectContaining({ id: 'other' }), entry,
+  ]);
+});
+
 describe('buildPositionActivityItems', () => {
-  it('lists the trades of the current position when the newest trade left it as it is', () => {
+  it('marks the trades of the current position among those of earlier positions, newest first', () => {
     const fills = [
       buildFill({ activityId: 'old', time: 1, positionOpenedAt: 1 }),
       buildFill({ activityId: 'opened', time: 5, positionOpenedAt: 5 }),
       buildFill({ activityId: 'newest', time: 9, positionOpenedAt: 5, sizeAfter: '0.2' }),
     ];
 
-    const { items, isSinceOpening } = buildPositionActivityItems(fills, position);
+    const { items, openedAt } = buildPositionActivityItems(fills, position);
 
-    expect(isSinceOpening).toBe(true);
-    expect(items.map(({ key }) => key)).toEqual(['newest', 'opened']);
+    expect(openedAt).toBeDefined();
+    expect(items.map(({ key, isCurrentPosition }) => [key, isCurrentPosition])).toEqual([
+      ['newest', true], ['opened', true], ['old', false],
+    ]);
   });
 
   it('lists the trades of a position that has only been opened', () => {
@@ -45,47 +67,62 @@ describe('buildPositionActivityItems', () => {
       buildFill({ activityId: 'opened', ...opening }),
     ];
 
-    const { items, isSinceOpening } = buildPositionActivityItems(fills, position);
+    const { items, openedAt } = buildPositionActivityItems(fills, position);
 
-    expect(isSinceOpening).toBe(true);
-    expect(items.map(({ key }) => key)).toEqual(['opened']);
+    expect(openedAt).toBeDefined();
+    expect(items.map(({ key }) => key)).toEqual(['opened', 'old']);
   });
 
   it('finds the opening past a failed order placed after the last trade', () => {
     const fills = [
       buildFill({ activityId: 'opened', ...opening }),
       buildFill({ activityId: 'failed', time: 9, status: 'failed' }),
+      buildFill({ activityId: 'other-side', time: 11, status: 'failed', positionSide: 'short' }),
+      buildFill({ activityId: 'old', time: 1, positionOpenedAt: 1 }),
     ];
 
-    const { items, isSinceOpening } = buildPositionActivityItems(fills, position);
+    const { items, openedAt } = buildPositionActivityItems(fills, position);
 
-    expect(isSinceOpening).toBe(true);
-    expect(items.map(({ key }) => key)).toEqual(['opened']);
+    expect(openedAt).toBeDefined();
+    expect(items.filter(({ isCurrentPosition }) => isCurrentPosition).map(({ key }) => key))
+      .toEqual(['failed', 'opened']);
   });
 
   it('lists the recent trades of the market when the history ends with the opening of an earlier position', () => {
     const fills = [buildFill({ activityId: 'opened', ...opening, px: '90000' })];
 
-    expect(buildPositionActivityItems(fills, position).isSinceOpening).toBe(false);
+    expect(buildPositionActivityItems(fills, position).openedAt).toBeUndefined();
   });
 
   it('finds the opening of a cheap market at the price the history rounds to six decimals', () => {
     const cheapPosition = { ...position, raw: { entryPx: '0.0046985' } } as ApiPerpsAccountPosition;
     const fills = [buildFill({ activityId: 'opened', ...opening, px: '0.004699' })];
 
-    expect(buildPositionActivityItems(fills, cheapPosition).isSinceOpening).toBe(true);
+    expect(buildPositionActivityItems(fills, cheapPosition).openedAt).toBeDefined();
   });
 
   it('compares the sizes as numbers', () => {
     const fills = [buildFill({ activityId: 'newest', time: 9, positionOpenedAt: 5, sizeAfter: '0.20' })];
 
-    expect(buildPositionActivityItems(fills, position).isSinceOpening).toBe(true);
+    expect(buildPositionActivityItems(fills, position).openedAt).toBeDefined();
   });
 
   it('lists the recent trades of the market when the history lags behind the position', () => {
     const fills = [buildFill({ activityId: 'newest', time: 9, positionOpenedAt: 5, sizeAfter: '0.1' })];
 
-    expect(buildPositionActivityItems(fills, position).isSinceOpening).toBe(false);
+    expect(buildPositionActivityItems(fills, position).openedAt).toBeUndefined();
+  });
+});
+
+describe('mergeActivityOperations', () => {
+  it('puts the orders under way among the trades by their time', () => {
+    const { items } = buildPositionActivityItems([
+      buildFill({ activityId: 'newest', time: 11 }),
+      buildFill({ activityId: 'old', time: 1 }),
+    ]);
+    const closing = { id: 'closing', createdAt: 10, kind: 'close' } as ApiPerpsOperation;
+
+    expect(mergeActivityOperations(items, [closing]).map(({ key }) => key)).toEqual(['newest', 'closing', 'old']);
   });
 });
 
@@ -103,6 +140,7 @@ describe('readActivityLeverage', () => {
     const fill = buildFill({ oid: 613478991819, coin: 'HYPE', leverage: undefined });
 
     expect(readActivityLeverage(fill, HYPE, operations, receipts)).toBe(2);
+    expect(readActivityLeverage({ ...fill, assetId: HYPE }, undefined, operations, receipts)).toBe(2);
   });
 
   it('keeps the leverage the journal wrote on the fill', () => {
@@ -268,5 +306,41 @@ describe('getPerpsFillInvested', () => {
     ],
   ])('reads %s', (_, collateral, expected) => {
     expect(getPerpsFillInvested({ coin: 'BTC', time: 1, ...collateral } as ApiPerpsFill)).toBe(expected);
+  });
+});
+
+describe('getPerpsTradeAmount', () => {
+  const usd = { code: 'USD', rate: '1' } as const;
+
+  it('shows Invested with its cents', () => {
+    expect(getPerpsTradeAmount(buildFill({ eventKind: 'opened', collateralAfter: '11.81' }), usd).text).toBe('$11.81');
+  });
+
+  it('shows a loss in the text color, as a sent transfer, and a profit in green', () => {
+    expect(getPerpsTradeAmount(buildFill({ eventKind: 'closed', netPnl: '-3.2' }), usd).tone).toBeUndefined();
+    expect(getPerpsTradeAmount(buildFill({ eventKind: 'closed', netPnl: '3.2' }), usd).tone).toBe('positive');
+  });
+
+  it('shows a trade size without Invested with its cents', () => {
+    expect(getPerpsTradeAmount(buildFill({ eventKind: 'opened', notional: '23.62' }), usd).text).toBe('$23.62');
+  });
+});
+
+describe('getPerpsActionIcon', () => {
+  it('turns the chart of a short position\'s trade upside down, so it falls', () => {
+    expect(getPerpsActionIcon('open', 'short').glyph).toBe('icon-perps-open perps-glyph-falling');
+    expect(getPerpsActionIcon('close', 'short').glyph).toBe('icon-perps-close perps-glyph-falling');
+    expect(getPerpsActionIcon('open', 'long').glyph).toBe('icon-perps-open');
+    expect(getPerpsActionIcon('liquidation', 'short').glyph).toBe('icon-perps-liquidation');
+  });
+
+  it('points money into Futures up and money out of them down', () => {
+    expect(getPerpsActionIcon('deposit').glyph).toBe('icon-perps-withdrawal');
+    expect(getPerpsActionIcon('withdrawal').glyph).toBe('icon-perps-deposit');
+  });
+
+  it('colors a withdrawal to the wallet as a received transfer', () => {
+    expect(getPerpsActionIcon('withdrawal').isIncoming).toBe(true);
+    expect(getPerpsActionIcon('deposit').isIncoming).toBeUndefined();
   });
 });

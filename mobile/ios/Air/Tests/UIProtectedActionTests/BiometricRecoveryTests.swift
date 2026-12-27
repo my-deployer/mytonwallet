@@ -7,6 +7,96 @@ import WalletResources
 
 @MainActor
 final class BiometricRecoveryTests: XCTestCase {
+    func testPasscodeCompletionClaimsTheScreenBeforeAnotherInputCanStart() async throws {
+        try await runWithRecoveryScreen(shouldOfferRecovery: false) { controller, _, completedTokens in
+            let key = UIButton()
+            key.tag = 1
+            for _ in 0 ..< 4 {
+                controller.passcodeScreenView.buttonPressed(button: key)
+            }
+            XCTAssertFalse(controller.passcodeScreenView.isUserInteractionEnabled)
+            controller.biometricRequested()
+            controller.passcodeSelected(passcode: "2222")
+            try await waitUntil { !completedTokens().isEmpty }
+
+            XCTAssertEqual(RecoveryAuth.state.withLock { $0.extraUsages }, [2])
+            XCTAssertEqual(RecoveryAuth.state.withLock { $0.biometricRequests }, 0)
+            XCTAssertEqual(completedTokens(), ["passcode:original"])
+            XCTAssertFalse(controller.passcodeScreenView.isUserInteractionEnabled)
+        }
+    }
+
+    func testCancelledBiometricsPermitOneFreshPasscodeAttempt() async throws {
+        try await runWithRecoveryScreen(shouldOfferRecovery: false) { controller, _, completedTokens in
+            RecoveryAuth.state.withLock { $0.cancelBiometrics = true }
+            controller.biometricRequested()
+            controller.biometricRequested()
+            controller.passcodeSelected(passcode: "1111")
+            try await waitUntil { controller.passcodeScreenView.isUserInteractionEnabled }
+            XCTAssertEqual(RecoveryAuth.state.withLock { $0.biometricRequests }, 1)
+            XCTAssertTrue(RecoveryAuth.state.withLock { $0.extraUsages.isEmpty })
+            XCTAssertTrue(completedTokens().isEmpty)
+
+            controller.passcodeSelected(passcode: "2222")
+            try await waitUntil { !completedTokens().isEmpty }
+            XCTAssertEqual(RecoveryAuth.state.withLock { $0.extraUsages }, [2])
+            XCTAssertEqual(completedTokens(), ["passcode:original"])
+        }
+    }
+
+    func testBiometricSuccessKeepsTheScreenClosedToOtherInputs() async throws {
+        try await runWithRecoveryScreen(shouldOfferRecovery: false) { controller, _, completedTokens in
+            controller.biometricRequested()
+            controller.passcodeSelected(passcode: "1111")
+            try await waitUntil { !completedTokens().isEmpty }
+            XCTAssertEqual(RecoveryAuth.state.withLock { $0.biometricRequests }, 1)
+            XCTAssertTrue(RecoveryAuth.state.withLock { $0.extraUsages.isEmpty })
+            XCTAssertEqual(completedTokens(), ["biometric:original"])
+            XCTAssertFalse(controller.passcodeScreenView.isUserInteractionEnabled)
+        }
+    }
+
+    func testCancelledDismissalAfterRecoveryRequiresAFreshAttempt() async throws {
+        try await runWithRecoveryScreen(shouldOfferRecovery: false) { controller, _, completedTokens in
+            controller.passcodeScreenView.isUserInteractionEnabled = false
+            RecoveryAuth.state.withLock {
+                $0.beforeRecoveryResult = { [weak controller] in
+                    controller?.beginAppearanceTransition(false, animated: false)
+                }
+            }
+
+            await controller.completeBiometricRecovery(using: "interrupted", shouldEnable: true)
+            XCTAssertFalse(controller.passcodeScreenView.isUserInteractionEnabled)
+            controller.beginAppearanceTransition(true, animated: false)
+            controller.endAppearanceTransition()
+            XCTAssertTrue(controller.passcodeScreenView.isUserInteractionEnabled)
+            XCTAssertTrue(completedTokens().isEmpty)
+
+            controller.passcodeSelected(passcode: "2222")
+            try await waitUntil { !completedTokens().isEmpty }
+            XCTAssertEqual(completedTokens(), ["passcode:original"])
+            XCTAssertEqual(RecoveryAuth.state.withLock { $0.extraUsages }, [2])
+        }
+    }
+
+    func testExpiredRecoveryDoesNotReopenADismissedUnlockScreen() async throws {
+        try await runWithRecoveryScreen { controller, _, completedTokens in
+            controller.passcodeScreenView.isUserInteractionEnabled = false
+            RecoveryAuth.state.withLock {
+                $0.shouldExpireRecovery = true
+                $0.beforeRecoveryResult = { [weak controller] in
+                    controller?.beginAppearanceTransition(false, animated: false)
+                    controller?.endAppearanceTransition()
+                }
+            }
+            await controller.completeBiometricRecovery(using: "passcode:expired", shouldEnable: true)
+            XCTAssertEqual(RecoveryAuth.state.withLock { $0.recoveryChoices }, [true])
+            XCTAssertFalse(controller.passcodeScreenView.isUserInteractionEnabled)
+            XCTAssertNil(controller.presentedViewController)
+            XCTAssertTrue(completedTokens().isEmpty)
+        }
+    }
+
     func testShowPasscodeFallbackAndOfferRecoveryAfterCorrectPasscode() async throws {
         try await runWithRecoveryScreen(shouldKeepFallback: true) { controller, _, completedTokens in
             let fallback = try XCTUnwrap(controller.presentedViewController as? UIAlertController)
@@ -163,6 +253,9 @@ private final class RecoveryUnlockController: UnlockVC {
 private enum RecoveryAuth: AuthSupportProtocol {
     struct State {
         var extraUsages: [Int] = []
+        var biometricRequests = 0
+        var cancelBiometrics = false
+        var beforeRecoveryResult: (@MainActor @Sendable () -> Void)?
         var recoveryChoices: [Bool] = []
         var shouldAcceptPasscode = true
         var shouldCancelRecovery = false
@@ -174,7 +267,9 @@ private enum RecoveryAuth: AuthSupportProtocol {
     static let isBiometricRecoveryRequired = true
     static var shouldOfferBiometricRecovery: Bool { state.withLock { $0.shouldOfferRecovery } }
     static let accountsSupportAppLock = true
-    static let hasPendingMultichainUpgrade = false
+    static let isStorageMigrationPending = false
+    static let isSecretMigrationRunning = false
+    static func runSecretMigrationsIfPending(enclaveToken: EnclaveToken) {}
     static let cooldownRemaining: TimeInterval? = nil
     static var status: AuthStatus {
         AuthStatus(
@@ -191,6 +286,8 @@ private enum RecoveryAuth: AuthSupportProtocol {
     }
 
     static func recoverBiometrics(using authorizationToken: EnclaveToken, shouldEnable: Bool) async throws {
+        let beforeRecoveryResult = state.withLock { $0.beforeRecoveryResult }
+        await beforeRecoveryResult?()
         try state.withLock {
             $0.recoveryChoices.append(shouldEnable)
             if $0.shouldExpireRecovery { throw AuthSupportBiometricsError.passcodeRequired }
@@ -204,7 +301,13 @@ private enum RecoveryAuth: AuthSupportProtocol {
     static func changePasscode(to newPasscode: String, using authorizationToken: EnclaveToken) async throws { throw UnexpectedCall.error }
     static func enableBiometrics(using authorizationToken: EnclaveToken, sessionKind: AuthSessionKind) async throws -> EnclaveToken { throw UnexpectedCall.error }
     static func disableBiometrics(using authorizationToken: EnclaveToken) async throws { throw UnexpectedCall.error }
-    static func authorizeWithBiometrics(sessionKind: AuthSessionKind, extraUsages: Int) async throws -> EnclaveToken? { throw UnexpectedCall.error }
+    static func authorizeWithBiometrics(sessionKind: AuthSessionKind, extraUsages: Int) async throws -> EnclaveToken? {
+        try state.withLock {
+            $0.biometricRequests += 1
+            if $0.cancelBiometrics { throw AuthSupportBiometricsError.canceled }
+            return "biometric:original"
+        }
+    }
 
     private enum UnexpectedCall: Error { case error }
 }

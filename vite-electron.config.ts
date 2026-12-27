@@ -52,7 +52,7 @@ function createNodeConfig(name: string, entry: string, outDir = OUT_DIR): UserCo
         APP_ENV,
         APP_NAME: '',
         BASE_URL,
-        IS_GRAM_WALLET: 'false',
+        IS_GRAMWALLET: 'false',
         IS_PREVIEW: 'false',
         IS_HEADLESS: '',
       }),
@@ -105,7 +105,7 @@ function buildPreload(): Plugin {
   let isStarted = false;
 
   return {
-    name: 'mtw:electron-preload',
+    name: 'mywallet:electron-preload',
     apply: 'build',
 
     async closeBundle() {

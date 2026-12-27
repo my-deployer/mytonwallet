@@ -1,20 +1,20 @@
 // Guards the two build axes:
-//   - brand axis, driven by IS_GRAM_WALLET: it decides the app/extension names, outbound links and deeplinks
+//   - brand axis, driven by IS_GRAMWALLET: it decides the app/extension names, outbound links and deeplinks
 //   - identity/storage axis, folded into the same flag: Gram Wallet Web serves the existing wallet.ton.org
 //     population, so it must keep resolving that site's domain and the storage keys the users' state is saved under
 // Config reads the flags from process.env at module-eval time, so every flavor gets a clean env + an isolated
 // re-import.
 
-type Flavor = 'default' | 'gram';
+type Flavor = 'default' | 'gramwallet';
 
-const FLAVORS: Flavor[] = ['default', 'gram'];
+const FLAVORS: Flavor[] = ['default', 'gramwallet'];
 
 // Only these env vars feed the constants under test; reset them all, then set the profile's subset.
-const AXIS_FLAGS = ['IS_GRAM_WALLET', 'IS_EXPLORER', 'APP_NAME'] as const;
+const AXIS_FLAGS = ['IS_GRAMWALLET', 'IS_EXPLORER', 'APP_NAME'] as const;
 
-const FLAVOR_ENV: Record<Flavor, Partial<Record<'IS_GRAM_WALLET', '1'>>> = {
+const FLAVOR_ENV: Record<Flavor, Partial<Record<'IS_GRAMWALLET', '1'>>> = {
   default: {},
-  gram: { IS_GRAM_WALLET: '1' },
+  gramwallet: { IS_GRAMWALLET: '1' },
 };
 
 type ConfigModule = typeof import('./config');
@@ -73,6 +73,8 @@ const CONFIG_EXPECTATIONS: Record<Flavor, Record<string, string | boolean>> = {
     PRODUCTION_URL: 'https://web.mywallet.io',
     BETA_URL: 'https://beta.mywallet.io',
     APP_INSTALL_URL: 'https://get.mywallet.io/',
+    APP_STORE_URL: 'https://get.mywallet.io/ios-store',
+    GOOGLE_PLAY_URL: 'https://get.mywallet.io/android-store',
     APP_WEBSITE_URL: 'https://mywallet.io',
     APP_PROMO_URL: 'https://mywallet.io/',
     APP_TERMS_OF_USE_URL: 'https://mywallet.io/terms-of-use',
@@ -80,8 +82,8 @@ const CONFIG_EXPECTATIONS: Record<Flavor, Record<string, string | boolean>> = {
     APP_THIRD_PARTY_PROVIDERS_URL: 'https://mywallet.io/third-party-providers/',
     WINDOW_PROVIDER_PORT: 'MyWallet_popup_reversed',
   },
-  // The Gram flavor carries the wallet.ton.org identity/storage: web, the store extension and the Air SDK.
-  gram: {
+  // The Gram Wallet flavor carries the wallet.ton.org identity/storage: web, the store extension and the Air SDK.
+  gramwallet: {
     APP_NAME: 'Gram Wallet',
     EXTENSION_NAME: 'Gram Wallet',
     GLOBAL_STATE_CACHE_KEY: 'tonwallet-global-state',
@@ -90,6 +92,8 @@ const CONFIG_EXPECTATIONS: Record<Flavor, Record<string, string | boolean>> = {
     PRODUCTION_URL: 'https://wallet.ton.org',
     BETA_URL: 'https://beta.wallet.ton.org',
     APP_INSTALL_URL: 'https://get.gramwallet.io/',
+    APP_STORE_URL: 'https://gramwallet.io/ios-store',
+    GOOGLE_PLAY_URL: 'https://gramwallet.io/android-store',
     APP_WEBSITE_URL: 'https://gramwallet.io',
     APP_PROMO_URL: 'https://gramwallet.io/',
     APP_TERMS_OF_USE_URL: 'https://gramwallet.io/terms-of-use/',
@@ -109,7 +113,7 @@ const DEEPLINK_EXPECTATIONS: Record<Flavor, {
     TONCONNECT_UNIVERSAL_URL: 'https://connect.mytonwallet.org',
     SELF_UNIVERSAL_URLS: ['https://my.tt', 'https://go.mytonwallet.org'],
   },
-  gram: {
+  gramwallet: {
     SELF_PROTOCOL: 'gramwallet://',
     TONCONNECT_UNIVERSAL_URL: 'https://connect.gramwallet.io',
     SELF_UNIVERSAL_URLS: ['https://go.gramwallet.io'],
@@ -129,6 +133,8 @@ describe.each(FLAVORS)('build flavor: %s', (flavor) => {
         PRODUCTION_URL: config.PRODUCTION_URL,
         BETA_URL: config.BETA_URL,
         APP_INSTALL_URL: config.APP_INSTALL_URL,
+        APP_STORE_URL: config.APP_STORE_URL,
+        GOOGLE_PLAY_URL: config.GOOGLE_PLAY_URL,
         APP_WEBSITE_URL: config.APP_WEBSITE_URL,
         APP_PROMO_URL: config.APP_PROMO_URL,
         APP_TERMS_OF_USE_URL: config.APP_TERMS_OF_USE_URL,
@@ -153,8 +159,8 @@ describe.each(FLAVORS)('build flavor: %s', (flavor) => {
 
 describe('getDefaultEnabledTokenIds resolves per brand axis', () => {
   // Chains of the default-enabled token set per flavor. This is what puts zero-balance rows on an empty wallet's
-  // home screen. It stays TON-only for gram: legacy wallet.ton.org accounts hold TON-native mnemonics that cannot
-  // derive foreign addresses, so those rows would be dead. Air does the same.
+  // home screen. It stays TON-only for Gram Wallet: legacy wallet.ton.org accounts hold TON-native mnemonics that
+  // cannot derive foreign addresses, so those rows would be dead. Air does the same.
   const chainsByFlavor: Partial<Record<Flavor, Set<string>>> = {};
 
   beforeAll(async () => {
@@ -167,8 +173,8 @@ describe('getDefaultEnabledTokenIds resolves per brand axis', () => {
     }
   });
 
-  it('gram defaults to TON tokens only', () => {
-    expect([...chainsByFlavor.gram!]).toEqual(['ton']);
+  it('gramwallet defaults to TON tokens only', () => {
+    expect([...chainsByFlavor.gramwallet!]).toEqual(['ton']);
   });
 
   it('default keeps the multichain defaults', () => {
@@ -178,9 +184,10 @@ describe('getDefaultEnabledTokenIds resolves per brand axis', () => {
 
 describe('brand axis is exclusive', () => {
   it('no outbound link points at another brand', async () => {
-    await withFlavor('gram', (config) => {
+    await withFlavor('gramwallet', (config) => {
       for (const url of [config.APP_PROMO_URL, config.APP_TERMS_OF_USE_URL, config.APP_PRIVACY_POLICY_URL,
-        config.APP_THIRD_PARTY_PROVIDERS_URL, config.APP_WEBSITE_URL, config.APP_INSTALL_URL]) {
+        config.APP_THIRD_PARTY_PROVIDERS_URL, config.APP_WEBSITE_URL, config.APP_INSTALL_URL, config.APP_STORE_URL,
+        config.GOOGLE_PLAY_URL]) {
         expect(url).toContain('gramwallet.io');
       }
     });

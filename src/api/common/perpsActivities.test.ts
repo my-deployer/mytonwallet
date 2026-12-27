@@ -9,6 +9,21 @@ const trade: ApiPerpsTradeActivity = {
   fees: { trading: '0.08', builder: '0.03', bridge: '0.2' },
 };
 
+test('keeps submitted margin and leverage events separate from trades and checks the watched wallet', () => {
+  const base = {
+    positionId: 'position', assetId: 'hyperliquid:hl:BTC', timestamp: 100, side: 'long', status: 'completed',
+  } as const;
+  const snapshot = {
+    address: '0xabc', activities: [trade],
+    marginTopUps: [{ ...base, kind: 'marginTopUp' as const, activityId: 'topup', marginAmount: '2', leverage: 4 }],
+    leverageChanges: [{ ...base, kind: 'leverage' as const, activityId: 'leverage', toLeverage: 5 }],
+  };
+  expect(normalizePerpsActivityPage(snapshot, '0xAbC')).toMatchObject({
+    fills: [{ eventKind: 'reduced' }], marginTopUps: snapshot.marginTopUps, leverageChanges: snapshot.leverageChanges,
+  });
+  expect(() => normalizePerpsActivityPage(snapshot, '0xdef')).toThrow('PerpsIncompleteData');
+});
+
 test('backend grouped trades preserve identity and do not fabricate final position values', () => {
   const result = normalizePerpsActivityPage({ address: '0xAbC', activities: [trade], nextCursor: 'older' }, '0xabc');
   expect(result.nextCursor).toBe('older');
@@ -19,6 +34,14 @@ test('backend grouped trades preserve identity and do not fabricate final positi
   expect(result.fills[0].sizeAfter).toBeUndefined();
   expect(result.fills[0].notional).toBe('10');
   expect(result.fills[0].collateralAfter).toBeUndefined();
+});
+
+test.each(['reduce', 'close', 'liquidation'] as const)('%s keeps an unknown exit price absent', (kind) => {
+  const result = normalizePerpsActivityPage({ address: 'wallet', activities: [{
+    ...trade, kind, exitPrice: undefined,
+  }] }, 'wallet');
+  expect(result.fills[0].entryPrice).toBe('95000');
+  expect(result.fills[0].px).toBeUndefined();
 });
 
 test('increase and reduce keep the reported position sizes', () => {

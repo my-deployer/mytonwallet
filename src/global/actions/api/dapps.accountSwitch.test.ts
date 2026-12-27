@@ -8,12 +8,12 @@ import { SignDataState, TransferState, WalletConnectPayState } from '../../types
 import Deferred from '../../../util/Deferred';
 import { cloneDeep } from '../../../util/iteratees';
 import { pause } from '../../../util/schedulers';
-import { callApi } from '../../../api';
+import { callApi, callApiWithThrow } from '../../../api';
 import { addActionHandler, getActions, getGlobal, getPromiseActions, setGlobal } from '../../index';
 import { INITIAL_STATE } from '../../initialState';
 import { switchAccount } from './auth';
 
-jest.mock('../../../api', () => ({ callApi: jest.fn() }));
+jest.mock('../../../api', () => ({ callApi: jest.fn(), callApiWithThrow: jest.fn() }));
 jest.mock('../../../util/schedulers', () => ({
   ...jest.requireActual('../../../util/schedulers'),
   pause: jest.fn(() => Promise.resolve()),
@@ -41,6 +41,7 @@ beforeEach(() => {
   submitPayTransaction.mockClear();
   submitPaySignData.mockClear();
   jest.mocked(callApi).mockReset();
+  jest.mocked(callApiWithThrow).mockReset();
   jest.mocked(pause).mockReset().mockResolvedValue(undefined);
   const global = cloneDeep(INITIAL_STATE);
   const account = { title: 'Wallet', type: 'mnemonic', byChain: { ton: { address: 'ton-address' } } } as const;
@@ -65,7 +66,7 @@ afterEach(() => {
 it.each(REQUEST_TYPES)('rejects %s when a newer switch supersedes its activation', async (requestType) => {
   const activationStarted = new Deferred<void>();
   const activationFinished = new Deferred<void>();
-  jest.mocked(callApi).mockImplementation(async (method, ...args) => {
+  jest.mocked(callApiWithThrow).mockImplementation(async (method, ...args) => {
     if (method === 'activateAccount' && args[0] === REQUEST_ACCOUNT_ID) {
       activationStarted.resolve();
       return activationFinished.promise;

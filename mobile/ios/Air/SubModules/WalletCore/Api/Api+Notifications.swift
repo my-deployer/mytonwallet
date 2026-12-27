@@ -21,37 +21,35 @@ extension Api {
 
 // MARK: - Types
 
-public struct ApiNotificationAddress: Encodable, Sendable {
-    public let title: String?
-    public let address: String
-    public let chain: ApiChain
-
-    public init(title: String? = nil, address: String, chain: ApiChain) {
-        self.title = title
-        self.address = address
-        self.chain = chain
-    }
+struct ApiNotificationRemovalContext: Encodable, Sendable {
+    var userToken: String?
+    var temporaryAccountIds: [String]
 }
 
 public struct ApiSubscribeNotificationsProps: Encodable, Sendable {
     public let userToken: String
     public let platform: NativePlatform
     public let langCode: String
-    public let addresses: [ApiNotificationAddress]
+    public let accountIds: [String]
+    public let accountTitles: [String: String]
     public let replaceAll: Bool
+    public var preferencesByAccountId: [String: [String: Bool]]?
+    public var isMarketingEnabled: Bool?
 
-    public init(userToken: String, platform: NativePlatform, langCode: String, addresses: [ApiNotificationAddress], replaceAll: Bool = false) {
+    public init(userToken: String, platform: NativePlatform, langCode: String, accountIds: [String], accountTitles: [String: String], replaceAll: Bool = false) {
         self.replaceAll = replaceAll
         self.userToken = userToken
         self.platform = platform
         self.langCode = langCode
-        self.addresses = addresses
+        self.accountIds = accountIds
+        self.accountTitles = accountTitles
     }
 }
 
 public struct ApiSubscribeNotificationsResult: Decodable, Sendable {
     public let ok: Bool
-    public let addressKeys: [String: ApiNotificationsAccountValue]
+    public let accountIds: [String]
+    public let arePreferencesApplied: Bool?
 }
 
 
@@ -62,11 +60,11 @@ public enum NativePlatform: String, Equatable, Hashable, Codable, Sendable {
 
 public struct ApiUnsubscribeNotificationsProps: Encodable, Sendable {
     public let userToken: String
-    public let addresses: [ApiNotificationAddress]
+    public let accountIds: [String]
 
-    public init(userToken: String, addresses: [ApiNotificationAddress]) {
+    public init(userToken: String, accountIds: [String]) {
         self.userToken = userToken
-        self.addresses = addresses
+        self.accountIds = accountIds
     }
 }
 

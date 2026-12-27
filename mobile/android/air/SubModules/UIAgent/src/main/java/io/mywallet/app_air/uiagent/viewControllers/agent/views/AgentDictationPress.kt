@@ -1,18 +1,91 @@
 package io.mywallet.app_air.uiagent.viewControllers.agent.views
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.DashPathEffect
+import android.graphics.Paint
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.accessibility.AccessibilityManager
+import android.widget.ImageView
+import android.widget.Toast
+import androidx.core.view.ViewCompat
 import io.mywallet.app_air.uiagent.agentV2.AgentDictationCancelDirection
 import io.mywallet.app_air.uiagent.agentV2.AgentDictationController
 import io.mywallet.app_air.uiagent.agentV2.AgentDictationPhase
 import io.mywallet.app_air.uiagent.agentV2.AgentDictationState
+import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.ScrollLockHost
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
+import io.mywallet.app_air.walletbasecontext.theme.WColor
+import io.mywallet.app_air.walletbasecontext.theme.color
+import io.mywallet.app_air.walletcore.DictationModels
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 private const val MILLISECONDS_PER_SECOND = 1000
+
+private fun DictationModels.DownloadProgress.message(): String {
+    if (isWaiting) return LocaleController.getString("\$agent_dictation_waiting")
+    val size = "%.1f / %.1f".format(received / 1e6, total / 1e6)
+    return LocaleController.getStringWithKeyValues(
+        "\$agent_dictation_progress",
+        listOf("%percent%" to "$percent%", "%size%" to size)
+    )
+}
+
+internal class AgentDictationMicrophone(context: Context) : ImageView(context) {
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 1.5f.dp
+    }
+    private val dash = DashPathEffect(floatArrayOf(3f.dp, 3f.dp), 0f)
+    private var observation: Job? = null
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        observation = CoroutineScope(Dispatchers.Main.immediate).launch {
+            DictationModels.downloadProgress.collect {
+                ViewCompat.setStateDescription(this@AgentDictationMicrophone, it?.message())
+                invalidate()
+            }
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        observation?.cancel()
+        observation = null
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val progress = DictationModels.downloadProgress.value ?: return
+        val x = width / 2f
+        val y = height / 2f
+        val radius = 14f.dp
+        ring.color = WColor.SecondaryText.color
+        ring.pathEffect = if (progress.isWaiting) dash else null
+        if (!progress.isWaiting) ring.alpha = 64
+        canvas.drawCircle(x, y, radius, ring)
+        if (progress.isWaiting) return
+        ring.color = WColor.Tint.color
+        canvas.drawArc(
+            x - radius,
+            y - radius,
+            x + radius,
+            y + radius,
+            -90f,
+            progress.percent * 3.6f,
+            false,
+            ring
+        )
+    }
+}
 
 /**
  * The touches of a field's microphone, as in the Agent's field: holding it records, and where the finger lets go
@@ -59,13 +132,19 @@ internal class AgentDictationPress(
         microphone.parent?.requestDisallowInterceptTouchEvent(false)
     }
 
+    private fun showDownloadProgress(): Boolean {
+        val progress = DictationModels.downloadProgress.value ?: return false
+        Toast.makeText(microphone.context, progress.message(), Toast.LENGTH_SHORT).show()
+        return true
+    }
+
     private fun handleClick() {
         if (isGestureEndClick) return
         val dictation = getDictation()
         val state = dictation?.state ?: AgentDictationState()
         if (state.phase == AgentDictationPhase.RECORDING && state.locked) {
             dictation?.finish()
-        } else if (!shouldHoldDictation()) {
+        } else if (!shouldHoldDictation() && !showDownloadProgress()) {
             dictation?.startHandsFree()
         }
     }
@@ -83,7 +162,7 @@ internal class AgentDictationPress(
                 if (phase != AgentDictationPhase.IDLE && phase != AgentDictationPhase.FAILED) {
                     return false
                 }
-                if (shouldHoldDictation()) return true
+                if (shouldHoldDictation() || showDownloadProgress()) return true
                 if (!acquireScrollLocks()) return false
                 isGesture = true
                 touchStartX = event.rawX

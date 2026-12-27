@@ -1,5 +1,6 @@
 import type {
   ApiBackendConfig,
+  ApiOperation,
   ApiPerpsAccountPosition,
   ApiPerpsMarketAsset,
   ApiPerpsOperation,
@@ -12,14 +13,16 @@ import type { GlobalState, PerpsAccountSnapshot, PerpsTradeState } from '../type
 import * as config from '../../config';
 import { buildPerpsMarketFixture } from '../../../tests/helpers/perpsMarket';
 import { INITIAL_STATE } from '../initialState';
-import { updateAccountPerps, updatePerpsMarket, updatePerpsSnapshot } from '../reducers/perps';
+import { updateAccountPerps, updatePerpsLiveContexts, updatePerpsMarket, updatePerpsSnapshot } from '../reducers/perps';
 import { selectOperationBannerKeys } from './operations';
 import {
+  isPerpsPositionAtRisk,
   isPerpsSnapshotStale,
   selectCanReadPerps,
   selectHasOtherPerpsAccount,
   selectIsPerpsOnboardingExpected,
   selectPerpsMarketAssetsById,
+  selectPerpsOpenedTrade,
   selectPerpsTradeBlockReason,
   selectPerpsUnavailableReason,
   selectShouldShowPerpsOnboarding,
@@ -30,6 +33,35 @@ type RegionAccess = ApiBackendConfig['perpsRegionAccess'];
 const ACCOUNT_ID = '0-mainnet';
 const BTC_ID = 'hyperliquid:hl:BTC';
 const ETH_ID = 'hyperliquid:hl:ETH';
+
+it('updates an open Futures receipt when the withdrawal settles in account history', () => {
+  const fill = {
+    activityId: 'close', assetId: BTC_ID, coin: 'BTC', time: 1, feeToken: 'USDC',
+    eventKind: 'closed', positionSide: 'long',
+  } as const;
+  const global = buildGlobal();
+  global.perps.openedActivity = { fill };
+  const settled = {
+    ...fill,
+    withdrawal: { status: 'completed', amount: '10', receivedAmount: '9.8', bridgeFee: '0.2', txHash: '0xpaid' },
+  } as const;
+  const updated = updateAccountPerps(global, ACCOUNT_ID, {
+    history: { fills: [{ ...fill, activityId: 'other' }, settled] },
+  });
+  const trade = selectPerpsOpenedTrade(updated);
+  expect(trade?.fill.withdrawal).toMatchObject({ receivedAmount: '9.8', txHash: '0xpaid' });
+  expect(selectPerpsOpenedTrade(updated)).toBe(trade);
+
+  global.perps.openedActivity = { fill: settled };
+  const withoutHash = { ...settled, withdrawal: { ...settled.withdrawal, txHash: undefined } };
+  const unchanged = updateAccountPerps(global, ACCOUNT_ID, { history: { fills: [withoutHash] } });
+  expect(selectPerpsOpenedTrade(unchanged)).toBe(global.perps.openedActivity);
+
+  const refreshed = updateAccountPerps(global, ACCOUNT_ID, {
+    history: { fills: [{ ...withoutHash, fee: '0.12' }] },
+  });
+  expect(selectPerpsOpenedTrade(refreshed)?.fill).toMatchObject({ fee: '0.12', withdrawal: settled.withdrawal });
+});
 
 describe('selectCanReadPerps and selectPerpsTradeBlockReason', () => {
   it.each([
@@ -91,6 +123,23 @@ describe('selectPerpsTradeBlockReason', () => {
     expect(selectPerpsTradeBlockReason(global, BTC_ID, 'reduce')).toBeUndefined();
     expect(selectPerpsTradeBlockReason(global, BTC_ID, 'open')).toBeUndefined();
     expect(selectPerpsTradeBlockReason(global, BTC_ID, 'close')).toBeUndefined();
+  });
+
+  it.each([
+    ['close', false, ETH_ID, undefined],
+    ['close', true, ETH_ID, 'PerpsOperationPending'],
+    ['reduce', undefined, ETH_ID, 'PerpsOperationPending'],
+    ['increase', undefined, ETH_ID, 'PerpsOperationPending'],
+    ['open', undefined, ETH_ID, 'PerpsOperationPending'],
+    ['close', false, BTC_ID, 'PerpsOperationPending'],
+  ] as const)('answers a %s (to the wallet: %s) beside an order of unknown outcome on %s with %s', (
+    kind, shouldWithdrawToWallet, assetId, reason,
+  ) => {
+    const global = buildGlobal({
+      operations: [{ state: 'running', stage: 'trade', assetId, canCloseOtherMarkets: true }],
+    });
+
+    expect(selectPerpsTradeBlockReason(global, BTC_ID, kind, shouldWithdrawToWallet)).toBe(reason);
   });
 });
 
@@ -172,9 +221,25 @@ describe('selectOperationBannerKeys', () => {
       .toBe('perps:op');
   });
 
-  it('gives no banner to a failure that only sent the user back to the review', () => {
-    const global = buildGlobal({ operations: [{ state: 'failed', error: 'PerpsQuoteExpired' }] });
+  it('counts a close whose long operation stopped at sending its proceeds as stopped, whatever its own state', () => {
+    const longOperations = [{
+      id: 'close',
+      kind: 'perpsOrder',
+      state: 'needsAttention',
+      steps: [{ id: 'trade', state: 'done' }, { id: 'withdrawal', state: 'failed' }],
+      error: { code: 'withdrawal_failed', message: 'The withdrawal was not sent.' },
+      order: { kind: 'close', assetId: BTC_ID, address: '0x1', amount: '10', withdrawalAmount: '9.5' },
+    } as unknown as ApiOperation];
+    const global = buildGlobal({ operations: [{ id: 'close', kind: 'close', state: 'completed' }], longOperations });
 
+    expect(selectOperationBannerKeys(global, {})).toEqual({ stopped: 'perps:close' });
+  });
+
+  it('gives a banner to a refusal of an outdated review unless the review told of it', () => {
+    const global = buildGlobal({ operations: [{ id: 'refused', state: 'failed', error: 'PerpsQuoteExpired' }] });
+
+    expect(selectOperationBannerKeys(global, {})).toEqual({ stopped: 'perps:refused' });
+    global.perps = { ...global.perps, hiddenOperationStates: { refused: 'failed' } };
     expect(selectOperationBannerKeys(global, {})).toEqual({});
   });
 
@@ -211,14 +276,35 @@ describe('selectOperationBannerKeys', () => {
     }, {}).stopped).toBe('perps:op-1');
   });
 
-  it('leaves a failure to its toast while the toast tells it, and shows its banner after', () => {
+  it('keeps the banner of a failure, with its Retry, beside the toast that tells it', () => {
     const global = buildGlobal({ operations: [{ id: 'trade', state: 'failed' }] });
     global.perps.feedback = { accountId: ACCOUNT_ID, operationId: 'trade', phase: 'failed' };
     global.byAccountId[ACCOUNT_ID].perpsReceipts = { trade: { quote: {} as ApiPerpsQuote } };
 
-    expect(selectOperationBannerKeys(global, {}).stopped).toBeUndefined();
-    expect(selectOperationBannerKeys({ ...global, perps: { ...global.perps, feedback: undefined } }, {}).stopped)
-      .toBe('perps:trade');
+    expect(selectOperationBannerKeys(global, {}).stopped).toBe('perps:trade');
+  });
+
+  it('keeps the banner of a close filled in part, with Close the Rest, beside the toast that tells it', () => {
+    const global = buildGlobal({
+      operations: [{ id: 'close', kind: 'close', state: 'completed', error: 'PerpsPartialFill' }],
+    });
+    global.perps.feedback = { accountId: ACCOUNT_ID, operationId: 'close', phase: 'done' };
+    global.byAccountId[ACCOUNT_ID].perpsReceipts = { close: { quote: {} as ApiPerpsQuote } };
+
+    expect(selectOperationBannerKeys(global, {}).stopped).toBe('perps:close');
+  });
+
+  it('keeps the banner of a close whose withdrawal waits for the user beside the toast that asks for it', () => {
+    const global = buildGlobal({
+      operations: [{
+        id: 'close', kind: 'close', state: 'partial', stage: 'withdrawal', orderId: 1, orderStatus: 'filled',
+      }],
+    });
+    global.perps.feedback = { accountId: ACCOUNT_ID, operationId: 'close', phase: 'authorize' };
+    global.byAccountId[ACCOUNT_ID].perpsReceipts = { close: { quote: {} as ApiPerpsQuote } };
+    const { inProgress, stopped } = selectOperationBannerKeys(global, {});
+
+    expect([inProgress, stopped]).toContain('perps:close');
   });
 
   it('leaves an order to the toast of its start while the toast shows, and shows its banner after', () => {
@@ -353,8 +439,28 @@ describe('isPerpsSnapshotStale', () => {
   });
 
   it('treats a read that missed a book as stale at once', () => {
-    expect(isPerpsSnapshotStale({ ...snapshot, timestamp: Date.now(), unavailableDexs: ['xyz'] })).toBe(true);
+    const partial = { ...snapshot, timestamp: Date.now(), unavailableDexs: ['xyz'] };
+    expect(isPerpsSnapshotStale(partial)).toBe(true);
+    expect(isPerpsSnapshotStale(partial, 'xyz')).toBe(true);
+    expect(isPerpsSnapshotStale(partial, '')).toBe(false);
+    expect(isPerpsSnapshotStale({ ...partial, timestamp: Date.now() - 61_000 }, '')).toBe(true);
   });
+});
+
+it('uses live marks only while the position snapshot and stream are current', () => {
+  const position = { ...buildPosition(BTC_ID), side: 'short' as const, liquidationWarningPrice: '116' };
+  const live = { markPx: '116', midPx: '116', dayNtlVlm: '1000' };
+  expect(isPerpsPositionAtRisk(position, live, true)).toBe(false);
+  expect(isPerpsPositionAtRisk(position, live, false)).toBe(true);
+  const warned = { ...position, isNearLiquidation: true };
+  const safe = { ...live, markPx: '115.99999999999999999' };
+  expect(isPerpsPositionAtRisk(warned, safe, false)).toBe(false);
+  expect(isPerpsPositionAtRisk(warned, safe, true)).toBe(true);
+  const disconnected = updatePerpsLiveContexts(buildGlobal(), { [BTC_ID]: { ...safe, isFallbackMark: true } });
+  expect(isPerpsPositionAtRisk(warned, disconnected.perps.liveContextById?.[BTC_ID], false)).toBe(true);
+  const reconnected = updatePerpsLiveContexts(disconnected, { [BTC_ID]: safe });
+  expect(isPerpsPositionAtRisk(warned, reconnected.perps.liveContextById?.[BTC_ID], false)).toBe(false);
+  expect(isPerpsPositionAtRisk(position, { ...live, markPx: '117', isFallbackMark: true }, false)).toBe(false);
 });
 
 describe('selectPerpsMarketAssetsById', () => {
@@ -373,6 +479,7 @@ function buildGlobal({
   isTradingAvailable = true,
   positions = [buildPosition(BTC_ID)],
   operations = [],
+  longOperations,
   hasActivityHistory,
   dismissedHomeBannerIds,
   regionAccess,
@@ -385,6 +492,7 @@ function buildGlobal({
   isTradingAvailable?: boolean;
   positions?: ApiPerpsAccountPosition[];
   operations?: Partial<ApiPerpsOperation>[];
+  longOperations?: ApiOperation[];
   hasActivityHistory?: boolean;
   dismissedHomeBannerIds?: string[];
   regionAccess?: RegionAccess;
@@ -414,6 +522,7 @@ function buildGlobal({
     },
     byAccountId: {
       [ACCOUNT_ID]: {
+        operations: longOperations,
         perpsOperations: Object.fromEntries(operations.map((operation, index) => {
           const id = operation.id ?? `op-${index}`;
           return [id, {

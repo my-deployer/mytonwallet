@@ -4,11 +4,12 @@ import type {
   ApiCheckTransactionDraftOptions,
   ApiCheckTransactionDraftResult,
   ApiNetwork,
+  ApiProviderPaymentProof,
   ApiSubmitGasfullTransferOptions,
   ApiSubmitGasfullTransferResult,
   UTXOChain,
 } from '../../types';
-import type { UtxoListItem } from './types';
+import type { UtxoListItem, UtxoTransaction } from './types';
 import { ApiCommonError, ApiTransactionDraftError, ApiTransactionError } from '../../types';
 
 import { parseAccountId } from '../../../util/account';
@@ -18,6 +19,7 @@ import { logDebugError } from '../../../util/logs';
 import { getNativeToken } from '../../../util/tokens';
 import { fetchStoredChainAccount, fetchStoredWallet } from '../../common/accounts';
 import { DIESEL_NOT_AVAILABLE } from '../../common/other';
+import { broadcastProviderPayment } from '../../common/providerPayment';
 import { handleServerError } from '../../errors';
 import { isValidAddress, normalizeAddress, toUtxoSignerAddress } from './address';
 import { fetchPrivateKeyString, getSignerFromPrivateKey } from './auth';
@@ -27,6 +29,7 @@ import {
   UTXO_RPC_URLS,
   type UtxoAddressType,
 } from './constants';
+import { signTransactionWithLedger } from './hardware';
 import { getUtxoSignerNetwork } from './network';
 import { getUtxoLockingScripts, resolveAddressType } from './payment';
 import { signBitcoinCashTransaction } from './signBitcoinCash';
@@ -73,10 +76,10 @@ function getSelectUtxoOptions(
   changeAddress: string,
   addressType: UtxoAddressType,
   createTx: boolean,
-  inputCount?: number,
+  inputCount: number,
   zcashOutputCount = ZCASH_TRANSFER_OUTPUT_COUNT,
 ) {
-  const feePerByte = chain === 'zcash' && inputCount !== undefined
+  const feePerByte = chain === 'zcash'
     ? resolveZcashFeePerByte(feeRate, inputCount, zcashOutputCount)
     : feeRate;
 
@@ -140,7 +143,7 @@ export async function checkTransactionDraft(
       });
     }
 
-    const isFullBalanceTransfer = transferAmount > 0n && (
+    const isFullBalanceTransfer = !options.isAmountExact && transferAmount > 0n && (
       transferAmount >= spendableBalance
       || (fee !== undefined && transferAmount + fee === spendableBalance)
     );
@@ -182,7 +185,6 @@ export async function submitGasfullTransfer(
   try {
     const account = await fetchStoredChainAccount(accountId, chain);
 
-    if (account.type === 'ledger') throw new Error('Not supported by Ledger accounts');
     if (account.type === 'view') throw new Error('Not supported by View accounts');
 
     const { address, publicKey, derivation } = account.byChain[chain];
@@ -199,7 +201,8 @@ export async function submitGasfullTransfer(
     // An amount below the balance spends all of it only together with the confirmed fee that covers the rest, and the
     // recipient then gets exactly that amount whatever the rate is now
     const isConfirmedSweep = amount > 0n && fee > 0n && amount + fee === spendableBalance;
-    const isFullBalanceTransfer = amount > 0n && (amount >= spendableBalance || isConfirmedSweep);
+    const isFullBalanceTransfer = isConfirmedSweep
+      || (!options.isAmountExact && amount > 0n && amount >= spendableBalance);
 
     if (!isFullBalanceTransfer && !noFeeCheck && spendableBalance < amount + fee) {
       return { error: ApiTransactionError.InsufficientBalance };
@@ -230,43 +233,64 @@ export async function submitGasfullTransfer(
       return { error: ApiTransactionError.FeeTooHigh };
     }
 
-    const privateKey = await fetchPrivateKeyString(chain, accountId, enclaveToken, account);
+    let zcashSigning: ZcashSigningParams | undefined;
+    let signed: { txId: string; rawTxHex: string };
 
-    if (!privateKey) {
-      return { error: ApiCommonError.Unexpected };
+    if (account.type === 'ledger') {
+      const ledgerError = await signTransactionWithLedger(chain, network, account.byChain[chain], transfer.tx);
+      if (ledgerError) return ledgerError;
+
+      signed = { txId: transfer.tx.id, rawTxHex: transfer.tx.hex };
+    } else {
+      const privateKey = await fetchPrivateKeyString(chain, accountId, enclaveToken, account);
+
+      if (!privateKey) {
+        return { error: ApiCommonError.Unexpected };
+      }
+
+      const signer = getSignerFromPrivateKey(network, privateKey);
+      zcashSigning = chain === 'zcash' ? await fetchZcashSigningParams(network, chain) : undefined;
+      signed = signTransfer(chain, network, transfer.tx, signer, zcashSigning);
     }
 
-    const signer = getSignerFromPrivateKey(network, privateKey);
-    const zcashSigning = chain === 'zcash' ? await fetchZcashSigningParams(network, chain) : undefined;
-    const { tx, rawTxHex } = signTransfer(chain, network, transfer.tx, signer, zcashSigning);
-
+    const { txId, rawTxHex } = signed;
     const endpoint = UTXO_RPC_URLS[network](chain);
-    const broadcastPayload = rawTxHex ?? tx?.hex;
-
-    if (!broadcastPayload) {
-      return { error: ApiTransactionError.UnsuccesfulTransfer };
-    }
-
-    const response = await fetchJson<{ result?: string; error?: { message?: string } }>(
-      `${endpoint}/api/v2/sendtx/`,
-      undefined,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain' },
-        body: broadcastPayload,
-      },
-    );
-
-    if (response.error || !response.result) {
-      throw new Error(response.error?.message ?? 'UTXO broadcast failed');
-    }
-
-    return { txId: response.result };
+    const broadcast = async () => {
+      const response = await fetchJson<{ result?: string; error?: { message?: string } }>(
+        `${endpoint}/api/v2/sendtx/`, undefined,
+        { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: rawTxHex },
+      );
+      if (response.result !== txId && options.providerPayment) throw new Error('Unknown UTXO broadcast outcome');
+      if (response.error || !response.result) throw new Error(response.error?.message ?? 'UTXO broadcast failed');
+      return { txId: response.result };
+    };
+    const first = transfer.tx.getInput(0);
+    return await broadcastProviderPayment(network, options.providerPayment, () => {
+      if (!first.txid || first.index === undefined) throw new Error('Missing UTXO outpoint');
+      const proof = {
+        txId, inputTxId: bytesToHexLower(first.txid), inputIndex: first.index, expiryHeight: zcashSigning?.expiryHeight,
+      };
+      return { origin: chain, proof, retryKey: `${proof.inputTxId}:${proof.inputIndex}` };
+    }, broadcast);
   } catch (err) {
     logDebugError(`utxo:${chain}:submitGasfullTransfer`, err);
 
     return { error: ApiTransactionError.UnsuccesfulTransfer };
   }
+}
+
+export async function isProviderPaymentPending(chain: UTXOChain, network: ApiNetwork, proof: ApiProviderPaymentProof) {
+  if (!('inputTxId' in proof)) throw new Error('Invalid UTXO payment');
+  const endpoint = UTXO_RPC_URLS[network](chain);
+  const parent = await fetchJson<UtxoTransaction>(`${endpoint}/api/v2/tx/${proof.inputTxId}?spending=true`);
+  const output = parent.vout.find(({ n }) => n === proof.inputIndex);
+  if (!output || parent.txid !== proof.inputTxId) throw new Error('Missing UTXO outpoint');
+  if (output.spentHeight && output.spentHeight > 0) return false;
+  if (proof.expiryHeight !== undefined) {
+    const bestHeight = readUtxoBestHeight(await fetchUtxoStatus(network, chain));
+    if (bestHeight !== undefined && bestHeight > proof.expiryHeight) return false;
+  }
+  return true;
 }
 
 export function fetchEstimateDiesel(_accountId: string, _tokenAddress: string) {
@@ -464,9 +488,9 @@ function signTransfer(
     }
 
     const { expiryHeight, consensusBranchId } = zcashSigning;
-    const rawTx = signZcashTransaction(tx, network, signer, expiryHeight, consensusBranchId);
+    const { rawTx, txId } = signZcashTransaction(tx, network, signer, expiryHeight, consensusBranchId);
 
-    return { rawTxHex: bytesToHexLower(rawTx) };
+    return { txId, rawTxHex: bytesToHexLower(rawTx) };
   }
 
   if (chain === 'bitcoincash') {
@@ -477,7 +501,20 @@ function signTransfer(
 
   tx.finalize();
 
-  return { tx };
+  return { txId: tx.id, rawTxHex: tx.hex };
+}
+
+type UtxoStatus = {
+  blockbook?: { bestHeight?: number };
+  backend?: { blocks?: number; consensus?: { chaintip?: string; nextblock?: string } };
+};
+
+function fetchUtxoStatus(network: ApiNetwork, chain: UTXOChain) {
+  return fetchJson<UtxoStatus>(`${UTXO_RPC_URLS[network](chain)}/api/v2/status`);
+}
+
+function readUtxoBestHeight(status: UtxoStatus) {
+  return status.blockbook?.bestHeight ?? status.backend?.blocks;
 }
 
 async function fetchZcashSigningParams(
@@ -485,13 +522,8 @@ async function fetchZcashSigningParams(
   chain: UTXOChain,
 ): Promise<ZcashSigningParams | undefined> {
   try {
-    const info = await fetchJson<{
-      blockbook?: { bestHeight?: number };
-      backend?: { blocks?: number; consensus?: { chaintip?: string; nextblock?: string } };
-    }>(
-      `${UTXO_RPC_URLS[network](chain)}/api/v2/status`,
-    );
-    const bestHeight = info.blockbook?.bestHeight ?? info.backend?.blocks;
+    const info = await fetchUtxoStatus(network, chain);
+    const bestHeight = readUtxoBestHeight(info);
     const consensusBranchId = parseZcashConsensusBranchIdHex(info.backend?.consensus?.chaintip)
       ?? parseZcashConsensusBranchIdHex(info.backend?.consensus?.nextblock)
       ?? (typeof bestHeight === 'number' && bestHeight > 0

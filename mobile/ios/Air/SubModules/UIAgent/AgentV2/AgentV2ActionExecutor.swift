@@ -79,7 +79,7 @@ final class AgentV2ActionExecutor {
                     showUnavailableAction()
                     return
                 }
-                AppActions.showSendForm(accountContext: sendAccountContext, prefilledValues: .init())
+                AppActions.showSendForm(accountContext: sendAccountContext, prefilledValues: .init(requiresPasscode: true))
             } else {
                 guard let deeplink = Deeplink(url: url),
                       case .send(let chain, let address, let amount, let comment, let binaryPayload, let tokenId, let stateInit) = deeplink else {
@@ -90,7 +90,7 @@ final class AgentV2ActionExecutor {
                 AppActions.showSendForm(accountContext: sendAccountContext, prefilledValues: .init(
                     address: address, amount: amount, token: tokenId ?? chain.nativeToken.tokenId,
                     commentOrMemo: comment, binaryPayload: binaryPayload, stateInit: stateInit,
-                    isMaxAmount: action.isMaxAmount
+                    isMaxAmount: action.isMaxAmount, requiresPasscode: true
                 ))
             }
         case .openPortfolio:

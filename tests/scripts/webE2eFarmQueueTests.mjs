@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 
-import { estimateJobMinutes, FARM_PLAN_TITLE, pickChromiumRunner } from './webE2eFarmQueue.mjs';
+import { estimateJobMinutes, FARM_PLAN_TITLE, mergeLayouts, pickChromiumRunner } from './webE2eFarmQueue.mjs';
 
 const FARM = 'farm-4c4g';
 const NOW = Date.parse('2026-11-29T14:00:00Z');
@@ -27,22 +27,42 @@ afterEach(() => {
   Date.now = realNow;
 });
 
+const MOBILE = { browser: 'chromium', layout: 'mobile' };
+const DESKTOP = { browser: 'chromium', layout: 'desktop' };
+const FUNDED = { ...MOBILE, wallet: 'funded' };
+
 test('a pull request job takes the share of the cases it picks', () => {
-  assert.deepEqual(estimateJobMinutes(['mobile-chromium', 'desktop-chromium'], 0, 100), {
-    'mobile-chromium': 29, 'desktop-chromium': 27,
-  });
-  assert.deepEqual(estimateJobMinutes(['mobile-chromium'], 10, 100), { 'mobile-chromium': 5 });
-  assert.deepEqual(estimateJobMinutes(['mobile-chromium'], 200, 100), { 'mobile-chromium': 29 });
+  assert.deepEqual(estimateJobMinutes([MOBILE, DESKTOP], 0, 100), { 'mobile-chromium': 29, 'desktop-chromium': 27 });
+  assert.deepEqual(estimateJobMinutes([MOBILE], 10, 100), { 'mobile-chromium': 5 });
+  assert.deepEqual(estimateJobMinutes([MOBILE], 200, 100), { 'mobile-chromium': 29 });
 });
 
 test('a job without case counts or known minutes takes the full estimate', () => {
-  assert.deepEqual(estimateJobMinutes(['mobile-chromium'], 5, Number.NaN), { 'mobile-chromium': 29 });
-  assert.deepEqual(estimateJobMinutes(['mobile-firefox'], 0, 0), { 'mobile-firefox': 30 });
+  assert.deepEqual(estimateJobMinutes([MOBILE], 5, Number.NaN), { 'mobile-chromium': 29 });
+  assert.deepEqual(estimateJobMinutes([{ ...MOBILE, layout: 'tablet' }], 0, 0), { 'tablet-chromium': 30 });
+  assert.deepEqual(estimateJobMinutes([{ browser: 'firefox', layout: 'mobile' }], 0, 0), {});
+});
+
+test('a job running both layouts takes both estimates, its setup once', () => {
+  assert.deepEqual(estimateJobMinutes([{ ...MOBILE, sibling: 'desktop' }], 0, 0), { 'mobile-chromium': 54 });
+  assert.deepEqual(estimateJobMinutes([{ ...MOBILE, sibling: 'desktop' }], 50, 100), { 'mobile-chromium': 28 });
+});
+
+test('a long wait runs the desktop cases in the mobile job', () => {
+  assert.deepEqual(mergeLayouts([MOBILE, DESKTOP, FUNDED], 10), [{ ...MOBILE, sibling: 'desktop' }, FUNDED]);
+});
+
+test('a short or unknown wait, or a lone layout, keeps the jobs apart', () => {
+  assert.deepEqual(mergeLayouts([MOBILE, DESKTOP], 9), [MOBILE, DESKTOP]);
+  assert.deepEqual(mergeLayouts([MOBILE, DESKTOP], undefined), [MOBILE, DESKTOP]);
+  assert.deepEqual(mergeLayouts([MOBILE, FUNDED], 30), [MOBILE, FUNDED]);
+  const firefox = { ...MOBILE, browser: 'firefox' };
+  assert.deepEqual(mergeLayouts([DESKTOP, firefox], 30), [DESKTOP, firefox]);
 });
 
 test('a run stays on the farm while the queue is short', async () => {
   const github = createGithub({ web: { 1: [plan(), farmJob('mobile-chromium', 'queued')] } });
-  assert.equal(await pickChromiumRunner({ github, context, core: silentCore }), FARM);
+  assert.equal((await pickChromiumRunner({ github, context, core: silentCore })).runner, FARM);
 });
 
 test('queued and running jobs of other runs fill the queue, not its own', async () => {
@@ -111,7 +131,7 @@ test('a run leaves the farm once the wait reaches the limit', async () => {
     web: { 1: [plan(), farmJob('mobile-chromium', 'queued'), farmJob('mobile-chromium', 'queued')] },
   });
   process.env.OVERFLOW_MINUTES = '29';
-  assert.equal(await pickChromiumRunner({ github, context, core: silentCore }), '');
+  assert.equal((await pickChromiumRunner({ github, context, core: silentCore })).runner, '');
 });
 
 test('a job waiting for an approval counts in full', async () => {
@@ -131,7 +151,7 @@ test('a failed request keeps the farm', async () => {
   const failing = { paginate: async () => { throw new Error('rate limited'); }, rest: createGithub({}).rest };
   const warnings = [];
   const core = { info() {}, warning: (message) => warnings.push(message) };
-  assert.equal(await pickChromiumRunner({ github: failing, context, core }), FARM);
+  assert.equal((await pickChromiumRunner({ github: failing, context, core })).runner, FARM);
   assert.match(warnings[0], /Could not measure/);
 });
 
@@ -142,13 +162,13 @@ test('missing numbers keep the farm, warning only when one is set', async () => 
   const warnings = [];
   const core = { info() {}, warning: (message) => warnings.push(message) };
   process.env.OVERFLOW_MINUTES = '';
-  assert.equal(await pickChromiumRunner({ github: busy, context, core }), FARM);
+  assert.equal((await pickChromiumRunner({ github: busy, context, core })).runner, FARM);
   assert.match(warnings[0], /Set both/);
   process.env.FARM_VMS = '';
-  assert.equal(await pickChromiumRunner({ github: busy, context, core }), FARM);
+  assert.equal((await pickChromiumRunner({ github: busy, context, core })).runner, FARM);
   assert.equal(warnings.length, 1);
   process.env.FARM_RUNNER = '';
-  assert.equal(await pickChromiumRunner({ github: busy, context, core }), '');
+  assert.equal((await pickChromiumRunner({ github: busy, context, core })).runner, '');
 });
 
 test('numbers in a wrong format keep the farm', async () => {
@@ -157,17 +177,14 @@ test('numbers in a wrong format keep the farm', async () => {
   });
   for (const [vms, overflow] of [['0', '1'], ['2', 'abc']]) {
     Object.assign(process.env, { FARM_VMS: vms, OVERFLOW_MINUTES: overflow });
-    assert.equal(await pickChromiumRunner({ github: busy, context, core: silentCore }), FARM);
+    assert.equal((await pickChromiumRunner({ github: busy, context, core: silentCore })).runner, FARM);
   }
 });
 
-// The wait as the picker logs it, rounded
 async function measure(github) {
-  const infos = [];
-  const core = { info: (message) => infos.push(message), warning: (message) => assert.fail(message) };
+  const core = { info() {}, warning: (message) => assert.fail(message) };
   process.env.OVERFLOW_MINUTES = '9999';
-  await pickChromiumRunner({ github, context, core });
-  return Number(/about (\d+) minutes/.exec(infos[0])[1]);
+  return Math.round((await pickChromiumRunner({ github, context, core })).wait);
 }
 
 function plan(id = 0, status = 'completed') {

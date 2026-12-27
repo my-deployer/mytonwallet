@@ -19,7 +19,8 @@ public struct DecimalAmount<Backing: DecimalBackingType>: Equatable, Hashable, S
     
     public var type: Backing
     
-    public var decimals: Int { type.decimals }
+    private var displayDecimals: Int?
+    public var decimals: Int { displayDecimals ?? type.decimals }
     
     public var symbol: String? { type.displaySymbol }
     
@@ -31,6 +32,13 @@ public struct DecimalAmount<Backing: DecimalBackingType>: Equatable, Hashable, S
     }
 }
 
+extension DecimalAmount where Backing == MBaseCurrency {
+    /// Display a quote whose smallest significant digit falls below the currency's normal unit.
+    public init(displaying amount: BigInt, decimals: Int, in currency: MBaseCurrency) {
+        self.init(amount, currency)
+        if decimals != currency.decimals { displayDecimals = decimals }
+    }
+}
 
 extension DecimalAmount {
     

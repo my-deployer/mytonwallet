@@ -15,6 +15,7 @@ import WalletCoreTypes
 //domain?: string | false;
 //isMultisig?: boolean;
 //derivation?: ApiDerivation;
+//ledgerIndex?: number;
 
 extension ApiUpdate {
     
@@ -26,7 +27,9 @@ extension ApiUpdate {
         public var address: String?
         public var domain: Domain
         public var isMultisig: Bool?
+        public var extensionState: ApiTonExtensionState?
         public var derivation: ApiDerivation?
+        public var ledgerIndex: Int?
         public var mfa: Mfa
         public var mfaRecovery: ApiMfaRecoveryState?
         public var isMfaRecoveryCleared: Bool
@@ -73,9 +76,23 @@ extension ApiUpdate {
             case address
             case domain
             case isMultisig
+            case extensionState
             case derivation
+            case ledgerIndex
             case mfa
             case mfaRecovery
+        }
+
+        /// The update of a chain the app has added to the account itself, as the SDK reports it
+        init(accountId: String, chain: ApiChain, address: String, derivation: ApiDerivation?, ledgerIndex: Int?) {
+            self.accountId = accountId
+            self.chain = chain
+            self.address = address
+            self.domain = .unchanged
+            self.derivation = derivation
+            self.ledgerIndex = ledgerIndex
+            self.mfa = .unchanged
+            self.isMfaRecoveryCleared = false
         }
 
         public init(from decoder: Decoder) throws {
@@ -87,7 +104,9 @@ extension ApiUpdate {
             self.address = try container.decodeIfPresent(String.self, forKey: .address)
             self.domain = try container.decodeIfPresent(Domain.self, forKey: .domain) ?? .unchanged
             self.isMultisig = try container.decodeIfPresent(Bool.self, forKey: .isMultisig)
+            self.extensionState = try container.decodeIfPresent(ApiTonExtensionState.self, forKey: .extensionState)
             self.derivation = try container.decodeIfPresent(ApiDerivation.self, forKey: .derivation)
+            self.ledgerIndex = try container.decodeIfPresent(Int.self, forKey: .ledgerIndex)
             self.mfa = try container.decodeIfPresent(Mfa.self, forKey: .mfa) ?? .unchanged
             self.mfaRecovery = try? container.decode(ApiMfaRecoveryState.self, forKey: .mfaRecovery)
             self.isMfaRecoveryCleared = (try? container.decode(Bool.self, forKey: .mfaRecovery)) == false

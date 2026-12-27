@@ -8,7 +8,7 @@ import type { TokenWithId } from './TokenDropdown';
 
 import { CURRENCIES } from '../../config';
 import buildClassName from '../../util/buildClassName';
-import { formatCurrency, getShortCurrencySymbol } from '../../util/formatNumber';
+import { formatCurrency, getIsCurrencySymbolAtStart, getShortCurrencySymbol } from '../../util/formatNumber';
 import { setCancellableTimeout } from '../../util/schedulers';
 import { SEC } from '../../api/constants';
 
@@ -115,11 +115,11 @@ function AmountInput({
     let suffix: string | undefined;
 
     if (isBaseCurrency) {
-      const { shortSymbol } = CURRENCIES[baseCurrency];
-      if (shortSymbol) {
-        prefix = shortSymbol;
+      const symbol = getShortCurrencySymbol(baseCurrency);
+      if (getIsCurrencySymbolAtStart(symbol)) {
+        prefix = symbol;
       } else {
-        suffix = baseCurrency;
+        suffix = symbol;
       }
     }
 

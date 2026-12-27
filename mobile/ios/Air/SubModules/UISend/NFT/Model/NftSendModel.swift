@@ -283,6 +283,16 @@ final class NftSendModel: Sendable {
               snapshot.isAccepted else {
             throw DisplayError(text: lang("Transaction is not ready"))
         }
+        if configuration.isTestCardReturn {
+            guard snapshot.request.nfts.count == 1, let nft = snapshot.request.nfts.first,
+                  let values = $account.testCardReturn(nftId: nft.id),
+                  values.address == snapshot.draft.recipient.resolvedAddress,
+                  snapshot.draft.explainedFee?.realFee != nil,
+                  snapshot.request.accountId == account.id,
+                  !shouldConfirmDomainScamWarning else {
+                throw DisplayError(text: lang("Transaction is not ready"))
+            }
+        }
         return ConfirmedNftSend(
             account: account,
             addressViewModel: recipient.makeAddressViewModel(

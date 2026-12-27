@@ -13,6 +13,7 @@ import controls from './AgentInputBar.module.scss';
 interface OwnProps {
   phase: 'recording' | 'recognizing';
   elapsedMs: number;
+  preview?: string;
   peakLevel: number;
   holdZone?: 'stop' | 'cancel';
 }
@@ -22,7 +23,7 @@ const DICTATION_ENDING_MS = 10_000;
 
 /** The search field shows the voice while it records and the status while it recognizes */
 function AgentDictationStrip({
-  phase, elapsedMs, peakLevel, holdZone,
+  phase, elapsedMs, peakLevel, holdZone, preview,
 }: OwnProps) {
   const lang = useLang();
 
@@ -30,7 +31,7 @@ function AgentDictationStrip({
     return (
       <div className={buildClassName(styles.dictation, styles.dictationRecognizing)}>
         <span className={styles.dictationRecognizingText} role="status">
-          {lang('$agent_dictation_recognizing')}
+          {preview || lang('$agent_dictation_recognizing')}
         </span>
       </div>
     );
@@ -38,12 +39,17 @@ function AgentDictationStrip({
 
   const remainingMs = Math.max(0, DICTATION_MAX_DURATION_MS - elapsedMs);
   const isEnding = remainingMs <= DICTATION_ENDING_MS;
+  const visiblePreview = holdZone !== 'cancel' && preview;
   return (
     <div className={styles.dictation}>
       <span className="visually-hidden" role="status">
-        {isEnding ? lang('$agent_dictation_time_left', DICTATION_ENDING_MS / 1000) : ''}
+        {isEnding ? lang('$agent_dictation_time_left', DICTATION_ENDING_MS / 1000) : visiblePreview}
       </span>
-      {holdZone ? (
+      {visiblePreview ? (
+        <span className={buildClassName(controls.dictationText, controls.dictationPreview)} aria-hidden>
+          <bdi>{preview}</bdi>
+        </span>
+      ) : holdZone ? (
         <span className={buildClassName(controls.dictationText, controls.dictationHint)}>
           {lang(holdZone === 'cancel' ? '$agent_dictation_release_to_cancel' : '$agent_dictation_release_to_stop')}
         </span>

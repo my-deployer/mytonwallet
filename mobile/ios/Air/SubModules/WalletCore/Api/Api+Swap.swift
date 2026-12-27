@@ -31,6 +31,18 @@ extension Api {
         return try await bridge.callApi("swapEstimate", accountId, request, decoding: ApiSwapEstimateResponse.self)
     }
     
+    /// Quotes a pair `swapEstimate` found no quote for as a route through native coins. A pair without a route, or a wallet
+    /// that cannot take one, is answered with `error` rather than thrown.
+    public static func swapRouteEstimate(accountId: String, request: ApiSwapRouteEstimateRequest) async throws -> ApiSwapRouteEstimateResult {
+        try await bridge.callApi("swapRouteEstimate", accountId, request, decoding: ApiSwapRouteEstimateResult.self)
+    }
+
+    /// Starts a quoted route and returns once the backend follows it; progress arrives through `updateOperations`. The SDK
+    /// keeps `enclaveToken` for the hops after the first, so the session must outlive the call.
+    public static func swapRouteStart(accountId: String, enclaveToken: EnclaveToken, quote: ApiSwapRouteQuote) async throws -> ApiOperation {
+        try await bridge.callApi("swapRouteStart", accountId, enclaveToken, quote, decoding: ApiOperation.self)
+    }
+
     public static func swapCexValidateAddress(params: ApiSwapCexValidateAddressParams) async throws -> ApiSwapCexValidateAddressResult {
         try await bridge.callApi("swapCexValidateAddress", params, decoding: ApiSwapCexValidateAddressResult.self)
     }
@@ -63,6 +75,10 @@ extension Api {
         }
     }
 
+    public static func fetchCardSwapRoundTrips(accountId: String) async throws -> [ApiSwapRoundTrip] {
+        try await bridge.callApi("fetchCardSwapRoundTrips", accountId, decoding: [ApiSwapRoundTrip].self)
+    }
+
     public static func fetchSwaps(
         accountId: String,
         items: [ApiFetchSwapItem],
@@ -80,12 +96,26 @@ extension Api {
 
 // MARK: Types
 
+public struct ApiSwapRoundTrip: Decodable, Sendable {
+    public let outboundActivityId: String
+    public let returnActivityId: String
+    public let startedAt: Int64
+    public let returnedAt: Int64
+    public let tokenId: String
+    public let viaTokenId: String
+    public let spentAmount: String
+    public let viaAmount: String
+    public let returnedAmount: String
+    public let costAmount: String
+}
+
 public struct ApiSwapDefaultsRequest: Encodable, Equatable, Sendable {
     public var tokenIn: ApiToken?
     public var tokenOut: ApiToken?
     public var accountChains: [ApiChain]
     public var network: ApiNetwork
     public var balancesUsdByTokenId: [String: Double]
+    public var buyUsdc: String?
 
     @MainActor
     public init(accountContext: AccountContext, tokenIn: ApiToken?, tokenOut: ApiToken?) {
@@ -105,10 +135,12 @@ public struct ApiSwapDefaultsRequest: Encodable, Equatable, Sendable {
 public struct ApiSwapDefaults: Decodable, Sendable {
     public let tokenIn: ApiToken?
     public let tokenOut: ApiToken?
+    public let preferCard: Bool?
 
     public init(tokenIn: ApiToken?, tokenOut: ApiToken?) {
         self.tokenIn = tokenIn
         self.tokenOut = tokenOut
+        self.preferCard = nil
     }
 }
 

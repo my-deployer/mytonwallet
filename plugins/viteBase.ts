@@ -1,4 +1,5 @@
 import browserslist from 'browserslist';
+import fs from 'fs';
 import path from 'path';
 import type { Plugin, UserConfig } from 'vite';
 import { transformWithOxc } from 'vite';
@@ -43,6 +44,10 @@ const GLOBAL_DEFINE = { global: 'globalThis' };
 
 // Non-English BIP39 word lists are loaded by `bip39` inside `try` and are never used by the app
 export const EXCLUDED_MODULES = /\/wordlists\/(?!english).*\.json$/;
+
+// Keeps the TL-B preview runtime on the app's TON core copy. `@ton-community/tlb-runtime` depends on
+// `@ton/core` ^0.61, while the app bundles 0.60.x.
+export const TON_CORE_ALIAS = { '@ton/core': path.join(ROOT_DIR, 'node_modules/@ton/core') };
 
 interface BaseConfigOptions {
   mode: string;
@@ -90,6 +95,8 @@ export function createBaseConfig({
     assetsInclude: ['**/*.tgs'],
 
     define: GLOBAL_DEFINE,
+
+    resolve: { alias: TON_CORE_ALIAS },
 
     css: {
       modules: {
@@ -165,6 +172,11 @@ export function createBaseConfig({
         transform: { inject: NODE_GLOBALS },
         output: {
           ...output,
+          banner(chunk) {
+            if (!chunk.facadeModuleId?.endsWith('/tinyasr.worker.ts')) return banner ?? '';
+            const license = fs.readFileSync(path.join(LIB_DIR, 'tinyasr/LICENSE'), 'utf8');
+            return `${banner ?? ''}\n/*! TinyASR, GPL-3.0-or-later\n${license}\n*/`;
+          },
           // The SDK gets a chunk of its own, so a lazy chunk never imports from the worker entry. Safari keeps the
           // entry of a module worker out of its module map and would load and run the worker a second time
           codeSplitting: {
@@ -230,7 +242,7 @@ function nodeGlobalsInDev(): Plugin[] {
   let define: Record<string, string>;
 
   return [{
-    name: 'mw:define-in-dev',
+    name: 'mywallet:define-in-dev',
     apply: 'serve',
     enforce: 'post',
     configResolved(config) {
@@ -248,7 +260,7 @@ function nodeGlobalsInDev(): Plugin[] {
       },
     },
   }, {
-    name: 'mw:inject-node-globals',
+    name: 'mywallet:inject-node-globals',
     apply: 'serve',
     enforce: 'post',
     transform: {

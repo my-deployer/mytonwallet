@@ -10,6 +10,8 @@ final class AgentChatActions {
     private weak var viewController: UIViewController?
     private let cancelDictation: () -> Void
     private let refreshNavigationItemMenu: () -> Void
+    private let getDisappearanceCount: () -> Int?
+    private let openSupportThread: (ApiAgentV2ThreadSummary) -> Void
     private let showError: (DisplayError) -> Void
     private let showToast: (String) -> Void
     /// Shows the support sheet over the screen
@@ -27,6 +29,8 @@ final class AgentChatActions {
         viewController: UIViewController,
         cancelDictation: @escaping () -> Void,
         refreshNavigationItemMenu: @escaping () -> Void,
+        getDisappearanceCount: @escaping () -> Int?,
+        openSupportThread: @escaping (ApiAgentV2ThreadSummary) -> Void,
         showError: @escaping (DisplayError) -> Void = { AppActions.showError(error: $0) },
         showToast: @escaping (String) -> Void = { AppActions.showToast(message: $0) },
         presentConfirmation: @escaping (UIAlertController, UIViewController) -> Void = { $1.present($0, animated: true) }
@@ -35,6 +39,8 @@ final class AgentChatActions {
         self.viewController = viewController
         self.cancelDictation = cancelDictation
         self.refreshNavigationItemMenu = refreshNavigationItemMenu
+        self.getDisappearanceCount = getDisappearanceCount
+        self.openSupportThread = openSupportThread
         self.showError = showError
         self.showToast = showToast
         self.presentConfirmation = presentConfirmation
@@ -47,9 +53,13 @@ final class AgentChatActions {
         return model.canDeleteChat && model.isStarted
     }
 
-    /// A chat whose thread is on its way: it has its question or its news post, or is opening. A news discussion the
-    /// user hasn't written in has its menu only once there is something in it, and holds its place, dimmed, from the
-    /// start while Report a Problem may come, so the title doesn't move as consent and the thread load.
+    /// An untouched discussion can copy its post even before consent or thread creation
+    var newsPostToCopy: ApiAgentV2ThreadNewsCard? {
+        guard let model = model as? AgentV2Model, model.newsPostItemID != nil, !model.isStarted else { return nil }
+        return model.news
+    }
+
+    /// Reserve the button's place while chat actions load so the title doesn't move
     var willHaveMenu: Bool {
         if isDeletingChat { return true }
         guard let model = model as? AgentV2Model else { return false }
@@ -99,36 +109,41 @@ final class AgentChatActions {
                 self?.confirmChatDeletion()
             })
         }
+        if children.isEmpty, let newsPostToCopy {
+            children.append(UIAction(
+                title: AgentNewsPostAction.copy.title,
+                image: UIImage(systemName: AgentNewsPostAction.copy.systemImageName)
+            ) { _ in
+                AgentClipboard.copy(AgentNewsPostView.Content(news: newsPostToCopy).copyText)
+            })
+        }
         return UIMenu(children: children)
     }
 
-    /// Contact Support from the chat's menu: the sheet asks, and Call sends the request
     func confirmMenuSupportRequest() {
-        guard model.canRequestSupport else { return }
-        presentSupportConfirmation(
-            entryPoint: .agentChatMenu,
-            canConfirm: { [weak model] in model?.canRequestSupport == true }
-        ) { [weak model] in
-            model?.requestSupport(source: .menu)
-        }
+        confirmSupportRequest(source: .menu)
     }
 
-    /// Contact Support among the starter hints: after the sheet, the chat support has takes the request through
-    /// `openThread`, or this chat asks, unless `hasStayedOnScreen` finds the chat left by then
-    func confirmStarterHintSupportRequest(
-        hasStayedOnScreen: @escaping () -> Bool,
-        openThread: @escaping (ApiAgentV2ThreadSummary) -> Void
-    ) {
-        guard let model = model as? AgentV2Model, model.canRequestSupportFromHint else { return }
-        presentSupportConfirmation(
-            entryPoint: .agentStarterHint,
-            canConfirm: { [weak model] in model?.canRequestSupportFromHint == true }
-        ) { [weak model] in
+    func confirmStarterHintSupportRequest() {
+        confirmSupportRequest(source: .starterHint)
+    }
+
+    /// After confirmation, opens the chat support has or asks in this chat while it stays on screen
+    private func confirmSupportRequest(source: ApiAgentV2EntryPoint.SupportRequestSource) {
+        guard let model = model as? AgentV2Model else { return }
+        let canConfirm = { [weak model] in model?.canRequestSupportFromChat(source) == true }
+        guard canConfirm(), let disappearanceCount = getDisappearanceCount() else { return }
+        let entryPoint: AgentSupportEntryPoint = source == .starterHint ? .agentStarterHint : .agentChatMenu
+        presentSupportConfirmation(entryPoint: entryPoint, canConfirm: canConfirm) { [weak model, getDisappearanceCount, openSupportThread] in
             guard let model else { return }
+            let isWalletCurrent = AccountStore.trackAccountSelection()
+            let isConfirmationCurrent = { isWalletCurrent() && getDisappearanceCount() == disappearanceCount }
             Task {
-                let outcome = await model.requestSupportFromStarterHint(hasStayedOnScreen: hasStayedOnScreen)
-                guard case .opened(let thread) = outcome else { return }
-                openThread(thread)
+                let outcome = await model.requestSupportOpeningExistingThread(
+                    source: source, isConfirmationCurrent: isConfirmationCurrent
+                )
+                guard case .opened(let thread) = outcome, isConfirmationCurrent() else { return }
+                openSupportThread(thread)
             }
         }
     }
@@ -151,17 +166,13 @@ final class AgentChatActions {
     ) {
         guard let viewController, viewController.presentedViewController == nil else { return }
         cancelDictation()
-        let canConfirmWithEntryPoint = { [weak model] in
-            // Only the server's chats follow the config's entry points
-            canConfirm() && (model as? AgentV2Model)?.isSupportEntryPointEnabled(entryPoint) != false
-        }
         let alert = AgentSupportRequest.makeConfirmation(
             hasWalletAddresses: (model as? AgentV2Model)?.hasSupportWalletAddresses == true,
             replyTime: (model as? AgentV2Model)?.supportReplyTime,
-            canConfirm: canConfirmWithEntryPoint,
+            canConfirm: canConfirm,
             onConfirm: onConfirm
         )
-        canConfirmSupportRequest = canConfirmWithEntryPoint
+        canConfirmSupportRequest = canConfirm
         supportConfirmationEntryPoint = entryPoint
         supportConfirmation = alert
         presentConfirmation(alert, viewController)

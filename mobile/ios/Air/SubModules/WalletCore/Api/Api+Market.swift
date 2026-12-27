@@ -6,7 +6,21 @@
 import Foundation
 import WalletContext
 
+public struct ApiAssetCorrelation: Decodable, Equatable, Sendable {
+    public let tokenId: String
+    public let correlation: Double
+    public let sampleCount: Int
+}
+
 extension Api {
+    public static func fetchCardAssetCorrelations(
+        accountId: String, tokenId: String, candidateTokenIds: [String]
+    ) async throws -> [ApiAssetCorrelation] {
+        try await bridge.callApi(
+            "fetchCardAssetCorrelations", accountId, tokenId, candidateTokenIds, decoding: [ApiAssetCorrelation].self
+        )
+    }
+
     @concurrent public static func fetchMarketAssets(langCode: String) async throws -> ApiMarketAssetsResponse {
         let response = try await bridge.callApi(
             "fetchMarketAssets",

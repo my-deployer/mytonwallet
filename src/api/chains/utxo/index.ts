@@ -7,13 +7,16 @@ import { normalizeAddress as normalizeUtxoAddress } from './address';
 import {
   fetchPrivateKeyString,
   getWalletFromAddress,
-  getWalletFromBip39Mnemonic,
+  getWalletFromBip39Seed,
   getWalletFromPrivateKey,
 } from './auth';
 import { getDefaultUtxoAddressType, getDefaultUtxoDerivationPath } from './constants';
+import { getIsLedgerAppOpen, getWalletsFromLedgerAndLoadBalance, verifyLedgerWalletAddress } from './hardware';
 import { setupActivePolling, setupInactivePolling } from './polling';
 import { fetchTransactionById } from './transactionInfo';
-import { checkTransactionDraft, fetchEstimateDiesel, submitGasfullTransfer } from './transfer';
+import {
+  checkTransactionDraft, fetchEstimateDiesel, isProviderPaymentPending, submitGasfullTransfer,
+} from './transfer';
 import { fetchAccountAssets, getAddressInfo, getWalletBalance } from './wallet';
 
 type OmitFirstArg<F extends (...args: any) => any> =
@@ -51,18 +54,19 @@ class UTXOChainSdk<T extends UTXOChain> implements ChainSdk<T> {
     label: getDefaultUtxoAddressType(this.chain),
   });
 
-  getWalletFromBip39Mnemonic = this.#bindChain(getWalletFromBip39Mnemonic);
+  getWalletFromBip39Seed = this.#bindChain(getWalletFromBip39Seed);
   getWalletFromPrivateKey = this.#bindChain(getWalletFromPrivateKey);
   getWalletFromAddress = this.#bindChain(getWalletFromAddress);
 
   getWalletBalance = this.#bindChain(getWalletBalance);
   getWalletAssets = this.#bindChain(fetchAccountAssets);
 
-  getWalletsFromLedgerAndLoadBalance = notSupported;
+  getWalletsFromLedgerAndLoadBalance = this.#bindChain(getWalletsFromLedgerAndLoadBalance);
 
   setupActivePolling = this.#bindChain(setupActivePolling);
   setupInactivePolling = this.#bindChain(setupInactivePolling);
 
+  fetchTokenDecimals = notSupported;
   fetchToken = notSupported;
   importToken = notSupported;
 
@@ -73,7 +77,7 @@ class UTXOChainSdk<T extends UTXOChain> implements ChainSdk<T> {
   submitGasfullTransfer = this.#bindChain(submitGasfullTransfer);
 
   submitGaslessTransfer = notSupported;
-  verifyLedgerWalletAddress = notSupported;
+  verifyLedgerWalletAddress = this.#bindChain(verifyLedgerWalletAddress);
 
   buildOnchainSwapTransfer = notSupported;
   submitOnchainSwapTransfer = notSupported;
@@ -82,7 +86,7 @@ class UTXOChainSdk<T extends UTXOChain> implements ChainSdk<T> {
 
   fetchPrivateKeyString = this.#bindChain(fetchPrivateKeyString);
 
-  getIsLedgerAppOpen = notSupported;
+  getIsLedgerAppOpen = this.#bindChain(getIsLedgerAppOpen);
 
   fetchTransactionById = this.#bindChain(fetchTransactionById);
 
@@ -97,6 +101,7 @@ class UTXOChainSdk<T extends UTXOChain> implements ChainSdk<T> {
   fetchWalletPermissions = notSupported;
   revokeWalletPermission = notSupported;
   fetchWalletPlugins = notSupported;
+  isProviderPaymentPending = this.#bindChain(isProviderPaymentPending);
   estimatePerpsDepositNetworkFee = notSupported;
 }
 

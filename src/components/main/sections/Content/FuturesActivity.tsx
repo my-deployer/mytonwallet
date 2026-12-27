@@ -1,27 +1,44 @@
 import type { Ref, RefObject } from 'react';
-import React, { memo, useMemo } from '../../../../lib/teact/teact';
+import React, { memo } from '../../../../lib/teact/teact';
+import { getActions } from '../../../../global';
 
-import type { ApiFuturesActivity, ApiPerpsMarketAsset, ApiTokenWithPrice } from '../../../../api/types';
+import type {
+  ApiFuturesActivity,
+  ApiFuturesActivityOperationKind,
+  ApiPerpsFill,
+  ApiPerpsMarketAsset,
+  ApiTokenWithPrice,
+} from '../../../../api/types';
+import type { PerpsWithdrawalStop } from '../../../../global/helpers/perps';
 import type { AppTheme, PerpsCurrency } from '../../../../global/types';
-import type { LangFn } from '../../../../util/langProvider';
+import type { PerpsActionKind } from '../../../futures/helpers/perpsActivity';
 import type { Color as PendingIndicatorColor } from './ActivityStatusIcon';
 
-import { UNKNOWN_TOKEN, WHOLE_PART_DELIMITER } from '../../../../config';
-import { getPerpsAssetIdSymbol } from '../../../../global/helpers/perps';
+import { ARBITRUM_USDC_MAINNET, UNKNOWN_TOKEN, WHOLE_PART_DELIMITER } from '../../../../config';
+import { getPerpsAssetIdSymbol, isPerpsNumber } from '../../../../global/helpers/perps';
 import { getHasFuturesWalletLeg, getIsActivityPendingForUser } from '../../../../util/activities';
 import { getAssetAmountFractionDigits } from '../../../../util/assetPrecision';
 import buildClassName from '../../../../util/buildClassName';
-import { formatTime } from '../../../../util/dateFormat';
+import { formatTime, formatTimeOrShortDay } from '../../../../util/dateFormat';
 import { formatCurrencyExtended } from '../../../../util/formatNumber';
-import { buildPerpsToken } from '../../../futures/helpers/buildPerpsSections';
 import {
-  formatPerpsMoney, formatPositionLabel, getPerpsPnlCaptionKey, getPerpsValueTone, getSideLabel,
+  formatLeverageDirection,
+  formatPerpsAssetValue,
+  formatPerpsMoneyRounded,
+  getFuturesActivityTitle,
+  getPerpsExpectedPnlCaptionKey,
+  getSideLabel,
 } from '../../../futures/helpers/formatPerps';
+import {
+  getPerpsActionIcon, getPerpsProfitLossAmount, getPerpsTradeAmount, getPerpsTradeCaptionKey,
+} from '../../../futures/helpers/perpsActivity';
 
 import useLang from '../../../../hooks/useLang';
 import useLastCallback from '../../../../hooks/useLastCallback';
 
 import TokenIcon from '../../../common/TokenIcon';
+import TokenLabel from '../../../common/TokenLabel';
+import AnimatedCounter from '../../../ui/AnimatedCounter';
 import Button from '../../../ui/Button';
 import SensitiveData from '../../../ui/SensitiveData';
 import ActivityStatusIcon from './ActivityStatusIcon';
@@ -34,37 +51,52 @@ type OwnProps = {
   tokensByTokenId: Record<string, ApiTokenWithPrice> | undefined;
   /** The perps catalogue, which names the market of the trade. It may not be loaded on the wallet screen. */
   perpsAssetsById?: Record<string, ApiPerpsMarketAsset>;
-  /** The currency the P&L shows in, the base currency of the user as on the Futures screens (`selectPerpsCurrency`) */
+  /** The currency the amounts show in, the base currency of the user as on the Futures screens (`selectPerpsCurrency`) */
   perpsCurrency?: PerpsCurrency;
+  /** The trade of the row in the Futures history, which tells its result (`selectFuturesActivityFills`) */
+  perpsFill?: ApiPerpsFill;
+  /**
+   * The whole position's expected P&L, shown only for a full close until its trade arrives
+   * (`selectFuturesActivityQuotes`)
+   */
+  perpsExpectedPnl?: string;
+  /**
+   * How the withdrawal of the proceeds of the row's close or reduce stopped, which the row tells beside its trade, as the
+   * Futures feed does (`selectFuturesActivityWithdrawalStops`)
+   */
+  perpsWithdrawalStop?: PerpsWithdrawalStop;
   isLast?: boolean;
   isActive?: boolean;
   className?: string;
   appTheme: AppTheme;
   isSensitiveDataHidden?: boolean;
   isFuture?: boolean;
+  isPreview?: boolean;
   onClick?: (id: string) => void;
 };
+
+interface RowAmount {
+  text: string;
+  tone?: 'positive' | 'negative';
+  captionKey?: string;
+}
 
 const FUTURES_ACTIVITY_HEIGHT = 4; // rem
 const DETAILS_DELIMITER = `${WHOLE_PART_DELIMITER}∙${WHOLE_PART_DELIMITER}`;
 
-/**
- * What the row is called: the trade the wallet asked for, or the bare transfer when it funds or settles no trade.
- * The keys name the operation, where `Open Position` and its siblings are the captions of the buttons that start it.
- */
-const OPERATION_TITLE_KEYS: Record<NonNullable<ApiFuturesActivity['operation']>['kind'], string> = {
-  open: '$futures_operation_open',
-  increase: '$futures_operation_increase',
-  reduce: '$futures_operation_reduce',
-  close: '$futures_operation_close',
-  leverage: '$futures_operation_leverage',
-  liquidate: 'Position Liquidated',
+const ACTION_KINDS: Record<ApiFuturesActivityOperationKind, PerpsActionKind> = {
+  open: 'open',
+  increase: 'increase',
+  reduce: 'reduce',
+  close: 'close',
+  leverage: 'leverage',
+  liquidate: 'liquidation',
 };
 
 /**
- * A perps operation that moves the wallet's money. It reads as the operation the user asked for from the first
- * moment, and shows the amount the wallet sends or receives while there is, or may still be, such a transfer.
- * Under it stand the market of the trade, and what a reduce or a close realized.
+ * A perps operation that moves the wallet's money. A row of a trade reads as the Futures feed shows that trade: what
+ * it did to the position, its leverage and side, the time, and in the base currency what it realized or put in.
+ * A transfer that funds or settles no trade shows the amount the wallet sends or receives.
  */
 function FuturesActivity({
   ref,
@@ -72,12 +104,16 @@ function FuturesActivity({
   tokensByTokenId,
   perpsAssetsById,
   perpsCurrency,
+  perpsFill,
+  perpsExpectedPnl,
+  perpsWithdrawalStop,
   isLast,
   isActive,
   className,
   appTheme,
   isSensitiveDataHidden,
   isFuture,
+  isPreview,
   onClick,
 }: OwnProps) {
   const lang = useLang();
@@ -90,20 +126,40 @@ function FuturesActivity({
   const isIncoming = direction === 'withdraw';
   const isPending = getIsActivityPendingForUser(activity);
   const isError = status === 'failed' || status === 'expired';
+  // A close or reduce that traded and whose proceeds then didn't reach the wallet is marked as failed beside its trade
+  const isWithdrawalFailed = perpsWithdrawalStop !== undefined && !perpsWithdrawalStop.isUncertain;
   const hasWalletLeg = getHasFuturesWalletLeg(activity);
 
   const futuresAsset = operation && perpsAssetsById?.[operation.assetId];
   const futuresSymbol = operation && (futuresAsset?.symbol ?? getPerpsAssetIdSymbol(operation.assetId));
-  // The icon of the market comes with the perps catalogue. Until that loads, the icon shows the ticker's letter.
-  const futuresToken = useMemo(() => {
-    if (!operation || !futuresSymbol) return undefined;
+  const fill = isError ? undefined : perpsFill;
 
-    return buildPerpsToken(futuresAsset ?? { id: operation.assetId, symbol: futuresSymbol, chain: 'hyperliquid' });
-  }, [operation, futuresAsset, futuresSymbol]);
-
-  const handleClick = useLastCallback(() => onClick!(id));
+  // A close whose proceeds stopped opens its order's status, which shows the stop with its Retry, as in Futures
+  const handleClick = useLastCallback(() => {
+    if (perpsWithdrawalStop) getActions().openPerpsOperation({ operationId: perpsWithdrawalStop.operationId });
+    else onClick!(id);
+  });
 
   function renderIcon() {
+    if (!operation) return renderTransferIcon();
+
+    const action = operation.isMarginTopUp ? 'increase' : ACTION_KINDS[operation.kind];
+    const icon = getPerpsActionIcon(action, operation.side);
+
+    return (
+      <i
+        className={buildClassName(
+          styles.icon, icon.isNegative || isError || isWithdrawalFailed ? styles.colorNegative : styles.colorOut,
+          icon.glyph,
+        )}
+        aria-hidden
+      >
+        <ActivityStatusIcon isPending={isPending} isError={isError || isWithdrawalFailed} appTheme={appTheme} />
+      </i>
+    );
+  }
+
+  function renderTransferIcon() {
     let colorClass = isIncoming ? styles.colorIn : styles.colorOut;
     let pendingIndicatorColor: PendingIndicatorColor = isIncoming ? 'Green' : 'Gray';
 
@@ -112,11 +168,10 @@ function FuturesActivity({
       pendingIndicatorColor = 'Red';
     }
 
+    const { glyph } = getPerpsActionIcon(isIncoming ? 'withdrawal' : 'deposit');
+
     return (
-      <i
-        className={buildClassName(styles.icon, isIncoming ? 'icon-can-out' : 'icon-can-in', colorClass)}
-        aria-hidden
-      >
+      <i className={buildClassName(styles.icon, glyph, colorClass)} aria-hidden>
         <ActivityStatusIcon
           isPending={isPending}
           isError={isError}
@@ -127,7 +182,54 @@ function FuturesActivity({
     );
   }
 
-  function renderAmount() {
+  function renderTitle() {
+    if (!operation) {
+      return (
+        <div className={buildClassName(styles.operationName, isFuture && styles.atMiddle)}>
+          {lang(direction === 'deposit' ? 'Futures Deposit' : 'Futures Withdrawal')}
+        </div>
+      );
+    }
+
+    const phase = isError ? 'failed' : isPending ? 'underWay' : 'done';
+    const leverage = fill?.leverage ?? operation.leverage;
+    const badge = leverage !== undefined
+      ? formatLeverageDirection(lang, leverage, operation.side)
+      : getSideLabel(lang, operation.side);
+
+    return (
+      <div className={buildClassName(styles.futuresTitle, isFuture && styles.atMiddle)}>
+        <span className={styles.operationName}>
+          {getFuturesActivityTitle(lang, operation, futuresSymbol!, phase)}
+        </span>
+        <TokenLabel label={badge} />
+      </div>
+    );
+  }
+
+  function renderAmount(rowAmount?: RowAmount) {
+    if (operation) {
+      if (!rowAmount) return undefined;
+
+      return (
+        <SensitiveData
+          isActive={isSensitiveDataHidden}
+          min={5}
+          max={13}
+          seed={timestamp.toString()}
+          rows={2}
+          cellSize={8}
+          align="right"
+          contentClassName={buildClassName(
+            styles.baseCurrencyAmount,
+            rowAmount.tone === 'positive' && styles.futuresProfit,
+          )}
+        >
+          <AnimatedCounter text={rowAmount.text} />
+        </SensitiveData>
+      );
+    }
+
     if (!hasWalletLeg || !Number.isFinite(amount)) return undefined;
 
     return (
@@ -152,56 +254,48 @@ function FuturesActivity({
     );
   }
 
-  // The market of the trade, then how far the operation is and when it was made, as a transfer names its address
-  function renderMarketAndDate() {
-    const state = isError ? lang('Failed') : '';
-    const details = [state, isFuture ? '' : formatTime(timestamp)].filter(Boolean).join(DETAILS_DELIMITER);
+  // The day shows in the date above the activities of that day, and in a preview without dates in place of the time
+  function renderStateAndTime() {
+    const state = isError ? lang('Failed')
+      : perpsWithdrawalStop
+        ? lang(perpsWithdrawalStop.isUncertain ? '$operation_check_activity' : 'PerpsWithdrawalFailedTitle')
+        : operation && isPending ? lang('In Progress') : undefined;
+    const time = isFuture ? undefined : isPreview ? formatTimeOrShortDay(lang.code!, timestamp) : formatTime(timestamp);
 
     return (
-      <div className={styles.futuresMarket}>
-        {futuresToken && <TokenIcon token={futuresToken} size="x-small" className={styles.futuresAssetIcon} />}
-        <div className={styles.date}>
-          {operation && futuresSymbol && (
-            <span className={styles.subheaderHighlight}>
-              {operation.leverage !== undefined
-                ? formatPositionLabel(lang, futuresSymbol, operation.leverage, operation.side)
-                : `${futuresSymbol} ${getSideLabel(lang, operation.side)}`}
-            </span>
-          )}
-          {operation && details && DETAILS_DELIMITER}
-          {details}
-        </div>
+      <div className={styles.date}>
+        {state && <span className={styles.subheaderHighlight}>{state}</span>}
+        {state && time && DETAILS_DELIMITER}
+        {time}
       </div>
     );
   }
 
-  // What a reduce or a close realized, named as a profit or a loss: a bare signed amount under the transfer would
-  // read as its value in the base currency
-  function renderRealizedPnl() {
-    const realizedPnl = operation?.realizedPnl;
-    const tone = getPerpsValueTone(realizedPnl);
-    if (!realizedPnl || !tone || !perpsCurrency) return undefined;
-
-    const unsignedPnl = realizedPnl.replace(/^-/, '');
+  // The caption hides behind a mask of its own while amounts are hidden, as the second line of a transfer does
+  function renderCaption(rowAmount?: RowAmount) {
+    if (!rowAmount?.captionKey) return undefined;
 
     return (
       <SensitiveData
         isActive={isSensitiveDataHidden}
         min={3}
         max={5}
-        seed={`${timestamp}-pnl`}
+        seed={`${timestamp}-caption`}
         rows={2}
         cellSize={8}
         align="right"
-        contentClassName={buildClassName(
-          styles.baseCurrencyAmount,
-          tone === 'positive' ? styles.futuresProfit : styles.futuresLoss,
-        )}
+        contentClassName={styles.futuresCaption}
       >
-        {`${lang(getPerpsPnlCaptionKey(realizedPnl))} ${formatPerpsMoney(unsignedPnl, perpsCurrency)}`}
+        {lang(rowAmount.captionKey)}
       </SensitiveData>
     );
   }
+
+  const rowAmount = operation && perpsCurrency
+    ? getRowAmount(activity, fill, perpsCurrency, token, {
+      hasWalletLeg, isPending, isError, expectedPnl: perpsExpectedPnl,
+    })
+    : undefined;
 
   return (
     <Button
@@ -218,14 +312,12 @@ function FuturesActivity({
     >
       {renderIcon()}
       <div className={styles.header}>
-        <div className={buildClassName(styles.operationName, isFuture && styles.atMiddle)}>
-          {getFuturesActivityTitle(lang, activity)}
-        </div>
-        {renderAmount()}
+        {renderTitle()}
+        {renderAmount(rowAmount)}
       </div>
       <div className={styles.subheader}>
-        {renderMarketAndDate()}
-        {renderRealizedPnl()}
+        {renderStateAndTime()}
+        {renderCaption(rowAmount)}
       </div>
     </Button>
   );
@@ -237,8 +329,48 @@ export function getFuturesActivityHeight() {
   return FUTURES_ACTIVITY_HEIGHT;
 }
 
-function getFuturesActivityTitle(lang: LangFn, { operation, direction }: ApiFuturesActivity) {
-  if (operation) return lang(OPERATION_TITLE_KEYS[operation.kind]);
+/**
+ * The amount of a row of a trade, in the base currency: what the trade realized after the trading fee or put in, once
+ * the Futures history has it. Until then an opening or an increase under way shows the margin it is expected to put
+ * in: the deposit credited after the bridge fee, or what the wallet sent. Any other row shows what the wallet sent or
+ * receives, as an order under way does in the Futures feed, with no caption, since it is not the margin of the trade.
+ */
+function getRowAmount(
+  activity: ApiFuturesActivity,
+  fill: ApiPerpsFill | undefined,
+  currency: PerpsCurrency,
+  token: ApiTokenWithPrice | undefined,
+  { hasWalletLeg, isPending, isError, expectedPnl }: {
+    hasWalletLeg: boolean; isPending: boolean; isError: boolean; expectedPnl?: string;
+  },
+): RowAmount | undefined {
+  if (fill) return { ...getPerpsTradeAmount(fill, currency), captionKey: getPerpsTradeCaptionKey(fill) };
 
-  return lang(direction === 'deposit' ? 'Futures Deposit' : 'Futures Withdrawal');
+  const kind = activity.operation?.kind;
+  // A close under way shows what it is to realize, as the review expected it, until its trade comes. A reduction
+  // realizes only part of the position's quoted P&L, so it shows none.
+  if (isPending && !isError && kind === 'close' && isPerpsNumber(expectedPnl)) {
+    return {
+      ...getPerpsProfitLossAmount(expectedPnl, currency),
+      captionKey: getPerpsExpectedPnlCaptionKey(expectedPnl),
+    };
+  }
+
+  const isPuttingIn = isPending && !isError && (kind === 'open' || kind === 'increase');
+  const creditedAmount = activity.direction === 'deposit' ? activity.deposit?.creditedAmount : undefined;
+  if (isPuttingIn && isPerpsNumber(creditedAmount)) {
+    return { text: formatPerpsAssetValue(creditedAmount, currency), captionKey: 'Invested' };
+  }
+
+  // Futures count Arbitrum USDC as dollars, and a deposit through an exchange pays in another token
+  const priceUsd = activity.tokenId === ARBITRUM_USDC_MAINNET.tokenId ? 1 : token?.priceUsd;
+  const amount = Number(activity.amount);
+  if (!hasWalletLeg || !priceUsd || !Number.isFinite(amount)) return undefined;
+
+  return {
+    text: isPuttingIn
+      ? formatPerpsAssetValue(String(amount * priceUsd), currency)
+      : formatPerpsMoneyRounded(String(amount * priceUsd), currency),
+    captionKey: isPuttingIn ? 'Invested' : undefined,
+  };
 }

@@ -93,9 +93,9 @@ public struct ApiNftMetadata: Equatable, Hashable, Codable, Sendable {
     public var imageUrl: String?
     public var fragmentUrl: String?
     public var mtwCardId: Int?
-    public var mtwCardType: ApiMwCardType?
-    public var mtwCardTextType: ApiMwCardTextType?
-    public var mtwCardBorderShineType: ApiMwCardBorderShineType?
+    public var mtwCardType: ApiMyWalletCardType?
+    public var mtwCardTextType: ApiMyWalletCardTextType?
+    public var mtwCardBorderShineType: ApiMyWalletCardBorderShineType?
 }
 
 // Generated based on TypeScript definition. Do not edit manually.
@@ -115,15 +115,27 @@ public struct ApiNftCompression: Equatable, Hashable, Codable, Sendable {
 }
 
 extension ApiNftMetadata {
-    public var mwCardBackgroundUrl: URL? {
-        if let mtwCardId { return URL(string: "https://static.mytonwallet.org/cards/v2/cards/\(mtwCardId).webp")! }
-        return nil
+    public var mywalletCardBackgroundUrl: URL? {
+        mtwCardId.map { URL(string: "\(CARD_IMAGES_BASE_URL)/cards/v2/cards/\($0).webp")! }
+    }
+
+    /// The same picture on the older host, for a network that does not reach the main one
+    public var mywalletCardBackgroundFallbackUrl: URL? {
+        guard CARD_IMAGES_BASE_URL != CARD_IMAGES_FALLBACK_BASE_URL else { return nil }
+        return mtwCardId.map { URL(string: "\(CARD_IMAGES_FALLBACK_BASE_URL)/cards/v2/cards/\($0).webp")! }
+    }
+
+    /// Stored under the older address whichever host answers, so a stored picture is shown without asking either
+    public var mywalletCardBackgroundResource: KF.ImageResource? {
+        mywalletCardBackgroundUrl.map { url in
+            KF.ImageResource(downloadURL: url, cacheKey: (mywalletCardBackgroundFallbackUrl ?? url).absoluteString)
+        }
     }
 }
 
 
 // Generated based on TypeScript definition. Do not edit manually.
-public enum ApiMwCardType: String, Equatable, Hashable, Codable, Sendable, CaseIterable {
+public enum ApiMyWalletCardType: String, Equatable, Hashable, Codable, Sendable, CaseIterable {
     case black = "black"
     case platinum = "platinum"
     case gold = "gold"
@@ -133,14 +145,14 @@ public enum ApiMwCardType: String, Equatable, Hashable, Codable, Sendable, CaseI
 
 
 // Generated based on TypeScript definition. Do not edit manually.
-public enum ApiMwCardTextType: String, Equatable, Hashable, Codable, Sendable, CaseIterable {
+public enum ApiMyWalletCardTextType: String, Equatable, Hashable, Codable, Sendable, CaseIterable {
     case light = "light"
     case dark = "dark"
 }
 
 
 // Generated based on TypeScript definition. Do not edit manually.
-public enum ApiMwCardBorderShineType: String, Equatable, Hashable, Codable, Sendable, CaseIterable {
+public enum ApiMyWalletCardBorderShineType: String, Equatable, Hashable, Codable, Sendable, CaseIterable {
     case up = "up"
     case down = "down"
     case left = "left"
@@ -155,7 +167,7 @@ public struct ApiNftMetadataAttribute: Equatable, Hashable, Codable, Sendable {
 
 // MARK: - Extensions
 
-extension ApiMwCardType {
+extension ApiMyWalletCardType {
     
     public var isPremium: Bool {
         self != .standard
@@ -178,7 +190,7 @@ public extension ApiNft {
     var isTonDns: Bool { collectionAddress == ApiNft.TON_DNS_COLLECTION_ADDRESS }
     var isLinkableDns: Bool { collectionAddress.map(Self.LINKABLE_DNS_COLLECTION_ADDRESSES.contains) ?? false }
     var isRenewableDns: Bool { isTonDns }
-    var isMwCard: Bool { metadata?.mtwCardId != nil }
+    var isMyWalletCard: Bool { metadata?.mtwCardId != nil }
 
     var fragmentUrl: URL? {
         guard isOnFragment == true else { return nil }
@@ -208,7 +220,7 @@ public extension ApiNft {
 @concurrent public func getAccentColorsFromNfts(nftAddresses: [String], nftsByAddress: OrderedDictionary<String, ApiNft>) async -> [Int: [ApiNft]] {
     let nftAddresses = Set(nftAddresses)
     let candidateNfts: [ApiNft] = nftsByAddress.values
-        .filter { nftAddresses.contains($0.address) && $0.collectionAddress == MW_CARDS_COLLECTION }
+        .filter { nftAddresses.contains($0.address) && $0.collectionAddress == MYWALLET_CARDS_COLLECTION }
     var nftsByColorIndex: [Int: [ApiNft]] = [:]
     let result = await withTaskGroup { group in
         for nft in candidateNfts {
@@ -243,7 +255,8 @@ public extension ApiNft {
     if mtwCardType == .platinum || mtwCardType == .black {
         return ACCENT_BNW_INDEX
     }
-    if let url = nft.metadata?.mwCardBackgroundUrl,
+    // The older host answers everywhere, and a palette must not wait for the main one to time out first
+    if let url = nft.metadata?.mywalletCardBackgroundFallbackUrl ?? nft.metadata?.mywalletCardBackgroundUrl,
         let image = try? await ImageDownloader.default.downloadImage(with: url).image,
         let color = image.extractColor()
     {
@@ -282,7 +295,7 @@ public extension ApiNft {
             mtwCardBorderShineType: nil
         )
     )
-    static let sampleMwCard = try! JSONDecoder().decode(ApiNft.self, fromString: #"{"metadata":{"attributes":[{"trait_type":"trait1","value":"value1"},{"trait_type":"trait2trait2trait2","value":"value2value2value2value2value2value2value2value2"}], "mtwCardId":1806,"mtwCardTextType":"light","mtwCardType":"standard","imageUrl":"https:\/\/static.mytonwallet.org\/cards\/preview\/1806-a5797.jpg","mtwCardBorderShineType":"right"},"isHidden":false,"ownerAddress":"UQCjWIRxnjt45AgA_IXhXnTfzWxBsNOGvM0CC38GOuS6oYs3","name":"My Wallet Card #1806","collectionAddress":"EQCQE2L9hfwx1V8sgmF9keraHx1rNK9VmgR1ctVvINBGykyM","isScam":false,"thumbnail":"https:\/\/imgproxy.mytonwallet.org\/imgproxy\/8bKZwRge6Phr-mo_6aMwIToSIG5jh9V6_TT9rsQSLoM\/rs:fill:500:500:1\/g:no\/aHR0cHM6Ly9zdGF0aWMubXl0b253YWxsZXQub3JnL2NhcmRzL3ByZXZpZXcvMTgwNi1hNTc5Ny5qcGc.webp","isOnSale":false,"index":1805,"isOnFragment":false,"image":"https:\/\/imgproxy.mytonwallet.org\/imgproxy\/uOrcShhuNL7T0qbSUHJ-qSVTjFzomgl976mnmpBkmTM\/rs:fill:1500:1500:1\/g:no\/aHR0cHM6Ly9zdGF0aWMubXl0b253YWxsZXQub3JnL2NhcmRzL3ByZXZpZXcvMTgwNi1hNTc5Ny5qcGc.webp","address":"EQC4sLqKTwQOHYckdbkdTNYT17yTtEJqVye1yR7wWkYUIL3u","description":"A sea background MyTonWallet card with purple & yellow desert texture.","collectionName":"My Wallet Cards"}"#)
+    static let sampleMyWalletCard = try! JSONDecoder().decode(ApiNft.self, fromString: #"{"metadata":{"attributes":[{"trait_type":"trait1","value":"value1"},{"trait_type":"trait2trait2trait2","value":"value2value2value2value2value2value2value2value2"}], "mtwCardId":1806,"mtwCardTextType":"light","mtwCardType":"standard","imageUrl":"https:\/\/static.mytonwallet.org\/cards\/preview\/1806-a5797.jpg","mtwCardBorderShineType":"right"},"isHidden":false,"ownerAddress":"UQCjWIRxnjt45AgA_IXhXnTfzWxBsNOGvM0CC38GOuS6oYs3","name":"My Wallet Card #1806","collectionAddress":"EQCQE2L9hfwx1V8sgmF9keraHx1rNK9VmgR1ctVvINBGykyM","isScam":false,"thumbnail":"https:\/\/imgproxy.mytonwallet.org\/imgproxy\/8bKZwRge6Phr-mo_6aMwIToSIG5jh9V6_TT9rsQSLoM\/rs:fill:500:500:1\/g:no\/aHR0cHM6Ly9zdGF0aWMubXl0b253YWxsZXQub3JnL2NhcmRzL3ByZXZpZXcvMTgwNi1hNTc5Ny5qcGc.webp","isOnSale":false,"index":1805,"isOnFragment":false,"image":"https:\/\/imgproxy.mytonwallet.org\/imgproxy\/uOrcShhuNL7T0qbSUHJ-qSVTjFzomgl976mnmpBkmTM\/rs:fill:1500:1500:1\/g:no\/aHR0cHM6Ly9zdGF0aWMubXl0b253YWxsZXQub3JnL2NhcmRzL3ByZXZpZXcvMTgwNi1hNTc5Ny5qcGc.webp","address":"EQC4sLqKTwQOHYckdbkdTNYT17yTtEJqVye1yR7wWkYUIL3u","description":"A sea background My Wallet card with purple & yellow desert texture.","collectionName":"My Wallet Cards"}"#)
 }
 
 #endif

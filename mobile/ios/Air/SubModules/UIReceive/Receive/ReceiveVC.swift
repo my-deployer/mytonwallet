@@ -19,6 +19,7 @@ public class ReceiveVC: WViewController {
     
     private let selectedChain: ApiChain?
     private let buyingToken: String?
+    private let isAccountSwitchingAllowed: Bool
     
     private var model: SegmentedControlModel!
     private var segmentedControl: WSegmentedControl!
@@ -30,6 +31,8 @@ public class ReceiveVC: WViewController {
     private var previousNavigationBarStyle: UIUserInterfaceStyle?
     private var displayedAccount: MAccount?
     private var isSwitchingAccount = false
+    /// A chain the user is adding from the device, shown once the account has it
+    private var pendingLedgerChain: ApiChain?
     private lazy var accountSwitcher = AccountSwitcher(configuration: .init(accountSupport: .receive)) { [weak self] accountId in
         self?.selectAccount(accountId: accountId)
     }
@@ -46,10 +49,11 @@ public class ReceiveVC: WViewController {
     
     @AccountContext private var account: MAccount
 
-    public init(accountContext: AccountContext, chain: ApiChain? = nil, buyingToken: String? = nil) {
+    public init(accountContext: AccountContext, chain: ApiChain? = nil, buyingToken: String? = nil, isAccountSwitchingAllowed: Bool = true) {
         self._account = AccountContext(accountId: accountContext.account.id)
         self.selectedChain = chain
         self.buyingToken = buyingToken
+        self.isAccountSwitchingAllowed = isAccountSwitchingAllowed
         super.init(nibName: nil, bundle: nil)
     }
     
@@ -74,6 +78,7 @@ public class ReceiveVC: WViewController {
             style: .colorHeader
         )
         segmentedControl = WSegmentedControl(model: model, isGlassInteractive: true)
+        segmentedControl.accessibilityIdentifier = "receive_chain_tabs"
         model.onSelect = { [weak self] item in self?.selectChain(item.id) }
         configureChainMenu()
         replaceChainPages(items: chainItems, selectedId: initialChainId)
@@ -92,7 +97,7 @@ public class ReceiveVC: WViewController {
         
         if let pager { view.bringSubviewToFront(pager.view) }
 
-        if IS_GRAM_WALLET {
+        if IS_GRAMWALLET {
             let diamondTouchView = TelegramReceiveDiamondTouchView()
             diamondTouchView.sourceView = hostingController.view
             diamondTouchView.translatesAutoresizingMaskIntoConstraints = false
@@ -143,6 +148,7 @@ public class ReceiveVC: WViewController {
             let selectedId = selectedChainId
             replaceChainPages(items: makeChainItems(), selectedId: selectedId)
             updateChainSelector()
+            showPendingLedgerChainIfAdded()
         }
 
         updateTheme()
@@ -203,6 +209,7 @@ public class ReceiveVC: WViewController {
     }
 
     private func updateAccountSwitcher() {
+        guard isAccountSwitchingAllowed else { return }
         accountSwitcher.update(selectedAccountId: account.id, isEnabled: !isSwitchingAccount)
         let items = accountSwitcher.hasAlternativeAccounts(selectedAccountId: account.id)
             ? [accountSwitcherBarButtonItem]
@@ -241,9 +248,14 @@ public class ReceiveVC: WViewController {
     private func updateChainSelector() {
         let isMultichain = model.items.count > 1
         pager?.isPagingEnabled = isMultichain
-        segmentedControl.isHidden = !isMultichain
-        if isMultichain {
-            segmentedControl.embed(in: navigationItem)
+        // The chain menu offers the chains a Ledger account can add, so it shows even with one chain
+        let showsChainSelector = isMultichain || !addableLedgerChains.isEmpty
+        segmentedControl.isHidden = !showsChainSelector
+        if showsChainSelector {
+            // Keep the current container: it resizes the tabs whenever their items change
+            if segmentedControl.superview == nil || segmentedControl.superview !== navigationItem.titleView {
+                segmentedControl.embed(in: navigationItem)
+            }
         } else {
             segmentedControl.removeFromSuperview()
             let header = NavigationHeader2()
@@ -290,8 +302,21 @@ public class ReceiveVC: WViewController {
                 ReceiveChainMenuRow(chain: chain, subtitle: subtitle, isSelected: item.id == selectedId)
             })
         }
+        let addableItems = addableLedgerChains.map { chain -> ContextMenuItem in
+            .custom(.swiftUI(
+                id: chain.rawValue,
+                preferredWidth: 294,
+                sizing: .fixed(height: 60),
+                interaction: .selectable(handler: { [weak self] in
+                    guard let self, self.account.id == accountId, !self.isSwitchingAccount else { return }
+                    self.addLedgerChain(chain)
+                })
+            ) { _ in
+                ReceiveChainMenuRow(chain: chain, subtitle: lang("Connect Ledger"), isSelected: false)
+            })
+        }
         return ContextMenuConfiguration(
-            rootPage: ContextMenuPage(items: items),
+            rootPage: ContextMenuPage(items: items + addableItems),
             backdrop: .none,
             userInterfaceStyle: view.traitCollection.userInterfaceStyle,
             popoverUsesSourceViewBounds: true,
@@ -299,6 +324,29 @@ public class ReceiveVC: WViewController {
             popoverBackgroundMaterial: .systemMaterial,
             style: ContextMenuStyle(minWidth: 294, maxWidth: 294, sourceSpacing: 0)
         )
+    }
+
+    /// The chains of Ledger that a Ledger account lacks, which the user adds from the device
+    private var addableLedgerChains: [ApiChain] {
+        guard account.isHardware else { return [] }
+        return ApiChain.availableLedgerChains.filter { !account.supports(chain: $0) }
+    }
+
+    private func addLedgerChain(_ chain: ApiChain) {
+        let accountId = account.id
+        let connectVC = AppActions.makeAddLedgerChainViewController(accountId: accountId, chain: chain) { [weak self] in
+            guard let self else { return }
+            pendingLedgerChain = chain
+            navigationController?.popToViewController(self, animated: true)
+            showPendingLedgerChainIfAdded()
+        }
+        navigationController?.pushViewController(connectVC, animated: true)
+    }
+
+    private func showPendingLedgerChainIfAdded() {
+        guard let chain = pendingLedgerChain, model.getItemIndexById(itemId: chain.rawValue) != nil else { return }
+        pendingLedgerChain = nil
+        selectChain(chain.rawValue)
     }
 
     private func selectAccount(accountId: String) {

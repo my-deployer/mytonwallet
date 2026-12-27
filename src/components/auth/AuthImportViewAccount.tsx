@@ -18,6 +18,7 @@ import { ANIMATED_STICKERS_PATHS } from '../ui/helpers/animatedAssets';
 import useFocusAfterAnimation from '../../hooks/useFocusAfterAnimation';
 import useHistoryBack from '../../hooks/useHistoryBack';
 import useLang from '../../hooks/useLang';
+import useLastCallback from '../../hooks/useLastCallback';
 
 import AddressInput from '../ui/AddressInput';
 import AnimatedIconWithPreview from '../ui/AnimatedIconWithPreview';
@@ -44,6 +45,8 @@ function AuthImportViewAccount({
 
   const inputRef = useRef<HTMLInputElement>();
   const [value, setValue] = useState<string>('');
+  // Teact applies state on the next frame, so Return right after typing would submit the previous value
+  const valueRef = useRef('');
   const [isInvalidAddress, setIsInvalidAddress] = useState<boolean>(false);
 
   useFocusAfterAnimation(inputRef, !isActive);
@@ -53,12 +56,17 @@ function AuthImportViewAccount({
     onBack: onCancel,
   });
 
+  const handleInput = useLastCallback((newValue: string) => {
+    valueRef.current = newValue;
+    setValue(newValue);
+  });
+
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     stopEvent(e);
 
     if (isInvalidAddress || isLoading) return;
 
-    const addresses = value.trim().split(/\s+/);
+    const addresses = valueRef.current.trim().split(/\s+/);
     const addressByChain: ApiImportAddressByChain = {};
 
     for (let address of addresses) {
@@ -115,7 +123,7 @@ function AuthImportViewAccount({
           withQrScan
           shouldHideAddressBook
           shouldValidateAllChains
-          onInput={setValue}
+          onInput={handleInput}
           onError={setIsInvalidAddress}
           onClose={onClose ?? onCancel}
         />

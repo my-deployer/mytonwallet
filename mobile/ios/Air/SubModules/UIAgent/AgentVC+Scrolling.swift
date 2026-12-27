@@ -563,8 +563,7 @@ extension AgentVC: AgentChatListScrolling {
     func resizeStreamingRow() {
         guard !isResizingStreamingRow else { return }
         if collectionView.isPreservingLayout {
-            // Refreshing a prefetched streaming cell in willDisplay must not begin a batch
-            // update while UICollectionView is still updating its visible cells.
+            // A prefetched cell can change height in `willDisplay` while UIKit is still laying out visible cells
             guard !isStreamingRowResizeScheduled else { return }
             isStreamingRowResizeScheduled = true
             DispatchQueue.main.async { [weak self] in
@@ -577,15 +576,28 @@ extension AgentVC: AgentChatListScrolling {
         isResizingStreamingRow = true
         defer { isResizingStreamingRow = false }
 
-        let batchUpdate = {
+        // Keep offscreen measurements intact and leave collection updates to the diffable data source
+        let resize = { [collectionView] in
             UIView.performWithoutAnimation {
-                self.collectionView.performBatchUpdates(nil)
+                let layout = collectionView.collectionViewLayout
+                for cell in collectionView.visibleCells where cell is AgentMessageCell || cell is AgentNewsPostCell {
+                    guard let indexPath = collectionView.indexPath(for: cell),
+                          let original = layout.layoutAttributesForItem(at: indexPath),
+                          let attributes = original.copy() as? UICollectionViewLayoutAttributes else { continue }
+                    let preferred = cell.preferredLayoutAttributesFitting(attributes)
+                    guard abs(preferred.size.height - original.size.height) > 0.5 else { continue }
+                    layout.invalidateLayout(with: layout.invalidationContext(
+                        forPreferredLayoutAttributes: preferred,
+                        withOriginalAttributes: original
+                    ))
+                }
+                collectionView.layoutIfNeeded()
             }
         }
         if reserveSpacerHeight > 0 || pinnedUserMessageID != nil {
-            preservingTopVisibleRow(fittingReserveSpacer: true, batchUpdate)
+            preservingTopVisibleRow(fittingReserveSpacer: true, resize)
         } else {
-            batchUpdate()
+            resize()
         }
         lastKnownNearBottom = isNearBottom()
     }

@@ -4,10 +4,22 @@
     <item name="futures_home_content" type="id" />
     <item name="futures_market_row" type="id" />
     <item name="futures_positions_row" type="id" />
+    <item name="futures_positions_liquidation_warning" type="id" />
+    <item name="futures_position_liquidation_notice" type="id" />
+    <item name="futures_market_onboarding" type="id" />
+    <item name="futures_home_footnote" type="id" />
+    <item name="futures_home_operation_banner" type="id" />
     <!-- On a market these read Long and Short; with an open position the same buttons read Edit and Close -->
     <item name="futures_market_long" type="id" />
     <item name="futures_market_short" type="id" />
+    <!-- Over a button the region locks, taking the tap that shows why -->
+    <item name="futures_market_long_lock" type="id" />
+    <item name="futures_market_short_lock" type="id" />
+    <!-- The app's search field, folded into a circle before Long and Short -->
+    <item name="futures_market_search" type="id" />
+    <item name="futures_list_search_input" type="id" />
     <item name="futures_home_region_status" type="id" />
+    <item name="futures_home_data_status" type="id" />
     <item name="futures_order_title" type="id" />
     <item name="futures_order_key_0" type="id" />
     <item name="futures_order_key_1" type="id" />
@@ -22,6 +34,8 @@
     <item name="futures_order_key_decimal" type="id" />
     <item name="futures_order_delete" type="id" />
     <item name="futures_order_amount" type="id" />
+    <item name="futures_order_payment" type="id" />
+    <item name="futures_order_percent" type="id" />
     <item name="futures_order_review" type="id" />
     <item name="futures_order_unavailable" type="id" />
     <item name="futures_order_leverage" type="id" />

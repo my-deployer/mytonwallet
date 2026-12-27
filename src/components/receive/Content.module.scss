@@ -1,0 +1,117 @@
+@use "../../styles/mixins";
+
+@use "./content/qr";
+
+@use "./modalContent";
+
+$glassBackground: rgba(0, 0, 0, 0.16);
+$glassBackgroundHover: rgba(0, 0, 0, 0.24);
+
+.receiveHeader {
+  z-index: 1;
+  padding-top: var(--receive-header-top) !important;
+  color: #FFFFFF;
+}
+
+.closeOnArtwork {
+  --color-close-button-text: #FFFFFF;
+  --color-close-button-text-hover: #FFFFFF;
+  --color-close-button-background: #{$glassBackground};
+  --color-close-button-background-hover: #{$glassBackgroundHover};
+
+  &:focus-visible {
+    box-shadow: 0 0 0 0.125rem rgba(255, 255, 255, 0.75);
+  }
+}
+
+.headerRow {
+  overflow: visible !important;
+  display: grid;
+  grid-template-columns: 1fr minmax(0, auto) minmax(2.5rem, 1fr);
+  align-items: center;
+
+  @include mixins.respond-below(xs) {
+    :global(html.is-telegram-app) & {
+      grid-template-columns: 1fr minmax(0, auto) minmax(0, 1fr);
+    }
+  }
+}
+
+.headerRowTitle {
+  overflow: hidden;
+  grid-column: 2;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+
+.accountPillOnArtwork {
+  --account-pill-background: #{$glassBackground};
+  --account-pill-background-hover: #{$glassBackgroundHover};
+  --account-pill-caret-color: rgba(255, 255, 255, 0.75);
+
+  grid-column: 1;
+  justify-self: start;
+  margin-block: -0.4375rem;
+  margin-inline: -0.4375rem 0.5rem;
+}
+
+.chainStage {
+  position: relative;
+
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+
+  min-height: 0;
+}
+
+.artworkLayer {
+  position: absolute;
+  top: calc(-3.125rem - var(--receive-header-top));
+  inset-inline: 0;
+
+  overflow: hidden;
+
+  height: calc(3.125rem + var(--receive-header-top) + #{qr.$qrZoneHeight});
+}
+
+.artworkPage {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+
+.artworkPage:not(:empty) {
+  will-change: opacity;
+}
+
+.chainPager {
+  @include mixins.snap-carousel-viewport();
+
+  display: flex;
+  flex-grow: 1;
+  min-height: 0;
+}
+
+.chainPagerSnapDisabled {
+  scroll-snap-type: none;
+}
+
+.chainPagerSwipeable {
+  --qr-stage-cursor: var(--custom-cursor, grab);
+}
+
+.chainPage {
+  scrollbar-gutter: auto;
+  flex: 0 0 var(--chain-page-width, 100%);
+  padding: 0 1rem 1rem;
+  background: linear-gradient(transparent qr.$qrZoneHeight, var(--color-background-window) qr.$qrZoneHeight) local;
+
+  @include modalContent.layout;
+
+  @include mixins.snap-carousel-item();
+}
+
+.chainPage[aria-hidden="true"] {
+  pointer-events: none;
+}

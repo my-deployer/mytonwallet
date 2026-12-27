@@ -18,6 +18,7 @@ public final class AgentNewsNotificationSettings {
     /// The digest's minutes the server sends it at
     public static let digestMinutes = [0, 15, 30, 45]
     private static let storageKey = "agent-mypulse-notifications"
+    private static let renewalInterval: TimeInterval = 24 * 60 * 60
 
     fileprivate struct Applied: Codable, Equatable {
         let mode: Mode
@@ -30,22 +31,30 @@ public final class AgentNewsNotificationSettings {
 
     fileprivate struct State: Codable {
         var mode: Mode = .off
+        var lastEnabledMode: Mode?
         var digestHour: Int = 21
         var digestMinute: Int = 0
         var newsFeedView: String?
         var applied: Applied?
+        var appliedAt: Date?
+        var pendingToken: String?
     }
 
     public private(set) var mode: Mode
+    public private(set) var lastEnabledMode: Mode
     public private(set) var digestHour: Int
     public private(set) var digestMinute: Int
     public private(set) var newsFeedView: ApiAgentV2NewsFeedView
     private var applied: Applied?
+    private var appliedAt: Date?
+    private var pendingToken: String?
     private let userDefaults: UserDefaults
     private let getToken: () -> String?
     private let ensureToken: () async throws -> String?
     private let language: () -> String
     private let timeZone: () -> String
+    private let canRenew: () async -> Bool
+    private let now: () -> Date
     private let apply: (ApiSetNewsNotificationsProps) async throws -> Bool
     private var operation: Task<Outcome, Never>?
     private var resetGeneration = 0
@@ -57,6 +66,11 @@ public final class AgentNewsNotificationSettings {
         ensureToken: @escaping () async throws -> String? = { try await ensurePushNotificationToken() },
         language: @escaping () -> String = { LocalizationSupport.shared.langCode },
         timeZone: @escaping () -> String = { TimeZone.current.identifier },
+        canRenew: @escaping () async -> Bool = {
+            guard !E2EPushPermission.isSuppressed else { return false }
+            return await isPushNotificationPermissionGranted()
+        },
+        now: @escaping () -> Date = Date.init,
         apply: @escaping (ApiSetNewsNotificationsProps) async throws -> Bool = { try await Api.setNewsNotifications(props: $0).ok }
     ) {
         self.userDefaults = userDefaults
@@ -64,13 +78,18 @@ public final class AgentNewsNotificationSettings {
         self.ensureToken = ensureToken
         self.language = language
         self.timeZone = timeZone
+        self.canRenew = canRenew
+        self.now = now
         self.apply = apply
         let state = userDefaults.data(forKey: Self.storageKey).flatMap { try? JSONDecoder().decode(State.self, from: $0) } ?? State()
         mode = state.mode
+        lastEnabledMode = state.mode == .off ? state.lastEnabledMode ?? .digest : state.mode
         digestHour = state.digestHour
         digestMinute = state.digestMinute
         newsFeedView = state.newsFeedView.flatMap(ApiAgentV2NewsFeedView.init(rawValue:)) ?? .all
         applied = state.applied
+        appliedAt = state.appliedAt
+        pendingToken = state.pendingToken
     }
 
     public func setNewsFeedView(_ view: ApiAgentV2NewsFeedView) {
@@ -85,7 +104,7 @@ public final class AgentNewsNotificationSettings {
             let token: String
             do {
                 if mode == .off {
-                    guard let existing = getToken() ?? applied?.userToken else {
+                    guard let existing = getToken() ?? pendingToken ?? applied?.userToken else {
                         self.mode = mode
                         save()
                         return .ok
@@ -103,6 +122,7 @@ public final class AgentNewsNotificationSettings {
             guard generation == resetGeneration else { return .failed }
             if result == .ok {
                 self.mode = mode
+                if mode != .off { lastEnabledMode = mode }
                 save()
             }
             return result
@@ -123,9 +143,18 @@ public final class AgentNewsNotificationSettings {
 
     public func reapplyIfNeeded() async -> Outcome {
         await enqueue { [self] in
-            guard mode != .off || applied?.mode != nil && applied?.mode != .off else { return .ok }
-            guard let token = getToken() ?? applied?.userToken else { return .failed }
-            guard makeApplied(mode, token: token) != applied else { return .ok }
+            if mode == .off {
+                guard let token = pendingToken ?? applied.flatMap({ $0.mode == .off ? nil : $0.userToken }) else { return .ok }
+                return await applyMode(.off, token: token)
+            }
+            guard let token = getToken() else { return .failed }
+            // The backend expires subscriptions 30 days after the last successful registration
+            if pendingToken == nil, makeApplied(mode, token: token) == applied, let appliedAt,
+               (0..<Self.renewalInterval).contains(now().timeIntervalSince(appliedAt)) {
+                return .ok
+            }
+            guard await canRenew() else { return .permissionDenied }
+            guard mode != .off, getToken() == token else { return .failed }
             return await applyMode(mode, token: token)
         }.value
     }
@@ -133,9 +162,10 @@ public final class AgentNewsNotificationSettings {
     public func reset() -> Task<Outcome, Never> {
         resetGeneration += 1
         mode = .off
+        lastEnabledMode = .digest
         save()
         return enqueue { [self] in
-            guard let token = getToken() ?? applied?.userToken else { return .ok }
+            guard let token = getToken() ?? pendingToken ?? applied?.userToken else { return .ok }
             return await applyMode(.off, token: token)
         }
     }
@@ -171,12 +201,17 @@ public final class AgentNewsNotificationSettings {
 
     private func applyMode(_ mode: Mode, token: String) async -> Outcome {
         let candidate = makeApplied(mode, token: token)
+        // A mode change takes two requests. Reconcile the last saved mode if only one reached the server.
+        pendingToken = token
+        save()
         do {
             guard try await apply(.init(
                 mode: mode, userToken: token, platform: .ios, langCode: candidate.langCode,
                 digestHour: candidate.digestHour, digestMinute: candidate.digestMinute, timeZone: candidate.timeZone
             )) else { return .failed }
             applied = candidate
+            appliedAt = mode == .off ? nil : now()
+            pendingToken = nil
             save()
             return .ok
         } catch {
@@ -192,7 +227,9 @@ public final class AgentNewsNotificationSettings {
 
     private func save() {
         let state = State(
-            mode: mode, digestHour: digestHour, digestMinute: digestMinute, newsFeedView: newsFeedView.rawValue, applied: applied
+            mode: mode, lastEnabledMode: lastEnabledMode, digestHour: digestHour, digestMinute: digestMinute,
+            newsFeedView: newsFeedView.rawValue,
+            applied: applied, appliedAt: appliedAt, pendingToken: pendingToken
         )
         userDefaults.set(try? JSONEncoder().encode(state), forKey: Self.storageKey)
     }
@@ -218,10 +255,13 @@ extension AgentNewsNotificationSettings.State {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             mode: try container.decode(AgentNewsNotificationSettings.Mode.self, forKey: .mode),
+            lastEnabledMode: try container.decodeIfPresent(AgentNewsNotificationSettings.Mode.self, forKey: .lastEnabledMode),
             digestHour: try container.decode(Int.self, forKey: .digestHour),
             digestMinute: try container.decodeIfPresent(Int.self, forKey: .digestMinute) ?? 0,
             newsFeedView: try container.decodeIfPresent(String.self, forKey: .newsFeedView),
-            applied: try container.decodeIfPresent(AgentNewsNotificationSettings.Applied.self, forKey: .applied)
+            applied: try container.decodeIfPresent(AgentNewsNotificationSettings.Applied.self, forKey: .applied),
+            appliedAt: try container.decodeIfPresent(Date.self, forKey: .appliedAt),
+            pendingToken: try container.decodeIfPresent(String.self, forKey: .pendingToken)
         )
     }
 }

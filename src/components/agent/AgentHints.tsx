@@ -24,6 +24,8 @@ export interface AgentHintsFrame {
 interface OwnProps {
   isOpen: boolean;
   hints?: AgentHint[];
+  /** Ends the hints once they load, before Contact Support, as the client offers "Let it snow ❄️" */
+  trailingHint?: AgentHint;
   /** The hints leave from here, out of the list's flow, so that what comes in their place does not move them */
   leavingFrame?: AgentHintsFrame;
   /** The tapped hint's button comes along, for the question to grow out of */
@@ -41,7 +43,7 @@ const CLOSE_ANIMATION_DURATION_MS = 250;
 const HINTS_TOP_SPEED = 0.5;
 
 function AgentHints({
-  isOpen, hints, leavingFrame, onHintClick, onSupportClick, isSupportDisabled = false,
+  isOpen, hints, trailingHint, leavingFrame, onHintClick, onSupportClick, isSupportDisabled = false,
 }: OwnProps) {
   const lang = useLang();
   // Contact Support comes with the hints once they load, rather than alone before them
@@ -56,7 +58,10 @@ function AgentHints({
   if (!shouldRender || !hasHints) return undefined;
 
   const frame = isOpen ? undefined : leavingFrame;
-  const visibleHints = hints?.slice(0, EMPTY_CHAT_STARTER_HINT_LIMIT - (onSupportClick ? 1 : 0));
+  const hintLimit = EMPTY_CHAT_STARTER_HINT_LIMIT - (onSupportClick ? 1 : 0);
+  const visibleHints = trailingHint && hints?.length
+    ? [...hints.slice(0, hintLimit - 1), trailingHint]
+    : hints?.slice(0, hintLimit);
 
   return (
     <div

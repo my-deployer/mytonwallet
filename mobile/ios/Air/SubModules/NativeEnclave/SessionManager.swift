@@ -13,7 +13,7 @@ public struct SessionResult: Sendable {
 }
 
 actor SessionManager {
-    private static let longSessionDurationMs: Int64 = 5 * 60 * 1000
+    static let longSessionDurationMs: Int64 = 5 * 60 * 1000
 
     /// A usage-counted session dies by being spent, so a grant its operation never took would stay a
     /// live permission to read the master key until the app locks, and sessions are kept per token
@@ -32,8 +32,11 @@ actor SessionManager {
         var shortSessionExpiresAt: Int64
         let shortSessionLifetimeMs: Int64
         let masterKey: SymmetricKey
+        let keyGeneration: Int
         var isRemembered: Bool
         var remainingUsages: Int
+        /// Uses an operation holds while it runs, which no other read may take.
+        var reservedUsages = 0
     }
 
     private var sessions: [EnclaveToken: Session] = [:]
@@ -70,7 +73,8 @@ actor SessionManager {
         shortSessionLifetimeMs: Int64 = SessionManager.defaultShortSessionLifetimeMs,
         remember: Bool = false,
         expectedRevision: Int? = nil,
-        masterKey: SymmetricKey
+        masterKey: SymmetricKey,
+        keyGeneration: Int = 0
     ) throws -> SessionResult {
         // Reject authentication that finished after its sessions were invalidated.
         if let expectedRevision, expectedRevision != revision {
@@ -81,7 +85,9 @@ actor SessionManager {
         purgeExpired(nowMs: nowMs)
         if remember {
             // Remembering must not change the caller's lifetime or usage budget.
-            let remembered = try createSession(authType: authType, isLong: true, masterKey: masterKey)
+            let remembered = try createSession(
+                authType: authType, isLong: true, masterKey: masterKey, keyGeneration: keyGeneration
+            )
             sessions[remembered.token]?.isRemembered = true
             rememberedToken = remembered.token
         }
@@ -91,6 +97,7 @@ actor SessionManager {
             shortSessionExpiresAt: isLong ? 0 : Self.deadline(after: nowMs, lifetimeMs: shortSessionLifetimeMs),
             shortSessionLifetimeMs: shortSessionLifetimeMs,
             masterKey: masterKey,
+            keyGeneration: keyGeneration,
             isRemembered: false,
             remainingUsages: max(usageCount, 1)
         )
@@ -151,6 +158,9 @@ actor SessionManager {
             sessions[token] = nil
             throw EnclaveError.invalidSessionToken
         }
+        guard session.remainingUsages > session.reservedUsages else {
+            throw EnclaveError.invalidSessionToken
+        }
 
         // Each read restarts the deadline, so an operation between its reads is not cut off midway, such as
         // an import whose SDK call has already stored accounts, while uses it never takes still lapse.
@@ -161,6 +171,37 @@ actor SessionManager {
         sessions[token] = session.remainingUsages > 0 ? session : nil
 
         return session.masterKey
+    }
+
+    /// Holds one use until settled, so an operation that fails after its read keeps the grant for a retry
+    /// while no other operation can take that use meanwhile.
+    func reserveUsage(token: EnclaveToken) throws -> (masterKey: SymmetricKey, keyGeneration: Int) {
+        let masterKey = try validateSessionAndGetMasterKey(token: token, invalidateShortSession: false)
+        guard let session = sessions[token] else {
+            throw EnclaveError.invalidSessionToken
+        }
+        if session.validUntil == 0 {
+            sessions[token]?.reservedUsages += 1
+        }
+        return (masterKey, session.keyGeneration)
+    }
+
+    func keyGeneration(token: EnclaveToken) throws -> Int {
+        guard let session = sessions[token] else {
+            throw EnclaveError.invalidSessionToken
+        }
+        return session.keyGeneration
+    }
+
+    func settleReservedUsage(token: EnclaveToken, spend: Bool) {
+        guard var session = sessions[token], session.validUntil == 0, session.reservedUsages > 0 else {
+            return
+        }
+        session.reservedUsages -= 1
+        if spend {
+            session.remainingUsages -= 1
+        }
+        sessions[token] = session.remainingUsages > 0 ? session : nil
     }
 
     func invalidateShortSession(token: EnclaveToken) {

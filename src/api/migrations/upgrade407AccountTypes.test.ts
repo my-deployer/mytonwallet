@@ -6,7 +6,7 @@ jest.mock('../../config', () => ({
   ...jest.requireActual('../../config'),
   IS_AIR_APP: false,
   IS_EXTENSION: true,
-  IS_GRAM_WALLET: true,
+  IS_GRAMWALLET: true,
 }));
 jest.mock('../storages/extension', () => ({ __esModule: true, default: {} }));
 

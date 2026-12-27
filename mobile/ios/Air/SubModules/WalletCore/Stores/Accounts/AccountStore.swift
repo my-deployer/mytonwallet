@@ -17,7 +17,7 @@ import Perception
 import WalletCoreTypes
 
 private let log = Log("AccountStore")
-private let NEWS_NOTIFICATIONS_RESET_TIMEOUT: Duration = .seconds(3)
+private let NOTIFICATIONS_RESET_TIMEOUT: Duration = .seconds(3)
 private let _popularWalletVersionTitles: Set<String> = ["v3R1", "v3R2", "v4R2", "W5", "telegram"]
 
 /// Sends account activation to the SDK: redirects polling and updates the SDK-side current account
@@ -43,13 +43,17 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
     }
 
     private var _accountsById: UnfairLock<[String: MAccount]> = .init(initialState: [:])
-    private let _accountId: UnfairLock<String?> = .init(initialState: nil)
+    private let _accountSelection: UnfairLock<(id: String?, revision: Int)> = .init(initialState: (nil, 0))
     private let _walletVersionsData: UnfairLock<MWalletVersionsData?> = .init(initialState: nil)
     private let _updatingActivitiesAccountIds: UnfairLock<Set<String>> = .init(initialState: [])
     private let _updatingBalanceAccountIds: UnfairLock<Set<String>> = .init(initialState: [])
     private let _orderedAccountIds: UnfairLock<OrderedSet<String>> = .init(initialState: [])
     /// The latest token's way to the SDK, which goes after the one before so that the SDK keeps the latest token
-    private let _supportPushTokenSend: UnfairLock<Task<Void, Never>?> = .init(initialState: nil)
+    private let _sdkPushTokenSend: UnfairLock<Task<Void, Never>?> = .init(initialState: nil)
+    /// The latest change to the wallets the backend holds for the device. Each change goes after the one before, so the
+    /// backend applies them in order, and reads the token, the selection and the wallets when it runs.
+    private let _notificationsUpdate: UnfairLock<Task<Void, Never>?> = .init(initialState: nil)
+    @MainActor private var notificationRevision = 0
     private let sdkActivationRelay = SdkActivationRelay { accountId in
         try await sendSdkActivation(accountId: accountId)
     }
@@ -82,12 +86,22 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
     }
 
     public private(set) var accountId: String? {
-        get { _accountId.withLock { $0 } }
+        get { _accountSelection.withLock { $0.id } }
         set {
-            withMutation(keyPath: \._accountId) {
-                _accountId.withLock { $0 = newValue }
+            withMutation(keyPath: \._accountSelection) {
+                _accountSelection.withLock { selection in
+                    if selection.id != newValue {
+                        selection = (newValue, selection.revision + 1)
+                    }
+                }
             }
         }
+    }
+
+    /// Tests whether the wallet has stayed selected, including during debounced interactive switches.
+    public func trackAccountSelection() -> @Sendable () -> Bool {
+        let revision = _accountSelection.withLock { $0.revision }
+        return { self._accountSelection.withLock { $0.revision == revision } }
     }
 
     public internal(set) var walletVersionsData: MWalletVersionsData? {
@@ -98,7 +112,7 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
     // MARK: Observable
     
     public var currentAccountId: String {
-        access(keyPath: \._accountId)
+        access(keyPath: \._accountSelection)
         return accountId ?? DUMMY_ACCOUNT.id
     }
     
@@ -397,15 +411,10 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
     // MARK: - Account management
 
     public func importMnemonic(network: ApiNetwork, words: [String], enclaveToken: EnclaveToken, shouldSkipDiscovery: Bool = false) async throws -> [MAccount] {
-        let results = try await EnclaveSecretReplication.addAccounts(
-            ensureGrant: { try await _ensureUnspentGrant(enclaveToken) },
+        let results = try await _addAccountsWithEnclaveSecret(
+            words.joined(separator: " "),
+            token: enclaveToken,
             add: { try await Api.importMnemonic(networks: [network], mnemonic: words, shouldSkipDiscovery: shouldSkipDiscovery) }
-        )
-        let secret = words.joined(separator: " ")
-        try await _importEnclaveSecret(
-            secret,
-            accountIds: results.map(\.accountId),
-            token: enclaveToken
         )
         var accountsById = self.accountsById
         let accounts = try results.map { result in
@@ -431,15 +440,11 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
     }
     
     public func importPrivateKey(network: ApiNetwork, privateKey: String, enclaveToken: EnclaveToken) async throws -> MAccount {
-        let result = try await EnclaveSecretReplication.addAccounts(
-            ensureGrant: { try await _ensureUnspentGrant(enclaveToken) },
+        let result = try await _addAccountsWithEnclaveSecret(
+            privateKey,
+            token: enclaveToken,
             add: { try await Api.importPrivateKey(chain: .ton, networks: [network], privateKey: privateKey) }
         ).first.orThrow()
-        try await EnclaveManager.shared.importSecret(
-            id: result.accountId,
-            secret: privateKey,
-            token: enclaveToken
-        )
         let account = MAccount(
             id: result.accountId,
             title: _defaultTitle(),
@@ -452,10 +457,9 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
         return self.accountsById[account.id] ?? account
     }
 
-    public func importLedgerAccount(accountInfo: ApiLedgerAccountInfo) async throws -> String {
-        let result = try await Api.importLedgerAccount(network: .mainnet, accountInfo: accountInfo)
-        let index = accountInfo.byChain[TON_CHAIN]?.index ?? 0
-        let title = "Ledger \(index + 1)"
+    public func importLedgerAccount(network: ApiNetwork, accountInfo: ApiLedgerAccountInfo) async throws -> String {
+        let title = _defaultLedgerTitle(network: network)
+        let result = try await Api.importLedgerAccount(network: network, accountInfo: accountInfo)
         let account = MAccount(
             id: result.accountId,
             title: title,
@@ -465,6 +469,30 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
         try await _storeAccount(account: account)
         await subscribeNotificationsIfAvailable(account: account)
         return result.accountId
+    }
+
+    /// Adds the wallet of the chain, which the user has picked from the device's wallets, to a Ledger account that lacks
+    /// the chain. The account has the chain once this returns; the SDK reports the other chains of the chain's standard.
+    @MainActor
+    public func addLedgerAccountChain(accountId: String, chain: ApiChain, wallet: ApiAnyChainWallet) async throws {
+        let result = try await Api.addLedgerAccountChain(accountId: accountId, chain: chain, wallet: wallet)
+        await handleUpdateAccount(update: ApiUpdate.UpdateAccount(
+            accountId: accountId,
+            chain: chain,
+            address: result.address,
+            derivation: wallet.derivation,
+            ledgerIndex: wallet.index
+        ))
+    }
+
+    /// The index of a Ledger account's wallets on the device. The app's copy of the account may lack it, and then it
+    /// comes from the SDK, which keeps it.
+    public func ledgerIndex(accountId: String) async -> Int? {
+        if let index = accountsById[accountId]?.byChain.values.lazy.compactMap(\.ledgerIndex).first {
+            return index
+        }
+        let summary = try? await Api.fetchStoredAccountSummary(accountId: accountId)
+        return summary?.byChain.values.lazy.compactMap(\.ledgerIndex).first
     }
 
     public func importNewWalletVersion(accountId: String, version: ApiTonWalletVersion, isTestnetSubwalletId: Bool? = nil) async throws -> MAccount {
@@ -672,32 +700,54 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
         _defaultTitle(accountsById: accountsById)
     }
 
-    private func _ensureUnspentGrant(_ token: EnclaveToken) async throws {
-        try await EnclaveManager.shared.ensureValidSession(token: token, consumeIfNeeded: false)
-    }
-
-    private func _importEnclaveSecret(
+    private func _addAccountsWithEnclaveSecret(
         _ secret: String,
-        accountIds: [String],
-        token: EnclaveToken
-    ) async throws {
+        token: EnclaveToken,
+        add: () async throws -> [ApiAddWalletResult]
+    ) async throws -> [ApiAddWalletResult] {
         let manager = EnclaveManager.shared
-        try await EnclaveSecretReplication.importSecret(
-            accountIds: accountIds,
-            importPrimary: { accountId in
-                try await manager.importSecret(
-                    id: accountId,
-                    secret: secret,
-                    token: token
+        return try await EnclaveSecretReplication.addAccounts(
+            seal: { try await manager.sealSecret(secret, token: token) },
+            add: add,
+            accountIds: { $0.map(\.accountId) },
+            store: { accountIds, sealed in
+                try await EnclaveSecretReplication.importSecret(
+                    accountIds: accountIds,
+                    importPrimary: { accountId in
+                        try await manager.storeSealedSecret(id: accountId, sealed: sealed)
+                    },
+                    duplicate: { sourceId, targetId in
+                        try await manager.duplicateSecret(fromId: sourceId, toId: targetId)
+                    },
+                    existingIds: { accountIds in
+                        try await manager.existingSecretIds(in: accountIds)
+                    }
                 )
             },
-            duplicate: { sourceId, targetId in
-                try await manager.duplicateSecret(fromId: sourceId, toId: targetId)
-            },
-            existingIds: { accountIds in
-                try await manager.existingSecretIds(in: accountIds)
-            }
+            settle: { sealed, spend in await manager.settleSealedSecret(sealed, spend: spend) },
+            rollback: { accountIds, sealed in await _removeAccountsWithoutSecret(accountIds, sealed: sealed) }
         )
+    }
+
+    /// A secret is dropped only after the SDK confirms its account is gone, or a failed removal strips one it kept.
+    /// A reset since sealing has wiped these accounts already, and their ids may now belong to a later wallet.
+    private func _removeAccountsWithoutSecret(_ accountIds: [String], sealed: SealedSecret) async -> Bool {
+        // Runs apart from the import's task, which may be the very thing that was cancelled.
+        await Task {
+            let manager = EnclaveManager.shared
+            var cleared = true
+            for accountId in accountIds {
+                guard await manager.isSealedWithCurrentKey(sealed) else { break }
+                do {
+                    try await Api.removeAccount(accountId: accountId)
+                    await manager.removeSealedSecret(id: accountId, sealed: sealed)
+                } catch {
+                    cleared = false
+                    log.error("failed to roll back an account without its secret: \(error, .public)")
+                }
+            }
+            return cleared
+        }.value
     }
 
     private func _duplicateEnclaveSecretIfNeeded(
@@ -721,13 +771,22 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
         )
     }
 
+    /// The app's name for the first account of the network, then the number of the network's Ledger accounts
+    private func _defaultLedgerTitle(network: ApiNetwork) -> String {
+        let accounts = accountsById.values.filter { $0.network == network && !$0.isTemporaryView }
+        let prefix = network == .mainnet ? "" : "Testnet "
+        guard !accounts.isEmpty else { return prefix + APP_NAME }
+        let ledgerCount = accounts.filter { $0.type == .hardware }.count
+        return "\(prefix)Ledger \(ledgerCount + 1)"
+    }
+
     private func _defaultTitle(accountsById: [String: MAccount]) -> String {
         let totalCount = accountsById.count
         if totalCount == 0 {
             return APP_NAME
         }
         let mnemonicCount = accountsById.values.filter { $0.type == .mnemonic }.count
-        let title = IS_GRAM_WALLET ? "Wallet" : "My Wallet"
+        let title = IS_GRAMWALLET ? "Wallet" : "My Wallet"
         return "\(title) \(mnemonicCount + 1)"
     }
 
@@ -913,9 +972,7 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
             accountsById[accountId] = account
             try await _storeAccount(account: account)
             WalletCoreData.notify(event: .accountNameChanged)
-            if notificationsEnabledAccountIds.contains(accountId) {
-                await _subscribeNotifications(account: account, force: true)
-            }
+            await refreshNotificationTitle(accountId: accountId)
         }
     }
 
@@ -1038,16 +1095,36 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
 
     // MARK: - Remove methods
 
+    private var notificationsRemovalContext: ApiNotificationRemovalContext {
+        ApiNotificationRemovalContext(
+            userToken: AppStorageHelper.pushNotifications?.userToken,
+            temporaryAccountIds: accountsById.values.filter(\.isTemporaryView).map(\.id)
+        )
+    }
+
     @MainActor
     public func resetAccounts() async throws {
         log.info("resetAccounts")
         interactiveCommitDebouncer.cancel()
         sdkActivationRelay.cancel()
         let resetNewsNotifications = AgentNewsNotificationSettings.shared.reset()
-        try await Api.resetAccounts()
+        try await Api.resetAccounts(notifications: notificationsRemovalContext)
+        // The timeout below stops waiting, not this task: its bridge call retains the old SDK page until HTTP settles.
+        let clearNotifications = Task {
+            do {
+                try await Api.waitForResetNotifications()
+            } catch {
+                log.error("Failed to complete reset notifications: \(error, .public)")
+            }
+        }
         await AuthSupportImpl.clearAllAuth()
         accountId = nil
         accountsById = [:]
+        notificationRevision += 1
+        if var info = AppStorageHelper.pushNotifications {
+            info.removeAllAccounts()
+            AppStorageHelper.pushNotifications = info
+        }
         orderedAccountIds = []
         walletVersionsData = nil
         clearUpdatingStatuses()
@@ -1068,9 +1145,12 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
         await BalanceDataStore.clean()
         NftStore.clean()
         try KeychainHelper.resetWallets()
-        if await AgentNewsNotificationSettings.shared.waitForReset(resetNewsNotifications, timeout: NEWS_NOTIFICATIONS_RESET_TIMEOUT) != .ok {
+        async let newsNotificationsReset = AgentNewsNotificationSettings.shared.waitForReset(resetNewsNotifications, timeout: NOTIFICATIONS_RESET_TIMEOUT)
+        async let notificationsClearing: Void? = clearNotifications.value(timeout: NOTIFICATIONS_RESET_TIMEOUT)
+        if await newsNotificationsReset != .ok {
             log.error("Failed to disable MyPulse notifications before resetting the bridge")
         }
+        _ = await notificationsClearing
         Api.shared?.webViewBridge.recreateWebView()
         WalletCoreData.notify(event: .accountsReset)
     }
@@ -1087,14 +1167,12 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
 
     private func removeAccountData(accountId: String, nextAccountId: String, onlySwitchIfActive: Bool) async throws {
         let removedAccount = accountsById[accountId]
-        if let removedAccount {
-            await _unsubscribeNotifications(account: removedAccount)
-        }
         let timestamps = await ActivityStore.getNewestActivityTimestamps(accountId: nextAccountId)
         try await Api.removeAccount(
             accountId: accountId, nextAccountId: nextAccountId, newestActivityTimestamps: timestamps,
-            onlySwitchIfActive: onlySwitchIfActive
+            onlySwitchIfActive: onlySwitchIfActive, notifications: notificationsRemovalContext
         )
+        await removeNotificationAccount(accountId)
         await cleanupAuthAfterRemovingAccount(accountId: accountId, removedAccount: removedAccount)
         setUpdatingActivities(accountId: accountId, isUpdating: false)
         setUpdatingBalance(accountId: accountId, isUpdating: false)
@@ -1232,6 +1310,14 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
                 didChange = true
             }
         }
+        if let ledgerIndex = update.ledgerIndex, account.byChain[chain]?.ledgerIndex != ledgerIndex {
+            account.byChain[chain]?.ledgerIndex = ledgerIndex
+            didChange = true
+        }
+        if let state = update.extensionState, account.byChain[chain]?.extensionState != state {
+            account.byChain[chain]?.extensionState = state
+            didChange = true
+        }
         if let recovery = update.mfaRecovery, account.byChain[chain]?.mfaRecovery != recovery {
             account.byChain[chain]?.mfaRecovery = recovery
             didChange = true
@@ -1269,197 +1355,255 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
     public var notificationsEnabledAccountIds: Set<String> {
         Set(AppStorageHelper.pushNotifications?.enabledAccounts ?? [])
     }
-    
-    public func didRegisterForPushNotifications(userToken: String) {
-        guard SettingsStore.liveValue.hasLoadedSettings else { return }
-        let existingInfo = AppStorageHelper.pushNotifications
-        let previousToken = existingInfo?.userToken
 
-        let info = GlobalPushNotifications(
-            isAvailable: true,
-            userToken: userToken,
-            platform: .ios,
-            enabledAccounts: existingInfo?.enabledAccounts ?? []
+    public var notificationAccounts: [MAccount] {
+        orderedAccounts.filter { !$0.isTemporaryView && !$0.notificationCategories.isEmpty }
+    }
+
+    private var firstNotificationAccountIds: [String] {
+        notificationAccounts.prefix(MAX_PUSH_NOTIFICATIONS_ACCOUNT_COUNT).map(\.id)
+    }
+
+    private var notificationSettings: GlobalPushNotifications {
+        AppStorageHelper.pushNotifications ?? GlobalPushNotifications(
+            isAvailable: nil, userToken: nil, platform: .ios, enabledAccounts: []
         )
-        AppStorageHelper.pushNotifications = info
+    }
+
+    @MainActor public func didRegisterForPushNotifications(userToken: String) {
+        guard SettingsStore.liveValue.hasLoadedSettings else { return }
+        var info = notificationSettings
+        if info.userToken == nil && info.enabledAccounts.isEmpty && info.pausedAccounts == nil {
+            info.enabledAccounts = firstNotificationAccountIds
+        }
+        let eligibleIds = Set(notificationAccounts.map(\.id))
+        info.enabledAccounts.removeAll { !eligibleIds.contains($0) }
+        let previousToken = info.userToken
+        info.userToken = userToken
+        info.platform = .ios
+        info.isAvailable = true
+        saveAndSyncNotifications(info, previousToken: previousToken)
 
         Task { _ = await AgentNewsNotificationSettings.shared.reapplyIfNeeded() }
-        // The SDK keeps the token and gives it to support once a support request of the user is open
-        _supportPushTokenSend.withLock { send in
-            send = Task { [previous = send] in
+        sendSupportPushToken()
+        enqueueSdkPushTokenSend { [self] in
+            await sendOperationWakeTarget(userToken: userToken)
+        }
+    }
+
+    @MainActor public func setSupportRepliesEnabled(_ enabled: Bool) {
+        var info = notificationSettings
+        info.areSupportRepliesEnabled = enabled
+        info.isSupportSyncPending = true
+        AppStorageHelper.pushNotifications = info
+        WalletCoreData.notify(event: .notificationAccountsChanged)
+        sendSupportPushToken()
+    }
+
+    private func sendSupportPushToken() {
+        enqueueSdkPushTokenSend { @MainActor in
+            guard let info = AppStorageHelper.pushNotifications else { return }
+            let enabled = info.areSupportRepliesEnabled != false
+            if enabled && info.userToken == nil {
+                await registerForPushNotificationsIfPermitted()
+                return
+            }
+            do {
+                try await Api.setAgentV2SupportPushToken(enabled ? info.userToken : nil)
+            } catch {
+                log.info("Could not sync support notification settings")
+                return
+            }
+            guard var latest = AppStorageHelper.pushNotifications, latest.isSupportSyncPending == true,
+                  latest.userToken == info.userToken, latest.areSupportRepliesEnabled == info.areSupportRepliesEnabled else { return }
+            latest.isSupportSyncPending = nil
+            AppStorageHelper.pushNotifications = latest
+            WalletCoreData.notify(event: .notificationAccountsChanged)
+        }
+    }
+
+    /// FCM replaced the device's token while the app runs, so the wallets and the SDK move to the new one. A device that
+    /// has no token yet gets one once the user allows notifications.
+    @MainActor public func didRefreshPushToken(_ userToken: String) {
+        guard SettingsStore.liveValue.hasLoadedSettings,
+              let previousToken = AppStorageHelper.pushNotifications?.userToken,
+              previousToken != userToken else { return }
+        didRegisterForPushNotifications(userToken: userToken)
+    }
+
+    /// A fresh SDK has no wake target, which it holds in memory only
+    public func bridgeDidBecomeReady() {
+        guard SettingsStore.liveValue.hasLoadedSettings,
+              let userToken = AppStorageHelper.pushNotifications?.userToken else { return }
+        enqueueSdkPushTokenSend { [self] in
+            await sendOperationWakeTarget(userToken: userToken)
+        }
+    }
+
+    /// Whether a return to the app registers for push notifications: the device has no token yet
+    public var shouldRegisterForPushNotifications: Bool {
+        AppStorageHelper.pushNotifications?.userToken == nil
+    }
+
+    private func enqueueSdkPushTokenSend(_ send: @escaping @Sendable () async -> Void) {
+        _sdkPushTokenSend.withLock { task in
+            task = Task { [previous = task] in
                 await previous?.value
-                do {
-                    try await Api.setAgentV2SupportPushToken(userToken)
-                } catch {
-                    log.info("setAgentV2SupportPushToken: \(error, .public)")
-                }
-            }
-        }
-
-        let accounts = info.enabledAccounts.compactMap { accountsById[$0] }
-        let addresses = accounts.flatMap { notificationAddresses(for: $0) }
-
-        Task {
-            do {
-                let subscribeProps = ApiSubscribeNotificationsProps(
-                    userToken: userToken,
-                    platform: .ios,
-                    langCode: LocalizationSupport.shared.langCode,
-                    addresses: addresses,
-                    replaceAll: true
-                )
-
-                if let previousToken, previousToken != userToken, !addresses.isEmpty {
-                    async let subscribeResult = Api.subscribeNotifications(props: subscribeProps)
-                    async let _ = Api.unsubscribeNotifications(props: ApiUnsubscribeNotificationsProps(
-                        userToken: previousToken,
-                        addresses: addresses
-                    ))
-                    let result = try await subscribeResult
-                    updateEnabledNotificationAccounts(info: info, accounts: accounts, result: result)
-                } else {
-                    let result = try await Api.subscribeNotifications(props: subscribeProps)
-                    updateEnabledNotificationAccounts(info: info, accounts: accounts, result: result)
-                }
-            } catch {
-                log.info("didRegisterForPushNotifications: \(error, .public)")
+                await send()
             }
         }
     }
-    
-    public func refreshEnabledNotificationSubscriptions() {
+
+    private func sendOperationWakeTarget(userToken: String) async {
+        do {
+            try await Api.setOperationWakeTarget(token: userToken)
+        } catch {
+            log.info("setOperationWakeTarget: \(error, .public)")
+        }
+    }
+
+    /// Retain the user's selection across permission changes, including an explicit pause.
+    @MainActor func didGrantPushNotificationPermission() {
+        guard var info = AppStorageHelper.pushNotifications, info.enabledAccounts.isEmpty, info.pausedAccounts == nil else { return }
+        info.enabledAccounts = firstNotificationAccountIds
+        AppStorageHelper.pushNotifications = info
+        WalletCoreData.notify(event: .notificationAccountsChanged)
+    }
+
+    @MainActor public func setWalletNotificationsEnabled(_ enabled: Bool) {
+        let info = notificationSettings
+        let available = Set(notificationAccounts.map(\.id))
+        let previous = info.pausedAccounts?.filter { available.contains($0) } ?? []
+        selectNotificationAccounts(enabled ? (previous.isEmpty ? firstNotificationAccountIds : previous) : [])
+    }
+
+    @MainActor public func selectNotificationAccounts(_ ids: [String]) {
+        let available = Set(notificationAccounts.map(\.id))
+        guard ids.count <= MAX_PUSH_NOTIFICATIONS_ACCOUNT_COUNT, Set(ids).count == ids.count,
+              available.isSuperset(of: ids) else { return }
+        var info = notificationSettings
+        info.select(ids)
+        saveAndSyncNotifications(info)
+    }
+
+    @MainActor public func setNotificationEnabled(_ enabled: Bool, group: WalletNotificationGroup, for accountId: String) {
+        var info = notificationSettings
+        guard info.enabledAccounts.contains(accountId), accountsById[accountId]?.notificationGroups.contains(group) == true else { return }
+        info.setEnabled(enabled, group: group, for: accountId)
+        saveAndSyncNotifications(info)
+    }
+
+    @MainActor public func setMarketingNotificationsEnabled(_ enabled: Bool) {
+        var info = notificationSettings
+        info.isMarketingEnabled = enabled
+        saveAndSyncNotifications(info)
+    }
+
+    @MainActor private func subscribeNotificationsIfAvailable(account: MAccount) async {
+        guard !account.isTemporaryView, !account.notificationCategories.isEmpty,
+              await isPushNotificationPermissionGranted(),
+              var info = AppStorageHelper.pushNotifications, info.pausedAccounts == nil,
+              info.enabledAccounts.count < MAX_PUSH_NOTIFICATIONS_ACCOUNT_COUNT,
+              !info.enabledAccounts.contains(account.id), accountsById[account.id] != nil else { return }
+        info.enabledAccounts.append(account.id)
+        saveAndSyncNotifications(info)
+    }
+
+    @MainActor private func refreshNotificationTitle(accountId: String) {
+        guard let info = AppStorageHelper.pushNotifications, info.enabledAccounts.contains(accountId) else { return }
+        saveAndSyncNotifications(info)
+    }
+
+    @MainActor private func removeNotificationAccount(_ accountId: String) {
+        guard var info = AppStorageHelper.pushNotifications else { return }
+        let wasEnabled = info.enabledAccounts.contains(accountId)
+        info.removeAccount(accountId)
+        if wasEnabled {
+            // The SDK unsubscribes the removed addresses. Restore any shared with a remaining wallet.
+            info.isClearingPending = true
+            saveAndSyncNotifications(info)
+        } else {
+            AppStorageHelper.pushNotifications = info
+        }
+    }
+
+    /// Save intent before starting network work. Each queued update reads the latest snapshot so a burst of
+    /// edits needs at most one more request after the in-flight one succeeds.
+    @MainActor private func saveAndSyncNotifications(_ settings: GlobalPushNotifications, previousToken: String? = nil) {
+        notificationRevision += 1
+        var info = settings
+        info.isSyncPending = true
+        AppStorageHelper.pushNotifications = info
+        WalletCoreData.notify(event: .notificationAccountsChanged)
+        enqueueNotificationsUpdate { [self] in
+            await replaceNotificationSubscriptions(previousToken: previousToken)
+        }
+    }
+
+    public func retryPendingNotifications() {
+        guard let info = AppStorageHelper.pushNotifications else { return }
+        if info.isSupportSyncPending == true { sendSupportPushToken() }
+        if info.isSyncPending == true || info.isClearingPending == true {
+            enqueueNotificationsUpdate { [self] in
+                await replaceNotificationSubscriptions()
+            }
+        }
+    }
+
+    @MainActor private func replaceNotificationSubscriptions(previousToken: String? = nil) async {
+        let isPermitted = await isPushNotificationPermissionGranted()
         guard let info = AppStorageHelper.pushNotifications,
-              let userToken = info.userToken else {
+              info.isSyncPending == true || info.isClearingPending == true,
+              isPermitted || info.isClearingPending == true else { return }
+        guard let userToken = info.userToken else {
+            await registerForPushNotificationsIfPermitted()
             return
         }
-        let accounts = info.enabledAccounts.compactMap { accountsById[$0] }
-        let addresses = accounts.flatMap { notificationAddresses(for: $0) }
-        guard !addresses.isEmpty else { return }
+        let accounts = isPermitted ? info.enabledAccounts.compactMap { accountsById[$0] } : []
+        let revision = notificationRevision
+        let ids = accounts.map(\.id)
+        var props = ApiSubscribeNotificationsProps(
+            userToken: userToken, platform: .ios, langCode: LocalizationSupport.shared.langCode,
+            accountIds: ids, accountTitles: Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.displayName) }),
+            replaceAll: true
+        )
+        props.preferencesByAccountId = info.preferences(for: ids)
+        props.isMarketingEnabled = info.isMarketingEnabled ?? false
 
-        Task {
-            do {
-                let result = try await Api.subscribeNotifications(props: ApiSubscribeNotificationsProps(
-                    userToken: userToken,
-                    platform: .ios,
-                    langCode: LocalizationSupport.shared.langCode,
-                    addresses: addresses
-                ))
-                updateEnabledNotificationAccounts(info: info, accounts: accounts, result: result)
-            } catch {
-                log.info("refreshEnabledNotificationSubscriptions: \(error, .public)")
-            }
-        }
-    }
-    
-    private func subscribeNotificationsIfAvailable(account: MAccount) async {
-        if let info = AppStorageHelper.pushNotifications, info.enabledAccounts.count < MAX_PUSH_NOTIFICATIONS_ACCOUNT_COUNT {
-            await _subscribeNotifications(account: account)
-        }
-    }
-    
-    @MainActor public func selectedNotificationsAccounts(accounts: [MAccount]) async {
-        let toEnableAccountIds = Set(accounts.map(\.id))
-        let oldEnabledAccountIds = Set(AppStorageHelper.pushNotifications?.enabledAccounts ?? [])
-        if oldEnabledAccountIds == toEnableAccountIds {
-            return
-        }
-        let toUnsubscribeAccounts = oldEnabledAccountIds
-            .filter { !toEnableAccountIds.contains($0) }
-            .compactMap { accountsById[$0] }
-        for account in toUnsubscribeAccounts {
-            await _unsubscribeNotifications(account: account)
-        }
-        for account in accounts {
-            await _subscribeNotifications(account: account)
-        }
-    }
-
-    private func _subscribeNotifications(account: MAccount, force: Bool = false) async {
         do {
-            if var info = AppStorageHelper.pushNotifications,
-                let userToken = info.userToken
-            {
-                if info.enabledAccounts.contains(account.id), !force {
-                    return
-                }
-                let addresses = notificationAddresses(for: account)
-                guard !addresses.isEmpty else {
-                    log.info("_subscribeNotifications: no supported addresses")
-                    return
-                }
-                let result = try await Api.subscribeNotifications(props: ApiSubscribeNotificationsProps(
-                    userToken: userToken,
-                    platform: .ios,
-                    langCode: LocalizationSupport.shared.langCode,
-                    addresses: addresses
+            if let previousToken, previousToken != userToken {
+                // A rotated token may still hold wallets that the user has since deselected.
+                _ = try? await Api.subscribeNotifications(props: .init(
+                    userToken: previousToken, platform: .ios, langCode: props.langCode,
+                    accountIds: [], accountTitles: [:], replaceAll: true
                 ))
-                let enabledAddresses = Set(result.addressKeys.keys)
-                if addresses.contains(where: { enabledAddresses.contains($0.address) }) {
-                    if !info.enabledAccounts.contains(account.id) {
-                        info.enabledAccounts.append(account.id)
-                    }
-                } else {
-                    info.enabledAccounts.removeAll { $0 == account.id }
-                }
-                AppStorageHelper.pushNotifications = info
-            } else {
-                log.info("_subscribeNotifications: no info or token")
             }
+            let result = try await Api.subscribeNotifications(props: props)
+            guard revision == notificationRevision, result.ok, result.arePreferencesApplied == true,
+                  var latest = AppStorageHelper.pushNotifications else { return }
+            if isPermitted {
+                latest.enabledAccounts = ids.filter(result.accountIds.contains)
+            }
+            latest.isClearingPending = nil
+            if isPermitted || latest.enabledAccounts.isEmpty { latest.isSyncPending = nil }
+            AppStorageHelper.pushNotifications = latest
+            WalletCoreData.notify(event: .notificationAccountsChanged)
         } catch {
-            log.info("_subscribeNotifications: \(error)")
+            log.info("Could not sync wallet notification settings")
         }
     }
 
-    private func _unsubscribeNotifications(account: MAccount) async {
-        do {
-            if var info = AppStorageHelper.pushNotifications,
-                let userToken = info.userToken
-            {
-                let addresses = notificationAddresses(for: account)
-                if !addresses.isEmpty {
-                    _ = try await Api.unsubscribeNotifications(props: ApiUnsubscribeNotificationsProps(
-                        userToken: userToken,
-                        addresses: addresses
-                    ))
-                }
-                info.enabledAccounts.removeAll { $0 == account.id }
-                AppStorageHelper.pushNotifications = info
-            } else {
-                log.info("_unsubscribeNotifications: no info or userToken")
+    /// Runs the change after the ones before it
+    @discardableResult
+    private func enqueueNotificationsUpdate(_ update: @escaping @Sendable () async -> Void) -> Task<Void, Never> {
+        _notificationsUpdate.withLock { last in
+            let task = Task { [previous = last] in
+                await previous?.value
+                await update()
             }
-        } catch {
-            log.info("\(error)")
+            last = task
+            return task
         }
-    }
-    
-    private func notificationAddresses(for account: MAccount) -> [ApiNotificationAddress] {
-        account.orderedChains.compactMap { chain, info in
-            if chain.doesSupportPushNotifications {
-                return ApiNotificationAddress(
-                    title: account.displayName,
-                    address: info.address,
-                    chain: chain
-                )
-            }
-            return nil
-        }
-    }
-
-    private func updateEnabledNotificationAccounts(
-        info: GlobalPushNotifications,
-        accounts: [MAccount],
-        result: ApiSubscribeNotificationsResult
-    ) {
-        let enabledAddresses = Set(result.addressKeys.keys)
-        let enabledAccountIds = accounts
-            .filter { account in
-                notificationAddresses(for: account)
-                    .contains { enabledAddresses.contains($0.address) }
-            }
-            .map(\.id)
-        var updatedInfo = info
-        updatedInfo.enabledAccounts = enabledAccountIds
-        AppStorageHelper.pushNotifications = updatedInfo
     }
 
     // MARK: - Misc

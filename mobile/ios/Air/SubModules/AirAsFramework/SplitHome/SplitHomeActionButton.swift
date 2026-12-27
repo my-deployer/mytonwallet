@@ -1,3 +1,4 @@
+import UIComponents
 import UIKit
 import WalletCore
 import WalletContext
@@ -23,6 +24,10 @@ enum SplitHomeActionItem: CaseIterable, Hashable, Sendable {
         }
     }
     
+    var accessibilityIdentifier: String {
+        toolbarItem.cardAccessibilityIdentifier
+    }
+
     var image: UIImage? {
         switch self {
         case .buy: .airBundle("BuyIconLarge")

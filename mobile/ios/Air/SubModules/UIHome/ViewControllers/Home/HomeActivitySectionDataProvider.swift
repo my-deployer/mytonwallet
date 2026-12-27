@@ -74,7 +74,7 @@ final class HomeActivitySectionDataProvider: ActivityListViewController.CustomSe
     private lazy var headerRegistration = UICollectionView.SupplementaryRegistration<InsetSectionHeaderCell>(
         elementKind: UICollectionView.elementKindSectionHeader
     ) { cell, _, _ in
-        cell.configure(title: lang("$home_activity"), topSpacing: 16)
+        cell.configure(title: lang("Activity"), topSpacing: 16)
     }
 
     init(id: String = "activity") {
@@ -203,15 +203,9 @@ final class HomeActivitySectionDataProvider: ActivityListViewController.CustomSe
     }
 
     private func makeVisibleItemsLimitMenu() -> UIMenu {
-        UIMenu(options: [.displayInline, .singleSelection], children: [
-            UIDeferredMenuElement.uncached { completion in
-                let currentLimit = AppStorageHelper.homeActivityVisibleItemsLimit
-                completion(HomeActivityVisibleItemsLimit.allCases.map { limit in
-                    UIAction(title: limit.title, state: currentLimit == limit ? .on : .off) { _ in
-                        AppStorageHelper.homeActivityVisibleItemsLimit = limit
-                    }
-                })
-            }
-        ])
+        HomeActivityVisibleItemsLimit.menu(
+            current: { AppStorageHelper.homeActivityVisibleItemsLimit },
+            select: { AppStorageHelper.homeActivityVisibleItemsLimit = $0 }
+        )
     }
 }

@@ -9,7 +9,6 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import androidx.core.view.updateLayoutParams
 import androidx.recyclerview.widget.RecyclerView
-import io.mywallet.app_air.uiassets.viewControllers.token.helpers.formatCompactNumber
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
@@ -21,16 +20,15 @@ import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uifutures.R
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toPercentString
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toChangeText
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toCompactPriceString
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toPriceString
-import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toUsdString
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.wrapLtrInRtl
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
-import io.mywallet.app_air.walletbasecontext.theme.signColor
 import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsListedAsset
-import kotlin.math.abs
 
 /** One perps market: ticker, maximum leverage, 24h volume, mark price and its 24h change. */
 @SuppressLint("ViewConstructor")
@@ -41,6 +39,7 @@ class FuturesMarketRowCell(context: Context, private val onTap: (MApiPerpsListed
     private var market: MApiPerpsListedAsset? = null
     private var isFirst = false
     private var isLast = false
+    private var changeColor = WColor.SecondaryText
 
     private val ripple = WRippleDrawable.create(0f)
     private val cardView = WView(context)
@@ -120,17 +119,17 @@ class FuturesMarketRowCell(context: Context, private val onTap: (MApiPerpsListed
             toBottom(bottomLeftLabel, bottomMargin)
             toBottom(bottomRightLabel, bottomMargin)
         }
-        market.image?.let { iconView.set(Content.ofUrl(it, market.isRwaStock)) }
+        market.image?.let { iconView.set(Content.ofIcon(it, market.isRwaStock)) }
             ?: iconView.clear()
         topLeftLabel.text = market.symbol
         leverageLabel.text = "${market.maxLeverage}x"
-        val volume = formatCompactNumber(market.volume24h)
-        bottomLeftLabel.text = "${LocaleController.getString("24h Volume")} \$$volume"
-        topRightLabel.text = market.markPrice?.toPriceString() ?: EMPTY_VALUE
-        val change = market.change24h
-        bottomRightLabel.text = change?.let {
-            "${if (it < 0) "-" else "+"}${abs(it).toPercentString(shouldUseLatinDigits = true)}"
-        } ?: EMPTY_VALUE
+        val volume = wrapLtrInRtl(market.volume24h.toCompactPriceString())
+        bottomLeftLabel.text = "${LocaleController.getString("24h Volume")} $volume"
+        topRightLabel.text = market.markPrice?.toPriceString(market.szDecimals) ?: EMPTY_VALUE
+        val (changeText, changeColor) =
+            market.change24h?.toChangeText() ?: (EMPTY_VALUE to WColor.SecondaryText)
+        bottomRightLabel.text = wrapLtrInRtl(changeText)
+        this.changeColor = changeColor
         updateTheme()
     }
 
@@ -143,9 +142,7 @@ class FuturesMarketRowCell(context: Context, private val onTap: (MApiPerpsListed
         leverageLabel.setBackgroundColor(WColor.SecondaryText.color.colorWithAlpha(26), 4f.dp)
         bottomLeftLabel.setTextColor(WColor.SecondaryText.color)
         topRightLabel.setTextColor(WColor.PrimaryText.color)
-        bottomRightLabel.setTextColor(
-            market?.change24h?.signColor()?.color ?: WColor.SecondaryText.color
-        )
+        bottomRightLabel.setTextColor(changeColor.color)
     }
 
     private companion object {

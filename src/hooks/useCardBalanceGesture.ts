@@ -48,6 +48,14 @@ function createBalanceGesture(getOptions: () => Options) {
     if (e.pointerId === pointerId) cancel();
   }
 
+  function openMenu() {
+    const { isHidden, onMenu } = getOptions();
+    if (isHidden) return false;
+
+    onMenu();
+    return true;
+  }
+
   return {
     cancel,
     handlers: {
@@ -92,11 +100,14 @@ function createBalanceGesture(getOptions: () => Options) {
       onContextMenu(e: React.MouseEvent<HTMLElement>) {
         e.preventDefault();
         cancel();
-
-        const { isHidden, onMenu } = getOptions();
-        if (!isHidden) onMenu();
+        openMenu();
       },
       onKeyDown(e: React.KeyboardEvent<HTMLElement>) {
+        if (e.key === 'ArrowDown' && e.altKey) {
+          if (openMenu()) e.preventDefault();
+          return;
+        }
+
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
 

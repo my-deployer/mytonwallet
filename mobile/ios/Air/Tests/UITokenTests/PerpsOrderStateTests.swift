@@ -11,7 +11,6 @@ struct PerpsOrderStateTests {
         var data = PerpsOrderDisplayData(token: .TONCOIN, direction: .short, paymentToken: .TON_USDT,
                                         input: .init(amount: "100.2", leverage: 10), maxLeverage: 10)
         data.status = .ready
-        data.conversion = "25 TON"
         data.positionSize = "$1 002"
         data.paymentAmount = "100.2"
         data.fee = "$3.61"
@@ -23,11 +22,14 @@ struct PerpsOrderStateTests {
 
     @Test func `editing immediately invalidates estimates and rejects older responses`() throws {
         var requests: [PerpsOrderRequest] = []
-        let state = PerpsOrderState(data: fixture()) { requests.append($0) }
+        var data = fixture()
+        data.markPrice = 40
+        data.sizeDecimals = 2
+        let state = PerpsOrderState(data: data) { requests.append($0) }
         state.editAmount(.init(text: "1"))
         #expect(!state.canReview)
         #expect(state.data.status == .loading)
-        #expect(state.data.conversion == "25 TON")
+        #expect(state.data.conversion == PerpsFormatting.quantity("0.25", symbol: "GRAM"))
         #expect(state.data.positionSize == nil)
         #expect(state.data.paymentAmount == "100.2")
         #expect(state.data.fee == nil)
@@ -71,8 +73,8 @@ struct PerpsOrderStateTests {
         #expect(state.canReview)
     }
 
-    @Test(arguments: [(25, "3.09"), (50, "6.17"), (100, "12.35")])
-    func `opening fractions fill in cents at once and ask the SDK for the exact share`(_ percentage: Int, _ amount: String) {
+    @Test(arguments: [(25, "3.08"), (50, "6.17"), (100, "12.34")])
+    func `opening fractions round down to stay inside the spending budget`(_ percentage: Int, _ amount: String) {
         var data = fixture()
         data.input.amount = .init()
         data.availableCollateral = .init(text: "12.345678")
@@ -160,21 +162,77 @@ struct PerpsOrderStateTests {
         #expect(requests.map(\.action) == [.fundingChanged, .fundingChanged])
     }
 
+    @Test func aNewDepositPriceInvalidatesThePreviousMaximum() {
+        var data = fixture()
+        var token = ApiPerpsDepositAsset(tokenId: "ton:native", symbol: "TON", name: "Toncoin", decimals: 9, blockchain: "ton", priceUsd: 5)
+        data.input.deposit = token
+        data.availableCollateral = .init(text: "50")
+        var requests: [PerpsOrderRequest] = []
+        let state = PerpsOrderState(data: data) { requests.append($0) }
+        token.priceUsd = 2
+        state.setDepositCatalogue([token])
+        state.request(.fraction(100))
+        #expect(!state.data.canUseFractions)
+        #expect(requests.map(\.action) == [.fundingChanged])
+    }
+
     @Test func `fractions wait for a known maximum`() {
         var data = fixture()
         data.input.amount = .init()
         data.availableCollateral = nil
+        data.status = .loading
         var requests: [PerpsOrderRequest] = []
         let state = PerpsOrderState(data: data) { requests.append($0) }
+        #expect(state.showsOnlyFractions)
+        #expect(!state.isLoadingQuote)
         state.request(.fraction(100))
         #expect(requests.isEmpty)
+        data.status = .idle
         data.availableCollateral = .init(text: "0.000007")
         #expect(state.update(data: data))
+        #expect(state.showsOnlyFractions)
         state.request(.fraction(25))
         #expect(requests.last?.input.fraction == 25)
     }
 
-    @Test func `opening controls require an SDK supplied collateral maximum`() throws {
+    @Test(arguments: [("0.000001", "0", "10.2"), ("0", "0.000000000000000001", "10.200001")])
+    func `either Arbitrum asset keeps the exact SDK shortfall for Buy`(usdc: String, eth: String, shortfall: String) throws {
+        let requirements = try JSONDecoder().decode(ApiPerpsFundingRequirements.self, from: Data("""
+        {"requiredUsdc":"10.2","requiredGasUsdc":"0.000001","requiredEth":"0","requiredEthUsd":"0",
+         "usdcBalance":"\(usdc)","ethBalance":"\(eth)","needsUsdc":true,"needsEth":false,"buyUsdc":"\(shortfall)"}
+        """.utf8))
+        let hint = PerpsSDKAdapter.fundingRequirement(requirements)
+        #expect(hint?.title == L10n.notEnoughSymbolLowercase(symbol: "USDC"))
+        #expect(hint?.buttonTitle == L10n.notEnoughSymbol(symbol: "USDC"))
+        #expect(hint?.action == .buyUsdc)
+        #expect(hint?.buyUsdc == shortfall)
+
+        var data = fixture()
+        data.fundingRequirement = hint
+        var requests: [PerpsOrderRequest] = []
+        let state = PerpsOrderState(data: data) { requests.append($0) }
+        state.request(.buyUsdc)
+        #expect(requests.last?.action == .buyUsdc)
+        #expect(requests.last?.buyUsdc == shortfall)
+        state.editAmount(.init(text: "333"))
+        state.request(.buyUsdc)
+        #expect(requests.last?.action == .amountChanged)
+    }
+
+    @Test func `switching to the Futures balance blocks the old Receive action`() throws {
+        var data = fixture()
+        data.hyperliquidBalance = "150"
+        data.fundingRequirement = .init(title: "No USDC or ETH on Arbitrum", message: "Receive USDC on Arbitrum.",
+                                        buttonTitle: "Not Enough Funds", actionTitle: "Receive USDC", action: .receiveUsdc)
+        var requests: [PerpsOrderRequest] = []
+        let state = PerpsOrderState(data: data) { requests.append($0) }
+        state.request(.receiveUsdc)
+        state.selectFunding(.balance)
+        state.request(.receiveUsdc)
+        #expect(requests.map(\.action) == [.receiveUsdc, .fundingChanged])
+    }
+
+    @Test func `opening percentages use the wallet balance before fees`() throws {
         let asset = try JSONDecoder().decode(ApiPerpsAsset.self, from: Data("""
         {"id":"eth","name":"ETH","symbol":"ETH","chain":"hyperliquid","provider":"hyperliquid",
          "dex":"","szDecimals":4,"maxLeverage":40,"context":{"markPx":"2000","prevDayPx":"1950"}}
@@ -185,13 +243,13 @@ struct PerpsOrderStateTests {
         {"requiredUsdc":"10.2","requiredGasUsdc":"0","requiredEth":"0.0001","requiredEthUsd":"0.25",
          "usdcBalance":"400.2","ethBalance":"1","needsUsdc":false,"needsEth":false}
         """.utf8))
-        let unavailable = PerpsSDKAdapter.order(asset: asset, account: account, side: .long, input: .init(), fundingRequirements: requirements)
-        #expect(!unavailable.canUseFractions)
-        #expect(unavailable.availableCollateral == nil)
+        let initial = PerpsSDKAdapter.order(asset: asset, account: account, side: .long, input: .init(), fundingRequirements: requirements)
+        #expect(initial.canUseFractions)
+        #expect(initial.availableCollateral?.text == "400.2")
         requirements.availableCollateral = "400"
         let ready = PerpsSDKAdapter.order(asset: asset, account: account, side: .long, input: .init(), fundingRequirements: requirements)
         #expect(ready.canUseFractions)
-        #expect(ready.availableCollateral?.text == "400")
+        #expect(ready.availableCollateral?.text == "400.2")
     }
 
     @Test func `only supported leverage values trigger a request`() {
@@ -336,6 +394,230 @@ struct PerpsOrderStateTests {
         failed.status = .unavailable("Increase the amount")
         #expect(state.update(data: failed, for: request))
         #expect(!state.canRetryFunding)
+    }
+
+    /// TON at $4 with 10x leverage: a coin of position size takes $0.40 of margin
+    private func coinFixture() -> PerpsOrderDisplayData {
+        var data = fixture()
+        data.markPrice = 4
+        data.sizeDecimals = 1
+        return data
+    }
+
+    @Test func `switching to coins shows the position size the margin opens without changing the order`() {
+        var requests: [PerpsOrderRequest] = []
+        let state = PerpsOrderState(data: coinFixture()) { requests.append($0) }
+        #expect(state.canToggleUnit)
+        state.toggleUnit()
+        // $100.20 of margin at $0.40 a coin opens 250.5 TON
+        #expect(state.data.fieldAmount.text == "250.5")
+        #expect(state.data.input.amount.text == "100.2")
+        #expect(requests.isEmpty)
+        state.toggleUnit()
+        #expect(state.data.fieldAmount.text == "100.2")
+        #expect(requests.isEmpty)
+    }
+
+    @Test func `switching to coins where the capsule shows none takes the field and the order to zero, and back to what was typed`() {
+        var data = coinFixture()
+        // The fees take all of the amount, so its quote opens nothing
+        data.quotedSize = QuotedSize(input: data.input, size: "0")
+        let state = PerpsOrderState(data: data) { _ in }
+        state.editAmount(.init(text: "100.2"))
+        #expect(state.data.conversion == "0 \(state.data.token.symbol)")
+        state.toggleUnit()
+        #expect(state.data.fieldAmount.text == "0")
+        #expect(!state.data.input.hasAmount)
+        state.toggleUnit()
+        #expect(state.data.fieldAmount.text == "100.2")
+        #expect(state.data.input.amount.text == "100.2")
+    }
+
+    @Test func `a coin amount orders its margin in cents and keeps what was typed when switched back`() throws {
+        var requests: [PerpsOrderRequest] = []
+        let state = PerpsOrderState(data: coinFixture()) { requests.append($0) }
+        state.toggleUnit()
+        state.editAmount(.init(text: "12.3"))
+        // 12.3 TON at $0.40 is $4.92
+        #expect(try #require(requests.last).input.amount.text == "4.92")
+        state.toggleUnit()
+        #expect(state.data.fieldAmount.text == "4.92")
+        state.toggleUnit()
+        #expect(state.data.fieldAmount.text == "12.3")
+    }
+
+    @Test func `switching back to coins after the leverage changed shows the coins the margin opens at the new leverage`() throws {
+        var requests: [PerpsOrderRequest] = []
+        let state = PerpsOrderState(data: coinFixture()) { requests.append($0) }
+        state.toggleUnit()
+        state.editAmount(.init(text: "12"))
+        // 12 TON at $0.40 is $4.80
+        #expect(try #require(requests.last).input.amount.text == "4.8")
+        state.toggleUnit()
+        state.selectLeverage(5)
+        state.toggleUnit()
+        // At 5x a coin takes $0.80, so $4.80 opens 6 TON, not the 12 typed at 10x
+        #expect(state.data.fieldAmount.text == "6")
+        #expect(state.data.input.amount.text == "4.8")
+    }
+
+    @Test func `an amount too small for a size step shows no coins in the capsule and the field`() {
+        var data = coinFixture()
+        data.input.amount = .init(text: "0.01")
+        let state = PerpsOrderState(data: data) { _ in }
+        // $0.01 opens 0.025 TON, below the 0.1 step, as on Android and Classic
+        #expect(state.data.conversion == "0 \(state.data.token.symbol)")
+        state.toggleUnit()
+        #expect(state.data.fieldAmount.text == "0")
+    }
+
+    @Test func `a leverage change keeps the coins and asks for the margin they now take`() throws {
+        var requests: [PerpsOrderRequest] = []
+        let state = PerpsOrderState(data: coinFixture()) { requests.append($0) }
+        state.toggleUnit()
+        state.editAmount(.init(text: "10"))
+        state.selectLeverage(5)
+        // At 5x a coin takes $0.80, so 10 TON takes $8
+        let request = try #require(requests.last)
+        #expect(request.action == .leverageChanged)
+        #expect(request.input.amount.text == "8")
+        #expect(state.data.fieldAmount.text == "10")
+    }
+
+    @Test func `a quote at a new price keeps the coins and asks for the margin they now take`() throws {
+        var requests: [PerpsOrderRequest] = []
+        let state = PerpsOrderState(data: coinFixture()) { requests.append($0) }
+        state.toggleUnit()
+        state.editAmount(.init(text: "12.3"))
+        let typed = try #require(requests.last)
+        // 12.3 TON at $4 and 10x take $4.92
+        #expect(typed.input.amount.text == "4.92")
+
+        // TON at $5: a coin takes $0.50, so 12.3 TON take $6.15
+        var moved = state.data
+        moved.markPrice = 5
+        moved.status = .ready
+        #expect(state.update(data: moved, for: typed))
+        #expect(state.data.fieldAmount.text == "12.3")
+        #expect(state.data.input.amount.text == "6.15")
+        let request = try #require(requests.last)
+        #expect(request.id != typed.id)
+        #expect(request.action == .amountChanged)
+        #expect(request.input.amount.text == "6.15")
+    }
+
+    @Test func `a quote at a new price keeps an amount in the base currency`() throws {
+        var requests: [PerpsOrderRequest] = []
+        let state = PerpsOrderState(data: coinFixture()) { requests.append($0) }
+        state.editAmount(.init(text: "4.92"))
+        let typed = try #require(requests.last)
+
+        var moved = state.data
+        moved.markPrice = 5
+        moved.status = .ready
+        #expect(state.update(data: moved, for: typed))
+        #expect(state.data.fieldAmount.text == "4.92")
+        #expect(state.data.input.amount.text == "4.92")
+        #expect(requests.count == 1)
+    }
+
+    @Test func `switching back after a new price shows the margin the coins take now`() throws {
+        var requests: [PerpsOrderRequest] = []
+        let state = PerpsOrderState(data: coinFixture()) { requests.append($0) }
+        state.editAmount(.init(text: "10"))
+        state.toggleUnit()
+        // $10 at $0.40 a coin opens 25 TON
+        #expect(state.data.fieldAmount.text == "25")
+
+        var moved = state.data
+        moved.markPrice = 5
+        moved.status = .ready
+        #expect(state.update(data: moved, for: try #require(requests.last)))
+        #expect(state.data.fieldAmount.text == "25")
+        // 25 TON at $0.50 a coin take $12.50, not the $10 typed before the price moved
+        state.toggleUnit()
+        #expect(state.data.fieldAmount.text == "12.5")
+    }
+
+    /// A position of 25 TON on $10 of collateral, TON at $4 and 10x, which the order edits
+    private func editFixture() -> PerpsOrderDisplayData {
+        var data = coinFixture()
+        data.input = .init(amount: "10", leverage: 10, intent: .current)
+        data.editingPosition = .init(id: "position", currentInput: .init(text: "10"), currentCollateral: "10",
+                                     currentAmount: "$10", currentLeverage: 10)
+        return data
+    }
+
+    @Test func `an edit counts coins at the mark price without the leverage`() throws {
+        var requests: [PerpsOrderRequest] = []
+        let state = PerpsOrderState(data: editFixture()) { requests.append($0) }
+        state.toggleUnit()
+        // $10 is 2.5 TON at $4
+        #expect(state.data.fieldAmount.text == "2.5")
+
+        state.editAmount(.init(text: "3"))
+        let typed = try #require(requests.last)
+        #expect(typed.input.amount.text == "12")
+
+        // TON at $5: the coins stay as typed and take $15
+        var moved = state.data
+        moved.markPrice = 5
+        moved.status = .ready
+        #expect(state.update(data: moved, for: typed))
+        #expect(state.data.fieldAmount.text == "3")
+        #expect(try #require(requests.last).input.amount.text == "15")
+
+        // The current amount is 2 TON now
+        state.editAmount(.init(text: "2"))
+        #expect(state.data.input.amount.text == "10")
+        #expect(state.data.input.intent == .current)
+    }
+
+    @Test func `a minimum in dollars reads in coins rounded up to the size step`() {
+        let data = coinFixture()
+        // $10 at $0.40 a coin is 25 TON; $10.05 is 25.125 TON, which a 0.1 step rounds up to 25.2
+        #expect(data.coinMinimum(10)?.contains("25") == true)
+        #expect(data.coinMinimum(Decimal(string: "10.05")!)?.contains("25.2") == true)
+    }
+
+    @Test func `a minimum in coins of an open also reads in the token it pays with`() {
+        let avax = ApiPerpsDepositAsset(tokenId: ApiToken.AVALANCHE.tokenId, symbol: "AVAX", name: "Avalanche", decimals: 18,
+                                        blockchain: "avalanche", priceUsd: 13)
+        var data = coinFixture()
+        data.input.deposit = avax
+        data.paymentToken = .AVALANCHE
+        // $10.05 is 25.2 TON, whose margin of $10.08 is 0.775384 AVAX at $13, rounded up to four significant digits
+        let coins = PerpsFormatting.quantity("25.2", symbol: data.token.symbol)
+        #expect(data.coinMinimum(Decimal(string: "10.05")!) == L10n.perpsMinimumValue(amount: coins + " (0.7754 AVAX)"))
+        // An edit tells its minimum in coins alone
+        var edit = editFixture()
+        edit.input.deposit = avax
+        edit.paymentToken = .AVALANCHE
+        #expect(edit.coinMinimum(12)?.contains("AVAX") == false)
+    }
+
+    @Test func `a minimum of an edit in coins keeps every digit it needs to pass`() {
+        var edit = editFixture()
+        edit.markPrice = 2500
+        // $100.21 is 0.040084 of a $2,500 coin, and the 0.04008 a position would show is worth $100.20
+        #expect(edit.coinMinimum(Decimal(string: "100.21")!)?.contains("0.040084") == true)
+    }
+
+    @Test func `coins of an edit stay as typed when a lower price needs fewer digits`() {
+        var data = editFixture()
+        data.isCoinAmount = true
+        data.markPrice = 99_999
+        #expect(data.fieldDecimals == 7)
+        data.typedAmount = .init(field: .init(text: "0.01234567"), dollars: data.input.amount, isCoinAmount: true, currency: data.currency)
+        #expect(data.fieldAmount.text == "0.01234567")
+        #expect(data.fieldDecimals == 8)
+    }
+
+    @Test func `the unit cannot switch before the mark price is known`() {
+        let state = PerpsOrderState(data: fixture()) { _ in }
+        #expect(!state.canToggleUnit)
+        state.toggleUnit()
+        #expect(state.data.fieldAmount.text == "100.2")
     }
 
     private func fundingRequirement(action: PerpsOrderDisplayData.FundingAction = .buyUsdc) -> PerpsOrderDisplayData.FundingRequirement {

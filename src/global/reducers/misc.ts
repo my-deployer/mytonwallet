@@ -20,6 +20,7 @@ import { getDefaultEnabledTokenIds } from '../../util/chain';
 import { getIsDefaultChainDisplayConfiguration } from '../../util/chainDisplay';
 import { sanitizeCurrencyRates } from '../../util/currencyRates';
 import isPartialDeepEqual from '../../util/isPartialDeepEqual';
+import { omit } from '../../util/iteratees';
 import { resolveNavigationTabOrder } from '../../util/navigationTabOrder';
 import { getChainByTokenId } from '../../util/tokens';
 import { isAddonTab, selectIsAddonEnabled } from '../../addons';
@@ -98,7 +99,7 @@ export function createAccount({
 
   if (!account.title) {
     network = network || selectCurrentNetwork(global);
-    const accounts = selectNetworkAccounts(global) || {};
+    const accounts = omit(selectNetworkAccounts(global) || {}, [accountId]);
 
     account.title = generateAccountTitle({
       accounts,
@@ -112,7 +113,7 @@ export function createAccount({
   }
 
   if (selectAccount(global, accountId)) {
-    throw new Error(`Account ${accountId} already exists`);
+    global = omitAccountData(global, [accountId]);
   }
 
   return {
@@ -123,6 +124,42 @@ export function createAccount({
         ...global.accounts?.byId,
         [accountId]: account,
       },
+    },
+  };
+}
+
+/** Drops the given accounts from every account-keyed map, clearing `currentAccountId` if it is among them. */
+export function omitAccounts(global: GlobalState, accountIds: string[]): GlobalState {
+  if (!accountIds.length) return global;
+
+  global = omitAccountData(global, accountIds);
+  const { accounts, settings, currentAccountId } = global;
+  const removed = new Set(accountIds);
+
+  return {
+    ...global,
+    currentAccountId: currentAccountId && removed.has(currentAccountId) ? undefined : currentAccountId,
+    accounts: accounts && { ...accounts, byId: omit(accounts.byId, accountIds) },
+    settings: {
+      ...settings,
+      orderedAccountIds: settings.orderedAccountIds?.filter((id) => !removed.has(id)),
+    },
+  };
+}
+
+/** The SDK gives a free ID to a new account, so data kept under it before belongs to a removed account */
+export function omitAccountData(global: GlobalState, accountIds: string[]): GlobalState {
+  return {
+    ...global,
+    byAccountId: omit(global.byAccountId, accountIds),
+    settings: {
+      ...global.settings,
+      byAccountId: omit(global.settings.byAccountId, accountIds),
+    },
+    portfolio: global.portfolio && {
+      ...global.portfolio,
+      historyByAccountId: omit(global.portfolio.historyByAccountId ?? {}, accountIds),
+      pnlChangeByAccountId: omit(global.portfolio.pnlChangeByAccountId ?? {}, accountIds),
     },
   };
 }
@@ -211,6 +248,9 @@ export function renameAccount(global: GlobalState, accountId: string, title: str
 
 export function createAccountsFromGlobal(global: GlobalState, isMnemonicImported = false): GlobalState {
   for (const account of global.auth.accounts ?? []) {
+    // The user can confirm twice, and adding the account again would drop the balances it has received since
+    if (selectAccount(global, account.accountId)) continue;
+
     global = createAccount({ global, type: 'mnemonic', ...account, isMnemonicImported });
   }
 

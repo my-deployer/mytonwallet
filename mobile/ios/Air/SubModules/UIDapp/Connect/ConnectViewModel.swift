@@ -101,16 +101,12 @@ import Perception
         return nil
     }
 
-    var requiredChains: [ApiDappSessionChain] {
+    var dappChains: [ApiDappSessionChain] {
         update?.dapp.chains ?? []
     }
 
     private var isSelectedAccountCompatible: Bool {
-        guard !requiredChains.isEmpty else { return true }
-        let account = accountContext.account
-        return requiredChains.allSatisfy { chain in
-            account.supports(chain: chain.chain)
-        }
+        accountContext.account.supports(dappChains: dappChains)
     }
     
     func onSelectWallet() {
@@ -118,7 +114,7 @@ import Perception
         let vc = ChooseWalletVC(
             host: update.dapp.displayUrl,
             allowViewAccounts: update.proof == nil,
-            requiredChains: requiredChains,
+            dappChains: dappChains,
             onSelect: { [weak self] in self?.onWalletSelected(accountId: $0) }
         )
         let nc = WNavigationController(rootViewController: vc)
@@ -154,8 +150,13 @@ import Perception
                 self?.isSubmitting = false
             }
             guard let presenter else { return }
-            if account.isView, update.dapp.protocolType == .tonConnect {
-                Api.recordTonConnectEvent(eventName: "wallet-connect-accepted", promiseId: update.promiseId)
+            // A Ledger signs only the TON proof, so a connection without one doesn't ask for the device and its TON App
+            let isSigningless = account.isView && update.dapp.protocolType == .tonConnect
+                || account.isHardware && update.proof == nil
+            if isSigningless {
+                if update.dapp.protocolType == .tonConnect {
+                    Api.recordTonConnectEvent(eventName: "wallet-connect-accepted", promiseId: update.promiseId)
+                }
                 switch await resolver.confirm(accountId: account.id, proofSignatures: nil) {
                 case .confirmed:
                     onCommitted()

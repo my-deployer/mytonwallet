@@ -1,11 +1,11 @@
-import mwConfig from '@mytonwallet/eslint-config';
+import mywalletConfig from '@mytonwallet/eslint-config';
 import { globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
 import fileNamingConfig from './dev/fileNamingConfig.mjs';
 
 export default tseslint.config(
-  mwConfig.configs.frontendRecommended.map((config) => ({
+  mywalletConfig.configs.frontendRecommended.map((config) => ({
     ...config,
     ignores: [...(config.ignores || []), '**/*.module.scss'],
   })),

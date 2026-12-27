@@ -348,14 +348,15 @@ final class TopTabsRestorationTests: XCTestCase {
                 return
             }
             XCTAssertEqual(collection.frame, root.view.bounds)
-            XCTAssertEqual(collection.adjustedContentInset.top, expectedInsets.top, accuracy: 0.5)
+            // The first card stands 3 pt below the tabs, as the Agent's pinned digests do
+            XCTAssertEqual(collection.adjustedContentInset.top, expectedInsets.top + 3, accuracy: 0.5)
             XCTAssertEqual(collection.adjustedContentInset.bottom, expectedInsets.bottom + 32, accuracy: 0.5)
             XCTAssertEqual(collection.contentOffset.y, -collection.adjustedContentInset.top, accuracy: 0.5)
             root.additionalSafeAreaInsets.top = 76
             root.additionalSafeAreaInsets.bottom = 88
             window.layoutIfNeeded()
             XCTAssertEqual(root.children.first?.view.frame, root.view.bounds)
-            XCTAssertEqual(collection.adjustedContentInset.top, root.view.safeAreaInsets.top, accuracy: 0.5)
+            XCTAssertEqual(collection.adjustedContentInset.top, root.view.safeAreaInsets.top + 3, accuracy: 0.5)
             XCTAssertEqual(collection.adjustedContentInset.bottom, root.view.safeAreaInsets.bottom + 32, accuracy: 0.5)
             XCTAssertEqual(collection.contentInsetAdjustmentBehavior, .never)
             collection.contentOffset.y = 100

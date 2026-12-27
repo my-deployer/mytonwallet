@@ -74,16 +74,15 @@ open class WNavigationController(
     // too short for a centered window, where they fall back to full screen (see isShortWideWindow).
     private val isWideLayout: Boolean get() = window.isWideLayout
     val isShortWideWindow: Boolean
-        get() {
-            if (!isWideLayout) return false
-            val windowHeight = window.windowView.height
-            return windowHeight in 1..<WWindow.CENTERED_WINDOW_MIN_HEIGHT_DP.dp
-        }
+        get() = isWideLayout && isShortWindow
+
+    val isShortWindow: Boolean
+        get() = window.windowView.height in 1..<WWindow.CENTERED_WINDOW_MIN_HEIGHT_DP.dp
 
     open val centeredWindowWidth: Int? = null
 
-    // Content height for a centered window of the given width; null keeps the default height.
-    fun centeredWindowHeight(width: Int): Int? {
+    // Re-measure wrapped content at the new width when switching between sheet and window.
+    fun wrappedContentHeight(width: Int): Int? {
         val view = viewControllers.firstOrNull()
             ?.takeIf { it.wrapsContentInCenteredWindow }
             ?.view?.takeIf { it.configured }
@@ -165,9 +164,13 @@ open class WNavigationController(
         } else {
             0
         }
-    private var keyboardAnimationInProgress = false
+    private var keyboardAnimator: ValueAnimator? = null
+    private var keyboardOffset = 0
 
     var viewControllers: ArrayList<WViewController> = arrayListOf()
+    internal val isAppLock: Boolean
+        get() = viewControllers.firstOrNull()?.isLockedScreen == true
+
     private val darkView: WView by lazy {
         val v = WView(context)
         if (tabBarController != null) {
@@ -291,44 +294,44 @@ open class WNavigationController(
         handleAboveKeyboardVisibility()
     }
 
-    var prevBottomMargin = 0
-    private fun handleAboveKeyboardVisibility() {
-        if (!presentationConfig.aboveKeyboard) return
+    // Rotation changes the resting position even when the keyboard height stays the same.
+    internal fun applyRestingY(restingY: Int) {
+        keyboardAnimator?.cancel()
+        keyboardOffset = keyboardOverlap(restingY)
+        y = (restingY - keyboardOffset).toFloat()
+    }
+
+    private fun keyboardOverlap(restingY: Int): Int {
+        if (!presentationConfig.aboveKeyboard || restingY <= 0) return 0
         val imeBottom = window.imeInsets?.bottom ?: 0
-        val keyboardHeight = if (isCenteredWindow) {
-            val windowHeight = window.windowView.height
-            if (windowHeight <= 0 || imeBottom <= 0) {
-                0
-            } else {
-                val windowBottom = top + height
-                val keyboardTop = windowHeight - imeBottom
-                windowBottom - keyboardTop
-            }
-        } else {
-            imeBottom - getSystemBars().bottom
+        if (imeBottom <= 0) return 0
+        if (!isCenteredWindow) return (imeBottom - getSystemBars().bottom).coerceIn(0, restingY)
+
+        // The layout params already hold the new centered height before the next layout pass.
+        val keyboardTop = window.windowView.height - imeBottom
+        return (restingY + layoutParams.height - keyboardTop).coerceIn(0, restingY)
+    }
+
+    private fun handleAboveKeyboardVisibility() {
+        if (!presentationConfig.aboveKeyboard || isDismissed || height == 0) return
+        val currentOffset = keyboardAnimator?.animatedValue as? Float ?: keyboardOffset.toFloat()
+        val restingY = y + currentOffset
+        val offset = keyboardOverlap(restingY.roundToInt())
+        if (offset == keyboardOffset) return
+
+        keyboardAnimator?.cancel()
+        keyboardOffset = offset
+        val animator = ValueAnimator.ofFloat(currentOffset, offset.toFloat())
+        animator.duration = AnimationConstants.VERY_VERY_QUICK_ANIMATION
+        animator.addUpdateListener {
+            y = restingY - (it.animatedValue as Float)
+            viewControllers.lastOrNull()?.keyboardAnimationFrameRendered()
         }
-        val newBottomMargin = max(keyboardHeight, 0)
-        val diff = newBottomMargin - prevBottomMargin
-        if (diff != 0) {
-            prevBottomMargin = newBottomMargin
-            keyboardAnimationInProgress = true
-            val startY = translationY
-            val endY = startY - diff.toFloat()
-            val animator = ValueAnimator.ofFloat(startY, endY)
-            animator.duration = AnimationConstants.VERY_VERY_QUICK_ANIMATION
-
-            animator.addUpdateListener { valueAnimator ->
-                val currentY = valueAnimator.animatedValue as Float
-                translationY = currentY
-                viewControllers.lastOrNull()?.keyboardAnimationFrameRendered()
-            }
-
-            animator.doOnEnd {
-                keyboardAnimationInProgress = false
-            }
-
-            animator.start()
+        animator.doOnEnd {
+            if (keyboardAnimator === animator) keyboardAnimator = null
         }
+        keyboardAnimator = animator
+        animator.start()
     }
 
     fun onBottomSheetHeightChanged() {
@@ -347,26 +350,30 @@ open class WNavigationController(
     // bottom sheet on a layout change (rotation tablet->phone): the nav still has the centered
     // window's fixed width / no behaviour, so reset to full width and re-attach BottomSheetBehavior.
     fun applyBottomSheetLayout() {
+        if (!isBottomSheet || isDismissed) return
         val topVC = viewControllers.lastOrNull() ?: return
         val windowHeight = window.windowView.height.takeIf { it > 0 } ?: return
         val floatingInset = floatingSheetInset
         translationX = 0f
         x = floatingInset.toFloat()
-        val shouldPresentFullScreen = topVC.isExpandable
-        val navHeight = if (shouldPresentFullScreen) {
+        val navHeight = if (topVC.isExpandable) {
             MATCH_PARENT
         } else {
-            (topVC.getModalHalfExpandedHeight() ?: layoutParams?.height ?: MATCH_PARENT)
+            topVC.getModalHalfExpandedHeight()
+                ?: wrappedContentHeight(window.windowView.width - 2 * floatingInset)
+                    ?.coerceAtMost(windowHeight - floatingSheetBottomGap)
+                ?: MATCH_PARENT
         }
         updateLayoutParams {
             width = floatingSheetWidth(window.windowView.width)
             height = navHeight
         }
-        y = if (navHeight == MATCH_PARENT) {
-            0f
+        val restingY = if (navHeight == MATCH_PARENT) {
+            0
         } else {
-            (windowHeight - navHeight - floatingSheetBottomGap).toFloat()
+            windowHeight - navHeight - floatingSheetBottomGap
         }
+        applyRestingY(restingY)
         setupBottomSheetBehaviour(topVC, restoreExpanded = true)
     }
 
@@ -404,6 +411,7 @@ open class WNavigationController(
      * and don't rely on this nav's back stack.
      */
     fun replaceRoot(viewController: WViewController) {
+        if (isAppLock) return
         viewControllers.forEach {
             it.viewWillDisappear()
             if (it.view.parent == this) removeView(it.view)
@@ -443,7 +451,10 @@ open class WNavigationController(
     }
 
     fun viewDidEnterForeground() {
-        viewControllers.lastOrNull()?.viewDidEnterForeground()
+        viewControllers.lastOrNull()?.apply {
+            // A screen brought back under a sheet completes its appearance once the sheet is gone
+            if (isViewAppearanceAnimationInProgress) viewDidAppear() else viewDidEnterForeground()
+        }
     }
 
     override fun updateTheme() {
@@ -454,12 +465,17 @@ open class WNavigationController(
 
     // Called whenever we want to add a view controller to the stack and present it
     private var isTransitionAnimating = false
+
+    /** Whether a push or a pop is moving its screens now */
+    val isTransitioning: Boolean
+        get() = isTransitionAnimating
     private var isBottomSheetHeightAnimating = false
     fun push(
         viewController: WViewController,
         animated: Boolean = true,
         onCompletion: (() -> Unit)? = null
     ) {
+        if (isAppLock) return
         val hidingVC = viewControllers.lastOrNull() ?: return
         PopupHelpers.dismissAllPopups()
         hidingVC.apply {
@@ -594,7 +610,7 @@ open class WNavigationController(
      * controller can adopt it.
      */
     fun detachAll(): List<WViewController> {
-        if (viewControllers.isEmpty()) return emptyList()
+        if (isAppLock || viewControllers.isEmpty()) return emptyList()
         val detached = viewControllers.toList()
         detached.forEach {
             it.viewWillDisappear()
@@ -611,7 +627,7 @@ open class WNavigationController(
      * in the back stack with their views detached (mirroring a settled push stack).
      */
     fun adoptAboveRoot(adopted: List<WViewController>) {
-        if (adopted.isEmpty()) return
+        if (isAppLock || adopted.isEmpty()) return
         val root = viewControllers.firstOrNull() ?: run {
             // Nothing to stack onto: adopt the first as the root instead of dropping the
             // whole list, which would strand detached, parentless view controllers.
@@ -776,6 +792,7 @@ open class WNavigationController(
         isBackPress: Boolean = false,
         onCompletion: (() -> Unit)? = null
     ) {
+        if (isAppLock) return
         if (viewControllers.lastOrNull()?.swipeTouchListener?.isPopInProgress == true) {
             // Pop is already in progress
             return
@@ -841,6 +858,42 @@ open class WNavigationController(
         }
     }
 
+    /**
+     * A completed flow may be pushed over the tabs or presented in its own stack.
+     * Decide after unlock, so the lock never counts as a second presentation.
+     */
+    fun closeFlow(onClosed: ((wasOnTop: Boolean) -> Unit)? = null) {
+        if (isAppLock || isDismissed) return
+        if (window.isAppLocked) {
+            val screen = viewControllers.lastOrNull() ?: return
+            window.deferUntilUnlocked {
+                // Changing between phone and tablet layouts can move the same screen to another stack.
+                val owner = screen.navigationController
+                if (!screen.isDestroyed && owner?.viewControllers?.lastOrNull() === screen) {
+                    owner.closeFlow(onClosed)
+                }
+            }
+            return
+        }
+        val root = window.navigationControllers.firstOrNull() ?: return
+        val tabs = root.viewControllers.firstOrNull() as? ITabsVC
+        if (this === root || (tabs != null && tabBarController === tabs)) {
+            // Tablet Settings pushes onto its own tab stack, below any push over the main panel.
+            val main = tabs?.mainNavigationController
+            val visible = this === root || this === main ||
+                (this === tabs?.activeNavigationController && main?.viewControllers?.size == 1)
+            val wasOnTop = window.topNavigationController === root && visible
+            popToRoot(animated = wasOnTop && !window.resumingNavigation) {
+                onClosed?.invoke(wasOnTop)
+            }
+        } else if (window.topNavigationController === this) {
+            window.dismissLastNav { onClosed?.invoke(true) }
+        } else {
+            window.dismissNav(this)
+            onClosed?.invoke(false)
+        }
+    }
+
     fun popToRoot(animated: Boolean = true, onCompletion: (() -> Unit)? = null) {
         if (viewControllers.size <= 1) {
             onCompletion?.invoke()
@@ -900,7 +953,7 @@ open class WNavigationController(
 
     // Return FALSE if consumed the back event.
     fun onBackPressed(): Boolean {
-        if (isTransitionAnimating || keyboardAnimationInProgress) return false
+        if (isTransitionAnimating || keyboardAnimator != null) return false
         if (viewControllers.lastOrNull()?.view?.isEnabled == false) return false
         if (viewControllers.lastOrNull()?.isLockedScreen == true) {
             window.moveTaskToBack(true)
@@ -928,6 +981,7 @@ open class WNavigationController(
     }
 
     open fun onDestroy() {
+        keyboardAnimator?.cancel()
         viewControllers.forEach { it.onDestroy() }
         viewControllers.clear()
     }

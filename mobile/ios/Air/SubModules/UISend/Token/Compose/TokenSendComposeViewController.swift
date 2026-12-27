@@ -149,6 +149,8 @@ final class TokenSendComposeViewController:
             lang("Insufficient Balance")
         case .unavailable(.insufficientFee):
             lang("Insufficient Fee")
+        case .selectMaximum:
+            lang("Max")
         case .authorizeDiesel:
             L10n.authorizeTokenFeeCapitalized(token: model.token.symbol)
         case .awaitingPreviousDiesel:
@@ -176,6 +178,9 @@ final class TokenSendComposeViewController:
             return
         case .retryMaximum:
             model.retryMaximum()
+            return
+        case .selectMaximum:
+            model.selectAll()
             return
         case .continueToReview:
             break

@@ -123,8 +123,8 @@ function SwapTokensInfo({
 export default memo(SwapTokensInfo);
 
 function renderCurrency(
-  amountIn?: string,
-  amountOut?: string,
+  amountIn: string,
+  amountOut: string,
   fromToken?: ApiSwapAsset | ApiToken,
   toToken?: ApiSwapAsset | ApiToken,
 ) {

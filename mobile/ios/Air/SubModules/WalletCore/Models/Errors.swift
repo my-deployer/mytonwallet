@@ -62,6 +62,7 @@ public enum ApiTokenImportError: String, Error {
 
 public enum ApiSwapError: String, Error {
     case slippageError = "SlippageError"
+    case safetyCheckFailed = "SwapSafetyCheckFailed"
 }
 
 public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equatable, Hashable {
@@ -118,6 +119,7 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
 
     // ApiSwapError
     case slippageError
+    case swapSafetyCheckFailed
 
     // EvmSmartAccountError
     case evmBundlerNotConfigured
@@ -213,6 +215,8 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return "NotATokenAddress"
         case .slippageError:
             return "SlippageError"
+        case .swapSafetyCheckFailed:
+            return "SwapSafetyCheckFailed"
         case .evmBundlerNotConfigured:
             return "EvmBundlerNotConfigured"
         case .evmUserOperationFailed:
@@ -323,6 +327,8 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return .notATokenAddress
         case "SlippageError":
             return .slippageError
+        case "SwapSafetyCheckFailed":
+            return .swapSafetyCheckFailed
         case "EvmBundlerNotConfigured":
             return .evmBundlerNotConfigured
         case "EvmUserOperationFailed":
@@ -335,6 +341,18 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return .evmGaslessFeeAboveLimit
         default:
             return nil
+        }
+    }
+
+    /// The text of the error of a signing on Ledger, which names the Ledger app of the chain
+    public func toLocalized(ledgerChain chain: ApiChain) -> String {
+        switch self {
+        case .hardwareOutdated, .notSupportedHardwareOperation:
+            L10n.ledgerOutdated(chain: chain.ledgerAppName)
+        case .blindSigningNotEnabled:
+            L10n.hardwareBlindSignNotEnabled(chain: chain.ledgerAppName)
+        default:
+            toLocalized
         }
     }
 
@@ -412,6 +430,8 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return lang("The address is not a token minter address")
         case .slippageError:
             return lang("$swap_slippage_violation")
+        case .swapSafetyCheckFailed:
+            return lang("$swap_safety_check_failed")
         case .evmBundlerNotConfigured:
             return lang("Unexpected error. Please let the support know.")
         case .evmUserOperationFailed:

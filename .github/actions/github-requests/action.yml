@@ -1,7 +1,8 @@
 name: Count GitHub API requests
 description: >-
   `start` gives `node-options` that make every Node process of a step count its GitHub API requests, and `report`
-  sums the job's count into the step summary and a notice titled "GitHub API requests". Counting never fails a step.
+  sums the job's count into the step summary and a notice titled "GitHub API requests", naming the job token's
+  requests `job`. Counting never fails a step.
 
 inputs:
   mode:
@@ -34,7 +35,12 @@ runs:
       env:
         # `GITHUB_ACTION_PATH` names `github-script` inside its own step
         ACTION_PATH: ${{ github.action_path }}
+        JOB_TOKEN: ${{ github.token }}
       with:
         script: |
           const { reportRequests } = await import(`${process.env.ACTION_PATH}/reportRequests.mjs`);
-          await reportRequests({ core, logPath: `${process.env.RUNNER_TEMP}/github-requests/requests.jsonl` });
+          await reportRequests({
+            core,
+            logPath: `${process.env.RUNNER_TEMP}/github-requests/requests.jsonl`,
+            jobToken: process.env.JOB_TOKEN,
+          });

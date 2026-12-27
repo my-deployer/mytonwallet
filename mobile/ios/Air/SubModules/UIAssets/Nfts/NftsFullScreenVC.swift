@@ -258,3 +258,7 @@ public class NftsFullScreenVC: WViewController {
         return UIMenu(title: "", children: sections)
     }
 }
+
+extension NftsFullScreenVC: SearchOriginProviding {
+    public var searchOrigin: SearchOrigin? { .collectibles }
+}

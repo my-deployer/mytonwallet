@@ -4,10 +4,10 @@ import { getActions, getGlobal, withGlobal } from '../../global';
 
 import type { ApiBaseCurrency, ApiCurrencyRates, ApiStakingState } from '../../api/types';
 import type {
-  Account, AccountSettings, GlobalState, PerpsCurrency, SearchEmptySection, SearchEmptySectionMode,
+  Account, AccountSettings, GlobalState, PerpsCurrency, PerpsState, SearchEmptySection, SearchEmptySectionMode,
 } from '../../global/types';
 import type { SearchData } from './hooks/useSearchSections';
-import type { SearchAutocomplete, SearchResult, SearchSection, SearchSectionKey } from './types';
+import type { SearchAutocomplete, SearchResult, SearchSection } from './types';
 
 import { requestForcedReflow } from '../../lib/fasterdom/fasterdom';
 import { getIsAgentV2SupportEntryVisible } from '../../global/agentV2/uiCapabilities';
@@ -35,6 +35,7 @@ import {
 } from '../../global/selectors';
 import { areDeepEqual } from '../../util/areDeepEqual';
 import buildClassName from '../../util/buildClassName';
+import { getClipBorderRadius } from '../../util/clipCornerRadius';
 import { getIsInputMethodKey } from '../../util/domEvents';
 import getTestId from '../../util/getTestId';
 import { animateHeightReveal, animateShift } from '../../util/layoutChangeAnimation';
@@ -42,10 +43,9 @@ import { getHasSentSecret } from '../../util/secretPhrase';
 import { getUiAddon, selectIsAddonEnabled } from '../../addons';
 import { callApi } from '../../api';
 import { useAgentSupportHandoff } from '../agentV2/useAgentSuggestions';
-import { getAddressChains } from './helpers/addressLookup';
 import { buildSearchAutocomplete } from './helpers/autocomplete';
-import { buildLinkResult } from './helpers/links';
 import { openSearchResult } from './helpers/openSearchResult';
+import { getResultKey } from './helpers/resultIdentity';
 
 import { useDeviceScreen } from '../../hooks/useDeviceScreen';
 import useFlag from '../../hooks/useFlag';
@@ -85,6 +85,7 @@ interface StateProps extends SearchData {
   currentAccountId?: string;
   baseCurrency: ApiBaseCurrency;
   perpsCurrency: PerpsCurrency;
+  perpsLiveContextById?: PerpsState['liveContextById'];
   isSensitiveDataHidden?: boolean;
   areTokenNamesLocalized?: boolean;
   areChainBadgesShown?: boolean;
@@ -114,6 +115,7 @@ function SearchPanel({
   resultsId,
   baseCurrency,
   perpsCurrency,
+  perpsLiveContextById,
   isSupportConfigured,
   currentAccountId,
   isSensitiveDataHidden,
@@ -178,16 +180,17 @@ function SearchPanel({
   });
 
   const {
-    sections, searchedQuery, isLoading, areFoundChatsLoading, documentIdsByResult,
+    sections, searchedQuery, rankingSnapshot, lookup, areFoundChatsPending, retryLookup,
   } = useSearchSections(lang, query, { ...searchData, hasSupport });
+  const isLoading = Boolean(lookup?.isPending);
   const results = useMemo(() => sections.flatMap((section) => section.results), [sections]);
   // A query with a secret gets neither `Ask Agent` nor `Search in Google`, so a note in their place tells why
   const isSecretKept = useMemo(() => getHasSentSecret(searchedQuery.trim()), [searchedQuery]);
-  // A row is known by its section and the id of its document. A row without a document - a link, `Ask Agent`,
+  // A row is known by its section and its result. A row that only acts on the query - a link, `Ask Agent`,
   // `Search in Google` - is the only one of its kind in its section.
   const resultKeys = useMemo(() => sections.flatMap(({ key, results: sectionResults }) => sectionResults.map(
-    (result) => `${key}:${documentIdsByResult.get(result) ?? result.kind}`,
-  )), [sections, documentIdsByResult]);
+    (result) => `${key}:${getResultKey(result) ?? result.kind}`,
+  )), [sections]);
   const bestMatch = sections[0]?.key === 'bestMatch' ? sections[0].results[0] : undefined;
   const autocomplete = useMemo(
     () => bestMatch && buildSearchAutocomplete(lang, bestMatch, searchedQuery, areTokenNamesLocalized),
@@ -198,7 +201,7 @@ function SearchPanel({
   // searched a new completion shows at once, and none hides the earlier one only once they come. The sections are
   // rebuilt as their data arrives, and the completion stays the same object while it says the same.
   const decidedAutocompleteRef = useRef<SearchAutocomplete>();
-  const isAutocompleteDecided = !isLoading && (Boolean(autocomplete) || !areFoundChatsLoading);
+  const isAutocompleteDecided = !isLoading && (Boolean(autocomplete) || !areFoundChatsPending);
   if (isAutocompleteDecided && !areDeepEqual(decidedAutocompleteRef.current, autocomplete)) {
     decidedAutocompleteRef.current = autocomplete;
   }
@@ -229,13 +232,18 @@ function SearchPanel({
   // The search waits under the opened screen, and comes back when that screen closes soon. A result may open in
   // another section, so the section of the search is taken before it opens.
   const handleOpen = useLastCallback((result: SearchResult) => {
+    if (result.kind === 'retryLookup') {
+      retryLookup(result.target);
+      return;
+    }
+
     const shouldRestoreFocus = document.activeElement === inputRef.current;
     const originSection = selectOpenSection(getGlobal());
-    const resultScreen = openSearchResult(result);
+    const resultScreen = openSearchResult(result, query);
 
     if (resultScreen) {
       suspendSearch({
-        query, resultScreen, originSection, shouldRestoreFocus,
+        query, rankingSnapshot, resultScreen, originSection, shouldRestoreFocus,
       });
     } else if (result.kind !== 'addonSearch') {
       closeSearch();
@@ -248,7 +256,7 @@ function SearchPanel({
     handleKeyDown,
     resetIndex,
     setActiveIndex,
-  } = useKeyboardListNavigation(results.length > 0, undefined, RESULT_SELECTOR);
+  } = useKeyboardListNavigation(results.length > 0, RESULT_SELECTOR);
 
   // The arrows choose a row by its place among the rows on the screen, and the selection keeps the key of that row.
   // The rows are rebuilt as their data changes, token rows with each price update. Each new list then selects the row
@@ -291,7 +299,7 @@ function SearchPanel({
   // Within one query a section comes or leaves as its data arrives, as the best match does once an address lookup
   // ends. The sections below move from their old places and a new one is revealed, while the sections of a new
   // query replace the old ones at once.
-  const sectionPlacesKey = sections.map(({ key }) => getSectionPlace(key)).join('|');
+  const sectionPlacesKey = sections.map(({ key }) => key).join('|');
   const sectionTopsRef = useRef<Map<string, number>>();
 
   useEffect(() => {
@@ -302,7 +310,7 @@ function SearchPanel({
     }
 
     sectionTopsRef.current = new Map(sections.map(({ key }, index) => (
-      [getSectionPlace(key), (list.children[index] as HTMLElement).offsetTop]
+      [key, (list.children[index] as HTMLElement).offsetTop]
     )));
   }, [listRef, sections, searchedQuery]);
 
@@ -319,7 +327,7 @@ function SearchPanel({
       const tops = elements.map((element) => element.offsetTop);
       const heights = elements.map((element) => element.offsetHeight);
       const borderRadii = elements.map((element, index) => (
-        oldTops.has(places[index]) ? undefined : getComputedStyle(element).borderRadius
+        oldTops.has(places[index]) ? undefined : getClipBorderRadius(getComputedStyle(element))
       ));
 
       return () => {
@@ -345,12 +353,7 @@ function SearchPanel({
     clearSearchHistory();
   });
 
-  // `Enter` opens the row chosen with the arrows, and without one the best match. Until the sections of the typed query
-  // are ready, or when they have no best match, it opens the link that the query is, or searches the web for it: a row
-  // chosen among the sections of an earlier query is left alone.
-  // It does nothing for a typed address until its sections are ready and its lookup ends, as the best match is not
-  // known yet and an address is no query for the web. It also does nothing for a private key or a part of a secret
-  // phrase, which never leave the device. The keys of an IME composition belong to the composition.
+  // An early `Enter` does nothing. A secret and an address never go to the web from here.
   const handleInputKeyDown = useLastCallback((e: KeyboardEvent) => {
     if (getIsInputMethodKey(e)) return;
 
@@ -360,22 +363,17 @@ function SearchPanel({
     }
 
     const areSectionsCurrent = searchedQuery === query;
-    if (activeIndex >= 0 && areSectionsCurrent) {
-      e.preventDefault();
-      handleOpen(results[activeIndex]);
-      return;
-    }
-
     const trimmedQuery = query.trim();
-    if (!trimmedQuery) return;
+    if (!trimmedQuery && !(areSectionsCurrent && activeIndex >= 0)) return;
 
     e.preventDefault();
-    if (areSectionsCurrent ? isLoading : getAddressChains(trimmedQuery).length) return;
+    if (!areSectionsCurrent || isLoading || isSecretKept) return;
 
-    const result = (areSectionsCurrent && bestMatch) || buildLinkResult(trimmedQuery);
-    if (result) {
-      handleOpen(result);
-    } else if (!getHasSentSecret(trimmedQuery)) {
+    if (activeIndex >= 0) {
+      handleOpen(results[activeIndex]);
+    } else if (bestMatch) {
+      handleOpen(bestMatch);
+    } else if (!lookup) {
       handleOpen({ kind: 'searchWeb', query: trimmedQuery });
     }
   });
@@ -420,9 +418,11 @@ function SearchPanel({
   }, [inputRef, handleInputKeyDown]);
 
   // A section of the empty query switches between its two lists, and Recent Searches clears them, as on Android
-  function renderHeaderControl({ key, emptyMode }: SearchSection) {
+  function renderHeaderControl({ key, results: sectionResults, emptyMode }: SearchSection) {
     if (emptyMode) return <SearchModeSwitch emptyMode={emptyMode} onChange={handleEmptyModeChange} />;
-    if (key !== 'recentSearches') return undefined;
+
+    const isRecentBestMatch = key === 'bestMatch' && sectionResults[0]?.kind === 'recentSearch';
+    if (key !== 'recentSearches' && !isRecentBestMatch) return undefined;
 
     return (
       <Button isSimple isText className={modeSwitchStyles.button} onClick={handleClearSearchHistory}>
@@ -450,7 +450,7 @@ function SearchPanel({
 
           return (
             <SearchResultSection
-              key={getSectionPlace(section.key)}
+              key={section.key}
               section={section}
               firstIndex={sectionFirstIndex}
               activeIndex={activeIndex}
@@ -460,6 +460,7 @@ function SearchPanel({
               isModeSwitchAnimated={!isAppearing}
               baseCurrency={baseCurrency}
               perpsCurrency={perpsCurrency}
+              perpsLiveContextById={perpsLiveContextById}
               isSensitiveDataHidden={isSensitiveDataHidden}
               areTokenNamesLocalized={areTokenNamesLocalized}
               areChainBadgesShown={areChainBadgesShown}
@@ -526,9 +527,11 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     searchHistory: accountState?.searchHistory,
     network: selectCurrentNetwork(global),
     recentTokenIds: accountState?.recentTokenIds,
+    recentPerpsAssetIds: accountState?.recentPerpsAssetIds,
     searchEmptySectionModes: settings.searchEmptySectionModes,
     baseCurrency: settings.baseCurrency,
     perpsCurrency: selectPerpsCurrency(global),
+    perpsLiveContextById: selectCanReadPerps(global) ? global.perps.liveContextById : undefined,
     isSensitiveDataHidden: settings.isSensitiveDataHidden,
     areTokenNamesLocalized: settings.areTokenNamesLocalized,
     areChainBadgesShown: settings.areChainBadgesShown,
@@ -541,8 +544,3 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     stakingDefault: global.stakingDefault,
   };
 })(SearchPanel));
-
-// The skeleton of a looked up wallet holds the place of the best match, so the two are one section on the screen
-function getSectionPlace(key: SearchSectionKey) {
-  return key === 'viewWallet' ? 'bestMatch' : key;
-}

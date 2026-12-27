@@ -214,10 +214,10 @@ struct NftDetailsPresentationTests {
             let preview = try #require(descendant(NftDetailsItemPreview.self, in: overlay))
             #expect(preview.bounds.width == 744)
             #expect(preview.transform == .identity)
-            #expect(header.dismissFullScreen())
-            try await Task.sleep(for: .milliseconds(450))
+            // The viewer closes only once its opening animation has ended
+            #expect(try await waitUntil { header.dismissFullScreen() })
+            #expect(try await waitUntil { preview.superview === header })
             header.layoutIfNeeded()
-            #expect(preview.superview === header)
             #expect(preview.bounds.width == (isExpanded ? 560 : 144))
         }
     }
@@ -289,6 +289,17 @@ struct NftDetailsPresentationTests {
                 #expect(!page.containsExpandedPreview(at: page.convert(point, from: viewport)))
             }
         }
+    }
+
+    /// Counts samples rather than wall time, as a busy machine is late with both the animations and this wait. Twenty
+    /// seconds still end a wait whose samples keep stalling.
+    private func waitUntil(_ condition: () -> Bool) async throws -> Bool {
+        let deadline = ContinuousClock.now + .seconds(20)
+        for _ in 0..<200 where ContinuousClock.now < deadline {
+            if condition() { return true }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return condition()
     }
 
     private func descendant<T: UIView>(_ type: T.Type, in root: UIView) -> T? {

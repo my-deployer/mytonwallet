@@ -6,16 +6,18 @@ import { fetchNftByAddress } from './toncenter/nfts';
 import { decryptComment, fetchActivityDetails, fetchActivitySlice } from './activities';
 import { normalizeAddress } from './address';
 import {
+  checkStoredWallet,
   fetchPrivateKeyString,
   generateMnemonic,
   getOtherVersionWallet,
   getWalletFromAddress,
-  getWalletFromBip39Mnemonic,
+  getWalletFromBip39Seed,
   getWalletFromMnemonic,
   getWalletFromPrivateKey,
   getWalletsFromLedgerAndLoadBalance,
   validateMnemonic,
 } from './auth';
+import { createCardSync } from './cardSync';
 import { TON_BIP39_PATH } from './constants';
 import { signConnectionProof, signDappData, signDappTransfers } from './dapp';
 import {
@@ -37,12 +39,13 @@ import { getIsLedgerAppOpen } from './other';
 import { getTransportSubscription, pollStaking, setupActivePolling, setupInactivePolling } from './polling';
 import * as staking from './staking';
 import { buildOnchainSwapTransfer, submitOnchainSwapTransfer } from './swap';
-import { fetchToken, importToken } from './tokens';
+import { fetchToken, fetchTokenDecimals, importToken } from './tokens';
 import { fetchTransactionById } from './transactionInfo';
 import {
   checkToAddress,
   checkTransactionDraft,
   fetchEstimateDiesel,
+  isProviderPaymentPending,
   submitGasfullTransfer,
   submitGaslessTransfer,
 } from './transfer';
@@ -58,19 +61,21 @@ const notSupported = () => {
 };
 
 const tonSdk: ChainSdk<'ton'> = {
+  createCardSync,
   fetchActivitySlice,
   crosschain: undefined,
   fetchActivityDetails,
   decryptComment,
   normalizeAddress,
   getDefaultDerivation: () => ({ path: TON_BIP39_PATH, index: 0 }),
-  getWalletFromBip39Mnemonic,
+  getWalletFromBip39Seed,
   getWalletFromPrivateKey,
   getWalletFromAddress,
   getWalletsFromLedgerAndLoadBalance,
   setupActivePolling,
   setupInactivePolling,
   getTransportSubscription,
+  fetchTokenDecimals,
   fetchToken,
   importToken,
   checkTransactionDraft,
@@ -102,6 +107,7 @@ const tonSdk: ChainSdk<'ton'> = {
   fetchWalletPermissions: notSupported,
   revokeWalletPermission: notSupported,
   fetchWalletPlugins,
+  isProviderPaymentPending,
   estimatePerpsDepositNetworkFee: notSupported,
   fetchNftByAddress,
   dns: {
@@ -112,6 +118,7 @@ const tonSdk: ChainSdk<'ton'> = {
     submitDnsChangeWallet,
   },
   nativeMnemonic: {
+    checkStoredWallet,
     generateMnemonic,
     validateMnemonic,
     getWalletFromMnemonic,
@@ -137,6 +144,7 @@ if (process.env.NO_EXTRA_FEATURES !== '1') {
     installMfaExtension: mfa.installMfaExtension,
     createRemoveMfaExtensionPayload: mfa.createRemoveMfaExtensionPayload,
     resolveExtensionAddress: mfa.resolveExtensionAddress,
+    fetchWalletExtensionState: mfa.fetchWalletExtensionState,
     fetchMfaRecoveryState: mfa.fetchMfaRecoveryState,
     startOrFinishMfaRecovery: mfa.startOrFinishMfaRecovery,
     cancelMfaRecovery: mfa.cancelMfaRecovery,

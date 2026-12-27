@@ -6,7 +6,7 @@ import { ContentTab } from '../../types';
 
 import { THIRD_PARTY_PROVIDERS_TERMS_VERSION } from '../../../config';
 import { setUiAddons } from '../../../addons';
-import { addActionHandler, setGlobal } from '../../index';
+import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import { INITIAL_STATE } from '../../initialState';
 import { openSection } from '../../reducers';
 import { updatePerpsNavigation } from '../../reducers/perps';
@@ -254,6 +254,7 @@ describe('openFuturesMarket', () => {
       ...INITIAL_STATE,
       isFuturesEnabled: true,
       currentAccountId: ACCOUNT_ID,
+      accounts: { byId: { [ACCOUNT_ID]: { type: 'mnemonic', byChain: {} } } },
       byAccountId: {
         [ACCOUNT_ID]: { perps: { snapshot: { positions: positionAssetId ? [{ assetId: positionAssetId }] : [] } } },
       },
@@ -261,17 +262,23 @@ describe('openFuturesMarket', () => {
 
     return getHandler('openFuturesMarket')(
       isFuturesOpen ? openSection(global, 'futures') : global, {}, { assetId: BTC_ID },
-    )!.perps.navigation;
+    )!;
   }
 
   it('opens a market over the Wallet screen as its own, and inside Futures as one of Futures', () => {
-    expect(openMarket(false)).toEqual({ screen: 'market', assetId: BTC_ID, isOpenedFromWallet: true });
-    expect(openMarket(true)).toEqual({ screen: 'market', assetId: BTC_ID });
+    expect(openMarket(false).perps.navigation)
+      .toEqual({ screen: 'market', assetId: BTC_ID, isOpenedFromWallet: true });
+    expect(openMarket(true).perps.navigation).toEqual({ screen: 'market', assetId: BTC_ID });
   });
 
   it('opens the position of a market where the account holds one', () => {
-    expect(openMarket(true, BTC_ID)).toEqual({ screen: 'position', assetId: BTC_ID });
-    expect(openMarket(true, 'hyperliquid:hl:ETH')).toEqual({ screen: 'market', assetId: BTC_ID });
+    expect(openMarket(true, BTC_ID).perps.navigation).toEqual({ screen: 'position', assetId: BTC_ID });
+    expect(openMarket(true, 'hyperliquid:hl:ETH').perps.navigation).toEqual({ screen: 'market', assetId: BTC_ID });
+  });
+
+  it('remembers the opened market in the current wallet, whatever opened it', () => {
+    expect(openMarket(false).byAccountId[ACCOUNT_ID].recentPerpsAssetIds).toEqual([BTC_ID]);
+    expect(openMarket(true, BTC_ID).byAccountId[ACCOUNT_ID].recentPerpsAssetIds).toEqual([BTC_ID]);
   });
 });
 
@@ -403,5 +410,108 @@ describe('addAccount2', () => {
 
   it('closes Settings when a wallet set without a passcode opens its creation', () => {
     expect(addAccountFromSettings('createAccount', []).closeSettings).toHaveBeenCalled();
+  });
+});
+
+describe('addAccount', () => {
+  async function addAccountFromSelector(method: 'createAccount' | 'importMnemonic') {
+    let store = { ...INITIAL_STATE, authTypes: ['passcode'], isAccountSelectorOpen: true } as GlobalState;
+    (getGlobal as jest.Mock).mockImplementation(() => store);
+    (setGlobal as jest.Mock).mockImplementation((next: GlobalState) => {
+      store = next;
+    });
+
+    const addAccount = getHandler('addAccount') as unknown as (...args: unknown[]) => Promise<void>;
+    await addAccount(store, { addAccount2: jest.fn() }, { method });
+
+    return store;
+  }
+
+  it('ends the loading of the selector that it closes for the import of secret words', async () => {
+    const global = await addAccountFromSelector('importMnemonic');
+
+    expect(global.isAccountSelectorOpen).toBeUndefined();
+    expect(global.accounts?.isLoading).toBeUndefined();
+  });
+
+  it('keeps the selector loading while it creates a wallet', async () => {
+    const global = await addAccountFromSelector('createAccount');
+
+    expect(global.isAccountSelectorOpen).toBe(true);
+    expect(global.accounts?.isLoading).toBe(true);
+  });
+});
+
+describe('showActivityByHash', () => {
+  const TON_MESSAGE_HASH = 'qZ1Ss2rMIRo1q9mz0nYJx1Vb8NPmvDOR2T1lTn9fbXY=';
+  const EVM_HASH = '0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060';
+
+  function buildGlobal(activities: AnyLiteral[], currentAccountId = ACCOUNT_ID) {
+    return {
+      currentAccountId,
+      byAccountId: {
+        [ACCOUNT_ID]: {
+          activities: {
+            byId: Object.fromEntries(activities.map((activity) => [activity.id, activity])),
+            idsMain: activities.map(({ id }) => id),
+          },
+        },
+      },
+    } as unknown as GlobalState;
+  }
+
+  function showActivityByHash(global: GlobalState, actions: AnyLiteral, hash: string) {
+    return getHandler('showActivityByHash')(global, actions, { hash }) as unknown as Promise<void>;
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('opens the newest activity of the trace that the sent message started', async () => {
+    const global = buildGlobal([
+      { id: 'tx2:1', externalMsgHashNorm: TON_MESSAGE_HASH },
+      { id: 'tx2:2', externalMsgHashNorm: TON_MESSAGE_HASH },
+      { id: 'tx1:1', externalMsgHashNorm: 'other' },
+    ]);
+    jest.mocked(getGlobal).mockReturnValue(global);
+    const actions = { showActivityInfo: jest.fn() };
+
+    await showActivityByHash(global, actions, TON_MESSAGE_HASH);
+
+    expect(actions.showActivityInfo).toHaveBeenCalledWith({ id: 'tx2:1' });
+  });
+
+  it('opens the activity of a transaction once the chain reports it', async () => {
+    const global = buildGlobal([{ id: 'older' }]);
+    jest.mocked(getGlobal).mockReturnValue(global);
+    const actions = { showActivityInfo: jest.fn() };
+
+    const opening = showActivityByHash(global, actions, EVM_HASH);
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(actions.showActivityInfo).not.toHaveBeenCalled();
+
+    jest.mocked(getGlobal).mockReturnValue(buildGlobal([{ id: EVM_HASH }, { id: 'older' }]));
+    await jest.advanceTimersByTimeAsync(1000);
+    await opening;
+
+    expect(actions.showActivityInfo).toHaveBeenCalledWith({ id: EVM_HASH });
+  });
+
+  it('opens nothing when another account is current by the time the activity comes', async () => {
+    const global = buildGlobal([]);
+    jest.mocked(getGlobal).mockReturnValue(global);
+    const actions = { showActivityInfo: jest.fn() };
+
+    const opening = showActivityByHash(global, actions, EVM_HASH);
+    jest.mocked(getGlobal).mockReturnValue(buildGlobal([{ id: EVM_HASH }], '1-mainnet'));
+    await jest.advanceTimersByTimeAsync(1000);
+    await opening;
+
+    expect(actions.showActivityInfo).not.toHaveBeenCalled();
   });
 });

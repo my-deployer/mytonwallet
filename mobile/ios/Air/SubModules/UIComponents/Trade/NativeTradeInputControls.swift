@@ -4,16 +4,13 @@ import WalletContext
 /// One retained control tree for Buy/Sell and position orders.
 public final class NativeTradeInputControls: UIView {
     public let continueButton: NativeTradeContinueButton
-    private let keepsFractionsVisible: Bool
-    public var preferredHeight: CGFloat { keepsFractionsVisible ? 112 : 52 }
     private let fractions = UIView()
     private var fractionButtons: [TradePressButton] = []
     private lazy var continuePresence = TradePresenceView(continueButton)
     private lazy var fractionsPresence = TradePresenceView(fractions)
 
-    public init(percentages: [Int], keepsFractionsVisible: Bool = false, accessibilityPrefix: String,
+    public init(percentages: [Int], accessibilityPrefix: String,
                 onFraction: @escaping (Int) -> Void, onContinue: @escaping () -> Void) {
-        self.keepsFractionsVisible = keepsFractionsVisible
         continueButton = NativeTradeContinueButton(action: onContinue)
         super.init(frame: .zero)
         continueButton.button.accessibilityIdentifier = accessibilityPrefix + "_review"
@@ -22,8 +19,7 @@ public final class NativeTradeInputControls: UIView {
         for percentage in percentages {
             let button = TradePressButton(frame: .zero)
             let label = UILabel()
-            label.text = (percentages.contains(where: { $0 < 0 }) && percentage > 0 ? "+" : "")
-                + percentage.formatted(.percent.scale(1).locale(.forNumberFormatters))
+            label.text = percentage.formatted(.percent.scale(1).locale(.forNumberFormatters))
             label.font = WTypography.uiFont(.bodyEmphasized)
             label.textColor = .label
             label.textAlignment = .center
@@ -48,21 +44,20 @@ public final class NativeTradeInputControls: UIView {
         continueButton.update(configuration: configuration, tintColor: tintColor, onRender: onRender, animated: animated)
         fractionButtons.forEach { $0.isEnabled = fractionsEnabled }
         continuePresence.setContentVisible(showsContinue, animated: animated)
-        fractionsPresence.setContentVisible(keepsFractionsVisible || !showsContinue, animated: animated)
+        fractionsPresence.setContentVisible(!showsContinue, animated: animated)
     }
 
     public override func layoutSubviews() {
         super.layoutSubviews()
-        let rowHeight = keepsFractionsVisible ? 52 : bounds.height
-        TradeMotion.place(continuePresence, in: CGRect(x: 0, y: bounds.height - rowHeight, width: bounds.width, height: rowHeight))
-        TradeMotion.place(fractionsPresence, in: CGRect(x: 0, y: 0, width: bounds.width, height: rowHeight))
+        TradeMotion.place(continuePresence, in: bounds)
+        TradeMotion.place(fractionsPresence, in: bounds)
         let count = fractionButtons.count
         guard count > 0 else { return }
         let width = max(0, (bounds.width - CGFloat(count - 1) * 10) / CGFloat(count))
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         for (index, button) in fractionButtons.enumerated() {
             let x = CGFloat(rtl ? count - 1 - index : index) * (width + 10)
-            TradeMotion.place(button, in: CGRect(x: x, y: 0, width: width, height: rowHeight))
+            TradeMotion.place(button, in: CGRect(x: x, y: 0, width: width, height: bounds.height))
         }
     }
 }

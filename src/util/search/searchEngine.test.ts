@@ -1,7 +1,8 @@
-import type { SearchField } from './searchEngine';
+import type { DocumentRank, SearchDocument, SearchField } from './searchEngine';
 
 import {
   getIsLongIdentifierQuery,
+  getIsMultiwordQuery,
   MatchKind,
   normalizeSearchText,
   RelevanceGroup,
@@ -22,16 +23,26 @@ const MATCH_KIND_CASES: [string, SearchField, string, MatchKind][] = [
   ['Cyrillic through transliteration', { kind: 'title', value: 'Toncoin' }, 'тон', MatchKind.PhrasePrefix],
 ];
 
-function makeDocument(id: string, fields: SearchField[], typePriority = 0, balanceValue?: number) {
-  return { id, typePriority, balanceValue, fields, payload: undefined };
+function makeDocument(
+  id: string, fields: SearchField[], priority = 0, preference = 0,
+): SearchDocument<DocumentRank> {
+  return { id, fields, payload: { preferences: [preference], priorities: [priority] } };
 }
 
-function findIds(documents: ReturnType<typeof makeDocument>[], query: string) {
-  return searchDocuments(documents, query).map(({ document }) => document.id);
+function makeTitleDocuments(...titles: string[]) {
+  return titles.map((title) => makeDocument(title, [{ kind: 'title', value: title }]));
+}
+
+function search(documents: SearchDocument<DocumentRank>[], query: string) {
+  return searchDocuments(documents, query, ({ payload }) => payload);
+}
+
+function findIds(documents: SearchDocument<DocumentRank>[], query: string) {
+  return search(documents, query).map(({ document }) => document.id);
 }
 
 it.each(MATCH_KIND_CASES)('matches %s', (_, field, query, matchKind) => {
-  expect(searchDocuments([makeDocument('a', [field])], query)[0]?.matchKind).toBe(matchKind);
+  expect(search([makeDocument('a', [field])], query)[0]?.matchKind).toBe(matchKind);
 });
 
 it('requires two characters for a substring and four for a typo', () => {
@@ -42,7 +53,7 @@ it('requires two characters for a substring and four for a typo', () => {
   expect(findIds(documents, 'dof')).toEqual([]);
 });
 
-it('puts the relevance group and the match kind above the type priority', () => {
+it('puts the relevance group and the match kind above the priorities', () => {
   const documents = [
     makeDocument('word-prefix', [{ kind: 'title', value: 'My Toncoin' }], 1400),
     makeDocument('exact-word', [{ kind: 'title', value: 'My Ton' }], 200),
@@ -52,14 +63,31 @@ it('puts the relevance group and the match kind above the type priority', () => 
   expect(findIds(documents, 'ton')).toEqual(['exact-name', 'exact-word', 'word-prefix']);
 });
 
-it('ranks equal matches by the type priority, then by the balance value', () => {
+it('puts the covered words above the preferences, and the preferences above the match kind', () => {
   const documents = [
-    makeDocument('setting', [{ kind: 'title', value: 'Wallet' }], 700),
-    makeDocument('small-wallet', [{ kind: 'title', value: 'Wallet' }], 1000, 5),
-    makeDocument('large-wallet', [{ kind: 'title', value: 'Wallet' }], 1000, 50),
+    makeDocument('both-words', [{ kind: 'title', value: 'Coin of Ton' }]),
+    makeDocument('preferred-word', [{ kind: 'title', value: 'My Ton' }], 0, 1),
+    makeDocument('exact-word', [{ kind: 'title', value: 'Our Ton' }]),
+    makeDocument('preferred-prefix', [{ kind: 'title', value: 'My Tonic' }], 0, 2),
   ];
 
-  expect(findIds(documents, 'wallet')).toEqual(['large-wallet', 'small-wallet', 'setting']);
+  expect(findIds(documents, 'ton coin')[0]).toBe('both-words');
+  expect(findIds(documents, 'ton')).toEqual(['preferred-prefix', 'preferred-word', 'both-words', 'exact-word']);
+});
+
+it('compares the matched field after the priorities, then the ids by code points', () => {
+  const documents = [
+    makeDocument('alias', [{ kind: 'alias', value: 'Wallet' }], 1),
+    makeDocument('title', [{ kind: 'title', value: 'Wallet' }], 1),
+    makeDocument('url', [{ kind: 'url', value: 'Wallet' }], 2),
+    // A character outside the basic plane goes after `\uFFFD`, while its first UTF-16 unit is smaller
+    makeDocument('😀', [{ kind: 'title', value: 'Wallet' }]),
+    makeDocument('\uFFFD', [{ kind: 'title', value: 'Wallet' }]),
+    makeDocument('a', [{ kind: 'title', value: 'Wallet' }]),
+    makeDocument('B', [{ kind: 'title', value: 'Wallet' }]),
+  ];
+
+  expect(findIds(documents, 'wallet')).toEqual(['url', 'title', 'alias', 'B', 'a', '\uFFFD', '😀']);
 });
 
 it('ranks a multiword query by the covered words and reports full word coverage', () => {
@@ -68,66 +96,113 @@ it('ranks a multiword query by the covered words and reports full word coverage'
     makeDocument('both-words', [{ kind: 'title', value: 'Wallet Main' }]),
   ];
 
-  const hits = searchDocuments(documents, 'main wallet');
+  const hits = search(documents, 'main wallet');
   expect(hits.map(({ document }) => document.id)).toEqual(['both-words', 'one-word']);
   expect(hits.map(({ isEveryWordMatched }) => isEveryWordMatched)).toEqual([true, false]);
 
-  expect(searchDocuments(documents, 'wal main')[0].isEveryWordMatched).toBe(true);
-  expect(searchDocuments(documents, 'llet main')[0].isEveryWordMatched).toBe(false);
+  expect(search(documents, 'wal main')[0].isEveryWordMatched).toBe(true);
+  expect(search(documents, 'llet main')[0].isEveryWordMatched).toBe(false);
 });
 
-it('matches a long unbroken query only with exact identifiers and names', () => {
-  const prefix = ADDRESS.slice(0, 30);
+describe('a long unbroken query', () => {
+  const NAME = 'MyLongTermInvestmentWallet';
+
+  it('finds an exact identifier and no fragment of one', () => {
+    const prefix = ADDRESS.slice(0, 30);
+    const documents = [
+      makeDocument('wallet', [{ kind: 'address', value: ADDRESS, minSubstringLength: 4 }]),
+      makeDocument('note', [{ kind: 'title', value: `Note ${prefix}` }]),
+      makeDocument('domain', [{ kind: 'domain', value: 'averylongwalletdomainname.ton' }]),
+    ];
+
+    expect(findIds(documents, ` ${ADDRESS} `)).toEqual(['wallet']);
+    expect(findIds(documents, prefix)).toEqual([]);
+    expect(findIds(documents, 'AVeryLongWalletDomainName.ton')).toEqual(['domain']);
+    expect(findIds(documents, 'averylongwallet')).toEqual([]);
+  });
+
+  it('finds by its title or the start of it only a document that allows this', () => {
+    const wallet = { ...makeDocument('wallet', [{ kind: 'title', value: NAME }]), isFoundByLongTitle: true };
+    const documents = [wallet, makeDocument('token', [{ kind: 'title', value: NAME }])];
+
+    for (let length = 24; length <= NAME.length; length++) {
+      expect(findIds(documents, NAME.slice(0, length))).toEqual(['wallet']);
+    }
+
+    expect(findIds(documents, NAME.slice(0, 23))).toEqual(['token', 'wallet']);
+  });
+
+  it('finds no title that contains it after its start', () => {
+    const documents = [
+      { ...makeDocument('note', [{ kind: 'title', value: `Saved ${ADDRESS} copy` }]), isFoundByLongTitle: true },
+    ];
+
+    expect(findIds(documents, ADDRESS)).toEqual([]);
+  });
+});
+
+it('finds a word with one edit even while another document matches it without edits', () => {
+  expect(findIds(makeTitleDocuments('Wallet', 'Xallet Tools'), 'xallet')).toEqual(['Xallet Tools', 'Wallet']);
+});
+
+it('takes one insertion, deletion or substitution for one edit, and a transposition for two', () => {
+  const documents = makeTitleDocuments('Bitcoin');
+
+  expect(findIds(documents, 'bitcon')).toEqual(['Bitcoin']);
+  expect(findIds(documents, 'bitcoiin')).toEqual(['Bitcoin']);
+  expect(findIds(documents, 'xitcoin')).toEqual(['Bitcoin']);
+  expect(findIds(documents, 'bitocin')).toEqual([]);
+});
+
+it('counts code points rather than UTF-16 units', () => {
+  // Mathematical letters are folded to Latin ones, so the letters here are of a script outside the basic plane
+  const [a, b, c, d, e] = Array.from('𐐨𐐩𐐪𐐫𐐬');
+
+  expect(findIds(makeTitleDocuments(`${a}${b}${c}${d}`), `${a}${b}${c}${e}`)).toHaveLength(1);
+  expect(findIds(makeTitleDocuments(`${a}${b}${c}`), `${a}${b}${e}`)).toEqual([]);
+  expect(findIds(makeTitleDocuments(`${a}${b}${c}`), b)).toEqual([]);
+  expect(getIsLongIdentifierQuery(a.repeat(23))).toBe(false);
+  expect(getIsLongIdentifierQuery(a.repeat(24))).toBe(true);
+});
+
+it.each([
+  ['майкрософт', 'Maykrosoft'],
+  ['щука', 'Shchuka'],
+  ['Їжак', 'yizhak'],
+  ['жизнь', 'zhizn'],
+  ['объём', 'obem'],
+  ['ўсё', 'use'],
+  ['хлеб цапля чай шум этюд яхта', 'khleb tsaplya chay shum etyud yakhta'],
+  // The letters of a decomposed `й` are composed first
+  ['и\u0306од', 'yod'],
+])('gives %s and %s the same strength in both directions', (cyrillic, latin) => {
+  expect(search(makeTitleDocuments(latin), cyrillic)[0]?.matchKind).toBe(MatchKind.ExactPhrase);
+  expect(search(makeTitleDocuments(cyrillic), latin)[0]?.matchKind).toBe(MatchKind.ExactPhrase);
+});
+
+it('finds a text domain by its words, and any other one only in full', () => {
   const documents = [
-    makeDocument('wallet', [{ kind: 'address', value: ADDRESS, minSubstringLength: 4 }]),
-    makeDocument('note', [{ kind: 'title', value: `Note ${prefix}` }]),
-    makeDocument('domain', [{ kind: 'domain', value: 'averylongwalletdomainname.ton' }]),
+    makeDocument('wallet', [{ kind: 'domain', value: 'alice.ton', isText: true }]),
+    makeDocument('app', [{ kind: 'domain', value: 'alice.com' }]),
   ];
 
-  expect(findIds(documents, ` ${ADDRESS} `)).toEqual(['wallet']);
-  expect(findIds(documents, prefix)).toEqual([]);
-  expect(findIds(documents, 'AVeryLongWalletDomainName.ton')).toEqual(['domain']);
-  expect(findIds(documents, 'averylongwallet')).toEqual([]);
+  expect(findIds(documents, 'ali')).toEqual(['wallet']);
+  expect(findIds(documents, 'alice.com')).toEqual(['app', 'wallet']);
+  expect(search(documents, 'alice.ton')[0].group).toBe(RelevanceGroup.ExactIdentifier);
 });
 
-it('finds a long name typed in full', () => {
-  const documents = [
-    makeDocument('wallet', [{ kind: 'title', value: 'MyLongTermInvestmentWallet' }]),
-    makeDocument('token', [{ kind: 'title', value: 'Coin' }, { kind: 'alias', value: 'MyLongTermInvestmentToken' }]),
-    makeDocument('app', [{ kind: 'keyword', value: 'MyLongTermInvestmentWallet' }]),
-  ];
-
-  expect(searchDocuments(documents, 'MyLongTermInvestmentWallet')).toMatchObject([
-    { document: { id: 'wallet' }, matchKind: MatchKind.ExactPhrase, group: RelevanceGroup.ExactName },
-  ]);
-  expect(findIds(documents, 'mylongterminvestmenttoken')).toEqual(['token']);
-});
-
-it('keeps a long name found while it is typed', () => {
-  const name = 'MyLongTermInvestmentWallet';
-  const documents = [makeDocument('wallet', [{ kind: 'title', value: name }])];
-
-  for (let length = 24; length < name.length; length++) {
-    expect(searchDocuments(documents, name.slice(0, length))).toMatchObject([
-      { document: { id: 'wallet' }, matchKind: MatchKind.PhrasePrefix, group: RelevanceGroup.Phrase },
-    ]);
-  }
-});
-
-it('matches a long unbroken query with no name that contains it after its start', () => {
-  const documents = [
-    makeDocument('note', [{ kind: 'title', value: `Saved ${ADDRESS} copy` }]),
-    makeDocument('alias', [{ kind: 'alias', value: `Old${ADDRESS}` }]),
-  ];
-
-  expect(findIds(documents, ADDRESS)).toEqual([]);
+it('takes for a multiword query only words with whitespace between them', () => {
+  expect(getIsMultiwordQuery('foo bar')).toBe(true);
+  expect(getIsMultiwordQuery(' foo-bar ')).toBe(false);
+  expect(getIsMultiwordQuery('foo-bar !')).toBe(false);
+  expect(getIsMultiwordQuery('!!! ???')).toBe(false);
 });
 
 it('matches the tugrik sign of Tether tickers as a T', () => {
   const documents = [makeDocument('usdt', [{ kind: 'symbol', value: 'USD₮' }])];
 
   expect(normalizeSearchText('USD₮')).toBe('usdt');
-  expect(searchDocuments(documents, 'usdt')[0]?.matchKind).toBe(MatchKind.ExactPhrase);
+  expect(search(documents, 'usdt')[0]?.matchKind).toBe(MatchKind.ExactPhrase);
 });
 
 it('tells whether a query is a long identifier', () => {
@@ -143,7 +218,7 @@ it('puts keyword and description matches into the weakest group', () => {
     makeDocument('substring', [{ kind: 'title', value: 'Restaked' }]),
   ];
 
-  const hits = searchDocuments(documents, 'stake');
+  const hits = search(documents, 'stake');
   expect(hits.map(({ document }) => document.id)).toEqual(['substring', 'description', 'keyword']);
   expect(hits.map(({ group }) => group)).toEqual([RelevanceGroup.Partial, RelevanceGroup.Weak, RelevanceGroup.Weak]);
 });
@@ -157,7 +232,7 @@ it('matches an address fragment from four characters when the field allows it', 
     makeDocument('token', [{ kind: 'address', value: 'EQAbcdEF34' }]),
   ];
 
-  const [hit] = searchDocuments(documents, 'bcde');
+  const [hit] = search(documents, 'bcde');
   expect(findIds(documents, 'bcde')).toEqual(['wallet']);
   expect(hit).toMatchObject({ matchKind: MatchKind.Substring, fieldKind: 'address', isEveryWordMatched: false });
   expect(findIds(documents, 'bcd')).toEqual([]);

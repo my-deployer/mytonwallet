@@ -45,7 +45,7 @@ public struct ApiFuturesActivity: BaseActivity, Codable, Equatable, Hashable, Se
     public let direction: String
     /// A deposit goes `pending`, `deposited`, `executed`; a withdrawal `executed`, `withdrawPending`, `withdrawn`
     public let stage: String
-    /// Only on a deposit: `bridge` burns USDC on Arbitrum through CCTP, `nearIntents` swaps an origin asset
+    /// Only on a deposit: `bridge` burns USDC on Arbitrum through CCTP, `nearIntents` and `relay` swap an origin asset
     public let source: String?
     public let deposit: Deposit?
     public let withdrawal: Withdrawal?
@@ -53,6 +53,7 @@ public struct ApiFuturesActivity: BaseActivity, Codable, Equatable, Hashable, Se
     public struct PositionOperation: Codable, Equatable, Hashable, Sendable {
         /// `open`, `increase`, `reduce`, `close`, `leverage` or `liquidate`
         public let kind: String
+        public var isMarginTopUp: Bool?
         public let positionId: String
         /// Catalogue id of the market
         public let assetId: String
@@ -119,6 +120,7 @@ public extension ApiFuturesActivity {
         case "increase": lang("$futures_operation_increase")
         case "reduce": lang("$futures_operation_reduce")
         case "close": lang("$futures_operation_close")
+        case "leverage" where operation?.isMarginTopUp == true: lang(status == "completed" ? "Margin Added" : "Add Margin")
         case "leverage": lang("$futures_operation_leverage")
         case "liquidate": lang("Position Liquidated")
         default: lang(direction == "deposit" ? "Futures Deposit" : "Futures Withdrawal")
@@ -131,18 +133,6 @@ public extension ApiFuturesActivity.PositionOperation {
     /// has not loaded
     var assetTicker: String {
         assetId.split(separator: ":").last.map(String.init) ?? assetId
-    }
-
-    /// The market, the leverage and the side, as in "BTC 5x Long"
-    func positionLabel(symbol: String?) -> String {
-        let ticker = symbol ?? assetTicker
-        guard let positionSide = ApiPerpsPositionSide(rawValue: side) else { return ticker }
-        let direction = lang(positionSide == .long ? "Long" : "Short")
-        guard let leverage, leverage > 0 else { return ticker + " " + direction }
-        return ticker + " " + L10n.perpsLeverageDirection(
-            leverage: leverage.formatted(.number.locale(.forNumberFormatters)),
-            direction: direction
-        )
     }
 }
 
@@ -173,6 +163,7 @@ public extension ApiFuturesActivity {
         }
         return ApiPerpsFill(
             activityId: getParsedTxId(id: id).hash,
+            assetId: operation.assetId,
             leverage: operation.leverage,
             deposit: fillDeposit,
             withdrawal: fillWithdrawal,

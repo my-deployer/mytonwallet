@@ -78,7 +78,10 @@ class AccountIconView(context: Context, val usage: Usage) : FrameLayout(context)
 
     private var accountId: String? = null
 
-    fun config(account: MAccount, useTelegramAvatar: Boolean = ApplicationContextHolder.isGramApp) {
+    fun config(
+        account: MAccount,
+        useTelegramAvatar: Boolean = ApplicationContextHolder.isGramWallet
+    ) {
         val avatarUrl = account.telegramAvatarUrl
             ?.takeIf {
                 useTelegramAvatar &&

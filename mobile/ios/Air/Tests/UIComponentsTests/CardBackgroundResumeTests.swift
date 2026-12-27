@@ -9,9 +9,9 @@ final class CardBackgroundResumeTests: XCTestCase {
         window.rootViewController = UIViewController(); window.isHidden = false
         defer { window.isHidden = true }
         let host = try XCTUnwrap(window.rootViewController?.view)
-        let background = MwCardBackgroundView(); background.frame = host.bounds
+        let background = WalletCardBackgroundView(); background.frame = host.bounds
         host.addSubview(background)
-        var surface = CardSurfaceConfiguration.gramWallet; surface.motion = .gramDefault
+        var surface = CardSurfaceConfiguration.gramwallet; surface.motion = .gramwalletDefault
         background.configure(nft: nil, isAnimationEnabled: true, isShineEnabled: true,
                              surface: surface, retainPausedRenderer: true)
         background.layoutIfNeeded()
@@ -47,22 +47,22 @@ final class CardBackgroundResumeTests: XCTestCase {
         return try XCTUnwrap(cgImage.dataProvider?.data) as Data
     }
 
-    func testCarouselResumeKeepsFirstGramFrameThenBlendsToLiveLight() async throws {
+    func testCarouselResumeKeepsFirstGramWalletFrameThenBlendsToLiveLight() async throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 232))
         window.rootViewController = UIViewController()
         window.isHidden = false
         defer { window.isHidden = true }
         let host = try XCTUnwrap(window.rootViewController?.view)
-        var surface = CardSurfaceConfiguration.gramWallet
-        surface.motion = .gramDefault
+        var surface = CardSurfaceConfiguration.gramwallet
+        surface.motion = .gramwalletDefault
         let renderer = try XCTUnwrap(CardBackgroundMetalView(
-            image: CardDefaultBackground.artwork(.gramWallet).image, seed: nil, defaultArtwork: .gramWallet))
+            image: CardDefaultBackground.artwork(.gramwallet).image, seed: nil, defaultArtwork: .gramwallet))
         renderer.frame = host.bounds
         host.addSubview(renderer)
         var old = CardSurfaceLight(borderTilt: CGPoint(x: 0.7, y: -0.4))
-        old.gramReflection = .init(rotation: 1.1)
+        old.gramwalletReflection = .init(rotation: 1.1)
         var next = CardSurfaceLight(borderTilt: CGPoint(x: -0.6, y: 0.3))
-        next.gramReflection = .init(rotation: -0.8)
+        next.gramwalletReflection = .init(rotation: -0.8)
         renderer.configure(animateBackground: false, shine: true, light: old, surface: surface)
         let before = try await snapshot(renderer)
         renderer.setLight(CardSurfaceLight())
@@ -71,7 +71,7 @@ final class CardBackgroundResumeTests: XCTestCase {
         renderer.configure(animateBackground: false, shine: true, light: next, surface: surface, animateResume: true)
         renderer.draw()
         let first = try await snapshot(renderer)
-        XCTAssertEqual(first, before, "The first frame after snapping must be the frozen Gram reflection, including its stars")
+        XCTAssertEqual(first, before, "The first frame after snapping must be the frozen Gram Wallet reflection, including its stars")
         renderer.configure(animateBackground: false, shine: true, light: next, surface: surface, animateResume: true)
         renderer.draw()
         try await Task.sleep(for: .milliseconds(120))
@@ -97,7 +97,7 @@ final class CardBackgroundResumeTests: XCTestCase {
         window.rootViewController = UIViewController()
         window.isHidden = false
         let host = try XCTUnwrap(window.rootViewController?.view)
-        let background = MwCardBackgroundView()
+        let background = WalletCardBackgroundView()
         background.frame = host.bounds
         host.addSubview(background)
         var light = CardSurfaceLight()
@@ -113,7 +113,7 @@ final class CardBackgroundResumeTests: XCTestCase {
         NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
         interaction.input = .sweep
         interaction.setActive(true)
-        background.configure(nft: nil, isAnimationEnabled: true, isShineEnabled: true, surface: .gramWallet)
+        background.configure(nft: nil, isAnimationEnabled: true, isShineEnabled: true, surface: .gramwallet)
         background.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(250))
         let metal = try XCTUnwrap(background.subviews.flatMap(\.subviews).compactMap { $0 as? CardBackgroundMetalView }.first)
@@ -144,9 +144,9 @@ final class CardBackgroundResumeTests: XCTestCase {
         window.isHidden = false
         defer { window.isHidden = true }
         let host = try XCTUnwrap(window.rootViewController?.view)
-        var circular = CardSurfaceConfiguration.myWallet
+        var circular = CardSurfaceConfiguration.mywallet
         circular.touchSpotEnabled = true
-        for surface in [CardSurfaceConfiguration.myWallet, .gramWallet, circular] {
+        for surface in [CardSurfaceConfiguration.mywallet, .gramwallet, circular] {
             let image = CardDefaultBackground.artwork(surface.defaultArtwork).image
             var clock = CardBackgroundAnimationClock()
             clock.advance(by: 17, press: 0.8, activity: 1)

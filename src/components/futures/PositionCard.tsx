@@ -1,14 +1,16 @@
 import React, { memo, useMemo } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
-import type { ApiPerpsAccountPosition, ApiPerpsFill, ApiPerpsMarketAsset } from '../../api/types';
+import type {
+  ApiPerpsAccountPosition, ApiPerpsFill, ApiPerpsLiveContext, ApiPerpsMarketAsset,
+} from '../../api/types';
 import type { PerpsCurrency } from '../../global/types';
 
-import { Big } from '../../lib/big.js';
 import { getPerpsFillKey } from '../../global/helpers/perps';
 import {
   getIsPerpsRegionReason,
   getIsPerpsWalletSwitchReason,
+  isPerpsPositionAtRisk,
   isPerpsSnapshotStale,
   isPerpsTradeDisabledBy,
   selectCurrentAccountPerps,
@@ -21,20 +23,23 @@ import {
   selectPerpsTradeBlockReason,
 } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
-import { formatPercent, MISSING_VALUE } from '../../util/formatNumber';
+import { isolateLtr } from '../../util/stringFormat';
 import { buildPerpsToken } from './helpers/buildPerpsSections';
 import {
-  convertPerpsMoney,
   formatLeverageDirection,
-  formatPerpsMoney,
+  formatPerpsAssetValue,
   formatPerpsMoneyRounded,
+  formatPerpsPrice,
   formatPerpsQuantity,
-  formatPerpsRoundedNumber,
+  formatPerpsReturnPercent,
+  formatPerpsShownPnl,
   formatPerpsSignedMoneyRounded,
   getPerpsCoinSymbol,
   getPerpsCurrencySymbol,
+  getPerpsEquityParts,
   getPerpsErrorText,
-  getPerpsRatioPercent,
+  getPerpsInvestedHint,
+  getPerpsShownPnl,
   getPerpsValueTone,
 } from './helpers/formatPerps';
 import { buildPositionChartAnnotations, mergeAccountFills } from './helpers/perpsActivity';
@@ -45,11 +50,13 @@ import { useDeviceScreen } from '../../hooks/useDeviceScreen';
 import useHideBottomBar from '../../hooks/useHideBottomBar';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
+import usePerpsLiveAsset from './hooks/usePerpsLiveAsset';
 import usePerpsStaleness from './hooks/usePerpsStaleness';
 
 import OperationBanners from '../common/OperationBanners';
 import TokenIcon from '../common/TokenIcon';
 import TradeNotice from '../swap/TradeNotice';
+import AnimatedCounter from '../ui/AnimatedCounter';
 import SensitiveData from '../ui/SensitiveData';
 import Skeleton from '../ui/Skeleton';
 import ActionButton from './ActionButton';
@@ -58,6 +65,7 @@ import MarketActivity from './activity/MarketActivity';
 import Chart from './Chart';
 import DataStatusRow from './DataStatusRow';
 import DetailRow from './DetailRow';
+import OnboardingButton from './OnboardingButton';
 import PerpsInfo from './PerpsInfo';
 import Screen from './Screen';
 import { WalletStatusCard } from './StatusCard';
@@ -72,7 +80,9 @@ interface OwnProps {
 }
 
 interface StateProps {
-  asset?: ApiPerpsMarketAsset;
+  catalogueAsset?: ApiPerpsMarketAsset;
+  /** The live data the price stream has for the market */
+  liveContext?: ApiPerpsLiveContext;
   /** The mark price of the market's detail or of the catalogue, whichever loaded later */
   markPrice?: string;
   description?: string;
@@ -93,7 +103,8 @@ interface StateProps {
 function PositionCard({
   assetId,
   isActive,
-  asset,
+  catalogueAsset,
+  liveContext,
   markPrice,
   description,
   position,
@@ -112,18 +123,21 @@ function PositionCard({
   const { startPerpsTrade } = getActions();
   const lang = useLang();
   const { isPortrait } = useDeviceScreen();
+  const asset = usePerpsLiveAsset(catalogueAsset, liveContext);
 
   // The header keeps naming the position after it closes or gets liquidated
   const renderedPosition = useCurrentOrPrev(position, true);
   const isClosed = isSnapshotLoaded && !position;
   const symbol = asset?.symbol ?? getPerpsCoinSymbol(renderedPosition?.raw.coin ?? '');
   const token = useMemo(() => asset && buildPerpsToken(asset), [asset]);
-  const isEditDisabled = isClosed || isPerpsTradeDisabledBy(editBlockReason);
+  const isEditDisabled = isClosed || position?.raw.leverage.type === 'cross' || isPerpsTradeDisabledBy(editBlockReason);
   const isCloseDisabled = isClosed || isPerpsTradeDisabledBy(closeBlockReason);
   const isWalletSwitchRequired = getIsPerpsWalletSwitchReason(closeBlockReason);
-  const editLockReason = getIsPerpsRegionReason(editBlockReason) ? getPerpsErrorText(lang, editBlockReason) : undefined;
+  const editLockReason = getIsPerpsRegionReason(editBlockReason)
+    ? getPerpsErrorText(lang, currency, editBlockReason)
+    : undefined;
   const closeLockReason = getIsPerpsRegionReason(closeBlockReason)
-    ? getPerpsErrorText(lang, closeBlockReason)
+    ? getPerpsErrorText(lang, currency, closeBlockReason)
     : undefined;
   const isStale = usePerpsStaleness(isSnapshotStale, isSnapshotLoaded);
   const amountsClassName = buildClassName(futuresStyles.dimmable, isStale && futuresStyles.stale);
@@ -171,14 +185,15 @@ function PositionCard({
     />
   ));
 
-  // A closed position keeps its last metrics, while its value is gone
+  // A closed position keeps its last metrics, while its value is gone. The value reads as the balance on the wallet
+  // card: up to two fraction digits, cut down.
   function renderSummary(shownPosition: ApiPerpsAccountPosition) {
-    const [wholePart, fractionPart] = isClosed
-      ? [MISSING_VALUE]
-      : formatPerpsRoundedNumber(convertPerpsMoney(shownPosition.equity, currency), currency).split('.');
-    const currencySymbol = getPerpsCurrencySymbol(currency);
-    const pnl = shownPosition.raw.unrealizedPnl;
-    const pnlPercent = getPerpsRatioPercent(shownPosition.returnOnEquity);
+    const { prefix, wholePart, fractionPart, suffix } = getPerpsEquityParts(
+      isClosed ? undefined : shownPosition.equity, currency,
+    );
+    // As the value less Invested, so the three add up on screen
+    const pnl = getPerpsShownPnl(shownPosition.equity, shownPosition.collateral, currency);
+    const pnlPercent = formatPerpsReturnPercent(shownPosition.returnOnEquity);
     const pnlTone = getPerpsValueTone(pnl);
 
     return (
@@ -195,13 +210,15 @@ function PositionCard({
           {...PERPS_AMOUNT_MASK}
           className={buildClassName(styles.amount, 'rounded-font', amountsClassName)}
         >
-          {!isClosed && currencySymbol.length === 1 && <span className={styles.amountCurrency}>{currencySymbol}</span>}
-          {wholePart}
-          {fractionPart && <span className={styles.amountFraction}>.{fractionPart}</span>}
-          {/* A symbol longer than one letter, such as "BTC", follows the amount, as on the wallet card */}
-          {!isClosed && currencySymbol.length > 1 && (
-            <span className={styles.amountFraction}>&nbsp;{currencySymbol}</span>
+          {prefix && <span className={styles.amountCurrency}>{prefix}</span>}
+          <AnimatedCounter text={wholePart} />
+          {fractionPart && (
+            <span className={styles.amountFraction}>
+              <AnimatedCounter text={`.${fractionPart}`} />
+            </span>
           )}
+          {/* A symbol that the currency writes after the amount, as "₽" or "BTC", follows it, as in the trade review */}
+          {suffix && <span className={styles.amountFraction}>&thinsp;{suffix}</span>}
         </SensitiveData>
 
         {pnlTone && (
@@ -215,8 +232,9 @@ function PositionCard({
             concealedClassName={styles.concealed}
           >
             {pnlTone === 'positive' ? '↑' : '↓'}&thinsp;
-            {pnlPercent !== undefined && `${formatPercent(Math.abs(pnlPercent))} · `}
-            {formatPerpsMoneyRounded(Big(pnl).abs().toString(), currency)}
+            {pnlPercent !== undefined && <AnimatedCounter text={pnlPercent} />}
+            {pnlPercent !== undefined && ' · '}
+            <AnimatedCounter text={formatPerpsShownPnl(pnl, currency, true)} />
           </SensitiveData>
         )}
       </div>
@@ -226,36 +244,14 @@ function PositionCard({
   function renderDetails(shownPosition: ApiPerpsAccountPosition) {
     const { raw } = shownPosition;
     const fundingTone = getPerpsValueTone(shownPosition.funding);
+    const funding = formatPerpsSignedMoneyRounded(shownPosition.funding, currency, 'funding');
 
     return (
       <div className={futuresStyles.card}>
         <DetailRow
           label={lang('Invested')}
-          hint={lang('$perps_invested_hint')}
-          value={renderSensitiveValue('invested', formatPerpsMoneyRounded(shownPosition.collateral, currency))}
-          className={styles.detailsRow}
-          labelClassName={styles.detailsLabel}
-          valueClassName={amountsClassName}
-        />
-        <DetailRow
-          label={lang('Entry Price')}
-          hint={lang('$perps_entry_price_hint')}
-          value={formatPerpsMoney(raw.entryPx ?? undefined, currency)}
-          className={styles.detailsRow}
-          labelClassName={styles.detailsLabel}
-          valueClassName={amountsClassName}
-        />
-        <DetailRow
-          label={lang('Current Price')}
-          hint={lang('$perps_current_price_hint')}
-          value={formatPerpsMoney(markPrice, currency)}
-          className={styles.detailsRow}
-          labelClassName={styles.detailsLabel}
-        />
-        <DetailRow
-          label={lang('Liquidation Price')}
-          hint={lang('$perps_liquidation_price_hint')}
-          value={formatPerpsMoney(raw.liquidationPx ?? undefined, currency)}
+          hint={getPerpsInvestedHint(lang, currency)}
+          value={renderSensitiveValue('invested', formatPerpsAssetValue(shownPosition.collateral, currency))}
           className={styles.detailsRow}
           labelClassName={styles.detailsLabel}
           valueClassName={amountsClassName}
@@ -268,11 +264,36 @@ function PositionCard({
           labelClassName={styles.detailsLabel}
           valueClassName={amountsClassName}
         />
+        <DetailRow
+          label={lang('Entry Price')}
+          hint={lang('$perps_entry_price_hint')}
+          value={<AnimatedCounter text={formatPerpsPrice(raw.entryPx ?? undefined, currency, asset?.szDecimals)} />}
+          className={styles.detailsRow}
+          labelClassName={styles.detailsLabel}
+          valueClassName={amountsClassName}
+        />
+        <DetailRow
+          label={lang('Current Price')}
+          hint={lang('$perps_current_price_hint')}
+          value={<AnimatedCounter text={formatPerpsPrice(markPrice, currency, asset?.szDecimals)} />}
+          className={styles.detailsRow}
+          labelClassName={styles.detailsLabel}
+        />
+        <DetailRow
+          label={lang('Liquidation Price')}
+          hint={lang('$perps_liquidation_price_hint')}
+          value={
+            <AnimatedCounter text={formatPerpsPrice(raw.liquidationPx ?? undefined, currency, asset?.szDecimals)} />
+          }
+          className={styles.detailsRow}
+          labelClassName={styles.detailsLabel}
+          valueClassName={amountsClassName}
+        />
         {/* A positive value is funding the position received */}
         <DetailRow
           label={lang('Funding Payments')}
           hint={lang('$perps_funding_payments_hint')}
-          value={renderSensitiveValue('funding', formatPerpsSignedMoneyRounded(shownPosition.funding, currency))}
+          value={renderSensitiveValue('funding', funding)}
           className={styles.detailsRow}
           labelClassName={styles.detailsLabel}
           valueClassName={buildClassName(fundingTone && styles[fundingTone], amountsClassName)}
@@ -281,13 +302,15 @@ function PositionCard({
     );
   }
 
-  // The value and the coins of the position, as in "₽2,345 · 0.00047 BTC". When the base currency is the coin of
+  // The value and the coins of the position, as in "$2,345 · 0.00047 BTC". When the base currency is the coin of
   // the market, as BTC for the BTC market, both would read almost the same, so only the coins show.
   function formatPositionSize(shownPosition: ApiPerpsAccountPosition) {
-    const quantity = formatPerpsQuantity(symbol, shownPosition.size);
+    const quantity = formatPerpsQuantity(symbol, shownPosition.size, asset?.context.markPx);
     if (getPerpsCurrencySymbol(currency) === symbol) return quantity;
 
-    return `${formatPerpsMoneyRounded(shownPosition.raw.positionValue, currency)} · ${quantity}`;
+    const value = formatPerpsMoneyRounded(shownPosition.raw.positionValue, currency);
+    // The left-to-right mark keeps the two numbers from swapping around the dot in Arabic and Persian
+    return `${value}\u200E · ${quantity}`;
   }
 
   // Prices stay visible, since they do not tell how much the account holds
@@ -299,7 +322,7 @@ function PositionCard({
         seed={`${assetId}:${name}`}
         align="right"
       >
-        {value}
+        <AnimatedCounter text={value} />
       </SensitiveData>
     );
   }
@@ -308,7 +331,7 @@ function PositionCard({
     if (!hasActions) return undefined;
 
     return (
-      <>
+      <div className={buildClassName(futuresStyles.inlineActions, styles.actions)}>
         <ActionButton
           kind="secondary"
           label={lang('Edit Position')}
@@ -324,7 +347,7 @@ function PositionCard({
           lockReason={isClosed ? undefined : closeLockReason}
           onClick={handleCloseClick}
         />
-      </>
+      </div>
     );
   }
 
@@ -337,7 +360,7 @@ function PositionCard({
     >
       {renderedPosition && renderSummary(renderedPosition)}
 
-      {!isPortrait && hasActions && <div className={futuresStyles.inlineActions}>{renderActions()}</div>}
+      {!isPortrait && renderActions()}
 
       <OperationBanners assetId={assetId} className={futuresStyles.tradeBlockNotice} />
 
@@ -354,7 +377,7 @@ function PositionCard({
               <DataStatusRow className={futuresStyles.tradeBlockNotice} />
             ) : (
               <TradeNotice
-                message={getPerpsErrorText(lang, editBlockReason)}
+                message={getPerpsErrorText(lang, currency, editBlockReason)}
                 className={futuresStyles.tradeBlockNotice}
               />
             )
@@ -362,13 +385,15 @@ function PositionCard({
         </>
       )}
 
-      {position?.isNearLiquidation && (
+      {position && isPerpsPositionAtRisk(position, liveContext, isSnapshotStale) && (
         <TradeNotice
           isWarning
           title={lang('Liquidation Risk')}
           message={lang('$perps_near_liquidation', {
             asset: symbol,
-            price: formatPerpsMoney(position.raw.liquidationPx ?? undefined, currency),
+            price: isolateLtr(
+              lang, formatPerpsPrice(position.raw.liquidationPx ?? undefined, currency, asset?.szDecimals),
+            ),
           })}
           className={futuresStyles.tradeBlockNotice}
         />
@@ -394,6 +419,8 @@ function PositionCard({
         />
       </div>
 
+      {/* Above the activity, which loads older trades as the screen scrolls, so it never ends */}
+      {asset && <OnboardingButton />}
       <MarketActivity assetId={assetId} isActive={isActive} />
     </Screen>
   );
@@ -407,14 +434,16 @@ export default memo(withGlobal<OwnProps>((global, { assetId }): StateProps => {
   // for that withdrawal.
   const closeBlockReason = selectPerpsTradeBlockReason(global, assetId, 'close');
   const asset = selectPerpsMarketAsset(global, assetId);
+  const liveContext = global.perps.liveContextById?.[assetId];
   const detail = accountPerps?.marketDetailById?.[assetId];
   // The screen polls the detail every 20 seconds and the catalogue refreshes once a minute at most, but a detail kept
   // from an earlier visit or after a failed refresh is the older one
   const isDetailNewer = (detail?.history?.fetchedAt ?? 0) > (global.perps.market?.assetsFetchedAt ?? 0);
 
   return {
-    asset,
-    markPrice: (isDetailNewer ? detail?.asset : asset)?.context.markPx,
+    catalogueAsset: asset,
+    liveContext,
+    markPrice: liveContext?.markPx ?? (isDetailNewer ? detail?.asset : asset)?.context.markPx,
     description: selectPerpsAssetDescription(global, assetId),
     position: selectCurrentAccountPerpsPosition(global, assetId),
     accountFills: accountPerps?.history?.fills,

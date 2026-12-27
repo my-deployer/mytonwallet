@@ -590,6 +590,7 @@ function SettingsWalletVariants({
               containerClassName={styles.passwordFormWithHeaderOffset}
               placeholder={lang('Enter your current password')}
               submitLabel={lang('Continue')}
+              hasSticker
               noAutoConfirm
               // Listing the variants reads the secret, and creating the one that was picked reads
               // it again

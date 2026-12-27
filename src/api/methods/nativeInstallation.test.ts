@@ -43,8 +43,13 @@ function calls(method: string) {
 beforeEach(() => {
   jest.useFakeTimers();
   items = pending;
-  Object.assign(airWindow, { airBridge: { nativeCallCallbacks: {} }, androidApp: { nativeCall: native },
-    webkit: undefined });
+  Object.assign(airWindow, { airBridge: { nativeCallCallbacks: {} }, webkit: undefined, androidApp: {
+    postMessage: (message: string) => {
+      const [header, ...payload] = message.split('\n');
+      const [, number, method, arg0] = JSON.parse(header) as unknown[];
+      native(number, method, arg0, payload.length ? payload.join('\n') : JSON.parse('null'));
+    },
+  } });
   native.mockReset().mockImplementation((number, method) => {
     airWindow.airBridge.nativeCallCallbacks[number]({ ok: true,
       result: method === 'airInstallationGetPending' ? items : true });

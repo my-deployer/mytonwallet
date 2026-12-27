@@ -20,8 +20,20 @@ it.each(['PerpsQuoteExpired', 'PerpsOperationPending', 'PerpsUnsupportedAccount'
   },
 );
 
-it('fails an uncertain withdrawal instead of blocking the account', () => {
-  expect(getPerpsOperationAfterSubmissionError(OPERATION, 'Worker disconnected', true).state).toBe('failed');
+it('keeps an uncertain withdrawal distinct from a refusal', () => {
+  expect(getPerpsOperationAfterSubmissionError(OPERATION, 'Worker disconnected', true).state).toBe('unknown');
+});
+
+it('keeps a sent order running after a lost reply, so it holds the next one', () => {
+  const sent = { ...OPERATION, kind: 'open', stage: 'trade', activityId: 'activity-1' } as const;
+  expect(getPerpsOperationAfterSubmissionError(sent, 'Worker disconnected', false)).toEqual(sent);
+});
+
+it('keeps the filled trade when the worker disconnects during the withdrawal', () => {
+  const filled = { ...OPERATION, state: 'completed', stage: 'withdrawal' } as const;
+  expect(getPerpsOperationAfterSubmissionError(filled, 'Worker disconnected', false)).toMatchObject({
+    state: 'unknown', stage: 'withdrawal', orderId: 123,
+  });
 });
 
 it.each(['disabled', 'quota'])('rejects a submission when its journal cannot persist (%s)', (failure) => {

@@ -152,24 +152,24 @@ class AppearancePaletteView(context: Context, private val showUnlockButton: Bool
 
     private var accountId: String? = null
     val nftsByColorIndex = mutableMapOf<Int, MutableList<ApiNft>>()
-    fun updatePaletteView(accountId: String, mwNfts: List<ApiNft>?) {
+    fun updatePaletteView(accountId: String, mywalletCardNfts: List<ApiNft>?) {
         this.accountId = accountId
-        if (mwNfts == null) {
+        if (mywalletCardNfts == null) {
             paletteItemViews.forEach { item ->
                 item.configure(AppearancePaletteItemView.State.LOADING)
             }
             return
         }
-        var pendingExtractions = mwNfts.size
+        var pendingExtractions = mywalletCardNfts.size
 
         nftsByColorIndex.clear()
 
-        if (mwNfts.isEmpty()) {
+        if (mywalletCardNfts.isEmpty()) {
             reloadViews()
             return
         }
 
-        mwNfts.forEach { nft ->
+        mywalletCardNfts.forEach { nft ->
             ImagePaletteHelpers.extractPaletteFromNft(nft) { colorIndex ->
                 colorIndex?.let {
                     nftsByColorIndex.getOrPut(it) { mutableListOf() }.add(nft)

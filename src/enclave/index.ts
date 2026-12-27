@@ -1,4 +1,3 @@
-import type * as EnclaveApi from './enclave';
 import type * as LegacyMigrationApi from './legacyMigration';
 
 import directEnclave from './providers/direct/connector';
@@ -15,7 +14,6 @@ export {
 } from './legacy';
 export { getTokenAuthType } from './enclave';
 
-const enclave: typeof EnclaveApi = directEnclave;
 const legacyAuth: typeof LegacyMigrationApi = legacyMigration;
 
-export { enclave, legacyAuth };
+export { directEnclave as enclave, legacyAuth };

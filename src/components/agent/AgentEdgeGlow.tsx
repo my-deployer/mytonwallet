@@ -7,6 +7,7 @@ import type { AnimationLevel } from '../../global/types';
 import { ANIMATION_LEVEL_MIN } from '../../config';
 import { forceMutation } from '../../lib/fasterdom/fasterdom';
 import buildClassName from '../../util/buildClassName';
+import { getIsSquircle } from '../../util/clipCornerRadius';
 import { createAgentEdgeGlowRenderer, MOTION_PERIOD } from './helpers/agentEdgeGlowRenderer';
 import { getIsDarkTheme } from './helpers/agentGlowPalette';
 
@@ -70,9 +71,11 @@ function AgentEdgeGlow({ isActive, animationLevel }: OwnProps) {
     // the glow is never drawn stretched from the size it had.
     const fit = () => {
       const { width, height } = root.getBoundingClientRect();
-      const radius = parseFloat(getComputedStyle(root).borderTopLeftRadius) || 0;
+      const style = getComputedStyle(root);
+      const radius = parseFloat(style.borderTopLeftRadius) || 0;
+      const isSquircle = getIsSquircle(style);
       forceMutation(() => {
-        renderer.resize(width, height, radius);
+        renderer.resize(width, height, radius, isSquircle);
         render(performance.now());
       }, canvas);
     };

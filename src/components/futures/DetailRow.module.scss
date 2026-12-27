@@ -43,8 +43,16 @@
 // The old value comes first in the reading direction, so the arrow turns with it
 .change {
   display: flex;
+  flex-wrap: inherit;
   gap: 0.25rem;
   align-items: center;
+  justify-content: inherit;
+}
+
+// The flex items of `.change` don't inherit `unicode-bidi` of `.value`
+.prevValue,
+.newValue {
+  unicode-bidi: plaintext;
 }
 
 .prevValue {

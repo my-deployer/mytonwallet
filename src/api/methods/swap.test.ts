@@ -41,6 +41,7 @@ jest.mock('../chains', () => ({
       submitGaslessTransfer: jest.fn(),
     },
     ton: {
+      normalizeAddress: (address: string) => address,
       checkTransactionDraft: jest.fn(),
       resolveSwapNeedsBatch: jest.fn((_accountId: string, needsApprove?: boolean) => !!needsApprove),
       submitGasfullTransfer: jest.fn(),
@@ -227,6 +228,45 @@ describe('swap estimate hints', () => {
     }), { isAllowBadRequest: true, onHeaders: expect.any(Function) });
   });
 
+  describe('ownership proof for the tester-only debug', () => {
+    const request = { from: 'ton:native', to: TON_USDT_MAINNET.tokenId, fromAmount: '1' };
+    const response = { error: 'Pair not found' };
+    const plainOptions = { isAllowBadRequest: true, onHeaders: expect.any(Function) };
+
+    function storeTonWallet(wallet: Record<string, string>) {
+      fetchStoredAccount.mockResolvedValue({ byChain: { ton: { version: 'W5', address: 'ton-owner', ...wallet } } });
+    }
+
+    beforeEach(() => {
+      callBackendPost.mockResolvedValue(response);
+    });
+
+    it('sends the stored backend auth token with the history address from one storage read', async () => {
+      storeTonWallet({ authToken: 'signature', publicKey: 'public-key' });
+
+      expect(await swapEstimate('account-mainnet', request)).toBe(response);
+      expect(fetchStoredAccount).toHaveBeenCalledTimes(1);
+      expect(getStoredBackendAuthToken).not.toHaveBeenCalled();
+      expect(callBackendPost).toHaveBeenCalledWith('/swap/estimate', expect.objectContaining({
+        historyAddress: 'ton-owner',
+      }), { ...plainOptions, authToken: 'signature:public-key' });
+    });
+
+    it('still quotes without a token when none is stored', async () => {
+      storeTonWallet({});
+
+      expect(await swapEstimate('account-mainnet', request)).toBe(response);
+      expect(callBackendPost.mock.calls[0][2]).toStrictEqual(plainOptions);
+    });
+
+    it('sends no token when the account has no TON wallet', async () => {
+      fetchStoredAccount.mockResolvedValue({ byChain: {} });
+
+      await swapEstimate('account-mainnet', request);
+      expect(callBackendPost.mock.calls[0][2]).toStrictEqual(plainOptions);
+    });
+  });
+
   it('sets dex needsBatch from the chain sdk', async () => {
     const resolveSwapNeedsBatch = chains.base.resolveSwapNeedsBatch;
     resolveSwapNeedsBatch.mockResolvedValueOnce(true);
@@ -407,8 +447,69 @@ describe('swap estimate hints', () => {
       expect(await swapEstimate('account-mainnet', request)).toMatchObject({ networkFee: '0.0000072' });
     });
 
-    it.each(['lifi', 'layerzero'] as const)('keeps the fee a %s quote carries', async (dexRouterLabel) => {
-      callBackendPost.mockResolvedValue({ ...response, dexRouterLabel, vtNativeFeeBudget: '0.001' });
+    describe('of a LI.FI quote', () => {
+      const lifiResponse = { ...response, dexRouterLabel: 'lifi' as const, dieselStatus: 'not-requested' as const };
+
+      beforeEach(() => {
+        chains.base.estimateSwapNativeFee.mockResolvedValue(21_600_000_000_000n);
+      });
+
+      it('covers the gas ceiling of a native sale', async () => {
+        callBackendPost.mockResolvedValue({
+          ...lifiResponse, from: 'base:native', to: response.from, needsApprove: false,
+        });
+        getSwapItemTokenId.mockImplementation((id: string) => (
+          id === 'base:native' ? getChainConfig('base').nativeToken.tokenId : BASE_USDC_MAINNET.tokenId
+        ));
+
+        expect(await swapEstimate('account-mainnet', request)).toMatchObject({
+          networkFee: '0.0000216', realNetworkFee: '0.0000072',
+        });
+        expect(chains.base.estimateSwapNativeFee).toHaveBeenCalledWith('account-mainnet', {
+          quotedFee: 7_200_000_000_000n, tokenAddress: undefined, needsApprove: false, needsBatch: false,
+        });
+      });
+
+      it.each([
+        ['with an approval as the batch it is sent in', true, BASE_USDC_MAINNET.tokenAddress],
+        ['without an approval as the plain call it is sent as', false, undefined],
+      ])('prices a token sale %s', async (_, needsApprove, tokenAddress) => {
+        callBackendPost.mockResolvedValue({ ...lifiResponse, needsApprove });
+
+        expect(await swapEstimate('account-mainnet', request)).toMatchObject({ networkFee: '0.0000216' });
+        expect(chains.base.estimateSwapNativeFee).toHaveBeenCalledWith('account-mainnet', {
+          quotedFee: 7_200_000_000_000n, tokenAddress, needsApprove, needsBatch: needsApprove,
+        });
+      });
+
+      it('prices the approval of a wrapped native coin sold for the native one', async () => {
+        const wethAddress = '0x4200000000000000000000000000000000000006';
+        const wethId = `base:${wethAddress}`;
+        const weth = { ...BASE_USDC_MAINNET, symbol: 'WETH', tokenAddress: wethAddress, tokenId: wethId };
+        getTokensCache().byTokenId[wethId] = weth as never;
+        getSwapItemTokenId.mockImplementation((id: string) => (
+          id === response.from ? wethId : getChainConfig('base').nativeToken.tokenId
+        ));
+        callBackendPost.mockResolvedValue(lifiResponse);
+
+        await swapEstimate('account-mainnet', request);
+
+        expect(chains.base.estimateSwapNativeFee).toHaveBeenCalledWith('account-mainnet', expect.objectContaining({
+          tokenAddress: wethAddress, needsBatch: true,
+        }));
+        delete getTokensCache().byTokenId[wethId];
+      });
+
+      it.each(['not-available', undefined])('keeps the fee when the diesel status is %s', async (dieselStatus) => {
+        callBackendPost.mockResolvedValue({ ...lifiResponse, dieselStatus });
+
+        expect(await swapEstimate('account-mainnet', request)).toMatchObject({ networkFee: '0.0000072' });
+        expect(chains.base.estimateSwapNativeFee).not.toHaveBeenCalled();
+      });
+    });
+
+    it('keeps the fee a LayerZero quote carries', async () => {
+      callBackendPost.mockResolvedValue({ ...response, dexRouterLabel: 'layerzero', vtNativeFeeBudget: '0.001' });
       getSwapItemTokenId.mockImplementation((id: string) => (
         id === response.from ? BASE_USDC_MAINNET.tokenId : ARBITRUM_USDC_MAINNET.tokenId
       ));
@@ -492,6 +593,23 @@ describe('swapCexCreateTransaction', () => {
       }), { authToken: 'backend-auth-token' });
     },
   );
+
+  it('shows the new swap with the assets of its source chain when the backend names them by address', async () => {
+    const onUpdate = jest.fn();
+    initSwap(onUpdate);
+    fetchStoredAccount.mockResolvedValue({
+      byChain: { ton: { address: historyAddress }, ethereum: { address: ethereumAddress } },
+    });
+    const swap = fixtures.nearIntentsBackend.swapRowVersions[0];
+    // An older wire names the sold token by its bare address, here one of no token the wallet lists
+    const address = '0x1111111111111111111111111111111111111111';
+    callBackendPost.mockResolvedValue({ route: 'cex', swap: { ...swap, from: address } });
+
+    await swapCexCreateTransaction('selected-mainnet', 'enclave-token', { ...request, cexLabel: 'near-intents' });
+
+    const [update] = onUpdate.mock.calls.find(([{ type }]) => type === 'newActivities')!;
+    expect(update.activities[0].from).toBe(`ethereum:${address}`);
+  });
 
   it('returns a manual deposit address without sending a source address when the account has none', async () => {
     fetchStoredAccount.mockResolvedValue({
@@ -591,6 +709,27 @@ describe('swapCexSubmit', () => {
       error: 'InsufficientBalance',
       swapId: 'swap-id',
     });
+  });
+
+  it('leaves the order of a route hop as it is when its deposit signed nothing for want of the key', async () => {
+    chains.base.submitGasfullTransfer.mockResolvedValue({ error: 'InvalidPassword' });
+    chains.base.submitGasfullTransfer.mockRejectedValueOnce(new Error('Failed to export the private key'));
+    const transferOptions = {
+      accountId: '0-mainnet',
+      enclaveToken: 'enclave-token',
+      toAddress: '0xdeposit',
+      amount: 1n,
+      fee: 1n,
+    } as unknown as ApiSubmitGasfullTransferOptions;
+    const isOrderKept = (failure: unknown) => /InvalidPassword|private key/.test(String(failure));
+
+    await expect(swapCexSubmit('base' as ApiChain, transferOptions, 'swap-id', undefined, undefined, isOrderKept))
+      .rejects.toThrow('Failed to export the private key');
+    expect(await swapCexSubmit('base' as ApiChain, transferOptions, 'swap-id', undefined, undefined, isOrderKept))
+      .toEqual({ error: 'InvalidPassword' });
+
+    // Nothing failed the swap at the backend: the route sends to the same order once the key is read again
+    expect(patchSwapItem).not.toHaveBeenCalled();
   });
 
   it('patches CEX history with frontend error when the deposit transfer throws', async () => {
@@ -1209,7 +1348,8 @@ describe('fetchSwaps', () => {
       type: 'perps_deposit',
       extra: {
         perpsDeposit: {
-          backendSwapId: '4242', swapId: 'a16d2003', depositAddress: '0xDepositAddress', status: 'pending',
+          backendSwapId: '4242', swapId: 'a16d2003', depositAddress: '0xDepositAddress', source: 'nearIntents',
+          status: 'pending',
         },
       },
     };
@@ -1232,6 +1372,31 @@ describe('fetchSwaps', () => {
       expect(visible(result.patch.upsert)).toEqual([credited]);
       expect(result.patch.upsert.filter(({ shouldHide }) => shouldHide).map(({ id, status }) => [id, status]))
         .toEqual([['4242::backend-swap', 'completed']]);
+    });
+
+    it('keeps a standalone deposit pending after chain confirmation until the exchange settles it', async () => {
+      const payment = {
+        swapId: 'payment-completed', depositAddress: 'vault', depositMemo: 'memo', source: 'nearIntents',
+        status: 'pending',
+      };
+      const transfer = { ...deposit, extra: { perpsDeposit: payment } };
+      const refresh = () => fetchSwaps('0-mainnet', [], [transfer] as never);
+      callBackendPost.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ status: 'pending' });
+      expect((await refresh()).patch.upsert).toEqual([]);
+      expect((await refresh()).patch.upsert).toEqual([]);
+      // The same deposit is asked again after `pending`
+      for (const status of ['completed', 'failed', 'refunded']) {
+        payment.swapId = `payment-${status}`;
+        callBackendPost.mockResolvedValueOnce({ status });
+        expect((await refresh()).patch.upsert).toEqual([{
+          ...transfer, status: status === 'completed' ? 'completed' : 'failed',
+          extra: { perpsDeposit: { ...payment, status } },
+        }]);
+      }
+      expect(callBackendPost).toHaveBeenLastCalledWith('/perps/balance/deposit/status', {
+        correlationId: payment.swapId, depositAddress: payment.depositAddress, depositMemo: payment.depositMemo,
+        fundingSource: 'nearIntents',
+      });
     });
 
     it('ends the deposit by the swap its transfer names, when the backend never learned of that transfer', async () => {

@@ -14,11 +14,14 @@ struct LedgerSelectWalletsView: View {
     
     var body: some View {
         WithPerceptionTracking {
-            @Perception.Bindable var model = model
             InsetList {
                 InsetSection {
-                    ForEach($model.discoveredWallets, id: \.id) { $discoveredWallet in
-                        WalletRow(discoveredWallet: $discoveredWallet)
+                    ForEach(model.discoveredWallets) { discoveredWallet in
+                        WalletRow(
+                            discoveredWallet: discoveredWallet,
+                            isChecked: discoveredWallet.status == .selected,
+                            onTap: { model.toggleWallet(id: discoveredWallet.id) }
+                        )
                     }
                     InsetButtonCell(horizontalPadding: 0, verticalPadding: 0, action: onLoadMore) {
                         HStack(spacing: 0) {
@@ -49,6 +52,7 @@ struct LedgerSelectWalletsView: View {
                 }
                 .buttonStyle(.airPrimary)
                 .disabled(!model.canContinue)
+                .accessibilityIdentifier("ledger_wallets_continue")
                 .animation(.smooth(duration: 0.3), value: model.canContinue)
                 .padding(.horizontal, 32)
                 .padding(.vertical, 32)
@@ -67,7 +71,7 @@ struct LedgerSelectWalletsView: View {
         Task {
             do {
                 continueLoading = true
-                try await model.finalizeImport()
+                try await model.finalize()
             } catch {
                 continueLoading = false
                 AppActions.showError(error: error)
@@ -79,7 +83,9 @@ struct LedgerSelectWalletsView: View {
 
 private struct WalletRow: View {
     
-    @Binding var discoveredWallet: LedgerAddAccountModel.DiscoveredWallet
+    var discoveredWallet: LedgerAddAccountModel.DiscoveredWallet
+    var isChecked: Bool
+    var onTap: () -> Void
     
     var body: some View {
         InsetButtonCell(horizontalPadding: 0, verticalPadding: 12, action: onTap) {
@@ -88,34 +94,31 @@ private struct WalletRow: View {
                 .foregroundStyle(.tint)
                 .tint(.accentColor)
         }
-        .allowsHitTesting(discoveredWallet.status != .alreadyImported)
-        .opacity(discoveredWallet.status != .alreadyImported ? 1 : 0.4)
         .onTapGesture {
             onTap()
         }
+        .accessibilityAddTraits(isChecked ? .isSelected : [])
+        .accessibilityIdentifier("ledger_wallets_row")
     }
     
     var content: some View {
         HStack(spacing: 0) {
-            Checkmark(isOn: discoveredWallet.status != .available)
+            Checkmark(isOn: isChecked)
                 .padding(.horizontal, 20)
             VStack(alignment: .leading, spacing: 0) {
-                let title = if let name = discoveredWallet.displayName {
-                    name
-                } else {
-                    formatStartEndAddress(discoveredWallet.address)
-                }
-                Text(title)
-                    .textStyle(
-                        .calloutEmphasized,
-                        content: discoveredWallet.displayName == nil ? .technical : .default
-                    )
-                if discoveredWallet.displayName != nil {
-                    Text("\(formatStartEndAddress(discoveredWallet.address))")
-                        .foregroundStyle(.secondary)
-                        .font14h18()
-                        .textStyle(.supporting, content: .technical)
-                        .fixedSize()
+                HStack(spacing: 4) {
+                    Text(formatStartEndAddress(discoveredWallet.address))
+                        .textStyle(.calloutEmphasized, content: .technical)
+                    // As the subwallets show their derivations
+                    if let addressType = discoveredWallet.addressType {
+                        Text(addressType)
+                            .textStyle(.badge, content: .technical)
+                            .tracking(0.066)
+                            .foregroundStyle(Color.air.secondaryLabel)
+                            .frame(height: 14)
+                            .padding(.horizontal, 3)
+                            .background(Color.air.groupedBackground, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -130,13 +133,4 @@ private struct WalletRow: View {
         .foregroundStyle(Color.primary)
     }
     
-    func onTap() {
-        withAnimation(.spring) {
-            if discoveredWallet.status == .available {
-                discoveredWallet.status = .selected
-            } else if discoveredWallet.status == .selected {
-                discoveredWallet.status = .available
-            }
-        }
-    }
 }

@@ -145,6 +145,7 @@ class TokenSelectorCell(context: Context) :
             toBottom(bottomLeftLabel, 11f)
             toStart(bottomLeftLabel, 68f)
             endToStart(bottomLeftLabel, rightContainer, 4f)
+            constrainedWidth(bottomLeftLabel.id, true)
             setHorizontalBias(bottomLeftLabel.id, 0f)
         }
         setOnClickListener {

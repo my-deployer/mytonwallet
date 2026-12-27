@@ -10,14 +10,21 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.core.animation.doOnEnd
+import androidx.core.view.isGone
+import androidx.core.view.updateLayoutParams
+import io.mywallet.app_air.uicomponents.commonViews.toast.ToastChevron
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.glass.GlassFlavor
 import io.mywallet.app_air.uicomponents.glass.GlassProviders
 import io.mywallet.app_air.uicomponents.glass.WGlassView
 import io.mywallet.app_air.uicomponents.helpers.WFont
+import io.mywallet.app_air.uicomponents.image.Content
+import io.mywallet.app_air.uicomponents.image.WCustomImageView
 import io.mywallet.app_air.uicomponents.widgets.WLabel
+import io.mywallet.app_air.uicomponents.widgets.WProtectedView
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.walletbasecontext.theme.WColor
@@ -26,31 +33,49 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * The capsule at the top of the window that follows one operation: its status ring, its title, and what is
- * happening now or, once it completes, what it was about. A swipe up puts it away; a tap opens what it follows.
+ * The toast at the bottom of the window that tells how one operation ended, or that it waits for the user, on the dark
+ * glass of iOS's overlay toast: its status, its title in bold, and what it was about or, once it failed, where its funds
+ * are, or, while it waits, what it waits for, with a chevron at the end of these two. A swipe down puts it away; a tap
+ * opens the operation.
  */
 @SuppressLint("ViewConstructor")
 class OperationToastView(
     context: Context,
     private val onTap: () -> Unit,
     private val onSwipeAway: () -> Unit,
-    private val onDragChanged: (isDragging: Boolean) -> Unit
+    private val onDragChanged: (isDragging: Boolean) -> Unit,
+    // What it shows now, read again once amounts are hidden or shown
+    private val currentData: () -> OperationDisplayData?
 ) : LinearLayout(context),
-    WThemedView {
-    private val statusView = OperationStatusView(context, 22)
+    WThemedView,
+    WProtectedView {
+    // In its phase's color, as iOS's toast draws the check, the cross and the exclamation mark
+    private val statusView = OperationStatusView(context, STATUS_SIZE)
+
+    // In place of the status once a Futures order or withdrawal went through, as large as the picture of the toast after
+    // a confirmation
+    private val tokenView = WCustomImageView(context).apply { isGone = true }
+    private val statusSlot = FrameLayout(context).apply {
+        addView(statusView, FrameLayout.LayoutParams(STATUS_SIZE.dp, STATUS_SIZE.dp))
+        addView(tokenView, FrameLayout.LayoutParams(TOKEN_SIZE.dp, TOKEN_SIZE.dp, Gravity.CENTER))
+    }
+
+    private val chevron = ToastChevron.makeView(context)
+
+    // Whether it shows the token in place of the status, which a toggle of hidden amounts keeps
+    private var showsToken = false
     private val titleLabel = WLabel(context).apply {
-        setStyle(15f, WFont.Medium)
+        setStyle(TEXT_SIZE, WFont.Bold)
         setSingleLine()
         ellipsize = TextUtils.TruncateAt.END
     }
     private val lineLabel = WLabel(context).apply {
-        setStyle(13f)
+        setStyle(TEXT_SIZE)
         setSingleLine()
         ellipsize = TextUtils.TruncateAt.END
     }
     private val textColumn = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        // Wrapping, so a longer line widens the toast rather than shortening inside the old width
         addView(titleLabel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         addView(lineLabel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
     }
@@ -62,7 +87,7 @@ class OperationToastView(
     private var resizeFromHeight = 0
     private var resizeFraction = 1f
 
-    /** The widest the toast grows before its lines shorten */
+    /** The widest the toast grows; it takes all the width it has up to this */
     var maxWidth = Int.MAX_VALUE
     private var data: OperationDisplayData? = null
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -73,12 +98,26 @@ class OperationToastView(
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(14.dp, VERTICAL_PADDING.dp, 20.dp, VERTICAL_PADDING.dp)
-        addView(statusView, LayoutParams(22.dp, 22.dp))
+        minimumHeight = MINIMUM_HEIGHT.dp
+        // The status stands in the middle of the first 50 dp and the text starts after them, as the icon and the text
+        // of the app's toast
+        setPaddingRelative(
+            STATUS_INSET.dp,
+            VERTICAL_PADDING.dp,
+            ToastChevron.TRAILING_INSET_DP.dp,
+            VERTICAL_PADDING.dp
+        )
+        addView(statusSlot, LayoutParams(STATUS_SIZE.dp, STATUS_SIZE.dp))
         addView(
             textColumn,
+            LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = STATUS_INSET.dp
+            }
+        )
+        addView(
+            chevron,
             LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                marginStart = 10.dp
+                marginStart = ToastChevron.SPACING_DP.dp
             }
         )
         isClickable = true
@@ -86,13 +125,16 @@ class OperationToastView(
     }
 
     /**
-     * The second line says what is happening, and once the operation completes, what it was about. Animated, as on
-     * iOS, changed lines cross-fade and the toast springs to its new size.
+     * The second line says what a completed operation was about, where the funds of a failed one are, and what one that
+     * waits for the user waits for; one that may have gone through reads as its banner does, as while it ran with where
+     * to look. Animated, as on iOS, changed lines cross-fade and the toast springs to its new size. When [showsToken],
+     * one that went through shows the token it was about in place of its status.
      */
-    fun configure(data: OperationDisplayData, animated: Boolean) {
+    fun configure(data: OperationDisplayData, animated: Boolean, showsToken: Boolean = false) {
         val previous = this.data
         if (data == previous) return
         this.data = data
+        this.showsToken = showsToken
         val line =
             if (data.phase == OperationDisplayData.Phase.COMPLETED) data.subtitle else data.status
         val isAnimated = animated && previous != null && isLaidOut && isOperationMotionAllowed
@@ -106,7 +148,27 @@ class OperationToastView(
             titleLabel.text = data.title
             lineLabel.text = line
         }
-        statusView.configure(data.phase, data.progress, isAnimated)
+        statusView.configure(data.shownPhase, data.progress, isAnimated)
+        val isDone = data.phase == OperationDisplayData.Phase.COMPLETED
+        val token = data.image?.takeIf { showsToken && isDone }
+        token?.let { tokenView.set(Content.ofIcon(it)) }
+        tokenView.isGone = token == null
+        statusView.isGone = token != null
+        val slotSize = (if (token == null) STATUS_SIZE else TOKEN_SIZE).dp
+        statusSlot.updateLayoutParams<LayoutParams> {
+            width = slotSize
+            height = slotSize
+        }
+        // Only a toast of something that went wrong, may have, or needs the user points on
+        val hasChevron = data.phase == OperationDisplayData.Phase.FAILED ||
+            data.phase == OperationDisplayData.Phase.NEEDS_ACTION || data.isOutcomeUnknown
+        chevron.isGone = !hasChevron
+        setPaddingRelative(
+            paddingStart,
+            paddingTop,
+            if (hasChevron) ToastChevron.TRAILING_INSET_DP.dp else END_INSET.dp,
+            paddingBottom
+        )
         contentDescription = listOf(data.title, line).joinToString(", ")
         updateTheme()
     }
@@ -144,7 +206,7 @@ class OperationToastView(
         } else {
             minOf(available, maxWidth)
         }
-        super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), heightMeasureSpec)
+        super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightMeasureSpec)
         if (resizeAnimator == null) return
         // The lines are measured for the new size, and the toast's outline clips them on the way
         setMeasuredDimension(
@@ -159,7 +221,7 @@ class OperationToastView(
             glassView = WGlassView.attachTo(
                 this,
                 CORNER_RADIUS.dp.toFloat(),
-                GlassProviders.legacy(WColor.SearchFieldBackground, shadow = true),
+                GlassProviders.overlayToast(),
                 null,
                 flavor = GlassFlavor.FROSTED
             ).apply { liquidGlass = false }
@@ -176,7 +238,7 @@ class OperationToastView(
         super.onDetachedFromWindow()
     }
 
-    // Accessibility opens what the toast follows through here, as a tap does
+    // Accessibility opens the operation through here, as a tap does
     override fun performClick(): Boolean {
         super.performClick()
         onTap()
@@ -198,8 +260,8 @@ class OperationToastView(
                     isDragging = true
                     onDragChanged(true)
                 }
-                // Down only gives a little
-                if (isDragging) translationY = if (delta < 0) delta else delta * 0.2f
+                // Up only gives a little
+                if (isDragging) translationY = if (delta > 0) delta else delta * 0.2f
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -211,7 +273,7 @@ class OperationToastView(
                 if (isDragging) {
                     isDragging = false
                     onDragChanged(false)
-                    if (translationY < -SWIPE_DISTANCE.dp || velocity < -SWIPE_VELOCITY.dp) {
+                    if (translationY > SWIPE_DISTANCE.dp || velocity > SWIPE_VELOCITY.dp) {
                         onSwipeAway()
                     } else {
                         animate().translationY(0f).setInterpolator(SpringInterpolator(0.75))
@@ -225,17 +287,29 @@ class OperationToastView(
         return true
     }
 
+    override fun updateProtectedView() {
+        currentData()?.let { configure(it, animated = false, showsToken) }
+    }
+
     override fun updateTheme() {
-        titleLabel.setTextColor(WColor.PrimaryText.color)
-        lineLabel.setTextColor(WColor.SecondaryText.color)
+        titleLabel.setTextColor(WColor.White.color)
+        lineLabel.setTextColor(WColor.White.color)
         statusView.updateColors()
         setBackgroundColor(Color.TRANSPARENT, CORNER_RADIUS.dp.toFloat(), clipToBounds = true)
         glassView?.updateTheme()
     }
 
     companion object {
-        const val VERTICAL_PADDING = 11
-        const val CORNER_RADIUS = 30
+        const val VERTICAL_PADDING = 8
+        const val CORNER_RADIUS = 25
+        private const val MINIMUM_HEIGHT = 50
+        private const val STATUS_SIZE = 22
+        private const val TOKEN_SIZE = 26
+        private const val STATUS_INSET = (50 - STATUS_SIZE) / 2
+
+        // The room at the end without the chevron, as on the toast after a confirmation
+        private const val END_INSET = 24
+        private const val TEXT_SIZE = 14f
         private const val SWIPE_DISTANCE = 24
         private const val SWIPE_VELOCITY = 400
         private const val RESIZE_MS = 400L

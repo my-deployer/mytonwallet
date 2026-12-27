@@ -1,0 +1,85 @@
+.background {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+// The polygons of the Receive header artwork in the page's colors, blurred into a soft gradient
+.mesh {
+  position: absolute;
+  inset: 0;
+
+  overflow: visible;
+
+  width: 100%;
+  height: 100%;
+
+  filter: blur(6.25rem);
+}
+
+.drifting {
+  animation: drift 14s ease-in-out infinite alternate;
+}
+
+// The scene sits above the copy, centered in the space the copy leaves under the close button
+.area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+// The pattern may reach a little above the scene's space, but never under the copy
+.patternClip {
+  pointer-events: none;
+  position: absolute;
+  inset: -1.3125rem 0 0;
+  overflow: hidden;
+}
+
+.patternArea {
+  position: absolute;
+  inset: 1.3125rem 0 0;
+}
+
+// The scene is drawn for a 402 px screen and scaled to the real one
+.stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  transform: translate(var(--story-x, 0), var(--story-y, 0)) scale(var(--story-scale, 1));
+
+  width: 25.125rem;
+}
+
+.patternIcon {
+  position: absolute;
+}
+
+.patternFlow {
+  position: absolute;
+  inset: 0;
+}
+
+.paused {
+  animation-play-state: paused;
+}
+
+@keyframes drift {
+  to {
+    transform: translate(-1.125rem, 0.875rem) scale(1.04);
+  }
+}
+
+.stageContent {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+}
+
+// The scene is the story's content, which the window fades out over the background before it turns into the button the
+// stories close into
+.sceneStage {
+  opacity: var(--story-content-opacity, 1);
+}

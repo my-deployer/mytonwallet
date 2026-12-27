@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { createRequire } = require('module');
 
-const REQUIRED_APP_FILES = ['My Wallet.exe', path.join('resources', 'elevate.exe')];
+const ELEVATE_FILE = path.join('resources', 'elevate.exe');
 
 function listExecutables(dir) {
   return fs.readdirSync(dir, { recursive: true })
@@ -34,8 +34,11 @@ async function main() {
   if (!(await check(nearMiss, installer))) throw new Error(`Accepted the installer for a near-miss publisher ${nearMiss.join(' | ')}`);
   if (!(await check(publisherNames, path.join(appDir, 'ffmpeg.dll')))) throw new Error('Accepted the unsigned ffmpeg.dll');
 
-  const missing = REQUIRED_APP_FILES.filter((name) => !fs.existsSync(path.join(appDir, name)));
-  if (missing.length) throw new Error(`The installer carries no ${missing.join(', ')}`);
+  // The app executable is named after the build's `productName`, which production and staging do not share
+  if (!fs.readdirSync(appDir).some((name) => name.toLowerCase().endsWith('.exe'))) {
+    throw new Error('The installer carries no app executable');
+  }
+  if (!fs.existsSync(path.join(appDir, ELEVATE_FILE))) throw new Error(`The installer carries no ${ELEVATE_FILE}`);
   const fromInstaller = listExecutables(installerDir);
   if (!fromInstaller.length) throw new Error('No executable (the uninstaller) unpacked from the installer');
 

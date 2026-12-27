@@ -35,6 +35,7 @@ function MfaPassword({ isActive, error, onAuthorize, onCancel, onClose }: OwnPro
         error={error}
         submitLabel={lang('Connect')}
         cancelLabel={lang('Cancel')}
+        hasSticker
         noAutoConfirm
         onAuthorize={onAuthorize}
         onCancel={onCancel}

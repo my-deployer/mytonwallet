@@ -11,6 +11,7 @@ export type EnclaveErrorCode =
   | 'passcode_cooldown'
   | 'session_expired'
   | 'unknown_token'
+  | 'wrong_auth'
   | 'master_key_missing'
   | 'secret_missing';
 
@@ -35,6 +36,7 @@ const ENCLAVE_ERROR_CODES: ReadonlySet<string> = new Set(Object.keys({
   passcode_cooldown: true,
   session_expired: true,
   unknown_token: true,
+  wrong_auth: true,
   master_key_missing: true,
   secret_missing: true,
 } satisfies Record<EnclaveErrorCode, true>));

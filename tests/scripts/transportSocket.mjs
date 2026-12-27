@@ -65,11 +65,12 @@ export function acceptWebSocket(req, socket, head, { onText, onBinary = () => un
 /**
  * Relays a transport socket of the app to the backend. Each text the app or the backend sends passes through
  * `rewriteAppText` or `rewriteBackendText`, which give the texts to send on in its place: none drops it. With
- * `shouldDropAppBinary`, the binary frames of the app are dropped. Returns a function that closes both sides.
+ * `shouldDropAppBinary`, the binary frames of the app are dropped. `onClose` hears once which side closed first,
+ * `'app'` or `'backend'`. Returns a function that closes both sides.
  */
 export function relayTransportSocket(req, socket, head, {
   target, rewriteAppText = (text) => [text], rewriteBackendText = (text) => [text], onError = () => undefined,
-  shouldDropAppBinary = false,
+  shouldDropAppBinary = false, onClose = () => undefined,
 }) {
   const url = new URL(req.url, target);
   url.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:';
@@ -79,6 +80,7 @@ export function relayTransportSocket(req, socket, head, {
   backend.binaryType = 'arraybuffer';
   // What the app sends before the backend socket opens waits for it, in order
   const queued = [];
+  let closedBy;
 
   const app = acceptWebSocket(req, socket, head, {
     onText: (text) => {
@@ -93,6 +95,8 @@ export function relayTransportSocket(req, socket, head, {
       else queued.push(data);
     },
     onClose: () => {
+      closedBy ??= 'app';
+      onClose(closedBy);
       if (backend.readyState === WebSocket.CONNECTING || backend.readyState === WebSocket.OPEN) backend.close();
     },
   });
@@ -112,7 +116,10 @@ export function relayTransportSocket(req, socket, head, {
     for (const text of rewriteBackendText(data)) app.sendText(text);
   };
   backend.onerror = (event) => onError(event.error ?? new Error(event.message ?? 'Backend socket error'));
-  backend.onclose = () => app.close();
+  backend.onclose = () => {
+    closedBy ??= 'backend';
+    app.close();
+  };
 
   return () => {
     app.close();

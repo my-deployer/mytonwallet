@@ -274,9 +274,7 @@ class CellHeaderSendRequest(context: Context) :
         this.update = update
         this.onShowUnverifiedSourceWarning = onShowUnverifiedSourceWarning
 
-        update.dapp.iconUrl?.let { iconUrl ->
-            dappIconView.set(Content.ofUrl(iconUrl))
-        } ?: dappIconView.clear()
+        dappIconView.set(Content.ofDapp(update.dapp.iconUrl))
 
         updateContent()
     }

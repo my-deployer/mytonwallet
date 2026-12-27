@@ -102,6 +102,48 @@ enum AgentStreamedCharacterAppearance {
         let violet: [NSNumber]
     }
 
+    /// The attributes of a character of text in `ownColor` drawn on its own, as a field's text is, `age` seconds after
+    /// it arrived: its own colour turning through the Agent's blue and violet, as transparent as it still is, and its
+    /// glow in the blue, as wide as the glow of `initialGlowRadius` that a layer's shadow draws
+    static func getTextAttributes(
+        age: TimeInterval,
+        ownColor: UIColor,
+        traits: UITraitCollection
+    ) -> [NSAttributedString.Key: Any] {
+        let appearance = getAppearance(age: age)
+        let tint = getTintOpacities(age: age)
+        let blue = AgentGlowPalette.textBlue.resolvedColor(with: traits)
+        let violet = AgentGlowPalette.textViolet.resolvedColor(with: traits)
+        let own = ownColor.resolvedColor(with: traits)
+        let color = blend(blend(own, blue, CGFloat(tint.blue)), violet, CGFloat(tint.violet))
+        var attributes: [NSAttributedString.Key: Any] = [
+            .foregroundColor: color.withAlphaComponent(own.cgColor.alpha * CGFloat(appearance.opacity))
+        ]
+        if appearance.glowOpacity > 0 {
+            let glow = NSShadow()
+            glow.shadowColor = blue.withAlphaComponent(CGFloat(appearance.glowOpacity))
+            glow.shadowBlurRadius = initialGlowRadius * 2 * CGFloat(appearance.glowOpacity / initialGlowOpacity)
+            glow.shadowOffset = .zero
+            attributes[.shadow] = glow
+        }
+        return attributes
+    }
+
+    /// `from` turned `progress` of the way to `to`, keeping its opacity
+    private static func blend(_ from: UIColor, _ to: UIColor, _ progress: CGFloat) -> UIColor {
+        guard progress > 0 else { return from }
+        var fromRed: CGFloat = 0, fromGreen: CGFloat = 0, fromBlue: CGFloat = 0, fromAlpha: CGFloat = 0
+        var toRed: CGFloat = 0, toGreen: CGFloat = 0, toBlue: CGFloat = 0, toAlpha: CGFloat = 0
+        from.getRed(&fromRed, green: &fromGreen, blue: &fromBlue, alpha: &fromAlpha)
+        to.getRed(&toRed, green: &toGreen, blue: &toBlue, alpha: &toAlpha)
+        return UIColor(
+            red: fromRed + (toRed - fromRed) * progress,
+            green: fromGreen + (toGreen - fromGreen) * progress,
+            blue: fromBlue + (toBlue - fromBlue) * progress,
+            alpha: fromAlpha
+        )
+    }
+
     /// `getTintOpacities` over a character's settling, sampled every 25 ms, as keyframes
     static let tintKeyframes: TintKeyframes = {
         let total = AgentStreamedCharacterAppearance.sharpenDuration + AgentStreamedCharacterAppearance.colorDuration

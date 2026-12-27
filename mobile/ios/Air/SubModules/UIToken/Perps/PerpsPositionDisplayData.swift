@@ -19,7 +19,6 @@ public struct PerpsPositionDisplayData {
     public var positionSize: String
     public var fundingPayments: Value
     public var activities: [PerpsTradeActivity]
-    public var activityTitle: String
     public var chartOverlay = PerpsPositionChartOverlay()
     public var isActivityStale = false
     /// The market catalogue that `currentPrice` comes from is stale, while the positions may be fresh
@@ -37,7 +36,7 @@ public struct PerpsPositionDisplayData {
         id: String, market: PerpsMarketDisplayData, direction: PerpsTradeDirection, leverage: Int,
         equity: BaseCurrencyAmount, profitLoss: Value, invested: String, entryPrice: String,
         currentPrice: String, liquidationPrice: String?, positionSize: String, fundingPayments: Value,
-        activities: [PerpsTradeActivity] = [], activityTitle: String = lang("Activity")
+        activities: [PerpsTradeActivity] = []
     ) {
         self.id = id
         self.market = market
@@ -52,7 +51,6 @@ public struct PerpsPositionDisplayData {
         self.positionSize = positionSize
         self.fundingPayments = fundingPayments
         self.activities = activities
-        self.activityTitle = activityTitle
     }
 }
 
@@ -81,4 +79,6 @@ public enum PerpsPositionAction {
     case edit
     case close
     case activity(String)
+    /// The page scrolled near the end of the market's actions, which asks for older ones
+    case loadMoreActivity
 }

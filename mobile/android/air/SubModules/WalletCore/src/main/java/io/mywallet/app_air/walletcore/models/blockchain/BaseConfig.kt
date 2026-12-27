@@ -6,6 +6,9 @@ import io.mywallet.app_air.walletcore.BASE_USDT_MAINNET_TOKEN_ID
 import java.math.BigDecimal
 
 object BaseConfig : MBlockchainConfig {
+    override val pushNotificationNetworks = setOf(MBlockchainNetwork.MAINNET)
+
+    override val isLedgerSupported = true
 
     override val usdtTokenId = mapOf(
         MBlockchainNetwork.MAINNET to BASE_USDT_MAINNET_TOKEN_ID,
@@ -14,6 +17,10 @@ object BaseConfig : MBlockchainConfig {
 
     override val usdcTokenId = mapOf(
         MBlockchainNetwork.MAINNET to BASE_USDC_MAINNET_TOKEN_ID
+    )
+
+    override val additionalStablecoinIds = setOf(
+        "base:0x820C137fa70C8691f0e44Dc420a5e53c168921Dc" // USDS
     )
 
     override val gas = MBlockchain.Gas(

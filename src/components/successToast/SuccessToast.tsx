@@ -1,25 +1,29 @@
 import React, { memo, useEffect, useRef } from '../../lib/teact/teact';
-import { getActions, getPromiseActions, withGlobal } from '../../global';
+import { getActions, getGlobal, getPromiseActions, withGlobal } from '../../global';
 
 import type {
   AnimationLevel, GlobalState, SuccessToastAsset, SuccessToastTarget,
 } from '../../global/types';
 import type { AssetStill, PictureIcon, Piece } from './helpers/flyIntoToast';
 
+import { ANIMATION_LEVEL_MIN } from '../../config';
 import { requestMeasure, requestMutation } from '../../lib/fasterdom/fasterdom';
 import { selectCurrentAccountId } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
+import { getClipCornerRadii } from '../../util/clipCornerRadius';
 import getTestId from '../../util/getTestId';
+import { getIsRwaStockToken } from '../../util/tokens';
 import { getUiAddon } from '../../addons';
 import buildFlightKeyframes, { FALL_DURATION, FALL_EASING, SWELL_KEYFRAMES } from './helpers/buildFlightKeyframes';
-import { CALM_IN_DURATION, createEdgeLight } from './helpers/edgeLight';
+import { createEdgeLight } from './helpers/edgeLight';
 import {
-  animateFlight, animateRow, cutPieces, FLIGHT_STAGGER, FLIGHT_TRAVEL, getCollapseKeyframes, getCornerRadius,
-  getFlyingAssets, getRingWidth, makeAssetStills, scatter, TOAST_AHEAD,
+  animateCorners, animateFlight, animateRow, CUT_DURATION, cutAroundNext, cutPieces, FLIGHT_STAGGER, FLIGHT_TRAVEL,
+  getCollapseKeyframes, getCornerRadius, getFlyingAssets, getLandingScale, getRingWidth, makeAssetStills, scatter,
+  TOAST_AHEAD,
 } from './helpers/flyIntoToast';
 import {
-  buildInsetClip, cloneHeader, cloneScreen, cloneScreenParts, cloneScreenWithoutHeader, getCornerRadii,
-  getIsPasswordScreen, getWindowCornerRadius, runSweep, spinAssets, WAVE_DURATION, WAVE_START,
+  buildInsetClip, cloneHeader, cloneScreen, cloneScreenParts, cloneScreenWithoutHeader,
+  getIsPasswordScreen, getSolidShapes, getWindowCornerRadius, runSweep, spinAssets, WAVE_DURATION, WAVE_START,
 } from './helpers/transitionParts';
 
 import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
@@ -52,7 +56,6 @@ interface StateProps {
 const VEIL_OUT_START = 1700;
 const VEIL_IN_DURATION = 300;
 const VEIL_OUT_DURATION = 300;
-const REDUCED_VEIL_IN_DURATION = 120;
 const REDUCED_VEIL_OUT_START = 350;
 // The backdrop starts to fade out this long before the veil does
 const BACKDROP_OUT_AHEAD = 150;
@@ -107,12 +110,6 @@ const GLOW_KEYFRAMES: Keyframe[] = [
   { offset: 0.72, opacity: 0.9 },
   { offset: 1, opacity: 0 },
 ];
-const CALM_GLOW_KEYFRAMES: Keyframe[] = [
-  { offset: 0, opacity: 0 },
-  { offset: CALM_IN_DURATION / GLOW_DURATION, opacity: 1 },
-  { offset: GLOW_OUT / GLOW_DURATION, opacity: 1 },
-  { offset: 1, opacity: 0 },
-];
 const MAX_PICTURE_ASSETS = 3;
 // A dialog this close to both sides of the window is a full-width sheet
 const EDGE_TOLERANCE = 0.5;
@@ -139,6 +136,8 @@ function SuccessToast({
   const toastRef = useRef<HTMLDivElement>();
 
   const isMotionDisabled = useIsMotionDisabled(animationLevel) || !HAS_INDIVIDUAL_TRANSFORMS;
+  // With animations off in the settings nothing covers the flow as it closes, and the toast is there at once
+  const areAnimationsDisabled = animationLevel === ANIMATION_LEVEL_MIN;
   const renderedToast = useCurrentOrPrev(toast, true);
   const prevToast = usePrevious2(toast);
   const leavingToastRef = useRef<StateProps['toast']>();
@@ -160,18 +159,22 @@ function SuccessToast({
     if (isStartEnded && !isPlaying && playedToastIdRef.current === toastId) dismissSuccessToast();
   }, [isStartEnded, isPlaying, toastId, dismissSuccessToast]);
 
-  const settledAt = isMotionDisabled ? TOAST_FADE_END : TOAST_SETTLED;
+  const settledAt = getSettledAt(areAnimationsDisabled, isMotionDisabled);
   useTimeout(dismissSuccessToast, toast ? settledAt + TOAST_LIFE : undefined, [toastId]);
   useTimeout(unmarkPlaying, isPlaying ? settledAt : undefined, [toastId]);
 
   useEffect(() => {
     if (!toastId) return undefined;
 
-    markPlaying();
     playedToastIdRef.current = toastId;
+    if (areAnimationsDisabled) {
+      // Nothing plays to settle first, so the start toast of an operation that has already ended leaves at once
+      if (isStartEnded) dismissSuccessToast();
+      return undefined;
+    }
 
+    markPlaying();
     const isReduced = isMotionDisabled;
-    const veilInDuration = isReduced ? REDUCED_VEIL_IN_DURATION : VEIL_IN_DURATION;
     const veilOutStart = isReduced ? REDUCED_VEIL_OUT_START : VEIL_OUT_START;
     const veilDuration = veilOutStart + VEIL_OUT_DURATION;
     const startedAt = document.timeline.currentTime;
@@ -195,14 +198,16 @@ function SuccessToast({
     const dialog = header?.closest<HTMLElement>(`.${modalStyles.dialog}`);
     const frameRect = dialog?.getBoundingClientRect() ?? windowRect;
     const dialogStyle = dialog && getComputedStyle(dialog);
+    const dialogRadii = dialogStyle && getClipCornerRadii(dialogStyle);
     const cornerRadius = getWindowCornerRadius();
     const shouldOpenUp = !isReduced && Boolean(dialog) && frameRect.left <= EDGE_TOLERANCE
       && frameRect.right >= windowWidth - EDGE_TOLERANCE;
     const coverRect = shouldOpenUp ? windowRect : frameRect;
-    const coverRadius = shouldOpenUp || !dialogStyle ? cornerRadius : parseFloat(dialogStyle.borderTopLeftRadius) || 0;
+    const coverRadius = shouldOpenUp || !dialogRadii ? cornerRadius : dialogRadii[0];
     const flight = isFlying ? buildFlightKeyframes(headerRect!, coverRect) : undefined;
     const direction = header && getComputedStyle(header).direction;
     const clone = isFlying ? cloneHeader(header!) : undefined;
+    const solidShapes = isFlying ? getSolidShapes(header!) : [];
     // The bar above the header and the pinpad below it. They are copied before the overlay shows anything, so no frame
     // shows the screen without its header.
     const screenParts = isFlying && dialog && dialogStyle && getIsPasswordScreen(dialog, frameRect)
@@ -242,42 +247,43 @@ function SuccessToast({
             animations.push(...sweepAnimations);
           });
         }, WAVE_START - SWEEP_AHEAD);
-      }
-      // Reading the light back from the GPU is slow, so it starts after the first frame of the transition. Its
-      // animations still use the start time of the transition.
-      lightTimeout = window.setTimeout(() => {
-        const edgeLight = createEdgeLight(coverRect.width, coverRect.height, coverRadius, tone, isReduced);
-        stopLight = edgeLight?.stop;
-        requestMutation(() => {
-          const lightAnimations = edgeLight ? [] : [glow.animate(isReduced ? CALM_GLOW_KEYFRAMES : GLOW_KEYFRAMES, {
-            duration: GLOW_DURATION, easing: 'ease-in-out',
-          })];
-          if (edgeLight) {
-            Object.assign(edgeLight.element.style, {
-              inset: 'auto',
-              left: `${coverRect.left}px`,
-              top: `${coverRect.top}px`,
-              width: `${coverRect.width}px`,
-              height: `${coverRect.height}px`,
-            });
-            light.replaceChildren(edgeLight.element);
-            lightAnimations.push(...edgeLight.play({
-              fadeOutAt: GLOW_OUT, waveAt: WAVE_START, waveDuration: isReduced ? 0 : WAVE_DURATION,
-            }));
-          }
-          lightAnimations.forEach((animation) => {
-            animation.startTime = startedAt;
-          });
-          animations.push(...lightAnimations);
-        });
-      }, LIGHT_DELAY);
 
-      if (dialogStyle) {
-        const frameClip = buildInsetClip(frameRect, windowRect, getCornerRadii(dialogStyle));
+        // Reading the light back from the GPU is slow, so it starts after the first frame of the transition. Its
+        // animations still use the start time of the transition.
+        lightTimeout = window.setTimeout(() => {
+          const edgeLight = createEdgeLight(coverRect.width, coverRect.height, coverRadius, tone);
+          stopLight = edgeLight?.stop;
+          requestMutation(() => {
+            const lightAnimations = edgeLight ? [] : [glow.animate(GLOW_KEYFRAMES, {
+              duration: GLOW_DURATION, easing: 'ease-in-out',
+            })];
+            if (edgeLight) {
+              Object.assign(edgeLight.element.style, {
+                inset: 'auto',
+                left: `${coverRect.left}px`,
+                top: `${coverRect.top}px`,
+                width: `${coverRect.width}px`,
+                height: `${coverRect.height}px`,
+              });
+              light.replaceChildren(edgeLight.element);
+              lightAnimations.push(...edgeLight.play({
+                fadeOutAt: GLOW_OUT, waveAt: WAVE_START, waveDuration: WAVE_DURATION,
+              }));
+            }
+            lightAnimations.forEach((animation) => {
+              animation.startTime = startedAt;
+            });
+            animations.push(...lightAnimations);
+          });
+        }, LIGHT_DELAY);
+      }
+
+      if (!isReduced && dialogStyle && dialogRadii) {
+        const frameClip = buildInsetClip(frameRect, windowRect, dialogRadii);
         Object.assign(veil.style, { backgroundColor: dialogStyle.backgroundColor, clipPath: frameClip });
         veilAnimation = veil.animate([
           { offset: 0, opacity: isVeilAtOnce ? 1 : 0, easing: 'ease-in-out' },
-          { offset: (isVeilAtOnce ? 0 : veilInDuration) / veilDuration, opacity: 1 },
+          { offset: (isVeilAtOnce ? 0 : VEIL_IN_DURATION) / veilDuration, opacity: 1 },
           { offset: veilOutStart / veilDuration, opacity: 1, easing: 'ease-in-out' },
           { offset: 1, opacity: 0 },
         ], { duration: veilDuration });
@@ -298,7 +304,10 @@ function SuccessToast({
       if (screenStill) {
         parts.replaceChildren(screenStill);
         const fade = screenStill.animate([{ opacity: 1 }, { opacity: 0 }], {
-          duration: veilInDuration, easing: 'ease-in-out', fill: 'forwards',
+          duration: isReduced ? VEIL_OUT_DURATION : VEIL_IN_DURATION,
+          delay: isReduced ? veilOutStart : 0,
+          easing: 'ease-in-out',
+          fill: 'forwards',
         });
         fade.finished.then(() => {
           requestMutation(() => parts.replaceChildren());
@@ -342,7 +351,7 @@ function SuccessToast({
         flyer.replaceChildren(clone);
         flightAnimation = flyer.animate(flight.keyframes, { duration: FALL_DURATION, fill: 'forwards' });
         animations.push(flightAnimation, flyer.animate(SWELL_KEYFRAMES, { duration: FALL_DURATION }));
-        animations.push(...spinAssets(clone));
+        animations.push(...spinAssets(clone, solidShapes));
       }
     });
 
@@ -392,7 +401,8 @@ function SuccessToast({
         const flyerRect = flyer.getBoundingClientRect();
         const toastStyle = getComputedStyle(toastElement);
         const radius = parseFloat(toastStyle.borderTopLeftRadius) || 0;
-        const { boxShadow } = toastStyle;
+        // The shadow outside the toast alone, as the light of its glass stays on the toast
+        const boxShadow = toastStyle.getPropertyValue('--toast-shadow').trim() || toastStyle.boxShadow;
         const text = toastElement.querySelector<HTMLElement>(`.${styles.text}`);
         // The chevron fades in with the text, up to its own opacity
         const extras = Array.from(toastElement.children)
@@ -523,6 +533,7 @@ function SuccessToast({
       stills.forEach((still, index) => {
         const delay = index * FLIGHT_STAGGER;
         result.push(...animateFlight(still, targets[index], delay));
+        result.push(...animateCorners(still, targets[index], pictureIcons[index], delay));
         // A single still can be a row of overlapping assets, which close up into the picture's row on the way
         if (stills.length === 1) result.push(...animateRow(still, targets[index], pictureIcons, delay));
       });
@@ -532,19 +543,37 @@ function SuccessToast({
         landing - TOAST_AHEAD);
       fadeInText(landing - TEXT_AHEAD);
       fadeIn(picture, landing, 0);
+      // Each asset of the picture after the first rings itself over the one before it, and the stills stay until their
+      // rings have opened as wide as the picture's
+      let linger = STILLS_LINGER;
+      if (stills.length > 1) {
+        stills.slice(0, -1).forEach((still, index) => {
+          const next = pictureIcons[index + 1];
+          if (!next?.ring) return;
+
+          result.push(cutAroundNext(still, targets[index], next, landing));
+          linger = Math.max(linger, CUT_DURATION);
+        });
+      }
       stills.forEach(({ element }) => {
         result.push(element.animate([{ opacity: 1 }, { opacity: 0 }], {
-          duration: STILLS_FADE_DURATION, delay: landing + STILLS_LINGER, easing: 'ease-out', fill: 'forwards',
+          duration: STILLS_FADE_DURATION, delay: landing + linger, easing: 'ease-out', fill: 'forwards',
         }));
       });
       // Created now with a delay, not at landing, so it starts in the same frame as the landing
-      const give: Keyframe[] = [
+      const give = (distance: number): Keyframe[] => [
         { offset: 0, transform: 'none', easing: 'ease-out' },
-        { offset: 0.35, transform: `translateY(${GIVE_DISTANCE}px)`, easing: 'ease-in-out' },
+        { offset: 0.35, transform: `translateY(${distance}px)`, easing: 'ease-in-out' },
         { offset: 1, transform: 'none' },
       ];
-      [toastElement, shadow, ...stills.map(({ element }) => element)].forEach((element) => {
-        result.push(element.animate(give, { duration: GIVE_DURATION, delay: landing }));
+      [toastElement, shadow].forEach((element) => {
+        result.push(element.animate(give(GIVE_DISTANCE), { duration: GIVE_DURATION, delay: landing }));
+      });
+      // A still's transform comes after its landing scale, so its move is scaled back to go with the picture under it
+      stills.forEach((still, index) => {
+        result.push(still.element.animate(give(GIVE_DISTANCE / getLandingScale(still, targets[index])), {
+          duration: GIVE_DURATION, delay: landing,
+        }));
       });
       const area = targets.reduce((all, rect) => new DOMRect(
         Math.min(all.left, rect.left),
@@ -636,9 +665,9 @@ function SuccessToast({
         hitArea.style.display = 'none';
       });
     };
-    // The toast tone is read only when the transition starts
+    // The toast tone, and whether its operation has ended, are read only when the transition starts
     // eslint-disable-next-line react-hooks-static-deps/exhaustive-deps
-  }, [toastId, isMotionDisabled, markPlaying, unmarkPlaying]);
+  }, [toastId, isMotionDisabled, areAnimationsDisabled, markPlaying, unmarkPlaying]);
 
   const handleClick = useLastCallback(async () => {
     if (!renderedToast?.target) return;
@@ -647,6 +676,9 @@ function SuccessToast({
     if (accountId && accountId !== currentAccountId) {
       await getPromiseActions().switchAccount({ accountId });
     }
+    // The wallet may have locked while it switched
+    if (getGlobal().isAppLockActive) return;
+
     openTarget(target);
   });
 
@@ -669,7 +701,9 @@ function SuccessToast({
         isOpen={isCurrent && Boolean(toast)}
         canOpenDetails={Boolean(shown.target)}
         isPersistent
-        className={isMotionDisabled ? styles.toast_fade : styles.toast_flight}
+        hasOwnEntrance
+        shouldShowAtOnce={areAnimationsDisabled}
+        className={getToastClassName(areAnimationsDisabled, isMotionDisabled)}
         testId={isCurrent ? getTestId('success_toast') : undefined}
         message={(
           <span className={styles.summary}>
@@ -726,22 +760,45 @@ export default memo(withGlobal((global): StateProps => {
 })(SuccessToast));
 
 function renderPicture(assets: SuccessToastAsset[], isHiddenBeforeLanding: boolean) {
+  const shown = assets.slice(0, MAX_PICTURE_ASSETS);
+
   return (
     <span className={buildClassName(styles.picture, isHiddenBeforeLanding && styles.hiddenBeforeLanding)}>
-      {assets.slice(0, MAX_PICTURE_ASSETS).map((asset, index) => (
-        <span key={index} className={styles.pictureSlot}>
-          {asset.type === 'token' ? (
-            <TokenIcon
-              token={asset.token}
-              iconClassName={buildClassName(styles.tokenIcon, index > 0 && styles.ringed)}
-            />
-          ) : (
-            <NftImage url={asset.url} className={buildClassName(styles.image, index > 0 && styles.ringed)} />
-          )}
-        </span>
-      ))}
+      {shown.map((asset, index) => {
+        const className = buildClassName(index > 0 && styles.ringed, getCutClassName(shown[index + 1]));
+
+        return (
+          <span key={index} className={styles.pictureSlot}>
+            {asset.type === 'token' ? (
+              <TokenIcon token={asset.token} iconClassName={buildClassName(styles.tokenIcon, className)} />
+            ) : (
+              <NftImage url={asset.url} className={buildClassName(styles.image, className)} />
+            )}
+          </span>
+        );
+      })}
     </span>
   );
+}
+
+// Under the next asset, the shape of that asset and its ring
+function getCutClassName(next?: SuccessToastAsset) {
+  if (!next) return undefined;
+  if (next.type === 'image') return styles.cutForImage;
+
+  return getIsRwaStockToken(next.token) ? styles.cutForStock : styles.cutForToken;
+}
+
+function getSettledAt(areAnimationsDisabled: boolean, isMotionDisabled: boolean) {
+  if (areAnimationsDisabled) return 0;
+
+  return isMotionDisabled ? TOAST_FADE_END : TOAST_SETTLED;
+}
+
+function getToastClassName(areAnimationsDisabled: boolean, isMotionDisabled: boolean) {
+  if (areAnimationsDisabled) return undefined;
+
+  return isMotionDisabled ? styles.toast_fade : styles.toast_flight;
 }
 
 function openTarget(target: SuccessToastTarget) {
@@ -750,6 +807,9 @@ function openTarget(target: SuccessToastTarget) {
   switch (target.type) {
     case 'activity':
       actions.showActivityInfo({ id: target.id });
+      break;
+    case 'activityByHash':
+      actions.showActivityByHash({ hash: target.hash });
       break;
     case 'staking':
       actions.openStakingInfo();

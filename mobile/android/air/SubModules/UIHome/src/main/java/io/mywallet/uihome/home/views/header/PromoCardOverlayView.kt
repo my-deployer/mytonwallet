@@ -93,6 +93,12 @@ class PromoCardOverlayView(context: Context) : FrameLayout(context) {
         updateMascot(promo.cardOverlay?.mascotIcon)
     }
 
+    /** Whether a point of the overlay, in its own coordinates, falls on the mascot that opens the promotion */
+    fun isMascotAt(x: Float, y: Float): Boolean =
+        currentPromotion != null && mascotView.visibility == VISIBLE && mascotView.alpha > 0f &&
+            x >= mascotView.left && x < mascotView.right &&
+            y >= mascotView.top && y < mascotView.bottom
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         currentPromotion?.cardOverlay?.mascotIcon?.takeIf {
@@ -102,6 +108,7 @@ class PromoCardOverlayView(context: Context) : FrameLayout(context) {
         }
     }
 
+    // The folded corner is drawn on the right of the artwork, so the mascot stays there in RTL too
     private fun updateMascot(mascotIcon: ApiPromotion.CardOverlay.MascotIcon?) {
         if (mascotIcon == null || mascotIcon.url.isBlank()) {
             mascotView.clear()
@@ -109,7 +116,7 @@ class PromoCardOverlayView(context: Context) : FrameLayout(context) {
             mascotView.layoutParams = LayoutParams(
                 DEFAULT_HIT_AREA_SIZE.dp,
                 DEFAULT_HIT_AREA_SIZE.dp,
-                Gravity.TOP or Gravity.END
+                Gravity.TOP or Gravity.RIGHT
             )
             mascotView.visibility = VISIBLE
             return
@@ -143,9 +150,9 @@ class PromoCardOverlayView(context: Context) : FrameLayout(context) {
         val lp = mascotView.layoutParams as LayoutParams
         lp.width = scaledWidth
         lp.height = scaledHeight
-        lp.gravity = Gravity.TOP or Gravity.END
+        lp.gravity = Gravity.TOP or Gravity.RIGHT
         lp.topMargin = -topOffset
-        lp.marginEnd = -rightOffset
+        lp.rightMargin = -rightOffset
         mascotView.layoutParams = lp
     }
 

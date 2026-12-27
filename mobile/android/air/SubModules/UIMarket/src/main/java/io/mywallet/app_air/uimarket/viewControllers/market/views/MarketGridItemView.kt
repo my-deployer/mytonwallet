@@ -74,8 +74,6 @@ class MarketGridItemView(context: Context, private val onTap: (MarketToken) -> U
         ripple.backgroundColor = Color.TRANSPARENT
         ripple.rippleColor = WColor.BackgroundRipple.color
         nameLabel.setTextColor(WColor.PrimaryText.color)
-        marketToken?.let {
-            changeLabel.setTextColor(if (it.isPositive) WColor.Green.color else WColor.Red.color)
-        }
+        marketToken?.let { changeLabel.setTextColor(it.changeColor.color) }
     }
 }

@@ -2,15 +2,9 @@ import { useEffect, useRef, useState } from '../lib/teact/teact';
 
 import useLastCallback from './useLastCallback';
 
-const DEFAULT_THRESHOLD = 1;
+const EDGE_THRESHOLD = 1;
 
-/**
- * Hook to track scroll position state (beginning/end detection)
- * Optimized for high-frequency scroll events
- *
- * @param threshold - Distance in pixels from edge to consider as beginning/end
- */
-export default function useScrolledState(threshold = DEFAULT_THRESHOLD) {
+export default function useScrolledState() {
   const [scrollState, setScrollState] = useState({
     isAtBeginning: true,
     isAtEnd: true,
@@ -23,8 +17,8 @@ export default function useScrolledState(threshold = DEFAULT_THRESHOLD) {
 
     const { scrollHeight, scrollTop, clientHeight } = element;
 
-    const newIsAtBeginning = scrollTop < threshold;
-    const newIsAtEnd = scrollHeight - scrollTop - clientHeight < threshold;
+    const newIsAtBeginning = scrollTop < EDGE_THRESHOLD;
+    const newIsAtEnd = scrollHeight - scrollTop - clientHeight < EDGE_THRESHOLD;
 
     if (newIsAtBeginning !== scrollState.isAtBeginning || newIsAtEnd !== scrollState.isAtEnd) {
       setScrollState({

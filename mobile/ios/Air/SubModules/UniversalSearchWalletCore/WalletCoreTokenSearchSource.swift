@@ -1,5 +1,6 @@
 import Foundation
 import UniversalSearchCore
+import WalletContext
 import WalletCore
 import WalletCoreTypes
 
@@ -52,15 +53,29 @@ public struct WalletCoreTokenSearchSource: UniversalSearchSource {
             sourceID: sourceID,
             authority: WalletCoreSearchSourceAuthority.local,
             generatedAt: clock(),
-            documents: documents
+            documents: documents,
+            lists: input.account.map {
+                [SearchEntityList(.trending, in: .tokens, Self.trendingTokenIDs(network: $0.network))]
+            } ?? []
         )
+    }
+
+    /// MY, the native coins of the chains and then their stablecoins, in the display order of the chains
+    private static func trendingTokenIDs(network: ApiNetwork) -> [SearchEntityID] {
+        let chains = ApiChain.allCases
+        let tokenIDs = (network == .mainnet ? [MYCOIN_TOKEN_ID] : [])
+            + chains.map(\.nativeToken.tokenId)
+            + chains.flatMap { [$0.usdtTokenId[network], $0.usdcTokenId[network]].compactMap { $0 } }
+        return tokenIDs.map(TokenSearchMetadata.entityID)
     }
 
     public static func documents(input: WalletCoreTokenSearchInput) -> [SearchDocument] {
         guard let account = input.account else { return [] }
 
         return WalletCoreTokenSearchDocuments.documents(
-            tokens: input.tokens.filter { account.supports(chain: $0.chain) },
+            tokens: input.tokens.filter {
+                account.supports(chain: $0.chain) && !TokenSearchMetadata.isOfOtherNetwork($0, than: account.network)
+            },
             balances: input.balances,
             trackedTokenIds: input.trackedTokenIds
         )
@@ -79,10 +94,6 @@ public struct WalletCoreTokenSearchSource: UniversalSearchSource {
             )
         }
 
-        var tokens = TokenStore.tokens
-        for token in TokenStore.swapAssets ?? [] where tokens[token.tokenId] == nil {
-            tokens[token.tokenId] = token
-        }
         let walletTokensData = await MainActor.run {
             BalanceDataStore.walletTokensData(accountId: accountID)
         }
@@ -97,7 +108,7 @@ public struct WalletCoreTokenSearchSource: UniversalSearchSource {
 
         return WalletCoreTokenSearchInput(
             account: account,
-            tokens: Array(tokens.values),
+            tokens: Array(TokenStore.tokens.values) + (TokenStore.swapAssets ?? []),
             balances: balances,
             trackedTokenIds: trackedTokenIds
         )

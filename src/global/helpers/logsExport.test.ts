@@ -86,6 +86,19 @@ describe('exportLogs', () => {
       expect(JSON.parse(mockSaved[0])).toMatchObject({ diskStorage: DISK_STORAGE });
     });
 
+    it('carries the log of the shell next to the logs of the page', async () => {
+      const shellLog = {
+        message: 'Electron: the wallet storage did not open', args: ['"SQLITE_BUSY"'], time: 1, level: 'debugError',
+      };
+      window.electron = { getShellLogs: () => Promise.resolve([shellLog, { message: 'without time' }] as never) };
+
+      await exportLogs({});
+
+      expect(JSON.parse(mockSaved[0]).logs).toEqual([
+        { ...shellLog, time: new Date(1).toISOString(), context: 'shell' },
+      ]);
+    });
+
     it('exports without the folders inside a shell that cannot read them yet', async () => {
       window.electron = {};
 

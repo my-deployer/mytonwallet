@@ -72,7 +72,11 @@ describe('getIsPerpsDepositSwap', () => {
 
 describe('a confirmed transfer of a Futures deposit the exchange has not credited yet', () => {
   const perpsDeposit = {
-    backendSwapId: '4242', swapId: 'a16d2003', depositAddress: '0xDepositAddress', status: 'pending' as const,
+    backendSwapId: '4242',
+    source: 'nearIntents' as const,
+    swapId: 'a16d2003',
+    depositAddress: '0xDepositAddress',
+    status: 'pending' as const,
   };
   const transfer = makeMockTransactionActivity({
     type: 'perps_deposit', isIncoming: false, status: 'completed', extra: { perpsDeposit },

@@ -92,6 +92,20 @@ final class HomeLegacyLayoutTests: XCTestCase {
             XCTAssertEqual(actionsFrame.minY - headerFrame.maxY, 16, accuracy: 0.5)
             attach(window, name: "Home initial layout")
 
+            if #available(iOS 17, *) {
+                navigation.traitOverrides.layoutDirection = .rightToLeft
+                home.additionalSafeAreaInsets.right = 64
+                window.layoutIfNeeded()
+                let rtlActions = actions.convert(actions.bounds, to: home.view)
+                let margins = home.view.layoutMarginsGuide.layoutFrame
+                XCTAssertEqual(rtlActions.minX, margins.minX, accuracy: 0.5)
+                XCTAssertEqual(rtlActions.maxX, margins.maxX, accuracy: 0.5)
+
+                navigation.traitOverrides.remove(UITraitLayoutDirection.self)
+                home.additionalSafeAreaInsets.right = 0
+                window.layoutIfNeeded()
+            }
+
             let assetsFrame = try XCTUnwrap(home.firstItemFrame(inCustomSection: "assets"))
             home.collectionView.contentOffset.y = assetsFrame.minY - home.collectionView.adjustedContentInset.top
             window.layoutIfNeeded()

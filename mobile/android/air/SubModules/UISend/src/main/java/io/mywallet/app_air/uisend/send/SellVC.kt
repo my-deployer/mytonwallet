@@ -77,8 +77,7 @@ class SellVC(
     context: Context,
     private val initialTokenId: String? = null,
     private val initialValues: InitialValues? = null
-) : WViewControllerWithModelStore(context),
-    WalletCore.EventObserver {
+) : WViewControllerWithModelStore(context) {
 
     data class InitialValues(
         val address: String?,
@@ -212,8 +211,6 @@ class SellVC(
 
     override fun setupViews() {
         super.setupViews()
-
-        WalletCore.registerObserver(this)
 
         setNavTitle(LocaleController.getString("Sell"))
         setupNavBar(true)
@@ -398,19 +395,21 @@ class SellVC(
             confirmButton.unlockView()
             return
         }
-        val tonAddress = account.tonAddress ?: run {
+        val chain = TokenStore.getToken(viewModel.getTokenId())?.mBlockchain
+        val address = chain?.let { account.byChain[it.name]?.address } ?: run {
             confirmButton.unlockView()
             return
         }
         val ledgerConnectVC = LedgerConnectVC(
             context,
             LedgerConnectVC.Mode.ConnectToSubmitTransfer(
-                tonAddress,
+                address,
                 signData = LedgerConnectVC.SignData.SignTransfer(
                     accountId = account.accountId,
                     transferOptions = transferOptions,
                     tokenId = viewModel.getTokenId()
                 ),
+                successToast = tokenSendSuccessToast(config, null),
                 onDone = {
                     onTransferConfirmed(config, null)
                 }
@@ -448,23 +447,29 @@ class SellVC(
         )
     }
 
+    // The sale above its passcode, which also comes up in the toast's flight when a remembered passcode skips it
+    private fun makePasscodeHeader(config: SendViewModel.DraftResult.Result): View? {
+        val account = AccountStore.activeAccount ?: return null
+        return PasscodeHeaderSendView(
+            WeakReference(this),
+            (view.height * PasscodeScreenView.TOP_HEADER_MAX_HEIGHT_RATIO).roundToInt()
+        ).apply {
+            configSendingToken(
+                config.request.token,
+                config.request.amountEquivalent.getFmt(false),
+                account.network,
+                config.resolvedAddress
+            )
+        }
+    }
+
     private fun showPasscodeConfirm(config: SendViewModel.DraftResult.Result) {
-        val account = AccountStore.activeAccount ?: return
+        val header = makePasscodeHeader(config) ?: return
         push(
             PasscodeConfirmVC(
                 context,
                 PasscodeViewState.CustomHeader(
-                    PasscodeHeaderSendView(
-                        WeakReference(this),
-                        (view.height * PasscodeScreenView.TOP_HEADER_MAX_HEIGHT_RATIO).roundToInt()
-                    ).apply {
-                        configSendingToken(
-                            config.request.token,
-                            config.request.amountEquivalent.getFmt(false),
-                            account.network,
-                            config.resolvedAddress
-                        )
-                    },
+                    header,
                     LocaleController.getString("Confirm")
                 ),
                 task = { passcode ->
@@ -507,7 +512,11 @@ class SellVC(
                     val hasPasscodeScreen =
                         navigationController?.viewControllers?.lastOrNull() is PasscodeConfirmVC
                     val mfaVC = io.mywallet.app_air.uicomponents.viewControllers
-                        .MfaActionConfirmVC(context, requestHash = mfaHash)
+                        .MfaActionConfirmVC(
+                            context,
+                            requestHash = mfaHash,
+                            successToast = tokenSendSuccessToast(config, null)
+                        )
                     navigationController?.push(mfaVC, onCompletion = {
                         if (hasPasscodeScreen) {
                             navigationController?.removePrevViewControllerOnly()
@@ -519,10 +528,15 @@ class SellVC(
                     showSubmissionError(MBridgeError.Type.UNEXPECTED_ERROR)
                     return@launch
                 }
-                sentActivityId = ActivityHelpers.getTxIdFromId(id)
-                receivedLocalActivities?.firstOrNull { it.getTxHash() == sentActivityId }?.let {
-                    checkReceivedActivity(it)
-                }
+                val navigationController = navigationController ?: return@launch
+                val accountId = displayedAccount.accountId ?: return@launch
+                finishTokenSendWithSuccessToast(
+                    navigationController,
+                    accountId,
+                    tokenSendSuccessToast(config, null),
+                    ActivityHelpers.getTxIdFromId(id),
+                    makeHeader = { makePasscodeHeader(config) }
+                )
             } catch (e: JSWebViewBridge.ApiError) {
                 showSubmissionError(e.parsed)
             }
@@ -661,7 +675,7 @@ class SellVC(
                 } ?: amountBigDecimalString
         } ?: amountBigDecimalString
 
-        viewModel.onInputAmount(normalizedAmount)
+        viewModel.onInputAmount(normalizedAmount, isExact = true)
 
         selectedToken?.let { token ->
             val initialAmount = SpannableStringBuilder(
@@ -689,62 +703,6 @@ class SellVC(
         gap2.isGone = isCommentEmpty
         title3.isGone = isCommentEmpty
         commentInputView.isGone = isCommentEmpty
-    }
-
-    private var sentActivityId: String? = null
-    private var receivedLocalActivities: ArrayList<MApiTransaction>? = null
-
-    private fun checkReceivedActivity(receivedActivity: MApiTransaction) {
-        val accountId = displayedAccount.accountId ?: return
-        if (sentActivityId == null) {
-            if (receivedActivity.isLocal()) {
-                if (receivedLocalActivities == null) {
-                    receivedLocalActivities = ArrayList()
-                }
-                receivedLocalActivities?.add(receivedActivity)
-            }
-            return
-        }
-
-        val txMatch =
-            receivedActivity is MApiTransaction.Transaction &&
-                sentActivityId == receivedActivity.getTxHash()
-        if (!txMatch) {
-            return
-        }
-
-        sentActivityId = null
-        WalletCore.unregisterObserver(this)
-        if (window?.topNavigationController != navigationController) {
-            window?.dismissNav(navigationController)
-            return
-        }
-        window?.dismissLastNav {
-            WalletCore.notifyEvent(
-                WalletEvent.OpenActivity(
-                    accountId,
-                    receivedActivity
-                )
-            )
-        }
-    }
-
-    override fun onWalletEvent(walletEvent: WalletEvent) {
-        when (walletEvent) {
-            is WalletEvent.NewLocalActivities -> {
-                walletEvent.localActivities?.forEach {
-                    checkReceivedActivity(it)
-                }
-            }
-
-            is WalletEvent.ReceivedPendingActivities -> {
-                walletEvent.pendingActivities?.forEach {
-                    checkReceivedActivity(it)
-                }
-            }
-
-            else -> {}
-        }
     }
 
     override fun onDestroy() {

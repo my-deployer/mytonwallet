@@ -16,7 +16,7 @@ import type { AgentV2ChatTarget, UseAgentV2MessagesResult } from '../agent/hooks
 import type { AgentNewsFeedEntry } from './agentNewsFeedItems';
 import type { AgentNewsFeedView } from './agentNewsFeedView';
 
-import { DEFAULT_STAKING_STATE, SUPPORT_USERNAME } from '../../config';
+import { ANIMATION_LEVEL_MIN, DEFAULT_STAKING_STATE, SUPPORT_USERNAME } from '../../config';
 import { switchAccountAndClearGlobal } from '../../global/reducers/wallet';
 import {
   announceAgentV2ThreadDeletion,
@@ -786,6 +786,60 @@ describe('Agent chat state across mounts', () => {
       ChatMock.mock.calls.at(-1)![0].onBack!();
       expect(await waitFor(() => getShownHintIds()?.[0] === 'market.today', 10, 300)).toBe(true);
       expect(getStarterHintsCalls()).toHaveLength(2);
+    });
+
+    it.each([
+      ['the New Year theme', { seasonalTheme: 'newYear' }, true],
+      ['the Valentine theme', { seasonalTheme: 'valentine' }, false],
+      ['no seasonal theme', { seasonalTheme: undefined }, false],
+      ['seasonal theming off', { seasonalTheme: 'newYear', isSeasonalThemingDisabled: true }, false],
+      ['the app\'s animations off', { seasonalTheme: 'newYear', animationLevel: ANIMATION_LEVEL_MIN }, false],
+      ['the system\'s motion reduced', { seasonalTheme: 'newYear', hasReducedMotion: true }, false],
+    ] as const)('offers "Let it snow ❄️" after them only in the New Year theme with motion on: %s', async (
+      _, state: {
+        seasonalTheme?: 'newYear' | 'valentine';
+        isSeasonalThemingDisabled?: boolean;
+        animationLevel?: 0;
+        hasReducedMotion?: boolean;
+      },
+      isOffered,
+    ) => {
+      const { seasonalTheme, isSeasonalThemingDisabled, animationLevel, hasReducedMotion } = state;
+      const matchMediaImplementation = jest.mocked(window.matchMedia).getMockImplementation()!;
+      if (hasReducedMotion) {
+        jest.mocked(window.matchMedia).mockImplementation((query) => ({
+          ...matchMediaImplementation(query),
+          matches: query === '(prefers-reduced-motion: reduce)',
+        }));
+      }
+      const global = getGlobal();
+      setGlobal({
+        ...global,
+        seasonalTheme,
+        settings: {
+          ...global.settings,
+          isSeasonalThemingDisabled,
+          animationLevel: animationLevel ?? global.settings.animationLevel,
+        },
+      });
+      jest.mocked(useAgentSuggestions).mockReturnValue({ starterHints: SWAP_STARTER_HINTS, hints: [SWAP_HINT] });
+      try {
+        await mountChats();
+        await pause(20);
+        const { hints, trailingHint } = jest.mocked(AgentHints).mock.calls.at(-1)![0];
+        expect(hints?.map(({ title }) => title)).toEqual([SWAP_HINT.title]);
+        expect(trailingHint?.title).toBe(isOffered ? '$agent_snow_start ❄️' : undefined);
+        if (!isOffered) return;
+
+        // It opens a chat with the question as typed, rather than as a hint of the Agent's
+        jest.mocked(AgentHints).mock.calls.at(-1)![0].onHintClick(trailingHint!, document.createElement('button'));
+        expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
+        expect(ChatMock.mock.calls.at(-1)![0]).toMatchObject({ initialMessage: '$agent_snow_start ❄️' });
+        expect(ChatMock.mock.calls.at(-1)![0].initialHintEntryPoint).toBeUndefined();
+      } finally {
+        setGlobal({ ...getGlobal(), seasonalTheme: global.seasonalTheme, settings: global.settings });
+        jest.mocked(window.matchMedia).mockImplementation(matchMediaImplementation);
+      }
     });
 
     it('mounts a chat opened again afresh, for it to pick its hints anew', async () => {

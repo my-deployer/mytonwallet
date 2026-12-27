@@ -20,6 +20,9 @@ public struct ApiTonWallet: ApiBaseWallet, Equatable, Hashable, Codable, Sendabl
     public var version: String?
     public var isInitialized: Bool?
     public var authToken: String?
+    /// Missing in TON-only seed with no derivation logic and in view wallets. Ledger names the address type of a UTXO
+    /// wallet in its label.
+    public var derivation: ApiDerivation?
 }
 
 public struct ApiTronWallet: ApiBaseWallet, Equatable, Hashable, Codable, Sendable {

@@ -84,6 +84,17 @@ extension MAccount {
         guard let chain, chain.isSupported else { return false }
         return byChain[chain.rawValue] != nil
     }
+
+    /// Whether the account can connect to a dApp: with the dApp's chains that it has, which must include each
+    /// required one
+    public func supports(dappChains: [ApiDappSessionChain]) -> Bool {
+        guard !dappChains.isEmpty else { return true }
+        func canUse(_ request: ApiDappSessionChain) -> Bool {
+            supports(chain: request.chain) && (request.requiresMatchingNetwork != true || request.network == network)
+        }
+        return dappChains.allSatisfy { $0.isRequired != true || canUse($0) }
+            && dappChains.contains(where: canUse)
+    }
     
     public var supportedChains: Set<ApiChain> {
         Set(byChain.compactMap { chain, _ in ApiChain(rawValue: chain) }.filter(\.isSupported))
@@ -125,8 +136,9 @@ extension MAccount {
         network == .mainnet && !isHardware && supportsSend && !ConfigStore.shared.shouldRestrictSwaps
     }
 
+    /// WalletConnect Pay pays from an EVM network or Solana, as the SDK offers it the account's addresses on them
     public var supportsWalletConnectPay: Bool {
-        type == .mnemonic && isMultichain
+        !isView && supportedChains.contains { $0.isEvm || $0 == .solana }
     }
     
     public var supportsEarn: Bool {
@@ -348,6 +360,10 @@ extension MAccount {
     private var mayPublishReserveKeys: Bool {
         // The record is a transfer, so a wallet that cannot send during 2FA removal cannot publish it
         guard type == .mnemonic, secretState?.isRecoveryRequired != true, supports(chain: .ton), supportsSend else {
+            return false
+        }
+        // A wallet the home screen calls a potential scam cannot sign the record, and a top-up there is lost
+        if let state = getChainInfo(chain: .ton)?.extensionState, state.hasUnknownExtension, !state.isSignatureAllowed {
             return false
         }
         // A wallet under the multisig scam warning is not invited to pay for anything

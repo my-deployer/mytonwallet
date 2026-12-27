@@ -106,7 +106,7 @@ private struct InAppBrowserMinimizedViewContent: View {
 #Preview {
     @Previewable let viewModel = InAppBrowserMinimizedViewModel(
         title: "Fragment",
-        iconUrl: "https://static.mytonwallet.org/explore-icons/mtwcards.webp",
+        iconUrl: "https://static.mytonwallet.org/explore-icons/mwcards.webp",
         titleTapAction: { },
         closeAction: { }
     )

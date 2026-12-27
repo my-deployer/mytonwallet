@@ -64,13 +64,18 @@ it('does not start a drag below the given threshold', async () => {
   expect(onDragStart).toHaveBeenCalledTimes(1);
 });
 
-it('keeps the scroll position within the given bounds', async () => {
-  await renderProbe({ getScrollBounds: () => [0, 308] });
-  dispatchMouse('mousedown', container, 1000);
-  dispatchMouse('mousemove', window, 0);
+it('leaves the scrolling to `onDragMove`, from where the pointer passes the threshold', async () => {
+  const onDragMove = jest.fn();
+
+  await renderProbe({ dragThreshold: 12, onDragMove, onDragEnd: jest.fn() });
+  dispatchMouse('mousedown', container, 200);
+  dispatchMouse('mousemove', window, 180);
+  dispatchMouse('mousemove', window, 150);
+  dispatchMouse('mouseup', window, 150);
   await jest.advanceTimersByTimeAsync(50);
 
-  expect(container.scrollLeft).toBe(308);
+  expect(onDragMove.mock.calls).toEqual([[-8], [-38]]);
+  expect(container.scrollLeft).toBe(0);
 });
 
 it('starts from the position the container has when the drag begins', async () => {
@@ -97,39 +102,6 @@ it('reports the release velocity instead of running its own momentum', async () 
 
   expect(onDragEnd).toHaveBeenCalledWith(-6);
   expect(animateHorizontalScroll).not.toHaveBeenCalled();
-});
-
-it('applies the last move before reporting the release', async () => {
-  let releasedAt: number | undefined;
-
-  await renderProbe({
-    onDragEnd: () => {
-      releasedAt = container.scrollLeft;
-    },
-  });
-  container.scrollLeft = 300;
-  dispatchMouse('mousedown', container, 300);
-  dispatchMouse('mousemove', window, 200);
-  await jest.advanceTimersByTimeAsync(50);
-  dispatchMouse('mousemove', window, 100);
-  dispatchMouse('mouseup', window, 100);
-
-  expect(releasedAt).toBe(500);
-});
-
-it('keeps the position that the release callback sets', async () => {
-  await renderProbe({
-    onDragEnd: () => {
-      container.scrollLeft = 0;
-    },
-  });
-  container.scrollLeft = 300;
-  dispatchMouse('mousedown', container, 300);
-  dispatchMouse('mousemove', window, 200);
-  dispatchMouse('mouseup', window, 200);
-  await jest.advanceTimersByTimeAsync(50);
-
-  expect(container.scrollLeft).toBe(0);
 });
 
 it('reports zero velocity when the pointer rests before the release', async () => {
@@ -216,4 +188,23 @@ it('finishes the drag when the window loses focus', async () => {
   await jest.advanceTimersByTimeAsync(50);
 
   expect(container.scrollLeft).toBe(100);
+});
+
+it('starts a drag only from where the container allows one', async () => {
+  const onDragStart = jest.fn();
+  const getIsDragTarget = jest.fn((target: HTMLElement) => target.dataset.handle !== undefined);
+
+  await renderProbe({ getIsDragTarget, onDragStart });
+  dispatchMouse('mousedown', container, 100);
+  dispatchMouse('mousemove', window, 50);
+  dispatchMouse('mouseup', window, 50);
+
+  expect(onDragStart).not.toHaveBeenCalled();
+
+  container.dataset.handle = '';
+  dispatchMouse('mousedown', container, 100);
+  dispatchMouse('mousemove', window, 50);
+  dispatchMouse('mouseup', window, 50);
+
+  expect(onDragStart).toHaveBeenCalledTimes(1);
 });

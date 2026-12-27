@@ -21,18 +21,28 @@ import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
 import io.mywallet.app_air.uicomponents.widgets.WCell
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
+import io.mywallet.app_air.uicomponents.widgets.menu.presentActivitiesTopLimitMenu
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.FuturesActivityEntry
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.FuturesOperationActivity
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.isTradeOf
 import io.mywallet.app_air.uimarket.viewControllers.market.views.MarketSectionHeaderView
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
+import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
+import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
+import io.mywallet.app_air.walletcore.stores.AccountStore
 
 @SuppressLint("ViewConstructor")
 class FuturesActivityCell(
     context: Context,
     private val onTap: (MApiPerpsFill) -> Unit,
+    /** Opens an order that runs as a long operation, as its toast does */
+    private val onOperationTap: (String) -> Unit,
     private val onShowAll: (() -> Unit)? = null
 ) : WCell(context, RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)),
     WThemedView {
@@ -43,12 +53,15 @@ class FuturesActivityCell(
 
     private val headerView = MarketSectionHeaderView(context) {}.apply {
         translationY = 5f.dp
-        configure(LocaleController.getString("Activity"), showsSeeAll = false)
+        configure("Activity", showsSeeAll = false)
     }
     private val rowsView = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
     }
     private val rowsById = LinkedHashMap<String, FuturesActivityRowView>()
+
+    // The orders by their rows' keys, so a trade that comes takes its order's row over
+    private val ordersByKey = mutableMapOf<String, FuturesOperationActivity>()
 
     // Ends a capped card and opens the whole history, as on the home screen
     private val showAllView = ShowAllView(context).apply {
@@ -58,6 +71,21 @@ class FuturesActivityCell(
         )
         setCounter(null)
         onTap = { onShowAll?.invoke() }
+        // How many activities the cards of Futures list, as the menu of Home's activities chooses
+        onMenuTap = { anchorView ->
+            val accountId = AccountStore.activeAccountId.orEmpty()
+            val selectedLimit = WGlobalStorage.getFuturesActivitiesTopLimit(accountId)
+            presentActivitiesTopLimitMenu(
+                anchorView,
+                WGlobalStorage.ACTIVITIES_TOP_LIMITS,
+                selectedLimit
+            ) { limit ->
+                if (limit != selectedLimit) {
+                    WGlobalStorage.setFuturesActivitiesTopLimit(accountId, limit)
+                    WalletCore.notifyEvent(WalletEvent.FuturesActivitiesLimitChanged)
+                }
+            }
+        }
     }
 
     // Keeps the row's content at full height while its own height animates
@@ -91,11 +119,11 @@ class FuturesActivityCell(
     }
 
     /**
-     * [showsAll] adds the row that opens the whole history. With [animatesChanges], a shown card reveals its new activities
-     * and collapses the ones it no longer holds, as the home screen does.
+     * [activities] list in their order. [showsAll] adds the row that opens the whole history. With [animatesChanges], a
+     * shown card reveals its new activities and collapses the ones it no longer holds, as the home screen does.
      */
     fun configure(
-        activities: List<MApiPerpsFill>,
+        activities: List<FuturesActivityEntry>,
         bottomSpacing: Int,
         isLoading: Boolean = false,
         showsAll: Boolean = false,
@@ -154,14 +182,15 @@ class FuturesActivityCell(
         showAllView.alpha = 1f
     }
 
-    private fun replaceRows(activities: List<MApiPerpsFill>) {
+    private fun replaceRows(entries: List<FuturesActivityEntry>) {
         rowsView.children.forEach { (it as? FuturesActivityRowView)?.cancelHeightAnimation() }
         rowsView.removeAllViews()
         rowsById.clear()
-        activities.forEach { activity ->
-            val row = FuturesActivityRowView(context, onTap)
-            row.configure(activity, showsTimeOnly = false)
-            rowsById[activity.identity] = row
+        rememberOrders(entries)
+        entries.forEach { entry ->
+            val row = FuturesActivityRowView(context, onTap, onOperationTap)
+            configureRow(row, entry)
+            rowsById[entry.key] = row
             rowsView.addView(
                 row,
                 LinearLayout.LayoutParams(MATCH_PARENT, ActivityCell.MAIN_CONTENT_HEIGHT.dp)
@@ -169,28 +198,41 @@ class FuturesActivityCell(
         }
     }
 
-    private fun updateRows(activities: List<MApiPerpsFill>) {
-        (rowsById.keys - activities.mapTo(HashSet()) { it.identity }).forEach { id ->
+    private fun updateRows(entries: List<FuturesActivityEntry>) {
+        val keys = entries.mapTo(HashSet()) { it.key }
+        // A filled order's row turns into its trade's in place, rather than collapsing as the trade's grows
+        entries.forEach { entry ->
+            val trade = (entry as? FuturesActivityEntry.Trade)?.fill ?: return@forEach
+            if (entry.key in rowsById) return@forEach
+            val orderKey = ordersByKey.entries
+                .firstOrNull { (key, order) ->
+                    key !in keys && trade.isTradeOf(order.activityId, order.orderId, order.assetId)
+                }
+                ?.key ?: return@forEach
+            rowsById.remove(orderKey)?.let { rowsById[entry.key] = it }
+        }
+        rememberOrders(entries)
+        (rowsById.keys - keys).forEach { id ->
             rowsById.remove(id)?.let { row ->
                 row.startRemoveAnimation { rowsView.removeView(row) }
             }
         }
         var index = 0
-        activities.forEach { activity ->
+        entries.forEach { entry ->
             while ((rowsView.getChildAt(index) as? FuturesActivityRowView)?.isRemoving ==
                 true
             ) {
                 index++
             }
-            val row = rowsById[activity.identity]
+            val row = rowsById[entry.key]
             if (row == null) {
-                val newRow = FuturesActivityRowView(context, onTap)
-                newRow.configure(activity, showsTimeOnly = false)
-                rowsById[activity.identity] = newRow
+                val newRow = FuturesActivityRowView(context, onTap, onOperationTap)
+                configureRow(newRow, entry)
+                rowsById[entry.key] = newRow
                 rowsView.addView(newRow, index, LinearLayout.LayoutParams(MATCH_PARENT, 0))
                 newRow.startInsertAnimation()
             } else {
-                row.configure(activity, showsTimeOnly = false)
+                configureRow(row, entry)
                 if (rowsView.getChildAt(index) !== row) {
                     rowsView.removeView(row)
                     rowsView.addView(row, index)
@@ -199,6 +241,25 @@ class FuturesActivityCell(
             index++
         }
     }
+
+    private fun rememberOrders(entries: List<FuturesActivityEntry>) {
+        ordersByKey.clear()
+        entries.forEach { entry ->
+            if (entry is FuturesActivityEntry.Order) ordersByKey[entry.key] = entry.operation
+        }
+    }
+
+    private fun configureRow(row: FuturesActivityRowView, entry: FuturesActivityEntry) =
+        when (entry) {
+            is FuturesActivityEntry.Trade -> row.configure(
+                entry.fill,
+                showsTimeOnly = false,
+                withdrawalStop = entry.withdrawalStop,
+                failedOrder = entry.failedOrder
+            )
+
+            is FuturesActivityEntry.Order -> row.configure(entry.operation, showsTimeOnly = false)
+        }
 
     override fun updateTheme() {
         container.setBackgroundColor(

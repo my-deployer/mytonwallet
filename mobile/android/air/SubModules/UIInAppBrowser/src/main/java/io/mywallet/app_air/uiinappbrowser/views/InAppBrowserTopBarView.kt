@@ -841,10 +841,15 @@ class InAppBrowserTopBarView(
             it.isNotEmpty()
         }
 
-    fun setIconUrl(url: String) {
+    fun setIconUrl(url: String) = setIcon(url, Content.ofUrl(url))
+
+    /** A known dApp's icon, with the generic dApp icon while it has none or it can't be shown */
+    fun setDappIconUrl(url: String) = setIcon(url, Content.ofDapp(url))
+
+    private fun setIcon(url: String, content: Content) {
         iconUrl = url
         iconBitmap = null
-        iconView.set(Content.ofUrl(url))
+        iconView.set(content)
     }
 
     fun setIconBitmap(bitmap: Bitmap?) {

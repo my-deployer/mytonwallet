@@ -24,6 +24,7 @@ import {
   getChainsFromRecap,
   getRecapFromResources,
   getSdkError,
+  mergeRequiredAndOptionalNamespaces,
   populateAuthPayload,
 } from '@walletconnect/utils';
 
@@ -87,6 +88,7 @@ import {
   WALLETCONNECT_UNIVERSAL_URLS,
 } from '../../../../util/deeplink/constants';
 import { getDappConnectionUniqueId } from '../../../../util/getDappConnectionUniqueId';
+import { orderBy } from '../../../../util/iteratees';
 import { logDebug, logDebugError } from '../../../../util/logs';
 import safeExec from '../../../../util/safeExec';
 import { pause } from '../../../../util/schedulers';
@@ -102,6 +104,7 @@ import { isTypedDataDomainOnChain } from '../../../chains/evm/typedDataChainId';
 import { buildTypedDataDomainType, isValidTypedDataDomain } from '../../../chains/evm/typedDataDomain';
 import { getEvmProvider } from '../../../chains/evm/util/client';
 import {
+  fetchMaybeStoredAccount,
   fetchStoredAccounts,
   fetchStoredChainAccount,
   getCurrentAccountIdOrFail,
@@ -119,6 +122,7 @@ import {
 } from '../../../methods/dapps';
 import { getWalletConnectRequestKey, parseWalletConnectDeeplink } from './deeplink';
 import { resolveWalletConnectEvmSerializedTx } from './evmTransaction';
+import { createWalletConnectFileStorage } from './fileStorage';
 import {
   ensureRequestParams,
   formatConnectError,
@@ -139,10 +143,13 @@ import {
   authPayloadChainsToSessionChains,
   buildSessionAuthenticateProtocolData,
   caip2ToHexChainId,
+  doesRelayProposalNameNetwork,
   filterCaip2sOnNetwork,
   getAccountChains,
   getEip155Caip2ForEvmChain,
+  getRequestedChainsForApproval,
   hexToEip155Caip2,
+  isRelayProposalForNewWallet,
   isRelayProposalOnNetwork,
   namespacesToSessionChains,
   normalizeEip155HexChainId,
@@ -164,6 +171,8 @@ const EVM_TX_FINALIZATION_TIMEOUT_MS = 5 * 60 * 1000;
 const TYPED_DATA_CHAIN_MISMATCH_MESSAGE = 'Typed data domain chainId does not match the requested chain';
 const SMART_ACCOUNT_AUTHORIZATION_MESSAGE = 'A 32-byte message or typed data of the wallet address is not signed';
 const MISSING_SIGN_DATA_MESSAGE = 'The message to sign is not a string';
+/** How long before its expiry a quote is fetched again, which leaves time for the requests that use it */
+const PAY_QUOTE_EXPIRY_MARGIN_MS = 10_000;
 const PAY_SIGN_DATA_METHODS: ReadonlySet<string> = /* @__PURE__ */ new Set([
   'personal_sign',
   'eth_sign',
@@ -243,7 +252,13 @@ class WalletConnectAdapter implements DappProtocolAdapter<DappProtocolType.Walle
     //
     // See: https://docs.walletconnect.network/wallet-sdk/web/usage
     //
-    const core = new Core({ projectId: WALLET_CONNECT_PROJECT_ID });
+    const { storage } = config.env;
+    const core = new Core({
+      projectId: WALLET_CONNECT_PROJECT_ID,
+      ...(storage?.type === 'electron' && storage.isWalletConnectIncluded && {
+        storage: createWalletConnectFileStorage(),
+      }),
+    });
     this.walletKit = await WalletKit.init({
       core,
       metadata: {
@@ -1251,65 +1266,33 @@ class WalletConnectAdapter implements DappProtocolAdapter<DappProtocolType.Walle
           ? urlTrustStatusStatusFromWalletConnectVerify(message.protocolData.verifyContext)
           : 'verified');
 
-      let multichainResolution: 'switched-account' | undefined = undefined;
-
-      try {
-        // If chains are not found, assume that we are trying to get multichain from TON-only wallet
-        chains = await getAccountChains(message, network, accountId, message.requestedChains);
-      } catch (error) {
-        const accounts = await fetchStoredAccounts();
-
-        const compatibleAccounts = Object.entries(accounts).filter(([id, account]) => account.type === 'bip39');
-
-        if (compatibleAccounts.length > 0) {
-          accountId = compatibleAccounts[0][0];
-          network = parseAccountId(accountId).network;
-
-          multichainResolution = 'switched-account';
-
-          chains = await getAccountChains(message, network, accountId, message.requestedChains);
-        } else {
-          const mockDapp: StoredDappConnection = {
-            name: message.protocolData.params.proposer.metadata.name,
-            iconUrl: message.protocolData.params.proposer.metadata.icons[0],
-            protocolType: this.protocolType,
-            chains: [],
-            url: dappUrl,
-            connectedAt: Date.now(),
-            wcPairingTopic: pairingTopic,
-            urlTrustStatus,
-          };
-
-          const { promiseId, promise } = createDappPromise();
-
-          if (pairingTopic) {
-            this.bindReturnRequest(`pairing:${pairingTopic}`, promiseId, returnUrl);
-          }
-          this.onUpdate({
-            type: 'dappConnect',
-            identifier: String(requestId),
-            promiseId,
-            accountId,
-            dapp: mockDapp,
-            permissions: {
-              address: !!message.permissions?.isAddressRequired,
-              proof: !!message.permissions?.isPasswordRequired,
-            },
-            multichainResolution: 'needs-new-wallet',
-          });
-
-          // Promise will always reject due to createWallet logic
-          // so we use it as stopper of flow here to preserve current behavior
-          await promise;
-        }
-      }
-
-      // A session without a chain the account can use could only refuse requests, so the user is not asked for it
-      if (isRelay && !isRelayProposalOnNetwork(message, chains, network)) {
+      // A proposal with no chain on the current network gets the network error, not a wallet of the other network
+      if (isRelay && !doesRelayProposalNameNetwork(message, network)) {
         throw new ApiBaseError('The dApp requests another network', ApiTransactionError.WrongNetwork);
       }
 
-      const { promiseId, promise } = createDappPromise();
+      let multichainResolution: 'switched-account' | 'needs-new-wallet' | undefined = undefined;
+
+      const accountChains = await this.getConnectableChains(message, accountId);
+
+      if (accountChains) {
+        chains = accountChains;
+      } else {
+        const multichainAccount = await this.findMultichainAccount(message, network);
+
+        if (multichainAccount) {
+          ({ accountId, chains } = multichainAccount);
+          network = parseAccountId(accountId).network;
+          multichainResolution = 'switched-account';
+        } else {
+          // A new multichain wallet is created on the current network, so it is offered only when it could connect
+          if (isRelay && !isRelayProposalForNewWallet(message, network)) {
+            throw new ApiBaseError('The dApp requests another network', ApiTransactionError.WrongNetwork);
+          }
+
+          multichainResolution = 'needs-new-wallet';
+        }
+      }
 
       let dapp: StoredDappConnection = {
         name: message.protocolData.params.proposer.metadata.name,
@@ -1323,6 +1306,7 @@ class WalletConnectAdapter implements DappProtocolAdapter<DappProtocolType.Walle
       };
 
       const uniqueId = getDappConnectionUniqueId(dapp);
+      const { promiseId, promise } = createDappPromise();
 
       if (pairingTopic) {
         this.bindReturnRequest(`pairing:${pairingTopic}`, promiseId, returnUrl);
@@ -1332,7 +1316,7 @@ class WalletConnectAdapter implements DappProtocolAdapter<DappProtocolType.Walle
         identifier: String(requestId),
         promiseId,
         accountId,
-        dapp,
+        dapp: { ...dapp, chains: getRequestedChainsForApproval(message, network, chains) },
         permissions: {
           address: !!message.permissions?.isAddressRequired,
           proof: !!message.permissions?.isPasswordRequired,
@@ -1340,11 +1324,11 @@ class WalletConnectAdapter implements DappProtocolAdapter<DappProtocolType.Walle
         multichainResolution,
       });
 
-      const promiseResult: Parameters<typeof confirmDappRequestConnect>[1] = await promise;
+      const confirmation: Parameters<typeof confirmDappRequestConnect>[1] = await promise;
 
-      // Recalculate chains in case of account change from modal
-      if (promiseResult.accountId !== accountId) {
-        accountId = promiseResult.accountId;
+      // Recalculate chains in case of account change from modal or a new wallet
+      if (confirmation.accountId !== accountId) {
+        accountId = confirmation.accountId;
         request.accountId = accountId;
       }
 
@@ -1355,6 +1339,37 @@ class WalletConnectAdapter implements DappProtocolAdapter<DappProtocolType.Walle
         throw new ApiBaseError('The dApp requests another network', ApiTransactionError.WrongNetwork);
       }
 
+      // A chain of the dApp that the account lacks, or that the wallet doesn't know, stays out of the session. A relay
+      // session keeps the network the dApp names, so each chain takes the session chain of its own network.
+      function getSessionAccounts(caip2s: string[] = []) {
+        return (isRelay ? filterCaip2sOnNetwork(caip2s, network) : caip2s).flatMap((caip2) => {
+          const sessionChain = chains.find((accountChain) => (
+            CHAIN_IDS[caip2]?.chain === accountChain.chain
+            && (!isRelay || CHAIN_IDS[caip2].network === accountChain.network)
+          ));
+          return sessionChain ? [{ caip2, address: sessionChain.address }] : [];
+        });
+      }
+      // A namespace named among both the required and the optional ones gets the chains of both
+      const namespaces = Object.entries(mergeRequiredAndOptionalNamespaces(
+        message.protocolData.params.requiredNamespaces,
+        message.protocolData.params.optionalNamespaces,
+      )).flatMap(([name, namespace]) => {
+        const accounts = getSessionAccounts(namespace.chains);
+        if (!accounts.length) return [];
+
+        return [[name, {
+          ...namespace,
+          chains: accounts.map(({ caip2 }) => caip2),
+          accounts: accounts.map(({ caip2, address }) => `${caip2}:${address}`),
+        }] as const];
+      });
+
+      const approvedNamespaces = buildApprovedNamespaces({
+        proposal: message.protocolData.params,
+        supportedNamespaces: Object.fromEntries(namespaces),
+      });
+
       dapp = {
         ...dapp,
         chains,
@@ -1364,29 +1379,6 @@ class WalletConnectAdapter implements DappProtocolAdapter<DappProtocolType.Walle
 
       this.onUpdate({ type: 'updateDapps' });
       this.onUpdate({ type: 'dappConnectComplete' });
-
-      const getSessionCaip2s = (caip2s: string[] = []) => (
-        isRelay ? filterCaip2sOnNetwork(caip2s, network) : caip2s
-      );
-      const namespaces = Object.entries({
-        ...message.protocolData.params.requiredNamespaces,
-        ...message.protocolData.params.optionalNamespaces,
-      }).map((namespace) => ([
-        [namespace[0]],
-        {
-          ...namespace[1],
-          chains: getSessionCaip2s(namespace[1].chains),
-          accounts: getSessionCaip2s(namespace[1].chains)
-            .map((chain) =>
-              `${chain}:${chains.find((c) => CHAIN_IDS[chain]?.chain === c.chain)?.address}`,
-            ),
-        },
-      ]));
-
-      const approvedNamespaces = buildApprovedNamespaces({
-        proposal: message.protocolData.params,
-        supportedNamespaces: Object.fromEntries(namespaces),
-      });
 
       logDebug('walletConnect:connect:done', { host: safeHost(dapp.url), chains: chains.length });
 
@@ -1434,6 +1426,39 @@ class WalletConnectAdapter implements DappProtocolAdapter<DappProtocolType.Walle
       });
 
       return formatConnectError(requestId, err);
+    }
+  }
+
+  /** The first multichain wallet that can connect, with its session chains */
+  private async findMultichainAccount(message: DappConnectionRequest<typeof this.protocolType>, network: ApiNetwork) {
+    const accountIds = Object.entries(await fetchStoredAccounts())
+      .filter(([, account]) => account.type === 'bip39')
+      .map(([accountId]) => accountId);
+    // Classic lists only the wallets of the current network, so they come first
+    const sortedAccountIds = orderBy(accountIds, (accountId) => (
+      parseAccountId(accountId).network === network ? 0 : 1
+    ));
+
+    for (const accountId of sortedAccountIds) {
+      const chains = await this.getConnectableChains(message, accountId);
+      if (chains) {
+        return { accountId, chains };
+      }
+    }
+
+    return undefined;
+  }
+
+  /** The session chains of the account, when it can connect */
+  private async getConnectableChains(message: DappConnectionRequest<typeof this.protocolType>, accountId: string) {
+    const { network } = parseAccountId(accountId);
+
+    try {
+      const chains = await getAccountChains(message, network, accountId, message.requestedChains);
+      return message.transport !== 'relay' || isRelayProposalOnNetwork(message, chains, network) ? chains : undefined;
+    } catch {
+      // The account lacks a chain the dApp requires or every chain it names
+      return undefined;
     }
   }
 
@@ -1730,9 +1755,12 @@ class WalletConnectAdapter implements DappProtocolAdapter<DappProtocolType.Walle
             throw new Error('No transfers found in batch transaction preview');
           }
 
+          const dangerous = parsed.transfers.find((parsedTransfer) => parsedTransfer.isDangerous);
           transfers.push({
             ...transfer,
-            isDangerous: !parsed.emulation || parsed.transfers.some((parsedTransfer) => parsedTransfer.isDangerous),
+            isUnknown: !parsed.emulation || parsed.transfers.some((parsedTransfer) => parsedTransfer.isUnknown),
+            isDangerous: Boolean(dangerous),
+            ...(dangerous?.dangerTitle && { dangerTitle: dangerous.dangerTitle }),
           });
 
           if (parsed.emulation) {
@@ -1802,6 +1830,7 @@ class WalletConnectAdapter implements DappProtocolAdapter<DappProtocolType.Walle
           type: 'dappTransferComplete',
           promiseId,
           accountId,
+          externalMsgHashNorm: sentTransaction,
         });
 
         logDebug('walletConnect:sendTransaction:done', { host: safeHost(dapp?.url), chain: message.chain, sent: true });
@@ -2435,62 +2464,29 @@ class WalletConnectAdapter implements DappProtocolAdapter<DappProtocolType.Walle
 
       const payAccountId = this.activePayContext!.accountId;
 
-      const isOptionExpired = selectedOption?.expiresAt
-        && ((selectedOption.expiresAt * 1000) + 10_000) < Date.now();
-
-      // If the option is expired, we need to refetch the options and find the same option.
-      // Take 10 seconds of safety margin to avoid expiration during requests/signing
-      if (isOptionExpired) {
-        const refetchedPayAccounts = await buildPayAccounts(payAccountId);
-        const refetchedOptions = await this.walletKit.pay.getPaymentOptions({
-          paymentLink,
-          accounts: refetchedPayAccounts,
-          includePaymentInfo: true,
-        });
-
-        selectedOption = refetchedOptions.options
-          .find((option) =>
-            option.amount.unit === selectedOption.amount.unit
-            && option.account === selectedOption.account,
-          )!;
-
-        if (!selectedOption) {
-          throw new Error('No payment option found after refetch');
-        }
-
-        paymentId = refetchedOptions.paymentId;
-      }
-
-      const actions = await this.walletKit.pay.getRequiredPaymentActions({
-        paymentId,
-        optionId: selectedOption.id,
-      });
-
-      actions.forEach((action) => this.resolvePayChainEntry(action.walletRpc.chainId));
-      await this.assertPaySignDataActionsAllowed(actions, payAccountId);
-
-      const containsApprove = actions.some((action) =>
-        action.walletRpc.method === 'eth_sendTransaction' && actions.length > 1,
-      );
-
       const operationChain = parsePayOptionChain(selectedOption.account);
 
       if (!operationChain) {
         throw new Error('Unsupported payment chain');
       }
 
+      // The user confirms a Ledger payment on the device, which takes as long as they do, so it signs a fresh quote
+      const isLedger = (await fetchMaybeStoredAccount(payAccountId))?.type === 'ledger';
+      if (isLedger || isPayOptionExpiring(selectedOption)) {
+        ({ option: selectedOption, paymentId } = await this.refetchPayOption(paymentLink, selectedOption));
+      }
+
       try {
-        let signatures: string[];
+        let { actions, signatures } = await this.signPayOption(paymentId, selectedOption, payAccountId, operationChain);
 
-        if (containsApprove) {
-          signatures = await this.signPayActionsWithApprove(actions, operationChain);
-        } else {
-          signatures = [];
+        // A quote that expired while the user signed is fetched and signed again. Not when signing sent a transaction,
+        // such as an approval, which signing again would send twice.
+        if (isPayOptionExpiring(selectedOption) && !actions.some(isPaySendAction)) {
+          ({ option: selectedOption, paymentId } = await this.refetchPayOption(paymentLink, selectedOption));
+          ({ actions, signatures } = await this.signPayOption(paymentId, selectedOption, payAccountId, operationChain));
+        }
 
-          for (const action of actions) {
-            signatures.push(await this.signPayAction(action.walletRpc));
-          }
-
+        if (!isPayApproval(actions)) {
           this.onUpdate({
             type: 'walletConnectPayProcessing',
             accountId: payAccountId,
@@ -2592,6 +2588,50 @@ class WalletConnectAdapter implements DappProtocolAdapter<DappProtocolType.Walle
 
       this.buildPaySignDataPayload(JSON.parse(params), address, method, chain, network);
     }
+  }
+
+  /** Fetches the quote again, and its option that pays as `option` does, which the confirmation then shows */
+  private async refetchPayOption(paymentLink: string, option: PaymentOption) {
+    const { paymentId, options } = await this.walletKit.pay.getPaymentOptions({
+      paymentLink,
+      accounts: await buildPayAccounts(this.activePayContext!.accountId),
+      includePaymentInfo: true,
+    });
+
+    const freshOption = options.find((candidate) => (
+      candidate.amount.unit === option.amount.unit && candidate.account === option.account
+    ));
+
+    if (!freshOption) {
+      throw new Error('No payment option found after refetch');
+    }
+
+    this.activePayContext = trimPayContextToSigning({ ...this.activePayContext!, paymentId }, freshOption);
+
+    return { option: freshOption, paymentId };
+  }
+
+  /** Signs the actions that pay with the option, each once the user confirms it */
+  private async signPayOption(paymentId: string, option: PaymentOption, accountId: string, operationChain: ApiChain) {
+    const actions = await this.walletKit.pay.getRequiredPaymentActions({
+      paymentId,
+      optionId: option.id,
+    });
+
+    actions.forEach((action) => this.resolvePayChainEntry(action.walletRpc.chainId));
+    await this.assertPaySignDataActionsAllowed(actions, accountId);
+
+    if (isPayApproval(actions)) {
+      return { actions, signatures: await this.signPayActionsWithApprove(actions, operationChain) };
+    }
+
+    const signatures: string[] = [];
+
+    for (const action of actions) {
+      signatures.push(await this.signPayAction(action.walletRpc));
+    }
+
+    return { actions, signatures };
   }
 
   private async signPayAction(action: WalletRpcAction) {
@@ -3276,6 +3316,23 @@ class WalletConnectAdapter implements DappProtocolAdapter<DappProtocolType.Walle
 
     return true;
   }
+}
+
+/** Whether the quote of the option has expired, or expires before the requests that use it would end */
+function isPayOptionExpiring(option: PaymentOption) {
+  if (!option.expiresAt) return false;
+
+  return option.expiresAt * 1000 - PAY_QUOTE_EXPIRY_MARGIN_MS < Date.now();
+}
+
+/** Whether the action sends a transaction, rather than only signing */
+function isPaySendAction(action: { walletRpc: Pick<WalletRpcAction, 'method'> }) {
+  return action.walletRpc.method === 'eth_sendTransaction';
+}
+
+/** Whether the payment sends an approval before signing the rest */
+function isPayApproval(actions: { walletRpc: Pick<WalletRpcAction, 'method'> }[]) {
+  return actions.length > 1 && actions.some(isPaySendAction);
 }
 
 // =============================================================================

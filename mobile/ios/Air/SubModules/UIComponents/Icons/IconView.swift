@@ -993,9 +993,7 @@ public class IconView: UIView {
         imageView.kf.cancelDownloadTask()
         imageView.image = nil
         gradientLayer.isHidden = true
-        tokenPlaceholderLabel.text = Self.tokenInitials(
-            from: token.displayName(strippingLabelWhenShown: false).nilIfEmpty ?? token.symbol
-        )
+        tokenPlaceholderLabel.text = Self.tokenInitials(for: token)
         tokenPlaceholderLabel.isHidden = false
         tokenPlaceholderBorderLayer.isHidden = false
         updateTokenPlaceholderAppearance()
@@ -1019,6 +1017,10 @@ public class IconView: UIView {
         // A stock tile would surround round artwork, such as XYZ 100 and PAX Gold, with black corners.
         if iconShape == .roundedSquare, imageView.image.map(Self.isRoundArtwork) == true {
             applyIconShape(.circle)
+            if let key = Self.validTokenImageURL(from: cachedTokenImageURL)?.cacheKey {
+                // After this update, as an icon can load inside a SwiftUI view's own
+                Task { @MainActor in StockArtworkShapes.shared.markRound(key) }
+            }
         }
         imageView.backgroundColor = iconShape == .roundedSquare ? roundedSquareBackgroundColor
             : imageView.image.map(Self.isDarkGlyph) == true ? Self.darkGlyphBackingColor : .clear
@@ -1049,6 +1051,21 @@ public class IconView: UIView {
         return Double(covered) / Double(inside) < 0.75 && luminance / Double(covered) < 0.3
     }
 
+    /// Whether a stock's icon shows its tile: one with round artwork, such as XYZ 100 and PAX Gold, turns round once its
+    /// image has loaded, as `roundImageKeys` or the image in memory tell. A stock whose image hasn't loaded counts as a
+    /// tile, as its icon draws it until then.
+    fileprivate static func showsStockTile(_ token: ApiToken, roundImageKeys: Set<String>) -> Bool {
+        guard token.isRwaStock else { return false }
+        let imageURL = token.image?.nilIfEmpty
+        guard let url = validTokenImageURL(from: imageURL) else { return true }
+        if roundImageKeys.contains(url.cacheKey) { return false }
+        let options = tokenImageOptions(url: url, tokenImageURL: imageURL, tokenChanged: true, imageChanged: true)
+        guard let image = ImageCache.default.retrieveImageInMemoryCache(forKey: url.cacheKey, options: options) else {
+            return true
+        }
+        return !isRoundArtwork(image)
+    }
+
     /// Artwork that leaves the corners of its square transparent and fills a circle out to near its edge.
     static func isRoundArtwork(_ image: UIImage) -> Bool {
         let side = 32
@@ -1068,7 +1085,7 @@ public class IconView: UIView {
     }
 
     /// RGBA pixels, premultiplied, of the image drawn into a square of the given side.
-    private static func sampledPixels(of image: UIImage, side: Int) -> [UInt8]? {
+    static func sampledPixels(of image: UIImage, side: Int) -> [UInt8]? {
         guard let cgImage = image.cgImage else { return nil }
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
@@ -1091,7 +1108,7 @@ public class IconView: UIView {
     }
 
     /// The token's picture as this view loads it, for places that take an image rather than a view, such as native menus
-    static func loadTokenImage(_ token: ApiToken) async -> UIImage? {
+    public static func loadTokenImage(_ token: ApiToken) async -> UIImage? {
         let imageURLString = token.image?.nilIfEmpty
         guard let url = validTokenImageURL(from: imageURLString) else { return nil }
         let options = tokenImageOptions(
@@ -1143,7 +1160,9 @@ public class IconView: UIView {
         return true
     }
 
-    private static func tokenInitials(from name: String) -> String {
+    /// The letters this view shows for a token without a picture
+    public static func tokenInitials(for token: ApiToken) -> String {
+        let name = token.displayName(strippingLabelWhenShown: false).nilIfEmpty ?? token.symbol
         let parts = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
         if parts.count >= 2 {
             return String(parts.prefix(2).compactMap(\.first)).uppercased()
@@ -1152,5 +1171,26 @@ public class IconView: UIView {
             return String(first.prefix(2)).uppercased()
         }
         return "?"
+    }
+}
+
+/// The stocks whose artwork turned out round as their icons loaded, which then show as circles, so the SwiftUI shapes
+/// around a stock's icon, such as the toast's cut-outs and the rings of a confirmation's row, follow it. A view that
+/// asks here is drawn again once a stock it shows turns round.
+@MainActor
+public final class StockArtworkShapes: ObservableObject {
+    public static let shared = StockArtworkShapes()
+
+    /// The image cache keys of the stocks whose artwork is round
+    @Published private var roundImageKeys: Set<String> = []
+
+    /// Whether a stock's icon shows its tile, rather than the circle of its round artwork. False for any other token.
+    public func showsTile(_ token: ApiToken) -> Bool {
+        IconView.showsStockTile(token, roundImageKeys: roundImageKeys)
+    }
+
+    fileprivate func markRound(_ key: String) {
+        guard !roundImageKeys.contains(key) else { return }
+        roundImageKeys.insert(key)
     }
 }

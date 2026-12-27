@@ -3,6 +3,7 @@ package io.mywallet.app_air.uiassets.viewControllers
 import android.content.Intent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import io.mywallet.app_air.uiassets.helpers.DomainExpirationHelpers
 import io.mywallet.app_air.uiassets.viewControllers.assets.AssetsVC
 import io.mywallet.app_air.uiassets.viewControllers.assets.AssetsVC.CollectionMode
 import io.mywallet.app_air.uiassets.viewControllers.hiddenNFTs.HiddenNFTsVC
@@ -29,7 +30,7 @@ import io.mywallet.app_air.walletbasecontext.utils.x
 import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
-import io.mywallet.app_air.walletcore.MW_CARDS_COLLECTION
+import io.mywallet.app_air.walletcore.MYWALLET_CARDS_COLLECTION
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.MAccount
@@ -193,8 +194,8 @@ object CollectionsMenuHelpers {
             NftStore.getHasHiddenNft(showingAccountId) ||
                 currentNftData?.blacklistedNftAddresses?.isNotEmpty() == true
         val collections = NftStore.getCollections(showingAccountId)
-        val mwCardsCollection = collections.firstOrNull {
-            it.chain == MBlockchain.ton.name && it.address == MW_CARDS_COLLECTION
+        val mywalletCardsCollection = collections.firstOrNull {
+            it.chain == MBlockchain.ton.name && it.address == MYWALLET_CARDS_COLLECTION
         }
         // Extract telegram gifts
         val telegramGifts = currentNftData?.cachedNfts?.filter {
@@ -281,7 +282,7 @@ object CollectionsMenuHelpers {
         val menuItems =
             ArrayList(
                 collections.filter {
-                    it != mwCardsCollection &&
+                    it != mywalletCardsCollection &&
                         (
                             telegramGiftItem == null ||
                                 telegramGiftCollectionAddresses?.contains(it.address) != true
@@ -309,7 +310,7 @@ object CollectionsMenuHelpers {
         if (menuItems.isNotEmpty() && (hiddenNFTsExist || shouldShowReorder || shouldShowSelect)) {
             menuItems[menuItems.size - 1].hasSeparator = true
         }
-        if (mwCardsCollection != null) {
+        if (mywalletCardsCollection != null) {
             telegramGiftItem?.hasSeparator = false
             menuItems.add(
                 0,
@@ -319,7 +320,7 @@ object CollectionsMenuHelpers {
                             io.mywallet.app_air.icons.R.drawable.ic_card_install,
                             WColor.PrimaryLightText
                         ),
-                        title = mwCardsCollection.name
+                        title = mywalletCardsCollection.name
                     ),
                     hasSeparator = menuItems.isNotEmpty() ||
                         hiddenNFTsExist || shouldShowReorder || shouldShowSelect
@@ -330,7 +331,9 @@ object CollectionsMenuHelpers {
                             view.context,
                             showingAccountId,
                             AssetsVC.ViewMode.COMPLETE,
-                            collectionMode = CollectionMode.SingleCollection(mwCardsCollection),
+                            collectionMode = CollectionMode.SingleCollection(
+                                mywalletCardsCollection
+                            ),
                             isShowingSingleCollection = true
                         )
                     )
@@ -447,54 +450,86 @@ object CollectionsMenuHelpers {
         }
     }
 
-    private fun buildNftWearItems(
-        showingAccountId: String,
-        nft: ApiNft
-    ): MutableList<WMenuPopup.Item> {
-        if (!nft.isMwCard) {
-            return mutableListOf()
-        }
-        return mutableListOf(
-            WMenuPopup.Item(
-                WMenuPopup.Item.Config.Item(
-                    icon = Icon(
-                        io.mywallet.app_air.icons.R.drawable.ic_card_install,
-                        WColor.PrimaryLightText
-                    ),
-                    title = LocaleController.getString(
-                        if (nft.isInstalledMwCard) "Reset Card" else "Install Card"
-                    )
+    private fun buildNftWearItems(showingAccountId: String, nft: ApiNft): List<WMenuPopup.Item> =
+        buildList {
+            if (!nft.isMyWalletCard) return@buildList
+            if (AccountStore.accountById(showingAccountId)?.isViewOnly == false) {
+                add(
+                    WMenuPopup.Item(
+                        WMenuPopup.Item.Config.Item(
+                            icon = Icon(
+                                io.mywallet.app_air.icons.R.drawable.ic_card_install,
+                                WColor.PrimaryLightText
+                            ),
+                            title = LocaleController.getString(
+                                if (nft.isInstalledMyWalletCard) "Reset Card" else "Install Card"
+                            )
+                        )
+                    ) {
+                        if (nft.isInstalledMyWalletCard) {
+                            NftStore.setInstalledCard(showingAccountId, null)
+                            resetPalette(showingAccountId)
+                        } else {
+                            NftStore.setInstalledCard(showingAccountId, nft)
+                            if (!nft.isInstalledMyWalletCardPalette) {
+                                installPalette(showingAccountId, nft)
+                            }
+                        }
+                        WalletCore.notifyEvent(WalletEvent.NftCardUpdated)
+                    }
                 )
-            ) {
-                if (nft.isInstalledMwCard) {
-                    WGlobalStorage.setCardBackgroundNft(showingAccountId, null)
-                    resetPalette(showingAccountId)
-                } else {
-                    WGlobalStorage.setCardBackgroundNft(showingAccountId, nft.toDictionary())
-                    if (!nft.isInstalledMwCardPalette) {
+            }
+            add(
+                WMenuPopup.Item(
+                    WMenuPopup.Item.Config.Item(
+                        icon = Icon(
+                            io.mywallet.app_air.icons.R.drawable.ic_card_pallete,
+                            WColor.PrimaryLightText
+                        ),
+                        title = LocaleController.getString(
+                            if (nft.isInstalledMyWalletCardPalette) {
+                                "Reset Palette"
+                            } else {
+                                "Install Palette"
+                            }
+                        )
+                    )
+                ) {
+                    if (nft.isInstalledMyWalletCardPalette) {
+                        resetPalette(showingAccountId)
+                    } else {
                         installPalette(showingAccountId, nft)
                     }
                 }
-                WalletCore.notifyEvent(WalletEvent.NftCardUpdated)
-            },
-            WMenuPopup.Item(
-                WMenuPopup.Item.Config.Item(
-                    icon = Icon(
-                        io.mywallet.app_air.icons.R.drawable.ic_card_pallete,
-                        WColor.PrimaryLightText
-                    ),
-                    title = LocaleController.getString(
-                        if (nft.isInstalledMwCardPalette) "Reset Palette" else "Install Palette"
-                    )
+            )
+        }
+
+    fun buildTestCardReturnItem(
+        showingAccountId: String,
+        nft: ApiNft,
+        navigationController: WNavigationController
+    ): WMenuPopup.Item? {
+        if (NftStore.getReturnableTestCard(showingAccountId, nft) == null) return null
+        return WMenuPopup.Item(
+            WMenuPopup.Item.Config.Item(
+                icon = Icon(
+                    io.mywallet.app_air.icons.R.drawable.ic_arrow_left_thin_30,
+                    WColor.PrimaryLightText
+                ),
+                title = LocaleController.getString("Return Test Card")
+            )
+        ) {
+            val card = NftStore.getReturnableTestCard(showingAccountId, nft) ?: return@Item
+            pushOnTopNavigationController(
+                navigationController,
+                ConfirmNftVC(
+                    navigationController.context,
+                    ConfirmNftVC.Mode.ReturnTestCard(showingAccountId),
+                    card,
+                    null
                 )
-            ) {
-                if (nft.isInstalledMwCardPalette) {
-                    resetPalette(showingAccountId)
-                } else {
-                    installPalette(showingAccountId, nft)
-                }
-            }
-        )
+            )
+        }
     }
 
     private fun buildNftActionItems(
@@ -523,6 +558,7 @@ object CollectionsMenuHelpers {
                 }
             )
         }
+        buildTestCardReturnItem(showingAccountId, nft, navigationController)?.let(items::add)
         if (nft.canRenew() && canTransferNft) {
             items.add(
                 WMenuPopup.Item(
@@ -531,7 +567,9 @@ object CollectionsMenuHelpers {
                             io.mywallet.app_air.icons.R.drawable.ic_renew,
                             WColor.PrimaryLightText
                         ),
-                        title = LocaleController.getString("Renew")
+                        title = LocaleController.getString("Renew"),
+                        subtitle = DomainExpirationHelpers.daysLeft(showingAccountId, nft)
+                            ?.let(DomainExpirationHelpers::text)
                     )
                 ) {
                     presentRenewModal(navigationController, nft)

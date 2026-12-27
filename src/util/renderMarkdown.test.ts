@@ -26,19 +26,26 @@ describe('renderMarkdown', () => {
   });
 
   it('renders a link to a screen of the app and no other deeplink', () => {
-    const text = 'Open Appearance, Send, Bonus or Gram';
+    const text = 'Open Appearance, Send, Bonus or Gram Wallet';
     const links = [
       { textOffset: 5, textLength: 10, url: 'mtw://settings/appearance' },
       { textOffset: 17, textLength: 4, url: 'mtw://transfer' },
       { textOffset: 23, textLength: 5, url: 'mtw://r/bonus' },
-      { textOffset: 32, textLength: 4, url: 'gramwallet://explore' },
+      { textOffset: 32, textLength: 11, url: 'gramwallet://explore' },
     ];
 
     expect(renderMarkdown(markAnswerLinks(text, links).text, WITH_LINKS).html).toBe(
       '<p>Open <a href="mtw://settings/appearance" target="_blank"'
       + ' rel="noopener noreferrer" class="agent-text-link">Appearance</a>, '
-      + 'Send, Bonus or Gram</p>',
+      + 'Send, Bonus or Gram Wallet</p>',
     );
+  });
+
+  it.each(['mtw', 'gramwallet'])('renders a Markdown link of the %s scheme as its label alone', (scheme) => {
+    const text = `Open [your **portfolio**](${scheme}://portfolio) or [Send](${scheme}://send/ton:EQ_a?amount=1)`;
+
+    expect(renderMarkdown(text, WITH_LINKS).html).toBe('<p>Open your <strong>portfolio</strong> or Send</p>');
+    expect(renderMarkdown(text, WITHOUT_LINKS).html).toBe('<p>Open your <strong>portfolio</strong> or Send</p>');
   });
 
   it('reads an escaped equals sign as text', () => {

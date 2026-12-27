@@ -149,9 +149,11 @@
 
   margin-bottom: 1.25rem;
   padding: 1rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .advancedRow {
@@ -329,9 +331,11 @@
   align-items: center;
 
   padding: 1rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 
   .feeLine + & {
     margin-top: -0.25rem;
@@ -501,7 +505,7 @@
   align-self: stretch;
 
   padding: 0.75rem 1rem;
-  border-radius: var(--border-radius-default);
+  border-radius: var(--border-radius-block);
 
   font-size: 0.75rem;
   font-weight: 500;
@@ -511,6 +515,8 @@
   white-space: pre-wrap;
 
   background-color: var(--color-background-first);
+
+  corner-shape: squircle;
 }
 
 .cexInfoBlock {
@@ -595,6 +601,15 @@ $animation-time: 350ms;
   margin-bottom: 2rem;
 }
 
+.routeProgress {
+  gap: 1rem;
+
+  .transactionBanner,
+  .advancedBlock {
+    margin-bottom: 0;
+  }
+}
+
 .cexDescriptionBold {
   font-weight: 700;
 }
@@ -615,11 +630,13 @@ $animation-time: 350ms;
   width: 100%;
   max-width: 9rem;
   margin: 0 auto;
-  border-radius: var(--border-radius-card);
+  border-radius: var(--border-radius-block);
 
   background-color: var(--color-white);
 
   transition: opacity 350ms ease-in-out;
+
+  corner-shape: squircle;
 
   canvas {
     position: absolute;

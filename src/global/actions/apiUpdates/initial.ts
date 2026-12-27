@@ -5,14 +5,17 @@ import { AppState } from '../../types';
 
 import {
   DEFAULT_STAKING_STATE,
-  IS_GRAM_WALLET,
-  MW_CARDS_COLLECTION,
+  IS_EXPLORER,
+  IS_GRAMWALLET,
+  MIN_STORAGE_VERSION_FOR_AUTH_BYPASS,
+  MYWALLET_CARDS_COLLECTION,
   STAKING_POSITION_ID_PREFIX,
   SWAP_API_VERSION,
   TELEGRAM_GIFTS_SUPER_COLLECTION,
 } from '../../../config';
 import { parseAccountId } from '../../../util/account';
 import { areDeepEqual } from '../../../util/areDeepEqual';
+import { getChainConfig } from '../../../util/chain';
 import isEmptyObject from '../../../util/isEmptyObject';
 import { areSortedArraysEqual, buildCollectionByKey, omitUndefined, unique } from '../../../util/iteratees';
 import { openUrl } from '../../../util/openUrl';
@@ -20,9 +23,10 @@ import { normalizeAllowedOnOffRampCurrencies } from '../../../util/rampCurrencie
 import { getIsActiveStakingState } from '../../../util/staking';
 import { getUiAddon } from '../../../addons';
 import { callApi } from '../../../api';
-import { persistCache } from '../../cache';
-import { omitAccounts } from '../../helpers/auth';
-import { pinMwCardsFirst, rememberAppliedNftSnapshot } from '../../helpers/nfts';
+import { cacheExplorerCard, persistCache } from '../../cache';
+import { forgetSecretMigrationRun } from '../../helpers/enclave';
+import { installCard } from '../../helpers/mintCard';
+import { pinMyWalletCardsFirst, rememberAppliedNftSnapshot } from '../../helpers/nfts';
 import { getUpdateStartedAt, setUpdateStartedAt } from '../../helpers/updatingStatus';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import {
@@ -30,13 +34,14 @@ import {
   applyIncomingNftFromActivity,
   applyOutgoingNftFromActivity,
   createAccount,
+  omitAccounts,
   removeFuturesActivities,
   removeNft,
   replaceNft,
   updateAccount,
   updateAccountBanners,
   updateAccountChain,
-  updateAccountOwnedMwCards,
+  updateAccountOwnedMyWalletCards,
   updateAccountSettings,
   updateAccountSettingsBackgroundNft,
   updateAccountStaking,
@@ -59,13 +64,21 @@ import {
   selectAccountOrAuthAccount,
   selectAccountSettings,
   selectAccountState,
+  selectHasPassword,
   selectIsTransportEnabled,
   selectVestingPartsReadyToUnfreeze,
 } from '../../selectors';
 
-// Accumulates new My Wallet Cards across multi-batch streaming rounds.
-// Drained on the round's final batch when `streamedAddresses` is present.
-const pendingNewMwCardsByAccount = new Map<string, ApiNft[]>();
+function installBestCard(accountId: string, cards: ApiNft[], previous?: string[]) {
+  const eligible = cards.filter((nft) => !nft.isOnSale && !previous?.includes(nft.address));
+  if (!eligible.length) return;
+  // Earlier mints take priority. Legacy cards without a card id use their collection index.
+  const rarest = eligible.reduce((best, card) => (
+    (card.metadata?.mtwCardId ?? card.index) < (best.metadata?.mtwCardId ?? best.index) ? card : best
+  ));
+  installCard(accountId, rarest, false, !previous);
+}
+
 let pendingLegacySignIn: { accountId: string; address: string; auth: GlobalState['auth'] } | undefined;
 
 addActionHandler('apiUpdate', (global, actions, update) => {
@@ -226,7 +239,7 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         );
       }
 
-      orderedAddresses = pinMwCardsFirst(orderedAddresses, byAddress);
+      orderedAddresses = pinMyWalletCardsFirst(orderedAddresses, byAddress);
       if (update.snapshotVersion && isFullLoading === false && streamedAddresses) {
         const ordered = new Set(orderedAddresses);
         if (streamedAddresses.every((address) => nfts[address] && ordered.has(address))) {
@@ -258,22 +271,8 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         },
       });
 
-      // Diff against persistent `ownedSet` so a card the user removed (via `clearCardBackgroundNft`)
-      // isn't re-installed every polling round when it remains in the wallet
-      const ownedSet = new Set(currentNfts?.ownedMwCardAddresses ?? []);
-      const newCards = update.nfts.filter((nft) =>
-        nft.collectionAddress === MW_CARDS_COLLECTION
-        && !ownedSet.has(nft.address),
-      );
-      if (newCards.length) {
-        pendingNewMwCardsByAccount.set(accountId, [
-          ...(pendingNewMwCardsByAccount.get(accountId) ?? []),
-          ...newCards,
-        ]);
-      }
-
       update.nfts.forEach((nft) => {
-        if (nft.collectionAddress === MW_CARDS_COLLECTION) {
+        if (nft.collectionAddress === MYWALLET_CARDS_COLLECTION) {
           global = updateAccountSettingsBackgroundNft(global, nft);
         }
       });
@@ -285,35 +284,15 @@ addActionHandler('apiUpdate', (global, actions, update) => {
 
       setGlobal(global);
 
-      // On the round's final batch: rebuild `ownedSet` from current ownership, then auto-install
-      // a new card if the user has none set
-      if (streamedAddresses) {
-        const candidates = pendingNewMwCardsByAccount.get(accountId);
-        pendingNewMwCardsByAccount.delete(accountId);
+      // Rank the complete inventory once, including cards from earlier batches. Later snapshots only add receipts.
+      if (streamedAddresses && getChainConfig(chain).supportsWalletCards) {
+        const previous = currentNfts?.ownedMwCardAddresses;
+        const cards = Object.values(byAddress).filter((nft) => (
+          nft.chain === chain && nft.collectionAddress === MYWALLET_CARDS_COLLECTION
+        ));
+        setGlobal(updateAccountOwnedMyWalletCards(getGlobal(), accountId, cards.map((nft) => nft.address)));
 
-        const byAddressNow = selectAccountState(getGlobal(), accountId)?.nfts?.byAddress;
-        if (byAddressNow) {
-          // Sync `ownedSet` BEFORE auto-install so subsequent rounds see the current ownership
-          const currentMwAddresses = Object.values(byAddressNow)
-            .filter((nft) => nft.collectionAddress === MW_CARDS_COLLECTION)
-            .map((nft) => nft.address);
-          global = updateAccountOwnedMwCards(getGlobal(), accountId, currentMwAddresses);
-          setGlobal(global);
-        }
-
-        if (candidates?.length) {
-          const settings = selectAccountSettings(getGlobal(), accountId);
-          if (!settings?.cardBackgroundNft) {
-            // Pick rarest = MIN by (metadata.mtwCardId ?? index) - earlier mints are typically rarer
-            const rarest = candidates.reduce((acc, candidate) => (
-              (candidate.metadata?.mtwCardId ?? candidate.index) < (acc.metadata?.mtwCardId ?? acc.index)
-                ? candidate
-                : acc
-            ));
-            actions.setCardBackgroundNft({ nft: rarest, accountId });
-            actions.installAccentColorFromNft({ nft: rarest, accountId });
-          }
-        }
+        installBestCard(accountId, cards, previous);
       }
 
       actions.checkCardNftOwnership({ accountId });
@@ -337,15 +316,14 @@ addActionHandler('apiUpdate', (global, actions, update) => {
 
     case 'nftReceived': {
       const { accountId, nft } = update;
+      const alreadyOwned = selectAccountState(global, accountId)?.nfts?.ownedMwCardAddresses?.includes(nft.address);
       global = applyIncomingNftFromActivity(global, accountId, nft);
       setGlobal(global);
 
       if (nft.isTelegramGift) addTelegramGiftsTab(actions);
       actions.checkCardNftOwnership({ accountId });
-      const settings = selectAccountSettings(global, accountId);
-      if (nft.collectionAddress === MW_CARDS_COLLECTION && !settings?.cardBackgroundNft) {
-        actions.setCardBackgroundNft({ nft, accountId });
-        actions.installAccentColorFromNft({ nft, accountId });
+      if (!alreadyOwned && nft.collectionAddress === MYWALLET_CARDS_COLLECTION) {
+        installCard(accountId, nft);
       }
       break;
     }
@@ -355,7 +333,7 @@ addActionHandler('apiUpdate', (global, actions, update) => {
       global = selectAccountNftByAddress(global, accountId, nft.address)
         ? replaceNft(global, accountId, nft)
         : applyIncomingNftFromActivity(global, accountId, nft);
-      if (nft.collectionAddress === MW_CARDS_COLLECTION) {
+      if (nft.collectionAddress === MYWALLET_CARDS_COLLECTION) {
         global = updateAccountSettingsBackgroundNft(global, nft);
       }
       setGlobal(global);
@@ -379,7 +357,8 @@ addActionHandler('apiUpdate', (global, actions, update) => {
 
     case 'updateAccount': {
       const {
-        accountId, chain, accountType, domain, address, isMultisig, derivation, version, mfa, mfaRecovery,
+        accountId, chain, accountType, domain, address, isMultisig, derivation, version,
+        mfa, mfaRecovery, extensionState,
       } = update;
       const account = selectAccount(global, accountId);
       if (!account) {
@@ -436,6 +415,9 @@ addActionHandler('apiUpdate', (global, actions, update) => {
       if (version !== undefined) {
         chainUpdate.version = version;
       }
+      if (extensionState !== undefined) {
+        chainUpdate.extensionState = extensionState;
+      }
       if (mfa !== undefined) {
         chainUpdate.mfa = mfa || undefined;
       }
@@ -459,6 +441,7 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         swapVersion,
         seasonalTheme,
         allowedOnOffRampCurrencies,
+        enabledFeatures,
       } = update;
 
       const normalizedRampCurrencies = normalizeAllowedOnOffRampCurrencies(allowedOnOffRampCurrencies);
@@ -479,6 +462,9 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         agentSupportEntryPoints: areDeepEqual(agentSupportEntryPoints, global.restrictions.agentSupportEntryPoints)
           ? global.restrictions.agentSupportEntryPoints
           : agentSupportEntryPoints,
+        enabledFeatures: areDeepEqual(enabledFeatures, global.restrictions.enabledFeatures)
+          ? global.restrictions.enabledFeatures
+          : enabledFeatures,
         supportAccountsCount,
         countryCode,
         // Keep the previous reference for an unchanged list so connected containers do not re-render on every poll
@@ -490,6 +476,9 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         ...global,
         isFuturesEnabled: update.isFuturesEnabled,
         perpsRegionAccess: update.perpsRegionAccess,
+        futuresFootnote: areDeepEqual(update.futuresFootnote, global.futuresFootnote)
+          ? global.futuresFootnote
+          : update.futuresFootnote,
         // A config that does not say is off, and is stored for the next launch like one that says so
         isTransportEnabled: update.isTransportEnabled ?? false,
         isAddonEnabled: update.isAddonEnabled,
@@ -498,7 +487,7 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         perps: global.isFuturesEnabled && !update.isFuturesEnabled
           ? { ...global.perps, navigation: { screen: 'home' }, trade: undefined, openedActivity: undefined }
           : global.perps,
-        isAppUpdateRequired: IS_GRAM_WALLET ? undefined : isAppUpdateRequired,
+        isAppUpdateRequired: IS_GRAMWALLET ? undefined : isAppUpdateRequired,
         swapVersion: swapVersion ?? SWAP_API_VERSION,
         seasonalTheme,
       };
@@ -527,6 +516,23 @@ addActionHandler('apiUpdate', (global, actions, update) => {
 
     case 'requestReconnectApi': {
       actions.initApi();
+      break;
+    }
+
+    case 'updateStateVersion': {
+      global = { ...global, apiStateVersion: update.stateVersion };
+      setGlobal(global);
+
+      if (update.stateVersion < MIN_STORAGE_VERSION_FOR_AUTH_BYPASS) {
+        // Only an SDK that has just started reports a pending migration
+        forgetSecretMigrationRun();
+
+        // With no password there is no lock screen to run the migration, so nothing else would let the SDK's held
+        // backend requests go
+        if (!selectHasPassword(global)) {
+          void callApi('skipSecretMigrations');
+        }
+      }
       break;
     }
 
@@ -570,16 +576,6 @@ addActionHandler('apiUpdate', (global, actions, update) => {
       const removed = new Set(accountIds);
       const wasCurrentRemoved = Boolean(global.currentAccountId && removed.has(global.currentAccountId));
       global = omitAccounts(global, accountIds);
-
-      // Drop any push-notification references to the removed accounts (local only; twins were never subscribed).
-      const { enabledAccounts } = global.pushNotifications;
-      const nextEnabledAccounts = enabledAccounts.filter((id) => !removed.has(id));
-      if (nextEnabledAccounts.length !== enabledAccounts.length) {
-        global = {
-          ...global,
-          pushNotifications: { ...global.pushNotifications, enabledAccounts: nextEnabledAccounts },
-        };
-      }
 
       setGlobal(global);
 
@@ -657,6 +653,45 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         actions.showError({ error: 'Migration error' });
         break;
       }
+      break;
+    }
+
+    case 'updateWalletCard': {
+      const { accountId, ownerAddress, revision, status, nft } = update;
+      // Polling starts on the import screen, before the account moves from auth to the wallet list.
+      const account = selectAccountOrAuthAccount(global, accountId);
+      if (!account || account.byChain.ton?.address !== ownerAddress) break;
+      const isView = ('type' in account ? account.type : account.partial?.type) === 'view';
+      if (isView && (revision || update.isPublic !== undefined || status === 'unverified')) break;
+      const local = selectAccountSettings(global, accountId)?.cardBackgroundNft;
+      global = updateAccountState(global, accountId, { walletCard: update });
+      if (isView) {
+        if (IS_EXPLORER) cacheExplorerCard(nft);
+        setGlobal(updateAccountSettings(global, accountId, {
+          cardBackgroundNft: nft, publicCardOwner: nft ? ownerAddress : undefined,
+        }));
+        break;
+      }
+      global = updateAccountSettings(global, accountId, { syncedCardOwner: revision ? ownerAddress : undefined });
+      if (!revision) {
+        if (local?.collectionAddress === MYWALLET_CARDS_COLLECTION) {
+          void callApi('changeWalletCard', accountId, { action: 'adopt', ownerAddress, nftAddress: local.address });
+        } else if (!local) {
+          // During import the SDK can finish the inventory before the account exists in Classic.
+          const nfts = selectAccountState(global, accountId)?.nfts;
+          if (nfts?.ownedMwCardAddresses?.length) {
+            setGlobal(global);
+            const cards = Object.values(nfts.byAddress ?? {}).filter((nft) => (
+              nft.collectionAddress === MYWALLET_CARDS_COLLECTION && nfts.isFullLoadCompleteByChain?.[nft.chain]
+            ));
+            installBestCard(accountId, cards);
+            break;
+          }
+        }
+      } else if (status !== 'unverified' && local?.address !== nft?.address) {
+        global = updateAccountSettings(global, accountId, { cardBackgroundNft: nft });
+      }
+      setGlobal(global);
       break;
     }
 

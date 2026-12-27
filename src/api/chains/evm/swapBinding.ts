@@ -154,20 +154,20 @@ function decodeErc20Approve(data: string) {
 }
 
 /** Rebuilds the approval on the sold token for a spender the client already trusts. */
-function bindApproval(
+function bindPermit2Approval(
   approval: EvmSwapTransactionRequest,
   intent: EvmSwapIntent,
-  spender: string,
-  amount: bigint,
 ): EvmSwapTransactionRequest {
   if (!intent.sellToken || !isSameAddress(approval.to, intent.sellToken)) refuse('Approval is not on the sold token');
-  if (!isSameAddress(decodeErc20Approve(approval.data).spender, spender)) refuse('Approval spender is not trusted');
+  if (!isSameAddress(decodeErc20Approve(approval.data).spender, UNISWAP_PERMIT2_ADDRESS)) {
+    refuse('Approval spender is not trusted');
+  }
   assertChainId(approval, intent);
 
   return {
     from: intent.owner,
     to: intent.sellToken,
-    data: erc20ApproveInterface.encodeFunctionData('approve', [spender, amount]),
+    data: erc20ApproveInterface.encodeFunctionData('approve', [UNISWAP_PERMIT2_ADDRESS, MAX_UINT256]),
     value: '0',
     chainId: intent.chainId,
     gasLimit: approval.gasLimit,
@@ -209,7 +209,7 @@ function bindUniswapClassic(chain: EVMChain, payload: EvmSwapTransactionPayload,
   };
 
   if (approval) {
-    bound.approval = bindApproval(approval, intent, UNISWAP_PERMIT2_ADDRESS, MAX_UINT256);
+    bound.approval = bindPermit2Approval(approval, intent);
   }
 
   if (permitData) {
@@ -290,7 +290,7 @@ function bindLifiPayload(chain: EVMChain, payload: EvmSwapTransactionPayload, in
 
   return {
     provider: 'lifi' as const,
-    approval: approval && bindApproval(approval, intent, UNISWAP_PERMIT2_ADDRESS, MAX_UINT256),
+    approval: approval && bindPermit2Approval(approval, intent),
     lifiPermit2: {
       token: intent.sellToken,
       amount: String(toBigInt(amount)),

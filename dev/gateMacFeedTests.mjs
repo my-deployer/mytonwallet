@@ -155,7 +155,8 @@ function readStepScript(job, name) {
 // Runs a step's script the way Actions does, with `curl` and `gh` replaced by stand-ins that log each
 // call and answer from files, so the draft release is whatever the test says it is
 function runStep(job, name, {
-  draftAssets = [], failing = [], minimums = ['13.0', '13.0'], publishedFeed, publishRepo = 'acme/wallet',
+  apks = [], draftAssets = [], failing = [], minimums = ['13.0', '13.0'], publishedFeed, publishRepo = 'acme/wallet',
+  tagName = 'v26.11.12',
 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-step-'));
   const bin = path.join(dir, 'bin');
@@ -173,18 +174,26 @@ function runStep(job, name, {
   fs.writeFileSync(localFeed, FEED);
   fs.writeFileSync(log, '');
   fs.writeFileSync(path.join(dir, 'assets.json'), JSON.stringify(draftAssets));
-  fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ assets: draftAssets }));
+  fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ tag_name: tagName, assets: draftAssets }));
   if (publishedFeed !== undefined) fs.writeFileSync(path.join(dir, 'published.yml'), publishedFeed);
+  if (apks.length) fs.mkdirSync(path.join(dir, 'android-release'));
+  apks.forEach((apk) => fs.writeFileSync(path.join(dir, 'android-release', apk), apk));
 
   fs.writeFileSync(path.join(bin, 'curl'), [
     '#!/bin/bash',
     'fails() { [[ ",$STUB_FAILING," == *",$1,"* ]]; }',
-    'out=""; data=""; prev=""',
-    'for arg in "$@"; do [[ $prev == -o ]] && out=$arg; [[ $arg == @* ]] && data=${arg#@}; prev=$arg; done',
+    'out=""; data=""; prev=""; url=""; strict=""',
+    'for arg in "$@"; do',
+    '  [[ $prev == -o ]] && out=$arg; [[ $arg == @* ]] && data=${arg#@}; [[ $arg == https://* ]] && url=$arg',
+    '  [[ $arg == --fail* || $arg =~ ^-[a-zA-Z]*f[a-zA-Z]*$ ]] && strict=1; prev=$arg',
+    'done',
+    // Only a fail flag turns a refusal into an exit code: without one curl prints the answer and exits with 0
+    'refuse() { fails "$1" || return 0; [[ $strict ]] && exit 22; echo \'{"message": "Server Error"}\'; exit 0; }',
     'case "$*" in',
-    '  *"-X DELETE"*) echo "DELETE ${!#}" >> "$STUB_DIR/calls.log"; fails delete && exit 22 ;;',
-    '  *"-X POST"*) echo "POST ${!#}" >> "$STUB_DIR/calls.log"; fails post && exit 22; cp "$data" "$STUB_DIR/uploaded.yml" ;;',
-    '  *"/assets?per_page=100"*) echo "LIST" >> "$STUB_DIR/calls.log"; fails list && exit 22; cat "$STUB_DIR/assets.json" ;;',
+    '  *"-X DELETE"*) echo "DELETE ${!#}" >> "$STUB_DIR/calls.log"; refuse delete ;;',
+    '  *"-X POST"*) echo "POST ${!#}" >> "$STUB_DIR/calls.log"; refuse post; cp "$data" "$STUB_DIR/uploaded.yml" ;;',
+    '  *"-X PATCH"*) echo "PATCH $url" >> "$STUB_DIR/calls.log"; refuse patch ;;',
+    '  *"/assets?per_page=100"*) echo "LIST" >> "$STUB_DIR/calls.log"; refuse list; cat "$STUB_DIR/assets.json" ;;',
     '  *"application/octet-stream"*) echo "GET ${@: -3:1}" >> "$STUB_DIR/calls.log"; cp "$STUB_DIR/published.yml" "$out" ;;',
     'esac',
     'exit 0',
@@ -192,11 +201,13 @@ function runStep(job, name, {
   ].join('\n'), { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'gh'), [
     '#!/bin/bash',
+    '[[ "$1 $2" == "api repos/$PUBLISH_REPO/releases/$RELEASE_ID" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }',
     'jq -r "${!#}" < "$STUB_DIR/release.json"',
     '',
   ].join('\n'), { mode: 0o755 });
 
-  const { status, stdout, stderr } = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', readStepScript(job, name)], {
+  const script = readStepScript(job, name).replace(/\$\{\{ env\.(\w+) \}\}/g, (_, key) => WORKFLOW.match(new RegExp(`\\n  ${key}: (.+)\\n`))[1]);
+  const { status, stdout, stderr } = spawnSync('bash', ['-e', '-c', script], {
     cwd: dir,
     encoding: 'utf8',
     env: {
@@ -205,6 +216,7 @@ function runStep(job, name, {
       PUBLISH_REPO: publishRepo,
       GH_TOKEN: 'token',
       RELEASE_ID: '1',
+      ANDROID_VARIANTS: JSON.stringify(apks),
       STUB_DIR: dir,
       STUB_FAILING: failing.join(','),
     },
@@ -330,4 +342,134 @@ test('a release is published and verified only with a gated mac feed', () => {
     findStep('publish-release', CHECK_STEP).position < findStep('publish-release', 'Publish release').position,
     'the check stands before the release leaves draft',
   );
+});
+
+const APK_STEP = 'Check that the release carries every direct APK';
+const LEGACY_APK = 'MyTonWallet.apk';
+const RELEASE_JOBS = ['publish-release', 'verify-release'];
+// The APK the Update button of each Android build opens, by the resource file that holds its link
+const APP_APKS = {
+  '../mobile/android/app/src/mywallet/res/values/strings.xml': 'MyWallet.apk',
+  '../mobile/android/app/src/gramwallet/res/values/strings.xml': 'GramWallet.apk',
+  '../mobile/android/air/SubModules/WalletBaseContext/src/main/res/values/schemes.xml': 'MyWallet.apk',
+};
+const RELEASE_APKS = [...new Set(Object.values(APP_APKS)), LEGACY_APK];
+
+function buildApkAssets(names, state = 'uploaded') {
+  return names.map((name, index) => ({ id: 20 + index, name, state }));
+}
+
+function readJobHeader(job) {
+  const start = WORKFLOW.indexOf(`\n  ${job}:\n`);
+
+  return WORKFLOW.slice(start, WORKFLOW.indexOf('\n    steps:\n', start));
+}
+
+test('each Android build opens its own APK in the latest release and links to no other release', () => {
+  for (const [source, apk] of Object.entries(APP_APKS)) {
+    const xml = fs.readFileSync(new URL(source, import.meta.url), 'utf8');
+    const [, link] = xml.match(/name="app_direct_apk_url"[^>]*>([^<]*)</) ?? [];
+
+    assert.equal(link, `https://github.com/mytonwallet-org/mytonwallet/releases/latest/download/${apk}`, source);
+    assert.equal(xml.split('/releases/').length, 2, `${source} links to one release`);
+  }
+});
+
+test('a release is published and verified only when it carries every direct APK', () => {
+  for (const job of RELEASE_JOBS) {
+    const complete = runStep(job, APK_STEP, { draftAssets: [...OTHER_ASSETS, ...buildApkAssets(RELEASE_APKS)] });
+    const empty = runStep(job, APK_STEP, { draftAssets: OTHER_ASSETS });
+
+    assert.equal(complete.status, 0, `${job}: ${complete.output}`);
+    assert.notEqual(empty.status, 0, `${job}: ${empty.output}`);
+    assert.ok(RELEASE_APKS.every((name) => empty.output.includes(name)), empty.output);
+
+    for (const missing of RELEASE_APKS) {
+      const rest = buildApkAssets(RELEASE_APKS.filter((name) => name !== missing));
+      const releases = [rest, [...rest, ...buildApkAssets([missing], 'starter')]];
+
+      for (const apks of releases) {
+        const result = runStep(job, APK_STEP, { draftAssets: [...OTHER_ASSETS, ...apks] });
+
+        assert.notEqual(result.status, 0, `${job}, ${missing}: ${result.output}`);
+        assert.ok(result.output.includes(`has no ${missing}.`), result.output);
+      }
+    }
+  }
+
+  const { position } = findStep('publish-release', APK_STEP);
+
+  assert.ok(position > findStep('publish-release', 'Replace Android assets').position, 'it reads what the upload left');
+  assert.ok(position < findStep('publish-release', 'Publish release').position, 'it stands before the release leaves draft');
+});
+
+test('APKs under a tag the apps do not ask for count as missing', () => {
+  for (const job of RELEASE_JOBS) {
+    const result = runStep(job, APK_STEP, { draftAssets: buildApkAssets(RELEASE_APKS), tagName: '26.11.12' });
+
+    assert.notEqual(result.status, 0, `${job}: ${result.output}`);
+    assert.ok(result.output.includes('is tagged 26.11.12,'), result.output);
+  }
+});
+
+test('no path into the release verification skips the APK check', () => {
+  const header = readJobHeader('verify-release');
+
+  assert.ok(
+    header.includes("\n    if: ${{ !cancelled() && needs.electron-publish-windows.result == 'success' }}\n"),
+    'a manual run, which skips the publication, is verified too',
+  );
+  assert.ok(!header.includes('continue-on-error'));
+
+  for (const job of RELEASE_JOBS) {
+    const { text } = findStep(job, APK_STEP);
+
+    assert.ok(!/\n {8}(if|continue-on-error):/.test(text), `${job}: the step always runs and can fail the job`);
+    assert.match(
+      readJobHeader(job),
+      /\n {6}RELEASE_ID: \$\{\{ needs\.electron-release\.outputs\.release-id \}\}(\n|$)/,
+      `${job}: it reads the release this run filled`,
+    );
+  }
+});
+
+const REPLACE_STEP = 'Replace Android assets';
+const PUBLISH_STEP = 'Publish release';
+const APK_FILES = ['GramWallet.apk', 'MyWallet.apk'];
+
+test('an APK the release API refuses to take stops the publication', () => {
+  const earlier = buildApkAssets(['MyWallet.apk', 'GramWallet.apk', LEGACY_APK]).map((asset, index) => ({ ...asset, id: 21 + index }));
+
+  const replaced = runStep('publish-release', REPLACE_STEP, { apks: APK_FILES, draftAssets: earlier });
+  assert.equal(replaced.status, 0, replaced.output);
+  assert.deepEqual(replaced.calls, [
+    'LIST', 'DELETE assets/22', 'POST 1/assets?name=GramWallet.apk',
+    'LIST', 'DELETE assets/21', 'POST 1/assets?name=MyWallet.apk',
+    'LIST', 'DELETE assets/23', `POST 1/assets?name=${LEGACY_APK}`,
+  ]);
+
+  for (const failing of ['list', 'delete', 'post']) {
+    const refused = runStep('publish-release', REPLACE_STEP, { apks: APK_FILES, draftAssets: earlier, failing: [failing] });
+
+    assert.notEqual(refused.status, 0, `a refused ${failing} fails the step`);
+    assert.ok(!refused.output.includes('Uploaded'), `a refused ${failing} is not reported as an upload`);
+    assert.ok(failing === 'post' || !refused.calls.some((call) => call.startsWith('POST')), 'nothing is uploaded beside an APK that stayed');
+  }
+});
+
+test('a release the API refuses to publish fails the run', () => {
+  const published = runStep('publish-release', PUBLISH_STEP);
+  assert.equal(published.status, 0, published.output);
+  assert.deepEqual(published.calls, ['PATCH 1']);
+
+  assert.notEqual(runStep('publish-release', PUBLISH_STEP, { failing: ['patch'] }).status, 0);
+});
+
+test('no call that changes a release passes over a refusal', () => {
+  const changes = WORKFLOW.replace(/\\\n\s*/g, ' ').match(/curl [^\n|]*-X (POST|DELETE|PATCH|PUT) [^\n|]*/g);
+
+  assert.ok(changes?.length, 'the workflow changes releases with curl');
+  for (const change of changes) {
+    assert.match(change, / -[a-zA-Z]*f[a-zA-Z]* | --fail/, change);
+  }
 });

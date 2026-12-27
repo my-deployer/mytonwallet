@@ -4,7 +4,8 @@ Scripts for managing i18n translation keys and YAML files.
 
 ## CI localization health
 
-The **Localization health** job runs on macOS with Xcode 26 or newer. From the repository root:
+The **Localization health** job runs every command but the last on Linux. **Localization health (Swift catalogs)** runs
+the last one on a Mac with Xcode 27.1; it needs Xcode 26 or newer. From the repository root:
 
 ```sh
 python3 -m pip install -r mobile/ios/Air/scripts/strings/requirements.txt

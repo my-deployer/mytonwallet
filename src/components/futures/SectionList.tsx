@@ -2,10 +2,12 @@ import React, { memo, useEffect, useMemo } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
 import type { ApiPerpsMarketSection } from '../../api/types';
-import type { PerpsCurrency } from '../../global/types';
+import type { PerpsCurrency, PerpsState } from '../../global/types';
 
 import { selectPerpsCurrency } from '../../global/selectors';
-import { buildPerpsSections, POSITIONS_SECTION_ID } from './helpers/buildPerpsSections';
+import {
+  ACTIVITY_SECTION_ID, buildPerpsSections, getIsMarketSection, POSITIONS_SECTION_ID,
+} from './helpers/buildPerpsSections';
 
 import { useDeviceScreen } from '../../hooks/useDeviceScreen';
 import useLang from '../../hooks/useLang';
@@ -13,6 +15,7 @@ import useLastCallback from '../../hooks/useLastCallback';
 
 import TokenRow from '../market/TokenRow';
 import Spinner from '../ui/Spinner';
+import AccountActivity from './activity/AccountActivity';
 import LoadError from './LoadError';
 import PositionList from './positions/PositionList';
 import Screen from './Screen';
@@ -27,26 +30,30 @@ interface OwnProps {
 
 interface StateProps {
   marketSections?: ApiPerpsMarketSection[];
+  liveContextById?: PerpsState['liveContextById'];
   currency: PerpsCurrency;
   isMarketLoadFailed?: true;
 }
 
 function SectionList({
-  sectionId, isActive, marketSections, currency, isMarketLoadFailed, onBackClick,
+  sectionId, isActive, marketSections, liveContextById, currency, isMarketLoadFailed, onBackClick,
 }: OwnProps & StateProps) {
   const { openFuturesMarket, closeFuturesScreen, loadPerpsMarket } = getActions();
 
   const lang = useLang();
   const { isPortrait } = useDeviceScreen();
   const isPositionsSection = sectionId === POSITIONS_SECTION_ID;
+  const isActivitySection = sectionId === ACTIVITY_SECTION_ID;
+  const isMarketSection = getIsMarketSection(sectionId);
 
   const section = useMemo(() => {
-    if (isPositionsSection || !marketSections) return undefined;
+    if (!isMarketSection || !marketSections) return undefined;
 
-    return buildPerpsSections(lang, marketSections, currency, isPortrait).find(({ id }) => id === sectionId);
-  }, [currency, isPortrait, isPositionsSection, lang, marketSections, sectionId]);
+    return buildPerpsSections(lang, marketSections, currency, liveContextById, isPortrait)
+      .find(({ id }) => id === sectionId);
+  }, [currency, isMarketSection, isPortrait, lang, liveContextById, marketSections, sectionId]);
 
-  const isSectionGone = Boolean(marketSections) && !isPositionsSection && !section;
+  const isSectionGone = Boolean(marketSections) && isMarketSection && !section;
 
   // A catalogue refresh can drop the open section, and the screen then goes back. The check waits for the screen to
   // show, so the slide of a section the user has left does not close the screen that replaced it.
@@ -72,6 +79,14 @@ function SectionList({
     );
   }
 
+  if (isActivitySection) {
+    return (
+      <Screen title={lang('Activity')} onBackClick={onBackClick}>
+        <AccountActivity noTitle />
+      </Screen>
+    );
+  }
+
   function renderContent() {
     if (section) {
       return (
@@ -93,6 +108,7 @@ function SectionList({
   return (
     <Screen
       title={section?.title ?? ''}
+      className={styles.belowHomeToolbar}
       bodyClassName={section ? styles.fullWidthBody : undefined}
       onBackClick={onBackClick}
     >
@@ -104,6 +120,7 @@ function SectionList({
 export default memo(withGlobal<OwnProps>((global): StateProps => {
   return {
     marketSections: global.perps.market?.marketSections,
+    liveContextById: global.perps.liveContextById,
     currency: selectPerpsCurrency(global),
     isMarketLoadFailed: global.perps.isMarketLoadFailed,
   };

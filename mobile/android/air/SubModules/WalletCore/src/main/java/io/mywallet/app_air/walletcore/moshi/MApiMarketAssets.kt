@@ -3,6 +3,9 @@ package io.mywallet.app_air.walletcore.moshi
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 
+@JsonClass(generateAdapter = true)
+data class MApiAssetCorrelation(val tokenId: String, val correlation: Double, val sampleCount: Int)
+
 @JsonClass(generateAdapter = false)
 enum class MApiMarketSectionLayout {
     @Json(name = "largeHorizontal")

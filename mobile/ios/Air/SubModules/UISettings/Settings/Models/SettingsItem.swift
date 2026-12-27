@@ -62,10 +62,10 @@ extension SettingsItem.Identifier {
         case .security: "settings_item_security"
         case .quantumProtection: "settings_item_quantum_protection"
         case .walletVersions: "settings_item_wallet_versions"
-        case .tips: "settings_item_mw_features"
+        case .tips: "settings_item_app_features"
         case .helpCenter: "settings_item_help_center"
         case .support: "settings_item_ask_a_question"
-        case .about: "settings_item_about_mw"
+        case .about: "settings_item_about_app"
         case .useResponsibly: "settings_item_use_responsibility"
         case .portfolio: "settings_item_portfolio"
         }

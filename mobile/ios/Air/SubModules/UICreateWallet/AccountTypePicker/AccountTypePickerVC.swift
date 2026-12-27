@@ -204,7 +204,7 @@ public final class AccountTypePickerVC: CreateWalletBaseVC {
 
         Task { @MainActor in
             let introModel = IntroModel(network: network, authMode: .requiresPasscodeSetup)
-            let model = LedgerAddAccountModel()
+            let model = LedgerAddAccountModel(mode: .addAccount(network: network))
             let importWalletVC = LedgerAddAccountVC(model: model, autoStart: false)
             let hadExistingAccounts = !AccountStore.accountsById.isEmpty
             importWalletVC.onDone = { _ in

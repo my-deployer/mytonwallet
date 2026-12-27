@@ -15,6 +15,7 @@ private let log = Log("AppDelegate")
 final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        DictationModels.registerInstallationRetry()
         logAppStart()
         StartupTrace.reset(flow: "process-launch", origin: appStart)
         StartupTrace.beginInterval("startup.toHomeVisible")
@@ -32,6 +33,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         )
         
         FirebaseApp.configure()
+        Messaging.messaging().delegate = self
         installCrashlyticsReporter()
         StartupTrace.mark("appDelegate.firebase.configure")
 
@@ -64,6 +66,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         return true
     }
     
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        DictationModels.handleBackgroundEvents(identifier: identifier, completion: completionHandler)
+    }
+
     func applicationWillTerminate(_ application: UIApplication) {
         // Called when the application is about to terminate. Save data if appropriate. See also applicationDidEnterBackground:.
         LogStore.shared.syncronize()
@@ -113,7 +123,27 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         log.error("didFailToRegisterForRemoteNotificationsWithError \(error, .public)")
     }
-    
+
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        Messaging.messaging().appDidReceiveMessage(userInfo)
+        Task { @MainActor in
+            completionHandler(await AirLauncher.handleRemoteNotification(userInfo: userInfo))
+        }
+    }
+}
+
+extension AppDelegate: MessagingDelegate {
+    /// FCM may issue a new token while the app runs
+    func messaging(_ messaging: Messaging, didReceiveRegistrationToken fcmToken: String?) {
+        guard let fcmToken else { return }
+        Task { @MainActor in
+            AirLauncher.didRefreshPushToken(fcmToken)
+        }
+    }
 }
 
 private func logAppStart() {
@@ -136,7 +166,8 @@ private func installCrashlyticsReporter() {
     Log.setFaultReporter { event in
         // Crashlytics.log can synchronously write to disk. Keep each log/record
         // pair ordered without blocking the caller's executor.
-        queue.async {
+        // Avoid constructing the default empty flags through SetAlgebra on the fault path (#19120).
+        queue.async(flags: DispatchWorkItemFlags(rawValue: 0)) {
             let source = "\(event.fileID):\(event.line)"
             let message = String(event.message.prefix(1_024))
             let crashlytics = Crashlytics.crashlytics()

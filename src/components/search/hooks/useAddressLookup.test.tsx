@@ -1,56 +1,82 @@
-import React from '../../../lib/teact/teact';
+import React, { useMemo } from '../../../lib/teact/teact';
 import TeactDOM from '../../../lib/teact/teact-dom';
+import { addActionHandler, getGlobal, setGlobal } from '../../../global';
 
-import type { ApiAddressInfo, ApiChain } from '../../../api/types';
+import type { ApiAddressInfo, ApiChain, ApiNetwork, ApiToken } from '../../../api/types';
 import type { Account } from '../../../global/types';
 
+import { INITIAL_STATE } from '../../../global/initialState';
+import { getEvmChains } from '../../../util/chain';
 import Deferred from '../../../util/Deferred';
+import { cloneDeep } from '../../../util/iteratees';
+import { rafPromise } from '../../../util/schedulers';
 import { callApi } from '../../../api';
+import { parseAddressQuery } from '../helpers/addressLookup';
 import useAddressLookup from './useAddressLookup';
 
 jest.mock('../../../api', () => ({ callApi: jest.fn() }));
-const mockLoadTokenByAddress = jest.fn();
-jest.mock('../../../global', () => ({
-  ...jest.requireActual('../../../global'),
-  getPromiseActions: () => ({ loadTokenByAddress: mockLoadTokenByAddress }),
-}));
 
 // Teact renders a state change on the next frame
 const RENDER_DELAY_MS = 50;
 const LOOKUP_DELAY_MS = 200;
+const TIMEOUT_MS = 5000;
 
-const TON_ADDRESS = `UQ${'A'.repeat(46)}`;
-const OTHER_TON_ADDRESS = `UQ${'B'.repeat(46)}`;
-const EVM_ADDRESS = `0x${'a'.repeat(40)}`;
-const ACCOUNT_CHAINS: Account['byChain'] = { ton: { address: `UQ${'C'.repeat(46)}` } };
+const ACCOUNT_ID = '0-mainnet';
+const TON_ADDRESS = 'EQBynBO23ywHy_CgarY9NK9FTz0yDsG82PtcbSTQgGoXwiuA';
+const TESTNET_ADDRESS = 'kQBynBO23ywHy_CgarY9NK9FTz0yDsG82PtcbSTQgGoXwpAK';
+const OTHER_TON_ADDRESS = 'UQBeMaC8Hy__d9i8UfmKCPx_Liw_pfwUwBd3Qz-0mMQMOxRO';
+const EVM_ADDRESS = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
+const DOMAIN = 'alice.ton';
+const ACCOUNT_CHAINS: Account['byChain'] = { ton: { address: OTHER_TON_ADDRESS }, ethereum: { address: EVM_ADDRESS } };
+const TOKEN = { tokenId: `ton:${TON_ADDRESS}`, name: 'Jetton', symbol: 'JET', decimals: 9, chain: 'ton' } as ApiToken;
+const NOT_A_TOKEN = { error: 'NotATokenAddress' };
+const SETTLED = { isPending: false, isTokenPending: false, failedTargets: [] };
 
-const callApiMock = jest.mocked(callApi);
+const handleFetchedToken = jest.fn();
+addActionHandler('addFetchedToken', (global, actions, { token }) => {
+  handleFetchedToken(token.tokenId);
+});
 
 let lookup: ReturnType<typeof useAddressLookup>;
 
-function Harness({ address }: { address: string }) {
-  lookup = useAddressLookup('mainnet', address, ACCOUNT_CHAINS);
+function Harness({ text, network = 'mainnet' }: { text: string; network?: ApiNetwork }) {
+  const request = useMemo(() => parseAddressQuery(text, network), [text, network]);
+  lookup = useAddressLookup(network, request, ACCOUNT_CHAINS);
+
   return undefined;
 }
 
 describe('useAddressLookup', () => {
   let root: HTMLDivElement;
+  let getAddressInfo: jest.Mock;
+  let fetchToken: jest.Mock;
 
-  async function render(address: string) {
-    TeactDOM.render(<Harness address={address} />, root);
+  async function render(text: string, network?: ApiNetwork) {
+    TeactDOM.render(<Harness text={text} network={network} />, root);
     await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
   }
+
+  async function renderAndStart(text: string, network?: ApiNetwork) {
+    await render(text, network);
+    await jest.advanceTimersByTimeAsync(LOOKUP_DELAY_MS + RENDER_DELAY_MS);
+  }
+
+  // Let the frame scheduled by app initialization finish before the first case switches to fake timers
+  beforeAll(() => rafPromise());
 
   beforeEach(() => {
     jest.useFakeTimers();
     root = document.createElement('div');
     document.body.append(root);
-    callApiMock.mockReset();
-    callApiMock.mockImplementation(((_name: string, _chain: ApiChain, _network: string, address: string) => (
-      Promise.resolve({ resolvedAddress: address })
-    )) as never);
-    mockLoadTokenByAddress.mockReset();
-    mockLoadTokenByAddress.mockResolvedValue(undefined);
+    setGlobal({ ...cloneDeep(INITIAL_STATE), currentAccountId: ACCOUNT_ID });
+    handleFetchedToken.mockReset();
+    getAddressInfo = jest.fn((_chain: ApiChain, _network: string, text: string) => (
+      Promise.resolve({ resolvedAddress: text })
+    ));
+    fetchToken = jest.fn(() => Promise.resolve(NOT_A_TOKEN));
+    jest.mocked(callApi).mockReset().mockImplementation(((name: string, ...args: unknown[]) => (
+      name === 'getAddressInfo' ? getAddressInfo(...args) : fetchToken(...args)
+    )) as typeof callApi);
   });
 
   afterEach(async () => {
@@ -62,112 +88,143 @@ describe('useAddressLookup', () => {
 
   it('looks the address up as a wallet and as a token once it stays the same for 200 ms', async () => {
     await render(TON_ADDRESS);
-    expect(lookup.isLoading).toBe(true);
+    expect(lookup.requests).toEqual({ ...SETTLED, isPending: true });
 
     await jest.advanceTimersByTimeAsync(LOOKUP_DELAY_MS - 2 * RENDER_DELAY_MS);
-    expect(callApiMock).not.toHaveBeenCalled();
-    expect(mockLoadTokenByAddress).not.toHaveBeenCalled();
+    expect(callApi).not.toHaveBeenCalled();
 
     await jest.advanceTimersByTimeAsync(2 * RENDER_DELAY_MS);
-    expect(callApiMock.mock.calls).toEqual([['getAddressInfo', 'ton', 'mainnet', TON_ADDRESS]]);
-    expect(mockLoadTokenByAddress).toHaveBeenCalledWith({ chain: 'ton', address: TON_ADDRESS });
-    expect(lookup).toEqual({
-      isLoading: false,
-      isSlow: false,
-      externalWallet: {
-        kind: 'externalWallet', chain: 'ton', address: TON_ADDRESS, addressName: undefined, domain: undefined,
-      },
+    expect(getAddressInfo.mock.calls).toEqual([['ton', 'mainnet', TON_ADDRESS]]);
+    expect(fetchToken.mock.calls).toEqual([[ACCOUNT_ID, 'ton', TON_ADDRESS]]);
+    expect(lookup.requests).toEqual(SETTLED);
+    expect(lookup.infoByChain).toEqual({ ton: { resolvedAddress: TON_ADDRESS } });
+    expect(handleFetchedToken).not.toHaveBeenCalled();
+  });
+
+  it('puts a found token into the catalog, and asks for no token that the catalog has', async () => {
+    fetchToken.mockResolvedValue(TOKEN);
+    await renderAndStart(TON_ADDRESS);
+    expect(handleFetchedToken.mock.calls).toEqual([[TOKEN.tokenId]]);
+
+    setGlobal({
+      ...getGlobal(), tokenInfo: { byTokenId: { [TOKEN.tokenId]: { ...TOKEN, priceUsd: 0, percentChange24h: 0 } } },
     });
+    fetchToken.mockClear();
+    await renderAndStart('');
+    await renderAndStart(TON_ADDRESS);
+    expect(fetchToken).not.toHaveBeenCalled();
+    expect(lookup.requests).toEqual(SETTLED);
   });
 
-  it('cancels the lookup when the address changes before the delay ends', async () => {
-    await render(TON_ADDRESS);
-    await jest.advanceTimersByTimeAsync(LOOKUP_DELAY_MS / 2);
-    await render(OTHER_TON_ADDRESS);
-    await jest.advanceTimersByTimeAsync(2 * LOOKUP_DELAY_MS);
+  it('resolves a domain first and then checks its address for a token, without a gap in between', async () => {
+    const info = new Deferred<ApiAddressInfo>();
+    const token = new Deferred<ApiToken>();
+    getAddressInfo.mockReturnValue(info.promise);
+    fetchToken.mockReturnValue(token.promise);
 
-    expect(callApiMock.mock.calls).toEqual([['getAddressInfo', 'ton', 'mainnet', OTHER_TON_ADDRESS]]);
-    expect(mockLoadTokenByAddress.mock.calls).toEqual([[{ chain: 'ton', address: OTHER_TON_ADDRESS }]]);
-    expect(lookup.externalWallet).toMatchObject({ address: OTHER_TON_ADDRESS });
-  });
+    await renderAndStart(DOMAIN);
+    expect(fetchToken).not.toHaveBeenCalled();
 
-  it('drops the answer for an address that has changed while it was looked up', async () => {
-    const firstAnswer = new Deferred<ApiAddressInfo>();
-    callApiMock.mockImplementationOnce(() => firstAnswer.promise);
-
-    await render(TON_ADDRESS);
-    await jest.advanceTimersByTimeAsync(LOOKUP_DELAY_MS);
-    await render(OTHER_TON_ADDRESS);
-    await jest.advanceTimersByTimeAsync(LOOKUP_DELAY_MS);
-
-    const expectedLookup = {
-      isLoading: false,
-      isSlow: false,
-      externalWallet: expect.objectContaining({ address: OTHER_TON_ADDRESS }),
-    };
-    expect(lookup).toEqual(expectedLookup);
-
-    firstAnswer.resolve({ resolvedAddress: TON_ADDRESS });
+    info.resolve({ resolvedAddress: TON_ADDRESS });
     await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
-    expect(lookup).toEqual(expectedLookup);
+    expect(lookup.requests).toEqual({ ...SETTLED, isPending: true, isTokenPending: true });
+    expect(fetchToken.mock.calls).toEqual([[ACCOUNT_ID, 'ton', TON_ADDRESS]]);
+
+    token.resolve(TOKEN);
+    await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
+    expect(lookup.requests).toEqual(SETTLED);
   });
 
-  it('takes the first network in the address order that resolves an address valid in several networks', async () => {
-    callApiMock.mockImplementation(((_name: string, chain: ApiChain) => Promise.resolve(
-      chain === 'ethereum' ? { error: 'InvalidAddress' } : { resolvedAddress: EVM_ADDRESS, addressName: 'Vitalik' },
-    )) as never);
+  it('checks every network that accepts the address and repeats only the failed ones', async () => {
+    getAddressInfo.mockImplementation((chain: ApiChain, _network: string, resolvedAddress: string) => Promise.resolve(
+      chain === 'base' ? undefined : { resolvedAddress },
+    ));
+    await renderAndStart(EVM_ADDRESS);
 
-    await render(EVM_ADDRESS);
-    await jest.advanceTimersByTimeAsync(LOOKUP_DELAY_MS + RENDER_DELAY_MS);
+    const chains = getAddressInfo.mock.calls.map(([chain]) => chain);
+    expect(chains).toEqual(getEvmChains());
+    expect(fetchToken).not.toHaveBeenCalled();
+    expect(lookup.requests).toEqual({ ...SETTLED, failedTargets: ['wallet'] });
+    expect(Object.keys(lookup.infoByChain).sort()).toEqual(chains.filter((chain) => chain !== 'base').sort());
 
-    expect(callApiMock.mock.calls.length).toBeGreaterThan(2);
-    expect(mockLoadTokenByAddress).not.toHaveBeenCalled();
-    expect(lookup.externalWallet).toEqual({
-      kind: 'externalWallet', chain: 'base', address: EVM_ADDRESS, addressName: 'Vitalik', domain: undefined,
-    });
+    getAddressInfo.mockClear();
+    getAddressInfo.mockResolvedValue({ resolvedAddress: EVM_ADDRESS });
+    lookup.retry('wallet');
+    await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
+    expect(getAddressInfo.mock.calls).toEqual([['base', 'mainnet', EVM_ADDRESS]]);
+    expect(lookup.requests).toEqual(SETTLED);
+    expect(Object.keys(lookup.infoByChain).sort()).toEqual([...chains].sort());
   });
 
-  it('waits before showing the loading skeleton again when returning to a slow address', async () => {
-    const firstAnswer = new Deferred<ApiAddressInfo>();
-    const nextAnswer = new Deferred<ApiAddressInfo>();
-    callApiMock.mockImplementationOnce(() => firstAnswer.promise)
-      .mockResolvedValueOnce({ resolvedAddress: OTHER_TON_ADDRESS })
-      .mockImplementationOnce(() => nextAnswer.promise);
+  it.each([
+    ['a domain that does not resolve', { error: 'DomainNotResolved' }, ['wallet']],
+    ['a failed request', undefined, ['wallet']],
+    ['an address the network rejects', { error: 'InvalidAddress' }, []],
+    ['an address in a wrong format', { error: 'InvalidAddressFormat', resolvedAddress: TON_ADDRESS }, []],
+    ['another error that comes with an address', { error: 'ServerError', resolvedAddress: TON_ADDRESS }, ['wallet']],
+  ])('tells what to repeat after %s, which confirms no address', async (_, info, failedTargets) => {
+    getAddressInfo.mockResolvedValue(info);
+    await renderAndStart(DOMAIN);
+
+    expect(lookup.requests).toEqual({ ...SETTLED, failedTargets });
+    expect(lookup.infoByChain).toEqual({});
+    expect(fetchToken).not.toHaveBeenCalled();
+  });
+
+  it('checks an address of the testnet there alone, and has nothing to repeat on the mainnet', async () => {
+    await renderAndStart(TESTNET_ADDRESS);
+    expect(callApi).not.toHaveBeenCalled();
+    expect(lookup.requests).toEqual(SETTLED);
+
+    await renderAndStart(TESTNET_ADDRESS, 'testnet');
+    expect(getAddressInfo.mock.calls).toEqual([['ton', 'testnet', TESTNET_ADDRESS]]);
+    expect(lookup.infoByChain).toEqual({ ton: { resolvedAddress: TESTNET_ADDRESS } });
+  });
+
+  it('ends each check 5 seconds after its start and ignores its late answer', async () => {
+    const token = new Deferred<ApiToken>();
+    fetchToken.mockReturnValueOnce(token.promise);
 
     await render(TON_ADDRESS);
-    await jest.advanceTimersByTimeAsync(400 + RENDER_DELAY_MS);
-    expect(lookup.isSlow).toBe(true);
-    firstAnswer.resolve({ resolvedAddress: TON_ADDRESS });
-    await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
+    await jest.advanceTimersByTimeAsync(LOOKUP_DELAY_MS + TIMEOUT_MS - 2 * RENDER_DELAY_MS);
+    expect(lookup.requests).toEqual({ ...SETTLED, isPending: true, isTokenPending: true });
 
+    await jest.advanceTimersByTimeAsync(3 * RENDER_DELAY_MS);
+    expect(lookup.requests).toEqual({ ...SETTLED, failedTargets: ['token'] });
+
+    token.resolve(TOKEN);
+    await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
+    expect(lookup.requests).toEqual({ ...SETTLED, failedTargets: ['token'] });
+    expect(handleFetchedToken).not.toHaveBeenCalled();
+
+    lookup.retry('token');
+    await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
+    expect(getAddressInfo).toHaveBeenCalledTimes(1);
+    expect(lookup.requests).toEqual(SETTLED);
+  });
+
+  it('drops the answers to an earlier text, even once the same text is typed again', async () => {
+    const info = new Deferred<ApiAddressInfo>();
+    const token = new Deferred<ApiToken>();
+    getAddressInfo.mockReturnValueOnce(info.promise);
+    fetchToken.mockReturnValueOnce(token.promise);
+
+    await renderAndStart(TON_ADDRESS);
     await render(OTHER_TON_ADDRESS);
-    await jest.advanceTimersByTimeAsync(LOOKUP_DELAY_MS + RENDER_DELAY_MS);
-    expect(lookup.externalWallet?.address).toBe(OTHER_TON_ADDRESS);
-
     await render(TON_ADDRESS);
-    expect(lookup).toMatchObject({ isLoading: true, isSlow: false });
-    await jest.advanceTimersByTimeAsync(400 + RENDER_DELAY_MS);
-    expect(lookup.isSlow).toBe(true);
-    nextAnswer.resolve({ resolvedAddress: TON_ADDRESS });
+
+    info.resolve({ resolvedAddress: TON_ADDRESS });
+    token.resolve(TOKEN);
     await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
-    expect(lookup).toMatchObject({ isLoading: false, isSlow: false });
+    expect(lookup.requests).toEqual({ ...SETTLED, isPending: true });
+    expect(lookup.infoByChain).toEqual({});
+    expect(handleFetchedToken).not.toHaveBeenCalled();
   });
 
-  it('shows no wallet when no network resolves the address or the request fails', async () => {
-    callApiMock.mockResolvedValueOnce(undefined);
+  it('sends no request for an empty text', async () => {
+    await renderAndStart('');
 
-    await render(TON_ADDRESS);
-    await jest.advanceTimersByTimeAsync(LOOKUP_DELAY_MS + RENDER_DELAY_MS);
-
-    expect(lookup).toEqual({ isLoading: false, isSlow: false, externalWallet: undefined });
-  });
-
-  it('sends no request for an empty address', async () => {
-    await render('');
-    await jest.advanceTimersByTimeAsync(5 * LOOKUP_DELAY_MS);
-
-    expect(lookup.isLoading).toBe(false);
-    expect(callApiMock).not.toHaveBeenCalled();
-    expect(mockLoadTokenByAddress).not.toHaveBeenCalled();
+    expect(lookup.requests).toBeUndefined();
+    expect(callApi).not.toHaveBeenCalled();
   });
 });

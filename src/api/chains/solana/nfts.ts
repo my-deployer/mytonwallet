@@ -1,4 +1,4 @@
-import type { Base58EncodedBytes } from '@solana/kit';
+import type { Base58EncodedBytes, TransactionPartialSigner } from '@solana/kit';
 
 import type {
   SolanaAssetProofRaw,
@@ -29,6 +29,7 @@ import { checkHasScamLink } from '../../common/addresses';
 import { fetchAllPaginated, streamPaginated } from '../../common/pagination';
 import { fetchPrivateKeyString, getSignerFromPrivateKey } from './auth';
 import { NETWORK_CONFIG } from './constants';
+import { signWithLedger } from './hardware';
 import { buildTransaction, estimateTransactionFee, FALLBACK_FEE, sendSignedTransaction } from './transfer';
 import { getIsWalletActive, getWalletBalance } from './wallet';
 
@@ -369,17 +370,11 @@ export async function submitNftTransfers(options: {
   const { network } = parseAccountId(accountId);
   const account = await fetchStoredChainAccount(accountId, 'solana');
 
-  if (account.type === 'ledger') throw new Error('Not supported by Ledger accounts');
   if (account.type === 'view') throw new Error('Not supported by View accounts');
-
-  const privateKey = await fetchPrivateKeyString(accountId, enclaveToken, account);
-  if (!privateKey) return { error: ApiCommonError.InvalidPassword };
-
-  const signer = getSignerFromPrivateKey(network, privateKey);
 
   const client = getSolanaClient(network);
 
-  const tx = await buildTransaction(client, network, {
+  const buildSignedTransaction = (signer: TransactionPartialSigner) => buildTransaction(client, network, {
     type: 'real',
     amount: 0n,
     nfts,
@@ -388,6 +383,19 @@ export async function submitNftTransfers(options: {
     payload: comment ? { type: 'comment', text: comment } : undefined,
     isNftBurn,
   });
+
+  let tx: string;
+
+  if (account.type === 'ledger') {
+    const signed = await signWithLedger(account.byChain.solana, buildSignedTransaction);
+    if (typeof signed !== 'string') return signed;
+    tx = signed;
+  } else {
+    const privateKey = await fetchPrivateKeyString(accountId, enclaveToken, account);
+    if (!privateKey) return { error: ApiCommonError.InvalidPassword };
+
+    tx = await buildSignedTransaction(getSignerFromPrivateKey(network, privateKey));
+  }
 
   const result = await sendSignedTransaction(tx as Base58EncodedBytes, network);
 

@@ -69,7 +69,7 @@ const TOKEN_ADDRESS = `0:${'2'.repeat(64)}`;
 const TOKEN_WALLET_ADDRESS = `0:${'3'.repeat(64)}`;
 const SWAP_ADDRESS = `0:${'4'.repeat(64)}`;
 
-describe('buildOnchainSwapTransfer Uranus price verification', () => {
+describe('buildOnchainSwapTransfer', () => {
   const userAddress = 'EQDI24m89j6OUi_Qi0Es9DtdOEQgMgKvm6jhPb474bGk_F68';
   const masterAddress = 'EQAmoQqDz6woBJ1dvwFl14PHdD6CE3eVMd58INFRKp3n9Ycw';
   const buyPayload = beginCell().storeUint(0x94826557, 32).storeUint(0, 64)
@@ -137,6 +137,27 @@ describe('buildOnchainSwapTransfer Uranus price verification', () => {
       ],
     } as ApiBuildOnchainSwapTransferOptions;
   }
+
+  it('reports only a safety refusal when the swap would pay an ordinary wallet', async () => {
+    mockGetContractInfo.mockResolvedValueOnce({ isInitialized: true, isWallet: true, codeHash: 'wallet-code' });
+
+    await expect(buildOnchainSwapTransfer(options)).resolves.toEqual({ error: 'SwapSafetyCheckFailed' });
+    expect(patchSwapItem).toHaveBeenCalledWith(expect.objectContaining({ error: 'SwapSafetyCheckFailed' }));
+  });
+
+  it('keeps the refusal for an unknown source token even when the history update fails', async () => {
+    patchSwapItem.mockRejectedValueOnce(new Error('Offline'));
+
+    await expect(buildOnchainSwapTransfer({
+      ...options, request: { ...options.request, from: 'TON' },
+    })).resolves.toEqual({ error: 'SwapSafetyCheckFailed' });
+  });
+
+  it('keeps a failed contract lookup distinct from a refused swap', async () => {
+    mockGetContractInfo.mockRejectedValueOnce(new Error('Offline'));
+
+    await expect(buildOnchainSwapTransfer(options)).rejects.toThrow('Offline');
+  });
 
   it('accepts a real DeDust build only after validating its exact Toncenter trace', async () => {
     await expect(buildOnchainSwapTransfer(setupRealBuild(honestTrace)))
@@ -251,6 +272,23 @@ describe('submitOnchainSwapTransfer', () => {
       swapId: 'swap-id',
     } as unknown as ApiSubmitOnchainSwapTransferOptions;
   }
+
+  it('leaves the swap of a route hop as it is when its send signed nothing for want of the key', async () => {
+    const onUpdate = jest.fn();
+    const isFailureKept = (failure: unknown) => /InvalidPassword|private key/.test(String(failure));
+    submitMultiTransferWithMfa.mockResolvedValueOnce({ error: 'InvalidPassword' });
+
+    const result = await submitOnchainSwapTransfer({ ...makeSubmitOptions(), isFailureKept }, onUpdate);
+
+    expect(result).toEqual({ error: 'InvalidPassword' });
+    submitMultiTransferWithMfa.mockRejectedValueOnce(new Error('Failed to export the private key'));
+    await expect(submitOnchainSwapTransfer({ ...makeSubmitOptions(), isFailureKept }, onUpdate))
+      .rejects.toThrow('Failed to export the private key');
+    // Nothing failed the swap at the backend or showed it failed: the route sends it once the key is read again
+    expect(patchSwapItem).not.toHaveBeenCalled();
+    expect(onUpdate.mock.calls.flatMap(([update]) => update.activities ?? []))
+      .not.toContainEqual(expect.objectContaining({ status: 'failed' }));
+  });
 
   it('keeps local reconciliation metadata after a successful TON submit', async () => {
     const onUpdate = jest.fn();

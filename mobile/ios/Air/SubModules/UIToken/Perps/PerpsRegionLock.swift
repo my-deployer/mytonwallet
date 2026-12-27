@@ -21,7 +21,7 @@ import WalletContext
         image = button.image(for: .normal)
         imagePadding = button.configuration?.imagePadding ?? 0
         tapView.isHidden = true
-        tapView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(showTip)))
+        tapView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(showTipOverButton)))
     }
 
     /// A disabled button takes no touches, so the tap view covers it from the button's superview
@@ -45,7 +45,7 @@ import WalletContext
     /// icon beside it. A button whose style sets its title white, as one in a color of its own, gets a white lock, as
     /// a disabled button grays its image; the others' lock takes the color the button gives its title.
     private static func makeLockImage(for button: WButton) -> UIImage? {
-        let image = UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(font: WButton.capsuleFont, scale: .small))
+        let image = makeLockTemplate()
         let isTitleWhite = button.style == .destructive || (button.style == .primary && button.customTintColor != nil)
         return isTitleWhite ? image?.withTintColor(.white, renderingMode: .alwaysOriginal) : image
     }
@@ -62,10 +62,21 @@ import WalletContext
         ])
     }
 
-    @objc private func showTip() {
-        guard let button, let message, tip == nil, owner?.presentedViewController == nil,
-              let window = button.window else { return }
-        tip = PerpsRegionTipView.show(message: message, over: button, in: window)
+    /// The lock as a template, for an action that stands for the button elsewhere, as in the app's toolbar, which
+    /// colors it as its title
+    static func makeLockTemplate() -> UIImage? {
+        UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(font: WButton.capsuleFont, scale: .small))
+    }
+
+    /// Explains the limit over `source`, the button or an action that stands for it elsewhere, as in the app's toolbar
+    func showTip(over source: UIView) {
+        guard let message, tip == nil, owner?.presentedViewController == nil, let window = source.window else { return }
+        tip = PerpsRegionTipView.show(message: message, over: source, in: window)
+    }
+
+    @objc private func showTipOverButton() {
+        guard let button else { return }
+        showTip(over: button)
     }
 }
 

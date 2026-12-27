@@ -1,5 +1,5 @@
 import type { Cell } from '@ton/core';
-import { Address, Builder } from '@ton/core';
+import { Address, Builder, comment as buildComment } from '@ton/core';
 
 import type { NftSyncSnapshot } from '../../common/nftSync';
 import type {
@@ -36,9 +36,9 @@ import { logDebug, logDebugError } from '../../../util/logs';
 import { getNativeToken } from '../../../util/tokens';
 import { getMaxMessagesInTransaction } from '../../../util/ton/transfer';
 import { callWindow } from '../../../util/windowProvider/connector';
-import { generateQueryId } from './util';
+import { generateQueryId, storeInlineOrRefCell } from './util';
 import { getSigner } from './util/signer';
-import { commentToBytes, packBytesAsSnakeCell, storeInlineOrRefCell, toBase64Address } from './util/tonCore';
+import { toBase64Address } from './util/tonCore';
 import { fetchStoredChainAccount, fetchStoredWallet } from '../../common/accounts';
 import { getNftSuperCollectionsByCollectionAddress } from '../../common/addresses';
 import { createNftSync } from '../../common/nftSync';
@@ -53,7 +53,11 @@ import {
   NftOpCode,
 } from './constants';
 import {
-  checkMultiTransactionDraft, checkToAddress, resolveTransactionError, submitMultiTransferWithMfa,
+  addLateKnownAddressInfo,
+  checkMultiTransactionDraft,
+  checkToAddress,
+  resolveTransactionError,
+  submitMultiTransferWithMfa,
 } from './transfer';
 import { getKnownTransferAmount } from './transferFees';
 import { isActiveNonWalletContract } from './wallet';
@@ -386,10 +390,11 @@ export async function checkNftTransferDraft(options: {
   for (const batch of split(nfts, getMaxMessagesInTransaction(account))) {
     const messages = await Promise.all(batch.map(
       (nft) => buildNftTransferMessage(
-        network, nft, fromAddress, toAddress, shouldUseMeasuredBudget, comment, account.type === 'ledger',
+        network, nft, fromAddress, toAddress, shouldUseMeasuredBudget, account.type === 'ledger', comment,
       ),
     ));
     const checkResult = await checkMultiTransactionDraft(accountId, messages, undefined, undefined, previousCost);
+    addLateKnownAddressInfo(network, result);
 
     if ('error' in checkResult) {
       result.error = checkResult.error;
@@ -458,7 +463,7 @@ export async function submitNftTransfers(options: {
   const shouldUseMeasuredBudget = nfts.length <= NFT_BATCH_SIZE;
   const messages = await Promise.all(nfts.map(
     (nft) => buildNftTransferMessage(
-      network, nft, fromAddress, toAddress, shouldUseMeasuredBudget, comment, account.type === 'ledger',
+      network, nft, fromAddress, toAddress, shouldUseMeasuredBudget, account.type === 'ledger', comment,
     ),
   ));
   const messageBatches = split(messages, getMaxMessagesInTransaction(account));
@@ -503,8 +508,8 @@ async function buildNftTransferMessage(
   fromAddress: string,
   toAddress: string,
   shouldUseMeasuredBudget: boolean,
+  isLedger: boolean,
   comment?: string,
-  isLedger?: boolean,
 ) {
   const isNotcoinBurn = nft.collectionAddress === NOTCOIN_VOUCHERS_ADDRESS
     && (toAddress === BURN_ADDRESS || NOTCOIN_EXCHANGERS.includes(toAddress as any));
@@ -530,7 +535,7 @@ function buildNotcoinVoucherExchange(
   fromAddress: string,
   nftAddress: string,
   nftIndex: number,
-  isLedger?: boolean,
+  isLedger: boolean,
 ) {
   const first4Bits = Address.parse(nftAddress).hash.readUint8() >> 4;
   const toAddress = NOTCOIN_EXCHANGERS[first4Bits];
@@ -587,13 +592,13 @@ export function buildNftTransferPayload({
 
   if (payload) {
     if (typeof payload === 'string') {
-      forwardPayload = packBytesAsSnakeCell(commentToBytes(payload));
+      forwardPayload = buildComment(payload);
     } else {
       forwardPayload = payload;
     }
   }
 
-  builder = storeInlineOrRefCell(builder, forwardPayload, NFT_PAYLOAD_SAFE_MARGIN, noInlinePayload);
+  builder = storeInlineOrRefCell(builder, NFT_PAYLOAD_SAFE_MARGIN, forwardPayload, noInlinePayload);
 
   return builder.endCell();
 }

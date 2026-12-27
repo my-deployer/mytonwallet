@@ -128,7 +128,7 @@ object TiltSensorManager {
 
     private val sensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent?) {
-            event ?: return
+            if (event == null || !isListening) return
 
             val rotation = windowManager?.defaultDisplay?.rotation ?: Surface.ROTATION_0
             if (rotation != lastRotation) {
@@ -232,10 +232,12 @@ object TiltSensorManager {
         }
 
         val context = ApplicationContextHolder.applicationContext
-        sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        sensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
-            ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-            ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val sensorManager =
+            context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
+        this.sensorManager = sensorManager
+        sensor = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         usesRotationVector = sensor?.type == Sensor.TYPE_GAME_ROTATION_VECTOR ||
             sensor?.type == Sensor.TYPE_ROTATION_VECTOR
         sensor?.let {
@@ -260,17 +262,14 @@ object TiltSensorManager {
                 lastRoll = 0f
                 needsRebase = true
             }
-            isListening = sensorManager?.registerListener(
-                sensorListener,
-                it,
-                UPDATE_INTERVAL_US
-            ) == true
+            isListening = true
+            SensorRegistration.register(sensorManager, sensorListener, it, UPDATE_INTERVAL_US)
         }
     }
 
     private fun stop() {
         if (!isListening) return
-        sensorManager?.unregisterListener(sensorListener)
+        sensorManager?.let { SensorRegistration.unregister(it, sensorListener) }
         isListening = false
         cancelFrame()
         stoppedAt = SystemClock.uptimeMillis()

@@ -51,6 +51,7 @@ import { areDeepEqual } from '../../util/areDeepEqual';
 import { parseAgentFuturesTradeLink } from '../../util/deeplink/futuresTrade';
 import { logDebug, logDebugError } from '../../util/logs';
 import { getHasSecretPart } from '../../util/secretPhrase';
+import { cancelActiveDictation } from '../dictation/session';
 import { decodeAgentV2WalletSnapshotAck } from './protocol/decoders/coreRun';
 import { uuid } from './protocol/decoders/readers';
 import {
@@ -429,7 +430,10 @@ export class AgentV2Runtime {
     if (hasAuthorityChanged) this.supportEvents.restart();
     // A run a limit held goes again only for the account it was asked for: once another account is active, it is
     // dropped for good, even if the first comes back. The same account published again keeps it.
-    if (previousHost?.activeAccountId !== nextHost?.activeAccountId) this.clearFailedRunRequests();
+    if (previousHost?.activeAccountId !== nextHost?.activeAccountId) {
+      cancelActiveDictation();
+      this.clearFailedRunRequests();
+    }
     if (hasAuthorityChanged) {
       this.authorityGeneration += 1;
       this.runPreparations.forEach((preparation) => preparation.finishSnapshotWait?.());
@@ -1457,15 +1461,15 @@ export class AgentV2Runtime {
     );
   }
 
-  /** Turns one dictated recording into composer text; nothing is stored or sent as a message */
-  async transcribe({ audio, format, lang }: AgentV2Transcription) {
-    this.assertActive();
+  async transcribe({ audio, format, lang }: AgentV2Transcription, signal?: AbortSignal) {
     await this.requireConsent();
+    if (signal?.aborted) throw new Error('Cancelled dictation');
     return this.getJson(
       `${this.dependencies.baseUrl}/transcriptions`,
       decodeAgentV2Transcription,
       {
         method: 'POST',
+        signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ protocolVersion: 4, audio, format, ...(lang && { lang }) }),
       },
@@ -2100,7 +2104,8 @@ export class AgentV2Runtime {
     this.assertActive();
     const { signal, cleanup } = mergeAbortSignalsWithTimeout(
       timeoutMs,
-      init.signal ?? this.lifecycleController.signal,
+      init.signal,
+      this.lifecycleController.signal,
     );
     try {
       const response = await this.identity.authenticatedFetch(
@@ -2203,7 +2208,7 @@ export class AgentV2Runtime {
     if (this.lifecycleController.signal.aborted) throw new Error('Agent V2 runtime is destroyed');
   }
 
-  private async requireConsent() {
+  async requireConsent() {
     this.assertActive();
     if (!await this.getConsent()) throw new AgentV2ConsentRequiredError();
     this.assertActive();

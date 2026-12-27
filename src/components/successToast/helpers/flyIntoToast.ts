@@ -74,6 +74,8 @@ export interface AssetStill {
   margin: number;
   /** Only for two or more overlapping assets */
   row?: RowPart[];
+  /** Only for one asset: its corner radius */
+  radius?: number;
   source: HTMLElement;
   attachments: HTMLElement[];
   attachmentSources: HTMLElement[];
@@ -149,6 +151,7 @@ export function makeAssetStills(header: HTMLElement): AssetStill[] {
       rect: area,
       margin,
       row: row.length > 1 ? row : undefined,
+      radius: row.length === 1 ? row[0].radius : undefined,
       source: members[0],
       attachments: ownAttachments.map(({ element: source, rect: sourceRect, boxShadow }) => {
         const copy = copyInto(source, sourceRect);
@@ -164,11 +167,19 @@ export function getFlyingAssets(header: HTMLElement) {
   return Array.from(header.querySelectorAll<HTMLElement>(`.${SPIN_COIN_CLASS}, .${SPIN_CARD_CLASS}`));
 }
 
+/** How long the ring around the next asset takes to open in a landed still */
+export const CUT_DURATION = 200;
+
+/** How much a still grows or shrinks as it lands in `target` */
+export function getLandingScale({ rect, margin }: AssetStill, target: DOMRect) {
+  return target.height / Math.max(rect.height - margin * 2, 1);
+}
+
 export function animateFlight(still: AssetStill, target: DOMRect, delay: number) {
-  const { element, rect, margin } = still;
+  const { element, rect } = still;
   const start = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   const end = { x: target.left + target.width / 2, y: target.top + target.height / 2 };
-  const scale = target.height / Math.max(rect.height - margin * 2, 1);
+  const scale = getLandingScale(still, target);
   const rise = Math.min(MAX_RISE, Math.abs(end.y - start.y) * RISE_SHARE);
   const control = { x: start.x + (end.x - start.x) * CONTROL_SHARE, y: Math.min(start.y, end.y) - rise };
   const points = samplePacedQuadratic(start, control, end);
@@ -191,6 +202,46 @@ export function animateFlight(still: AssetStill, target: DOMRect, delay: number)
       { offset: 1, rotate: '0rad' },
     ], timing),
   ];
+}
+
+/**
+ * A still of one asset rounds its corners to its icon's in the picture as it lands, so the picture takes its place with
+ * no change: a stock's tile, rounded less in the header than in the toast, or an NFT's image
+ */
+export function animateCorners(still: AssetStill, target: DOMRect, icon: PictureIcon | undefined, delay: number) {
+  const copy = still.element.firstElementChild;
+  if (still.row || still.radius === undefined || !icon || !(copy instanceof HTMLElement)) return [];
+
+  const scale = getLandingScale(still, target);
+  return [copy.animate([{ borderRadius: `${still.radius}px` }, { borderRadius: `${icon.radius / scale}px` }], {
+    duration: FLIGHT_TRAVEL, delay, easing: PATH_EASING, fill: 'both',
+  })];
+}
+
+/**
+ * A still that lands under the next asset of the picture is cut around that asset and its ring as the picture is, so
+ * the picture can take the stills' place at `delay` without a visible change
+ */
+export function cutAroundNext(still: AssetStill, target: DOMRect, next: PictureIcon, delay: number) {
+  const { element, rect } = still;
+  const scale = getLandingScale(still, target);
+  const toLocalX = (x: number) => rect.width / 2 + (x - (target.left + target.width / 2)) / scale;
+  const toLocalY = (y: number) => rect.height / 2 + (y - (target.top + target.height / 2)) / scale;
+  const { rect: icon, radius } = next;
+  const buildClip = (ring: number) => {
+    const left = toLocalX(icon.left - ring);
+    const top = toLocalY(icon.top - ring);
+    const hole = buildRoundedPath(
+      left, top, toLocalX(icon.right + ring) - left, toLocalY(icon.bottom + ring) - top, (radius + ring) / scale,
+    );
+
+    return `path(evenodd, ${JSON.stringify(`M 0 0 H ${rect.width} V ${rect.height} H 0 Z ${hole}`)})`;
+  };
+
+  // The ring opens from the next asset's edge, which that asset covers, so it grows in rather than appearing
+  return element.animate([{ clipPath: buildClip(0) }, { clipPath: buildClip(next.ring) }], {
+    duration: CUT_DURATION, delay, easing: 'ease-out', fill: 'forwards',
+  });
 }
 
 /**

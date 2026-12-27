@@ -23,6 +23,7 @@ function buildTransfer(payload?: ApiParsedPayload, overrides: Partial<ApiDappTra
     toAddress: ADDRESS,
     amount: 50_000_000n,
     payload,
+    isUnknown: false,
     isDangerous: false,
     normalizedAddress: ADDRESS,
     displayedToAddress: ADDRESS,
@@ -125,6 +126,7 @@ describe('getDappTransferAssets', () => {
 
   it.each([
     ['hidden transfers', [buildTransfer()], true],
+    ['an unknown message', [buildTransfer(), buildTransfer(undefined, { isUnknown: true })], false],
     ['a dangerous message', [buildTransfer(), buildTransfer(undefined, { isDangerous: true })], false],
   ])('shows no assets for a request with %s', (_name, transactions, shouldHideTransfers) => {
     expect(getDappTransferAssets(transactions, shouldHideTransfers, TOKENS_BY_TOKEN_ID)).toEqual([]);

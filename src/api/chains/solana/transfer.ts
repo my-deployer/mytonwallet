@@ -2,7 +2,9 @@ import type {
   Address,
   Base58EncodedBytes,
   Instruction,
+  Signature,
   Transaction,
+  TransactionPartialSigner,
   TransactionSigner,
 } from '@solana/kit';
 import {
@@ -12,6 +14,7 @@ import {
   createTransactionMessage,
   getBase58Decoder,
   getBase64Decoder,
+  getSignatureFromTransaction,
   getTransactionEncoder,
   pipe,
   setTransactionMessageFeePayerSigner,
@@ -25,13 +28,13 @@ import type {
   ApiFetchEstimateDieselResult,
   ApiNetwork,
   ApiNft,
+  ApiProviderPaymentProof,
   ApiSubmitGasfullTransferOptions,
   ApiSubmitGasfullTransferResult,
   ApiSubmitGaslessTransferOptions,
   ApiSubmitGaslessTransferResult,
   ApiTransferPayload,
 } from '../../types';
-import type { SolanaKeyPairSigner } from './types';
 import {
   type ApiCheckTransactionDraftOptions,
   type ApiCheckTransactionDraftResult,
@@ -73,12 +76,14 @@ import { getSolanaClient, type SolanaClient } from './util/client';
 import { fetchStoredChainAccount, fetchStoredWallet } from '../../common/accounts';
 import { callBackendPost } from '../../common/backend';
 import { DIESEL_NOT_AVAILABLE } from '../../common/other';
+import { broadcastProviderPayment } from '../../common/providerPayment';
 import { getTokenByAddress, getTokenById } from '../../common/tokens';
 import { handleServerError } from '../../errors';
 import { isValidAddress } from './address';
 import { fetchPrivateKeyString, getSignerFromPrivateKey } from './auth';
 import { ATA_RENT_LAMPORTS, SOLANA_PROGRAM_IDS } from './constants';
 import { emulateTransaction } from './emulation';
+import { signWithLedger } from './hardware';
 import { getAssetProof } from './nfts';
 import { signTransfer } from './sign';
 import { getTokenBalance, getWalletBalance } from './wallet';
@@ -353,7 +358,6 @@ export async function submitGasfullTransfer(
     const client = getSolanaClient(network);
 
     const account = await fetchStoredChainAccount(accountId, 'solana');
-    if (account.type === 'ledger') throw new Error('Not supported by Ledger accounts');
     if (account.type === 'view') throw new Error('Not supported by View accounts');
 
     const { address } = account.byChain.solana;
@@ -368,15 +372,12 @@ export async function submitGasfullTransfer(
       }
     }
 
-    const privateKey = await fetchPrivateKeyString(accountId, enclaveToken, account);
-    if (!privateKey) return { error: ApiCommonError.InvalidPassword };
-
-    const signer = getSignerFromPrivateKey(network, privateKey);
-
-    let serializedTransaction: string | undefined = undefined;
-
-    serializedTransaction = await buildTransaction(client, network, {
+    let proof: ApiProviderPaymentProof | undefined;
+    const buildSignedTransaction = (signer: TransactionPartialSigner) => buildTransaction(client, network, {
       type: 'real',
+      onSigned: options.providerPayment ? (txId, height) => {
+        proof = { txId, lastValidBlockHeight: height.toString() };
+      } : undefined,
       amount,
       tokenAddress,
       signer,
@@ -387,9 +388,28 @@ export async function submitGasfullTransfer(
       shouldCreateRecipientAccount: maxFee === undefined || maxFee >= ATA_RENT_LAMPORTS,
     });
 
-    const result = await sendSignedTransaction(serializedTransaction as Base58EncodedBytes, network);
+    let serializedTransaction: string;
 
-    return { txId: result, msgHashForCexSwap: result };
+    if (account.type === 'ledger') {
+      const signed = await signWithLedger(account.byChain.solana, buildSignedTransaction);
+      if (typeof signed !== 'string') return signed;
+
+      serializedTransaction = signed;
+    } else {
+      const privateKey = await fetchPrivateKeyString(accountId, enclaveToken, account);
+      if (!privateKey) return { error: ApiCommonError.InvalidPassword };
+
+      serializedTransaction = await buildSignedTransaction(getSignerFromPrivateKey(network, privateKey));
+    }
+
+    const broadcast = async () => {
+      const txId = await sendSignedTransaction(serializedTransaction as Base58EncodedBytes, network);
+      return { txId, msgHashForCexSwap: txId };
+    };
+    return await broadcastProviderPayment(network, options.providerPayment, () => {
+      if (!proof) throw new Error('Missing signed Solana payment');
+      return { origin: 'solana', proof };
+    }, broadcast);
   } catch (err: any) {
     logDebugError('submitTransfer', err);
     return { error: ApiTransactionError.UnsuccesfulTransfer };
@@ -449,6 +469,17 @@ export async function sendSignedTransaction(
   // RPC accepts b58, but client wants branded b64
   const result = await getSolanaClient(network).sendTransaction(transaction as any).send();
   return result;
+}
+
+export async function isProviderPaymentPending(network: ApiNetwork, proof: ApiProviderPaymentProof) {
+  if (!('lastValidBlockHeight' in proof)) throw new Error('Invalid Solana payment');
+  const client = getSolanaClient(network);
+  const height = await client.getBlockHeight({ commitment: 'finalized' }).send();
+  const { value: [status] } = await client.getSignatureStatuses(
+    [proof.txId as Signature], { searchTransactionHistory: true },
+  ).send();
+  if (status) return status.confirmationStatus !== 'finalized';
+  return height <= BigInt(proof.lastValidBlockHeight);
 }
 
 export function fetchEstimateDiesel(accountId: string, tokenAddress: string): ApiFetchEstimateDieselResult {
@@ -554,6 +585,7 @@ export async function estimateTransactionFee(options: {
   if (err && (
     err['InsufficientFundsForRent']
     || err === 'AccountNotFound'
+    || err === 'InvalidAccountForFee'
     || (Array.isArray(err['InstructionError']) && err['InstructionError'].some((error: any) => error.Custom === 1))
   )) {
     return { error: ApiTransactionDraftError.InsufficientBalance };
@@ -826,7 +858,8 @@ export async function buildTransaction(
   network: ApiNetwork,
   options: TransactionOptions<{
     type: 'real';
-    signer: SolanaKeyPairSigner;
+    signer: TransactionPartialSigner;
+    onSigned?: (signature: Signature, lastValidBlockHeight: bigint) => void;
   }> | TransactionOptions<{
     type: 'simulation';
     source: string;
@@ -905,6 +938,7 @@ export async function buildTransaction(
 
   if (options.type === 'real') {
     compiledTransaction = await signTransactionMessageWithSigners(transactionMessage);
+    options.onSigned?.(getSignatureFromTransaction(compiledTransaction), latestBlockhash.lastValidBlockHeight);
   } else {
     compiledTransaction = compileTransaction(transactionMessage);
   }

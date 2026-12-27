@@ -171,6 +171,71 @@ describe('fetchEvmTxs untrackable handling', () => {
   });
 });
 
+describe('fetchEvmTxs paging', () => {
+  beforeEach(() => {
+    untrackableRegistry.reset();
+    fetchJsonMock.mockReset();
+    setNegVerdictCacheFlag(false);
+  });
+
+  it('reads a slice over the largest page of Zerion page by page', async () => {
+    serveHistory(700);
+
+    const txs = await fetchEvmTxs({ ...BASE, address: '0xuser', limit: 250 });
+
+    expect(txs).toHaveLength(250);
+    expect(txs[0].id).toBe('tx-0');
+    expect(txs[249].id).toBe('tx-249');
+    expect(fetchJsonMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('ends the history at the last page', async () => {
+    serveHistory(150);
+
+    await expect(fetchEvmTxs({ ...BASE, address: '0xuser', limit: 200 })).resolves.toHaveLength(150);
+  });
+
+  it('reads a slice within the largest page with one request', async () => {
+    serveHistory(700);
+
+    await expect(fetchEvmTxs({ ...BASE, address: '0xuser' })).resolves.toHaveLength(50);
+    expect(fetchJsonMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not mark an address untrackable by a refused later page', async () => {
+    setNegVerdictCacheFlag(true);
+    serveHistory(700);
+    const serve = fetchJsonMock.getMockImplementation()!;
+    fetchJsonMock.mockImplementation((url, params, ...rest) => (
+      (params as Record<string, unknown>)['page[after]']
+        ? Promise.reject(new ApiServerError('bad cursor', 400))
+        : serve(url, params, ...rest)
+    ));
+
+    await expect(fetchEvmTxs({ ...BASE, address: '0xuser', limit: 200 })).rejects.toBeInstanceOf(ApiServerError);
+    expect(untrackableRegistry.has('mainnet', '0xuser')).toBe(false);
+  });
+
+  /** Answers as Zerion does: refuses a page over 100 and names the next page by a link with a cursor */
+  function serveHistory(count: number) {
+    const history = Array.from({ length: count }, (_, index) => ({ id: `tx-${index}` }));
+
+    fetchJsonMock.mockImplementation((_url, params) => {
+      const { 'page[size]': size, 'page[after]': cursor } = params as { 'page[size]': number; 'page[after]'?: string };
+      if (size > 100) return Promise.reject(new ApiServerError('Malformed parameter was sent', 400));
+
+      const start = cursor ? Number(cursor) : 0;
+      const end = start + size;
+      const next = `https://api.zerion.io/v1/wallets/0xuser/transactions/?page%5Bafter%5D=${end}`;
+
+      return Promise.resolve({
+        links: { self: '', ...(end < history.length && { next }) },
+        data: history.slice(start, end),
+      });
+    });
+  }
+});
+
 // Robinhood rides the Ethereum wallet, so an account created before the chain existed has no
 // Robinhood entry of its own. The per-token activity path still asks for that chain by name.
 describe('fetchActivitySlice on a chain sharing another chain\'s wallet', () => {

@@ -78,22 +78,32 @@ public final class BrowserHistoryStore: WalletCoreData.EventsObserver {
         }
     }
 
-    public func clear(accountId: String, tag: String) {
+    public func removeVisits(accountId: String, tag: String, where isRemoved: @escaping @Sendable (_ url: String) -> Bool) {
         if cachedAccountId == accountId, isLoaded {
-            items.removeAll { $0.tag == tag }
+            items.removeAll { $0.tag == tag && isRemoved($0.url) }
             onChangedSubject.send()
         }
+
         Task.detached {
             guard let db else { return }
             do {
-                _ = try db.write { db in
-                    try BrowserHistoryItem
-                        .filter(Column("accountId") == accountId && Column("tag") === tag)
-                        .deleteAll(db)
-                }
+                try db.write { try Self.deleteVisits(accountId: accountId, tag: tag, where: isRemoved, db: $0) }
             } catch {
-                log.error("clear failed: \(error, .public)")
+                log.error("removeVisits failed: \(error, .public)")
             }
+        }
+    }
+
+    nonisolated static func deleteVisits(
+        accountId: String,
+        tag: String,
+        where isRemoved: (_ url: String) -> Bool,
+        db: Database
+    ) throws {
+        let visits = BrowserHistoryItem.filter(Column("accountId") == accountId && Column("tag") === tag)
+        let removedURLs = try visits.fetchAll(db).map(\.url).filter(isRemoved)
+        for url in removedURLs {
+            try visits.filter(Column("url") == url).deleteAll(db)
         }
     }
 

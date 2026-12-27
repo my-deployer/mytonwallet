@@ -1,10 +1,18 @@
+import Combine
 import UIKit
 import WalletContext
+import WalletCore
 
 /// Telegram's voice recording interface, driving dictation: the microphone grows into a pulsing circle that follows
 /// the finger along the field, between the field's cross and Send, and the field tells what letting go does there. A
 /// hands-free recording's circle is its stop, and its voice runs through the field as a thread of light.
 public enum AgentVoiceRecordingMetrics {
+    /// The voice holds still, its waves round and its thread in place, and only their size and brightness follow it:
+    /// with Reduce Motion, or with the app's animations off
+    @MainActor static var isVoiceStill: Bool {
+        UIAccessibility.isReduceMotionEnabled || !AppStorageHelper.animations
+    }
+
     /// A circle over the field's microphone, a little taller than the field, the waves reaching past it
     public static let circleDiameter: CGFloat = 54
     /// Room for the waves at their loudest
@@ -44,6 +52,64 @@ public enum AgentVoiceRecordingMetrics {
     }
 }
 
+extension DictationModels.DownloadProgress {
+    @MainActor var message: String {
+        if isWaiting { return lang("$agent_dictation_waiting") }
+        let size = String(
+            format: "%.1f / %.1f", locale: LocalizationSupport.shared.locale,
+            Double(received) / 1_000_000, Double(total) / 1_000_000
+        )
+        return L10n.agentDictationProgress(percent: "\(percent)%", size: size)
+    }
+}
+
+public final class DictationProgressView: UIView {
+    private var subscription: AnyCancellable?
+    private var progress: DictationModels.DownloadProgress?
+
+    public static func attach(to microphone: UIView) {
+        let ring = DictationProgressView()
+        ring.isUserInteractionEnabled = false
+        ring.isOpaque = false
+        ring.translatesAutoresizingMaskIntoConstraints = false
+        microphone.addSubview(ring)
+        NSLayoutConstraint.activate([
+            ring.centerXAnchor.constraint(equalTo: microphone.centerXAnchor),
+            ring.centerYAnchor.constraint(equalTo: microphone.centerYAnchor),
+            ring.widthAnchor.constraint(equalToConstant: 30),
+            ring.heightAnchor.constraint(equalTo: ring.widthAnchor),
+        ])
+        ring.subscription = DictationModels.progressUpdates.sink { [weak ring, weak microphone] value in
+            microphone?.accessibilityValue = value?.message
+            ring?.progress = value
+            ring?.isHidden = value == nil
+            ring?.setNeedsDisplay()
+        }
+    }
+
+    public override func draw(_ rect: CGRect) {
+        guard let progress else { return }
+        let track = UIBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1))
+        track.lineWidth = 1.5
+        UIColor.secondaryLabel.withAlphaComponent(0.25).setStroke()
+        track.stroke()
+        if progress.isWaiting {
+            track.setLineDash([3, 3], count: 2, phase: 0)
+            UIColor.secondaryLabel.setStroke()
+            track.stroke()
+            return
+        }
+        let arc = UIBezierPath(
+            arcCenter: CGPoint(x: bounds.midX, y: bounds.midY), radius: bounds.midX - 1,
+            startAngle: -.pi / 2, endAngle: -.pi / 2 + CGFloat(progress.percent) * .pi / 50, clockwise: true
+        )
+        arc.lineWidth = 1.5
+        arc.lineCapStyle = .round
+        tintColor.setStroke()
+        arc.stroke()
+    }
+}
+
 public final class AgentDictationButton: UIButton {
     public var onAccessibilityActivate: (() -> Bool)?
 
@@ -64,6 +130,12 @@ public final class AgentDictationStripView: UIView {
 
     /// The recognition's status, for VoiceOver to go to
     public var statusAccessibilityElement: UIView { hintLabel }
+
+    /// The strip shows what the recording hears, for a field that doesn't put it in its own line
+    public var isPreviewShown = true
+
+    /// The strip shows the recognition's status, for a field that doesn't show what the recording heard
+    public var isRecognitionShown = true
 
     /// Room the content leaves at the trailing end for the recording circle, which stands in the field
     public var trailingClearance: CGFloat = 0 {
@@ -103,8 +175,12 @@ public final class AgentDictationStripView: UIView {
         let wasHintShown = self.state.phase == .holding && !hintLabel.isHidden
         self.state = state
         let canAnimate = window != nil && UIView.areAnimationsEnabled
-        let isRecognizing = state.phase == .recognizing
+        let isRecognizing = state.phase == .recognizing && isRecognitionShown
         hintLabel.isHidden = state.phase == .holding ? !state.isHeld : !isRecognizing
+        let showsPreview = isPreviewShown && !state.preview.isEmpty && (isRecognizing || state.holdZone == .stop)
+        ribbonView.isHidden = showsPreview
+        hintLabel.lineBreakMode = showsPreview ? .byTruncatingHead : .byTruncatingTail
+        if showsPreview { hintLabel.isHidden = false }
         let isHintComingIn = state.phase == .holding && !hintLabel.isHidden && !wasHintShown && canAnimate && !isHidden
         // A held microphone tells what letting go does where the finger is
         switch (isRecognizing, state.holdZone) {
@@ -113,6 +189,7 @@ public final class AgentDictationStripView: UIView {
         case (false, .cancel): hintLabel.text = lang("$agent_dictation_release_to_cancel")
         case (false, .send): hintLabel.text = lang("$agent_dictation_release_to_send")
         }
+        if showsPreview { hintLabel.text = state.preview }
         hintLabel.transform = .identity
         hintLabel.alpha = 1
         // "Recognizing…" comes in with the field's glow, at the pace of Android's and the web's

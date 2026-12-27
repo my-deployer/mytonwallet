@@ -23,7 +23,8 @@ class WordDisplayVC(
     private val isFirstWalletToAdd: Boolean,
     private val isFirstPasscodeProtectedWallet: Boolean,
     // Used when adding new account (not first account!)
-    private val passedEnclaveToken: String?
+    private val passedEnclaveToken: String?,
+    private val onWalletCreated: ((accountId: String) -> Unit)? = null
 ) : RecoveryPhraseVC(context, network, words),
     WalletCreationVM.Delegate {
 
@@ -35,7 +36,8 @@ class WordDisplayVC(
         WordCheckMode.CheckAndImport(
             isFirstWalletToAdd = isFirstWalletToAdd,
             isFirstPasscodeProtectedWallet = isFirstPasscodeProtectedWallet,
-            passedEnclaveToken = passedEnclaveToken
+            passedEnclaveToken = passedEnclaveToken,
+            onWalletCreated = onWalletCreated
         )
 
     private val walletCreationVM by lazy {
@@ -85,7 +87,11 @@ class WordDisplayVC(
                 viewController = this,
                 account = createdAccount
             )
-            window?.dismissLastNav()
+            if (onWalletCreated != null) {
+                onWalletCreated.invoke(createdAccount.accountId)
+            } else {
+                window?.dismissLastNav()
+            }
         }
     }
 }

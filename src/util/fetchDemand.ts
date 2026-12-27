@@ -1,5 +1,5 @@
 // From the global symbol registry, so a demand created by another copy of this module is still recognized
-const FETCH_DEMAND_BRAND = Symbol.for('myWallet.fetchDemand');
+const FETCH_DEMAND_BRAND = Symbol.for('mywallet.fetchDemand');
 
 /**
  * Who waits for a provider request: a request the user is waiting for, or background work. A queued request is

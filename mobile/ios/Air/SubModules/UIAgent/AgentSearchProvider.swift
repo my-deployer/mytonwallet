@@ -30,6 +30,9 @@ public final class AgentSearchProvider {
 
     private init() {}
 
+    /// Whether the user has allowed the Agent, as the app last learned; false until then
+    public var isConsentKnownGiven: Bool { AgentPreloader.shared.client.isConsentKnownGiven }
+
     /// A new pick of every eligible starter hint for the account on every call, for the search's scrolled rows
     public func loadSuggestions(accountId: String?) async throws -> [AgentSuggestion] {
         let account = accountId.flatMap { AccountStore.accountsById[$0] }

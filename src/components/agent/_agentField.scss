@@ -1,3 +1,5 @@
+@use "../../styles/mixins";
+
 // The field's round buttons and their inset from its ends, as `FIELD_BUTTON_SIZE` and `FIELD_BUTTON_INSET` in
 // `helpers/agentFieldMetrics.ts`
 $buttonSize: 2.25rem;
@@ -11,3 +13,16 @@ $rowHeight: $buttonSize + 2 * $buttonInset;
 $stopSize: 0.75rem;
 // The space between the field and the edges of the Agent's screen, where the landscape search circle stands too
 $barInset: 1.25rem;
+
+// The chat's fade under the composer, which reaches `$color` a third of the way down from the composer's top on small
+// screens, as in the design, and at its bottom on wider ones
+
+@mixin composer-fade($property, $color) {
+  @include mixins.respond-below(xs) {
+    #{$property}: linear-gradient(180deg, transparent 0%, $color 31%);
+  }
+
+  @include mixins.respond-above(xs) {
+    #{$property}: linear-gradient(180deg, transparent 0%, $color 100%);
+  }
+}

@@ -141,6 +141,7 @@ function BackupModal({
               error={error}
               submitLabel={lang('$back_up_auth')}
               cancelLabel={lang('Cancel')}
+              hasSticker
               noAutoConfirm
               onAuthorize={handleAuthorize}
               onCancel={onClose}

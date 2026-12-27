@@ -37,7 +37,13 @@ struct PerpsHomeViewportTests {
         }
     }
 
-    @Test func operationBannerFitsItsMessageAndProvidesSeparateStatusAndDismissActions() throws {
+    @Test(arguments: [
+        (CGFloat(393), UIContentSizeCategory.large, "PerpsProcessing"),
+        (CGFloat(320), UIContentSizeCategory.accessibilityLarge, "PerpsExecutionUnknown"),
+    ])
+    func operationBannerFitsItsMessageAndProvidesSeparateStatusAndDismissActions(
+        width: CGFloat, textSize: UIContentSizeCategory, messageKey: String
+    ) throws {
         try withDependencies { $0.context = .live } operation: {
             _ = WalletResourcesBundle.bundle.load()
             var data = PerpsHomeDisplayData(positions: .init(accountID: "wallet", totalValue: .fromDouble(0, .USD),
@@ -45,26 +51,43 @@ struct PerpsHomeViewportTests {
             let controller = PerpsHomeVC(data: data, onAction: { _ in })
             var selected = false
             var dismissed = false
-            let message = lang("PerpsExecutionUnknown")
-            data.operationStatus = .init(title: "Open Position · BTC", message: message, onSelect: { selected = true }, onDismiss: {
+            let message = lang(messageKey)
+            data.operationStatus = .init(title: "Open Position · GOOGL", message: message, onSelect: { selected = true }, onDismiss: {
                 dismissed = true
                 data.operationStatus = nil
                 controller.update(data: data)
             })
             controller.update(data: data)
-            controller.loadViewIfNeeded()
-            controller.view.frame = CGRect(x: 0, y: 0, width: 320, height: 874)
-            controller.view.layoutIfNeeded()
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 874))
+            if #available(iOS 17, *) { window.traitOverrides.preferredContentSizeCategory = textSize }
+            window.rootViewController = controller
+            window.isHidden = false
+            defer { window.isHidden = true }
+            window.layoutIfNeeded()
             let collection = try #require(controller.view.subviews.first { $0 is UICollectionView } as? UICollectionView)
-            let cell = try #require(collection.visibleCells.first { $0.accessibilityIdentifier == "futures_home_operation_banner" } as? UICollectionViewListCell)
-            let configuration = try #require(cell.contentConfiguration as? UIListContentConfiguration)
-            #expect(configuration.text == "Open Position · BTC")
-            #expect(configuration.secondaryText == message)
-            #expect(cell.bounds.height > 48)
+            let cell = try #require(collection.visibleCells.first { $0.accessibilityIdentifier == "futures_home_operation_banner" })
+            let labels = descendants(cell).compactMap { $0 as? UILabel }
+            let title = try #require(labels.first { $0.text == "Open Position · GOOGL" })
+            let detail = try #require(labels.first { $0.text == message })
+            let dismiss = try #require(descendants(cell).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "futures_home_operation_dismiss" })
+            let titleFrame = title.convert(title.bounds, to: cell)
+            let messageFrame = detail.convert(detail.bounds, to: cell)
+            let dismissFrame = dismiss.convert(dismiss.bounds, to: cell)
+            if #available(iOS 17, *) {
+                #expect(detail.traitCollection.preferredContentSizeCategory == textSize)
+            }
+            #expect(cell.bounds.contains(dismissFrame))
+            #expect(dismissFrame.size == CGSize(width: 44, height: 44))
+            #expect(titleFrame.intersection(dismissFrame).width < 0.5)
+            #expect(messageFrame.minY >= dismissFrame.maxY - 0.5)
+            #expect(abs(messageFrame.minX - 16) < 0.5)
+            #expect(abs(cell.bounds.maxX - messageFrame.maxX - 16) < 0.5)
+            let fitted = detail.sizeThatFits(CGSize(width: messageFrame.width, height: .greatestFiniteMagnitude))
+            #expect(messageFrame.height >= fitted.height - 0.5)
             let index = try #require(collection.indexPath(for: cell))
             collection.delegate?.collectionView?(collection, didSelectItemAt: index)
             #expect(selected)
-            let dismiss = try #require(descendants(cell).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "futures_home_operation_dismiss" })
+            #expect(!dismissed)
             dismiss.sendActions(for: .touchUpInside)
             #expect(dismissed)
             #expect(collection.numberOfSections == 0)
@@ -73,8 +96,11 @@ struct PerpsHomeViewportTests {
 
     @Test func parentInsetsWorkWithoutInheritedSafeAreaAndPreserveScrollPosition() throws {
         try withDependencies { $0.context = .live } operation: {
+            _ = WalletResourcesBundle.bundle.load()
+            // Futures home lists five actions, so the market makes the page tall enough to scroll
             let controller = PerpsHomeVC(data: .init(positions: .init(accountID: "wallet", totalValue: .fromDouble(0, .USD),
-                profitLoss: .init("$0"), positions: []), activities: makeActivities()), onAction: { _ in })
+                profitLoss: .init("$0"), positions: []), marketSections: makeMarketSections(), activities: makeActivities(),
+                showsOnboarding: true), onAction: { _ in })
             controller.loadViewIfNeeded()
             controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
             #expect(controller.view.safeAreaInsets == .zero)
@@ -106,8 +132,10 @@ struct PerpsHomeViewportTests {
     func parentSideInsetsDoNotCreateHorizontalScrollRange(size: CGSize, insets: UIEdgeInsets) throws {
         try withDependencies { $0.context = .live } operation: {
             _ = WalletResourcesBundle.bundle.load()
+            // Futures home lists five actions, so the market makes the page taller than the tallest screen
             let controller = PerpsHomeVC(data: .init(positions: .init(accountID: "wallet", totalValue: .fromDouble(0, .USD),
-                profitLoss: .init("$0"), positions: []), activities: makeActivities(), showsOnboarding: true), onAction: { _ in })
+                profitLoss: .init("$0"), positions: []), marketSections: makeMarketSections(), activities: makeActivities(),
+                showsOnboarding: true), onAction: { _ in })
             controller.loadViewIfNeeded()
             controller.view.frame = CGRect(origin: .zero, size: size)
             let margins = UIEdgeInsets(top: 0, left: max(20, insets.left), bottom: 0, right: max(20, insets.right))
@@ -220,6 +248,15 @@ struct PerpsHomeViewportTests {
             #expect(updatedGridFrame.minX == margins.right)
             #expect(updatedGridFrame.maxX == size.width - margins.left)
             #expect(collection.contentSize.width == collection.bounds.width)
+        }
+    }
+
+    private func makeMarketSections() -> [MarketSectionDisplayData] {
+        let featured = MarketSectionDisplayData(id: "featured", title: "", layout: .largeHorizontal, tokens: (0..<6).map {
+            .init(id: "token-\($0)", token: .TONCOIN, name: "Token \($0)", price: "$5", change: .init("+1%", tone: .positive))
+        }, showsSeeAll: false)
+        return [featured] + ["Popular", "Trending"].map {
+            MarketSectionDisplayData(id: $0, title: $0, layout: .grid, tokens: Array(featured.tokens.prefix(4)), showsSeeAll: true)
         }
     }
 

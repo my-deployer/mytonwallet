@@ -22,6 +22,17 @@ const SPIN_EASING = 'cubic-bezier(0.45, 0, 0.25, 1)';
 const SPIN_COIN_TURNS = 3;
 const SPIN_CARD_TURNS = 1;
 const SPIN_PERSPECTIVE = '10rem';
+// An asset standing apart spins with a thickness, in hundredths of its width: a coin as the wallet logo's coin, and an
+// NFT thinner, as a card
+const COIN_THICKNESS = 14;
+const CARD_THICKNESS = 6;
+const SOLID_EDGE_LAYERS = 16;
+const SOLID_EDGE_BRIGHTNESS = 0.62;
+// The rim each copy keeps of the picture, in hundredths of its width, so the asset seen edge on shows its edge, not a
+// line through its picture
+const SOLID_EDGE_RIM = 7.5;
+// The asset comes back a moment before the flat ones end, so the stills that fly into the toast take it
+const SOLID_EARLY_END = 40;
 const MAC_WINDOW_CORNER_RADIUS = 10;
 const WINDOWS_WINDOW_CORNER_RADIUS = 8;
 
@@ -148,12 +159,6 @@ export function copyCanvases(source: Element, clone: Element) {
   });
 }
 
-export function getCornerRadii(style: CSSStyleDeclaration) {
-  return [
-    style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius,
-  ].map((radius) => parseFloat(radius) || 0);
-}
-
 export function buildInsetClip(rect: DOMRect, windowRect: DOMRect, radii: number[]) {
   const [topLeft, topRight, bottomRight, bottomLeft] = radii;
 
@@ -215,15 +220,200 @@ export function runSweep(sweep: HTMLElement, coverRect: DOMRect, tone: SuccessTo
   return animations;
 }
 
-export function spinAssets(header: HTMLElement) {
-  return Array.from(header.querySelectorAll<HTMLElement>(`.${SPIN_COIN_CLASS}, .${SPIN_CARD_CLASS}`))
-    .map((asset, index) => {
-      const turns = asset.classList.contains(SPIN_COIN_CLASS) ? SPIN_COIN_TURNS : SPIN_CARD_TURNS;
-      const delay = index * SPIN_WAVE_STEP;
-      if (asset.parentElement) asset.parentElement.style.perspective = SPIN_PERSPECTIVE;
+export interface SolidShape {
+  /** In hundredths of the asset's width */
+  thickness: number;
+  /** The corner radius as a share of the width, half for a round asset */
+  cornerShare: number;
+  /** One of a row of overlapping assets keeps its ring on its faces, as the row shows it */
+  isRinged?: boolean;
+}
 
-      return asset.animate([{ rotate: 'y 0deg' }, { rotate: `y ${turns * 360}deg` }], {
-        duration: Math.max(SPIN_END - delay, 0), delay, easing: SPIN_EASING,
-      });
+/**
+ * The shapes of the header's spinning assets that spin with a thickness, each square and all it shows copyable, as a
+ * picture is. Overlapping ones each spin in their own place, the later over the earlier however they turn, as the row
+ * lies.
+ */
+export function getSolidShapes(header: HTMLElement) {
+  if (!getIsSolidSupported()) return [];
+
+  const assets = getSpinningAssets(header);
+  const rects = assets.map((asset) => asset.getBoundingClientRect());
+
+  return assets.map((asset, index): SolidShape | undefined => {
+    const rect = rects[index];
+    if (!rect.width || Math.abs(rect.width - rect.height) > 1 || !getIsCopyable(asset)) return undefined;
+
+    return {
+      thickness: asset.classList.contains(SPIN_COIN_CLASS) ? COIN_THICKNESS : CARD_THICKNESS,
+      cornerShare: getCornerShare(asset, rect.width),
+      isRinged: rects.some((other, otherIndex) => otherIndex !== index && getDoRectsOverlap(other, rect)),
+    };
+  });
+}
+
+/** `shapes`, as `getSolidShapes` tells them for the header this one is copied from, spin with a thickness */
+export function spinAssets(header: HTMLElement, shapes: (SolidShape | undefined)[] = []) {
+  return getSpinningAssets(header).map((asset, index) => {
+    const turns = asset.classList.contains(SPIN_COIN_CLASS) ? SPIN_COIN_TURNS : SPIN_CARD_TURNS;
+    const delay = index * SPIN_WAVE_STEP;
+    const keyframes = [{ rotate: 'y 0deg' }, { rotate: `y ${turns * 360}deg` }];
+    const duration = Math.max(SPIN_END - delay, 0);
+    const shape = shapes[index];
+    if (shape) {
+      const solidDuration = Math.max(duration - SOLID_EARLY_END, 0);
+      return spinSolidAsset(asset, shape, keyframes, { duration: solidDuration, delay, easing: SPIN_EASING });
+    }
+
+    if (asset.parentElement) asset.parentElement.style.perspective = SPIN_PERSPECTIVE;
+    return asset.animate(keyframes, { duration, delay, easing: SPIN_EASING });
+  });
+}
+
+let isSolidSupported: boolean | undefined;
+
+// The copies stand at their depths only where the stand measures them in its own width and each takes its own
+// transform; elsewhere the assets spin flat
+function getIsSolidSupported() {
+  isSolidSupported ??= typeof CSS !== 'undefined'
+    && CSS.supports('container-type', 'size')
+    && CSS.supports('width', '1cqw')
+    && CSS.supports('translate', '0 0 1px')
+    && CSS.supports('rotate', 'y 1deg')
+    && CSS.supports('transform-style', 'preserve-3d');
+
+  return isSolidSupported;
+}
+
+// An HTML picture or box whose copies show what it shows: a picture loaded, and nothing it draws itself, such as an
+// SVG shape, a canvas or a video. A placeholder without one, such as a token's letters or an NFT whose image is still
+// loading, spins flat, as on iOS and Android, so the picture that comes in its place shows at once.
+function getIsCopyable(asset: Element) {
+  if (!(asset instanceof HTMLElement) || asset.matches('canvas, video') || asset.querySelector('svg, canvas, video')) {
+    return false;
+  }
+
+  const images = asset instanceof HTMLImageElement ? [asset] : Array.from(asset.querySelectorAll('img'));
+  return images.length > 0 && images.every((image) => image.complete && image.naturalWidth > 0);
+}
+
+function getCornerShare(asset: HTMLElement, width: number) {
+  const radius = getComputedStyle(asset).borderTopLeftRadius;
+  const value = parseFloat(radius) || 0;
+  const share = radius.endsWith('%') ? value / 100 : value / width;
+
+  return Math.min(Math.max(share, 0), 0.5);
+}
+
+function getSpinningAssets(header: HTMLElement) {
+  return Array.from(header.querySelectorAll<HTMLElement>(`.${SPIN_COIN_CLASS}, .${SPIN_CARD_CLASS}`));
+}
+
+function getDoRectsOverlap(a: DOMRect, b: DOMRect) {
+  return a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+}
+
+/**
+ * The asset spins with a thickness in its own place and box: darker copies of it stacked behind it make its edge, in its
+ * own colors, and the last copy, turned, its back. Facing the viewer, it is the asset itself, which comes back once it
+ * stops, so the stills that fly into the toast take the asset as it was.
+ */
+function spinSolidAsset(
+  asset: HTMLElement, shape: SolidShape, keyframes: Keyframe[], options: KeyframeAnimationOptions,
+) {
+  const { thickness, cornerShare, isRinged } = shape;
+  // The stand takes the asset's place with its classes, so what stands on the asset keeps its ring, and its own style,
+  // but draws nothing of its own
+  const stand = document.createElement('div');
+  stand.className = asset.className;
+  stand.style.cssText = asset.style.cssText;
+  Object.assign(stand.style, {
+    overflow: 'visible',
+    containerType: 'size',
+    perspective: SPIN_PERSPECTIVE,
+    background: 'none',
+    border: 'none',
+    boxShadow: 'none',
+  });
+  const solid = document.createElement('div');
+  // It turns about its middle, half its thickness behind the asset
+  Object.assign(solid.style, {
+    position: 'absolute',
+    inset: '0',
+    transformStyle: 'preserve-3d',
+    transformOrigin: `50% 50% calc(${-thickness / 2} * 1cqw)`,
+  });
+  const makeLayer = (depth: number, style: Partial<CSSStyleDeclaration>) => {
+    const layer = asset.cloneNode(true) as HTMLElement;
+    layer.classList.remove(SPIN_COIN_CLASS, SPIN_CARD_CLASS);
+    layer.setAttribute('aria-hidden', 'true');
+    // Without the cut-out under a token's chain badge, as the spinning asset itself has none
+    Object.assign(layer.style, {
+      position: 'absolute',
+      inset: '0',
+      width: '100%',
+      height: '100%',
+      margin: '0',
+      boxShadow: 'none',
+      webkitMaskImage: 'none',
+      maskImage: 'none',
+      translate: `0 0 calc(${-depth} * 1cqw)`,
+      ...style,
     });
+    return layer;
+  };
+  // A ringed asset's faces keep the ring its style draws
+  const faceStyle: Partial<CSSStyleDeclaration> = {
+    backfaceVisibility: 'hidden',
+    ...(isRinged ? { boxShadow: '' } : undefined),
+  };
+  const rim = getRimMask(cornerShare);
+  const back = makeLayer(thickness, { ...faceStyle, rotate: 'y 180deg' });
+  const edge = Array.from({ length: SOLID_EDGE_LAYERS }, (_, index) => makeLayer(
+    (thickness * (SOLID_EDGE_LAYERS - index)) / (SOLID_EDGE_LAYERS + 1),
+    {
+      filter: `brightness(${SOLID_EDGE_BRIGHTNESS})`,
+      webkitMaskImage: rim,
+      maskImage: rim,
+      webkitMaskSize: '100% 100%',
+      maskSize: '100% 100%',
+    },
+  ));
+  const front = makeLayer(0, faceStyle);
+  solid.append(back, ...edge, front);
+  stand.append(solid);
+  asset.replaceWith(stand);
+
+  const animation = solid.animate(keyframes, options);
+  const giveBack = () => requestMutation(() => {
+    if (!stand.isConnected) return;
+
+    // The stills may have hidden the asset in its place already
+    asset.style.visibility = stand.style.visibility;
+    stand.replaceWith(asset);
+  });
+  animation.finished.then(giveBack, giveBack);
+
+  return animation;
+}
+
+// A ring along the asset's outline, drawn in a box of 100 by 100 stretched over it
+function getRimMask(cornerShare: number) {
+  const outer = getRoundedSquarePath(0, cornerShare * 100);
+  const inner = getRoundedSquarePath(SOLID_EDGE_RIM, Math.max(cornerShare * 100 - SOLID_EDGE_RIM, 0));
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none">'
+    + `<path fill-rule="evenodd" d="${outer} ${inner}"/></svg>`;
+
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
+// Clockwise from the top left corner, `inset` in from each side of the box
+function getRoundedSquarePath(inset: number, radius: number) {
+  const near = inset + radius;
+  const far = 100 - inset - radius;
+  const end = 100 - inset;
+  const arc = `A ${radius} ${radius} 0 0 1`;
+
+  return `M ${near} ${inset} H ${far} ${arc} ${end} ${near} V ${far} ${arc} ${far} ${end} H ${near} `
+    + `${arc} ${inset} ${far} V ${near} ${arc} ${near} ${inset} Z`;
 }

@@ -5,18 +5,23 @@ import type { SearchResult, SearchSection } from '../types';
 import type { SearchResultDocument } from './sources';
 
 import { MYCOIN_MAINNET } from '../../../config';
-import { getChainConfig, getDisplayOrderedChains } from '../../../util/chain';
+import { getChainConfig, getChainStablecoinTokenIds, getDisplayOrderedChains } from '../../../util/chain';
+import compareCodePoints from '../../../util/compareCodePoints';
 import withCache from '../../../util/withCache';
+import { getAppId } from './resultIdentity';
 import { MAX_SECTION_RESULTS } from './sections';
-import { getAppIdentity } from './sources';
 
 export interface SearchEmptyData {
   /** The tokens of the account's networks, so the lists below leave out the networks the account lacks */
   tokenDocuments: SearchResultDocument[];
   appDocuments: SearchResultDocument[];
+  futuresMarketDocuments: SearchResultDocument[];
+  /** What the addon shows at once, in its order */
+  addonItemDocuments: SearchResultDocument[];
   catalogSites?: ApiSite[];
   network: ApiNetwork;
   recentTokenIds?: string[];
+  recentPerpsAssetIds?: string[];
   browserHistory?: string[];
   /** The Agent's chats, pinned first, then by their last activity */
   chats: SearchResult[];
@@ -28,37 +33,24 @@ export interface SearchEmptyData {
 const START_CHAT_RESULT: SearchResult = { kind: 'askAgent' };
 const MAX_CHAT_SUGGESTIONS = 6;
 
-// Android's Trending list: MY on the mainnet, then the native coins and the stablecoins of every network
 const getTrendingTokenIds = withCache((network: ApiNetwork) => {
   const chains = getDisplayOrderedChains();
 
   return [
     network === 'mainnet' ? MYCOIN_MAINNET.tokenId : undefined,
     ...chains.map((chain) => getChainConfig(chain).nativeToken.tokenId),
-    ...chains.flatMap((chain) => {
-      const { usdtTokenId, usdcTokenId } = getChainConfig(chain);
-      return [usdtTokenId[network], usdcTokenId?.[network]];
-    }),
+    ...chains.flatMap((chain) => getChainStablecoinTokenIds(chain, network)),
   ];
 });
 
-/**
- * The sections of the empty query: Chats, Tokens and Stocks, Apps. Each shows its Recent list or a second one -
- * the Agent's suggestions for the chats, a fixed Trending list for the tokens and the apps.
- *
- * The mode the user chose wins while it has something to show; before any choice, Recent does when it has.
- * A section with nothing in either mode is left out, except Chats, whose Recent list offers to start a chat.
- */
 export function buildSearchEmptySections(data: SearchEmptyData): SearchSection[] {
-  const sections = [buildChatsSection(data)];
-
-  const tokensSection = buildTokensSection(data);
-  if (tokensSection) sections.push(tokensSection);
-
-  const appsSection = buildAppsSection(data);
-  if (appsSection) sections.push(appsSection);
-
-  return sections;
+  return [
+    buildChatsSection(data),
+    buildTokensSection(data),
+    buildAppsSection(data),
+    buildFuturesSection(data),
+    buildAddonSection(data),
+  ].filter(Boolean);
 }
 
 // Suggestions need a switch of their own, while Recent always has a row: the chats, or the one that starts a chat
@@ -92,10 +84,7 @@ function buildChatsSection({ chats, suggestions, hasSupport, chosenModes }: Sear
 function buildTokensSection({
   tokenDocuments, network, recentTokenIds = [], chosenModes,
 }: SearchEmptyData) {
-  const tokensByTokenId = new Map<string, SearchResult>();
-  for (const { payload } of tokenDocuments) {
-    if (payload.kind === 'token') tokensByTokenId.set(payload.token.tokenId, payload);
-  }
+  const tokensByTokenId = buildResultsById(tokenDocuments);
 
   return buildRecentOrTrendingSection(
     'tokens',
@@ -105,28 +94,49 @@ function buildTokensSection({
   );
 }
 
-// A visited site stands for its app (`getAppIdentity`), and the apps it brings come newest first, each once
 function buildAppsSection({
   appDocuments, catalogSites = [], browserHistory = [], chosenModes,
 }: SearchEmptyData) {
-  const appsByUrl = new Map<string, SearchResult>();
-  const appsByIdentity = new Map<string, SearchResult>();
-  for (const { payload } of appDocuments) {
-    if (payload.kind !== 'app') continue;
-
-    const identity = getAppIdentity(payload.url);
-    appsByUrl.set(payload.url, payload);
-    if (!appsByIdentity.has(identity)) appsByIdentity.set(identity, payload);
-  }
-
-  const featuredUrls = catalogSites.filter(({ isFeatured }) => isFeatured).map(({ url }) => url);
+  const appsById = buildResultsById(appDocuments);
+  const featuredSites = catalogSites.filter(({ isFeatured }) => isFeatured);
 
   return buildRecentOrTrendingSection(
     'apps',
-    pickResults(browserHistory.map(getAppIdentity), appsByIdentity),
-    pickResults(featuredUrls, appsByUrl),
+    pickResults(browserHistory.map(getAppId), appsById),
+    pickResults(featuredSites.map(({ url }) => getAppId(url)), appsById),
     chosenModes?.apps,
   );
+}
+
+function buildFuturesSection({ futuresMarketDocuments, recentPerpsAssetIds = [], chosenModes }: SearchEmptyData) {
+  const marketsById = buildResultsById(futuresMarketDocuments);
+
+  return buildRecentOrTrendingSection(
+    'futures',
+    pickResults(recentPerpsAssetIds, marketsById),
+    pickResults(getTrendingMarketIds(futuresMarketDocuments), marketsById),
+    chosenModes?.futures,
+  );
+}
+
+function buildAddonSection({ addonItemDocuments }: SearchEmptyData) {
+  const itemsById = buildResultsById(addonItemDocuments);
+
+  return buildRecentOrTrendingSection('addon', [], pickResults([...itemsById.keys()], itemsById));
+}
+
+function getTrendingMarketIds(documents: SearchResultDocument[]) {
+  return documents
+    .map(({ id, payload }) => ({
+      id, volume: payload.kind === 'futuresMarket' ? Number(payload.asset.context.dayNtlVlm ?? 0) : 0,
+    }))
+    .filter(({ volume }) => volume > 0)
+    .sort((a, b) => b.volume - a.volume || compareCodePoints(a.id, b.id))
+    .map(({ id }) => id);
+}
+
+function buildResultsById(documents: SearchResultDocument[]) {
+  return new Map(documents.map(({ id, payload }) => [id, payload]));
 }
 
 function buildRecentOrTrendingSection(

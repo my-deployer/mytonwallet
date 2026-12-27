@@ -1,16 +1,35 @@
 import type { ApiPerpsListedAsset, ApiPerpsPosition } from '../types/perps';
 import type { ApiPerpsQuote } from '../types/perpsTrading';
 
+import { TONCOIN } from '../../config';
 import { Big } from '../../lib/big.js';
 import depositFixture from '../../../tests/fixtures/perpsDeposit.json';
 import {
-  applyPerpsLeverageChangeDeposit, applyPerpsLeverageChangeMargin, applyPerpsWorstPrice, assertPerpsBalanceCovers,
-  getPerpsBalanceFundingRequirements, getPerpsBalanceWithdrawalPreview, getPerpsBuildSlippage,
-  getPerpsFundingRequirements, getPerpsMarketTradingAvailability, getPerpsOpenInterestUsd, getPerpsReceiveEstimate,
-  getPerpsReviewedLimitPrice, getPerpsWireAssetIndex,
-  isPerpsPositionNearLiquidation, limitPerpsLeverageChangeDeposit,
-  normalizePerpsPosition, normalizePerpsSlippage, readPerpsSpendableUsdc,
-  resolvePerpsDraft, validatePerpsReviewedBuild,
+  applyPerpsLeverageChangeDeposit,
+  applyPerpsLeverageChangeMargin,
+  applyPerpsWorstPrice,
+  assertPerpsBalanceCovers,
+  getPerpsBalanceFundingRequirements,
+  getPerpsBalanceWithdrawalPreview,
+  getPerpsBuildSlippage,
+  getPerpsConfirmedWorstPrice,
+  getPerpsFundingRequirements,
+  getPerpsMarketTradingAvailability,
+  getPerpsOpenBudgetBreakdown,
+  getPerpsOpenInterestUsd,
+  getPerpsOpenPreview,
+  getPerpsPaymentAmount,
+  getPerpsPaymentFee,
+  getPerpsReceiveEstimate,
+  getPerpsReviewedLimitPrice,
+  getPerpsWireAssetIndex,
+  limitPerpsLeverageChangeDeposit,
+  normalizePerpsPosition,
+  normalizePerpsSlippage,
+  readPerpsSpendableUsdc,
+  resolvePerpsDraft,
+  validatePerpsOrderSize,
+  validatePerpsReviewedBuild,
 } from './perpsPresentation';
 
 const asset = {
@@ -51,6 +70,63 @@ const params = {
   draft: { assetId: asset.id, side: 'long' as const, amount: '50', leverage: 10 },
 };
 
+test('previews a budget at the live mid in whole lots without producing an executable order', () => {
+  const market = { ...asset, context: { ...asset.context, midPx: '50000' } };
+  const trade = { ...params.draft, accountId: params.accountId, amount: '100', leverage: 2 };
+  // One lot is $0.50. At 2x, 5% slippage and the 0.14% fee reserve leave room for 379 lots.
+  const preview = getPerpsOpenPreview(market, { ...trade, fundingSource: 'balance' });
+  expect(preview).toMatchObject({
+    id: '', expiresAt: 0, referencePrice: '50000', size: '0.00379', notional: '189.5',
+    estimatedCollateral: '94.75', bridgeFee: '0', estimatedBalanceCharge: '95.0153',
+  });
+  expect(preview?.openFromBalance).toBeUndefined();
+  expect(getPerpsPaymentAmount(preview!)).toBe('100');
+
+  const funding = getPerpsFundingRequirements({
+    ...params, availableEth: '0', requiredGasUsdc: '0.8',
+  });
+  expect(getPerpsOpenPreview(market, { ...trade, funding })).toMatchObject({
+    paymentAmount: '99.2', bridgeFee: '0.2', size: '0.00376', estimatedNetworkFeeUsdc: '0.8',
+  });
+  const native = getPerpsFundingRequirements({
+    ...params, availableEth: '1', nativeFee: { eth: '0.0005', usd: '1' },
+  });
+  expect(getPerpsOpenPreview(market, { ...trade, funding: native })).toMatchObject({
+    paymentAmount: '100', estimatedNetworkFeeEth: '0.0005',
+  });
+});
+
+test('shows a small native fee only when the full reserve is missing, and always shows $0.50', () => {
+  const quote = {
+    swapDeposit: { blockchain: 'ton', contract: 'jetton', amountIn: '12' },
+    originNetworkFee: { amount: '0.1', symbol: 'GRAM' },
+    networkFeeLimit: { amount: '101000000', isUsdc: false },
+  } as ApiPerpsQuote;
+  const token = { ...TONCOIN, priceUsd: 4.99, percentChange24h: 0 };
+  const tokens = { [token.tokenId]: token };
+  const balance = { [token.tokenId]: 101000000n };
+
+  expect(getPerpsPaymentFee(quote, balance, tokens)).toBeUndefined();
+  expect(getPerpsPaymentFee(quote, { [token.tokenId]: 100999999n }, tokens)).toMatchObject({
+    amount: '0.1', symbol: 'GRAM', isInsufficient: true,
+  });
+  expect(getPerpsPaymentFee(quote, balance, { [token.tokenId]: { ...token, priceUsd: 5 } }))
+    .toMatchObject({ amount: '0.1', isInsufficient: false });
+});
+
+test('separates gas from a payment in the same token and checks the balance left after the transfer', () => {
+  const quote = {
+    swapDeposit: { blockchain: 'ton', amountIn: '9' },
+    originNetworkFee: { amount: '0.1', symbol: 'GRAM' },
+    networkFeeLimit: { amount: '101000000', isUsdc: false },
+  } as ApiPerpsQuote;
+  expect(getPerpsPaymentAmount(quote)).toBe('9');
+  expect(getPerpsPaymentFee(quote, { [TONCOIN.tokenId]: 9_100000000n }, {})).toMatchObject({ isInsufficient: true });
+  expect(getPerpsPaymentAmount({
+    paymentAmount: '11.97576', estimatedNetworkFeeUsdc: '0.024', spendBudget: '12',
+  } as ApiPerpsQuote)).toBe('11.97576');
+});
+
 test.each(['', 'xyz'])('a market on %s without the canonical wire index cannot be traded', (dex) => {
   const market = { ...asset, dex, wireAssetIndex: undefined };
   expect(getPerpsWireAssetIndex(market)).toBeUndefined();
@@ -77,7 +153,7 @@ test('an empty opening checks both Arbitrum funding minimums without requiring a
     ...params, draft: { ...params.draft, amount: '' }, availableUsdc: '0', availableEth: '0',
   })).toEqual({
     requiredUsdc: '10.2', requiredBridgeFeeUsdc: '0.2', requiredGasUsdc: '0', requiredEth: '0', requiredEthUsd: '0',
-    usdcBalance: '0', availableCollateral: '0', ethBalance: '0', needsUsdc: true, needsEth: false,
+    usdcBalance: '0', availableCollateral: '0', ethBalance: '0', needsUsdc: true, needsEth: false, buyUsdc: '10.2',
   });
 });
 
@@ -97,6 +173,7 @@ test('a gas reserve adds to the deposit USDC requirement and nothing else', () =
   expect(getPerpsFundingRequirements(opening)).toMatchObject({
     requiredGasUsdc: '0.05', requiredEth: '0', needsUsdc: true, needsEth: false,
   });
+  expect(getPerpsFundingRequirements({ ...opening, availableUsdc: '49.123456' }).buyUsdc).toBe('1.126544');
   expect(getPerpsFundingRequirements({ ...opening, availableUsdc: '50.27' }))
     .toMatchObject({ requiredGasUsdc: '0.05', needsUsdc: false });
   const position = normalizePerpsPosition(params.accountId, asset, raw);
@@ -245,9 +322,9 @@ test.each([
   ['invalid price', 'bad', '1', '80', false],
 ])('liquidation warning: %s', (_, mark, size, liquidation, expected) => {
   const position = { ...raw, entryPx: '100', szi: size, liquidationPx: liquidation };
-  expect(isPerpsPositionNearLiquidation(mark, position)).toBe(expected);
-  expect(normalizePerpsPosition('a', { ...asset, context: { ...asset.context, markPx: mark } }, position)
-    .isNearLiquidation).toBe(expected);
+  const normalized = normalizePerpsPosition('a', { ...asset, context: { ...asset.context, markPx: mark } }, position);
+  expect(normalized.isNearLiquidation).toBe(expected);
+  if (expected) expect(normalized.liquidationWarningPrice).toBe(size === '1' ? '84' : '116');
 });
 
 test('open keeps gross deposit, collateral and leveraged base quantity distinct', () => {
@@ -821,6 +898,34 @@ test.each(['', 'xyz'])('market builds on %s validate the captured mid across an 
     .toThrow('PerpsReviewChanged');
 });
 
+describe('getPerpsOpenBudgetBreakdown', () => {
+  const walletQuote = {
+    spendBudget: '14', paymentAmount: '13.99', bridgeFee: '0.2', estimatedCollateral: '12.9',
+    estimatedFees: { trading: '0.035', bridge: '0.2', total: '0.235' }, estimatedRemainingCollateral: '0.855',
+  } as ApiPerpsQuote;
+
+  it('adds only the estimated gas to the bridge and trading fees, leaving the free deposit intact', () => {
+    expect(getPerpsOpenBudgetBreakdown({
+      ...walletQuote, estimatedNetworkFeeUsdc: '0.009', networkFeeLimit: { amount: '9090', isUsdc: true },
+    })).toEqual({ feesUsdc: '0.244', remaining: '0.855', nativeFee: undefined });
+  });
+
+  it('keeps an origin-chain fee in its own currency and uses only the leftover USDC credited by the swap', () => {
+    expect(getPerpsOpenBudgetBreakdown({
+      ...walletQuote, funding: 'nearIntents', paymentAmount: '13.1', bridgeFee: '0',
+      estimatedFees: { trading: '0.035', total: '0.035' }, estimatedRemainingCollateral: '0.165',
+      originNetworkFee: { amount: '0.014', symbol: 'GRAM' },
+    })).toEqual({ feesUsdc: '0.035', remaining: '0.165', nativeFee: { amount: '0.014', symbol: 'GRAM' } });
+  });
+
+  it('shows how much of the opening budget stays available when trading from the Futures balance', () => {
+    expect(getPerpsOpenBudgetBreakdown({
+      ...walletQuote, funding: 'balance', estimatedBalanceCharge: '12.935', estimatedRemainingCollateral: undefined,
+      estimatedFees: { trading: '0.035', total: '0.035' }, bridgeFee: '0',
+    })).toEqual({ feesUsdc: '0.035', remaining: '1.065', nativeFee: undefined });
+  });
+});
+
 describe('reviewed slippage', () => {
   const position = normalizePerpsPosition(params.accountId, asset, raw);
   // At 2%, which the cases below are worked out around, rather than the default
@@ -927,6 +1032,70 @@ test('an explicit resize draft cannot turn into a leverage change when the live 
   })).toThrow('PerpsPositionChanged');
 });
 
+describe('the confirmation of an expired open', () => {
+  const reviewed = {
+    accountId: '0-mainnet', assetId: 'btc', kind: 'open', side: 'long', leverage: 2, spendBudget: '20',
+    orderSize: '0.0003', slippage: 0.05, referencePrice: '100000', worstPrice: '105000', funding: 'relay',
+    wireAssetIndex: 0, networkFeeLimit: { amount: '100', isUsdc: false },
+    swapDeposit: { tokenId: 'toncoin', amountIn: '10', amountOut: '20' },
+  } as ApiPerpsQuote;
+  const short = { ...reviewed, side: 'short', worstPrice: '95000' } as ApiPerpsQuote;
+
+  it.each([
+    ['a long with the same price', reviewed, {}, '105000'],
+    ['a long with a better price', reviewed, { referencePrice: '99000', worstPrice: '103950' }, '103950'],
+    ['a long with a worse price', reviewed, { referencePrice: '101000', worstPrice: '106050' }, '105000'],
+    ['a short with a better price', short, { referencePrice: '101000', worstPrice: '95950' }, '95950'],
+    ['a short with a worse price', short, { referencePrice: '99000', worstPrice: '94050' }, '95000'],
+    ['a cheaper payment', reviewed,
+      { swapDeposit: { tokenId: 'toncoin', amountIn: '9.9', amountOut: '19.95' } }, '105000'],
+    ['a lower service fee', reviewed, { builderFee: 0 }, '105000'],
+    ['a lower network fee', reviewed, { networkFeeLimit: { amount: '99', isUsdc: false } }, '105000'],
+    ['the same size written differently', reviewed, { orderSize: '0.00030' }, '105000'],
+  ])('carries over to %s', (_, previous, change, expected) => {
+    expect(getPerpsConfirmedWorstPrice(previous, { ...previous, ...change } as ApiPerpsQuote)).toBe(expected);
+  });
+
+  it('keeps the first confirmed price through several renewals', () => {
+    const renewed = { ...reviewed, worstPrice: '106050', confirmedWorstPrice: '105000' };
+    expect(getPerpsConfirmedWorstPrice(renewed, { ...reviewed, worstPrice: '106000' })).toBe('105000');
+  });
+
+  it.each([
+    ['a long price at the confirmed limit', reviewed, { referencePrice: '105000', worstPrice: '110250' }],
+    ['a short price at the confirmed limit', short, { referencePrice: '95000', worstPrice: '90250' }],
+    ['a worse limit without a reference price', reviewed, { referencePrice: undefined, worstPrice: '106050' }],
+    ['another size', reviewed, { orderSize: '0.0002' }],
+    ['a higher network fee', reviewed, { networkFeeLimit: { amount: '101', isUsdc: false } }],
+    ['a network fee in another coin', reviewed, { networkFeeLimit: { amount: '100', isUsdc: true } }],
+    ['a higher service fee', { ...reviewed, builderFee: 0 } as ApiPerpsQuote, { builderFee: undefined }],
+    ['a dearer transfer of USDC', { ...reviewed, funding: undefined, swapDeposit: undefined, paymentAmount: '19' },
+      { paymentAmount: '20' }],
+    ['a dearer payment', reviewed, { swapDeposit: { tokenId: 'toncoin', amountIn: '10.1', amountOut: '20' } }],
+    ['a swap that delivers noticeably less', reviewed,
+      { swapDeposit: { tokenId: 'toncoin', amountIn: '10', amountOut: '19.89' } }],
+    ['a second renewal whose swap delivers less again', { ...reviewed, confirmedWorstPrice: '105000' },
+      { swapDeposit: { tokenId: 'toncoin', amountIn: '10', amountOut: '19.99' } }],
+    ['a dearer deposit behind the same route payment', { ...reviewed, route: { amountIn: '20' } } as ApiPerpsQuote,
+      { swapDeposit: { tokenId: 'toncoin', amountIn: '10.1', amountOut: '20' } }],
+    ['a worse price of a routed order', { ...reviewed, route: { amountIn: '20' } } as ApiPerpsQuote,
+      { referencePrice: '101000', worstPrice: '106050' }],
+    ['another payment token', reviewed, { swapDeposit: { tokenId: 'tron', amountIn: '10', amountOut: '20' } }],
+    ['another funding route', reviewed, { funding: 'nearIntents' }],
+    ['another budget', reviewed, { spendBudget: '21' }],
+    ['another leverage', reviewed, { leverage: 3 }],
+    ['another slippage', reviewed, { slippage: 0.02 }],
+    ['a switch of the account to Unified', reviewed, { switchesToUnified: true }],
+    ['another market index', reviewed, { wireAssetIndex: 1 }],
+    ['another account', reviewed, { accountId: '1-mainnet' }],
+    ['another side', reviewed, { side: 'short', referencePrice: '110000', worstPrice: '106000' }],
+    ['an order without a budget', reviewed, { spendBudget: undefined }],
+    ['an increase', { ...reviewed, kind: 'increase' } as ApiPerpsQuote, {}],
+  ])('does not carry over to %s', (_, previous, change) => {
+    expect(getPerpsConfirmedWorstPrice(previous, { ...previous, ...change } as ApiPerpsQuote)).toBeUndefined();
+  });
+});
+
 describe('balance withdrawal preview', () => {
   test.each([
     [{ withdrawable: '1.5' }, { balance: '1.5', amount: '1.47', receiveAmount: '1.27' }],
@@ -936,7 +1105,8 @@ describe('balance withdrawal preview', () => {
     [{ withdrawable: '1.23456789' }, { balance: '1.23456789', amount: '1.204567', receiveAmount: '1.004567' }],
     [{ withdrawable: '0.250001' }, { balance: '0.250001', amount: '0.220001', receiveAmount: '0.020001' }],
   ])('sends the larger source less the reserve: %j', (balances, expected) => {
-    expect(getPerpsBalanceWithdrawalPreview(balances)).toEqual({ ...expected, bridgeFee: '0.2' });
+    expect(getPerpsBalanceWithdrawalPreview({ ...balances, firstTransferFeeUsdc: '0' }))
+      .toEqual({ ...expected, bridgeFee: '0.2' });
   });
 
   test('leaves an unpaid first transfer fee on the balance and shows it', () => {
@@ -959,7 +1129,7 @@ describe('balance withdrawal preview', () => {
     [{ withdrawable: '0.2', spotUsdcAvailable: '0.25' }],
     [{ withdrawable: 'NaN', spotUsdcAvailable: '-5' }],
   ])('offers nothing at or below the minimum balance: %j', (balances) => {
-    expect(getPerpsBalanceWithdrawalPreview(balances)).toBeUndefined();
+    expect(getPerpsBalanceWithdrawalPreview({ ...balances, firstTransferFeeUsdc: '0' })).toBeUndefined();
   });
 });
 
@@ -1121,21 +1291,19 @@ describe('balance funding', () => {
     else expect(covers).not.toThrow();
   });
 
-  test.each(['isolated', 'cross'] as const)('a %s leverage decrease adds exactly the reviewed margin', (type) => {
-    const current = normalizePerpsPosition(params.accountId, asset, { ...raw, leverage: { type, value: 10 } });
-    const quote = resolvePerpsDraft({ ...balance, position: current,
+  test('an isolated leverage decrease adds exactly the reviewed margin', () => {
+    const quote = resolvePerpsDraft({ ...balance, position,
       draft: { ...balanceDraft, editing: true, leverageOnly: true, leverage: 5 } });
     applyPerpsLeverageChangeMargin(quote, '12.345678');
-    const isCross = type === 'cross';
-    const updateLeverage = { action: { type: 'updateLeverage', asset: 0, leverage: 5, isCross } };
+    const updateLeverage = { action: { type: 'updateLeverage', asset: 0, leverage: 5, isCross: false } };
     const margin = { type: 'updateIsolatedMargin', asset: 0, isBuy: true, ntli: 17_350_000 };
-    const build = { updateLeverage, updateIsolatedMargin: isCross ? undefined : { action: margin } };
+    const build = { updateLeverage, updateIsolatedMargin: { action: margin } };
     expect(() => validatePerpsReviewedBuild(quote, asset, build)).not.toThrow();
-    const changes = isCross
-      ? [{ updateIsolatedMargin: { action: margin } }]
-      : [{ updateIsolatedMargin: undefined }, { updateIsolatedMargin: { action: { ...margin, ntli: 17_349_999 } } },
-        { updateIsolatedMargin: { action: { ...margin, isBuy: false } } },
-        { updateIsolatedMargin: { action: { ...margin, asset: 1 } } }];
+    const changes = [
+      { updateIsolatedMargin: undefined }, { updateIsolatedMargin: { action: { ...margin, ntli: 17_349_999 } } },
+      { updateIsolatedMargin: { action: { ...margin, isBuy: false } } },
+      { updateIsolatedMargin: { action: { ...margin, asset: 1 } } },
+    ];
     for (const change of [...changes, { deposit: { ...depositFixture, requiresPermitSignature: true as const } }]) {
       expect(() => validatePerpsReviewedBuild(quote, asset, { ...build, ...change })).toThrow('PerpsReviewChanged');
     }
@@ -1151,4 +1319,13 @@ describe('balance funding', () => {
       action: { type: 'updateIsolatedMargin', asset: 0, isBuy: true, ntli: 1 },
     } })).toThrow('PerpsReviewChanged');
   });
+});
+
+test('a reduction rounded up to the whole position is refused', () => {
+  const quote = {
+    kind: 'reduce', side: 'long', leverage: 2, previousSize: '0.00021', modify: { depositAmount: 10 },
+  } as ApiPerpsQuote;
+  const market = { ...asset, szDecimals: 5, context: { ...asset.context, midPx: '99990', markPx: '99990' } };
+  expect(() => validatePerpsOrderSize(quote, market, '0.0002')).not.toThrow();
+  expect(() => validatePerpsOrderSize(quote, market, '0.00021')).toThrow('PerpsReviewChanged');
 });
