@@ -4,6 +4,8 @@ import io.mywallet.app_air.uifutures.viewControllers.operations.OperationSamples
 import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcore.JSWebViewBridge
+import io.mywallet.app_air.walletcore.TONCOIN_TOKEN_ID
+import io.mywallet.app_air.walletcore.TON_USDT_TOKEN_ID
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.moshi.MApiOperation
@@ -11,6 +13,7 @@ import io.mywallet.app_air.walletcore.moshi.MApiPerpsActivityDeposit
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsActivityHistory
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsActivityWithdrawal
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsBalanceWithdrawal
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsDepositAsset
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsDraftRequest
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsFees
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
@@ -22,6 +25,7 @@ import io.mywallet.app_air.walletcore.moshi.MApiPerpsNativePosition
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsOperation
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsPosition
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsQuote
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsQuoteRoute
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsSnapshot
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsSwapDepositDraft
@@ -168,11 +172,16 @@ private class PerpsSampleBook(private val scope: CoroutineScope) {
 
     /** The sample's answer to a Futures call, or null for the SDK to answer, as for the catalogue and the charts */
     suspend fun answer(method: ApiMethod<*>): WalletCore.DemoAnswer? {
+        // Named apart from the other Futures calls, it must not send a sample quote for real
+        if (method is ApiMethod.Perps.StartRouteOrder) return startRouteOrder(method)
         if (!method.name.startsWith(PERPS_METHOD_PREFIX)) return null
         val arguments = JSONArray(method.arguments)
         val accountId = arguments.optString(0)
         val value: Any? = when (method) {
             is ApiMethod.Perps.GetSnapshot -> readSnapshot(method.name, accountId)
+
+            is ApiMethod.Perps.GetDepositAssets ->
+                if (PerpsDemo.isDepositRouted) ROUTED_DEPOSIT_ASSETS else return null
 
             is ApiMethod.Perps.GetActivityHistory ->
                 MApiPerpsActivityHistory(
@@ -221,6 +230,15 @@ private class PerpsSampleBook(private val scope: CoroutineScope) {
         }
         return WalletCore.DemoAnswer(value)
     }
+
+    private fun startRouteOrder(method: ApiMethod.Perps.StartRouteOrder): WalletCore.DemoAnswer =
+        WalletCore.DemoAnswer(
+            OperationSamples.playFuturesRouteOrder(
+                OperationSamples.FuturesRouteEnd.COMPLETED,
+                method.order,
+                method.route.amountIn
+            ) ?: throw sampleError(method.name, "PerpsUnavailable")
+        )
 
     // Reads
 
@@ -374,6 +392,8 @@ private class PerpsSampleBook(private val scope: CoroutineScope) {
         ) {
             throw sampleError(methodName, "PerpsAmountTooSmall")
         }
+        val isRouted = isNearIntents && PerpsDemo.isDepositRouted &&
+            draft.depositFrom?.tokenId == TON_USDT_TOKEN_ID
         val exchangeFee = tradeSize * price * EXCHANGE_FEE_RATE
         val serviceFee = tradeSize * price * SERVICE_FEE_RATE
         if (isFromBalance &&
@@ -391,6 +411,8 @@ private class PerpsSampleBook(private val scope: CoroutineScope) {
         val side = position?.side ?: draft.side
         val size = if (isExit) oldSize - tradeSize else oldSize + tradeSize
         val now = System.currentTimeMillis()
+        // The least the swap may deliver leaves this much less in the position
+        val leastTarget = target - max(delta, 0.0) * ROUTE_SLIPPAGE
         val entry = if (isEntry && size > 0) {
             (oldSize * (position?.entry ?: 0.0) + tradeSize * price) / size
         } else {
@@ -462,19 +484,66 @@ private class PerpsSampleBook(private val scope: CoroutineScope) {
                 else -> null
             },
             // A sample of the token's amount: one unit a dollar
-            swapDeposit = draft.depositFrom?.takeIf { isNearIntents }?.let { deposit ->
-                MApiPerpsSwapDepositQuote(
-                    tokenId = deposit.tokenId,
-                    symbol = deposit.symbol,
-                    decimals = deposit.decimals,
-                    blockchain = deposit.blockchain,
-                    contract = deposit.contract,
-                    amountIn = formatNumber(payment),
+            swapDeposit = when {
+                isRouted -> MApiPerpsSwapDepositQuote(
+                    tokenId = TONCOIN_TOKEN_ID,
+                    symbol = "TON",
+                    decimals = 9,
+                    blockchain = "ton",
+                    amountIn = formatNumber(payment / ROUTE_COIN_PRICE),
                     amountOut = formatNumber(payment)
                 )
+
+                isNearIntents -> draft.depositFrom?.let { deposit ->
+                    MApiPerpsSwapDepositQuote(
+                        tokenId = deposit.tokenId,
+                        symbol = deposit.symbol,
+                        decimals = deposit.decimals,
+                        blockchain = deposit.blockchain,
+                        contract = deposit.contract,
+                        amountIn = formatNumber(payment),
+                        amountOut = formatNumber(payment)
+                    )
+                }
+
+                else -> null
+            },
+            originNetworkFee = ROUTE_DEPOSIT_FEE.takeIf { isRouted },
+            openPayment = if (isRouted && kind == PERPS_QUOTE_OPEN) {
+                MApiPerpsQuote.OpenPayment(
+                    amount = formatNumber(payment),
+                    transferAmount = formatNumber(payment),
+                    breakdown = MApiPerpsQuote.OpenPayment.Breakdown(
+                        feesUsdc = formatNumber(exchangeFee + serviceFee),
+                        nativeFee = MApiPerpsQuote.OpenPayment.Fee("0.06", "TON"),
+                        remaining = "0"
+                    )
+                )
+            } else {
+                null
             },
             expiresAt = now + QUOTE_LIFETIME_MS,
-            createdAt = now
+            createdAt = now,
+            route = if (isRouted) {
+                MApiPerpsQuoteRoute(
+                    tokenId = TON_USDT_TOKEN_ID,
+                    symbol = "USDT",
+                    decimals = 6,
+                    amountIn = formatNumber(payment),
+                    quote = mapOf(
+                        "toAmount" to formatNumber(payment / ROUTE_COIN_PRICE + ROUTE_GAS_RESERVE),
+                        "spendAmount" to formatNumber(payment / ROUTE_COIN_PRICE),
+                        "networkFeeByChain" to mapOf("ton" to "0.05")
+                    ),
+                    minimum = MApiPerpsQuoteRoute.Minimum(
+                        depositAmount = formatNumber(payment * (1 - ROUTE_SLIPPAGE)),
+                        notional = formatNumber(leastTarget * leverage),
+                        collateral = formatNumber(leastTarget)
+                    )
+                )
+            } else {
+                null
+            }
         )
     }
 
@@ -1158,6 +1227,23 @@ private class PerpsSampleBook(private val scope: CoroutineScope) {
         const val ORDER_FILLED_DELAY_MS = 2_500L
         const val WITHDRAWAL_DELAY_MS = 8_000L
         const val SAMPLE_LEVERAGE = 10
+
+        // A route's swap to TON: what a coin costs, what it may lose of the quote and what it leaves for gas
+        const val ROUTE_COIN_PRICE = 3.0
+        const val ROUTE_SLIPPAGE = 0.02
+        const val ROUTE_GAS_RESERVE = 0.1
+        val ROUTE_DEPOSIT_FEE = MApiPerpsQuote.OpenPayment.Fee("0.01", "TON")
+        val ROUTED_DEPOSIT_ASSETS = listOf(
+            MApiPerpsDepositAsset(
+                tokenId = TON_USDT_TOKEN_ID,
+                symbol = "USDT",
+                name = "Tether USD",
+                decimals = 6,
+                blockchain = "ton",
+                priceUsd = 1.0,
+                sources = listOf("route")
+            )
+        )
         const val DAY_MS = 86_400_000L
         const val HOUR_MS = 3_600_000L
 

@@ -1,14 +1,14 @@
+import { TrustType } from 'tonapi-sdk-js';
 import { Address, beginCell, Cell } from '@ton/core';
 
 import type { Storage } from '../../storages/types';
-import type { ApiDomainData, ApiNft } from '../../types';
+import type { ApiDomainData } from '../../types';
 
 import { TON_DNS_ZONES } from '../../../config';
 import { DAY, HOUR, MINUTE } from '../../../util/dateFormat';
 import Deferred from '../../../util/Deferred';
 import { logDebugError } from '../../../util/logs';
 import { withTimeout } from '../../../util/schedulers';
-import { parseTonapiioNft } from './util/metadata';
 import { TonClient } from './util/TonClient';
 import { fetchStoredWallet } from '../../common/accounts';
 import { getNftSuperCollectionsByCollectionAddress } from '../../common/addresses';
@@ -40,10 +40,6 @@ jest.mock('./transfer', () => ({
 }));
 
 jest.mock('./util/signer', () => ({ getSigner: jest.fn() }));
-
-jest.mock('./util/metadata', () => ({
-  parseTonapiioNft: jest.fn(),
-}));
 
 jest.mock('../../common/accounts', () => ({
   fetchStoredChainAccount: jest.fn(),
@@ -94,7 +90,6 @@ type StoredEntry = {
 const mockedCallBackendGet = jest.mocked(callBackendGet);
 const mockedFetchStoredWallet = jest.mocked(fetchStoredWallet);
 const mockedGetNftSuperCollectionsByCollectionAddress = jest.mocked(getNftSuperCollectionsByCollectionAddress);
-const mockedParseTonapiioNft = jest.mocked(parseTonapiioNft);
 const mockedLogDebugError = jest.mocked(logDebugError);
 const mockedGetCurrentStorage = jest.mocked(getCurrentStorage);
 
@@ -138,7 +133,6 @@ describe('fetchDomains', () => {
       { address: WALLET_ADDRESS } as Awaited<ReturnType<typeof fetchStoredWallet>>,
     );
     mockedGetNftSuperCollectionsByCollectionAddress.mockResolvedValue({});
-    mockedParseTonapiioNft.mockImplementation((_network, rawNft) => rawNft as unknown as ApiNft);
     mockedCallBackendGet.mockImplementation(() => Promise.resolve(makeDomainData(fixtures, LINKED_ADDRESS)));
     callRpc = jest.spyOn(TonClient.prototype, 'callRpc').mockImplementation((method, params: RpcParams) => {
       expect(method).toBe('runGetMethod');
@@ -154,6 +148,7 @@ describe('fetchDomains', () => {
   it('keeps a linked address when it matches the on-chain DNS wallet record', async () => {
     const result = await fetchDomains(ACCOUNT_ID);
 
+    expect(result.expirationByAddress).toEqual({ [fixtures[0].address]: Date.parse('2027-01-01T00:00:00.000Z') });
     expect(result.linkedAddressByAddress).toEqual({ [fixtures[0].address]: LINKED_ADDRESS });
     expect(result.nfts).toEqual({
       [fixtures[0].address]: expect.objectContaining({ address: fixtures[0].address }),
@@ -191,9 +186,6 @@ describe('fetchDomains', () => {
     const data = makeDomainData(fixtures, LINKED_ADDRESS);
     delete data[fixtures[1].address].nft;
     mockedCallBackendGet.mockResolvedValue(data);
-    mockedParseTonapiioNft.mockImplementation(
-      jest.requireActual<typeof import('./util/metadata')>('./util/metadata').parseTonapiioNft,
-    );
 
     const result = await fetchDomains(ACCOUNT_ID);
 
@@ -206,6 +198,19 @@ describe('fetchDomains', () => {
     expect(Object.keys(result.nfts)).toEqual([fixtures[0].address]);
   });
 
+  it('uses the domain zone for renewal dates when collection data is missing', async () => {
+    fixtures = makeFixtures(2);
+    const data = makeDomainData(fixtures, undefined);
+    delete data[fixtures[0].address].nft!.collection;
+    data[fixtures[1].address].domain = 'alice.t.me';
+    delete data[fixtures[1].address].nft;
+    mockedCallBackendGet.mockResolvedValue(data);
+
+    const result = await fetchDomains(ACCOUNT_ID);
+
+    expect(result.expirationByAddress).toEqual({ [fixtures[0].address]: Date.parse('2027-01-01T00:00:00.000Z') });
+  });
+
   it('rejects a zone resolver pointing to another NFT without persisting immutable metadata', async () => {
     fixtures[0].resolverAddress = OTHER_ADDRESS;
 
@@ -216,13 +221,17 @@ describe('fetchDomains', () => {
     expect(Object.values(disk.tonDnsCache!)[0].domain).toBeUndefined();
   });
 
-  it('reads and verifies the complete Telemint domain from its NFT contract', async () => {
+  it('keeps the verified link and NFT of a Telegram username without a renewal date', async () => {
     fixtures[0].collectionAddress = TON_DNS_ZONES[1].resolver;
     fixtures[0].name = 'alice.t.me';
 
     const result = await fetchDomains(ACCOUNT_ID);
 
     expect(result.linkedAddressByAddress).toEqual({ [fixtures[0].address]: LINKED_ADDRESS });
+    expect(result.nfts[fixtures[0].address]).toMatchObject({
+      name: 'alice.t.me', collectionAddress: TON_DNS_ZONES[1].resolver,
+    });
+    expect(result.expirationByAddress).toEqual({});
     expect(callRpc.mock.calls.map(([, params]) => params.method))
       .toEqual(['get_nft_data', 'get_full_domain', 'dnsresolve', 'dnsresolve']);
     expect(Object.values(disk.tonDnsCache!)[0].domain?.name).toBe('alice.t.me');
@@ -482,6 +491,7 @@ describe('fetchDomains', () => {
 
     expect(await fetchDomains(ACCOUNT_ID)).toEqual(firstResult);
     expect(firstResult.linkedAddressByAddress).toEqual({});
+    expect(firstResult.expirationByAddress).toEqual({});
     expect(callRpc).toHaveBeenCalledTimes(1);
     expect(Object.values(disk.tonDnsCache!)[0].domain).toBeUndefined();
   });
@@ -752,16 +762,21 @@ function makeFixtures(count: number): DomainFixture[] {
   });
 }
 
-function makeDomainData(fixtures: DomainFixture[], linkedAddress: string | undefined) {
+function makeDomainData(fixtures: DomainFixture[], linkedAddress: string | undefined): Record<string, ApiDomainData> {
   return Object.fromEntries(fixtures.map(({ address, name, collectionAddress }) => [address, {
     domain: name,
     linkedAddress,
     lastFillUpTime: '2026-01-01T00:00:00.000Z',
     nft: {
-      chain: 'ton', index: 1, address, thumbnail: '', image: '', name, collectionAddress,
-      isOnSale: false, metadata: {}, interface: 'default',
+      address: Address.parse(address).toRawString(),
+      index: 1,
+      collection: { address: Address.parse(collectionAddress).toRawString(), name: '', description: '' },
+      metadata: { name },
+      verified: true,
+      approved_by: [],
+      trust: TrustType.Whitelist,
     },
-  }])) as unknown as Record<string, ApiDomainData>;
+  }]));
 }
 
 function respondToDnsRequest(fixtures: DomainFixture[], params: RpcParams) {

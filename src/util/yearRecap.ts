@@ -20,8 +20,12 @@ export function getYearRecapYear(date = new Date()) {
   return undefined;
 }
 
+/**
+ * The id of the banner that invites to the stories. Once the user closes the banner, the wallet keeps the id with the
+ * banners it has closed, and a capsule opens the stories from then on.
+ */
 export function getYearRecapBannerId(year: number) {
-  return `year-recap-${year}`;
+  return `year-recap-banner-${year}`;
 }
 
 /** Whether the backend has sent the recap of the year with all that the app counts on */

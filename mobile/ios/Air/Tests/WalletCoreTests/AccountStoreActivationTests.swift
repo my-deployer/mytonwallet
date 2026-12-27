@@ -64,6 +64,49 @@ struct AccountStoreActivationTests {
         #expect(restarted.supportsSend)
     }
 
+    @Test
+    func `Ledger wallets imported together and again have distinct names before observation`() async throws {
+        let db = try makeDatabase()
+        let store = _AccountStore(db: db)
+        let first = ApiAddWalletResult(accountId: "0-mainnet", byChain: ["ton": AccountChain(address: "first")])
+        let second = ApiAddWalletResult(accountId: "1-mainnet", byChain: ["ton": AccountChain(address: "second")])
+        _ = try await store.storeLedgerAccount(first, network: .mainnet)
+        _ = try await store.storeLedgerAccount(second, network: .mainnet)
+
+        let reopened = _AccountStore(db: db)
+        let repeated = ApiAddWalletResult(accountId: "2-mainnet", byChain: first.byChain)
+        _ = try await reopened.storeLedgerAccount(repeated, network: .mainnet)
+
+        let names = try await db.read { db in
+            try MAccount.order(Column("id")).fetchAll(db).map(\.displayName)
+        }
+        #expect(names == [APP_NAME, "Ledger 2", "Ledger 3"])
+    }
+
+    @Test
+    func `Ledger names skip existing titles on the same network and ignore temporary wallets`() async throws {
+        let db = try makeDatabase()
+        let store = _AccountStore(db: db)
+        let existing = MAccount(
+            id: "0-mainnet", title: "Ledger 2", type: .mnemonic,
+            byChain: [.ton: AccountChain(address: "existing")]
+        )
+        try await db.write { db in
+            try existing.insert(db)
+            try viewAccount(id: "0-testnet", isTemporary: true).insert(db)
+        }
+
+        let first = try await store.storeLedgerAccount(.init(accountId: "1-mainnet", byChain: [:]), network: .mainnet)
+        let second = try await store.storeLedgerAccount(.init(accountId: "2-mainnet", byChain: [:]), network: .mainnet)
+        #expect(first.displayName == "Ledger 1")
+        #expect(second.displayName == "Ledger 3")
+
+        let testnet = try await store.storeLedgerAccount(.init(accountId: "1-testnet", byChain: [:]), network: .testnet)
+        let nextTestnet = try await store.storeLedgerAccount(.init(accountId: "2-testnet", byChain: [:]), network: .testnet)
+        #expect(testnet.displayName == "Testnet \(APP_NAME)")
+        #expect(nextTestnet.displayName == "Testnet Ledger 2")
+    }
+
     /// Adding a chain from Receive preselects the device's wallet at the account's Ledger index, so a rewrite of the
     /// account's chains must not drop it
     @Test
@@ -114,6 +157,286 @@ struct AccountStoreActivationTests {
         let restored = try await _AccountStore(db: db).accountForActivation(accountId: account.id)
         #expect(restored.getChainInfo(chain: .ton)?.mfaRecovery == recovery)
         #expect(restored.getChainInfo(chain: .ton)?.mfa == updated.getChainInfo(chain: .ton)?.mfa)
+    }
+
+    @Test
+    func `bootstrap restores a missing common row without inventing a migration date or replacing a saved wallet`() async throws {
+        let db = try makeDatabase()
+        try await db.write { db in
+            try viewAccount(id: "first").insert(db)
+            try db.execute(sql: "DELETE FROM common")
+        }
+
+        await DatabaseBootstrap.restoreCommonRowIfMissing(db: db)
+        try await db.write { db in
+            let count = try Int.fetchOne(
+                db,
+                sql: "SELECT COUNT(*) FROM common WHERE id = 0 AND current_account_id IS NULL AND switched_from_capacitor_dt IS NULL"
+            )
+            #expect(count == 1)
+            try db.execute(sql: "UPDATE common SET current_account_id = 'first', switched_from_capacitor_dt = '2020-03-01'")
+        }
+
+        await DatabaseBootstrap.restoreCommonRowIfMissing(db: db)
+        try await db.read { db in
+            let count = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM common")
+            let saved = try String.fetchOne(db, sql: "SELECT current_account_id FROM common")
+            let date = try String.fetchOne(db, sql: "SELECT switched_from_capacitor_dt FROM common")
+            #expect(count == 1)
+            #expect(saved == "first")
+            #expect(date == "2020-03-01")
+        }
+    }
+
+    @Test(arguments: [nil, "temporary", "first"] as [String?])
+    @MainActor
+    func `startup restores the saved selection or persists the first ordered wallet before returning`(saved: String?) async throws {
+        let db = try makeDatabase()
+        try await db.write { db in
+            try viewAccount(id: "first").insert(db)
+            try viewAccount(id: "second").insert(db)
+            try viewAccount(id: "temporary", isTemporary: true).insert(db)
+            try MOrderedAccountIds(orderedAccountIds: ["second", "first"]).upsert(db)
+            try db.execute(
+                sql: "UPDATE common SET current_account_id = ?, switched_from_capacitor_dt = '2020-03-01'",
+                arguments: [saved]
+            )
+        }
+
+        try await withStartupStore(db: db) { store, sent in
+            let expected = saved == "first" ? "first" : "second"
+            #expect(!store.needsStartupSelectionRetry)
+            #expect(store.accountId == expected)
+            #expect(store.activateStartupAccount()?.id == expected)
+            try await waitForSelection { !sent.withLock { $0.isEmpty } }
+            #expect(sent.withLock { $0 } == [expected])
+            try await db.read { db in
+                let saved = try String.fetchOne(db, sql: "SELECT current_account_id FROM common")
+                let date = try String.fetchOne(db, sql: "SELECT switched_from_capacitor_dt FROM common")
+                #expect(saved == expected)
+                #expect(date == "2020-03-01")
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    @MainActor
+    func `a newer swipe survives a delayed bridge and persists after the debounce`(retry: Bool) async throws {
+        let db = try makeDatabase()
+        try await db.write { db in
+            try viewAccount(id: "first").insert(db)
+            try viewAccount(id: "second").insert(db)
+            try MOrderedAccountIds(orderedAccountIds: ["first", "second"]).upsert(db)
+            try db.execute(sql: "UPDATE common SET current_account_id = 'first'")
+            if retry { try db.execute(sql: "ALTER TABLE common RENAME TO unavailable_common") }
+        }
+        try await withStartupStore(db: db) { store, sent in
+            if retry {
+                try await db.write { try $0.execute(sql: "ALTER TABLE unavailable_common RENAME TO common") }
+                await store.retryStartupSelection()
+            }
+            #expect(store.accountId == "first")
+            store.activateAccountInteractively(accountId: "second")
+            #expect(store.activateStartupAccount()?.id == "second")
+
+            try await waitForSelection {
+                let saved = try await db.read { try String.fetchOne($0, sql: "SELECT current_account_id FROM common") }
+                return saved == "second" && sent.withLock { $0.last } == "second"
+            }
+            #expect(store.accountId == "second")
+            #expect(Set(sent.withLock { $0 }) == ["second"])
+        }
+    }
+
+    @Test
+    @MainActor
+    func `a failed read leaves wallets available for recovery and Retry activates only the saved wallet`() async throws {
+        let db = try makeDatabase()
+        try await db.write { db in
+            try viewAccount(id: "first").insert(db)
+            try viewAccount(id: "second").insert(db)
+            try MOrderedAccountIds(orderedAccountIds: ["first", "second"]).upsert(db)
+            try db.execute(sql: "UPDATE common SET current_account_id = 'second'")
+            try db.execute(sql: "ALTER TABLE common RENAME TO unavailable_common")
+        }
+
+        try await withStartupStore(db: db) { store, sent in
+            #expect(store.needsStartupSelectionRetry)
+            #expect(store.orderedAccounts.map(\.id) == ["first", "second"])
+            #expect(store.activateStartupAccount() == nil)
+            await store.retryStartupSelection()
+            #expect(store.needsStartupSelectionRetry)
+            try await db.write { db in
+                try db.execute(sql: "UPDATE accounts SET title = 'Updated' WHERE id = 'first'")
+            }
+            try await waitForSelection { store.accountsById["first"]?.title == "Updated" }
+            #expect(store.account == nil)
+            #expect(store.accountId == nil)
+            try await store.reactivateCurrentAccount()
+
+            try await db.write { try $0.execute(sql: "ALTER TABLE unavailable_common RENAME TO common") }
+            await store.retryStartupSelection()
+            #expect(!store.needsStartupSelectionRetry)
+            #expect(store.accountId == "second")
+            #expect(store.activateStartupAccount()?.id == "second")
+            try await waitForSelection { !sent.withLock { $0.isEmpty } }
+            #expect(sent.withLock { $0 } == ["second"])
+            let persisted = try await db.read { try String.fetchOne($0, sql: "SELECT current_account_id FROM common") }
+            #expect(persisted == "second")
+        }
+    }
+
+    @Test
+    @MainActor
+    func `a still missing singleton blocks activation even after a repair attempt`() async throws {
+        let db = try makeDatabase()
+        try await db.write { db in
+            try viewAccount(id: "first").insert(db)
+            try db.execute(sql: "DELETE FROM common")
+            try db.execute(sql: "CREATE TRIGGER refuse_insert BEFORE INSERT ON common BEGIN SELECT RAISE(IGNORE); END")
+        }
+        await DatabaseBootstrap.restoreCommonRowIfMissing(db: db)
+        let store = _AccountStore(db: db)
+        defer { store.clean() }
+        try store.use(db: db)
+        await store.retryStartupSelection()
+
+        #expect(store.needsStartupSelectionRetry)
+        #expect(store.accountId == nil)
+        #expect(store.activateStartupAccount() == nil)
+        let count = try await db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM common") }
+        #expect(count == 0)
+    }
+
+    @Test
+    @MainActor
+    func `Retry honors the wallet chosen during a conditional repair`() async throws {
+        let db = try makeDatabase()
+        try await db.write { db in
+            try viewAccount(id: "first").insert(db)
+            try viewAccount(id: "second").insert(db)
+            try MOrderedAccountIds(orderedAccountIds: ["first", "second"]).upsert(db)
+            try db.execute(sql: "CREATE TRIGGER refuse_update BEFORE UPDATE ON common BEGIN SELECT RAISE(IGNORE); END")
+        }
+        try await withStartupStore(db: db) { store, sent in
+            #expect(store.needsStartupSelectionRetry)
+            #expect(store.accountId == nil)
+            #expect(store.activateStartupAccount() == nil)
+
+            try await db.write { db in
+                try db.execute(sql: "DROP TRIGGER refuse_update")
+                try db.execute(sql: """
+                    CREATE TRIGGER choose_second BEFORE UPDATE OF current_account_id ON common
+                    WHEN NEW.current_account_id = 'first' BEGIN
+                        UPDATE common SET current_account_id = 'second';
+                        SELECT RAISE(IGNORE);
+                    END
+                    """)
+            }
+            await store.retryStartupSelection()
+            #expect(!store.needsStartupSelectionRetry)
+            #expect(store.activateStartupAccount()?.id == "second")
+            try await waitForSelection { !sent.withLock { $0.isEmpty } }
+            #expect(sent.withLock { $0 } == ["second"])
+            let reopened = _AccountStore(db: db)
+            defer { reopened.clean() }
+            try reopened.use(db: db)
+            #expect(reopened.accountId == "second")
+        }
+    }
+
+    @Test(arguments: [false, true])
+    @MainActor
+    func `a swipe during a committed switch rolls back only to the last saved wallet`(refuseSwipe: Bool) async throws {
+        let db = try makeDatabase()
+        try await db.write { db in
+            for id in ["first", "second", "third"] {
+                try viewAccount(id: id).insert(db)
+            }
+            try MOrderedAccountIds(orderedAccountIds: ["first", "second", "third"]).upsert(db)
+            try db.execute(sql: "UPDATE common SET current_account_id = 'first'")
+            if refuseSwipe {
+                try db.execute(sql: """
+                    CREATE TRIGGER refuse_third BEFORE UPDATE OF current_account_id ON common
+                    WHEN NEW.current_account_id = 'third' BEGIN SELECT RAISE(IGNORE); END
+                    """)
+            }
+        }
+        try await withStartupStore(db: db) { store, sent in
+            let send = _AccountStore.sendActivation
+            try await db.writeWithoutTransaction { db in
+                // Swipe after the second wallet is durable, before the writer resumes its caller.
+                db.afterNextTransaction { _ in
+                    DispatchQueue.main.sync {
+                        MainActor.assumeIsolated {
+                            _AccountStore.$sendActivation.withValue(send) {
+                                store.activateAccountInteractively(accountId: "third")
+                            }
+                        }
+                    }
+                }
+            }
+
+            await #expect(throws: CancellationError.self) {
+                try await store.activateAccount(accountId: "second")
+            }
+            #expect(store.accountId == "third")
+            try await waitForSelection { !sent.withLock { $0.isEmpty } }
+
+            let expected = refuseSwipe ? "second" : "third"
+            let saved = try await db.read { try String.fetchOne($0, sql: "SELECT current_account_id FROM common") }
+            #expect(saved == expected)
+            #expect(store.accountId == expected)
+            #expect(sent.withLock { $0 } == [expected])
+        }
+    }
+
+    @Test(arguments: [false, true])
+    @MainActor
+    func `a zero row switch keeps the previous wallet in the store and SDK`(interactive: Bool) async throws {
+        let db = try makeDatabase()
+        try await db.write { db in
+            try viewAccount(id: "first").insert(db)
+            try viewAccount(id: "second").insert(db)
+            try db.execute(sql: "UPDATE common SET current_account_id = 'first'")
+        }
+        try await withStartupStore(db: db) { store, sent in
+            try await db.write { try $0.execute(sql: "DELETE FROM common") }
+
+            if interactive {
+                store.activateAccountInteractively(accountId: "second")
+                #expect(store.accountId == "second")
+            } else {
+                await #expect(throws: AccountSelectionError.self) {
+                    try await store.activateAccount(accountId: "second")
+                }
+            }
+            try await waitForSelection { !sent.withLock { $0.isEmpty } }
+            #expect(store.accountId == "first")
+            #expect(sent.withLock { $0 } == ["first"])
+        }
+    }
+
+    @Test
+    @MainActor
+    func `a fresh install can activate an imported wallet and follows removal of that wallet`() async throws {
+        let db = try makeDatabase()
+        try await withStartupStore(db: db) { store, sent in
+            #expect(!store.needsStartupSelectionRetry)
+            #expect(store.accountId == nil)
+            try await db.write { db in
+                try viewAccount(id: "first").insert(db)
+                try viewAccount(id: "second").insert(db)
+            }
+            try await store.activateAccount(accountId: "second", isNew: true)
+            try await waitForSelection { sent.withLock { $0.last } == "second" && store.orderedAccounts.count == 2 }
+            #expect(store.account?.id == "second")
+            try await db.write { try $0.execute(sql: "DELETE FROM accounts WHERE id = 'second'") }
+            try await waitForSelection { store.account?.id == "first" }
+            #expect(!store.needsStartupSelectionRetry)
+            let persisted = try await db.read { try String.fetchOne($0, sql: "SELECT current_account_id FROM common") }
+            #expect(persisted == nil)
+        }
     }
 
     @Test
@@ -221,6 +544,29 @@ struct AccountStoreActivationTests {
         }
         #expect(persistedAccountId == nil)
     }
+}
+
+@MainActor
+private func withStartupStore(
+    db: DatabaseQueue,
+    test: (_AccountStore, UnfairLock<[String]>) async throws -> Void
+) async throws {
+    let sent = UnfairLock<[String]>(initialState: [])
+    try await _AccountStore.$sendActivation.withValue({ id in sent.withLock { $0.append(id) } }) {
+        let store = _AccountStore(db: db)
+        defer { store.clean() }
+        try store.use(db: db)
+        try await test(store, sent)
+    }
+}
+
+@MainActor
+private func waitForSelection(_ condition: () async throws -> Bool) async throws {
+    for _ in 0..<300 {
+        if try await condition() { return }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    Issue.record("Timed out waiting for wallet selection")
 }
 
 private func makeDatabase() throws -> DatabaseQueue {

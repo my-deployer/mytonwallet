@@ -67,8 +67,7 @@ public struct KeychainHelper {
         return true
     }()
 
-    /// Crashlytics is the only native channel that reaches the fleet, so each state change is one non-fatal
-    /// report carrying the state, for completion as well as failure.
+    /// Keep one Crashlytics non-fatal per state change independently of transfer telemetry.
     private static func reportMigrationStateIfChanged(_ report: WalletKeychainMigrationReport) {
         let defaults = UserDefaults.standard
         guard report.state != .notApplicable,

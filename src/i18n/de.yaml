@@ -2726,7 +2726,7 @@ Play: Abspielen
 Pause: Pause
 "$agent_support_attach": "Foto oder Video anhängen"
 "$agent_support_logs_requested": "Der Support hat die Protokolle der App angefordert"
-"$agent_support_logs_explanation": "Protokolle enthalten App- und Geräteinformationen, Konto-IDs und App-Aktivitäten. Deine Wiederherstellungsphrase und Schlüssel enthalten sie nie."
+"$agent_support_logs_explanation": "Die Protokolle können die vollständigen Adressen aller deiner Wallets, verknüpfte Domains, deine Telegram-MFA-Adresse sowie deine Telegram-ID, deinen Namen und deinen Benutzernamen bei Telegram enthalten. Sie enthalten auch App- und Gerätedaten, Konto-IDs und App-Aktivitäten. Deine Wiederherstellungsphrase und deine privaten Schlüssel sind nie enthalten."
 "$agent_support_logs_share": "Protokolle senden"
 "$agent_support_logs_shared": "Protokolle gesendet"
 "$agent_support_logs_file": "Protokolldatei"
@@ -3000,3 +3000,6 @@ $import_discovery_incomplete: "Diese Netzwerke haben beim Import nicht geantwort
 push_year_recap_title: "Ihr Jahresrückblick %year%"
 push_year_recap_body: "Swaps, Überweisungen, Staking und mehr."
 "PerpsOrderNotSigned": "Die Order wurde nicht signiert, weil ihre Daten die Prüfung nicht bestanden haben. Es wurde nichts gesendet."
+
+Wallet Recovery: "Wallets wiederherstellen"
+$wallet_selection_unavailable: "Die App konnte nicht ermitteln, welche Wallet ausgewählt war. Versuchen Sie es erneut oder öffnen Sie „Wallets wiederherstellen“."

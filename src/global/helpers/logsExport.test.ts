@@ -1,4 +1,5 @@
 import { IDB_ENGINE_STORAGE_KEY } from '../../config';
+import { getGlobal, setGlobal } from '../index';
 import { exportLogs } from './logsExport';
 
 const EVIDENCE = { at: '2026-10-10T08:00:00.000Z', keyvalStore: 'absent', enclave: 'absent' };
@@ -12,6 +13,26 @@ const DISK_STORAGE = {
   indexedDbDirCount: 1,
   localStorageError: 'ENOENT',
 };
+const WALLET_CONTEXT = {
+  currentAccountId: '0-mainnet',
+  accountsById: {
+    '0-mainnet': {
+      type: 'mnemonic',
+      byChain: {
+        ton: {
+          address: 'ton-wallet',
+          domain: 'wallet.ton',
+          mfa: {
+            address: 'mfa-extension',
+            user: { id: '123', name: 'Alice', username: 'alice', avatarUrl: 'https://example.org/avatar' },
+          },
+        },
+        tron: { address: 'tron-wallet' },
+      },
+    },
+    '1-mainnet': { type: 'view', byChain: { ton: { address: 'watched-wallet' } } },
+  },
+} as const;
 const mockSaved: string[] = [];
 const mockCallApi = jest.fn(() => Promise.resolve([]));
 
@@ -35,12 +56,52 @@ jest.mock('../../util/clipboard', () => ({
 }));
 
 describe('exportLogs', () => {
+  const original = getGlobal();
+
   beforeEach(() => {
     mockSaved.length = 0;
+    setGlobal({
+      ...original, currentAccountId: WALLET_CONTEXT.currentAccountId, accounts: { byId: WALLET_CONTEXT.accountsById },
+    });
   });
 
   afterEach(() => {
+    setGlobal(original);
     jest.useRealTimers();
+  });
+
+  it('exports addresses, domains and linked Telegram MFA details for every account', async () => {
+    await exportLogs(WALLET_CONTEXT);
+
+    expect(JSON.parse(mockSaved[0]).accountsInfo).toEqual({
+      '0-mainnet': {
+        type: 'mnemonic',
+        addressByChain: { ton: 'ton-wallet', tron: 'tron-wallet' },
+        domainByChain: { ton: 'wallet.ton' },
+        mfaByChain: {
+          ton: { address: 'mfa-extension', telegramUserId: '123', telegramName: 'Alice', telegramUsername: 'alice' },
+        },
+      },
+      '1-mainnet': {
+        type: 'view', addressByChain: { ton: 'watched-wallet' }, domainByChain: {}, mfaByChain: {},
+      },
+    });
+  });
+
+  it.each([
+    ['the app locks', { isAppLockActive: true }],
+    ['the active wallet changes', { currentAccountId: '1-mainnet' }],
+    ['a temporary wallet opens', { currentTemporaryViewAccountId: '1-mainnet' }],
+    ['another wallet is removed', { accounts: { byId: { '0-mainnet': WALLET_CONTEXT.accountsById['0-mainnet'] } } }],
+  ] as const)('discards an account export when %s while collecting logs', async (_, change) => {
+    const pending = exportLogs(WALLET_CONTEXT);
+    setGlobal({ ...getGlobal(), ...change });
+    await pending;
+    expect(mockSaved).toHaveLength(0);
+
+    await exportLogs({});
+    expect(mockSaved).toHaveLength(1);
+    expect(JSON.parse(mockSaved[0])).not.toHaveProperty('accountsInfo');
   });
 
   it('carries the storage loss evidence whatever the log buffer still holds', async () => {

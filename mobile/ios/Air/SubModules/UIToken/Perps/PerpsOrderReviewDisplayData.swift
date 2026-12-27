@@ -95,6 +95,20 @@ public struct PerpsOrderReviewDisplayData {
     }
 
     var budgetBreakdown: BudgetBreakdown?
+
+    /// The swap an order paid through a route makes first, into the native coin that then pays for the order
+    struct Route {
+        let delivery: String
+        /// The part of the delivery that stays in the wallet for the network fee of the deposit
+        let gasReserve: String?
+        let gasReserveHint: String
+        let sizeHint: String
+        let notice: String
+    }
+
+    var route: Route?
+    /// `margin` is the least the position gets, as the swap may deliver more
+    var isLeastMargin = false
     public var networkFee: String?
     public var remainingCollateral: String?
     public var status: Status = .ready

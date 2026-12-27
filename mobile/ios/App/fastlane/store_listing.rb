@@ -9,7 +9,7 @@ module StoreListing
   DISPLAY_TYPE = /\A(?:APP|IMESSAGE_APP)_[A-Z0-9_]+\z/
 
   def self.update(app, version_number, directory, mode, changelog: nil)
-    version = app.get_edit_app_store_version(platform: 'IOS')
+    version = request('reading the editable version') { app.get_edit_app_store_version(platform: 'IOS') }
     unless version && version.version_string == version_number
       stop('The requested version is not the editable iOS version.')
     end
@@ -17,7 +17,8 @@ module StoreListing
     if mode == 'all' && !SCREENSHOT_STATES.include?(state)
       stop("Apple locks screenshots in #{state}. Select text only, or remove the submission from review in App Store Connect.")
     end
-    localizations = version.get_app_store_version_localizations.to_h { |entry| [entry.locale, entry] }
+    entries = request('reading version localizations') { version.get_app_store_version_localizations }
+    localizations = entries.to_h { |entry| [entry.locale, entry] }
     metadata = read_metadata(directory, mode)
     if mode == 'promotional_text' && metadata.none? { |_, fields| fields.key?('promotional_text') }
       stop('The listing has no promotional text.')
@@ -25,44 +26,68 @@ module StoreListing
 
     screenshots = mode == 'all' ? read_screenshots(directory) : {}
     stop('Screenshot locale is missing listing text.') unless (screenshots.keys.map(&:first) - metadata.keys).empty?
-    info = nil
-    app_localizations = nil
+    app_fields = {}
     metadata.each do |locale, fields|
       fields = fields.select { |field, _| field == 'promotional_text' } if mode == 'promotional_text'
       next if fields.empty?
-      unless localizations.key?(locale)
-        stop('Promotional text requires an existing localization.') if mode == 'promotional_text'
-        attributes = { locale: locale }
-        attributes[:whatsNew] = changelog if changelog
-        localizations[locale] = version.create_app_store_version_localization(attributes: attributes)
+      is_new = !localizations.key?(locale)
+      stop("Promotional text requires an existing localization for #{locale}.") if is_new && mode == 'promotional_text'
+      request("uploading version text for #{locale}") do
+        if is_new
+          attributes = { locale: locale }
+          attributes[:whatsNew] = changelog if changelog
+          localizations[locale] = version.create_app_store_version_localization(attributes: attributes)
+        end
+        update_fields(localizations.fetch(locale), fields.slice(*VERSION_FIELDS))
       end
-      localization = localizations.fetch(locale)
-      update_fields(localization, fields.select { |field, _| VERSION_FIELDS.include?(field) })
-      details = fields.select { |field, _| APP_FIELDS.key?(field) }.transform_keys { |field| APP_FIELDS.fetch(field) }
-      next if details.empty?
-      unless app_localizations
-        info = app.fetch_edit_app_info
-        readable_info = info || app.fetch_live_app_info
-        stop('App information is unavailable for this version.') unless readable_info
-        app_localizations = readable_info.get_app_info_localizations.to_h { |entry| [entry.locale, entry] }
-      end
-      record = app_localizations[locale]
-      unless info
-        next if record && details.all? { |key, value| record.public_send(key).to_s == value }
-        stop('App-level listing fields are locked for this version.')
-      end
-      record ||= info.create_app_info_localization(attributes: { locale: locale })
-      update_fields(record, details)
+      details = fields.slice(*APP_FIELDS.keys).transform_keys { |field| APP_FIELDS.fetch(field) }
+      app_fields[locale] = details if mode == 'all' || !details.empty?
     end
+
+    # Apple can add shared App Information when a version locale is created. Read it after all version writes.
+    update_app_info(app, app_fields) unless app_fields.empty?
+
     origins_path = File.join(directory, 'screenshot-origins.json')
     origins = File.exist?(origins_path) ? JSON.parse(File.read(origins_path)) : {}
     screenshots.each do |(locale, display), paths|
-      localization = localizations.fetch(locale)
-      sets = localization.get_app_screenshot_sets
-      set = sets.find { |item| item.screenshot_display_type == display }
-      set ||= localization.create_app_screenshot_set(attributes: { screenshotDisplayType: display })
-      sync_set(set, paths, origins)
+      request("uploading screenshots for #{locale} (#{display})") do
+        localization = localizations.fetch(locale)
+        sets = localization.get_app_screenshot_sets
+        set = sets.find { |item| item.screenshot_display_type == display }
+        set ||= localization.create_app_screenshot_set(attributes: { screenshotDisplayType: display })
+        sync_set(set, paths, origins)
+      end
     end
+  end
+
+  def self.update_app_info(app, app_fields)
+    info, entries = request('reading app information') do
+      editable = app.fetch_edit_app_info
+      readable = editable || app.fetch_live_app_info
+      [editable, readable&.get_app_info_localizations]
+    end
+    stop('App information is unavailable for this version.') unless entries
+    localizations = entries.to_h { |entry| [entry.locale, entry] }
+    app_fields.each do |locale, details|
+      record = localizations[locale]
+      unless info
+        next if record && details.all? { |key, value| record.public_send(key).to_s == value }
+        stop("App-level listing fields for #{locale} are locked for this version.")
+      end
+      if !record && details[:name].to_s.empty?
+        stop("Creating app information for #{locale} requires a nonempty name.txt.")
+      end
+      request("uploading app information for #{locale}") do
+        record ||= info.create_app_info_localization(attributes: { locale: locale, name: details.fetch(:name) })
+        update_fields(record, details)
+      end
+    end
+  end
+
+  def self.request(action)
+    yield
+  rescue StandardError => error
+    stop("The iOS store listing failed while #{action} (#{error.class}).")
   end
 
   def self.read_metadata(directory, mode)
@@ -144,6 +169,7 @@ module StoreListing
 
   def self.stop(message)
     File.open(ENV['GITHUB_STEP_SUMMARY'], 'a') { |file| file.puts(message) } if ENV['GITHUB_STEP_SUMMARY']
-    raise message
+    # The public wrapper prints lines containing [!] from the whole exception chain, including Apple's response.
+    raise message, cause: nil
   end
 end

@@ -14,7 +14,7 @@ public struct PerpsTradeConfirmationHeader: ConfirmationContent {
         VStack(spacing: 12) {
             PerpsPositionSummaryView(token: data.token, direction: data.direction, leverage: data.leverage,
                                      margin: data.margin, amountText: data.marginPayment, previousMargin: data.mode.previous?.margin,
-                                     showsPlus: data.mode.operation == .close, amountTone: data.summaryTone,
+                                     showsPlus: data.mode.operation == .close, isLeast: data.isLeastMargin, amountTone: data.summaryTone,
                                      accessibilityPrefix: "futures_authentication")
             Text(data.mode.title)
                 .font17h22()
@@ -48,7 +48,7 @@ public struct PerpsTradeConfirmationHeader: ConfirmationContent {
     private var amountDescription: String {
         if let payment = data.marginPayment { return payment }
         guard data.margin.optionalAmount != nil else { return lang("Unavailable") }
-        let amount = data.margin.formatted(.defaultAdaptive, showPlus: data.mode.operation == .close)
+        let amount = (data.isLeastMargin ? "≥ " : "") + data.margin.formatted(.defaultAdaptive, showPlus: data.mode.operation == .close)
         guard let previous = data.mode.previous?.margin, previous.optionalAmount != nil else { return amount }
         let previousAmount = previous.formatted(.defaultAdaptive)
         return previousAmount == amount ? amount : previousAmount + " → " + amount

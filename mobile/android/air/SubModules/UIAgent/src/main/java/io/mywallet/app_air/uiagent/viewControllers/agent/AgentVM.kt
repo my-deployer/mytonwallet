@@ -33,6 +33,7 @@ import io.mywallet.app_air.uiagent.viewControllers.agent.views.isAgentStoppedAns
 import io.mywallet.app_air.uiagent.viewControllers.threadList.AgentThreadReadState
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletcontext.DeeplinkOpenSource
+import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.api.loadExploreSites
@@ -1522,9 +1523,9 @@ class AgentVM internal constructor(
             when {
                 archive == null -> onFailure()
 
-                // Support stopped taking files, or the wallet changed, while the logs were prepared, so nothing holds
-                // them
-                !hostContextProvider.isMessageAuthorityCurrent(authority) ||
+                // The wallet can lock or change while the archive is being prepared.
+                WalletContextManager.delegate?.get()?.isAppUnlocked() != true ||
+                    !hostContextProvider.isMessageAuthorityCurrent(authority) ||
                     !sendMessage("", attachments = listOf(archive)) -> {
                     AgentSupportAttachmentFiles.delete(archive)
                     onFailure()

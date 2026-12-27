@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 /** In milliseconds. How often a recap a push asked for is looked at to tell whether its stories can open by now. */
 private const val CHECK_PERIOD = 500L
 
-/** In milliseconds. The stories that take longer wait for Home, as those of any counted recap do. */
+/** In milliseconds. The stories that take longer do not open: the user may be busy with something else by then. */
 private const val PATIENCE = 15_000L
 
 enum class YearRecapPushRoute { OVER_SCREEN, HOME }
@@ -26,8 +26,8 @@ fun getYearRecapPushRoute(accountId: String, switchedAccountId: String?): YearRe
 internal enum class YearRecapPushStep { OPEN, WAIT, DROP }
 
 /**
- * What a tapped push does about the stories now. [isDue] is whether its wallet is still the active one and has not seen
- * them, and [isScreenFree] whether the screen in front can have them over it.
+ * What a tapped push does about the stories now. [isDue] is whether its wallet is still the active one, is invited to
+ * them and has none on the screen, and [isScreenFree] whether the screen in front can have them over it.
  */
 internal fun getYearRecapPushStep(
     isDue: Boolean,
@@ -42,7 +42,7 @@ internal fun getYearRecapPushStep(
 
 /**
  * A tap on the push about the recap of the active wallet: asks for it at once and opens its stories over the screen in
- * front, which stays as it is under them, a filled form included. Home in front opens them itself out of its banner.
+ * front, which stays as it is under them, a filled form included. A closed banner does not stop it.
  */
 fun openYearRecapFromPush(window: WWindow, accountId: String) {
     YearRecapStore.hurry(accountId)

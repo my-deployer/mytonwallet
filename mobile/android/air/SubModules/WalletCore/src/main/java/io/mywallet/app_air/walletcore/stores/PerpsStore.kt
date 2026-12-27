@@ -558,6 +558,7 @@ object PerpsStore : IStore, WalletCore.EventObserver {
     fun visibleOperationStatus(accountId: String?): MApiPerpsOperation? =
         operationsFor(accountId ?: return null)
             .filter {
+                if (it.routeOperationId != null) return@filter false
                 if (it.isUnconfirmed) return@filter !it.isStatusDismissed
                 it.kind != PERPS_QUOTE_WITHDRAW &&
                     (it.blocksTrading || it.isUnseenPartialFill) &&
@@ -570,7 +571,10 @@ object PerpsStore : IStore, WalletCore.EventObserver {
     /** The market's latest order whose outcome stayed unknown, until the user has seen it */
     fun unconfirmedOrder(accountId: String?, assetId: String): MApiPerpsOperation? =
         operationsFor(accountId ?: return null)
-            .filter { it.assetId == assetId && it.isUnconfirmed && !it.isStatusDismissed }
+            .filter {
+                it.assetId == assetId && it.isUnconfirmed && !it.isStatusDismissed &&
+                    it.routeOperationId == null
+            }
             .maxByOrNull { it.createdAt }
 
     /** The latest balance withdrawal, kept after it settles until dismissed or a day old. */
@@ -1173,7 +1177,10 @@ object PerpsStore : IStore, WalletCore.EventObserver {
     }
 
     /** Reuses a request in flight for the account; [force] reads again after it. */
-    fun loadSnapshot(force: Boolean = false): Deferred<MApiPerpsSnapshot?>? {
+    fun loadSnapshot(
+        force: Boolean = false,
+        isFresh: Boolean = false
+    ): Deferred<MApiPerpsSnapshot?>? {
         if (!ConfigStore.isFuturesEnabled) return null
         val account = AccountStore.activeAccount
         // The answer for an account that is no longer active is dropped, and may have been read after its order settled
@@ -1197,11 +1204,12 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         val langCode = WGlobalStorage.getLangCode()
         val previous = snapshotFor(accountId)
         val read = positionsReads.start(accountId)
+        val readsFresh = isFresh || read.isFresh
         val request = ApiMethod.Perps.GetSnapshot(
             accountId,
             langCode,
             forceAssets = isCatalogueOutdated,
-            isFresh = read.isFresh
+            isFresh = readsFresh
         )
         val result = CompletableDeferred<MApiPerpsSnapshot?>()
         snapshotRequest = result
@@ -1216,7 +1224,7 @@ object PerpsStore : IStore, WalletCore.EventObserver {
             }
             // A snapshot pushed meanwhile may have been built before the order a fresh read follows
             val pushed = snapshotsByAccountId[accountId]?.takeIf {
-                it !== previous && !read.isFresh
+                it !== previous && !readsFresh
             }
             if (res == null && pushed == null) {
                 snapshotErrorsByAccountId[accountId] = SNAPSHOT_UNAVAILABLE_ERROR
@@ -1242,6 +1250,14 @@ object PerpsStore : IStore, WalletCore.EventObserver {
         }
         return result
     }
+
+    /** The active account's positions as the venue has them after this call, not as a read under way or a push had them */
+    suspend fun readSnapshotAnew(): MApiPerpsSnapshot? = awaitNext(
+        underWay = {
+            snapshotRequest?.takeIf { snapshotRequestAccountId == AccountStore.activeAccountId }
+        },
+        start = { loadSnapshot(isFresh = true) }
+    )
 
     // An incomplete read replaces only an absent portfolio, as its totals would understate it
     private fun applySnapshot(accountId: String, res: MApiPerpsSnapshot) {
@@ -1766,4 +1782,10 @@ object PerpsStore : IStore, WalletCore.EventObserver {
     private const val SNAPSHOT_UNAVAILABLE_ERROR = "PerpsUnavailable"
     private const val SNAPSHOT_INCOMPLETE_ERROR = "PerpsIncompleteData"
     private const val PRICE_HISTORY_PREFIX = "perpsUsd:"
+}
+
+/** What [start] reads once no read is [underWay], as it would join one; a read may follow another at once */
+internal suspend fun <T> awaitNext(underWay: () -> Deferred<T?>?, start: () -> Deferred<T?>?): T? {
+    while (true) (underWay() ?: break).await()
+    return start()?.await()
 }

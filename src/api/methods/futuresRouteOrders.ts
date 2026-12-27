@@ -23,11 +23,12 @@ import {
   readLongOperationLocal, reportLongOperationStepAbandoned, reportLongOperationStepFailed, updateLongOperationLocal,
 } from '../common/longOperations';
 import { PERPS_REVIEW_PRICE_TOLERANCE } from '../common/perps';
+import { normalizePerpsSlippage } from '../common/perpsPresentation';
 import { canAccountTakeRoutes } from '../common/routeAccounts';
 import { getTokenById } from '../common/tokens';
 import { ApiServerError } from '../errors';
 import { getPerpsWallet, PERPS_ROUTE_OWNER_UNPROVEN, perpsGetDepositAssets } from './perps';
-import { executePerpsRouteOrder, perpsPrepareOrder } from './perpsTrading';
+import { executePerpsRouteOrder, perpsPrepareOrder, reservePerpsRouteOrder } from './perpsTrading';
 import {
   abandonHop,
   acquireAttempt,
@@ -84,6 +85,8 @@ interface ConfirmedOrder {
   maxPriceMove: number;
   /** The least USDC the deposit must credit for the order to be sent, as the review showed */
   minAmount?: string;
+  /** The size of the position an increase adds to, which the least position of the review counts on */
+  previousSize?: string;
   slippage?: number;
   /** The Futures account the order opens for */
   address: string;
@@ -125,6 +128,8 @@ export const futuresRouteOrderKind: LongOperationKind<Operation, RouteOrderLocal
     { id: HOP_RESULT_STEP, actor: 'backend' },
     { id: OPEN_STEP, actor: 'client', isSigned: true, shouldWake: true },
   ],
+  // Its market is free once it is dismissed, so its order must not come after the next one
+  isEndedByDismissal: true,
   buildOperation,
   takeStep: (step, entry, attempt) => (step === OPEN_STEP
     ? takeOpen(entry, attempt)
@@ -141,8 +146,10 @@ export const futuresRouteOrderKind: LongOperationKind<Operation, RouteOrderLocal
  * Starts a quoted swap with the order it pays for, and returns once the backend follows the operation. The swap goes
  * at once with `enclaveToken`, and so does the order while the SDK holds it; progress arrives through
  * `updateOperations`. The order is sent only while the price of the market is within the review tolerance of
- * `order.price` and the deposit credits no less than `order.minAmount`; otherwise the operation stops with the native
- * coin in the wallet.
+ * `order.price`, short of `order.slippage` against the order, and the deposit credits no less than `order.minAmount`;
+ * otherwise the operation stops with the native coin in the wallet. Nothing starts while the market has another order
+ * under way (`PerpsOperationPending`), once its position is not the one confirmed (`PerpsPositionChanged`), or where
+ * its price is already past the confirmed one (`PerpsReviewChanged`).
  */
 export async function futuresRouteOrderStart(
   accountId: string, enclaveToken: string, quote: ApiFuturesRouteQuote, order: ApiFuturesRouteOrderRequest,
@@ -161,29 +168,38 @@ export async function futuresRouteOrderStart(
 
   const { address } = await getPerpsWallet(accountId, true);
   const maxPriceMove = Number(PERPS_REVIEW_PRICE_TOLERANCE);
-  const local: RouteOrderLocal = {
-    ...buildRouteLocal(quote),
-    balancesBefore: await readRouteBalances(account, accountId, [quote.hops[0].to]),
-    order: {
-      kind, assetId, side, leverage, price, maxPriceMove, address,
-      ...(minAmount !== undefined && { minAmount }), ...(slippage !== undefined && { slippage }),
-    },
+  const confirmed: ConfirmedOrder = {
+    kind, assetId, side, leverage, price, maxPriceMove, address,
+    ...(minAmount !== undefined && { minAmount }), ...(slippage !== undefined && { slippage }),
   };
+  const market = await reservePerpsRouteOrder(accountId, order);
+  if (kind === 'increase') confirmed.previousSize = order.previousSize ?? market.positionSize;
+  try {
+    if (!isPriceConfirmed(market.price, confirmed)) throw new Error('PerpsReviewChanged');
 
-  return startRouteOperation<Operation>({
-    kind: KIND,
-    accountId,
-    enclaveToken,
-    local,
-    path: '/perps/route/start',
-    body: {
-      routeId: quote.routeId,
-      historyAddress,
-      order: { kind, chain: ORDER_CHAIN, address, asset: assetId, side, leverage, price, maxPriceMove },
-    },
-    refusal: 'This order cannot start now. Try again later.',
-    buildStarted: (id) => buildStartedOperation(id, accountId, local),
-  });
+    const local: RouteOrderLocal = {
+      ...buildRouteLocal(quote),
+      balancesBefore: await readRouteBalances(account, accountId, [quote.hops[0].to]),
+      order: confirmed,
+    };
+
+    return await startRouteOperation<Operation>({
+      kind: KIND,
+      accountId,
+      enclaveToken,
+      local,
+      path: '/perps/route/start',
+      body: {
+        routeId: quote.routeId,
+        historyAddress,
+        order: { kind, chain: ORDER_CHAIN, address, asset: assetId, side, leverage, price, maxPriceMove },
+      },
+      refusal: 'This order cannot start now. Try again later.',
+      buildStarted: (id) => buildStartedOperation(id, accountId, local),
+    });
+  } finally {
+    market.release();
+  }
 }
 
 /**
@@ -284,12 +300,16 @@ async function takeOpen(
     ? quote.increaseFromSwap?.originAmount !== undefined && quote.side === confirmed.side
     : Boolean(quote.openFromSwap);
   if (!isQuoted) return failOpen(id, 'open_not_sent', 'The order was not quoted.', replaces);
-  if (!isPriceConfirmed(quote, confirmed)) {
+  if (!isPriceConfirmed(quote.referencePrice ?? quote.markPrice, confirmed)) {
     return failOpen(id, 'price_moved', 'The price moved past what the order was confirmed with.', replaces);
   }
   // The review promised no less than this, so a native coin that lost that much of its price since pays for no order
   if (confirmed.minAmount !== undefined && Big(quote.paymentAmount).lt(confirmed.minAmount)) {
     return failOpen(id, 'price_moved', 'The deposit credits less than the order was confirmed with.', replaces);
+  }
+
+  if (confirmed.previousSize && quote.previousSize && Big(quote.previousSize).lt(confirmed.previousSize)) {
+    return failOpen(id, 'open_not_sent', 'The position is smaller than the order was confirmed with.', replaces);
   }
 
   // The attempt is kept before the build claims the order with it. Its id is also the id of the order's record
@@ -305,7 +325,10 @@ async function takeOpen(
   const route: ApiPerpsOrderRoute = {
     operationId: id, ...local.route, ...(received && { receivedAmount: received }), price: confirmed.price, createdAt,
   };
-  return sendOpen(id, accountId, enclaveToken, quote.id, route, attemptId, replaces, signal, isLastTry);
+  return sendOpen(
+    id, accountId, enclaveToken, quote.id, route, getWorstPrice(confirmed).toFixed(), attemptId, replaces, signal,
+    isLastTry,
+  );
 }
 
 /**
@@ -350,10 +373,21 @@ async function buildOrderDraft(
   };
 }
 
-/** Whether the price the order is built at is within the confirmed move of the price the user reviewed */
-function isPriceConfirmed(quote: ApiPerpsQuote, { price, maxPriceMove }: ConfirmedOrder) {
-  const built = Number(quote.referencePrice ?? quote.markPrice);
-  return built > 0 && Big(built).minus(price).abs().lte(Big(price).times(maxPriceMove));
+/**
+ * Whether the price the order is or would be built at is within the confirmed move of the price the user reviewed, and
+ * short of the worst price, past which the order would not fill
+ */
+function isPriceConfirmed(currentPrice: string, confirmed: ConfirmedOrder) {
+  const { price, maxPriceMove, side } = confirmed;
+  const built = Big(currentPrice);
+  const worst = getWorstPrice(confirmed);
+  return built.gt(0) && built.minus(price).abs().lte(Big(price).times(maxPriceMove))
+    && (side === 'long' ? built.lt(worst) : built.gt(worst));
+}
+
+/** The furthest price the order may fill at: the slippage counts from the price the user reviewed */
+function getWorstPrice({ price, side, slippage }: ConfirmedOrder) {
+  return Big(price).times(Big(1).plus(Big(normalizePerpsSlippage(slippage)).times(side === 'long' ? 1 : -1)));
 }
 
 /**
@@ -362,14 +396,15 @@ function isPriceConfirmed(quote: ApiPerpsQuote, { price, maxPriceMove }: Confirm
  * open goes on by itself: its record tells the deposit and the order.
  */
 async function sendOpen(
-  id: string, accountId: string, enclaveToken: string, quoteId: string, route: ApiPerpsOrderRoute, attemptId: string,
-  replaces: string | undefined, signal: AbortSignal, isLastTry: boolean,
+  id: string, accountId: string, enclaveToken: string, quoteId: string, route: ApiPerpsOrderRoute, worstPrice: string,
+  attemptId: string, replaces: string | undefined, signal: AbortSignal, isLastTry: boolean,
 ): Promise<LongOperationStepOutcome> {
   const accepted = new Deferred();
   let isSigning = false;
   let failure: unknown;
   const run = executePerpsRouteOrder(accountId, enclaveToken, quoteId, attemptId, {
     route,
+    worstPrice,
     claim: { id, step: OPEN_STEP, attemptId, ...(replaces && { replaces }) },
     beforeSigning: async () => {
       // A run cancelled meanwhile signs nothing, nor does an attempt another instance gave up or the operation stopped

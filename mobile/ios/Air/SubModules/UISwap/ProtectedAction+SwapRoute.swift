@@ -64,7 +64,12 @@ extension ProtectedAction where HeaderView == SwapRouteFinishHeaderView, Result 
         account: MAccount,
         onResumed: @escaping @MainActor (ApiOperation) -> Void
     ) -> Self {
-        Self(
+        let text = switch operation.futuresRouteOrder?.order.kind {
+        case nil: lang("$swap_route_finish_description")
+        case "increase": lang("$futures_route_increase_finish_description")
+        default: lang("$futures_route_finish_description")
+        }
+        return Self(
             account: account,
             software: .custom { enclaveToken in
                 do {
@@ -76,8 +81,8 @@ extension ProtectedAction where HeaderView == SwapRouteFinishHeaderView, Result 
             },
             hardware: nil,
             confirmation: .init(
-                title: lang("Confirm Swap"),
-                header: SwapRouteFinishHeaderView(amounts: operation.routedSwap.flatMap { makeSwapRouteAmounts($0) }),
+                title: lang(operation.futuresRouteOrder == nil ? "Confirm Swap" : "Confirm"),
+                header: SwapRouteFinishHeaderView(amounts: makeSwapRouteAmounts(operation), text: text),
                 presentationStyle: .sheet,
                 requiresFreshAuthentication: true,
                 prefersNavigationTitleWithCustomHeader: false
@@ -91,11 +96,21 @@ extension ProtectedAction where HeaderView == SwapRouteFinishHeaderView, Result 
 
 /// The route's pair and amounts, as its confirmation showed them, for the tokens the app knows: what it swaps, and what
 /// it delivered or is quoted to deliver
-func makeSwapRouteAmounts(_ routedSwap: ApiOperation.RoutedSwap) -> SwapRouteAmounts? {
-    guard let fromToken = TokenStore.getToken(tokenId: routedSwap.from.tokenId),
-          let toToken = TokenStore.getToken(tokenId: routedSwap.to.tokenId),
-          let fromAmount = MDouble(routedSwap.fromAmount),
-          let toAmount = MDouble(routedSwap.receivedAmount ?? routedSwap.toAmount) else { return nil }
+func makeSwapRouteAmounts(_ operation: ApiOperation) -> SwapRouteAmounts? {
+    if let swap = operation.routedSwap {
+        return makeSwapRouteAmounts(from: swap.from, to: swap.to, sent: swap.fromAmount, delivered: swap.receivedAmount ?? swap.toAmount)
+    }
+    return operation.futuresRouteOrder.flatMap { swap in
+        makeSwapRouteAmounts(from: swap.from, to: swap.to, sent: swap.fromAmount, delivered: swap.receivedAmount ?? swap.toAmount)
+    }
+}
+
+private func makeSwapRouteAmounts(from: ApiOperation.RoutedSwap.Token, to: ApiOperation.RoutedSwap.Token, sent: String,
+                                  delivered: String?) -> SwapRouteAmounts? {
+    guard let fromToken = TokenStore.getToken(tokenId: from.tokenId),
+          let toToken = TokenStore.getToken(tokenId: to.tokenId),
+          let fromAmount = MDouble(sent),
+          let toAmount = delivered.flatMap(MDouble.init) else { return nil }
     return SwapRouteAmounts(
         from: TokenAmount(fromAmount.exactBigintAmount(decimals: fromToken.decimals), fromToken),
         to: TokenAmount(toAmount.exactBigintAmount(decimals: toToken.decimals), toToken)
@@ -110,6 +125,7 @@ struct SwapRouteAmounts {
 /// The authorization of the hops a route has left: the route's pair, and what confirming does
 struct SwapRouteFinishHeaderView: ConfirmationContent {
     var amounts: SwapRouteAmounts?
+    let text: String
 
     var body: some View {
         VStack(spacing: 12) {
@@ -126,7 +142,7 @@ struct SwapRouteFinishHeaderView: ConfirmationContent {
     }
 
     private var description: some View {
-        Text(lang("$swap_route_finish_description"))
+        Text(text)
             .textStyle(.footnote)
             .foregroundStyle(Color.air.secondaryLabel)
             .multilineTextAlignment(.center)

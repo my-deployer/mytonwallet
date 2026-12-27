@@ -182,11 +182,11 @@ internal class FuturesBalanceDepositVC(context: Context, private val accountId: 
         payment.isLoading = true
         scope.launch {
             try {
-                val available = WalletCore.call(ApiMethod.Perps.GetDepositAssets())
+                val available = WalletCore.call(ApiMethod.Perps.GetDepositAssets(accountId))
                 val chains = AccountStore.activeAccount?.addressByChain.orEmpty()
                 assets = available.filter {
                     val asset = it.walletToken()
-                    asset != null && asset.chain in chains &&
+                    asset != null && asset.chain in chains && !it.isRoute &&
                         asset.tokenId != PERPS_PAYMENT_TOKEN_ID
                 }
                 payment.isClickable = assets.isNotEmpty()

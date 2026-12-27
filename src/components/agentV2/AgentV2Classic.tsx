@@ -1,7 +1,7 @@
 import React, {
   memo, useEffect, useMemo, useRef, useState,
 } from '../../lib/teact/teact';
-import { getActions, withGlobal } from '../../global';
+import { getActions, getGlobal, withGlobal } from '../../global';
 
 import type {
   AgentAnswerFeedbackV2, AgentPublicFollowUpV2, AgentThreadSummaryV2, AgentV2ErrorCode,
@@ -554,7 +554,12 @@ export function AgentV2Classic({
     const opened = attachments.find(({ id }) => id === attachmentId);
     if (!opened || opened.isRemoved) return;
     if (opened.kind === 'logs') {
-      downloadAgentSupportFile(opened);
+      setSupportSendWarning({
+        kind: 'downloadLogs',
+        onConfirm: () => {
+          if (isShownRef.current && !getGlobal().isAppLockActive) downloadAgentSupportFile(opened);
+        },
+      });
       return;
     }
     const pictures = buildAgentSupportPictures({ ...message, attachments }, getAttachmentTitle);
@@ -583,8 +588,14 @@ export function AgentV2Classic({
     });
   });
 
-  const handleShareLogs = useLastCallback(async () => {
-    if (!await shareSupportLogs()) showToast({ message: lang('$agent_support_logs_failed') });
+  const handleShareLogs = useLastCallback(() => {
+    setSupportSendWarning({
+      kind: 'shareLogs',
+      onConfirm: async () => {
+        if (!isShownRef.current || getGlobal().isAppLockActive) return;
+        if (!await shareSupportLogs()) showToast({ message: lang('$agent_support_logs_failed') });
+      },
+    });
   });
 
   // The line of the closing of the chat's latest request asks for its rating, which shows at once when chosen and is

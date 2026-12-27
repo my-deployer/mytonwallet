@@ -99,6 +99,7 @@ import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.balanceDecimalsCount
+import io.mywallet.app_air.walletcore.helpers.ActivityHelpers
 import io.mywallet.app_air.walletcore.helpers.ExplorerHelpers
 import io.mywallet.app_air.walletcore.isUtxoChain
 import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
@@ -184,17 +185,13 @@ class TransactionVC(
         }
     }
 
-    // Set only from activities as the store sends them: `transaction`, and the details requested with it, can show a
-    // sent transfer as confirmed while it is pending
-    private var isPendingTransaction: Boolean
-    private var transaction: MApiTransaction
-
-    init {
-        // A success toast opens the activity as it was submitted, however long after it is tapped
-        val activity = ActivityStore.getSettledVersion(showingAccountId, tx)
-        isPendingTransaction = activity is MApiTransaction.Transaction && activity.isPending()
-        transaction = adjustTransactionStatusForUi(activity)
-    }
+    // The activity with its real status, the one to request details with and to store: `transaction` can show a sent
+    // transfer as confirmed while it is pending, and stored like that it would stay beside the row that settles it.
+    // A success toast opens the activity as it was submitted, however long after it is tapped
+    private var storedTransaction = ActivityStore.getSettledVersion(showingAccountId, tx)
+    private var transaction = adjustTransactionStatusForUi(storedTransaction)
+    private val isPendingTransaction: Boolean
+        get() = storedTransaction is MApiTransaction.Transaction && storedTransaction.isPending()
 
     private var loadingDetailsActivityId: String? = null
 
@@ -2373,7 +2370,7 @@ class TransactionVC(
     private fun loadActivityDetails() {
         if (transaction.shouldLoadDetails != true || isDestroyed) return
         val accountId = showingAccountId
-        val requestedActivity = transaction
+        val requestedActivity = storedTransaction
         val activityId = requestedActivity.id
         if (loadingDetailsActivityId == activityId) return
         loadingDetailsActivityId = activityId
@@ -2386,17 +2383,24 @@ class TransactionVC(
                 if (loadingDetailsActivityId != activityId) return@call
                 loadingDetailsActivityId = null
                 if (isDestroyed || transaction.id != activityId) return@call
-                if (transaction != requestedActivity) {
+                if (storedTransaction != requestedActivity) {
                     loadActivityDetails()
                     updateFeeRow()
                     return@call
                 }
                 if (err == null && res != null && transaction.shouldLoadDetails == true) {
-                    ActivityStore.updateCachedTransaction(accountId, res)
-                    transaction = adjustTransactionStatusForUi(res)
+                    // The store may have settled the activity while the request was in flight, or dropped it for the
+                    // rows that settle it: stored again, it would show beside them
+                    val heldActivity = ActivityStore.getTransaction(accountId, activityId)
+                    val detailedActivity = ActivityHelpers.preserveStatusProgress(heldActivity, res)
+                    if (heldActivity != null) {
+                        ActivityStore.updateCachedTransaction(accountId, detailedActivity)
+                    }
+                    storedTransaction = detailedActivity
+                    transaction = adjustTransactionStatusForUi(detailedActivity)
                     setNavSubtitle(transactionNavSubtitle())
                     updateCexFooter()
-                    updateEstimatedTimeRow(res)
+                    updateEstimatedTimeRow(detailedActivity)
                     updateIdRows()
                 }
                 updateFeeRow()
@@ -2510,8 +2514,8 @@ class TransactionVC(
                 walletEvent.newActivities?.find {
                     this.transaction.isSame(it)
                 }?.let {
-                    isPendingTransaction = it is MApiTransaction.Transaction && it.isPending()
-                    this.transaction = adjustTransactionStatusForUi(it)
+                    storedTransaction = it
+                    transaction = adjustTransactionStatusForUi(it)
                     reloadData()
                 }
             }

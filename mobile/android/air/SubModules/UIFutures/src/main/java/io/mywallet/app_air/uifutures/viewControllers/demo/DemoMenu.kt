@@ -101,6 +101,11 @@ object DemoMenu {
                     onTurnedOn = ::showFutures
                 ),
                 Row.Toggle(
+                    "Sample positions paid with USDT through a route",
+                    { PerpsDemo.isDepositRouted },
+                    { PerpsDemo.isDepositRouted = it }
+                ),
+                Row.Toggle(
                     "Positions near liquidation",
                     { PerpsDemo.isLiquidationRiskForced },
                     { PerpsDemo.isLiquidationRiskForced = it }

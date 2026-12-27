@@ -6,7 +6,7 @@ import type { TonTransferParams } from './types';
 
 import { parseAccountId } from '../../../util/account';
 import { DAY, HOUR, MINUTE, YEAR } from '../../../util/dateFormat';
-import { getDnsDomainZone } from '../../../util/dns';
+import { getDnsDomainZone, isRenewableDnsNft } from '../../../util/dns';
 import { split } from '../../../util/iteratees';
 import { logDebugError } from '../../../util/logs';
 import { createTaskQueue } from '../../../util/schedulers';
@@ -187,11 +187,18 @@ export async function fetchDomains(accountId: string) {
   const nfts: Record<string, ApiNft> = {};
 
   Object.keys(data).forEach((nftAddress) => {
-    const { lastFillUpTime, nft: rawNft } = data[nftAddress];
-    expirationByAddress[nftAddress] = new Date(lastFillUpTime).getTime() + YEAR;
+    const { domain, lastFillUpTime, nft: rawNft } = data[nftAddress];
     const nft = rawNft && parseTonapiioNft(network, rawNft, nftSuperCollectionsByCollectionAddress);
     if (nft) {
       nfts[nftAddress] = nft;
+    }
+
+    // The backend can return a new domain before its daily NFT metadata refresh
+    const isRenewable = nft?.collectionAddress
+      ? isRenewableDnsNft(nft)
+      : getDnsDomainZone(domain)?.zone.isRenewable;
+    if (isRenewable) {
+      expirationByAddress[nftAddress] = new Date(lastFillUpTime).getTime() + YEAR;
     }
   });
 

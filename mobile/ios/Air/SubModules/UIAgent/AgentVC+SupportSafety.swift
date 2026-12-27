@@ -77,6 +77,17 @@ extension AgentVC {
         model.placeSupportSafetyNotice(text: lang("$agent_support_safety_notice"))
     }
 
+    func confirmSharingLogs(title: String, onConfirm: @escaping @MainActor () -> Void) {
+        presentSupportMessageWarning(
+            title: title,
+            message: lang("$agent_support_logs_explanation"),
+            confirmTitle: lang("$agent_support_logs_share")
+        ) { [weak self] in
+            guard self?.viewIfLoaded?.window != nil, WalletContextManager.delegate?.isAppUnlocked == true else { return }
+            onConfirm()
+        }
+    }
+
     private func presentSupportMessageWarning(
         title: String,
         message: String,

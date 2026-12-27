@@ -93,19 +93,19 @@ describe('ingestOffCatalogTokens', () => {
   });
 
   it('keeps the image of an off-catalog token it holds, and takes one for a token it holds without', async () => {
-    const otherTokenId = `${OFF_CATALOG.tokenId}-other`;
+    const otherToken = { ...OFF_CATALOG, tokenId: 'base:0xother', tokenAddress: '0xother' };
     await ingestOffCatalogTokens({
       [OFF_CATALOG.tokenId]: { ...OFF_CATALOG, image: 'https://balances-proxy.example/a.png' },
-      [otherTokenId]: { ...OFF_CATALOG, tokenId: otherTokenId, image: undefined },
+      [otherToken.tokenId]: { ...otherToken, image: undefined },
     });
 
     await ingestOffCatalogTokens({
       [OFF_CATALOG.tokenId]: { ...OFF_CATALOG, image: 'https://activities-proxy.example/a.png' },
-      [otherTokenId]: { ...OFF_CATALOG, tokenId: otherTokenId, image: 'https://activities-proxy.example/b.png' },
+      [otherToken.tokenId]: { ...otherToken, image: 'https://activities-proxy.example/b.png' },
     });
 
     expect(getTokenById(OFF_CATALOG.tokenId)?.image).toBe('https://balances-proxy.example/a.png');
-    expect(getTokenById(otherTokenId)?.image).toBe('https://activities-proxy.example/b.png');
+    expect(getTokenById(otherToken.tokenId)?.image).toBe('https://activities-proxy.example/b.png');
   });
 
   it('keeps the price the backend gives a token it holds', async () => {
@@ -196,6 +196,12 @@ describe('ingestOffCatalogTokens', () => {
     expect(getTokenById(catalogToken.tokenId)).toMatchObject({
       name: 'Staked', image: 'https://catalog.example/staked.png', priceUsd: 1, codeHash: 'bb22',
     });
+  });
+
+  it('skips a token whose address is not the one of its ID', async () => {
+    await ingestOffCatalogTokens({ [OFF_CATALOG.tokenId]: { ...OFF_CATALOG, tokenAddress: '0xother' } });
+
+    expect(getTokenById(OFF_CATALOG.tokenId)).toBeUndefined();
   });
 
   it('skips chains the wallet does not support', async () => {

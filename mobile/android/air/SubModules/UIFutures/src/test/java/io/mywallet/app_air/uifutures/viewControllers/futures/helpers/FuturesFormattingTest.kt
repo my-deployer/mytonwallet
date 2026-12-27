@@ -6,6 +6,7 @@ import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.FuturesOrderP
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesEditPositionModel
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesPayment
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesQuoteResult
+import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.extraAuthUsages
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.futuresMinimumWithPayment
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.marginChanges
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.toFundsHint
@@ -25,12 +26,15 @@ import io.mywallet.app_air.walletcore.moshi.MApiPerpsMarginEstimate
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsNativePosition
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsPosition
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsQuote
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsQuoteRoute
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsSwapDepositQuote
 import io.mywallet.app_air.walletcore.moshi.PERPS_FUNDING_BALANCE
 import io.mywallet.app_air.walletcore.moshi.PERPS_PAYMENT_TOKEN_ID
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_MARGIN
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_MARGIN_REMOVAL
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_OPEN
+import io.mywallet.app_air.walletcore.moshi.toRouteOrderRequest
 import java.math.BigDecimal
 import java.text.Bidi
 import org.junit.Assert.assertEquals
@@ -385,6 +389,34 @@ class FuturesFormattingTest {
         val close = quote("close", MApiPerpsSide.LONG).copy(referencePrice = "99")
         assertEquals("100", close.reviewedPrice)
         assertEquals(-0.01, close.fillSlippage(99.0)!!, 1e-9)
+    }
+
+    @Test
+    fun aRoutedOrderShowsThePriceItSendsAndReservesItsSecretReads() {
+        val route = MApiPerpsQuoteRoute("ton-usdt", "USDT", 6, "50", emptyMap())
+        val deposit = MApiPerpsSwapDepositQuote(
+            tokenId = "toncoin",
+            symbol = "GRAM",
+            decimals = 9,
+            blockchain = "ton",
+            amountIn = "16",
+            amountOut = "50"
+        )
+        for (kind in listOf("open", "increase")) {
+            val direct = quote(kind, MApiPerpsSide.LONG)
+                .copy(referencePrice = "101", swapDeposit = deposit)
+            val routed = direct.copy(route = route)
+            assertEquals("101", routed.reviewedPrice)
+            assertEquals(routed.toRouteOrderRequest(route).price, routed.reviewedPrice)
+            assertEquals("100", routed.copy(referencePrice = null).reviewedPrice)
+            assertEquals(8, 1 + routed.extraAuthUsages)
+            assertEquals(3, 1 + direct.extraAuthUsages)
+            assertEquals(1, 1 + direct.copy(swapDeposit = null).extraAuthUsages)
+        }
+        assertEquals(
+            "100",
+            quote("increase", MApiPerpsSide.LONG).copy(referencePrice = "101").reviewedPrice
+        )
     }
 
     @Test

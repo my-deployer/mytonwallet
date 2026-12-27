@@ -55,11 +55,13 @@ import WalletCore
                 render()
             }
         }
-        Task { [store] in await store.loadDepositAssets() }
+        Task { [store, account] in await store.loadDepositAssets(accountId: account.id) }
     }
 
     private var tokens: [ApiToken] {
-        [PerpsSDKAdapter.usdc] + store.depositAssets.compactMap(PerpsSDKAdapter.walletToken).filter {
+        // A token that pays through a route pays for orders alone
+        let assets = store.depositAssets(accountId: account.id).filter { !$0.isRoute }
+        return [PerpsSDKAdapter.usdc] + assets.compactMap(PerpsSDKAdapter.walletToken).filter {
             $0.tokenId != PerpsSDKAdapter.usdc.tokenId && account.byChain[$0.chain.rawValue] != nil
         }
     }

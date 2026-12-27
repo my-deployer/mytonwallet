@@ -27,6 +27,7 @@ import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.isArbitrumUsdc
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.notEnoughText
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.toFundsHint
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.toFuturesPayment
+import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.withRoutePriceOf
 import io.mywallet.app_air.uiswap.screens.tokenTrade.TokenTradeAmountInput
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletcore.models.MToken
@@ -243,6 +244,7 @@ class FuturesOpenPositionModel(
     override fun setDepositAssets(assets: List<MApiPerpsDepositAsset>) {
         val isFirstCatalogue = depositAssets.isEmpty()
         depositAssets = assets.filter { it.priceUsd > 0 }
+        selectedDeposit = selectedDeposit?.withRoutePriceOf(depositAssets)
         if (!isFirstCatalogue) return
         // A retried order pays as it did
         val prefilledTokenId = prefilledDepositTokenId
@@ -262,10 +264,11 @@ class FuturesOpenPositionModel(
     /** Fills the form in as a retried order asked: its budget, leverage and funding source */
     fun prefill(prefill: FuturesOrderPrefill) {
         prefill.leverage?.let(::setLeverage)
-        setUsdInput(BigDecimal.valueOf(prefill.margin))
+        prefill.margin?.let { setUsdInput(BigDecimal.valueOf(it)) }
         prefilledDepositTokenId = prefill.depositTokenId
         isFundedFromBalance = prefill.isFromBalance
         hasChosenFunding = prefill.isFromBalance || prefill.depositTokenId != null
+        prefill.deposit?.let(::selectDeposit)
     }
 
     /**
@@ -303,13 +306,14 @@ class FuturesOpenPositionModel(
             if (result.error != null) return null
             val quote = currentEstimate ?: return LocaleController.getString("Invalid amount")
             val payment = quote.openPayment ?: return LocaleController.getString("Invalid amount")
-            val available = if (payment.fee != null && selectedDeposit != null) {
+            val paysInToken = payment.fee != null || quote.route != null
+            val available = if (paysInToken && selectedDeposit != null) {
                 selectedDeposit?.balance(accountId)
             } else {
                 availableBudget
             }
-            val required = if (payment.fee != null) {
-                payment.amount.toBigDecimalOrNull()
+            val required = if (paysInToken) {
+                (quote.route?.amountIn ?: payment.amount).toBigDecimalOrNull()
                     ?: return LocaleController.getString("Invalid amount")
             } else {
                 marginUsd
@@ -355,7 +359,10 @@ class FuturesOpenPositionModel(
     override val quoteErrorBuyToken: MToken?
         get() = currentResult?.getDepositBuyToken(selectedDeposit, accountId)
 
-    internal val hasDepositShortfall: Boolean
+    override val isHeldByFunds: Boolean
+        get() = estimate?.funding != null || hasDepositShortfall
+
+    private val hasDepositShortfall: Boolean
         get() = currentResult?.isDepositShortfall == true
 
     override val quickChanges = listOf(25, 50, 100)

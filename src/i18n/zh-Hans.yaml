@@ -2711,7 +2711,7 @@ Play: 播放
 Pause: 暂停
 "$agent_support_attach": "添加照片或视频"
 "$agent_support_logs_requested": "客服请求获取应用日志"
-"$agent_support_logs_explanation": "日志包含应用和设备信息、账户标识以及应用活动，绝不包含您的助记词或密钥。"
+"$agent_support_logs_explanation": "日志可能包含您所有钱包的完整地址、关联域名、Telegram 多因素认证（MFA）地址，以及您的 Telegram ID、姓名和用户名。日志还包含应用和设备信息、账户 ID 及应用内活动，绝不包含您的助记词或私钥。"
 "$agent_support_logs_share": "分享日志"
 "$agent_support_logs_shared": "日志已分享"
 "$agent_support_logs_file": "日志文件"
@@ -2983,3 +2983,6 @@ $import_discovery_incomplete: "导入时以下网络没有响应：%chains%。�
 push_year_recap_title: "您的 %year% 年度回顾"
 push_year_recap_body: "兑换、转账、质押及更多。"
 "PerpsOrderNotSigned": "订单数据未通过校验，因此未签名。未发送任何内容。"
+
+Wallet Recovery: "恢复钱包"
+$wallet_selection_unavailable: "无法确定之前选中了哪个钱包。请重试或打开“恢复钱包”。"

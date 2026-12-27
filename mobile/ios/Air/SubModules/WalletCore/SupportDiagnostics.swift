@@ -10,8 +10,11 @@ public enum SupportDiagnostics {
 
     /// The archive of the app's own logs, the device's diagnostics and the SDK's logs. Over `maxByteSize`, the oldest
     /// lines of the app's own logs go until the archive fits, if it can.
-    public static func prepareLogsExportFile(maxByteSize: Int = .max) async throws -> URL {
-        let diagnosticsData = await collectDiagnostics()
+    public static func prepareLogsExportFile(maxByteSize: Int = .max, includeAccountDetails: Bool = false) async throws -> URL {
+        // Startup and unlock failures can export logs without opening a wallet.
+        let diagnosticsData = await collectDiagnostics(
+            includeAccountDetails: includeAccountDetails && WalletContextManager.delegate?.isAppUnlocked == true
+        )
         let sdkLogs = await collectSDKLogs()
         let nativeLogsURL = try await LogStore.shared.exportFile()
         defer { try? FileManager.default.removeItem(at: nativeLogsURL) }
@@ -40,8 +43,8 @@ public enum SupportDiagnostics {
         )
     }
 
-    private static func collectDiagnostics() async -> Data {
-        let diagnostics = await captureCurrentState()
+    private static func collectDiagnostics(includeAccountDetails: Bool) async -> Data {
+        let diagnostics = await captureCurrentState(includeAccountDetails: includeAccountDetails)
         do {
             return try SupportDiagnosticsArchive.encodeDiagnostics(diagnostics)
         } catch {
@@ -60,9 +63,9 @@ public enum SupportDiagnostics {
         }
     }
 
-    private static func captureCurrentState() async -> SupportDiagnosticsReport {
+    private static func captureCurrentState(includeAccountDetails: Bool) async -> SupportDiagnosticsReport {
         log.info("support diagnostics export requested")
-        let report = await SupportDiagnosticsReport.collect()
+        let report = await SupportDiagnosticsReport.collect(includeAccountDetails: includeAccountDetails)
         logAppAndDeviceState(report)
         logKeychainState(report)
         logAccountState(report)

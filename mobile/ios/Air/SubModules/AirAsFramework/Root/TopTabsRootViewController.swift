@@ -1890,7 +1890,6 @@ extension TopTabsRootViewController: RootSearchToolbarHost {
     }
     var showsRootSearchToolbar: Bool { true }
     var canFloatPromotions: Bool { true }
-    var isHomeInFrontOfPromotions: Bool { isHomeRootSelected }
     /// The Agent tab's question field and suggestions take the banners' place there, and News keeps its bottom free for
     /// its posts
     var promotionOverlayContentControllers: [UIViewController] {

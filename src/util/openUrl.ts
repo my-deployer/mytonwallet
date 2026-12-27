@@ -1,12 +1,14 @@
 import { getActions, getGlobal } from '../global';
 
-import { IS_PRODUCTION, SUBPROJECT_URL_MASK } from '../config';
+import { HELP_CENTER_URL, IS_PRODUCTION, SUBPROJECT_URL_MASK } from '../config';
 import { closeAllOverlays } from '../global/helpers/misc';
 import { selectCurrentAccount } from '../global/selectors';
 import { isInIframeWhitelist, isTelegramUrl, safeParseUrl } from './url';
 import { IS_ELECTRON } from './windowEnvironment';
 
 const [, SUBPROJECT_HOST_ENDING] = SUBPROJECT_URL_MASK.split('*');
+// GitBook hosts these pages, and its analytics sends their whole URL to its server, fragment included
+const HELP_CENTER_HOST = new URL(HELP_CENTER_URL.home.en).host;
 // Desktop shells pass every `window.open` URL to the system, which opens other schemes with local programs
 const ELECTRON_EXTERNAL_URL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 
@@ -26,7 +28,7 @@ export type ReservedTab = {
 };
 
 export async function openUrl(url: string, options?: OpenUrlOptions) {
-  if (isSubproject(url)) {
+  if (isSubproject(url) && new URL(url).host !== HELP_CENTER_HOST) {
     url = `${url}#${buildSubprojectContext()}`;
   }
 

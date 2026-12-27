@@ -130,6 +130,12 @@
   background: var(--color-background-first);
 }
 
+// A read-only address is not faded, as its opaque value overlay would stand out from a faded field.
+// `:disabled` matches the specificity of the `.input.disabled` rule it overrides.
+.inputReadonly:disabled {
+  opacity: 1;
+}
+
 .inputWithIcon {
   padding-inline-end: 3rem;
 }

@@ -110,7 +110,7 @@ import WalletCore
         // A Futures order or withdrawal that went through shows the token it was about, as the toast after the
         // confirmation does
         let operation = operation ?? OperationsStore.shared.operation(id: id)
-        let isPerpsOrder = operation.map(OperationDisplayAdapter.isPerpsOrder) == true
+        let isPerpsOrder = operation?.perpsAssetId != nil
         let token = isCompleted && isPerpsOrder ? data.image : nil
         let icon: ToastIcon = isOutcomeUnknown ? .needsAction : token.map { .token($0) } ?? .outcome(isSuccess: isCompleted)
         // Two lines, as the toast after a confirmation: what happened, and what it was about

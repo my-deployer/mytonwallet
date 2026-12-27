@@ -694,7 +694,8 @@ final class AgentV2Model: AgentModel {
 
     func shareSupportLogs(prepare: @escaping @MainActor () async throws -> AgentSupportOutgoingAttachment) async -> Bool {
         guard let logs = await coordinator.prepareSupportLogs(prepare) else { return false }
-        guard !didStop, canAttachToSupport, v2Backend.canAcceptMessages else {
+        guard !didStop, canAttachToSupport, v2Backend.canAcceptMessages,
+              WalletContextManager.delegate?.isAppUnlocked == true else {
             AgentSupportAttachmentFiles.delete(logs)
             return false
         }

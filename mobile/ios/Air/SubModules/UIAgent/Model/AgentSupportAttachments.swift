@@ -202,7 +202,10 @@ enum AgentSupportAttachmentFiles {
 
     /// The archive of the app's logs within the server's limit, as the debug menu shares it
     static func prepareLogs() async throws -> AgentSupportOutgoingAttachment {
-        let archiveURL = try await SupportDiagnostics.prepareLogsExportFile(maxByteSize: AgentSupportLimits.maxAttachmentBytes)
+        let archiveURL = try await SupportDiagnostics.prepareLogsExportFile(
+            maxByteSize: AgentSupportLimits.maxAttachmentBytes,
+            includeAccountDetails: true
+        )
         defer { try? FileManager.default.removeItem(at: archiveURL) }
         let byteSize = try getFileSize(archiveURL)
         guard byteSize <= AgentSupportLimits.maxAttachmentBytes else { throw AgentSupportAttachmentError.logsTooLarge }

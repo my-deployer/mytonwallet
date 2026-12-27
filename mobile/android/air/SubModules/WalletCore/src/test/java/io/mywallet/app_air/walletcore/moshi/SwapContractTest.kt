@@ -361,6 +361,8 @@ class SwapContractTest {
         fun buildPayload(estimate: MApiSwapEstimateResponse): Map<*, *> {
             val request = MApiSwapBuildRequest.fromEstimate(
                 dex = estimate,
+                from = "base:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                to = "arbitrum:0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
                 fromAddress = "0xsender",
                 historyAddress = "ton-history",
                 toAddress = "0xrecipient",
@@ -379,7 +381,7 @@ class SwapContractTest {
         assertEquals("100.5", payload["fromAmount"])
         assertEquals("100.293751", payload["toMinAmount"])
         assertEquals("0.0804", payload["ourFee"])
-        assertEquals("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payload["from"])
+        assertEquals("base:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payload["from"])
         assertEquals("layerzero", payload["dexRouterLabel"])
         assertEquals("exact_in", payload["swapMode"])
         val estimatePayload = requireNotNull(
@@ -396,6 +398,41 @@ class SwapContractTest {
         )
         assertNull(withoutRealFee.realNetworkFee)
         assertEquals("0.00130000", buildPayload(withoutRealFee)["networkFee"])
+    }
+
+    @Test
+    fun aBuildNamesTheChosenTokensRatherThanTheQuotedOnes() {
+        val estimate = requireNotNull(
+            moshi.adapter(MApiSwapEstimateResponse::class.java).fromJson(
+                """
+                    {
+                      "route": "dex", "chain": "ethereum", "dexRouterLabel": "uniswap",
+                      "from": "ethereum:0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
+                      "to": "ethereum:0xdAC17F958D2ee523a2206206994597C13D831ec7",
+                      "fromAmount": "10", "toAmount": "0.004", "toMinAmount": "0.0039",
+                      "slippage": 1, "impact": 0, "dieselStatus": "not-available", "networkFee": "0.0001",
+                      "swapFee": "0", "swapFeePercent": 0
+                    }
+                """.trimIndent()
+            )
+        )
+
+        val request = MApiSwapBuildRequest.fromEstimate(
+            dex = estimate,
+            from = "ethereum:0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+            to = "ethereum:native",
+            fromAddress = "0xsender",
+            historyAddress = "ton-history",
+            toAddress = "0xsender",
+            slippage = 1f,
+            shouldTryDiesel = false,
+            swapVersion = 3,
+            swapMode = MApiSwapMode.EXACT_IN
+        )
+
+        assertEquals("ethereum:0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", request.from)
+        assertEquals("ethereum:native", request.to)
+        assertEquals(BigDecimal("10"), request.fromAmount)
     }
 
     @Test

@@ -1,3 +1,4 @@
+require 'fileutils'
 require 'minitest/autorun'
 require 'tmpdir'
 
@@ -8,6 +9,7 @@ module CredentialsManager
 end
 module UI
   def self.user_error!(message); raise message; end
+  def self.error(_message); end
   def self.message(_message); end
   def self.success(_message); end
 end
@@ -15,7 +17,7 @@ def default_platform(_name); end
 def platform(_name); yield; end
 def desc(_description); end
 def before_all(&block); end
-def lane(_name, &block); end
+def lane(name, &block); $release = block if name == :release; end
 def after_all(&block); end
 def error(&block); end
 class FakeApp
@@ -30,10 +32,19 @@ end
 module Spaceship
   module ConnectAPI
     App = FakeApp
+    module AppStoreVersion
+      module AppVersionState
+        WAITING_FOR_REVIEW = 'WAITING_FOR_REVIEW'
+        IN_REVIEW = 'IN_REVIEW'
+      end
+    end
     module Platform
       IOS = 'IOS'
     end
   end
+end
+module SharedValues
+  IPA_OUTPUT_PATH = :ipa_path
 end
 load File.expand_path('../Fastfile', __dir__)
 
@@ -171,6 +182,38 @@ class ReviewMaterialsTest < Minitest::Test
     with_env('IOS_REVIEW_NOTES_APPENDIX' => nil, 'IOS_REVIEW_CATALOG_INDEX_URL' => nil, 'IOS_REVIEW_ATTACHMENT_PATH' => nil) do
       assert_nil verify_review_materials!('26.11.5')
     end
+  end
+
+  def test_release_stops_before_upload_when_the_listing_fails
+    app = Object.new
+    app.define_singleton_method(:get_app_store_versions) { |filter:| [] }
+    app.define_singleton_method(:get_edit_app_store_version) { |platform:| raise '[!] Private response' }
+    FakeApp.app = app
+    uploads = []
+    runner = Object.new
+    runner.define_singleton_method(:update_version_and_build_number) { ['2.0', 123] }
+    runner.define_singleton_method(:build_distribution_archive) {}
+    runner.define_singleton_method(:lane_context) { { ipa_path: 'test.ipa' } }
+    runner.define_singleton_method(:verify_keychain_entitlements!) { |_path| }
+    runner.define_singleton_method(:set_changelog) { |options| }
+    runner.define_singleton_method(:upload_to_app_store) { |options| uploads << options }
+
+    Dir.mktmpdir do |dir|
+      FileUtils.mkdir_p(File.join(dir, 'changelogs'))
+      File.write(File.join(dir, 'changelogs/2.0.txt'), 'Release notes')
+      lane_dir = File.join(dir, 'mobile/ios/App/fastlane')
+      FileUtils.mkdir_p(lane_dir)
+      with_env('STORE_LISTING_PATH' => dir, 'IOS_REVIEW_ATTACHMENT_PATH' => nil) do
+        Dir.chdir(lane_dir) do
+          error = assert_raises(RuntimeError) { runner.instance_exec(&$release) }
+          assert_includes error.message, 'reading the editable version'
+          refute_includes error.full_message, 'Private response'
+          assert_empty uploads
+        end
+      end
+    end
+  ensure
+    FakeApp.app = nil
   end
 
   private

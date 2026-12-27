@@ -23,6 +23,7 @@ import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import io.mywallet.app_air.walletcore.moshi.OPERATION_CANCELLED
 import io.mywallet.app_air.walletcore.moshi.OPERATION_COMPLETED
 import io.mywallet.app_air.walletcore.moshi.OPERATION_FAILED
+import io.mywallet.app_air.walletcore.moshi.OPERATION_KIND_FUTURES_ROUTE_ORDER
 import io.mywallet.app_air.walletcore.moshi.OPERATION_KIND_PERPS_ORDER
 import io.mywallet.app_air.walletcore.moshi.OPERATION_KIND_SWAP_ROUTE
 import io.mywallet.app_air.walletcore.moshi.OPERATION_NEEDS_ATTENTION
@@ -595,6 +596,21 @@ class OperationDisplayAdapterTest {
     }
 
     @Test
+    fun activityLeavesOutTheUnsentOrderOfARouteThatSwapped() {
+        val unsent = order("open", state = OPERATION_FAILED, errorCode = "not_sent")
+        val nested = unsent.copy(
+            id = "nested",
+            fields = mapOf("order" to mapOf("route" to mapOf("operationId" to "route")))
+        )
+        withPerpsCache("account", "[]") {
+            withOperations("account", listOf(nested, unsent.copy(id = "direct"))) {
+                val rows = FuturesOperationActivity.make("account")
+                assertEquals(listOf("direct"), rows.map { it.id })
+            }
+        }
+    }
+
+    @Test
     fun aRefusedOrderThatMovedNoFundsNamesTheRegionOrSaysNothingChanged() {
         fun status(kind: String, reason: String, deposit: MApiOperation.Order.Deposit? = null) =
             OperationDisplayAdapter.make(
@@ -1104,6 +1120,131 @@ class OperationDisplayAdapterTest {
         assertEquals(listOf(DONE, ACTIVE), data.steps.map { it.state })
     }
 
+    @Test
+    fun aStoppedRoutedOrderTellsWhereItsFundsAre() = withSwapRouteTexts {
+        fun status(
+            vararg steps: String,
+            errorCode: String,
+            receivedAmount: String? = "20.1",
+            state: String = OPERATION_NEEDS_ATTENTION
+        ) = OperationDisplayAdapter.make(
+            futuresRouteOrder(state, steps.toList(), errorCode, receivedAmount)
+        )?.status
+
+        assertEquals(
+            "A step of the swap failed. 50 DUST is in your wallet.",
+            status("failed", "pending", "pending", errorCode = "hop_failed", receivedAmount = null)
+        )
+        assertEquals(
+            "The market moved. 20.1 TON is in your wallet.",
+            status("done", "failed", "pending", errorCode = "price_moved")
+        )
+        assertEquals(
+            "On the Futures balance",
+            status("done", "done", "failed", errorCode = "order_failed")
+        )
+        // Naming the funds while the swap may still go through would be a guess
+        assertEquals(
+            "The outcome of a step is not known yet. Check your activity.",
+            status(
+                "failed",
+                "pending",
+                "pending",
+                errorCode = "hop_uncertain",
+                receivedAmount = null
+            )
+        )
+    }
+
+    @Test
+    fun aRoutedOrderFilledInPartSaysSoUntilTheUserClosesItsBanner() = withSwapRouteTexts {
+        fun completed(isPartialFill: Boolean) = futuresRouteOrder(
+            OPERATION_COMPLETED,
+            listOf("done", "done", "done"),
+            receivedAmount = "20.1",
+            result = mapOf(
+                "orderId" to 7.0,
+                "filledSize" to "0.05",
+                "isPartialFill" to isPartialFill
+            )
+        )
+        val partial = completed(isPartialFill = true)
+        val display = OperationDisplayAdapter.make(partial)!!
+        assertEquals("Partially filled.", display.status)
+        assertEquals(Phase.COMPLETED, display.phase)
+        assertEquals(Phase.NEEDS_ACTION, display.shownPhase)
+        assertTrue(display.isClosable)
+        assertNull(display.actionTitle)
+        assertTrue(display.steps.last().detail!!.contains("0.05 BTC"))
+        assertFalse(display.steps.last().detail!!.contains("48.5"))
+        assertEquals(
+            "Position Opened" to "Partially filled.",
+            OperationDisplayAdapter.perpsResultLines(partial)
+        )
+        withOperations("account", listOf(partial)) {
+            assertEquals(
+                listOf(partial.id),
+                OperationsPresentation.makeBanners("account").map { it.id }
+            )
+        }
+
+        val full = completed(isPartialFill = false)
+        val whole = OperationDisplayAdapter.make(full)!!
+        assertTrue(whole.status.contains("48.5"))
+        assertEquals(Phase.COMPLETED, whole.shownPhase)
+        assertFalse(whole.isClosable)
+        assertTrue(whole.steps.last().detail!!.contains("48.5"))
+        withOperations("account", listOf(full)) {
+            assertTrue(OperationsPresentation.makeBanners("account").isEmpty())
+        }
+    }
+
+    @Test
+    fun theRecordOfARoutedOrderShowsAsThatOrderAlone() {
+        val routed = futuresRouteOrder(OPERATION_RUNNING, listOf("done", "running", "pending"))
+        val record = order("open").copy(
+            id = "record",
+            fields = mapOf("order" to mapOf("route" to mapOf("operationId" to routed.id)))
+        )
+        withOperations("account", listOf(record, routed)) {
+            assertEquals(
+                listOf(routed.id),
+                OperationsPresentation.makeCards("account").map { it.id }
+            )
+        }
+    }
+
+    private fun futuresRouteOrder(
+        state: String,
+        steps: List<String>,
+        errorCode: String? = null,
+        receivedAmount: String? = null,
+        result: Map<String, Any>? = null
+    ) = MApiOperation(
+        id = "routed",
+        kind = OPERATION_KIND_FUTURES_ROUTE_ORDER,
+        accountId = "account",
+        state = state,
+        steps = listOf("swap", "deposit", "trade").zip(steps).map { (id, step) -> step(id, step) },
+        error = errorCode?.let { MApiOperation.Failure(it) },
+        fields = mapOf(
+            "route" to mapOf(
+                "from" to token(DUST, "DUST"),
+                "to" to token(TON, "TON"),
+                "fromAmount" to "50",
+                "toAmount" to "20.2",
+                "toMinAmount" to "19.8",
+                "receivedAmount" to receivedAmount
+            ),
+            "order" to mapOf(
+                "kind" to "open",
+                "assetId" to "hyperliquid:hl:BTC",
+                "side" to "long",
+                "leverage" to 5.0
+            ) + result?.let { mapOf("amount" to "48.5", "result" to it) }.orEmpty()
+        )
+    )
+
     private fun withSwapRouteTexts(block: () -> Unit) {
         val dictionary = LocaleController::class.java.getDeclaredField("dictionary")
             .apply { isAccessible = true }
@@ -1271,6 +1412,9 @@ class OperationDisplayAdapterTest {
             "\$swap_route_not_sent" to "Nothing was swapped.",
             "\$swap_route_price_moved" to "The price moved past the slippage.",
             "\$swap_route_hop_failed" to "A step of the swap failed.",
+            "\$futures_route_price_moved" to "The market moved.",
+            "PerpsPartialFill" to "Partially filled.",
+            "\$perps_operation_in_balance" to "On the Futures balance",
             "\$swap_route_hop_uncertain" to
                 "The outcome of a step is not known yet. Check your activity."
         )

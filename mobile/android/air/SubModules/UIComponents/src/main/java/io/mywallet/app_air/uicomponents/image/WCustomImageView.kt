@@ -379,6 +379,9 @@ open class WCustomImageView @JvmOverloads constructor(
                 val size = minOf(measuredWidth, measuredHeight).toFloat()
                 RoundingParams.fromCornersRadius(size * rounding.ratio)
             }
+        }.apply {
+            // Without it, Fresco draws a rounded picture by the nearest pixels, which leaves jagged edges
+            paintFilterBitmap = true
         }
 
     private fun getPlaceholderDrawable(content: Content): Drawable? = when (content.image) {

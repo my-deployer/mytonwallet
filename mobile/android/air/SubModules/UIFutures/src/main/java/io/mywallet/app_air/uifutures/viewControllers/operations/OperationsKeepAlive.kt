@@ -18,6 +18,7 @@ import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.moshi.MApiOperation
 import io.mywallet.app_air.walletcore.moshi.OPERATION_RUNNING
+import io.mywallet.app_air.walletcore.moshi.routeOperationId
 import io.mywallet.app_air.walletcore.pushNotifications.OperationNotifications
 import io.mywallet.app_air.walletcore.stores.OperationsStore
 
@@ -100,7 +101,10 @@ object OperationsKeepAlive : WalletCore.EventObserver {
 
     // The newest operation the user started or resumed that still runs and that the app shows, across every account
     private fun followed(): MApiOperation? = followedIds.mapNotNull(OperationsStore::operation)
-        .filter { it.state == OPERATION_RUNNING && OperationDisplayAdapter.make(it) != null }
+        .filter {
+            it.state == OPERATION_RUNNING && it.routeOperationId == null &&
+                OperationDisplayAdapter.make(it) != null
+        }
         .maxByOrNull { it.createdAt }
 
     private fun update() {

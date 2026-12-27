@@ -8,35 +8,17 @@ import '../../../../global/actions/ui/misc';
 import type { ElementRef } from '../../../../lib/teact/teact';
 import React from '../../../../lib/teact/teact';
 import TeactDOM from '../../../../lib/teact/teact-dom';
-import { getActions, getGlobal, setGlobal } from '../../../../global';
+import { getGlobal, setGlobal } from '../../../../global';
 
 import type { ApiCardsInfo, ApiInfoBannerPromotion, ApiYearRecap } from '../../../../api/types';
-import type { GlobalState } from '../../../../global/types';
 import { MintCardState, StakingState } from '../../../../global/types';
 
 import { INITIAL_STATE } from '../../../../global/initialState';
 
 import HomeBanners from './HomeBanners';
 
-// jsdom has no focus, so the app would always be away from the screen
-let mockIsInBackground = true;
-jest.mock('../../../../hooks/useBackgroundMode', () => ({
-  __esModule: true,
-  default: jest.fn(),
-  isBackgroundModeActive: () => mockIsInBackground,
-}));
-let mockIsModalOpen = false;
-jest.mock('../../../ui/Modal', () => ({
-  ...jest.requireActual('../../../ui/Modal'),
-  getIsAnyModalOpen: () => mockIsModalOpen,
-}));
-let mockIsMenuOpen = false;
-jest.mock('../../../ui/Menu', () => ({
-  ...jest.requireActual('../../../ui/Menu'),
-  getIsAnyMenuOpen: () => mockIsMenuOpen,
-}));
-
 const ACCOUNT_ID = '0-mainnet';
+const OTHER_ACCOUNT_ID = '1-mainnet';
 const URL = 'https://news.mywallet.io/posts?a=2#original';
 const MINT = buildBanner('office-mint', { title: 'See cards', onClickAction: 'openMintCardModal' });
 const NEWS = buildBanner('office-news', { title: 'Read', onClickAction: 'openInAppBrowser', url: URL });
@@ -58,9 +40,6 @@ describe('HomeBanners', () => {
 
   beforeEach(() => {
     onYearRecapOpen.mockReset();
-    mockIsInBackground = true;
-    mockIsModalOpen = false;
-    mockIsMenuOpen = false;
     // Out of the season of the year recap
     jest.setSystemTime(new Date(2026, 5, 1));
     root = document.createElement('div');
@@ -89,7 +68,7 @@ describe('HomeBanners', () => {
 
   it('ignores a tap after an account change before re-render', async () => {
     await renderBanners([MINT]);
-    setGlobal({ ...getGlobal(), currentAccountId: '1-mainnet' });
+    setGlobal({ ...getGlobal(), currentAccountId: OTHER_ACCOUNT_ID });
     await clickBanner();
     expect(getGlobal().currentMintCard).toBeUndefined();
     expect(getGlobal().currentStaking.state).toBe(StakingState.None);
@@ -120,19 +99,87 @@ describe('HomeBanners', () => {
       await clickBanner();
 
       expect(onYearRecapOpen).toHaveBeenCalledTimes(1);
-      expect(onYearRecapOpen).toHaveBeenCalledWith(false);
       expect(getGlobal().currentBrowserOptions).toBeUndefined();
     });
 
-    it('gives its place to the next banner once closed', async () => {
+    it('leaves a capsule over the next banner once closed, and the capsule opens the stories', async () => {
       await renderBanners([NEWS], { yearRecap: YEAR_RECAP });
 
       root.querySelector<HTMLElement>('[aria-label="Close"]')!.click();
       await jest.advanceTimersByTimeAsync(500);
 
-      expect(root.textContent).not.toContain('Your 2026 in Review');
+      expect(root.textContent).not.toContain('Swaps, transfers, staking and more.');
+      expect(root.textContent).toContain('Your 2026 in Review');
       expect(root.textContent).toContain('Read');
-      expect(getGlobal().settings.byAccountId[ACCOUNT_ID].dismissedHomeBannerIds).toEqual(['year-recap-2026']);
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID].dismissedHomeBannerIds).toEqual(['year-recap-banner-2026']);
+      expect(onYearRecapOpen).not.toHaveBeenCalled();
+
+      await clickBanner();
+
+      expect(onYearRecapOpen).toHaveBeenCalledTimes(1);
+      expect(getGlobal().currentBrowserOptions).toBeUndefined();
+    });
+
+    it('hands the stories over from the card to the capsule as the card closes', async () => {
+      const bannerRef = { current: undefined } as ElementRef<HTMLDivElement>;
+      const capsuleRef = { current: undefined } as ElementRef<HTMLDivElement>;
+      await renderBanners([], { yearRecap: YEAR_RECAP, bannerRef, capsuleRef });
+      expect(bannerRef.current!.textContent).toContain('Swaps, transfers, staking and more.');
+      expect(capsuleRef.current).toBeUndefined();
+
+      root.querySelector<HTMLElement>('[aria-label="Close"]')!.click();
+      await jest.advanceTimersByTimeAsync(50);
+      const capsule = capsuleRef.current!;
+      expect(capsule.textContent).toBe('Your 2026 in Review');
+
+      await jest.advanceTimersByTimeAsync(500);
+      expect(capsuleRef.current).toBe(capsule);
+      expect(bannerRef.current).toBeUndefined();
+    });
+
+    it.each([
+      { from: 'capsule', to: 'card', first: ['year-recap-banner-2026'], second: undefined },
+      { from: 'card', to: 'capsule', first: undefined, second: ['year-recap-banner-2026'] },
+    ])('lets go of the $from of a wallet for the $to of the next one', async ({ to, first, second }) => {
+      const bannerRef = { current: undefined } as ElementRef<HTMLDivElement>;
+      const capsuleRef = { current: undefined } as ElementRef<HTMLDivElement>;
+      await renderBanners([], { yearRecap: YEAR_RECAP, dismissedHomeBannerIds: first, bannerRef, capsuleRef });
+
+      const global = getGlobal();
+      setGlobal({
+        ...global,
+        currentAccountId: OTHER_ACCOUNT_ID,
+        settings: { ...global.settings, byAccountId: { [OTHER_ACCOUNT_ID]: { dismissedHomeBannerIds: second } } },
+        accounts: { byId: { [OTHER_ACCOUNT_ID]: global.accounts!.byId[ACCOUNT_ID] } },
+        byAccountId: { [OTHER_ACCOUNT_ID]: global.byAccountId[ACCOUNT_ID] },
+      });
+      await jest.advanceTimersByTimeAsync(100);
+
+      const [taken, left] = to === 'card' ? [bannerRef, capsuleRef] : [capsuleRef, bannerRef];
+      expect(taken.current?.isConnected).toBe(true);
+      expect(left.current).toBeUndefined();
+    });
+
+    it('starts with the capsule on a wallet whose banner was closed before', async () => {
+      await renderBanners([], { yearRecap: YEAR_RECAP, dismissedHomeBannerIds: ['year-recap-banner-2026'] });
+
+      expect(root.textContent).toBe('Your 2026 in Review');
+      expect(root.querySelector('[aria-label="Close"]')).toBeNull();
+    });
+
+    it('shows no capsule on a wallet without its year', async () => {
+      await renderBanners([], { dismissedHomeBannerIds: ['year-recap-banner-2026'] });
+
+      expect(root.textContent).toBe('');
+    });
+
+    it('takes no tap on the capsule while its stories load', async () => {
+      await renderBanners([], {
+        yearRecap: YEAR_RECAP, isYearRecapOpening: true, dismissedHomeBannerIds: ['year-recap-banner-2026'],
+      });
+
+      await clickBanner();
+
       expect(onYearRecapOpen).not.toHaveBeenCalled();
     });
 
@@ -147,165 +194,42 @@ describe('HomeBanners', () => {
 
     it('ignores a tap after an account change before re-render', async () => {
       await renderBanners([], { yearRecap: YEAR_RECAP });
-      setGlobal({ ...getGlobal(), currentAccountId: '1-mainnet' });
+      setGlobal({ ...getGlobal(), currentAccountId: OTHER_ACCOUNT_ID });
 
       await clickBanner();
 
       expect(onYearRecapOpen).not.toHaveBeenCalled();
     });
 
-    it('opens its stories by itself once the year is counted, and once only', async () => {
-      mockIsInBackground = false;
-      noteShownOnOpen();
+    it('opens its stories by a tap alone, with the app unlocked and in front and nothing over Home', async () => {
+      window.dispatchEvent(new Event('focus'));
 
       await renderBanners([], { yearRecap: YEAR_RECAP });
-      expect(onYearRecapOpen).toHaveBeenCalledTimes(1);
-      expect(onYearRecapOpen).toHaveBeenCalledWith(true);
-
-      await lockAndUnlock();
-      await jest.advanceTimersByTimeAsync(2000);
-
-      expect(onYearRecapOpen).toHaveBeenCalledTimes(1);
-    });
-
-    it('tries to open its stories again when they did not open', async () => {
-      mockIsInBackground = false;
-
-      await renderBanners([], { yearRecap: YEAR_RECAP });
-      expect(onYearRecapOpen).toHaveBeenCalledTimes(1);
-
-      await jest.advanceTimersByTimeAsync(500);
-
-      expect(onYearRecapOpen).toHaveBeenCalledTimes(2);
-    });
-
-    it('waits with its stories while another screen is in front of Home', async () => {
-      mockIsInBackground = false;
-      noteShownOnOpen();
-
-      await renderBanners([], { yearRecap: YEAR_RECAP, isUnderAnotherScreen: true });
-      await jest.advanceTimersByTimeAsync(1000);
+      await jest.advanceTimersByTimeAsync(60_000);
       expect(root.textContent).toContain('Your 2026 in Review');
       expect(onYearRecapOpen).not.toHaveBeenCalled();
 
-      await renderBanners([], { yearRecap: YEAR_RECAP });
+      await clickBanner();
 
       expect(onYearRecapOpen).toHaveBeenCalledTimes(1);
-    });
-
-    it('does not open its stories by itself while they load', async () => {
-      mockIsInBackground = false;
-
-      await renderBanners([], { yearRecap: YEAR_RECAP, isYearRecapOpening: true });
-      await jest.advanceTimersByTimeAsync(1000);
-
-      expect(onYearRecapOpen).not.toHaveBeenCalled();
-    });
-
-    it('waits with its stories until the app is unlocked', async () => {
-      mockIsInBackground = false;
-      noteShownOnOpen();
-
-      await renderBanners([], { yearRecap: YEAR_RECAP, isAppLockActive: true });
-      await jest.advanceTimersByTimeAsync(1000);
-      expect(root.textContent).toContain('Your 2026 in Review');
-      expect(onYearRecapOpen).not.toHaveBeenCalled();
-
-      setGlobal({ ...getGlobal(), isAppLockActive: false });
-      await jest.advanceTimersByTimeAsync(500);
-
-      expect(onYearRecapOpen).toHaveBeenCalledTimes(1);
-    });
-
-    it('opens its stories when the app comes back to the screen', async () => {
-      noteShownOnOpen();
-
-      await renderBanners([], { yearRecap: YEAR_RECAP });
-      await jest.advanceTimersByTimeAsync(1000);
-      expect(onYearRecapOpen).not.toHaveBeenCalled();
-
-      mockIsInBackground = false;
-      await jest.advanceTimersByTimeAsync(500);
-
-      expect(onYearRecapOpen).toHaveBeenCalledTimes(1);
-    });
-
-    it('opens its stories once the window over Home is closed', async () => {
-      mockIsInBackground = false;
-      mockIsModalOpen = true;
-      noteShownOnOpen();
-
-      await renderBanners([], { yearRecap: YEAR_RECAP });
-      await jest.advanceTimersByTimeAsync(1000);
-      expect(onYearRecapOpen).not.toHaveBeenCalled();
-
-      mockIsModalOpen = false;
-      await jest.advanceTimersByTimeAsync(500);
-
-      expect(onYearRecapOpen).toHaveBeenCalledTimes(1);
-    });
-
-    it('opens its stories once the menu over Home is closed', async () => {
-      mockIsInBackground = false;
-      mockIsMenuOpen = true;
-      noteShownOnOpen();
-
-      await renderBanners([], { yearRecap: YEAR_RECAP });
-      await jest.advanceTimersByTimeAsync(1000);
-      expect(onYearRecapOpen).not.toHaveBeenCalled();
-
-      mockIsMenuOpen = false;
-      await jest.advanceTimersByTimeAsync(500);
-
-      expect(onYearRecapOpen).toHaveBeenCalledTimes(1);
-    });
-
-    it('opens its stories once the search over Home is closed', async () => {
-      mockIsInBackground = false;
-      noteShownOnOpen();
-
-      await renderBanners([], { yearRecap: YEAR_RECAP, isSearchOpen: true });
-      await jest.advanceTimersByTimeAsync(1000);
-      expect(onYearRecapOpen).not.toHaveBeenCalled();
-
-      setGlobal({ ...getGlobal(), search: undefined });
-      await jest.advanceTimersByTimeAsync(500);
-
-      expect(onYearRecapOpen).toHaveBeenCalledTimes(1);
-    });
-
-    it('stays under its open stories though the wallet is noted as shown, and goes with them', async () => {
-      const settings = { dismissedHomeBannerIds: ['year-recap-2026'] };
-
-      await renderBanners([NEWS], { yearRecap: YEAR_RECAP, settings, shownYearRecapYear: 2026 });
-      expect(root.textContent).toContain('Your 2026 in Review');
-      expect(onYearRecapOpen).not.toHaveBeenCalled();
-
-      await renderBanners([NEWS], { yearRecap: YEAR_RECAP, settings });
-      expect(root.textContent).not.toContain('Your 2026 in Review');
-      expect(root.textContent).toContain('Read');
     });
   });
 
   async function renderBanners(home: ApiInfoBannerPromotion[], {
-    isNftBuyingDisabled = false, yearRecap, isYearRecapOpening = false, isAppLockActive, settings, shownYearRecapYear,
-    isUnderAnotherScreen = false, isSearchOpen = false,
+    isNftBuyingDisabled = false, yearRecap, isYearRecapOpening = false, dismissedHomeBannerIds,
+    bannerRef = { current: undefined }, capsuleRef = { current: undefined },
   }: {
     isNftBuyingDisabled?: boolean;
     yearRecap?: ApiYearRecap;
-    isUnderAnotherScreen?: boolean;
-    isSearchOpen?: boolean;
     isYearRecapOpening?: boolean;
-    isAppLockActive?: boolean;
-    settings?: { dismissedHomeBannerIds: string[] };
-    shownYearRecapYear?: number;
+    dismissedHomeBannerIds?: string[];
+    bannerRef?: ElementRef<HTMLDivElement>;
+    capsuleRef?: ElementRef<HTMLDivElement>;
   } = {}) {
     setGlobal({
       ...INITIAL_STATE,
       currentAccountId: ACCOUNT_ID,
-      isAppLockActive,
-      search: isSearchOpen ? { isOpen: true } as GlobalState['search'] : undefined,
-      settings: { ...INITIAL_STATE.settings, byAccountId: settings ? { [ACCOUNT_ID]: settings } : {} },
+      settings: { ...INITIAL_STATE.settings, byAccountId: { [ACCOUNT_ID]: { dismissedHomeBannerIds } } },
       restrictions: { ...INITIAL_STATE.restrictions, isNftBuyingDisabled },
       accounts: { byId: { [ACCOUNT_ID]: { type: 'mnemonic', byChain: { ton: { address: 'EQ-account' } } } } },
       byAccountId: { [ACCOUNT_ID]: {
@@ -318,10 +242,9 @@ describe('HomeBanners', () => {
     });
     TeactDOM.render(
       <HomeBanners
-        isActive={!isUnderAnotherScreen}
-        yearRecapBannerRef={{ current: undefined } as ElementRef<HTMLDivElement>}
+        yearRecapBannerRef={bannerRef}
+        yearRecapCapsuleRef={capsuleRef}
         isYearRecapOpening={isYearRecapOpening}
-        shownYearRecapYear={shownYearRecapYear}
         onYearRecapOpen={onYearRecapOpen}
         onHeightChange={jest.fn()}
       />,
@@ -332,20 +255,6 @@ describe('HomeBanners', () => {
 
   async function clickBanner() {
     root.querySelector('button')!.click();
-    await jest.advanceTimersByTimeAsync(100);
-  }
-
-  /** The stories note the wallet as shown as they open */
-  function noteShownOnOpen() {
-    onYearRecapOpen.mockImplementation(() => {
-      getActions().dismissHomeBanner({ accountId: ACCOUNT_ID, id: 'year-recap-2026' });
-    });
-  }
-
-  async function lockAndUnlock() {
-    setGlobal({ ...getGlobal(), isAppLockActive: true });
-    await jest.advanceTimersByTimeAsync(100);
-    setGlobal({ ...getGlobal(), isAppLockActive: false });
     await jest.advanceTimersByTimeAsync(100);
   }
 });

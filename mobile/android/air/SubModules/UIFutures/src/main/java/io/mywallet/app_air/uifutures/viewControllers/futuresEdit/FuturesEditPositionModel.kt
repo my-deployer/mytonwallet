@@ -5,16 +5,20 @@ import io.mywallet.app_air.uicomponents.helpers.toFuturesMinimumString
 import io.mywallet.app_air.uicomponents.helpers.toFuturesMoneyString
 import io.mywallet.app_air.uifutures.viewControllers.demo.PerpsSampleAccount
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toCoinAmountString
+import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toFuturesTokenEstimate
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.FuturesAmountModel
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.FuturesFundsHint
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.FuturesOrderPrefill
+import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.FuturesPaymentFee
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.getFuturesHyperliquidBalance
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.getFuturesWalletBalance
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.toFuturesDollars
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.toFuturesInput
+import io.mywallet.app_air.uifutures.viewControllers.futuresRoute.isCross
 import io.mywallet.app_air.uiswap.screens.tokenTrade.TokenTradeAmountInput
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletcore.models.MToken
+import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsDepositAsset
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsDraftRequest
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsNativePosition
@@ -27,7 +31,10 @@ import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_MARGIN
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_MARGIN_REMOVAL
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_REDUCE
 import io.mywallet.app_air.walletcore.moshi.PERPS_UNIT_CURRENCY
+import io.mywallet.app_air.walletcore.stores.AccountStore
+import io.mywallet.app_air.walletcore.stores.BalanceStore
 import io.mywallet.app_air.walletcore.stores.PerpsStore
+import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.RoundingMode
@@ -51,25 +58,47 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
             }
         }
 
-    fun refreshPosition(current: MApiPerpsNativePosition) {
+    /**
+     * Rises once the position no longer fits the quotes asked before. A quote answered under another revision is ignored.
+     */
+    var positionRevision = 0
+        private set
+
+    // The margin the quotes of this revision count from
+    private var quotedCollateral = position.collateral.toBigDecimal()
+
+    /** Returns whether the quotes asked before no longer fit, so another has to be asked at once */
+    fun refreshPosition(current: MApiPerpsNativePosition): Boolean {
         val changed = position.side != current.side || position.size != current.size ||
             position.leverage != current.leverage ||
             position.raw.entryPx != current.raw.entryPx
-        val baselineChanged = position.collateral.toBigDecimal()
-            .compareTo(current.collateral.toBigDecimal()) != 0
+        val collateral = current.collateral.toBigDecimal()
+        val baselineChanged = position.collateral.toBigDecimal().compareTo(collateral) != 0
+        // The margin of a cross position moves with the price, and that of an isolated one by its rounding
+        val isOutdated = changed || (
+            !current.isCross && (collateral - quotedCollateral).abs() >= QUOTED_COLLATERAL_STEP
+            )
+        if (isOutdated) {
+            positionRevision++
+            quotedCollateral = collateral
+        }
         val shouldReset = changed || !isChanged || (isMargin && baselineChanged)
-        if (changed || baselineChanged) {
+        if (isOutdated || baselineChanged) {
             // The same target can reverse the transfer after a margin change on another device
             if (isChanged && (isMargin || !changed)) hasStaleMargin = true
-            estimate = null
-            estimateDraft = null
+            // A routed quote that still fits stays until its own refresh
+            if (isOutdated || !isPaidThroughRoute) {
+                estimate = null
+                estimateDraft = null
+            }
         }
         position = current
         if (shouldReset) {
             resetToCurrent()
-        } else {
+        } else if (!isPaidThroughRoute) {
             revalueCoins()
         }
+        return isOutdated
     }
 
     /** The coins of the current amount follow each price, as the amount itself doesn't change. */
@@ -101,6 +130,7 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
     fun selectMargin(enabled: Boolean) {
         if (isMargin == enabled) return
         isMargin = enabled
+        replaceRouteForTab()
         if (enabled && hasStaleMargin) resetToCurrent()
         estimate = null
         estimateDraft = null
@@ -122,8 +152,11 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
     private var currencyInput: Pair<BigDecimal?, TokenTradeAmountInput>? = null
     override var isFundedFromBalance = false
         private set
-    override var depositAssets: List<MApiPerpsDepositAsset> = emptyList()
-        private set
+    private var catalogue: List<MApiPerpsDepositAsset> = emptyList()
+
+    // The margin of a position takes no token that has to be swapped first
+    override val depositAssets: List<MApiPerpsDepositAsset>
+        get() = if (isMargin) catalogue.filterNot { it.isRoute } else catalogue
     override var selectedDeposit: MApiPerpsDepositAsset? = null
         private set
 
@@ -331,12 +364,45 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
             val quote = currentEstimate?.takeIf { !isRemovalOverLimit } ?: return null
             if (isMargin && !isIncrease) return quote.paymentAmount.toDoubleOrNull()
             return if (isIncrease) {
-                payingDeposit?.let { quote.swapDeposit?.amountIn?.toDoubleOrNull() }
+                payingDeposit?.let {
+                    (quote.route?.amountIn ?: quote.swapDeposit?.amountIn)?.toDoubleOrNull()
+                }
                     ?: quote.chargedAmount.toDoubleOrNull()
             } else {
                 quote.estimatedReceiveAmount?.toDoubleOrNull()
             }
         }
+
+    override val isPaidThroughRoute: Boolean
+        get() = payingDeposit?.isRoute == true
+
+    /** An increase paid through a route pays the network fee of its swap beside the token */
+    override val paymentFee: FuturesPaymentFee?
+        get() {
+            val quote = currentEstimate?.takeIf { isIncrease } ?: return null
+            val chain = quote.swapDeposit?.blockchain ?: return null
+            val fee = quote.route?.networkFee(chain) ?: return null
+            val token = MBlockchain.valueOfOrNull(chain)
+                ?.let { TokenStore.getToken(it.nativeTokenId) } ?: return null
+            val balance = BalanceStore.getBalances(accountId)
+                ?.let { BigDecimal(it[token.tokenId] ?: BigInteger.ZERO, token.decimals) }
+            val isInsufficient =
+                currentResult?.errorDetails?.optString("feeTokenId") == token.tokenId ||
+                    (balance != null && balance < (fee.toBigDecimalOrNull() ?: return null))
+            return FuturesPaymentFee(
+                fee.toFuturesTokenEstimate(token.symbol),
+                token.symbol,
+                isInsufficient,
+                token.tokenId.takeIf {
+                    isInsufficient && AccountStore.accountById(accountId)?.supportsSwap == true &&
+                        TokenStore.swapAssetsMap?.containsKey(it) == true
+                }
+            )
+        }
+
+    // A route spends the token itself for the dollars it adds, so the wallet has to hold it
+    private val routeShortfall: FuturesQuoteResult?
+        get() = currentEstimate?.takeIf { isIncrease }?.routeShortfall(accountId)
 
     override val shouldRoundPaymentToCents: Boolean
         get() = !isMargin && !isIncrease
@@ -379,12 +445,13 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
 
     override val canSelectFunding: Boolean
         get() = shouldShowFundingSource && (
-            isFundedFromBalance || depositAssets.isNotEmpty() || selectedDeposit != null ||
+            isFundedFromBalance || catalogue.isNotEmpty() || selectedDeposit != null ||
                 hyperliquidBalance != null
             )
 
     override fun selectFunding(isFromBalance: Boolean) {
         hasChosenFunding = true
+        routeOfSizeTab = null
         if (selectedDeposit == null && isFromBalance == isFundedFromBalance) return
         if (isFromBalance && !canSelectFunding) return
         isFundedFromBalance = isFromBalance
@@ -392,7 +459,9 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
     }
 
     override fun setDepositAssets(assets: List<MApiPerpsDepositAsset>) {
-        depositAssets = assets
+        catalogue = assets
+        selectedDeposit = selectedDeposit?.withRoutePriceOf(assets)
+        routeOfSizeTab = routeOfSizeTab?.withRoutePriceOf(assets)
         hasReadCatalogue = true
         preselectFunding()
     }
@@ -441,10 +510,29 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
     }
 
     private fun findLargestSource(usdc: FuturesUsdc): FuturesFundingSource {
-        val isBalance = usdc.balance.signum() > 0 && usdc.balance >= usdc.wallet
-        val largest = FuturesFundingSource(usdc.balance.max(usdc.wallet), isFromBalance = isBalance)
-        val deposit = depositAssets.findLargerThanUsdc(accountId, largest.value) ?: return largest
-        return FuturesFundingSource(deposit.valueUsd(accountId), deposit)
+        val sources = depositAssets.largestSources(accountId)
+        return findLargestFundingSource(usdc, sources.direct, sources.routed, requiredMargin)
+    }
+
+    // The token the size tab pays with, which the margin tab doesn't take
+    private var routeOfSizeTab: MApiPerpsDepositAsset? = null
+
+    private fun replaceRouteForTab() {
+        val route = selectedDeposit?.takeIf { it.isRoute } ?: routeOfSizeTab
+        if (isMargin && route != null) {
+            routeOfSizeTab = route
+            payFrom(
+                findLargestSource(
+                    FuturesUsdc(
+                        hyperliquidBalance ?: BigDecimal.ZERO,
+                        walletBalance ?: BigDecimal.ZERO
+                    )
+                )
+            )
+        } else if (route != null) {
+            routeOfSizeTab = null
+            payFrom(FuturesFundingSource(route.valueUsd(accountId), route))
+        }
     }
 
     private fun payFrom(source: FuturesFundingSource) {
@@ -457,10 +545,18 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
 
     /** Fills the form in as a retried order asked: the margin to come to and the token it paid with */
     fun prefill(prefill: FuturesOrderPrefill) {
-        setTarget(
-            BigDecimal.valueOf(prefill.margin).setScale(USD_DECIMALS, RoundingMode.DOWN)
-        )
+        prefill.margin?.let {
+            setTarget(BigDecimal.valueOf(it).setScale(USD_DECIMALS, RoundingMode.DOWN))
+        }
         prefilledDepositTokenId = prefill.depositTokenId
+        if (prefill.isFromBalance) {
+            hasChosenFunding = true
+            isFundedFromBalance = true
+        }
+        prefill.deposit?.let {
+            hasChosenFunding = true
+            selectedDeposit = it
+        }
     }
 
     /** Fills in the margin of a stopped change, whose funds are already on the Futures balance */
@@ -474,6 +570,7 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
 
     override fun selectDeposit(asset: MApiPerpsDepositAsset) {
         hasChosenFunding = true
+        routeOfSizeTab = null
         if (!canSelectFunding || selectedDeposit?.tokenId == asset.tokenId) return
         selectedDeposit = asset
         isFundedFromBalance = false
@@ -515,6 +612,7 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
 
     override val canReview: Boolean
         get() = isChanged && currentEstimate != null && reviewBlocker == null &&
+            routeShortfall == null && paymentFee?.isInsufficient != true &&
             (!isMargin || marginError == null)
 
     override val fundsHint: FuturesFundsHint?
@@ -540,16 +638,22 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
                 else -> marginError?.let { futuresErrorText(it, currentResult?.errorDetails) }
             }
         } else {
-            currentResult?.error?.takeIf { fundsHint == null }?.let {
-                futuresErrorText(it, currentResult?.errorDetails, ::minimumText)
+            val result = routeShortfall ?: currentResult
+            result?.error?.takeIf {
+                fundsHint == null && paymentFee?.isInsufficient != true
+            }?.let {
+                futuresErrorText(it, result.errorDetails, ::minimumText)
             }
         }
 
     override val quoteErrorBuyToken: MToken?
-        get() = currentResult?.getDepositBuyToken(selectedDeposit, accountId)
+        get() = (routeShortfall ?: currentResult)?.getDepositBuyToken(selectedDeposit, accountId)
 
-    internal val hasDepositShortfall: Boolean
-        get() = currentResult?.isDepositShortfall == true
+    override val isHeldByFunds: Boolean
+        get() = estimate?.funding != null || hasDepositShortfall
+
+    private val hasDepositShortfall: Boolean
+        get() = (routeShortfall ?: currentResult)?.isDepositShortfall == true
 
     override fun userEditedInput(input: TokenTradeAmountInput) {
         hasStaleMargin = false
@@ -580,8 +684,12 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
         input = restored ?: targetInput()
     }
 
-    fun setEstimate(draft: MApiPerpsDraftRequest, estimate: FuturesQuoteResult) {
-        if (draft != this.draft) return
+    fun setEstimate(
+        draft: MApiPerpsDraftRequest,
+        estimate: FuturesQuoteResult,
+        revision: Int = positionRevision
+    ) {
+        if (draft != this.draft || revision != positionRevision) return
         estimateDraft = draft
         this.estimate = if (isMargin && estimate.quote != null &&
             !estimate.quote.matchesMarginTarget(accountId, position, target, draft)
@@ -629,5 +737,6 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
     private companion object {
         const val USD_DECIMALS = 2
         const val COIN_DECIMALS = 8
+        val QUOTED_COLLATERAL_STEP = BigDecimal("0.01")
     }
 }

@@ -35,6 +35,13 @@ object PerpsDemo {
             field = value
         }
 
+    /** The sample Futures account takes USDT on TON through a route, as a wallet without a direct deposit does */
+    var isDepositRouted = false
+        set(value) {
+            if (!DEBUG_MODE) return
+            field = value
+        }
+
     /** A review's quote expires 5 s after it arrives, so the review asks for a new one soon */
     var shouldExpireQuotesSoon = false
         set(value) {

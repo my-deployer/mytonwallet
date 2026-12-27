@@ -41,9 +41,18 @@ export interface ApiFuturesRouteOrderRequest {
    * of the quote). The order is not sent for less, and the operation stops with the native coin in the wallet.
    */
   minAmount?: string;
+  /** The size of the order at that least deposit (`route.minimum.orderSize`), which the order book must fill */
+  orderSize?: string;
+  /** For an increase, `previousCollateral` of the quote. The swap does not start once the position has less */
+  previousCollateral?: string;
+  /**
+   * For an increase, `previousSize` of the quote, or the size at the start when omitted. The review counts it in the least
+   * position it shows, so the order is not sent once the position is smaller
+   */
+  previousSize?: string;
   /** The price of the market the review showed. The order opens only while the price is within the review tolerance */
   price: string;
-  /** How far the order may fill from the price it is built at, as a fraction of it */
+  /** How far against the user the order may fill from `price`, as a fraction of it */
   slippage?: number;
 }
 

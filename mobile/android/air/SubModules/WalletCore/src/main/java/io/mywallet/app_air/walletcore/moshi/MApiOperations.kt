@@ -94,7 +94,9 @@ data class MApiOperation(
         data class Result(
             val orderId: Long? = null,
             /** Filled less than it asked for, so its trade alone tells what it did */
-            val isPartialFill: Boolean = false
+            val isPartialFill: Boolean = false,
+            /** In units of the asset */
+            val filledSize: String? = null
         )
 
         @JsonClass(generateAdapter = true)

@@ -3,10 +3,12 @@ package io.mywallet.app_air.uifutures.viewControllers.operations
 import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
 import io.mywallet.app_air.walletcore.TONCOIN_TOKEN_ID
 import io.mywallet.app_air.walletcore.TON_USDT_TOKEN_ID
+import io.mywallet.app_air.walletcore.moshi.MApiFuturesRouteOrderRequest
 import io.mywallet.app_air.walletcore.moshi.MApiOperation
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsNativePosition
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
+import io.mywallet.app_air.walletcore.moshi.OPERATION_KIND_FUTURES_ROUTE_ORDER
 import io.mywallet.app_air.walletcore.moshi.OPERATION_KIND_PERPS_ORDER
 import io.mywallet.app_air.walletcore.moshi.OPERATION_KIND_SWAP_ROUTE
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_CLOSE
@@ -276,6 +278,15 @@ object OperationSamples {
             "Run a Futures order on the latest transfer that stops" to {
                 runPerpsOrderOnLatestTransfer(isFailing = true)
             },
+            "Follow a Futures order paid through a route" to {
+                playFuturesRouteOrder(FuturesRouteEnd.COMPLETED)
+            },
+            "Futures order through a route that waits for confirmation" to {
+                playFuturesRouteOrder(FuturesRouteEnd.NEEDS_CONFIRMATION)
+            },
+            "Futures order through a route that stops after its swap" to {
+                playFuturesRouteOrder(FuturesRouteEnd.STOPPED)
+            },
             "Follow a swap route" to { playSwapRoute(SwapRouteEnd.COMPLETED) },
             "Swap route that waits for confirmation" to {
                 playSwapRoute(SwapRouteEnd.NEEDS_CONFIRMATION)
@@ -344,6 +355,86 @@ object OperationSamples {
                 )
             }
         }
+    }
+
+    /** How a sample Futures order paid through a route ends */
+    enum class FuturesRouteEnd { COMPLETED, NEEDS_CONFIRMATION, STOPPED }
+
+    /**
+     * Runs a Futures order paid with USDT on TON through TON, a step every few seconds: it completes, waits for the user
+     * before its deposit, or stops there with TON in the wallet. Returns its first state.
+     */
+    fun playFuturesRouteOrder(
+        end: FuturesRouteEnd,
+        order: MApiFuturesRouteOrderRequest? = null,
+        fromAmount: String = "50"
+    ): MApiOperation? {
+        val accountId = AccountStore.activeAccountId ?: return null
+        val assetId = order?.assetId
+            ?: (PerpsStore.assetsByCoin["BTC"] ?: PerpsStore.assetsById.values.firstOrNull())?.id
+            ?: return null
+        val id = makeId()
+        val createdAt = System.currentTimeMillis()
+        val states = listOf(
+            SampleState("running", listOf("running", "pending", "pending"))
+        ) + when (end) {
+            FuturesRouteEnd.COMPLETED -> listOf(
+                SampleState("running", listOf("done", "running", "pending")),
+                SampleState("running", listOf("done", "done", "running")),
+                SampleState("completed", listOf("done", "done", "done"))
+            )
+
+            FuturesRouteEnd.NEEDS_CONFIRMATION -> listOf(
+                SampleState("needsAuthorization", listOf("done", "pending", "pending"))
+            )
+
+            FuturesRouteEnd.STOPPED -> listOf(
+                SampleState("needsAttention", listOf("done", "failed", "pending"), "price_moved")
+            )
+        }
+        val operations = states.map { state ->
+            val isSwapped = state.steps.first() == "done"
+            MApiOperation(
+                id = id,
+                kind = OPERATION_KIND_FUTURES_ROUTE_ORDER,
+                accountId = accountId,
+                state = state.state,
+                steps = listOf("swap", "deposit", "trade").zip(state.steps)
+                    .map { (step, stepState) -> MApiOperation.Step(step, stepState) },
+                createdAt = createdAt,
+                updatedAt = createdAt,
+                error = state.error?.let { MApiOperation.Failure(it, it) },
+                fields = mapOf(
+                    "route" to mapOf(
+                        "from" to mapOf("tokenId" to TON_USDT_TOKEN_ID, "symbol" to "USDT"),
+                        "to" to mapOf("tokenId" to TONCOIN_TOKEN_ID, "symbol" to "TON"),
+                        "fromAmount" to fromAmount,
+                        "toAmount" to "16.4",
+                        "toMinAmount" to "16.1"
+                    ) + (if (isSwapped) mapOf("receivedAmount" to "16.38") else emptyMap()),
+                    "order" to mapOf(
+                        "kind" to (order?.kind ?: PERPS_QUOTE_OPEN),
+                        "assetId" to assetId,
+                        "side" to if (order?.side == MApiPerpsSide.SHORT) "short" else "long",
+                        "leverage" to (order?.leverage ?: 5).toDouble()
+                    ) + (
+                        if (isSwapped) {
+                            mapOf("fromAmount" to "16.2", "amount" to "48.5")
+                        } else {
+                            emptyMap()
+                        }
+                        )
+                )
+            )
+        }
+        publish(operations.first())
+        step {
+            for (operation in operations.drop(1)) {
+                delay(STEP_DELAY_MS)
+                publish(operation.copy(updatedAt = System.currentTimeMillis()))
+            }
+        }
+        return operations.first()
     }
 
     /** How a sample swap route ends */

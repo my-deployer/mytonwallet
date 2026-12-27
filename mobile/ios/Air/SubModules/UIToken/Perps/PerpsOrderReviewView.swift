@@ -19,7 +19,8 @@ struct PerpsOrderReviewView: View {
                 PerpsPositionSummaryView(token: state.data.token, direction: state.data.direction,
                                          leverage: state.data.leverage, margin: state.data.margin, amountText: state.data.marginPayment,
                                          previousMargin: state.data.mode.previous?.margin,
-                                         showsPlus: state.data.mode.operation == .close, amountTone: state.data.summaryTone,
+                                         showsPlus: state.data.mode.operation == .close, isLeast: state.data.isLeastMargin,
+                                         amountTone: state.data.summaryTone,
                                          accessibilityPrefix: "futures_review")
                 switch state.data.status {
                 case .positionChanged:
@@ -61,9 +62,13 @@ struct PerpsOrderReviewView: View {
                     PerpsPositionMetricsView(tokenName: state.data.token.name, positionSize: state.data.positionSize,
                                              price: state.data.price, liquidationPriceRow: liquidationPriceRow,
                                              paymentAmount: state.data.paymentAmount, networkFee: state.data.networkFee,
-                                             budgetBreakdown: state.data.budgetBreakdown, previous: state.data.mode.previous,
+                                             route: state.data.route, budgetBreakdown: state.data.budgetBreakdown, previous: state.data.mode.previous,
                                              paymentTitle: lang(state.data.mode.operation == .reduce ? "You Receive" : "You Pay"),
                                              paymentHint: state.data.paymentHint, slippage: slippagePicker)
+                    if let route = state.data.route {
+                        TradeNoticeView(title: "", message: route.notice, isWarning: false)
+                            .accessibilityIdentifier("futures_review_route")
+                    }
                     riskNotice
                     if let accountNotice = state.data.accountNotice {
                         TradeNoticeView(title: "", message: accountNotice, isWarning: false)

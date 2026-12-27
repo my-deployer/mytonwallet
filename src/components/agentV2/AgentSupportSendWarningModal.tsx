@@ -5,18 +5,16 @@ import buildClassName from '../../util/buildClassName';
 import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
+import { useStateRef } from '../../hooks/useStateRef';
 
 import Button from '../ui/Button';
 import Modal from '../ui/Modal';
 
 import modalStyles from '../ui/Modal.module.scss';
 
-/**
- * What a message to support may give away: a recovery phrase or a private key in its text, or a phrase shown by its
- * pictures or videos
- */
+/** A message to support or a log file that may reveal private information */
 export interface AgentSupportSendWarning {
-  kind: 'secretPhrase' | 'privateKey' | 'media';
+  kind: 'secretPhrase' | 'privateKey' | 'media' | 'shareLogs' | 'downloadLogs';
   onConfirm: NoneToVoidFunction;
 }
 
@@ -36,6 +34,16 @@ const WARNING_TEXTS = {
     text: '$agent_support_media_warning',
     confirm: 'Send',
   },
+  shareLogs: {
+    title: '$agent_support_logs_requested',
+    text: '$agent_support_logs_explanation',
+    confirm: '$agent_support_logs_share',
+  },
+  downloadLogs: {
+    title: 'Export Logs',
+    text: '$agent_support_logs_explanation',
+    confirm: 'Download Logs',
+  },
 } as const;
 
 interface OwnProps {
@@ -48,12 +56,17 @@ function AgentSupportSendWarningModal({ warning, onClose }: OwnProps) {
   const lang = useLang();
   const shownWarning = useCurrentOrPrev(warning);
   const texts = WARNING_TEXTS[shownWarning?.kind ?? 'media'];
-  // Sending a secret is the dangerous choice; pictures and videos are what support usually needs
-  const isDestructive = shownWarning !== undefined && shownWarning.kind !== 'media';
+  const isDestructive = shownWarning?.kind === 'secretPhrase' || shownWarning?.kind === 'privateKey';
 
-  const handleConfirm = useLastCallback(() => {
+  const pendingRef = useStateRef(warning);
+  const handleClose = useLastCallback(() => {
+    pendingRef.current = undefined;
     onClose();
-    warning?.onConfirm();
+  });
+  const handleConfirm = useLastCallback(() => {
+    const pending = pendingRef.current;
+    handleClose();
+    pending?.onConfirm();
   });
 
   return (
@@ -61,13 +74,13 @@ function AgentSupportSendWarningModal({ warning, onClose }: OwnProps) {
       isOpen={Boolean(warning)}
       isCompact
       title={lang(texts.title)}
-      onClose={onClose}
+      onClose={handleClose}
     >
       <p className={buildClassName(modalStyles.text, modalStyles.text_centered)}>
         {lang(texts.text)}
       </p>
       <div className={buildClassName(modalStyles.buttons, modalStyles.buttonsNoExtraSpace)}>
-        <Button className={modalStyles.button} onClick={onClose}>{lang('Cancel')}</Button>
+        <Button className={modalStyles.button} onClick={handleClose}>{lang('Cancel')}</Button>
         <Button isPrimary isDestructive={isDestructive} className={modalStyles.button} onClick={handleConfirm}>
           {lang(texts.confirm)}
         </Button>

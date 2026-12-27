@@ -6,9 +6,11 @@ import io.mywallet.app_air.uicomponents.base.WWindow
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.FuturesOperationActions
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.FuturesOperationFlows
 import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.FuturesPositionVC
+import io.mywallet.app_air.uifutures.viewControllers.futuresRoute.FuturesRouteOrderFlows
 import io.mywallet.app_air.uifutures.viewControllers.swapRoute.SwapRouteFlows
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.moshi.MApiOperation
+import io.mywallet.app_air.walletcore.moshi.OPERATION_KIND_FUTURES_ROUTE_ORDER
 import io.mywallet.app_air.walletcore.moshi.OPERATION_KIND_SWAP_ROUTE
 import io.mywallet.app_air.walletcore.moshi.OPERATION_NEEDS_AUTHORIZATION
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_WITHDRAW
@@ -47,6 +49,8 @@ object OperationsRouter {
             FuturesOperationFlows.showOperation(screen, operation)
         } else if (operation.kind == OPERATION_KIND_SWAP_ROUTE) {
             SwapRouteFlows.showOperation(screen, operation)
+        } else if (operation.kind == OPERATION_KIND_FUTURES_ROUTE_ORDER) {
+            FuturesRouteOrderFlows.showOperation(screen, operation)
         } else {
             OperationKindAddon.of(operation)?.showOperation(screen, operation)
         }
@@ -73,6 +77,10 @@ object OperationsRouter {
         if (OperationDisplayAdapter.isOutcomeUnknown(operation)) return
         if (operation.kind == OPERATION_KIND_SWAP_ROUTE) {
             SwapRouteFlows.retry(screen, operation)
+            return
+        }
+        if (operation.kind == OPERATION_KIND_FUTURES_ROUTE_ORDER) {
+            FuturesRouteOrderFlows.retry(screen, operation)
             return
         }
         val order = operation.order
@@ -139,6 +147,8 @@ object OperationsRouter {
             FuturesOperationFlows.continueOperation(screen, operation)
         } else if (operation.kind == OPERATION_KIND_SWAP_ROUTE) {
             SwapRouteFlows.continueOperation(screen, operation)
+        } else if (operation.kind == OPERATION_KIND_FUTURES_ROUTE_ORDER) {
+            FuturesRouteOrderFlows.continueOperation(screen, operation)
         } else {
             OperationKindAddon.of(operation)?.continueOperation(screen, operation)
         }

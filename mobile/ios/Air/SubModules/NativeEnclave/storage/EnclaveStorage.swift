@@ -12,12 +12,12 @@ final class EnclaveStorage {
 
     private static let keychainService = WalletKeychain.enclaveStorageService
 
-    private let enclaveVersionKey = "state:enclave_version"
-    private let passcodeCredentialKey = "auth:passcode_credential"
+    private let enclaveVersionKey = WalletKeychain.versionAccount
+    private let passcodeCredentialKey = WalletKeychain.credentialAccount
     private let legacyPasscodeSaltKey = "auth:salt"
-    private let biometricMasterKeyKey = "master_key:biometric"
+    private let biometricMasterKeyKey = WalletKeychain.biometricMasterKeyAccount
     private let masterKeyPrefix = "master_key:"
-    private let secretPrefix = "secret#"
+    private let secretPrefix = WalletKeychain.secretPrefix
 
     func storeCurrentVersion() throws {
         try KeychainStore.setString(

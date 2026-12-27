@@ -218,15 +218,6 @@ abstract class BaseTabsVC(context: Context) :
     protected var searchOverlayNav: WNavigationController? = null
 
     /**
-     * Whether the search stands over the tabs: its screen is up, or its field has the focus that brings it. The screen
-     * is a layer of this container and no screen of the window, so the tabs under it are not told. Reading it changes
-     * nothing.
-     */
-    internal val isSearchOverTabs: Boolean
-        get() = !searchOverlayNav?.viewControllers.isNullOrEmpty() ||
-            toolbarSearchField.editText.hasFocus()
-
-    /**
      * Attaches the layer on first use. It stays transparent until [revealSearchOverlay], so a caller
      * that ends up not pushing anything leaves the chrome untouched.
      */

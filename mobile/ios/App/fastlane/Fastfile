@@ -13,13 +13,6 @@ def env_value(name, fallback = nil)
   value.nil? || value.empty? ? fallback : value
 end
 
-# The wrapper around the lane hides fastlane's output, so the reason travels through this file.
-def report_listing_failure(error)
-  UI.error("Store listing was not applied: #{error.message}")
-  path = env_value('LISTING_FAILURE_FILE')
-  File.write(path, "#{error.class}: #{error.message}".gsub(/\s+/, ' ')[0, 300]) if path
-end
-
 # RC_NUMBER must be a bare integer; anything else (empty, or an API error body that slipped
 # through the workflow) is treated as absent so it can never reach the version name or notes.
 def rc_ordinal
@@ -178,6 +171,7 @@ end
 
 def archive_xcargs
   args = ['-skipMacroValidation', 'CRASHLYTICS_COLLECTION_ENABLED=YES']
+  args << 'IOS_MIGRATION_TELEMETRY=YES' if env_value('IOS_MIGRATION_TELEMETRY') == 'YES'
   if env_value('IOS_BUILD_CHANNEL') == 'preview'
     api_url = env_value('BRILLIANT_API_BASE_URL')
     UI.user_error!('BRILLIANT_API_BASE_URL is required for Preview widgets') unless api_url
@@ -339,6 +333,12 @@ def ensure_no_app_store_review_in_progress!
     "#{version.version_string} (#{state})"
   end.join(", ")
   UI.user_error!("Cannot start App Store release while another version is in review: #{details}")
+end
+
+def update_store_listing(version, directory, mode, changelog: nil)
+  require_relative 'store_listing'
+  app = StoreListing.request('finding the app') { Spaceship::ConnectAPI::App.find($app_identifier) }
+  StoreListing.update(app, version, directory, mode, changelog: changelog)
 end
 
 APP_REVIEW_NOTES_LIMIT = 4000
@@ -638,11 +638,9 @@ platform :ios do
   end
 
   lane :update_listing do
-    require_relative 'store_listing'
     mode = ENV.fetch('LISTING_MODE')
     UI.user_error!('Invalid iOS listing mode') unless %w[text all promotional_text].include?(mode)
-    app = Spaceship::ConnectAPI::App.find($app_identifier)
-    StoreListing.update(app, ENV.fetch('LISTING_TARGET'), ENV.fetch('STORE_LISTING_PATH'), mode)
+    update_store_listing(ENV.fetch('LISTING_TARGET'), ENV.fetch('STORE_LISTING_PATH'), mode)
   end
 
   lane :release do
@@ -693,16 +691,8 @@ platform :ios do
       changelog: changelog,
       platform: "ios"
     )
-    # A listing Apple refuses must not hold back the build: the version then ships with its live listing.
-    if listing
-      begin
-        require_relative 'store_listing'
-        app = Spaceship::ConnectAPI::App.find($app_identifier)
-        StoreListing.update(app, version, listing, 'all', changelog: changelog)
-      rescue StandardError => error
-        report_listing_failure(error)
-      end
-    end
+    # Listing writes take effect individually. Do not submit a partially updated version for review.
+    update_store_listing(version, listing, 'all', changelog: changelog) if listing
     append_review_notes!(version)
 
     upload_to_app_store(upload_options)

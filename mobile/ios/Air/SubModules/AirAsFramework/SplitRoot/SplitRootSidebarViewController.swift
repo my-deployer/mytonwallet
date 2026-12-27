@@ -43,9 +43,6 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
     }
 
     private let viewModel: SplitRootViewModel
-    /// Whether Home is the screen in front, which the split root tells. The sidebar stays beside every section, and the
-    /// stories of the year open by themselves beside Home only.
-    var isHomeInFront: @MainActor () -> Bool = { true }
     
     private let accountSelector = HomeAccountSelector(accountSource: .current, mode: .sidebar)
     private let accountSelectorGradientLeading = EdgeGradientView()
@@ -274,11 +271,9 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
         collectionView.verticalScrollIndicatorInsets.top = sidebarTopContentInset
         collectionView.delegate = self
 
-        let bannersRegistration = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, accountId in
+        let bannersRegistration = UICollectionView.CellRegistration<UICollectionViewCell, String> { cell, _, accountId in
             cell.contentConfiguration = UIHostingConfiguration {
-                HomeAccountBannersView(accountContext: AccountContext(accountId: accountId), isHomeInFront: { [weak self] in
-                    self?.isHomeInFront() ?? false
-                })
+                HomeAccountBannersView(accountContext: AccountContext(accountId: accountId))
             }
             .background { Color.clear }
             .margins(.all, 0)

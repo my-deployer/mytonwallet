@@ -1254,8 +1254,11 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
                 self.openAttachment(attachment, of: message, from: imageView)
             }
             cell.onOpenFile = { [weak self] attachment, rowView in
-                guard let self, let message = self.model.message(for: itemID) else { return }
-                self.shareAttachmentFile(attachment, of: message, from: rowView)
+                self?.confirmSharingLogs(title: lang("Export Logs")) { [weak self, weak rowView] in
+                    guard let self, let rowView, let message = self.model.message(for: itemID),
+                          let file = message.attachments.first(where: { $0.id == attachment.id }) else { return }
+                    self.shareAttachmentFile(file, of: message, from: rowView)
+                }
             }
             cell.onCancelUpload = { [weak self] in
                 (self?.model as? AgentV2Model)?.discardAttachmentMessage(itemID)
@@ -1286,7 +1289,9 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
                 self.dictationController.cancel()
                 self.model.performControl(messageID: message.id, controlID: controlID)
             }, onShareLogs: { [weak self] in
-                self?.shareSupportLogs()
+                self?.confirmSharingLogs(title: lang("$agent_support_logs_requested")) { [weak self] in
+                    self?.shareSupportLogs()
+                }
             }, onRateSupport: { [weak self] value in
                 self?.chatActions.rateSupport(value)
             })

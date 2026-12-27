@@ -33,16 +33,37 @@ internal fun getYearRecapYear(
     }
 }
 
-private fun getBannerId(year: Int) = "year-recap-$year"
+/** What Home shows of a recap: the banner, or the capsule that stays in its place once the user closes it. */
+internal enum class YearRecapInvitation { BANNER, CAPSULE }
+
+/**
+ * A wallet without swaps and transfers this year is not invited to its stories, and none is once the season is over,
+ * when there is no [year] to look back on.
+ */
+internal fun getYearRecapInvitation(
+    recap: ApiYearRecap?,
+    year: Int?,
+    closedBannerIds: Set<String>
+): YearRecapInvitation? = when {
+    recap == null || recap.year != year -> null
+    recap.swapCount + recap.sentCount + recap.receivedCount == 0 -> null
+    getBannerId(recap.year) in closedBannerIds -> YearRecapInvitation.CAPSULE
+    else -> YearRecapInvitation.BANNER
+}
+
+/** The wallet keeps the id with the banners the user has closed in it. */
+private fun getBannerId(year: Int) = "year-recap-banner-$year"
+
+private fun getTitle(recap: ApiYearRecap) = LocaleController.getStringWithKeyValues(
+    "\$year_recap_banner_title",
+    listOf("%year%" to recap.year.toString())
+)
 
 internal fun buildYearRecapBanner(recap: ApiYearRecap) = ApiPromotion(
     id = getBannerId(recap.year),
     kind = "infoBanner",
     infoBanner = ApiPromotion.InfoBanner(
-        title = LocaleController.getStringWithKeyValues(
-            "\$year_recap_banner_title",
-            listOf("%year%" to recap.year.toString())
-        ),
+        title = getTitle(recap),
         description = LocaleController.getString("\$year_recap_banner_text"),
         actionButton = ApiPromotion.InfoBanner.ActionButton(
             LocaleController.getString("\$year_recap_banner_button"),
@@ -51,35 +72,26 @@ internal fun buildYearRecapBanner(recap: ApiYearRecap) = ApiPromotion(
     )
 )
 
-/**
- * The year this wallet may ask for a recap of now. A wallet whose recap has been shown or turned down asks no more:
- * the id of the recap's banner is kept with the banners the wallet has closed.
- */
+/** The year this wallet may ask for a recap of now. */
 internal val MAccount.yearRecapYear: Int?
-    get() = YearRecapStore.year?.takeIf {
-        isMainnet && getBannerId(it) !in WGlobalStorage.getDismissedHomeBannerIds(accountId)
-    }
+    get() = YearRecapStore.year?.takeIf { isMainnet }
 
-/**
- * The recap of a wallet that has one to show: a wallet without swaps and transfers this year is not invited. It stays
- * through its one show, which begins after the wallet is noted as shown.
- */
+private val MAccount.yearRecapInvitation: YearRecapInvitation?
+    get() = getYearRecapInvitation(
+        YearRecapStore.getEntry(this)?.recap,
+        yearRecapYear,
+        WGlobalStorage.getDismissedHomeBannerIds(accountId)
+    )
+
+/** The recap that Home invites the wallet to. It stays for another look once the wallet has seen its stories. */
 internal val MAccount.yearRecap: YearRecapStore.Entry?
-    get() {
-        if (yearRecapYear == null && !YearRecapStore.isShowing(accountId)) return null
-        return YearRecapStore.getEntry(this)?.takeIf {
-            it.recap.swapCount + it.recap.sentCount + it.recap.receivedCount > 0
-        }
-    }
-
-/** Notes for good that the wallet's recap has been shown, so that it is neither asked for nor shown again. */
-internal fun MAccount.closeYearRecapForGood() {
-    val year = YearRecapStore.year ?: return
-    WGlobalStorage.dismissHomeBanner(accountId, getBannerId(year))
-}
-
-/** Asks for the wallet's recap at once: the backend's push says it is counted. Home opens its stories by itself. */
-fun hurryYearRecap(accountId: String) = YearRecapStore.hurry(accountId)
+    get() = YearRecapStore.getEntry(this)?.takeIf { yearRecapInvitation != null }
 
 internal fun buildYearRecapInvitation(account: MAccount): ApiPromotion? =
-    account.yearRecap?.let { buildYearRecapBanner(it.recap) }
+    account.getRecap(YearRecapInvitation.BANNER)?.let(::buildYearRecapBanner)
+
+internal fun getYearRecapCapsuleTitle(account: MAccount): String? =
+    account.getRecap(YearRecapInvitation.CAPSULE)?.let(::getTitle)
+
+private fun MAccount.getRecap(invitation: YearRecapInvitation): ApiYearRecap? =
+    YearRecapStore.getEntry(this)?.recap?.takeIf { yearRecapInvitation == invitation }

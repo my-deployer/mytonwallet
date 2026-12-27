@@ -79,6 +79,17 @@ internal fun WViewController.finishSwapRouteStart(
     SwapRouteHandoff.current?.follow(operationId)
 }
 
+/**
+ * Closes the passcode of a trade that failed and returns the screen left in front, which has to show the error. The
+ * entered address or the route's confirmation can cover the trade, and a covered screen shows no dialogs.
+ */
+internal fun WViewController.closePasscodeAndGetFrontScreen(): WViewController {
+    val screens = navigationController?.viewControllers ?: return this
+    if (screens.lastOrNull() is PasscodeConfirmVC) pop()
+    // The closing passcode stays in the stack until its animation ends
+    return screens.lastOrNull { !it.isDisappeared } ?: this
+}
+
 private fun makeSwapRouteHeader(context: Context, estimate: SwapEstimateResponse) =
     SwapConfirmView(context).apply {
         config(

@@ -19,6 +19,7 @@ import { callBackendGet } from '../../api/common/backend';
 import { setBackendConfigCache } from '../../api/common/cache';
 import { initClientId } from '../../api/common/other';
 import { pollingLoop } from '../../api/common/polling/utils';
+import { pinTokenIdentity } from '../../api/common/tokenIdentity';
 import {
   loadTokensCache,
   tokensPreload,
@@ -147,13 +148,14 @@ async function updateMfaSwapTokens() {
     await tokensPreload.promise;
 
     const tokens = assets.reduce((result: Record<string, ApiSwapAsset>, asset) => {
-      result[asset.tokenId] = {
+      const token = pinTokenIdentity({
         ...omit(asset as any, ['blockchain']) as ApiSwapAsset,
         chain: 'blockchain' in asset ? asset.blockchain as string : asset.chain,
         tokenAddress: 'contract' in asset && asset.contract !== 'TON'
           ? asset.contract as string
           : asset.tokenAddress,
-      };
+      });
+      if (token) result[asset.tokenId] = token;
 
       return result;
     }, {});

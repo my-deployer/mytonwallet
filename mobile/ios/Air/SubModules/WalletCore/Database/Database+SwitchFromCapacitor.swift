@@ -168,7 +168,7 @@ private func moveCurrentAccountId(global: GlobalStorage, db: any DatabaseWriter,
     let storedAccountId = global["currentAccountId"] as? String
     let accountId = storedAccountId.flatMap { accountIdSet.contains($0) ? $0 : nil } ?? accountIds.first
     try await db.write { db in
-        try db.execute(sql: "UPDATE common SET current_account_id = ?", arguments: [accountId])
+        try db.saveAccountId(accountId)
     }
 }
 

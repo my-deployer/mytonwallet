@@ -1,4 +1,3 @@
-import ContextMenuKit
 import Perception
 import SwiftUI
 import UIActivityList
@@ -7,9 +6,6 @@ import UISettings
 import UIKit
 import WalletContext
 import WalletCore
-
-/// In seconds. How often a counted recap looks whether its stories can open by themselves by now.
-private let YEAR_RECAP_SELF_OPENING_CHECK_PERIOD: TimeInterval = 0.5
 
 @MainActor @Perceptible
 public final class HomeBannersSection {
@@ -63,28 +59,11 @@ public final class HomeBannersSection {
 public struct HomeAccountBannersView: View {
     private let accountContext: AccountContext
     private let style: HomePromotionStackStyle
-    /// Whether Home is the screen in front. The banners of the split layout stay on the screen beside every section, so their
-    /// host tells whether the section is the wallet's.
-    private let isHomeInFront: @MainActor () -> Bool
     @State private var storiesAnchor = YearRecapStoriesAnchor()
 
-    public init(accountContext: AccountContext, style: HomePromotionStackStyle = .inline,
-                isHomeInFront: @escaping @MainActor () -> Bool = { true }) {
+    public init(accountContext: AccountContext, style: HomePromotionStackStyle = .inline) {
         self.accountContext = accountContext
         self.style = style
-        self.isHomeInFront = isHomeInFront
-    }
-
-    /// A counted recap opens by itself when its wallet is the one on the screen, the app is unlocked and in front, and nothing stands
-    /// over Home. Its banner is there for a tap all the while. Returns whether there is nothing left to wait for.
-    private func openYearRecapBySelf() -> Bool {
-        guard accountContext.yearRecap != nil, !YearRecapStore.shared.isShowing(accountContext.accountId) else { return true }
-        guard accountContext.isCurrent, isHomeInFront(), UIApplication.shared.applicationState == .active,
-              WalletContextManager.delegate?.isAppUnlocked == true, let window = UIApplication.shared.sceneKeyWindow,
-              window.rootViewController?.presentedViewController == nil,
-              // A menu such as the one of the addresses is a view of the window, and no presented screen
-              !ContextMenuOverlay.isShown(in: window) else { return false }
-        return accountContext.openYearRecap(from: storiesAnchor)
     }
 
     public var body: some View {
@@ -135,11 +114,9 @@ public struct HomeAccountBannersView: View {
                         }
                     },
                     onDismiss: { promotion in
-                        // Built on the device, so the banners of the account config do not know these ids
-                        if promotion.id == yearRecap?.id {
-                            accountContext.closeYearRecapForGood()
-                            YearRecapStore.shared.close(accountContext.accountId)
-                        } else if promotion.id == invitation?.id {
+                        // Built on the device, so the banners of the account config do not know these ids. A closed recap's banner
+                        // leaves its wallet no year to look back on.
+                        if promotion.id == yearRecap?.id || promotion.id == invitation?.id {
                             accountContext.settings.dismissHomeBanner(id: promotion.id)
                         } else {
                             banners.dismissHome(id: promotion.id)
@@ -148,13 +125,6 @@ public struct HomeAccountBannersView: View {
                 )
                 .opacity(storiesAnchor.isBannerHidden ? 0 : 1)
                 .background(alignment: .top) { YearRecapStoriesAnchorView(anchor: storiesAnchor) }
-                // Runs when the recap is counted, which brings its banner. Nothing tells when the app is unlocked or a screen over Home
-                // is gone, so the stories look again until they can open.
-                .task(id: yearRecap?.id) {
-                    while !Task.isCancelled, !openYearRecapBySelf() {
-                        try? await Task.sleep(for: .seconds(YEAR_RECAP_SELF_OPENING_CHECK_PERIOD))
-                    }
-                }
                 // Keep the same spacing to assets when the final backplate disappears.
                 .padding(.bottom, style == .inline && promotions.count == 1 ? 8 : 0)
             }

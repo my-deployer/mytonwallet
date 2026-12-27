@@ -76,11 +76,11 @@ describe('loadYearRecap', () => {
     expect(selectYearRecap(getGlobal(), ACCOUNT_ID)?.recap.swapCount).toBe(3);
   });
 
-  it('waits ten seconds at least before it asks about a recap being counted again', async () => {
+  it('waits five seconds at least before it asks about a recap being counted again', async () => {
     answer({ status: 'pending', retryAfterMs: SECOND });
     await load();
 
-    await jest.advanceTimersByTimeAsync(9 * SECOND);
+    await jest.advanceTimersByTimeAsync(4 * SECOND);
     expect(countRecapRequests()).toBe(1);
 
     await jest.advanceTimersByTimeAsync(SECOND);
@@ -180,7 +180,7 @@ describe('loadYearRecap', () => {
     expect(selectYearRecap(getGlobal(), ACCOUNT_ID)?.recap.swapCount).toBe(3);
   });
 
-  it('does not ask for a wallet whose stories have been shown or whose invitation was closed', async () => {
+  it('asks for a wallet whose banner the user has closed, as its capsule opens the stories', async () => {
     answer(READY);
     setGlobal({
       ...getGlobal(),
@@ -191,9 +191,8 @@ describe('loadYearRecap', () => {
     });
 
     await load();
-    await jest.advanceTimersByTimeAsync(MINUTE);
 
-    expect(callApi).not.toHaveBeenCalled();
+    expect(selectYearRecap(getGlobal(), ACCOUNT_ID)).toBeDefined();
   });
 
   // The last case of the account: it is asked about no more until the app starts again

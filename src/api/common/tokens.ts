@@ -1,4 +1,3 @@
-import { Address } from '@ton/core';
 import { sha256 } from 'ethers';
 
 import {
@@ -21,14 +20,17 @@ import { isUsableRate } from '../../util/currencyRates';
 import { HOUR, MINUTE } from '../../util/dateFormat';
 import Deferred from '../../util/Deferred';
 import isEmptyObject from '../../util/isEmptyObject';
-import { buildCollectionByKey, isLiteralObject, omit, omitUndefined } from '../../util/iteratees';
+import {
+  buildCollectionByKey, compact, isLiteralObject, omit, omitUndefined,
+} from '../../util/iteratees';
 import { logDebugError } from '../../util/logs';
-import { buildTokenId } from '../../util/tokenId';
+import { buildTokenAddressKey, buildTokenId } from '../../util/tokenId';
 import { tokenRepository } from '../db';
 import { ApiServerError } from '../errors';
 import { isBackendTransportEnabled } from '../transport/config';
 import { callBackendGet, callBackendPost } from './backend';
 import { getHeldTokenIds } from './heldTokens';
+import { pinTokenIdentity } from './tokenIdentity';
 
 import { getBackendTransportSdk } from '../transport/BackendTransportSdk';
 
@@ -173,9 +175,11 @@ export async function updateTokensFromBackend(
   const { langCode } = options;
   const generation = uiGeneration;
 
-  const tokens = await fetchBackendTokens(langCode, (rates) => {
+  const rows = await fetchBackendTokens(langCode, (rates) => {
     if (generation === uiGeneration) onCurrencyRates?.(rates);
   });
+  // A row left out must not count as covered by the catalog, or its token would keep an outdated price
+  const tokens = compact(rows.map((row) => pinTokenIdentity(row)));
 
   for (const token of tokens) {
     token.isFromBackend = true;
@@ -218,7 +222,8 @@ export function buildSwapAssetsFromCatalog(
   const result: Record<string, ApiSwapAsset> = {};
   for (const { shouldNotSwap, isSwapRestricted, ...asset } of tokens) {
     if (shouldNotSwap || isSwapRestricted) continue;
-    result[asset.tokenId] = asset;
+    const pinnedAsset = pinTokenIdentity(asset);
+    if (pinnedAsset) result[asset.tokenId] = pinnedAsset;
   }
   return result;
 }
@@ -432,7 +437,8 @@ export async function fetchNonBackendTokenDetails(
 
   const details = await fetchBackendTokenDetails(requestedTokens.map((token) => token.tokenId), langCode);
   const detailsByTokenId = buildCollectionByKey(details, 'tokenId');
-  const updates: TokenDetailsUpdate[] = [...details];
+  // A newer catalog can start pricing a token while its details request is in flight
+  const updates: TokenDetailsUpdate[] = details.filter(({ tokenId }) => !backendTokenIds.has(tokenId));
   // A successful omission releases price ownership without discarding the last quote. Failed requests never get here.
   for (const { tokenId, isPriceFromBackend } of requestedTokens) {
     if (isPriceFromBackend && !backendTokenIds.has(tokenId) && detailsByTokenId[tokenId]?.priceUsd === undefined) {
@@ -463,21 +469,28 @@ export async function updateTokens(
   for (const { tokenId, ...details } of tokenDetails ?? []) {
     const cachedToken = tokensCache.byTokenId[tokenId] as ApiTokenWithPrice | undefined;
     if (cachedToken) {
-      const token = {
+      const token = pinTokenIdentity({
         ...cachedToken,
         ...details,
         ...(details.priceUsd !== undefined && { isPriceFromBackend: true }),
-      };
+      });
+      if (!token) continue;
+
       cacheToken(token);
       tokensForDb.push(token);
       if (details.priceUsd !== undefined) unpricedTokenIds.delete(tokenId);
     }
   }
 
-  for (const token of tokens) {
+  for (const row of tokens) {
+    // Before the merge, which would put the cached address over the one of the row
+    const token = pinTokenIdentity(row);
+    if (!token) continue;
+
     const { tokenId } = token;
     const cachedToken = tokensCache.byTokenId[tokenId] as ApiTokenWithPrice | undefined;
-    const mergedToken = mergeTokenWithCache(token, detailsByTokenId, cachedToken);
+    const mergedToken = pinTokenIdentity(mergeTokenWithCache(token, detailsByTokenId, cachedToken));
+    if (!mergedToken) continue;
 
     if (cachedToken === undefined) {
       shouldSendUpdate = true;
@@ -510,7 +523,7 @@ export async function updateTokens(
  * image through different proxies, and taking each in turn would swap the icon on every update.
  */
 export async function updateOffCatalogTokens(tokens: ApiTokenWithMaybePrice[], sendUpdate?: NoneToVoidFunction) {
-  const changedTokens = tokens.filter((token) => {
+  const changedTokens = compact(tokens.map((token) => pinTokenIdentity(token))).filter((token) => {
     const cachedToken = tokensCache.byTokenId[token.tokenId] as ApiTokenWithPrice | undefined;
     if (!cachedToken) return true;
     // The catalog lacks the token program, which a transfer of a Solana Token-2022 token needs, and the code hash of a
@@ -710,11 +723,4 @@ export async function updateFetchedTokens(tokens: Omit<ApiTokenWithMaybePrice, '
   await updateTokens(tokensWithTokenIds, sendUpdate, undefined, shouldSendUpdate);
 
   return tokensWithTokenIds;
-}
-
-function buildTokenAddressKey(address: string) {
-  if (Address.isFriendly(address) || Address.isRaw(address)) {
-    return Address.parse(address).toString({ bounceable: true, testOnly: false, urlSafe: true });
-  }
-  return address.startsWith('0x') ? address.toLowerCase() : address;
 }

@@ -686,7 +686,11 @@ class PhoneTabsVC(context: Context) :
             animateScroll = false
         )
         keepAgentBarOnToolbar()
-        if (shouldCancelPage) completePendingTabAppearance()
+        if (shouldCancelPage) {
+            // The pager puts the page in its place only with the next layout
+            tabPager.doOnPreDraw { keepAgentBarOnToolbar() }
+            completePendingTabAppearance()
+        }
     }
 
     private fun startDirectTabTransition(from: Int, to: Int): Boolean {
@@ -1419,6 +1423,8 @@ class PhoneTabsVC(context: Context) :
             if (accountId != null && accountId == AccountStore.activeAccountId) {
                 WGlobalStorage.dismissHomeBanner(accountId, promotion.id)
                 promotionStackView.configure(getHomeInfoBanners(accountId))
+                // The recap's capsule takes the place of its banner in the Wallet list
+                homeVC?.infoBannerPlacementChanged()
             }
         }
         promotionStackView.configure(
@@ -1906,12 +1912,15 @@ class PhoneTabsVC(context: Context) :
             getButtonFade = toolbar::getButtonFade,
             circleButton = agentCircleButton,
             layoutToolbar = toolbar::layout,
-            onProgress = { progress, barProgress ->
+            onProgress = { progress, barProgress, barFlight ->
                 val wasToolbar = agentBarProgress == 0f
                 agentBarProgress = progress.coerceIn(0f, 1f)
                 if ((agentBarProgress == 0f) != wasToolbar) updatePromotionOverlay()
                 applyStickyGradientAlpha()
-                findAgentList()?.setHostedBarProgress(barProgress)
+                findAgentList()?.run {
+                    setHostedBarProgress(barProgress)
+                    setHostedBarFlight(barFlight)
+                }
             },
             applyTextAlpha = { alpha ->
                 // The field's text and magnifier fade; the circle's own magnifier takes the place of its,
@@ -1948,10 +1957,10 @@ class PhoneTabsVC(context: Context) :
         val list = findAgentList()
         list?.barHost = agentBarHost
         val agentDepth = navForOrNull(AppTabsManager.ID_AGENT)?.viewControllers?.size ?: 1
-        val isAgent = committedTabId == AppTabsManager.ID_AGENT && agentSearchOnClose == null &&
-            list != null
+        val isSearchOpen = agentSearchOnClose != null
+        val isAgent = committedTabId == AppTabsManager.ID_AGENT && list != null
         // News's feed keeps only the toolbar's search circle, as on iOS, with its scroll button at the row's other end
-        val isNews = committedTabId == AppTabsManager.ID_NEWS && agentSearchOnClose == null &&
+        val isNews = committedTabId == AppTabsManager.ID_NEWS &&
             (navForOrNull(AppTabsManager.ID_NEWS)?.viewControllers?.size ?: 1) <= 1
         // Its tabs come back once paging commits elsewhere
         findNewsFeed()?.let { feed ->
@@ -1959,8 +1968,9 @@ class PhoneTabsVC(context: Context) :
             if (committedTabId != AppTabsManager.ID_NEWS) feed.expandChrome()
         }
         val isUnderChat = list?.isBarCovered ?: (agentDepth > 1)
-        // A list without its bar sends the circle away as a chat over it does
-        val isCovered = isUnderChat || list?.isBarShown != true
+        // A list without its bar sends the circle away as a chat over it does, unless the circle has opened into the
+        // search
+        val isCovered = !isSearchOpen && (isUnderChat || list?.isBarShown != true)
         // A tab opened onto a chat finds the toolbar already away
         val shouldJump = isInstant || (selectedTabId != AppTabsManager.ID_AGENT && isUnderChat)
         agentBarMorph.setTargets(
@@ -1971,6 +1981,7 @@ class PhoneTabsVC(context: Context) :
             // News's circle stays with the toolbar while the Agent's list holds a draft, also as
             // News's search opens and closes
             isSearchAway = committedTabId != AppTabsManager.ID_NEWS && list?.isSearchAway == true,
+            isSearchOpen = isSearchOpen,
             isAnimated = !shouldJump
         )
         // Whether the toolbar shows decides its line

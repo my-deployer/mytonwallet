@@ -161,6 +161,14 @@ object OperationsStore : IStore, WalletCore.EventObserver {
         job.invokeOnCompletion { if (refreshes[accountId] === job) refreshes.remove(accountId) }
     }
 
+    /** Reads as [refresh] does, but after a read under way, which may have begun before what has just happened */
+    fun refreshAnew(accountId: String) {
+        scope.launch {
+            listOfNotNull(loads[accountId], refreshes[accountId]).forEach { it.join() }
+            refresh(accountId)
+        }
+    }
+
     /** A step that signs needs [enclaveToken] */
     suspend fun resume(operation: MApiOperation, enclaveToken: String?): MApiOperation =
         WalletCore.call(ApiMethod.Operations.Resume(operation.id, enclaveToken)).also(::apply)

@@ -223,6 +223,10 @@ extension AgentVC: PHPickerViewControllerDelegate {
     }
 
     private func presentShareSheet(for fileURL: URL, from sourceView: UIView, onFinish: (() -> Void)? = nil) {
+        guard WalletContextManager.delegate?.isAppUnlocked == true else {
+            onFinish?()
+            return
+        }
         let controller = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
         controller.completionWithItemsHandler = { _, _, _, _ in onFinish?() }
         presentActivityViewController(controller, sourceView: sourceView)

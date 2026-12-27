@@ -28,6 +28,7 @@ import { watchHyperliquidAccount } from '../common/hyperliquidAccountStream';
 import { readHyperliquidBookPrice, waitForHyperliquidBookPrice } from '../common/hyperliquidBook';
 import { postHyperliquidInfo, readPerpsLiveMid } from '../common/hyperliquidInfo';
 import { fetchHyperliquidWithdrawalState } from '../common/hyperliquidPositions';
+import { registerOperationKind } from '../common/longOperations';
 import { assertNearIntentsDepositIntegrity } from '../common/nearIntentsDeposit';
 import { setOperationsUpdater } from '../common/operations';
 import { PERPS_SWAP_DEPOSIT_EXECUTE_TIMEOUT_MS } from '../common/perps';
@@ -38,6 +39,7 @@ import { getTokenById } from '../common/tokens';
 import { ApiServerError } from '../errors';
 import { setIsBackendTransportEnabled } from '../transport';
 import { futuresRouteOrderEstimate } from './futuresRouteEstimate';
+import { futuresRouteOrderKind } from './futuresRouteOrders';
 import {
   destroyOperations, initOperations, operationsDismiss, operationsGetAll, operationsResume,
 } from './operations';
@@ -95,6 +97,7 @@ import {
   perpsSubmitBalanceDeposit,
   perpsWatchPrices,
   perpsWithdrawMargin,
+  reservePerpsRouteOrder,
 } from './perpsTrading';
 
 jest.mock('../chains', () => {
@@ -1427,7 +1430,9 @@ describe('opening from a total spending budget', () => {
         swapDeposit: { tokenId: 'ton:native', amountIn: '19.5', amountOut: '14.3' },
         route: {
           tokenId: 'ton:EQDUST', amountIn: '1000',
-          minimum: { amountIn: '18.5', depositAmount: '13.5', orderSize: '0.00135', collateral: '113.5' },
+          minimum: { amountIn: '18.5', depositAmount: '13.5', orderSize: '0.00135', collateral: '113.5',
+            // Where the price rises by the 5% of slippage, 135 dollars buy 0.00128 beside the 0.01 the position has
+            notional: '1128' },
         },
       });
       // The review names the network fee of the deposit beside the swap's, as the review of an open does
@@ -1437,6 +1442,32 @@ describe('opening from a total spending budget', () => {
       expect(quote.spendBudget).toBeUndefined();
       expect(quote.openPayment).toBeUndefined();
     });
+
+    test('the least size of an increase is told at the price the review shows, not at that of its second quote',
+      async () => {
+        jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
+        let price = '100000';
+        jest.mocked(waitForHyperliquidBookPrice).mockImplementation(() => Promise.resolve({ price }));
+        jest.mocked(perpsEstimatePosition).mockImplementation(({ originAmount }) => {
+          const isLeast = originAmount === '18.5';
+          price = '101000';
+          return Promise.resolve({
+            size: isLeast ? '0.00133' : '0.00143', orderValue: '135', marginRequired: '13.5', estimatedFees: fees,
+            swapDeposit: {
+              source: 'nearIntents', amountIn: originAmount!, amountOut: '14.6',
+              minAmountOut: isLeast ? '13.5' : '14.3', originAsset: 'nep141:ton', destinationAsset: 'usdc',
+            },
+          });
+        });
+
+        const quote = await perpsPrepareOrder(account, {
+          ...draft, editing: true, amount: '120', depositFrom: order.depositFrom,
+        });
+
+        // 0.00133 at 101000 is 134.33 dollars, which at 105000 buy 0.00127 beside the 0.01 of the position
+        expect(quote.referencePrice).toBe('100000');
+        expect(quote.route!.minimum!.notional).toBe('1127');
+      });
 
     test('the leverage estimate of an increase is of the coin the swap delivers, never of the token', async () => {
       jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
@@ -4721,6 +4752,7 @@ describe('long operations', () => {
         events.push('beforeSigning');
         return Promise.resolve();
       },
+      worstPrice: '105000',
       onAccepted: () => events.push('accepted'),
       onFailed: () => events.push('failed'),
     });
@@ -4771,12 +4803,15 @@ describe('long operations', () => {
           price: '100000', createdAt: 1,
         },
         claim,
+        worstPrice: '101000',
         beforeSigning: () => Promise.resolve(),
         onAccepted: () => {},
         onFailed: () => {},
       });
 
-      expect(built).toEqual([expect.objectContaining({ originAmount: '5', depositAmount: '20', operation: claim })]);
+      expect(built).toEqual([expect.objectContaining({ originAmount: '5', depositAmount: '20', operation: claim,
+        // The 1% left before the worst price, not the 5% of the quote
+        slippage: 0.01, price: '100000' })]);
       expect(operation).toMatchObject({ kind: 'increase', state: 'completed', routeOperationId: 'route-3' });
       expect(await settle(id)).toMatchObject({
         state: 'completed', order: { kind: 'increase', amount: '20', deposit: { amount: '5' } },
@@ -4805,6 +4840,7 @@ describe('long operations', () => {
         price: '100000', createdAt: 1,
       },
       claim: { id: 'route-2', step: 'open', attemptId: id },
+      worstPrice: '105000',
       beforeSigning: () => Promise.reject(new Error('The attempt was given up.')),
       onAccepted,
       onFailed,
@@ -4815,6 +4851,240 @@ describe('long operations', () => {
     // The step is told the error itself, of which the operation keeps only the message
     expect(onFailed).toHaveBeenCalledWith(new Error('The attempt was given up.'));
     expect(await operationsGetAll(account)).toEqual([]);
+  });
+
+  test('the order of a Futures route is not signed at a price past the one the user confirmed', async () => {
+    const quote = await prepareNearOpen();
+    const id = `route-order-${++serial}`;
+    const beforeSigning = jest.fn();
+    jest.mocked(executePerpsOpenFromSwap).mockImplementationOnce(async (_a, _t, _r, _o, hooks) => {
+      // The build limits the order to 102000
+      hooks.validateBuild?.(nearOpenBuild as any);
+      await hooks.beforeSigning?.();
+      return { address: WALLET, rawResponse: {}, status: 'filled' };
+    });
+
+    const operation = await executePerpsRouteOrder(account, 'token', quote.id, id, {
+      route: {
+        operationId: 'route-4', from: { tokenId: 'ton:dust', symbol: 'DUST' },
+        to: { tokenId: 'ton:native', symbol: 'TON' }, fromAmount: '1000', toAmount: '5.2', toMinAmount: '5.1',
+        price: '100000', createdAt: 1,
+      },
+      claim: { id: 'route-4', step: 'open', attemptId: id },
+      worstPrice: '101000',
+      beforeSigning,
+      onAccepted: () => {},
+      onFailed: () => {},
+    });
+
+    expect(operation).toMatchObject({ state: 'failed', error: 'PerpsReviewChanged' });
+    expect(beforeSigning).not.toHaveBeenCalled();
+  });
+
+  describe('while the swap of a Futures route order runs', () => {
+    const routeOrder = {
+      assetId: asset.id, side: 'long' as const, leverage: 2, price: '100000', minAmount: '20', orderSize: '0.0004',
+    };
+
+    function storeRouteOrder(assetId: string, record?: AnyLiteral) {
+      registerOperationKind(futuresRouteOrderKind);
+      const token = { tokenId: 'ton:native', symbol: 'TON' };
+      stored.longOperations = {
+        'route-5': {
+          id: 'route-5', kind: 'futuresRouteOrder', accountId: account, secret: '00', createdAt: 1, updatedAt: 1,
+          local: { route: { from: token, to: token }, hops: [], order: { ...routeOrder, kind: 'open', assetId } },
+          ...record,
+        },
+      };
+    }
+
+    afterEach(() => {
+      delete stored.longOperations;
+    });
+
+    test.each([
+      ['refuses another open of its market', asset.id, true],
+      ['lets an open of another market through', 'hyperliquid:hl:ETH', false],
+    ])('%s', async (_, assetId, isRefused) => {
+      const quote = await prepareNearOpen();
+      storeRouteOrder(assetId);
+      jest.mocked(executePerpsOpenFromSwap).mockResolvedValueOnce({
+        address: WALLET, rawResponse: {}, status: 'filled', oid: 7, filledSize: '0.0004', avgPrice: '100000',
+      });
+
+      const execution = perpsExecuteReviewedOrder(account, 'token', quote.id, `beside-route-${++serial}`);
+
+      if (isRefused) {
+        await expect(execution).rejects.toThrow('PerpsOperationPending');
+        expect(executePerpsOpenFromSwap).not.toHaveBeenCalled();
+        await expect(reservePerpsRouteOrder(account, routeOrder)).rejects.toThrow('PerpsOperationPending');
+      } else {
+        await expect(execution).resolves.toMatchObject({ kind: 'open' });
+      }
+    });
+
+    test.each([
+      ['with a warning', true, {}, true],
+      ['with a warning, put away', true, { isHidden: true }, false],
+    ])('meets one %s', async (_, isWarned, record, isRefused) => {
+      const quote = await prepareNearOpen();
+      const steps = [
+        { id: 'swap', actor: 'backend', state: 'submitted' },
+        { id: 'deposit', actor: 'client', state: 'pending' },
+        { id: 'trade', actor: 'client', state: 'pending' },
+      ];
+      storeRouteOrder(asset.id, {
+        updatedAt: Date.now(),
+        view: { state: 'running', steps, ...(isWarned && { warning: { code: 'swap_unknown', message: 'Late' } }) },
+        ...record,
+      });
+      jest.mocked(executePerpsOpenFromSwap).mockResolvedValueOnce({
+        address: WALLET, rawResponse: {}, status: 'filled', oid: 7, filledSize: '0.0004', avgPrice: '100000',
+      });
+
+      const execution = perpsExecuteReviewedOrder(account, 'token', quote.id, `beside-warned-${++serial}`);
+
+      if (isRefused) await expect(execution).rejects.toThrow('PerpsOperationPending');
+      else await expect(execution).resolves.toMatchObject({ kind: 'open' });
+    });
+
+    test('lets the user close the position', async () => {
+      jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
+      const quote = await perpsPrepareOrder(account, { ...draft, editing: true, close: true });
+      storeRouteOrder(asset.id);
+
+      await expect(perpsExecuteReviewedOrder(account, 'token', quote.id, `close-${++serial}`))
+        .resolves.toMatchObject({ kind: 'close' });
+    });
+  });
+
+  test.each([
+    ['an open with no position', 'open', undefined, true],
+    ['an open over a position', 'open', {}, false],
+    ['an increase of the confirmed position', 'increase', {}, true],
+    ['an increase of a closed position', 'increase', undefined, false],
+    ['an increase of a turned position', 'increase', { szi: '-0.01' }, false],
+    ['an increase at another leverage', 'increase', { leverage: { type: 'isolated', value: 5 } }, false],
+    ['an increase of a cross position', 'increase', { leverage: { type: 'cross', value: 10 } }, false],
+  ] as const)('a Futures route order reads the position before its swap: %s', async (_, kind, change, isStarted) => {
+    jest.mocked(perpsGetPositions).mockResolvedValue(state(change ? [{ ...position, ...change }] : []) as any);
+
+    const check = reservePerpsRouteOrder(account, {
+      kind, assetId: asset.id, side: 'long', leverage: 10, price: '100000', minAmount: '20', orderSize: '0.0004',
+    });
+
+    if (isStarted) (await check).release();
+    else await expect(check).rejects.toThrow('PerpsPositionChanged');
+  });
+
+  test('a market taken by the start of a Futures route order takes no other order until the start ends', async () => {
+    const quote = await prepareNearOpen();
+    const routeOrder = {
+      assetId: asset.id, side: 'long' as const, leverage: 2, price: '100000', minAmount: '20', orderSize: '0.0004',
+    };
+    const { price, release } = await reservePerpsRouteOrder(account, routeOrder);
+    expect(price).toBe('100000');
+
+    await expect(reservePerpsRouteOrder(account, routeOrder)).rejects.toThrow('PerpsOperationPending');
+    await expect(perpsExecuteReviewedOrder(account, 'token', quote.id, `taken-${++serial}`))
+      .rejects.toThrow('PerpsOperationPending');
+
+    release();
+    const reply = new Deferred<any>();
+    const sent = new Deferred();
+    jest.mocked(executePerpsOpenFromSwap).mockImplementationOnce(() => {
+      sent.resolve();
+      return reply.promise;
+    });
+    const execution = perpsExecuteReviewedOrder(account, 'token', quote.id, `taken-${++serial}`);
+    await sent.promise;
+    // The order that got the market first keeps a route order out in turn
+    await expect(reservePerpsRouteOrder(account, routeOrder)).rejects.toThrow('PerpsOperationPending');
+    reply.resolve({
+      address: WALLET, rawResponse: {}, status: 'filled', oid: 7, filledSize: '0.0004', avgPrice: '100000',
+    });
+    await expect(execution).resolves.toMatchObject({ kind: 'open' });
+  });
+
+  test.each([
+    ['running', 'running', true],
+    ['waiting for its trade', 'waiting', true],
+    ['waiting only for its withdrawal', 'waiting', false],
+  ] as const)('a Futures route order finds an order of another app instance %s', async (_, orderState, isBusy) => {
+    storeRecord({
+      id: 'elsewhere', state: orderState, steps: [{ id: 'trade', state: isBusy ? 'running' : 'done' }],
+      order: { kind: 'open', assetId: asset.id, side: 'long', leverage: 2, address: WALLET, amount: '20' },
+    });
+
+    const reservation = reservePerpsRouteOrder(account, {
+      assetId: asset.id, side: 'long', leverage: 2, price: '100000', minAmount: '20', orderSize: '0.0004',
+    });
+
+    if (isBusy) await expect(reservation).rejects.toThrow('PerpsOperationPending');
+    else (await reservation).release();
+    delete stored.operations;
+  });
+
+  test.each([
+    ['an increase waits for a sent deposit', 'increase', 'open', 'running', 'done', true],
+    ['an open goes beside a sent deposit', 'open', 'open', 'running', 'done', false],
+    ['an open goes beside a sent deposit that waits', 'open', 'increase', 'waiting', 'done', false],
+    ['an open waits until the deposit is sent', 'open', 'open', 'running', 'running', true],
+    ['an open waits for a margin top-up', 'open', 'marginTopUp', 'running', 'done', true],
+  ] as const)('another app instance sent an order of another market: %s', async (
+    _, kind, otherKind, orderState, deposit, isRefused,
+  ) => {
+    storeRecord({
+      id: 'elsewhere', state: orderState, steps: [{ id: 'deposit', state: deposit }, { id: 'trade', state: 'running' }],
+      order: {
+        kind: otherKind, assetId: 'hyperliquid:hl:ETH', side: 'long', leverage: 2, address: WALLET, amount: '20',
+        deposit: { tokenId: 'ton:native', amount: '5', ...(deposit === 'done' && { txHash: 'hash' }) },
+      },
+    } as Parameters<typeof storeRecord>[0]);
+    if (kind === 'increase') jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
+
+    const reservation = reservePerpsRouteOrder(account, {
+      kind, assetId: asset.id, side: 'long', leverage: 10, price: '100000', orderSize: '0.0004',
+    });
+
+    if (isRefused) await expect(reservation).rejects.toThrow('PerpsOperationPending');
+    else (await reservation).release();
+    delete stored.operations;
+  });
+
+  test('a Futures route order is held to what the book asks for its size, and to a position read anew', async () => {
+    const order = {
+      assetId: asset.id, side: 'long' as const, leverage: 2, price: '100000', minAmount: '20', orderSize: '0.0004',
+    };
+    const readBook = jest.mocked(waitForHyperliquidBookPrice).mockResolvedValue({ price: '100600' });
+
+    const { price, release } = await reservePerpsRouteOrder(account, order);
+    release();
+
+    expect(price).toBe('100600');
+    expect(readBook).toHaveBeenLastCalledWith('BTC', { isBuying: true, size: '0.0004' }, 1_500);
+    expect(jest.mocked(perpsGetPositions).mock.lastCall?.[1]).toMatchObject({ submitDex: '' });
+
+    readBook.mockResolvedValue({ error: 'Insufficient liquidity' });
+    await expect(reservePerpsRouteOrder(account, order)).rejects.toThrow('Insufficient liquidity');
+  });
+
+  test.each([
+    ['lost margin', { previousCollateral: '100.01' }, true],
+    ['lost less than a cent', { previousCollateral: '100.009' }, false],
+    ['gained margin', { previousCollateral: '90' }, false],
+    ['got smaller', { previousSize: '0.011' }, true],
+    ['kept its size', { previousSize: '0.010' }, false],
+    ['grew', { previousSize: '0.009' }, false],
+  ])('an increase by a Futures route finds a position that %s since', async (_, reviewed, isRefused) => {
+    jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
+    const reservation = reservePerpsRouteOrder(account, {
+      kind: 'increase', assetId: asset.id, side: 'long', leverage: 10, price: '100000',
+      minAmount: '20', orderSize: '0.0004', ...reviewed,
+    });
+
+    if (isRefused) await expect(reservation).rejects.toThrow('PerpsPositionChanged');
+    else (await reservation).release();
   });
 
   test('a partially filled order keeps the partial fill in its record', async () => {
@@ -4880,6 +5150,34 @@ describe('long operations', () => {
     const firstCompleted = onUpdate.mock.calls.map(([update]) => update.operation)
       .find((operation) => operation?.state === 'completed');
     expect(firstCompleted).toMatchObject({ id, error: 'PerpsPartialFill' });
+  });
+
+  test('while a deposit is on its way, a Futures route may open another market but not add to it', async () => {
+    const gram = { ...asset, id: 'hyperliquid:hl:GRAM', name: 'GRAM', symbol: 'GRAM', index: 1, wireAssetIndex: 1 };
+    jest.mocked(perpsGetAssets).mockResolvedValue(assetsResult([asset, gram]) as any);
+    const first = await prepareNearOpen();
+    const isDepositSent = new Deferred<void>();
+    const fill = new Deferred<void>();
+    jest.mocked(executePerpsOpenFromSwap).mockImplementationOnce(async (_a, _t, _r, _o, hooks) => {
+      hooks.onSubmitting?.();
+      hooks.onDeposit?.('0xdeposit');
+      isDepositSent.resolve();
+      await fill.promise;
+      return { address: WALLET, rawResponse: {}, status: 'filled', oid: 7, filledSize: '0.0004' };
+    });
+    const pending = perpsExecuteReviewedOrder(account, 'token', first.id, `near-${++serial}`);
+    await isDepositSent.promise;
+    const routeOrder = { assetId: gram.id, side: 'long' as const, leverage: 10, price: '100000', orderSize: '0.0004' };
+    try {
+      (await reservePerpsRouteOrder(account, { ...routeOrder, kind: 'open' })).release();
+
+      jest.mocked(perpsGetPositions).mockResolvedValue(state([{ ...position, coin: 'GRAM' }]) as any);
+      await expect(reservePerpsRouteOrder(account, { ...routeOrder, kind: 'increase' }))
+        .rejects.toThrow('PerpsOperationPending');
+    } finally {
+      fill.resolve();
+    }
+    await pending;
   });
 
   test('another market can fill while a Near Intents open waits for its deposit', async () => {

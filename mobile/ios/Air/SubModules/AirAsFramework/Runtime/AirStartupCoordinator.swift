@@ -20,6 +20,7 @@ final class AirStartupCoordinator {
 
     func beginLaunch() {
         StartupTrace.mark("splashVM.startApp")
+        walletCoreDataReady = false
         didResolveInitialRoute = false
         didStartAccountActivation = false
         accountActivationTask?.cancel()
@@ -52,8 +53,25 @@ final class AirStartupCoordinator {
         resolveInitialRouteIfPossible()
     }
 
-    private func resolveInitialRouteIfPossible() {
+    func resolveInitialRouteIfPossible() {
         guard walletCoreDataReady, !didResolveInitialRoute else { return }
+        if AccountStore.needsStartupSelectionRetry {
+            // The lock waits for a route before dismissing. Keep recovery out of the
+            // accessibility tree until the launch unlock has completed.
+            lockCoordinator.markInitialRouteReady()
+            guard lockCoordinator.isAppUnlocked else { return }
+            didResolveInitialRoute = true
+            RootStateCoordinator.shared.showWalletSelectionFailure { [weak self] in
+                guard let self, self.lockCoordinator.isAppUnlocked else { return }
+                Task { @MainActor in
+                    await AccountStore.retryStartupSelection()
+                    self.didResolveInitialRoute = false
+                    self.resolveInitialRouteIfPossible()
+                    self.activateCurrentAccountIfPossible()
+                }
+            }
+            return
+        }
         didResolveInitialRoute = true
         // The lock has its own window, so the wallet can install its root immediately.
         if preferredStartupAccountId() == nil {
@@ -68,34 +86,19 @@ final class AirStartupCoordinator {
 
     private func activateCurrentAccountIfPossible() {
         guard walletCoreDataReady, bridgeIsReady, !didStartAccountActivation else { return }
-        guard let activeAccountId = preferredStartupAccountId() else { return }
-        didStartAccountActivation = true
-        log.info("activating account \(activeAccountId, .public)")
+        guard AccountStore.account != nil else { return }
         StartupTrace.beginInterval("splashVM.activateAccount")
         StartupTrace.mark("splashVM.activateAccount.begin")
+        guard AccountStore.activateStartupAccount() != nil else {
+            StartupTrace.endInterval("splashVM.activateAccount", details: "result=cancelled")
+            return
+        }
+        didStartAccountActivation = true
+        StartupTrace.mark("splashVM.activateAccount.success")
+        StartupTrace.endInterval("splashVM.activateAccount", details: "result=success")
         accountActivationTask = Task { @MainActor in
             defer { self.accountActivationTask = nil }
-            do {
-                let account = try await AccountStore.activateAccount(accountId: activeAccountId)
-                self.activationFinished(account: account)
-            } catch {
-                log.error("failed to activate account: \(error, .public) id=\(activeAccountId, .public)")
-                StartupTrace.mark("splashVM.activateAccount.failed", details: "tryingFallback=true")
-                for accountId in fallbackStartupAccountIds(excluding: activeAccountId) {
-                    do {
-                        let account = try await AccountStore.activateAccount(accountId: accountId)
-                        StartupTrace.mark("splashVM.activateAccount.fallback.success")
-                        self.activationFinished(account: account)
-                        return
-                    } catch {
-                        log.error("failed to activate fallback account: \(error, .public) id=\(accountId, .public)")
-                        continue
-                    }
-                }
-                log.error("failed to activate all startup accounts; will continue without blocking login")
-                StartupTrace.mark("splashVM.activateAccount.fallback.failedAll", details: "continuingWithoutBlockingLogin=true")
-                StartupTrace.endInterval("splashVM.activateAccount", details: "result=allFailedNonBlocking")
-            }
+            guard !Task.isCancelled else { return }
             do {
                 try await AccountStore.removeAllTemporaryAccounts()
             } catch {
@@ -105,26 +108,6 @@ final class AirStartupCoordinator {
     }
 
     private func preferredStartupAccountId() -> String? {
-        if let accountId = AccountStore.accountId {
-            return accountId
-        }
-        if let orderedAccountId = AccountStore.orderedAccountIds.first {
-            return orderedAccountId
-        }
-        return AccountStore.accountsById.keys.sorted().first
-    }
-
-    private func fallbackStartupAccountIds(excluding activeAccountId: String) -> [String] {
-        let orderedFallbackIds = AccountStore.orderedAccountIds.filter { $0 != activeAccountId }
-        let extraFallbackIds = AccountStore.accountsById.keys
-            .sorted()
-            .filter { $0 != activeAccountId && !orderedFallbackIds.contains($0) }
-        return orderedFallbackIds + extraFallbackIds
-    }
-
-    private func activationFinished(account: Any?) {
-        guard account != nil else { return }
-        StartupTrace.mark("splashVM.activateAccount.success")
-        StartupTrace.endInterval("splashVM.activateAccount", details: "result=success")
+        AccountStore.account?.id
     }
 }

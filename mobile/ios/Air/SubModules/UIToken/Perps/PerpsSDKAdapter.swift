@@ -216,7 +216,8 @@ import WalletContext
                 let format = DecimalAmountFormatStyle<ApiToken>(preset: .defaultAdaptive, showSymbol: false)
                 if quote.funding?.isSwap == true, let origin = quote.swapDeposit {
                     data.paymentToken = payToken(input.deposit ?? depositAsset(origin))
-                    data.paymentAmount = PerpsFormatting.formatAmount(quote.openPayment?.transferAmount ?? origin.amountIn, in: data.paymentToken, format: format)
+                    let amount = quote.route?.amountIn ?? quote.openPayment?.transferAmount ?? origin.amountIn
+                    data.paymentAmount = PerpsFormatting.formatAmount(amount, in: data.paymentToken, format: format)
                 } else {
                     // The form reads its USDC to the cent, as its other dollar figures; Review keeps every digit of the transfer
                     data.paymentAmount = (quote.receiveStatus == .pending ? quote.estimatedReceiveAmount : quote.displayPaymentAmount)
@@ -242,9 +243,14 @@ import WalletContext
                 }
                 data.status = .unavailable(message ?? L10n.notEnoughSymbol(symbol: symbol), isDepositShortfall: input.deposit != nil)
             }
+            if let shortfall = routeShortfall(quote, available: balances?.deposit) {
+                data.status = .unavailable(shortfall, isDepositShortfall: true)
+            }
             data.fee = orderFee(quote).map { PerpsFormatting.payment($0) }
-            data.networkFee = networkFee(quote, shouldRoundUsdc: true)
-            if let fee = quote.openPayment?.networkFee {
+            let paymentFee = quote.openPayment?.networkFee ?? routeSwapFee(quote)
+            let swapFee = quote.openPayment?.networkFee == nil ? paymentFee : nil
+            data.networkFee = swapFee.map { PerpsFormatting.tokenEstimate($0.amount, symbol: $0.symbol) } ?? networkFee(quote, shouldRoundUsdc: true)
+            if let fee = paymentFee {
                 data.paymentFee = fee
                 data.updateFeeBalance(balances?.byTokenId.map { $0[fee.tokenId] ?? 0 })
             }
@@ -283,10 +289,9 @@ import WalletContext
         var draft = ApiPerpsDraft(assetId: assetId, side: side, amount: input.amount.text, leverage: input.leverage,
                                   editing: isEditing, reset: isEditing && input.intent == .current,
                                   funding: deposit == nil && input.funding == .balance ? .balance : nil, depositFrom: deposit)
-        if !isEditing {
-            draft.amountIncludesFees = true
-            draft.depositFrom?.priceUsd = input.deposit?.priceUsd
-        }
+        if !isEditing { draft.amountIncludesFees = true }
+        // An increase paid through a route is also counted from the price of its token
+        if !isEditing || input.deposit?.isRoute == true { draft.depositFrom?.priceUsd = input.deposit?.priceUsd }
         return draft
     }
 
@@ -294,7 +299,7 @@ import WalletContext
     private static func swapDepositDraft(
         _ input: PerpsOrderInput, isEditing: Bool, currentCollateral: String?
     ) -> ApiPerpsSwapDepositDraft? {
-        guard let asset = input.deposit else { return nil }
+        guard let asset = input.deposit, !(input.isMargin && asset.isRoute) else { return nil }
         if isEditing {
             guard let current = Decimal(string: currentCollateral ?? "", locale: Locale(identifier: "en_US_POSIX")),
                   let target = Decimal(string: input.amount.text, locale: Locale(identifier: "en_US_POSIX")),
@@ -303,8 +308,10 @@ import WalletContext
         return asset.swapDepositDraft
     }
 
-    /// The wallet token behind a deposit-asset id (`chain:native` or `chain:<address>`), when this wallet lists it.
+    /// The wallet token behind a deposit-asset id (`chain:native` or `chain:<address>`), when this wallet lists it. A token
+    /// that pays through a route has the wallet's own id.
     public static func walletToken(_ asset: ApiPerpsDepositAsset) -> ApiToken? {
+        if asset.isRoute { return TokenStore.tokens[asset.tokenId] }
         let parts = asset.tokenId.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2, let chain = ApiChain(rawValue: parts[0]), !isUnsupported(chain) else { return nil }
         if parts[1] == "native" { return TokenStore.tokens[chain.nativeToken.tokenId] }
@@ -328,6 +335,7 @@ import WalletContext
     }
 
     private static func nearPayment(_ quote: ApiPerpsQuote) -> String? {
+        if let route = quote.route { return PerpsFormatting.quantity(route.amountIn, symbol: route.symbol) }
         guard quote.funding?.isSwap == true, let origin = quote.swapDeposit else { return nil }
         return PerpsFormatting.quantity(quote.openPayment?.transferAmount ?? origin.amountIn, symbol: origin.symbol)
     }
@@ -335,6 +343,13 @@ import WalletContext
     private static func depositAsset(_ quote: ApiPerpsSwapDepositQuote?) -> ApiPerpsDepositAsset {
         ApiPerpsDepositAsset(tokenId: quote?.tokenId ?? "", symbol: quote?.symbol ?? "", name: quote?.symbol ?? "",
                              decimals: quote?.decimals ?? 0, blockchain: quote?.blockchain ?? "", contract: quote?.contract)
+    }
+
+    private static func depositAsset(_ route: ApiPerpsQuoteRoute) -> ApiPerpsDepositAsset {
+        var asset = ApiPerpsDepositAsset(tokenId: route.tokenId, symbol: route.symbol, name: route.symbol,
+                                         decimals: route.decimals ?? 0, blockchain: "")
+        asset.sources = ["route"]
+        return asset
     }
 
     public static func payToken(_ asset: ApiPerpsDepositAsset) -> ApiToken {
@@ -435,13 +450,14 @@ import WalletContext
     public static func review(_ quote: ApiPerpsQuote, asset: ApiPerpsAsset) -> PerpsOrderReviewDisplayData {
         var data = PerpsOrderReviewDisplayData(token: PerpsFormatting.token(asset), direction: quote.side,
             leverage: quote.leverage, margin: PerpsFormatting.centsBaseCurrency(quote.estimatedCollateral ?? quote.collateral),
-            positionSize: PerpsFormatting.positionMoney(quote.notional), price: PerpsFormatting.price(quote.reviewedPrice, sizeDecimals: asset.szDecimals),
+            positionSize: PerpsFormatting.positionMoney(quote.notional),
+            price: PerpsFormatting.price(quote.route == nil ? quote.reviewedPrice : quote.routeOrderPrice, sizeDecimals: asset.szDecimals),
             liquidationPrice: quote.estimatedLiquidationPrice.map { PerpsFormatting.price($0, sizeDecimals: asset.szDecimals) },
             paymentAmount: nearPayment(quote) ?? PerpsFormatting.payment(quote.displayPaymentAmount, symbol: "USDC")
                 // The USDC already on the Futures Balance, named as on Android and Classic
                 + (quote.funding == .balance ? " · " + lang("PerpsBalance") : ""),
-            paymentToken: quote.funding?.isSwap == true ? payToken(depositAsset(quote.swapDeposit))
-                : quote.funding == .balance ? hyperliquidUsdc : usdc)
+            paymentToken: quote.route.map { payToken(depositAsset($0)) } ?? (quote.funding?.isSwap == true ? payToken(depositAsset(quote.swapDeposit))
+                : quote.funding == .balance ? hyperliquidUsdc : usdc))
         if let breakdown = quote.openPayment?.breakdown {
             let nativeFee = breakdown.nativeFee.map { " + " + PerpsFormatting.tokenEstimate($0.amount, symbol: $0.symbol) } ?? ""
             data.budgetBreakdown = .init(
@@ -465,7 +481,9 @@ import WalletContext
             data.mode = .marginChange(changes)
             if quote.funding == .balance { data.paymentAmount = changes.amount }
             data.networkFee = networkFee(quote)
-        case "increase": data.mode = .increase(previous)
+        case "increase":
+            data.mode = .increase(previous)
+            if quote.route != nil { data.networkFee = routedIncreaseFee(quote) }
         case "reduce": data.mode = .reduce(previous)
         case "leverage": data.status = .unavailable(lang("PerpsUnavailable"))
         case "close":
@@ -485,7 +503,73 @@ import WalletContext
                 L10n.perpsReceiveEstimateHint(amount: PerpsFormatting.payment($0, symbol: "USDC"))
             }
         }
+        applyRoute(of: quote, asset: asset, to: &data)
         return data
+    }
+
+    /// The SDK's slippage where a quote names none
+    private static let defaultSlippage = 0.05
+
+    /// An order paid through a route gets what its swap delivers, so the review shows the least the position gets, which the
+    /// order is held to
+    private static func applyRoute(of quote: ApiPerpsQuote, asset: ApiPerpsAsset, to data: inout PerpsOrderReviewDisplayData) {
+        guard let route = quote.route, let coin = quote.swapDeposit?.symbol else { return }
+        let isIncrease = quote.kind == "increase"
+        if let notional = route.minimum?.notional {
+            let least = PerpsFormatting.positionMoney(notional)
+            data.positionSize = (isIncrease ? "≥ " + least : least + " – " + data.positionSize).leftToRightIsolated
+        }
+        if isIncrease, let collateral = route.minimum?.collateral {
+            data.margin = PerpsFormatting.centsBaseCurrency(collateral)
+            data.isLeastMargin = true
+        }
+        let delivered = decimal(route.quote.toAmount)
+        let reserve = delivered.flatMap { delivered in decimal(route.quote.spendAmount).map { delivered - $0 } } ?? 0
+        let makeNotice = isIncrease ? L10n.futuresRouteIncreaseNotice : L10n.futuresRouteNotice
+        data.route = .init(
+            delivery: PerpsFormatting.quantity(route.quote.toAmount, symbol: coin),
+            gasReserve: reserve > 0 ? PerpsFormatting.quantity(NSDecimalNumber(decimal: reserve).stringValue, symbol: coin) : nil,
+            gasReserveHint: L10n.futuresRouteGasReserveHint(coin: coin),
+            sizeHint: L10n.futuresRouteSizeHint(to: coin),
+            notice: makeNotice(route.symbol.leftToRightIsolated, coin.leftToRightIsolated, asset.symbol.leftToRightIsolated,
+                               PerpsFormatting.slippage(quote.slippage ?? defaultSlippage))
+        )
+    }
+
+    /// What the wallet lacks of the token for the swap of a route, which the SDK leaves to the app to check. Nil when it
+    /// holds enough, its balance is unknown or no route pays.
+    public static func routeShortfall(_ quote: ApiPerpsQuote, available: String?) -> String? {
+        guard let route = quote.route, let held = decimal(available), let required = decimal(route.amountIn), required > held else { return nil }
+        return PerpsFormatting.depositShortfall(required: route.amountIn, available: available, symbol: route.symbol)
+            ?? L10n.notEnoughSymbol(symbol: route.symbol)
+    }
+
+    /// Whether a renewed quote takes no more of the token and promises no less than the review showed, so the confirmation can
+    /// go on with it. A quote without a route has no such terms to keep.
+    public static func keepsRouteTerms(of reviewed: ApiPerpsQuote, in renewed: ApiPerpsQuote) -> Bool {
+        guard reviewed.route != nil || renewed.route != nil else { return true }
+        guard let before = reviewed.route, let after = renewed.route, before.tokenId == after.tokenId,
+              let spent = decimal(before.amountIn), let spends = decimal(after.amountIn),
+              let promised = decimal(before.minimum?.depositAmount), let promises = decimal(after.minimum?.depositAmount) else { return false }
+        return spends <= spent && promises >= promised
+    }
+
+    /// The network fee of the swap a route starts with, which the wallet's own native coin pays. The fee of the deposit comes
+    /// out of what the swap delivers.
+    private static func routeSwapFee(_ quote: ApiPerpsQuote) -> ApiPerpsQuote.OpenPayment.NetworkFee? {
+        guard let chain = quote.swapDeposit.flatMap({ ApiChain(rawValue: $0.blockchain) }), !isUnsupported(chain),
+              let amount = quote.route?.quote.networkFee(chain: chain.rawValue) else { return nil }
+        let coin = chain.nativeToken
+        return .init(amount: amount, symbol: coin.symbol, tokenId: coin.tokenId,
+                     requiredBalance: String(amountValue(amount, digits: coin.decimals)), canHideIfCovered: false)
+    }
+
+    /// The swap and the deposit of an increase paid through a route pay their network fees in the same native coin
+    private static func routedIncreaseFee(_ quote: ApiPerpsQuote) -> String? {
+        let swapFee = routeSwapFee(quote)
+        guard let symbol = swapFee?.symbol ?? quote.originNetworkFee?.symbol else { return nil }
+        let total = [swapFee?.amount, quote.originNetworkFee?.amount].compactMap { decimal($0) }.reduce(0, +)
+        return PerpsFormatting.tokenEstimate(NSDecimalNumber(decimal: total).stringValue, symbol: symbol)
     }
 
     public static func receipt(fill: ApiPerpsFill, asset: ApiPerpsAsset) -> PerpsPositionReceiptDisplayData {

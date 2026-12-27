@@ -52,6 +52,7 @@ final class AirRuntimeCoordinator: NSObject {
         super.init()
         lockCoordinator.onUnlock = { [weak self] in
             TonConnectTrace.record("app unlocked")
+            self?.startupCoordinator.resolveInitialRouteIfPossible()
             self?.flushPendingActionsIfPossible()
             self?.presentStartupImportErrorIfNeeded()
             RootStateCoordinator.shared.rootHostViewController
@@ -895,15 +896,12 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
         case .yearRecap:
             let route = YearRecapPushRoute(pushAccountId: accountId, currentAccountId: AccountStore.accountId)
             try await AccountStore.activateAccount(accountId: accountId)
-            switch route {
-            case .overScreen:
-                await AccountContext(accountId: accountId).openYearRecapFromPush()
-            case .home:
+            if route == .home {
                 // A form of the wallet before must not stay open to send from this one
                 currentRootContainerRouter().discardSearch()
                 AppActions.showHome(popToRoot: true)
-                await AccountContext(accountId: accountId).hurryYearRecap()
             }
+            await AccountContext(accountId: accountId).openYearRecapFromPush()
         default:
             break
         }

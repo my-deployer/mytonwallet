@@ -2704,7 +2704,7 @@ Play: 播放
 Pause: 暫停
 "$agent_support_attach": "附加照片或影片"
 "$agent_support_logs_requested": "客服請求取得應用程式日誌"
-"$agent_support_logs_explanation": "日誌包含應用程式與裝置資訊、帳戶識別碼以及應用程式活動，絕不包含您的助記詞或金鑰。"
+"$agent_support_logs_explanation": "日誌可能包含您所有錢包的完整地址、關聯網域、Telegram 多因素驗證（MFA）地址，以及您的 Telegram ID、姓名和使用者名稱。日誌也包含應用程式和裝置資訊、帳戶 ID 及應用程式內的活動，絕不包含您的助記詞或私鑰。"
 "$agent_support_logs_share": "分享日誌"
 "$agent_support_logs_shared": "日誌已分享"
 "$agent_support_logs_file": "日誌檔案"
@@ -2976,3 +2976,6 @@ $import_discovery_incomplete: "匯入時以下網路沒有回應：%chains%。�
 push_year_recap_title: "您的 %year% 年度回顧"
 push_year_recap_body: "兌換、轉帳、質押及更多。"
 "PerpsOrderNotSigned": "訂單資料未通過驗證，因此未簽名。未傳送任何內容。"
+
+Wallet Recovery: "復原錢包"
+$wallet_selection_unavailable: "無法確認先前選取的是哪個錢包。請重試或開啟「復原錢包」。"

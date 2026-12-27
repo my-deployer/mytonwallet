@@ -2,14 +2,14 @@ import React, { memo, useEffect, useState } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
 import type { ApiNetwork } from '../../api/types';
-import type { Account, AuthType, DeveloperSettingsOverrides } from '../../global/types';
+import type { AuthType, DeveloperSettingsOverrides } from '../../global/types';
 import type { DropdownItem } from '../ui/Dropdown';
 
 import {
   IS_GRAMWALLET,
   SHOULD_CLEANUP_LEGACY_AUTH,
 } from '../../config';
-import { CAN_DOWNLOAD_LOGS, exportLogs } from '../../global/helpers/logsExport';
+import { CAN_DOWNLOAD_LOGS, EXPORT_LOGS_TITLE } from '../../global/helpers/logsExport';
 import {
   selectCurrentAccountId,
   selectDeveloperSettingsOverrides,
@@ -45,8 +45,6 @@ interface OwnProps {
 }
 
 interface StateProps {
-  currentAccountId?: string;
-  accountsById?: Record<string, Account>;
   canViewAllWalletVersions: boolean;
   authTypes?: AuthType[];
   seasonalThemeOverride?: DeveloperSettingsOverrides['seasonalTheme'];
@@ -105,8 +103,6 @@ function SettingsDeveloperOptions({
   onShowAllWalletVersions,
   onOpenPermissions,
   onClose,
-  currentAccountId,
-  accountsById,
   canViewAllWalletVersions,
   authTypes,
   seasonalThemeOverride,
@@ -124,7 +120,7 @@ function SettingsDeveloperOptions({
     closeSettings,
     openAddAccountModal,
     copyStorageData,
-    showToast,
+    showDialog,
     rollbackEnclaveMigration,
   } = getActions();
 
@@ -188,13 +184,12 @@ function SettingsDeveloperOptions({
     });
   });
 
-  const handleDownloadLogs = useLastCallback(async () => {
-    const isCopied = await exportLogs({ currentAccountId, accountsById });
-
-    if (isCopied) {
-      showToast({ message: lang('Logs Copied'), icon: 'icon-copy' });
-      onClose();
-    }
+  const handleDownloadLogs = useLastCallback(() => {
+    showDialog({
+      title: 'Export Logs',
+      message: '$agent_support_logs_explanation',
+      buttons: { confirm: { action: 'exportLogs' }, cancel: {} },
+    });
   });
 
   const handleRollbackMigration = useLastCallback(() => {
@@ -347,16 +342,8 @@ function SettingsDeveloperOptions({
           data-testid={getTestId('debug_view_logs')}
           onClick={handleDownloadLogs}
         >
-          {
-            !CAN_DOWNLOAD_LOGS
-              ? (
-                <>
-                  <span className={styles.itemTitle}>{lang('Copy Logs')}</span>
-
-                  <i className={buildClassName(styles.iconChevronRight, 'icon-copy')} aria-hidden />
-                </>
-              ) : <span className={styles.itemTitle}>{lang('Download Logs')}</span>
-          }
+          <span className={styles.itemTitle}>{lang(EXPORT_LOGS_TITLE)}</span>
+          {!CAN_DOWNLOAD_LOGS && <i className={buildClassName(styles.iconChevronRight, 'icon-copy')} aria-hidden />}
         </div>
       </div>
 
@@ -372,13 +359,10 @@ function SettingsDeveloperOptions({
 
 export default memo(withGlobal<OwnProps>((global): StateProps => {
   const currentAccountId = selectCurrentAccountId(global);
-  const accountsById = global.accounts?.byId;
   const canViewAllWalletVersions = !selectIsMultichainAccount(global, currentAccountId!);
   const overrides = selectDeveloperSettingsOverrides(global);
 
   return {
-    currentAccountId,
-    accountsById,
     canViewAllWalletVersions,
     authTypes: global.authTypes,
     seasonalThemeOverride: selectSeasonalThemeOverride(global),

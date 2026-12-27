@@ -655,10 +655,7 @@ class SwapVC(
                         view.unlockView()
                         continueButton.isLoading = false
                     }
-                    if (navigationController?.viewControllers?.lastOrNull() is PasscodeConfirmVC) {
-                        pop()
-                    }
-                    showError(event.error)
+                    closePasscodeAndGetFrontScreen().showError(event.error)
                 }
             }
 
@@ -683,10 +680,7 @@ class SwapVC(
             }
 
             is SwapViewModel.Event.SwapRouteFailed -> {
-                if (navigationController?.viewControllers?.lastOrNull() is PasscodeConfirmVC) {
-                    pop()
-                }
-                showAlert(
+                closePasscodeAndGetFrontScreen().showAlert(
                     LocaleController.getString("Error"),
                     event.message ?: MBridgeError.Type.UNKNOWN.toLocalized
                 )

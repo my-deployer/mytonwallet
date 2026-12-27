@@ -1090,7 +1090,9 @@ describe('submitFuturesRouteOrder', () => {
 
   it('holds the order to the least its deposit credits, as the review showed it', async () => {
     // At the least delivery of the swap the deposit credits 13.57 USDC
-    const minimum = { amountIn: '18.5', depositAmount: '13.57', notional: '25', collateral: '12.5' };
+    const minimum = {
+      amountIn: '18.5', depositAmount: '13.57', orderSize: '0.00025', notional: '25', collateral: '12.5',
+    };
     const quote = setRouteReview({
       route: { tokenId: 'ton:EQDUST', symbol: 'DUST', decimals: 9, amountIn: '1000', quote: routeQuote, minimum },
     } as Partial<ApiPerpsQuote>);
@@ -1101,13 +1103,13 @@ describe('submitFuturesRouteOrder', () => {
     );
 
     expect(callApiWithThrow).toHaveBeenCalledWith('futuresRouteOrderStart', ACCOUNT_ID, 'token', routeQuote,
-      expect.objectContaining({ kind: 'open', minAmount: '13.57' }));
+      expect.objectContaining({ kind: 'open', minAmount: '13.57', orderSize: '0.00025' }));
   });
 
   it('starts an increase of the open position as one, with the side and the leverage of the position', async () => {
     const minimum = { amountIn: '18.5', depositAmount: '13.5', notional: '1135', collateral: '113.5' };
     const quote = setRouteReview({
-      kind: 'increase', side: 'short', leverage: 10, previousCollateral: '100',
+      kind: 'increase', side: 'short', leverage: 10, previousCollateral: '100', previousSize: '0.01',
       route: { tokenId: 'ton:EQDUST', symbol: 'DUST', decimals: 9, amountIn: '1000', quote: routeQuote, minimum },
     } as Partial<ApiPerpsQuote>);
     setTrade({ kind: 'edit', quote, depositTokenId: 'ton:EQDUST' });
@@ -1119,7 +1121,7 @@ describe('submitFuturesRouteOrder', () => {
 
     expect(callApiWithThrow).toHaveBeenCalledWith('futuresRouteOrderStart', ACCOUNT_ID, 'token', routeQuote, {
       kind: 'increase', assetId: BTC_ASSET_ID, side: 'short', leverage: 10, price: '100500', minAmount: '13.5',
-      slippage: 0.02,
+      previousCollateral: '100', previousSize: '0.01', slippage: 0.02,
     });
     expect(currentGlobal.perps.trade).toBeUndefined();
   });

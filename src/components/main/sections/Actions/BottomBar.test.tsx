@@ -7,10 +7,13 @@ import { cloneDeep } from '../../../../util/iteratees';
 import { pause } from '../../../../util/schedulers';
 
 import useHideBottomBar from '../../../../hooks/useHideBottomBar';
+import { TAB_HOLD_DURATION_MS, TAB_RELEASE_GRACE_MS } from '../../../../hooks/useTabReorder';
 
 import BottomBar from './BottomBar';
 
 jest.mock('../../../ui/AnimatedIconWithPreview', () => ({ __esModule: true, default: () => undefined }));
+// The bar finds its tabs by their class
+jest.mock('./BottomBar.module.scss', () => ({ __esModule: true, default: { button: 'button' } }));
 
 // Long enough for Teact to run the effects of a render and render the change they make
 const RENDER_DELAY_MS = 100;
@@ -65,5 +68,25 @@ describe('BottomBar', () => {
     await pause(RENDER_DELAY_MS);
 
     expect(openedActions).toEqual(['closeSearch', 'switchToWallet']);
+  });
+
+  it('never lifts a tab for a mouse that leaves the bar before the hold ends', async () => {
+    const { setPointerCapture } = Element.prototype;
+    Element.prototype.setPointerCapture = jest.fn();
+    await render(false);
+    const tab = [...root.querySelectorAll('button')].find(({ textContent }) => textContent === 'Wallet')!;
+    // Tabs without a size, as jsdom lays them out, never lift
+    const capsule = tab.parentElement!;
+    [...capsule.children].forEach((element, index) => {
+      Object.defineProperties(element, { offsetLeft: { value: index * 60 }, offsetWidth: { value: 60 } });
+    });
+
+    const press = new MouseEvent('pointerdown', { bubbles: true, button: 0, buttons: 1 });
+    tab.dispatchEvent(Object.assign(press, { pointerId: 1 }));
+    capsule.dispatchEvent(new MouseEvent('mouseleave'));
+    await pause(TAB_HOLD_DURATION_MS + TAB_RELEASE_GRACE_MS + RENDER_DELAY_MS);
+
+    expect(Element.prototype.setPointerCapture).not.toHaveBeenCalled();
+    Element.prototype.setPointerCapture = setPointerCapture;
   });
 });

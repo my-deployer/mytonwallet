@@ -10,6 +10,7 @@ struct PerpsPositionMetricsView: View {
     var liquidationPriceRow: AssetInfoMetricRow? = nil
     let paymentAmount: String
     var networkFee: String? = nil
+    var route: PerpsOrderReviewDisplayData.Route? = nil
     var budgetBreakdown: PerpsOrderReviewDisplayData.BudgetBreakdown? = nil
     var feeSummary: PerpsFeeSummaryRow? = nil
     var previous: PerpsPositionChange? = nil
@@ -24,7 +25,7 @@ struct PerpsPositionMetricsView: View {
     var body: some View {
         VStack(spacing: 20) {
             AssetInfoMetricRow(title: lang(isTradeSize ? "Trade Size" : "Position Size"),
-                               info: isTradeSize ? nil : lang(previous == nil ? "$perps_position_size_details_hint" : "$perps_position_size_change_hint"), value: positionSize,
+                               info: isTradeSize ? nil : positionSizeHint, value: positionSize,
                                previousValue: isTradeSize ? nil : previous?.positionSize)
                 .background(Color.air.groupedItem, in: .rect(cornerRadius: 26))
             VStack(spacing: 0) {
@@ -45,6 +46,16 @@ struct PerpsPositionMetricsView: View {
             .background(Color.air.groupedItem, in: .rect(cornerRadius: 26))
             VStack(spacing: 0) {
                 AssetInfoMetricRow(title: paymentTitle, info: paymentHint, value: paymentAmount)
+                if let route {
+                    Divider().padding(.horizontal, 16)
+                    AssetInfoMetricRow(title: lang("$futures_route_swap"), value: route.delivery)
+                        .accessibilityIdentifier("futures_review_route_swap")
+                    if let gasReserve = route.gasReserve {
+                        Divider().padding(.horizontal, 16)
+                        AssetInfoMetricRow(title: lang("$futures_route_gas_reserve"), info: route.gasReserveHint, value: gasReserve)
+                            .accessibilityIdentifier("futures_review_route_reserve")
+                    }
+                }
                 if let budgetBreakdown {
                     Divider().padding(.horizontal, 16)
                     AssetInfoMetricRow(title: lang("Position Margin"), value: budgetBreakdown.margin)
@@ -64,6 +75,11 @@ struct PerpsPositionMetricsView: View {
             }
             .background(Color.air.groupedItem, in: .rect(cornerRadius: 26))
         }
+    }
+
+    private var positionSizeHint: String {
+        let hint = lang(previous == nil ? "$perps_position_size_details_hint" : "$perps_position_size_change_hint")
+        return route.map { hint + "\n\n" + $0.sizeHint } ?? hint
     }
 }
 

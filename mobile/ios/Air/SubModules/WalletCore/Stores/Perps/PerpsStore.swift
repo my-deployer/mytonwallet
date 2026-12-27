@@ -26,8 +26,9 @@ private let OTHER_POSITIONS_MAX_AGE: TimeInterval = 5 * 60
     public private(set) var loading: Set<String> = []
     public private(set) var snapshotErrors: [String: String] = [:]
     public private(set) var operations: [String: ApiPerpsOperation] = [:]
-    /// Origin tokens a Near Intents swap can deposit. Empty until the order screen asks for them.
-    public private(set) var depositAssets: [ApiPerpsDepositAsset] = []
+    /// The tokens each account can pay with, those that pay through a route last. Missing until a payment form asks for
+    /// them.
+    private var depositAssets: [String: [ApiPerpsDepositAsset]] = [:]
     public private(set) var dismissedStatusIDs: Set<String> = []
     /// How far an order may fill from its reviewed price, as a fraction of it, until the app restarts, as the slippage of
     /// a swap is kept. Nil asks for the SDK default.
@@ -791,6 +792,7 @@ private let OTHER_POSITIONS_MAX_AGE: TimeInterval = 5 * 60
         historyFetchedAt.removeValue(forKey: accountId)
         historyCursors.removeValue(forKey: accountId)
         marginTopUps.removeValue(forKey: accountId)
+        depositAssets.removeValue(forKey: accountId)
         marginCursors = marginCursors.filter { $0.key != accountId && !$0.key.hasPrefix(accountId + "/") }
         firstMarginPageIds = firstMarginPageIds.filter { $0.key != accountId && !$0.key.hasPrefix(accountId + "/") }
         historyPaging.remove(accountId)
@@ -851,7 +853,9 @@ private let OTHER_POSITIONS_MAX_AGE: TimeInterval = 5 * 60
     /// The newest unsettled operation, where one that blocks trading comes before one with an unknown outcome
     public func visibleOperationStatus(accountId: String) -> ApiPerpsOperation? {
         operations.values
-            .filter { $0.accountId == accountId && $0.needsReconciliation && !dismissedStatusIDs.contains($0.id) }
+            .filter {
+                $0.accountId == accountId && $0.needsReconciliation && $0.routeOperationId == nil && !dismissedStatusIDs.contains($0.id)
+            }
             .max { ($0.blocksTrading ? 1 : 0, $0.createdAt) < ($1.blocksTrading ? 1 : 0, $1.createdAt) }
     }
 
@@ -862,16 +866,31 @@ private let OTHER_POSITIONS_MAX_AGE: TimeInterval = 5 * 60
         saveDismissedStatuses(dismissedStatusIDs)
     }
 
-    /// Returns when the signed operation starts, or fails before submission. The store owns settlement.
-    /// Progress arrives through `perpsOperationUpdated`; the SDK pushes the resulting positions.
-    /// Reads `GET /perps/depositAssets` for the payment menu. A failure leaves the list already shown and returns `false`.
+    public func depositAssets(accountId: String) -> [ApiPerpsDepositAsset] {
+        depositAssets[accountId] ?? []
+    }
+
+    /// Reads the tokens the account can pay with for the payment menu. A failure leaves the list already shown and returns
+    /// `false`.
     @discardableResult
-    public func loadDepositAssets() async -> Bool {
-        guard let assets = try? await client.depositAssets() else { return false }
-        depositAssets = assets
+    public func loadDepositAssets(accountId: String) async -> Bool {
+        guard let assets = try? await client.depositAssets(accountId), !deletedAccounts.contains(accountId) else { return false }
+        depositAssets[accountId] = assets
         return true
     }
 
+    /// Starts the swap and the order of a quote that pays through a route. Its progress arrives through
+    /// `updateOperations`.
+    public func startRouteOrder(quote: ApiPerpsQuote, enclaveToken: EnclaveToken) async throws -> ApiOperation {
+        guard client.supported() else { throw PerpsError.unavailable }
+        guard let route = quote.route, let request = ApiFuturesRouteOrderRequest(quote) else { throw PerpsError.invalidResponse }
+        guard pendingOperation(accountId: quote.accountId, assetId: quote.assetId, kind: quote.kind) == nil else { throw PerpsError.pending }
+        guard quote.expiresAt > Int64(Date().timeIntervalSince1970 * 1000) else { throw PerpsError.expired }
+        return try await client.startRouteOrder(quote.accountId, enclaveToken, route.quote, request)
+    }
+
+    /// Returns when the signed operation starts, or fails before submission. The store owns settlement.
+    /// Progress arrives through `perpsOperationUpdated`; the SDK pushes the resulting positions.
     public func execute(quote: ApiPerpsQuote, enclaveToken: EnclaveToken) async throws -> ApiPerpsOperation {
         guard client.supported() else { throw PerpsError.unavailable }
         guard pendingOperation(accountId: quote.accountId, assetId: quote.assetId, kind: quote.kind,

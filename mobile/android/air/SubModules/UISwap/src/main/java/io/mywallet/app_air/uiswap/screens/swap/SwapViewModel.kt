@@ -1558,6 +1558,8 @@ class SwapViewModel :
                         enclaveToken,
                         MApiSwapBuildRequest.fromEstimate(
                             dex = dex,
+                            from = tokenToSend.tokenId,
+                            to = tokenToReceive.tokenId,
                             fromAddress = fromAddress,
                             historyAddress = accountTonAddress,
                             toAddress = estimate.request.wallet.addressByChain[
@@ -1612,10 +1614,10 @@ class SwapViewModel :
                             id = buildId,
                             timestamp = System.currentTimeMillis(),
                             lt = null,
-                            from = dex.from,
+                            from = tokenToSend.tokenId,
                             fromAddress = fromAddress,
                             fromAmount = dex.fromAmount,
-                            to = dex.to,
+                            to = tokenToReceive.tokenId,
                             toAmount = dex.toAmount,
                             networkFee = dex.realNetworkFeeValue ?: dex.networkFeeValue,
                             swapFee = dex.swapFee,

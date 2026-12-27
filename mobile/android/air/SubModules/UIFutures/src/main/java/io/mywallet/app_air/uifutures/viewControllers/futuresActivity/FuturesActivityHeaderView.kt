@@ -58,7 +58,9 @@ class FuturesActivityHeaderView(
     /** Between the coin and the amount */
     amountGap: Float = 16f,
     /** A token's symbol after the amount, as a withdrawal's USDC, in place of dollars */
-    private val amountSymbol: String? = null
+    private val amountSymbol: String? = null,
+    /** The amount is the least there can be, which a "≥" before it tells */
+    private val isAmountMinimum: Boolean = false
 ) : WView(context, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)),
     WThemedView,
     SuccessToastSpinningAssets {
@@ -155,10 +157,11 @@ class FuturesActivityHeaderView(
     }
 
     private fun amountText(): CharSequence {
-        val text = balanceText(amount ?: return "")
+        val exact = balanceText(amount ?: return "")
+        val text = if (isAmountMinimum) SpannableStringBuilder("≥ ").append(exact) else exact
         val previousText = previousAmount?.let(::balanceText)
             ?.takeIf { it.toString() != text.toString() }
-            ?: return text
+            ?: return if (isAmountMinimum) wrapLtrInRtl(text) else text
         // Each amount is wrapped, or a symbol such as BTC turns the line left to right while the arrow stays mirrored
         return SpannableStringBuilder()
             .append(wrapLtrInRtl(previousText))

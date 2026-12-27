@@ -64,6 +64,9 @@ const MAX_BALANCE_WITH_CHECK_DIESEL = 100_000_000_000_000n;
 /** Native fee used when the node rejects `estimateGas` because the wallet cannot pay gas */
 const EVM_GASLESS_FALLBACK_NATIVE_FEE = 100_000n * 1_000_000_000n;
 
+/** One wei, since a recipient contract may revert a call that carries no value */
+const NATIVE_PROBE_AMOUNT = 1n;
+
 /** Swap diesel as a percentage of the transfer probe that prices it, since swap calls use more gas */
 const SWAP_DIESEL_PROBE_PERCENT = 200n;
 /** Transfer Max reserves above the probe so submit's re-quote still fits under amount + maxCost */
@@ -111,10 +114,15 @@ export async function checkTransactionDraft(
 
     const { address } = await fetchEvmWallet(accountId, chain);
 
-    const tokenBalance = tokenAddress
-      ? await raceWithAbortSignal(() => getErc20Balance(network, chain, address, tokenAddress), signal)
-      : undefined;
-    const probeAmount = getDraftProbeAmount({ amount, tokenBalance });
+    const [tokenBalance, nativeBalance] = await Promise.all([
+      tokenAddress
+        ? raceWithAbortSignal(() => getErc20Balance(network, chain, address, tokenAddress), signal)
+        : undefined,
+      raceWithAbortSignal(() => getWalletBalance(chain, network, address), signal),
+    ]);
+    const probeAmount = tokenBalance === undefined
+      ? getNativeProbeAmount({ amount, nativeBalance, payload })
+      : getTokenProbeAmount({ amount, tokenBalance });
 
     const feeEstimateTransaction = buildTransaction({
       from: address,
@@ -129,7 +137,7 @@ export async function checkTransactionDraft(
       network,
       from: address,
       to: toAddress,
-      amount: tokenAddress ? probeAmount : undefined,
+      amount: probeAmount,
       tokenAddress,
       payload,
     });
@@ -137,7 +145,7 @@ export async function checkTransactionDraft(
     const feePromise = signal
       ? estimateEvmFee(provider, feeEstimateTransaction, signal)
       : getCachedEvmFeeEstimate(provider, feeCacheKey, feeEstimateTransaction);
-    const { nativeBalance, fee } = await readDraftNativeFunding(chain, network, address, feePromise, signal);
+    const fee = await feePromise.catch(getUnfundedProbeFee);
 
     result.diesel = DIESEL_NOT_AVAILABLE;
 
@@ -524,13 +532,9 @@ export async function fetchEstimateDiesel(
     const fee = await estimateEvmFee(provider, buildTransaction({
       from: address,
       to: address,
-      amount: getDraftProbeAmount({ tokenBalance }),
+      amount: getTokenProbeAmount({ tokenBalance }),
       tokenAddress,
-    })).catch((err: unknown) => {
-      if (!isError(err, 'INSUFFICIENT_FUNDS')) throw err;
-
-      return EVM_GASLESS_FALLBACK_NATIVE_FEE;
-    });
+    })).catch(getUnfundedProbeFee);
 
     return await getDiesel({
       chain,
@@ -609,7 +613,7 @@ async function quoteTransferDiesel(params: GetDieselParams): Promise<ApiFetchEst
     const calls = [toEvmMetaTransaction(buildTransaction({
       from: params.address,
       to: params.toAddress,
-      amount: getDraftProbeAmount({ tokenBalance: params.tokenBalance }),
+      amount: getTokenProbeAmount({ tokenBalance: params.tokenBalance }),
       tokenAddress: params.tokenAddress,
       payload: params.payload,
     }))];
@@ -733,27 +737,11 @@ function buildGaslessExplainedFee(diesel: ApiFetchEstimateDieselResult & { amoun
   };
 }
 
-async function readDraftNativeFunding(
-  chain: EVMChain,
-  network: ApiNetwork,
-  address: string,
-  feePromise: Promise<bigint>,
-  signal?: AbortSignal,
-) {
-  try {
-    const [nativeBalance, fee] = await Promise.all([
-      raceWithAbortSignal(() => getWalletBalance(chain, network, address), signal),
-      feePromise,
-    ]);
+/** The fee of a probe the node rejected because the wallet cannot pay gas; any other error is rethrown */
+function getUnfundedProbeFee(err: unknown): bigint {
+  if (!isError(err, 'INSUFFICIENT_FUNDS')) throw err;
 
-    return { nativeBalance, fee };
-  } catch (err) {
-    if (!isError(err, 'INSUFFICIENT_FUNDS')) throw err;
-
-    const nativeBalance = await raceWithAbortSignal(() => getWalletBalance(chain, network, address), signal);
-
-    return { nativeBalance, fee: EVM_GASLESS_FALLBACK_NATIVE_FEE };
-  }
+  return EVM_GASLESS_FALLBACK_NATIVE_FEE;
 }
 
 async function getCachedEvmFeeEstimate(
@@ -861,7 +849,7 @@ function buildFeeEstimateCacheKey({
   network: ApiNetwork;
   from: string;
   to: string;
-  amount: bigint | undefined;
+  amount: bigint;
   tokenAddress?: string;
   payload?: ApiTransferPayload;
 }) {
@@ -871,8 +859,7 @@ function buildFeeEstimateCacheKey({
     from,
     to,
     tokenAddress,
-    // Native transfer gas does not depend on the sent value, so amount is omitted from the cache key.
-    amount: tokenAddress ? amount?.toString() : undefined,
+    amount: amount.toString(),
     payload: normalizePayloadForFeeCacheKey(payload),
   });
 }
@@ -916,14 +903,27 @@ export async function sendSignedTransaction(
 
 /**
  * `estimateGas` reverts a token transfer above the balance, so the probe is clamped to it and a shortfall is priced;
- * one unit, not zero, prices the recipient's balance write. Native gas ignores the value, so zero keeps the fee stable.
+ * one unit, not zero, prices the recipient's balance write.
  */
-function getDraftProbeAmount({ amount, tokenBalance }: { amount?: bigint; tokenBalance?: bigint }): bigint {
-  if (tokenBalance === undefined) {
+function getTokenProbeAmount({ amount, tokenBalance }: { amount?: bigint; tokenBalance: bigint }): bigint {
+  return bigintMin(amount ?? 1n, tokenBalance);
+}
+
+/**
+ * The probe ignores a positive amount, which keeps the fee stable while Max adjusts it. The node rejects a value above
+ * the balance, so an empty wallet probes with zero. A call that carries data and no coin is probed as it is, since its
+ * function may accept no coin; without data a zero amount is a form asking before an amount is entered.
+ */
+function getNativeProbeAmount({ amount, nativeBalance, payload }: {
+  amount?: bigint;
+  nativeBalance: bigint;
+  payload?: ApiTransferPayload;
+}): bigint {
+  if (amount === 0n && payload) {
     return 0n;
   }
 
-  return bigintMin(amount ?? 1n, tokenBalance);
+  return bigintMin(NATIVE_PROBE_AMOUNT, nativeBalance);
 }
 
 function getEvmDraftFullFee({

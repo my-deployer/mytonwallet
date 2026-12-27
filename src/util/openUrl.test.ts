@@ -1,3 +1,4 @@
+import { HELP_CENTER_URL } from '../config';
 import { isSubproject, openUrl, reserveTab } from './openUrl';
 
 jest.mock('./windowEnvironment', () => ({
@@ -31,6 +32,30 @@ describe('openUrl in Electron', () => {
     await openUrl(url, { isExternal: true });
 
     expect(windowOpen).not.toHaveBeenCalled();
+  });
+});
+
+describe('openUrl with the wallet context', () => {
+  const windowOpen = jest.spyOn(window, 'open').mockImplementation();
+
+  beforeEach(() => {
+    windowOpen.mockClear();
+  });
+
+  it('adds it to a subproject page', async () => {
+    await openUrl('https://multisend.mywallet.io/', { isExternal: true });
+
+    expect(windowOpen).toHaveBeenCalledWith(
+      expect.stringMatching(/^https:\/\/multisend\.mywallet\.io\/#theme=/), '_blank', 'noopener',
+    );
+  });
+
+  it.each(
+    Object.values(HELP_CENTER_URL).flatMap((urlByLang) => Object.values(urlByLang)),
+  )('keeps it out of the Help Center page %s', async (url) => {
+    await openUrl(url, { isExternal: true });
+
+    expect(windowOpen).toHaveBeenCalledWith(url, '_blank', 'noopener');
   });
 });
 

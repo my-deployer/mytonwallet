@@ -2714,7 +2714,7 @@ Play: Riproduci
 Pause: Pausa
 "$agent_support_attach": "Allega foto o video"
 "$agent_support_logs_requested": "L'assistenza ha richiesto i log dell'app"
-"$agent_support_logs_explanation": "I log contengono informazioni sull'app e sul dispositivo, identificativi degli account e attività nell'app. Non contengono mai la frase di recupero né le chiavi."
+"$agent_support_logs_explanation": "I log possono includere gli indirizzi completi di tutti i tuoi wallet, i domini collegati, il tuo indirizzo MFA di Telegram e il tuo ID, nome e nome utente su Telegram. Includono anche dati sull’app e sul dispositivo, gli ID degli account e le attività nell’app. Non includono mai la frase di recupero o le chiavi private."
 "$agent_support_logs_share": "Condividi log"
 "$agent_support_logs_shared": "Log condivisi"
 "$agent_support_logs_file": "File di log"
@@ -2988,3 +2988,6 @@ $import_discovery_incomplete: "Queste reti non hanno risposto durante l'importaz
 push_year_recap_title: "Il tuo %year% in sintesi"
 push_year_recap_body: "Scambi, trasferimenti, staking e altro."
 "PerpsOrderNotSigned": "L'ordine non è stato firmato perché i suoi dati non hanno superato la verifica. Non è stato inviato nulla."
+
+Wallet Recovery: "Recupera wallet"
+$wallet_selection_unavailable: "Non è stato possibile determinare quale wallet fosse selezionato. Riprova o apri «Recupera wallet»."

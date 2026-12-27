@@ -9,7 +9,7 @@ import WalletCore
 private let CLOSING_CHECK_PERIOD: TimeInterval = 0.5
 /// In seconds. How often a recap a push asked for is looked at to tell whether its stories can open by now.
 private let PUSH_CHECK_PERIOD: TimeInterval = 0.5
-/// In seconds. The stories that take longer after a tap on the push wait for Home, as those of any counted recap do.
+/// In seconds. The stories that take longer after a tap on the push do not open: the user may be busy with something else by then.
 private let PUSH_PATIENCE: TimeInterval = 15
 
 public enum YearRecapPushRoute {
@@ -22,8 +22,8 @@ public enum YearRecapPushRoute {
 }
 
 extension AccountContext {
-    /// A wallet sees the stories of its recap once: it is noted as shown as they open, and its banner goes when they close. Returns whether
-    /// the stories are on the screen. When UIKit does not take them, as in the middle of another transition, the wallet keeps its recap.
+    /// Opens the stories after a tap on their banner or on the push. Returns whether they are on the screen: UIKit does not take them in
+    /// the middle of another transition.
     @discardableResult
     @MainActor func openYearRecap(from anchor: YearRecapStoriesAnchor?) -> Bool {
         guard let entry = yearRecap else { return false }
@@ -33,7 +33,6 @@ extension AccountContext {
         // A screen that UIKit has taken has the screen it stands over at once, before its transition
         guard stories.presentingViewController != nil else { return false }
         YearRecapStore.shared.show(accountId)
-        closeYearRecapForGood()
         Task { @MainActor in
             // The stories have no word for their closing, so their place among the shown screens is looked at
             repeat { try? await Task.sleep(for: .seconds(CLOSING_CHECK_PERIOD)) } while stories.presentingViewController != nil
@@ -43,17 +42,16 @@ extension AccountContext {
     }
 
     /// A tap on the push about the recap of the current wallet: asks for it at once and opens its stories over the screen in front,
-    /// which stays as it is under them, a filled form included
+    /// which stays as it is under them, a filled form included. A wallet whose banner the user has closed gets none.
     @MainActor public func openYearRecapFromPush() async {
         YearRecapStore.shared.hurry(accountId)
         Task { await settleYearRecap() }
         let end = Date().addingTimeInterval(PUSH_PATIENCE)
-        var wasCounted = false
-        while Date() < end, isCurrent, yearRecapYear != nil {
-            // Home in front opens the stories out of its banner as soon as the recap comes, so it goes first
-            if wasCounted, canOpenYearRecapOverScreen, openYearRecap(from: nil) { return }
-            wasCounted = yearRecap != nil
+        while true {
             try? await Task.sleep(for: .seconds(PUSH_CHECK_PERIOD))
+            // The stories that a tap on the banner has opened meanwhile would open once more when they close
+            guard Date() < end, isCurrent, yearRecapYear != nil, !YearRecapStore.shared.isShowing(accountId) else { return }
+            if canOpenYearRecapOverScreen, openYearRecap(from: nil) { return }
         }
     }
 

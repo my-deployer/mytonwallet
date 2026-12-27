@@ -135,18 +135,23 @@ function useMigrationFailureDialog(operationType?: OperationType) {
   return useLastCallback((titleKey: string, messageKey: string, errorCode?: string) => {
     showDialog({
       title: titleKey,
-      message: getTranslation(messageKey, {
-        support_link: (
-          <a href={SUPPORT_URL} target="_blank" rel="noreferrer">
-            @{SUPPORT_USERNAME}
-          </a>
-        ),
-        error_code: errorCode,
-      }),
+      message: (
+        <>
+          {getTranslation(messageKey, {
+            support_link: (
+              <a href={SUPPORT_URL} target="_blank" rel="noreferrer">
+                @{SUPPORT_USERNAME}
+              </a>
+            ),
+            error_code: errorCode,
+          })}
+          {operationType !== 'unlock' && <p>{getTranslation('$agent_support_logs_explanation')}</p>}
+        </>
+      ),
       noBackdropClose: true,
       isInAppLock: operationType === 'unlock',
-      // The logs are what tells support what happened on the device
-      buttons: { confirm: { action: 'exportLogs' }, cancel: { title: 'Close' } },
+      // The saved logs go to the support contact this dialog names, so it stays open
+      buttons: { confirm: { action: 'exportLogs', shouldStayOpen: true }, cancel: { title: 'Close' } },
     });
   });
 }

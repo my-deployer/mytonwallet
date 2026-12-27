@@ -1,6 +1,7 @@
 package io.mywallet.app_air.walletcore.models
 
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
+import io.mywallet.app_air.walletcore.WalletCore
 
 sealed interface MBridgeError {
     val type: Type
@@ -157,12 +158,13 @@ sealed interface MBridgeError {
                 )
 
                 Type.SERVER_ERROR,
-                Type.PARSE_ERROR,
-                Type.AXIOS_ERROR,
-                Type.BRIDGE_INTERRUPTED,
-                Type.UNKNOWN -> LocaleController.getString(
-                    "No internet connection. Please check your connection and try again."
+                Type.AXIOS_ERROR -> localizedUnlessOffline(
+                    "An error on the server side. Please try again."
                 )
+
+                Type.PARSE_ERROR,
+                Type.BRIDGE_INTERRUPTED,
+                Type.UNKNOWN -> localizedUnlessOffline("Unexpected")
 
                 Type.INSUFFICIENT_LIQUIDITY -> LocaleController.getString("Insufficient liquidity")
 
@@ -276,5 +278,14 @@ sealed interface MBridgeError {
     companion object {
         fun fromErrorName(errorName: String?): MBridgeError? =
             Type.entries.firstOrNull { it.errorName == errorName }
+
+        /** The SDK does not tell a lost connection from these failures, so only the device's own state names it */
+        private fun localizedUnlessOffline(key: String): String = LocaleController.getString(
+            if (WalletCore.isConnected()) {
+                key
+            } else {
+                "No internet connection. Please check your connection and try again."
+            }
+        )
     }
 }

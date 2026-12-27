@@ -16,7 +16,7 @@ jest.mock('../storages', () => ({
 
 describe('refreshTokens', () => {
   const token = {
-    tokenId: 'ton-refresh-cache', chain: 'ton', tokenAddress: 'EQRefreshCache',
+    tokenId: 'ton:EQRefreshCache', chain: 'ton', tokenAddress: 'EQRefreshCache',
     name: 'Cache test', symbol: 'CACHE', decimals: 9, priceUsd: 1, percentChange24h: 0,
   };
 

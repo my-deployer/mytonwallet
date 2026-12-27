@@ -468,7 +468,11 @@ function AddressInput({
         id={inputId}
         ref={ref}
         testId={testId}
-        className={buildClassName(isStatic && styles.inputStatic, withButton && styles.inputWithIcon)}
+        className={buildClassName(
+          isStatic && styles.inputStatic,
+          isReadonly && styles.inputReadonly,
+          withButton && styles.inputWithIcon,
+        )}
         isRequired
         isStatic={isStatic}
         isDisabled={isReadonly}

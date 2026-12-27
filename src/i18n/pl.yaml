@@ -2762,7 +2762,7 @@ Play: Odtwórz
 Pause: Wstrzymaj
 "$agent_support_attach": "Załącz zdjęcie lub wideo"
 "$agent_support_logs_requested": "Wsparcie poprosiło o logi aplikacji"
-"$agent_support_logs_explanation": "Logi zawierają informacje o aplikacji i urządzeniu, identyfikatory kont oraz aktywność w aplikacji. Nigdy nie zawierają frazy odzyskiwania ani kluczy."
+"$agent_support_logs_explanation": "Logi mogą zawierać pełne adresy wszystkich Twoich portfeli, powiązane domeny, adres MFA w Telegramie oraz Twój identyfikator, imię i nazwę użytkownika w Telegramie. Zawierają też informacje o aplikacji i urządzeniu, identyfikatory kont oraz aktywność w aplikacji. Nigdy nie zawierają frazy odzyskiwania ani kluczy prywatnych."
 "$agent_support_logs_share": "Udostępnij logi"
 "$agent_support_logs_shared": "Logi udostępnione"
 "$agent_support_logs_file": "Plik logów"
@@ -3038,3 +3038,6 @@ $import_discovery_incomplete: "Te sieci nie odpowiedziały podczas importu: %cha
 push_year_recap_title: "Twoje podsumowanie %year%"
 push_year_recap_body: "Wymiany, przelewy, staking i nie tylko."
 "PerpsOrderNotSigned": "Zlecenie nie zostało podpisane, ponieważ jego dane nie przeszły weryfikacji. Nic nie wysłano."
+
+Wallet Recovery: "Odzyskiwanie portfeli"
+$wallet_selection_unavailable: "Nie udało się ustalić, który portfel był wybrany. Spróbuj ponownie lub otwórz „Odzyskiwanie portfeli”."

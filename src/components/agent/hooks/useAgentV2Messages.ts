@@ -1448,17 +1448,20 @@ export default function useAgentV2Messages({
     const global = getGlobal();
     // The logs go for the wallet they were shared under only, as a queued message does
     const accountId = selectAgentV2ActiveAccountId(global);
-    const archive = await prepareAgentSupportLogs({
+    const archive = await prepareAgentSupportLogs(accountId && !global.isAppLockActive ? {
       currentAccountId: selectCurrentAccountId(global), accountsById: global.accounts?.byId,
-    }).catch((err: unknown) => {
+    } : {}).catch((err: unknown) => {
       logDebugError('Agent support logs', err);
       return undefined;
     });
     supportUploads.setIsPreparingLogs(false);
     if (!archive) return false;
     // Support stopped taking files, or the wallet changed, while the logs were prepared, so nothing holds them
-    if (selectAgentV2ActiveAccountId(getGlobal()) !== accountId || !getIsAgentV2SupportActive(stateRef.current.thread)
-      || !sendMessage('', undefined, [archive])) {
+    const current = getGlobal();
+    if (current.isAppLockActive || selectAgentV2ActiveAccountId(current) !== accountId
+      || selectCurrentAccountId(current) !== selectCurrentAccountId(global)
+      || current.accounts?.byId !== global.accounts?.byId
+      || !getIsAgentV2SupportActive(stateRef.current.thread) || !sendMessage('', undefined, [archive])) {
       releaseAgentOutgoingAttachment(archive);
       return false;
     }

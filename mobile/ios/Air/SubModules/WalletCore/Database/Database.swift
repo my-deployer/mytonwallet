@@ -34,3 +34,29 @@ public func connectToDatabase() throws -> any DatabaseWriter {
     
     return pool
 }
+
+enum AccountSelectionError: Error {
+    case missingRow
+    case notSaved
+}
+
+extension Database {
+    func savedAccountId() throws -> String? {
+        guard let row = try Row.fetchOne(
+            self,
+            sql: "SELECT current_account_id FROM common WHERE id = ?",
+            arguments: [SINGLETON_TABLE_ROW_ID]
+        ) else {
+            throw AccountSelectionError.missingRow
+        }
+        return try row.decode(forColumn: "current_account_id")
+    }
+
+    func saveAccountId(_ id: String?) throws {
+        try execute(
+            sql: "UPDATE common SET current_account_id = ? WHERE id = ?",
+            arguments: [id, SINGLETON_TABLE_ROW_ID]
+        )
+        guard changesCount == 1 else { throw AccountSelectionError.notSaved }
+    }
+}

@@ -6,7 +6,7 @@ import UIComponents
 import WalletContext
 import WalletCore
 
-/// How a swap route goes: the pair and its amounts, each hop with where it swaps and what it swapped, the status of the
+/// How a swap route, or a Futures order paid through one, goes: the pair and its amounts, each hop with where it swaps and what it swapped, the status of the
 /// hop it stands at, and what its banner offers, Continue for one that waits for the user and Retry for one that stopped.
 /// It follows the route, and keeps showing it as it was once it is cleared, until it closes.
 @MainActor
@@ -85,7 +85,7 @@ private struct SwapRouteProgressView: View {
             let data = presentation.data
             ScrollView {
                 VStack(spacing: 16) {
-                    if let amounts = routedSwap.flatMap({ makeSwapRouteAmounts($0) }) {
+                    if let amounts = makeSwapRouteAmounts(presentation.operation) {
                         SwapOverviewView(fromAmount: amounts.from, toAmount: amounts.to)
                             .padding(.vertical, 12)
                     }

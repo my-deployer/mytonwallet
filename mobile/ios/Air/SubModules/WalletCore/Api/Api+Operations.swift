@@ -4,6 +4,9 @@ import WalletContext
 /// The kind of a swap made as hops through native coins, which the app itself starts
 public let SWAP_ROUTE_OPERATION_KIND = "swapRoute"
 
+/// The kind of a Futures order paid by a token that first swaps to the native coin of its chain
+public let FUTURES_ROUTE_ORDER_OPERATION_KIND = "futuresRouteOrder"
+
 /// A multi-step operation the SDK records, so the app can show it after a restart and resume it from the step that stopped
 public struct ApiOperation: Decodable, Sendable, Identifiable, Equatable {
     public enum State: String, Decodable, Sendable {
@@ -59,6 +62,11 @@ public struct ApiOperation: Decodable, Sendable, Identifiable, Equatable {
             public var isPartialFill: Bool?
         }
 
+        /// The Futures route order that paid this one, which shows in its place
+        public struct Route: Codable, Sendable, Equatable {
+            public var operationId: String
+        }
+
         public var kind: String
         public var isMarginChange: Bool { kind == "marginTopUp" || kind == "marginRemoval" }
         public var assetId: String
@@ -76,6 +84,7 @@ public struct ApiOperation: Decodable, Sendable, Identifiable, Equatable {
         /// The collateral in USDC a `reduce` asked to take out of the position
         public var withdrawalRequestedAmount: String?
         public var result: Result?
+        public var route: Route?
     }
 
     /// A swap no provider quotes as a pair, made as hops through native coins, one step per hop. The funds of one that
@@ -125,6 +134,59 @@ public struct ApiOperation: Decodable, Sendable, Identifiable, Equatable {
         }
     }
 
+    /// A Futures order paid by a token that first swaps to the native coin of its chain: one operation from the swap to
+    /// the position. The funds of one that stopped are in `from` when nothing moved, in `to` when the order was not sent,
+    /// and in the Futures balance when the deposit arrived.
+    public struct FuturesRouteOrder: Sendable, Equatable {
+        public struct Order: Codable, Sendable, Equatable {
+            /// `open` or `increase`
+            public var kind: String
+            public var assetId: String
+            /// `long` or `short`
+            public var side: String?
+            public var leverage: Int?
+            /// What the order spends of the native coin, once the swap delivered
+            public var fromAmount: String?
+            /// USDC the order puts in the position, once its deposit is quoted
+            public var amount: String?
+            public var result: PerpsOrder.Result?
+
+            /// What a completed order put in. One filled in part put in less than `amount`, and only its trade tells how much
+            public var filledAmount: String? { result?.isPartialFill == true ? nil : amount }
+        }
+
+        public var from: RoutedSwap.Token
+        public var to: RoutedSwap.Token
+        public var fromAmount: String
+        /// The quoted delivery of the swap
+        public var toAmount: String?
+        /// What the swap delivered
+        public var receivedAmount: String?
+        public var order: Order
+
+        /// The order as one paid by a wallet token reads
+        public var perpsOrder: PerpsOrder {
+            PerpsOrder(kind: order.kind, assetId: order.assetId, side: order.side, leverage: order.leverage, amount: order.amount ?? "0")
+        }
+
+        fileprivate struct Route: Decodable {
+            var from: RoutedSwap.Token
+            var to: RoutedSwap.Token
+            var fromAmount: String
+            var toAmount: String?
+            var receivedAmount: String?
+        }
+
+        fileprivate init(route: Route, order: Order) {
+            from = route.from
+            to = route.to
+            fromAmount = route.fromAmount
+            toAmount = route.toAmount
+            receivedAmount = route.receivedAmount
+            self.order = order
+        }
+    }
+
     public var id: String
     public var kind: String
     public var accountId: String
@@ -138,6 +200,8 @@ public struct ApiOperation: Decodable, Sendable, Identifiable, Equatable {
     public var order: PerpsOrder?
     /// Set for a `swapRoute` operation
     public var routedSwap: RoutedSwap?
+    /// Set for a `futuresRouteOrder` operation, whose `order` stays nil
+    public var futuresRouteOrder: FuturesRouteOrder?
     /// Of an operation the backend follows, the step that signs after a wait. When it stalls, the backend pushes to the
     /// app that started the operation: first to wake it, then to ask the user to finish the operation.
     public var wake: Wake?
@@ -161,12 +225,19 @@ public struct ApiOperation: Decodable, Sendable, Identifiable, Equatable {
         updatedAt = try container.decode(Int64.self, forKey: .updatedAt)
         error = try container.decodeIfPresent(Failure.self, forKey: .error)
         isOutcomePending = try container.decodeIfPresent(Bool.self, forKey: .isOutcomePending) ?? false
-        order = try container.decodeIfPresent(PerpsOrder.self, forKey: .order)
         wake = try container.decodeIfPresent(Wake.self, forKey: .wake)
         // Other kinds may use these keys for something else
         if kind == SWAP_ROUTE_OPERATION_KIND, var routedSwap = try container.decodeIfPresent(RoutedSwap.self, forKey: .route) {
             routedSwap.hops = try container.decodeIfPresent([RoutedSwap.Hop].self, forKey: .hops) ?? []
             self.routedSwap = routedSwap
+        }
+        if kind == FUTURES_ROUTE_ORDER_OPERATION_KIND {
+            futuresRouteOrder = try FuturesRouteOrder(
+                route: container.decode(FuturesRouteOrder.Route.self, forKey: .route),
+                order: container.decode(FuturesRouteOrder.Order.self, forKey: .order)
+            )
+        } else {
+            order = try container.decodeIfPresent(PerpsOrder.self, forKey: .order)
         }
         let others = try decoder.container(keyedBy: AnyCodingKey.self)
         for field in Self.addonFieldDecoders.all {
@@ -218,6 +289,9 @@ public struct ApiOperation: Decodable, Sendable, Identifiable, Equatable {
 
     /// The app continues it on its own until a step needs to sign
     public var canContinueUnattended: Bool { state == .running || state == .waiting }
+
+    /// The Futures market of an order, whichever way it is paid
+    public var perpsAssetId: String? { order?.assetId ?? futuresRouteOrder?.order.assetId }
 
     public func stepState(_ id: String) -> String? {
         steps.first { $0.id == id }?.state

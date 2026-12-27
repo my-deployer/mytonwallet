@@ -1483,6 +1483,10 @@ abstract class WWindow :
     }
 
     fun dismissToRoot(onCompletion: (() -> Unit)? = null) {
+        // A screen that is already closing takes no second callback, so its closing is finished first
+        if (!isAppLocked && onCompletion != null && navAnimation == NavAnimation.DISMISSING) {
+            activeAnimator?.end()
+        }
         if (isAppLocked) {
             val target = navigationControllers.lastOrNull { it !== appLock }
             deferUntilUnlocked {

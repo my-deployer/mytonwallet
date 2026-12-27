@@ -2725,7 +2725,7 @@ Play: Play
 Pause: Pause
 "$agent_support_attach": "Attach photo or video"
 "$agent_support_logs_requested": "Support requested your app logs"
-"$agent_support_logs_explanation": "Logs contain app and device info, account identifiers and app activity. They never contain your recovery phrase or keys."
+"$agent_support_logs_explanation": "Logs can include full addresses for all your wallets, linked domains, your Telegram MFA address, and your Telegram ID, name and username. They also include app and device info, account IDs and app activity. They never include your recovery phrase or private keys."
 "$agent_support_logs_share": "Share logs"
 "$agent_support_logs_shared": "Logs shared"
 "$agent_support_logs_file": "Log file"
@@ -2999,3 +2999,6 @@ $import_discovery_incomplete: "These networks did not respond during import: %ch
 push_year_recap_title: "Your %year% in Review"
 push_year_recap_body: "Swaps, transfers, staking and more."
 "PerpsOrderNotSigned": "The order wasn't signed because its data didn't pass the check. Nothing was sent."
+
+Wallet Recovery: Wallet Recovery
+$wallet_selection_unavailable: "Couldn’t read which wallet was selected. Try again or open Wallet Recovery."

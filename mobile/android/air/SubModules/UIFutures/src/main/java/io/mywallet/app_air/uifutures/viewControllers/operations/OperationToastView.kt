@@ -149,7 +149,7 @@ class OperationToastView(
             lineLabel.text = line
         }
         statusView.configure(data.shownPhase, data.progress, isAnimated)
-        val isDone = data.phase == OperationDisplayData.Phase.COMPLETED
+        val isDone = data.shownPhase == OperationDisplayData.Phase.COMPLETED
         val token = data.image?.takeIf { showsToken && isDone }
         token?.let { tokenView.set(Content.ofIcon(it)) }
         tokenView.isGone = token == null
@@ -161,7 +161,7 @@ class OperationToastView(
         }
         // Only a toast of something that went wrong, may have, or needs the user points on
         val hasChevron = data.phase == OperationDisplayData.Phase.FAILED ||
-            data.phase == OperationDisplayData.Phase.NEEDS_ACTION || data.isOutcomeUnknown
+            data.shownPhase == OperationDisplayData.Phase.NEEDS_ACTION
         chevron.isGone = !hasChevron
         setPaddingRelative(
             paddingStart,

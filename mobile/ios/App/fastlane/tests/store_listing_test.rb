@@ -51,6 +51,73 @@ class StoreListingTest < Minitest::Test
     end
   end
 
+  def test_new_languages_use_the_localized_name_and_reuse_app_information_created_by_apple
+    entry = Struct.new(:locale, :description, :name, :subtitle, :whats_new, keyword_init: true) do
+      def update(attributes:)
+        attributes.each { |key, value| self[key] = value }
+      end
+    end
+    versions = { 'en-US' => entry.new(locale: 'en-US', description: 'English') }
+    information = { 'en-US' => entry.new(locale: 'en-US', name: 'Wallet') }
+    version = Struct.new(:version_string, :app_version_state).new('2.0', 'PREPARE_FOR_SUBMISSION')
+    version.define_singleton_method(:get_app_store_version_localizations) { versions.values }
+    version.define_singleton_method(:create_app_store_version_localization) do |attributes:|
+      locale = attributes.fetch(:locale)
+      information[locale] = entry.new(locale: locale, name: 'Wallet', subtitle: 'English') if locale == 'pl'
+      versions[locale] = entry.new(locale: locale, whats_new: attributes.fetch(:whatsNew))
+    end
+    info = Object.new
+    info.define_singleton_method(:get_app_info_localizations) { information.values }
+    info.define_singleton_method(:create_app_info_localization) do |attributes:|
+      locale = attributes.fetch(:locale)
+      raise 'Duplicate localization' if information.key?(locale)
+      information[locale] = entry.new(locale: locale, name: attributes.fetch(:name))
+    end
+    app = Object.new
+    app.define_singleton_method(:get_edit_app_store_version) { |platform:| version }
+    app.define_singleton_method(:fetch_edit_app_info) { info }
+
+    Dir.mktmpdir do |dir|
+      write_locale(dir, 'en-US', subtitle: 'Send')
+      write_locale(dir, 'pl', description: 'Opis', name: 'Portfel', subtitle: 'Wyślij')
+      write_locale(dir, 'uk', description: 'Опис', name: 'Гаманець', subtitle: 'Надіслати')
+      StoreListing.update(app, '2.0', dir, 'text', changelog: 'Release notes')
+      assert_equal 'Wallet', information.fetch('en-US').name
+      assert_equal 'Send', information.fetch('en-US').subtitle
+      assert_equal 'Opis', versions.fetch('pl').description
+      assert_equal 'Portfel', information.fetch('pl').name
+      assert_equal 'Wyślij', information.fetch('pl').subtitle
+      assert_equal 'Гаманець', information.fetch('uk').name
+      assert_equal 'Надіслати', information.fetch('uk').subtitle
+      assert_equal 'Release notes', versions.fetch('uk').whats_new
+    end
+  end
+
+  def test_missing_app_information_needs_a_nonempty_name
+    app = app_without_information('th')
+    Dir.mktmpdir do |dir|
+      write_locale(dir, 'th', name: '  ', subtitle: 'Send')
+      error = assert_raises(RuntimeError) { StoreListing.update(app, '2.0', dir, 'text') }
+      assert_match(/th.*name\.txt/, error.message)
+    end
+  end
+
+  def test_app_information_read_failure_keeps_private_text_out_of_the_job
+    app = app_without_information('th')
+    app.fetch_edit_app_info.define_singleton_method(:get_app_info_localizations) do
+      raise '[!] Rejected private listing copy'
+    end
+    assert_listing_failure(app, 'reading app information')
+  end
+
+  def test_rejected_app_information_reports_the_locale_without_private_text
+    app = app_without_information('th')
+    app.fetch_edit_app_info.define_singleton_method(:create_app_info_localization) do |attributes:|
+      raise '[!] Rejected private listing copy'
+    end
+    assert_listing_failure(app, 'app information for th')
+  end
+
   def test_localized_keywords_use_utf8_bytes_after_trimming
     Dir.mktmpdir do |dir|
       locale = File.join(dir, 'metadata/fr-FR')
@@ -108,5 +175,38 @@ class StoreListingTest < Minitest::Test
       StoreListing.sync_set(set, paths, origins)
       assert_equal 1, set.uploads.size
     end
+  end
+
+  private
+
+  def assert_listing_failure(app, section)
+    previous_summary = ENV['GITHUB_STEP_SUMMARY']
+    Dir.mktmpdir do |dir|
+      ENV['GITHUB_STEP_SUMMARY'] = File.join(dir, 'summary')
+      write_locale(dir, 'th', name: 'Wallet')
+      error = assert_raises(RuntimeError) { StoreListing.update(app, '2.0', dir, 'text') }
+      assert_includes error.message, section
+      assert_equal error.message, File.read(ENV['GITHUB_STEP_SUMMARY']).strip
+      refute_includes error.full_message, 'private listing copy'
+    end
+  ensure
+    ENV['GITHUB_STEP_SUMMARY'] = previous_summary
+  end
+
+  def app_without_information(locale)
+    version = Struct.new(:version_string, :app_version_state, :get_app_store_version_localizations)
+      .new('2.0', 'PREPARE_FOR_SUBMISSION', [Struct.new(:locale).new(locale)])
+    info = Object.new
+    info.define_singleton_method(:get_app_info_localizations) { [] }
+    app = Object.new
+    app.define_singleton_method(:get_edit_app_store_version) { |platform:| version }
+    app.define_singleton_method(:fetch_edit_app_info) { info }
+    app
+  end
+
+  def write_locale(directory, locale, fields)
+    path = File.join(directory, 'metadata', locale)
+    FileUtils.mkdir_p(path)
+    fields.each { |field, value| File.write(File.join(path, "#{field}.txt"), value) }
   end
 end

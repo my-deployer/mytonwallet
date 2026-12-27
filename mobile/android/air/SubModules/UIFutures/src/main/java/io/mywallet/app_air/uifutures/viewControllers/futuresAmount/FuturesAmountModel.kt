@@ -8,6 +8,8 @@ import io.mywallet.app_air.uiswap.screens.tokenTrade.TokenTradeAmountInput
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletcore.models.MToken
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsDepositAsset
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsDraftRequest
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsQuote
 import io.mywallet.app_air.walletcore.moshi.PERPS_PAYMENT_TOKEN_ID
 import io.mywallet.app_air.walletcore.stores.BalanceStore
 import io.mywallet.app_air.walletcore.stores.PerpsStore
@@ -95,6 +97,10 @@ interface FuturesAmountModel {
     val paymentFee: FuturesPaymentFee?
         get() = null
 
+    /** The token has to be swapped first, so each quote also quotes a swap. */
+    val isPaidThroughRoute: Boolean
+        get() = selectedDeposit?.isRoute == true
+
     /** USDC the form reads to the cent, as its dollar figures, rather than to six fraction digits */
     val shouldRoundPaymentToCents: Boolean
         get() = false
@@ -112,6 +118,9 @@ interface FuturesAmountModel {
     val hyperliquidBalance: BigDecimal?
 
     val hasFundingShortfall: Boolean
+
+    /** The estimate waits for funds, so another balance may free it. */
+    val isHeldByFunds: Boolean
     val requiredMargin: BigDecimal
     val shouldShowFundingSource: Boolean
         get() = true
@@ -159,6 +168,14 @@ interface FuturesAmountModel {
     fun updateBaseCurrency()
 }
 
+/** Whether a new balance asks for another estimate at once. A routed one waits for its turn, as its swaps are limited. */
+internal val FuturesAmountModel.requotesOnBalance: Boolean
+    get() = isHeldByFunds && !isPaidThroughRoute
+
+/** Whether the form takes the quote before its review opens, and so can find that it no longer fits */
+internal fun MApiPerpsDraftRequest.isCheckedByForm(quote: MApiPerpsQuote): Boolean =
+    amountIncludesFees == true || marginTarget == true || quote.route != null
+
 internal fun TokenTradeAmountInput.toFuturesDollars(): BigDecimal =
     text.toBigDecimalOrNull()?.let(FuturesCurrency::toDollars) ?: BigDecimal.ZERO
 
@@ -178,10 +195,13 @@ internal fun BigDecimal.toFuturesInput(
 
 /** The opening budget or target margin and funding source for a retried order. */
 data class FuturesOrderPrefill(
-    val margin: Double,
+    /** Null leaves the form as it opens, at the current margin of a position */
+    val margin: Double?,
     val leverage: Int?,
     val depositTokenId: String?,
-    val isFromBalance: Boolean = false
+    val isFromBalance: Boolean = false,
+    /** The token that holds the funds, known before the form opens, so nothing else pays meanwhile */
+    val deposit: MApiPerpsDepositAsset? = null
 )
 
 data class FuturesPaymentFee(

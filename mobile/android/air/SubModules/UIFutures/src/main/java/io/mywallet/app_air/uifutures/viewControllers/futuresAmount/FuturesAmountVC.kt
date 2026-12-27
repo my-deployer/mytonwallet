@@ -2,6 +2,7 @@ package io.mywallet.app_air.uifutures.viewControllers.futuresAmount
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.TextPaint
 import android.util.TypedValue
@@ -32,10 +33,15 @@ import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesEditPosi
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesModifyReviewVC
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesPositionChange
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesQuoteResult
+import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesRoutePrice
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.futuresExplanation
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.isArbitrumUsdc
+import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.loadDepositAssets
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.prepareFuturesQuote
+import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.prepareRoutedQuote
+import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.routeShortfall
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.walletToken
+import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.withoutEmptyRoutes
 import io.mywallet.app_air.uiswap.screens.tokenTrade.TokenTradeDirection
 import io.mywallet.app_air.uiswap.screens.tokenTrade.TokenTradeVC
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
@@ -51,14 +57,12 @@ import io.mywallet.app_air.walletcore.moshi.MApiPerpsDraftRequest
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsNativePosition
 import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
 import io.mywallet.app_air.walletcore.moshi.PERPS_PAYMENT_TOKEN_ID
-import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.PerpsStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.math.BigDecimal
 import kotlin.math.max
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -79,7 +83,10 @@ abstract class FuturesAmountVC(context: Context) :
     protected val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var estimateJob: Job? = null
     private var bookRetryJob: Job? = null
+    private var routeJob: Job? = null
     private var hasPendingEstimateRefresh = false
+    private var estimatedAt = 0L
+    private val routePrice = FuturesRoutePrice()
     private var reviewJob: Job? = null
     private var displayedRate = FuturesCurrency.rate
 
@@ -179,16 +186,10 @@ abstract class FuturesAmountVC(context: Context) :
             toCenterX(amountView)
         }
         updateTheme()
+        val accountId = displayedAccount.accountId ?: return
         scope.launch {
-            val assets = try {
-                WalletCore.call(ApiMethod.Perps.GetDepositAssets())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                null
-            } ?: return@launch
             // The order may start paying with the wallet's largest token once the catalogue is in
-            changeFunding { model.setDepositAssets(assets) }
+            loadDepositAssets(accountId)?.let { changeFunding { model.setDepositAssets(it) } }
         }
     }
 
@@ -302,19 +303,69 @@ abstract class FuturesAmountVC(context: Context) :
                 onFundingSelected()
             }
         }
-        presentFuturesTokenPicker(model.depositAssets, futuresBalance) { _, deposit ->
+        presentFuturesTokenPicker(
+            model.depositAssets.withoutEmptyRoutes(displayedAccount.accountId),
+            futuresBalance
+        ) { _, deposit ->
             if (deposit == null) model.selectFunding(false) else model.selectDeposit(deposit)
             onFundingSelected()
         }
     }
 
+    // The backend limits how often a swap is quoted, so a routed quote stays between its own refreshes
+    private val isRouteQuoteFresh: Boolean
+        get() = model.isPaidThroughRoute && !model.isEstimating &&
+            SystemClock.elapsedRealtime() - estimatedAt < ROUTE_REFRESH_INTERVAL_MS
+
+    /** A routed amount in coins keeps the price of its quote, as another price is another draft to quote. */
+    protected val holdsRoutePrice: Boolean
+        get() = model.isPaidThroughRoute && model.isCoinAmount &&
+            (estimateJob?.isActive == true || isRouteQuoteFresh)
+
     // Re-quotes on each refresh while shown, as iOS does
     protected fun refreshEstimate() {
         if (model.isPreparingReview || isDisappeared || isEstimateRefreshSuspended) return
+        if (isRouteQuoteFresh) return
         if (estimateJob?.isActive == true) {
             hasPendingEstimateRefresh = true
+        } else if (model.isPaidThroughRoute) {
+            refreshRoute()
         } else {
             scheduleEstimate()
+        }
+    }
+
+    /** Asks at once, in place of a quote under way, for one of the position as it has become */
+    protected fun restartEstimate() {
+        if (model.isPreparingReview || isDisappeared || isEstimateRefreshSuspended) return
+        scheduleEstimate()
+    }
+
+    // The token of a route takes its current price before each refresh, as the quote is for what the dollars buy of it
+    private fun refreshRoute() {
+        if (routeJob?.isActive == true) return
+        val accountId = displayedAccount.accountId ?: return
+        routeJob = scope.launch {
+            if (!routePrice.refresh({ loadDepositAssets(accountId) }, model::setDepositAssets)) {
+                delay(BOOK_RETRY_MS)
+                routeJob = null
+                refreshEstimate()
+                return@launch
+            }
+            estimatedAt = SystemClock.elapsedRealtime()
+            amountView.render()
+            scheduleEstimate()
+        }
+    }
+
+    /** Checks again an estimate that waits for funds */
+    protected fun refreshHeldEstimate() {
+        if (model.requotesOnBalance) {
+            scheduleEstimate()
+        } else {
+            // What the wallet lacks for a routed quote is told from its balance, without another quote
+            amountView.render()
+            if (model.isHeldByFunds) refreshEstimate()
         }
     }
 
@@ -406,9 +457,14 @@ abstract class FuturesAmountVC(context: Context) :
     protected fun estimate(isDebounced: Boolean = true, load: suspend () -> Unit) {
         cancelEstimate()
         hasPendingEstimateRefresh = false
+        if (model.isPaidThroughRoute && routePrice.isOutdated) {
+            refreshRoute()
+            return
+        }
         estimateJob = scope.launch {
             if (isDebounced) delay(ESTIMATE_DEBOUNCE_MS)
             load()
+            estimatedAt = SystemClock.elapsedRealtime()
             amountView.render()
             if (hasPendingEstimateRefresh) {
                 hasPendingEstimateRefresh = false
@@ -424,13 +480,14 @@ abstract class FuturesAmountVC(context: Context) :
     private fun scheduleBookRetry() {
         if (model.currentResult?.needsBook != true || isDisappeared) return
         bookRetryJob = scope.launch {
-            delay(BOOK_RETRY_MS)
+            delay(if (model.isPaidThroughRoute) ROUTE_REFRESH_INTERVAL_MS else BOOK_RETRY_MS)
             if (view.hasWindowFocus() && model.currentResult?.needsBook == true) refreshEstimate()
         }
     }
 
     protected fun cancelEstimate() {
         bookRetryJob?.cancel()
+        routeJob?.cancel()
         estimateJob?.cancel()
     }
 
@@ -442,23 +499,35 @@ abstract class FuturesAmountVC(context: Context) :
         model.isPreparingReview = true
         amountView.render()
         reviewJob = scope.launch {
-            val result = try {
-                prepareFuturesQuote(accountId, request.draft)
+            // The price read for a route stays out of the form, whose own estimate it would restart
+            val (draft, result) = try {
+                if (model.isPaidThroughRoute) {
+                    prepareRoutedQuote(accountId, request.draft)
+                } else {
+                    request.draft to prepareFuturesQuote(accountId, request.draft)
+                }
             } finally {
                 model.isPreparingReview = false
             }
             val quote = result.quote
             val refusal = quote?.let { ConfigStore.perpsRegionAccess.tradeRefusalCode(it.kind) }
+
+            // An answer for the position as it was leaves the form without a quote
+            fun tellForm(answer: FuturesQuoteResult) {
+                request.onResult(answer)
+                if (model.isEstimating) refreshEstimate()
+            }
             if (quote == null || FuturesPositionChange.of(quote) == null) {
-                request.onResult(result)
+                tellForm(result)
                 scheduleBookRetry()
             } else if (refusal != null) {
-                request.onResult(FuturesQuoteResult(null, refusal))
+                tellForm(FuturesQuoteResult(null, refusal))
+            } else if (quote.routeShortfall(accountId) != null) {
+                // The form tells what is missing
+                tellForm(result)
             } else {
-                if (request.draft.amountIncludesFees == true ||
-                    request.draft.marginTarget == true
-                ) {
-                    request.onResult(result)
+                if (request.draft.isCheckedByForm(quote)) {
+                    tellForm(result)
                     if (!model.canReview) {
                         amountView.render()
                         return@launch
@@ -471,7 +540,7 @@ abstract class FuturesAmountVC(context: Context) :
                         reviewedPosition,
                         displayName,
                         quote,
-                        request.draft
+                        draft
                     )
                 )
             }
@@ -534,6 +603,7 @@ abstract class FuturesAmountVC(context: Context) :
     private companion object {
         const val ESTIMATE_DEBOUNCE_MS = 300L
         const val BOOK_RETRY_MS = 10_000L
+        const val ROUTE_REFRESH_INTERVAL_MS = 30_000L
         const val INFO_MENU_WIDTH = 260
         const val MIN_TITLE_SIZE_SP = 14f
     }

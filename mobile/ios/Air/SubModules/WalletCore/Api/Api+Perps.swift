@@ -211,8 +211,17 @@ public struct ApiPerpsDepositAsset: Codable, Sendable, Equatable, Identifiable {
     public var image: String
     public var priceUsd: Double
     public var openPriceUsd: Double?
+    /// The ways this token pays, the preferred first. An SDK that offers no routes may leave them out.
+    public var sources: [String]?
 
     public var id: String { tokenId }
+
+    /// A token no swap deposit takes, which first swaps to the native coin of its chain and pays for an open or an
+    /// increase alone. Its `tokenId` is the wallet's own.
+    public var isRoute: Bool {
+        guard let sources, !sources.isEmpty else { return false }
+        return !sources.contains { ApiPerpsQuoteFunding(rawValue: $0)?.isSwap == true }
+    }
 
     public init(tokenId: String, symbol: String, name: String, decimals: Int, blockchain: String,
                 contract: String? = nil, image: String = "", priceUsd: Double = 0) {
@@ -379,6 +388,14 @@ public struct ApiPerpsQuote: Codable, Sendable, Equatable, Identifiable {
             public var tokenId: String
             public var requiredBalance: String
             public var canHideIfCovered: Bool
+
+            public init(amount: String, symbol: String, tokenId: String, requiredBalance: String, canHideIfCovered: Bool) {
+                self.amount = amount
+                self.symbol = symbol
+                self.tokenId = tokenId
+                self.requiredBalance = requiredBalance
+                self.canHideIfCovered = canHideIfCovered
+            }
         }
     }
 
@@ -412,6 +429,9 @@ public struct ApiPerpsQuote: Codable, Sendable, Equatable, Identifiable {
     public var funding: ApiPerpsQuoteFunding?
     /// Origin token and amounts when `funding` is a swap deposit.
     public var swapDeposit: ApiPerpsSwapDepositQuote?
+    /// The swap an order paid through a route makes first. `swapDeposit` is then the deposit of what the swap leaves for
+    /// the order.
+    public var route: ApiPerpsQuoteRoute?
     /// The order also switches the whole Hyperliquid account to Unified, which the review shows.
     public var switchesToUnified: Bool?
     public var previousFunding: String?
@@ -425,6 +445,8 @@ public struct ApiPerpsQuote: Codable, Sendable, Equatable, Identifiable {
     public var markPrice: String
     /// The price Review shows. A close shows the mark, which its profit is counted from
     public var reviewedPrice: String { kind == "open" ? referencePrice ?? markPrice : markPrice }
+    /// The price an order paid through a route is held to, which its review shows
+    public var routeOrderPrice: String { referencePrice ?? markPrice }
     /// The price `slippage` counts from: the average fill of the order, or the mid when the book cannot price it
     public var referencePrice: String?
     /// How far the order may fill from `referencePrice`, as a fraction of it. Absent on a quote without an order.
@@ -474,6 +496,8 @@ public struct ApiPerpsOperation: Codable, Sendable, Equatable, Identifiable {
     /// The outcome is unknown and still looked up, so another market can close in full with its proceeds kept in the
     /// Futures balance
     public var canCloseOtherMarkets: Bool?
+    /// The Futures route order this one belongs to, which shows in its place
+    public var routeOperationId: String?
     public var withdrawToWallet: Bool?
     public var depositTxHash: String?
     /// Chain of `depositTxHash`. Arbitrum for a CCTP burn, the origin chain for Near Intents.
@@ -533,6 +557,7 @@ public struct ApiPerpsOperation: Codable, Sendable, Equatable, Identifiable {
         orderId = order.result?.orderId.map { Int64($0) }
         filledSize = order.result?.filledSize
         averagePrice = order.result?.averagePrice
+        routeOperationId = order.route?.operationId
         withdrawalAmount = order.withdrawalAmount
         // A partial fill completes as a full one does, so the record's mark tells it, as in the SDK's mirror
         error = isActive ? nil : recorded.error?.message ?? (order.result?.isPartialFill == true ? "PerpsPartialFill" : nil)
@@ -842,6 +867,9 @@ public struct ApiPerpsBalanceDepositResult: Decodable, MfaProtectedActionResult 
     public var execute: (String, EnclaveToken, String, String) async throws -> ApiPerpsOperation = {
         try await Api.bridge.callApi("perpsExecuteReviewedOrder", $0, $1, $2, $3, decoding: ApiPerpsOperation.self)
     }
+    public var startRouteOrder: (String, EnclaveToken, ApiFuturesRouteQuote, ApiFuturesRouteOrderRequest) async throws -> ApiOperation = {
+        try await Api.bridge.callApi("futuresRouteOrderStart", $0, $1, $2, $3, decoding: ApiOperation.self)
+    }
     public var reconcile: (String, ApiPerpsOperation) async throws -> ApiPerpsOperation = {
         try await Api.bridge.callApi("perpsReconcileOperation", $0, $1, decoding: ApiPerpsOperation.self)
     }
@@ -863,8 +891,9 @@ public struct ApiPerpsBalanceDepositResult: Decodable, MfaProtectedActionResult 
     public var submitBalanceDeposit: (String, EnclaveToken, ApiPerpsBalanceDepositQuote) async throws -> ApiPerpsBalanceDepositResult = { accountId, token, quote in
         try await Api.bridge.callApi("perpsSubmitBalanceDeposit", accountId, token, quote.id.orThrow(), decoding: ApiPerpsBalanceDepositResult.self)
     }
-    public var depositAssets: () async throws -> [ApiPerpsDepositAsset] = {
-        try await Api.bridge.callApi("perpsGetDepositAssets", decoding: [ApiPerpsDepositAsset].self)
+    /// The tokens a deposit takes, and after them those the account can pay for an open or an increase with through a route
+    public var depositAssets: (String) async throws -> [ApiPerpsDepositAsset] = {
+        try await Api.bridge.callApi("perpsGetDepositAssets", $0, decoding: [ApiPerpsDepositAsset].self)
     }
     public init() {}
 }

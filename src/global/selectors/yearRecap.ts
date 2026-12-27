@@ -8,8 +8,8 @@ import {
 import { selectAccount, selectAccountSettings, selectAccountState } from './accounts';
 
 /**
- * The account's counted year, whose stories are yet to be shown: a wallet that did nothing in the year is not invited,
- * and one that has seen its stories or turned the invitation down has no year to look back on any more
+ * The account's counted year, which its banner invites to, or the capsule in place of a closed banner. A wallet that
+ * did nothing in the year is not invited.
  */
 export function selectYearRecap(global: GlobalState, accountId: string) {
   if (!selectYearRecapYear(global, accountId)) return undefined;
@@ -18,10 +18,7 @@ export function selectYearRecap(global: GlobalState, accountId: string) {
   return entry && getHasYearRecapOperations(entry.recap) ? entry : undefined;
 }
 
-/**
- * Whether the backend is to be asked for the account's year: the account may be invited to it, and its year is not
- * here yet. A wallet whose stories have been shown asks no more.
- */
+/** Whether the backend is to be asked for the account's year: the account may have one, and it is not here yet */
 export function selectIsYearRecapNeeded(global: GlobalState, accountId: string) {
   if (!selectYearRecapYear(global, accountId)) return false;
 
@@ -37,14 +34,16 @@ export function selectYearRecapEntry(global: GlobalState, accountId: string) {
     ? entry : undefined;
 }
 
-/**
- * The year that the account may have a recap of now. The id of the recap's banner among the closed ones says that the
- * recap has been shown or turned down.
- */
-function selectYearRecapYear(global: GlobalState, accountId: string) {
-  const year = IS_YEAR_RECAP_SUPPORTED ? getYearRecapYear() : undefined;
-  if (!year || !selectAccount(global, accountId) || parseAccountId(accountId).network !== 'mainnet') return undefined;
-
+export function selectIsYearRecapBannerClosed(global: GlobalState, accountId: string) {
+  const year = getYearRecapYear();
   const dismissedIds = selectAccountSettings(global, accountId)?.dismissedHomeBannerIds;
-  return dismissedIds?.includes(getYearRecapBannerId(year)) ? undefined : year;
+
+  return Boolean(year && dismissedIds?.includes(getYearRecapBannerId(year)));
+}
+
+/** The year that the account may have a recap of now */
+function selectYearRecapYear(global: GlobalState, accountId: string) {
+  if (!IS_YEAR_RECAP_SUPPORTED || !selectAccount(global, accountId)) return undefined;
+
+  return parseAccountId(accountId).network === 'mainnet' ? getYearRecapYear() : undefined;
 }

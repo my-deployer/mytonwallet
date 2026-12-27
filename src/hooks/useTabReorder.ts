@@ -15,6 +15,8 @@ import useLastCallback from './useLastCallback';
 import useThrottledCallback from './useThrottledCallback';
 
 export const TAB_HOLD_DURATION_MS = 400;
+// A page that was frozen can run the hold timer before a release that came earlier: 50 ms lets the release through
+export const TAB_RELEASE_GRACE_MS = 50;
 const DRAG_OFFSET = '--tab-drag-offset';
 const HOLD_MOVE_TOLERANCE_PX = 6;
 const AUTO_SCROLL_EDGE_PX = 48;
@@ -142,6 +144,12 @@ export default function useTabReorder({
     });
   });
 
+  const waitForLateRelease = useLastCallback(() => {
+    if (!holdRef.current) return;
+
+    holdRef.current.timeoutId = window.setTimeout(liftHeldTab, TAB_RELEASE_GRACE_MS);
+  });
+
   const handlePointerDown = useLastCallback((e: React.PointerEvent<HTMLDivElement>) => {
     wasDraggedRef.current = false;
     if (dragRef.current || e.button !== 0) return;
@@ -155,7 +163,7 @@ export default function useTabReorder({
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      timeoutId: window.setTimeout(liftHeldTab, TAB_HOLD_DURATION_MS),
+      timeoutId: window.setTimeout(waitForLateRelease, TAB_HOLD_DURATION_MS),
     };
   });
 

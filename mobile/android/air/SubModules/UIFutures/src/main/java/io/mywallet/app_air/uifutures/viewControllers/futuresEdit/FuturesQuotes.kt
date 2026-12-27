@@ -17,6 +17,7 @@ import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.models.MToken
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
+import io.mywallet.app_air.walletcore.moshi.FUTURES_ROUTE_ORDER_SECRET_READS
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsDepositAsset
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsDraftRequest
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsFundingRequirements
@@ -32,7 +33,7 @@ import java.math.RoundingMode
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
-private const val PERPS_INSUFFICIENT_DEPOSIT = "PerpsInsufficientDeposit"
+internal const val PERPS_INSUFFICIENT_DEPOSIT = "PerpsInsufficientDeposit"
 private const val PERPS_ORDER_TOO_SMALL = "PerpsOrderTooSmall"
 
 // The smallest order value Hyperliquid accepts
@@ -209,11 +210,23 @@ internal fun MApiPerpsQuote.formatOrderFee(): String? {
     return fee?.toDoubleOrNull()?.toFuturesFeeString()
 }
 
+/**
+ * The secret reads the confirmation covers past the first: those of a routed order, or the swap history proof and the
+ * origin transfer of a deposit
+ */
+internal val MApiPerpsQuote.extraAuthUsages: Int
+    get() = when {
+        route != null -> FUTURES_ROUTE_ORDER_SECRET_READS - 1
+        swapDeposit != null -> 2
+        else -> 0
+    }
+
 /** `null` when the quote deposits nothing. With [shouldRoundUsdc], a fee in USDC reads as the order form shows it. */
 internal fun MApiPerpsQuote.networkFeeText(shouldRoundUsdc: Boolean = false): String? {
     openPayment?.networkFee?.let {
         return if (shouldRoundUsdc) it.formText else it.amount.toFuturesTokenEstimate(it.symbol)
     }
+    routeNetworkFee()?.let { return it }
     originNetworkFee?.let { return it.amount.toFuturesTokenEstimate(it.symbol) }
     estimatedNetworkFeeUsdc?.let {
         return if (shouldRoundUsdc) it.budgetEstimate("USDC") else it.toFuturesTokenEstimate("USDC")
@@ -226,6 +239,15 @@ internal fun MApiPerpsQuote.networkFeeText(shouldRoundUsdc: Boolean = false): St
         receiveStatus != PERPS_RECEIVE_PENDING &&
         (paymentAmount.toDoubleOrNull() ?: 0.0) > 0
     return if (isDeposit) "—" else null
+}
+
+/** What the swap and the deposit of an order paid through a route cost together, both in the native coin */
+internal fun MApiPerpsQuote.routeNetworkFee(): String? {
+    val deposit = swapDeposit ?: return null
+    val swapFee = route?.networkFee(deposit.blockchain)?.toBigDecimalOrNull() ?: return null
+    val depositFee = (originNetworkFee?.amount ?: estimatedNetworkFeeEth)?.toBigDecimalOrNull()
+    return (swapFee + (depositFee ?: BigDecimal.ZERO)).toPlainString()
+        .toFuturesTokenEstimate(deposit.symbol)
 }
 
 /**

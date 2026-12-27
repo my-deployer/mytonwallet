@@ -31,8 +31,8 @@ private const val FIRST_PAUSE = 5_000L
 private const val FAILURE_PAUSE = 5_000L
 private const val LONGEST_PAUSE = 10 * 60_000L
 
-/** The shortest pause before a recap that is being counted is asked about again. */
-private const val SHORTEST_PENDING_PAUSE = 10_000L
+/** The shortest pause before a recap that is being counted is asked about again. The backend counts one in seconds. */
+private const val SHORTEST_PENDING_PAUSE = 5_000L
 
 /**
  * The recaps the backend has counted for the wallets that were current since the launch. The backend counts a recap
@@ -59,16 +59,13 @@ internal object YearRecapStore : WalletCore.EventObserver {
     private val entries = mutableMapOf<String, Entry>()
     private val loadingAccountIds = mutableSetOf<String>()
 
-    /** The wallets with no recap to show until the next launch: the backend gives them none, or theirs was shown. */
+    /** The wallets with no recap to show until the next launch, as the backend gives them none. */
     private val closedAccountIds = mutableSetOf<String>()
-
-    /** The wallets whose stories have opened by themselves since the launch. */
-    private val selfOpenedAccountIds = mutableSetOf<String>()
 
     /** The wallets whose next request is not to wait out its pause. */
     private val hurriedAccountIds = mutableSetOf<String>()
 
-    /** The wallet whose stories are on the screen. It is noted as shown by then, and its banner stays under them. */
+    /** The wallet whose stories are on the screen, where they do not open a second time over themselves. */
     private var showingAccountId: String? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -110,22 +107,14 @@ internal object YearRecapStore : WalletCore.EventObserver {
         settleCurrentAccount()
     }
 
-    /** Whether the stories of the wallet are to open by themselves now, which they do once since the launch. */
-    fun takeSelfOpening(accountId: String): Boolean = selfOpenedAccountIds.add(accountId)
-
-    fun hasSelfOpened(accountId: String): Boolean = accountId in selfOpenedAccountIds
-
-    /** The stories of the wallet are on the screen, so its banner stays until they close. */
+    /** The stories of the wallet are on the screen. */
     fun show(accountId: String) {
         showingAccountId = accountId
     }
 
-    /** The recap of the wallet has been shown, so it has none to show any more. */
+    /** The stories of the wallet have closed. Its recap stays for another look. */
     fun close(accountId: String) {
         if (showingAccountId == accountId) showingAccountId = null
-        closedAccountIds.add(accountId)
-        entries.remove(accountId)
-        updateBanners(accountId)
     }
 
     override fun onWalletEvent(walletEvent: WalletEvent) {
@@ -145,7 +134,6 @@ internal object YearRecapStore : WalletCore.EventObserver {
             WalletEvent.AccountsReset -> {
                 entries.clear()
                 closedAccountIds.clear()
-                selfOpenedAccountIds.clear()
                 hurriedAccountIds.clear()
                 showingAccountId = null
             }
@@ -157,7 +145,6 @@ internal object YearRecapStore : WalletCore.EventObserver {
     private fun forget(accountId: String) {
         entries.remove(accountId)
         closedAccountIds.remove(accountId)
-        selfOpenedAccountIds.remove(accountId)
         hurriedAccountIds.remove(accountId)
         if (showingAccountId == accountId) showingAccountId = null
     }

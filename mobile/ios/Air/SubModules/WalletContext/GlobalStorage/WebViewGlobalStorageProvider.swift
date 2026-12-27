@@ -6,6 +6,23 @@ private let log = Log("WebViewGlobalStorageProvider")
 private let capacitorUrl = URL(string: "capacitor://mytonwallet.local")!
 private let globalStateKey = "mytonwallet-global-state"
 
+extension GlobalStorage {
+    /// A missing legacy record is conclusive. Keep any existing or inaccessible record unclassified.
+    public static func isLegacyStorageAbsent() async -> Bool {
+        let provider = WebViewGlobalStorageProvider()
+        provider.isPresenceCheck = true
+        do {
+            try await provider.prepareWebView()
+            guard let webView = provider.webView, webView.url == capacitorUrl, !webView.isLoading else { return false }
+            // Ask only about the key. No wallet data crosses the WebKit bridge.
+            let absent = try await webView.evaluateJavaScript("!('\(globalStateKey)' in localStorage)")
+            return absent as? Bool == true
+        } catch {
+            return false
+        }
+    }
+}
+
 enum WebViewGlobalStorageLoadResult {
     case missing
     case empty
@@ -17,6 +34,7 @@ enum WebViewGlobalStorageLoadResult {
 final class WebViewGlobalStorageProvider: NSObject, WKNavigationDelegate {
     
     @MainActor internal var webView: WKWebView?
+    fileprivate var isPresenceCheck = false
     private var loadNavigation: WKNavigation?
     private var loadContinuation: CheckedContinuation<(), any Error>?
     private let capacitorSchemeHander = CapacitorSchemeHandler()
@@ -228,6 +246,13 @@ final class WebViewGlobalStorageProvider: NSObject, WKNavigationDelegate {
     }
     
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        // A telemetry probe must never reload the wallet payload or trigger startup recovery.
+        if isPresenceCheck {
+            loadContinuation?.resume(throwing: GlobalStorageError.notReady)
+            loadNavigation = nil
+            loadContinuation = nil
+            return
+        }
         log.error("webViewWebContentProcessDidTerminate")
         log.error("trying to reload")
         Task {

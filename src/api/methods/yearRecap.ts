@@ -32,10 +32,13 @@ export async function fetchYearRecap(accountId: string, year: number): Promise<A
   }
 
   try {
-    // A push can reach only the native apps, so the web app asks again by itself
-    return await callBackendPost<ApiYearRecapAnswer>(`/year-recap/${year}`, { byChain, shouldNotify: IS_AIR_APP }, {
-      authToken,
-    });
+    return await callBackendPost<ApiYearRecapAnswer>(`/year-recap/${year}`, {
+      byChain,
+      // A push can reach only the native apps, so the web app asks again by itself
+      shouldNotify: IS_AIR_APP,
+      // Lifts the limit of one wallet per device, which is for the versions whose stories open with no tap
+      isOpenedByTap: true,
+    }, { authToken });
   } catch (err) {
     if (err instanceof ApiServerError && REFUSAL_STATUS_CODES.has(err.statusCode!)) return { status: 'disabled' };
 

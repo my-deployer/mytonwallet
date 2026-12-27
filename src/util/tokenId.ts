@@ -50,3 +50,11 @@ export function parseTokenId(tokenId: string) {
     return undefined;
   }
 }
+
+/** Equal for every spelling of one address: EVM letter case, TON raw and friendly forms. Base58 keeps its case. */
+export function buildTokenAddressKey(address: string) {
+  if (Address.isFriendly(address) || Address.isRaw(address)) {
+    return Address.parse(address).toString({ bounceable: true, testOnly: false, urlSafe: true });
+  }
+  return address.startsWith('0x') ? address.toLowerCase() : address;
+}

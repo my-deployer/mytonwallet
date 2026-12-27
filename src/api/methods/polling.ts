@@ -82,6 +82,7 @@ import {
   clearPendingBalances,
 } from '../common/pendingBalances';
 import { pollingLoop } from '../common/polling/utils';
+import { pinTokenIdentity } from '../common/tokenIdentity';
 import {
   fetchNonBackendTokenDetails,
   getCatalogSwapAssets,
@@ -484,7 +485,7 @@ async function tryUpdateSwapTokens(
 
     // FIXME: TON renaming
     const tokens = assets.reduce((acc: Record<string, ApiSwapAsset>, asset) => {
-      acc[asset.tokenId] = {
+      const token = pinTokenIdentity({
         // Fix legacy variable names
         ...omit(asset as any, ['blockchain']) as ApiSwapAsset,
         chain: 'blockchain' in asset ? asset.blockchain as string : asset.chain,
@@ -492,7 +493,8 @@ async function tryUpdateSwapTokens(
         tokenAddress: 'contract' in asset && asset.contract !== 'TON'
           ? asset.contract as string
           : asset.tokenAddress,
-      };
+      });
+      if (token) acc[asset.tokenId] = token;
       return acc;
     }, {});
 

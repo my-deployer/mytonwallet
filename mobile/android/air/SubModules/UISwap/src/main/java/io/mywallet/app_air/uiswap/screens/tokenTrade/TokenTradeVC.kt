@@ -39,6 +39,7 @@ import io.mywallet.app_air.uiswap.BuyWithCardLauncher
 import io.mywallet.app_air.uiswap.screens.cex.SwapSendAddressOutputVC
 import io.mywallet.app_air.uiswap.screens.cex.receiveAddressInput.SwapReceiveAddressInputVC
 import io.mywallet.app_air.uiswap.screens.swap.SwapViewModel
+import io.mywallet.app_air.uiswap.screens.swap.closePasscodeAndGetFrontScreen
 import io.mywallet.app_air.uiswap.screens.swap.confirmSwapRoute
 import io.mywallet.app_air.uiswap.screens.swap.finishSwapRouteStart
 import io.mywallet.app_air.uiswap.screens.swap.models.SwapEstimateResponse
@@ -579,8 +580,7 @@ class TokenTradeVC(
             }
 
             is SwapViewModel.Event.SwapRouteFailed -> {
-                if (navigationController?.viewControllers?.lastOrNull() is PasscodeConfirmVC) pop()
-                showAlert(
+                closePasscodeAndGetFrontScreen().showAlert(
                     LocaleController.getString("Error"),
                     event.message ?: MBridgeError.Type.UNKNOWN.toLocalized
                 )
@@ -593,8 +593,7 @@ class TokenTradeVC(
     private fun onSwapComplete(event: SwapViewModel.Event.SwapComplete) {
         if (!event.success) {
             stopAutoConfirmSubmitting()
-            if (navigationController?.viewControllers?.lastOrNull() is PasscodeConfirmVC) pop()
-            showError(event.error)
+            closePasscodeAndGetFrontScreen().showError(event.error)
             return
         }
         if (isSwapDone) return

@@ -994,7 +994,9 @@ addActionHandler('submitFuturesRouteOrder', async (global, actions, { enclaveTok
       leverage: quote.leverage,
       price: quote.referencePrice ?? quote.markPrice,
       // The review showed no less than this, so the order is not sent for less
-      ...(route.minimum && { minAmount: route.minimum.depositAmount }),
+      ...(route.minimum && { minAmount: route.minimum.depositAmount, orderSize: route.minimum.orderSize }),
+      ...(quote.previousCollateral && { previousCollateral: quote.previousCollateral }),
+      ...(quote.kind === 'increase' && quote.previousSize && { previousSize: quote.previousSize }),
       ...(quote.slippage !== undefined && { slippage: quote.slippage }),
     });
   } catch (err) {

@@ -203,7 +203,7 @@ object OperationToastController : WalletCore.EventObserver {
     private fun scheduleHide() {
         handler.removeCallbacks(hideByItself)
         if (isDragging) return
-        val isSuccess = subject?.data?.phase == OperationDisplayData.Phase.COMPLETED
+        val isSuccess = subject?.data?.shownPhase == OperationDisplayData.Phase.COMPLETED
         val duration = if (isSuccess) SUCCESS_DURATION_MS else FAILURE_DURATION_MS
         handler.postDelayed(hideByItself, duration)
     }

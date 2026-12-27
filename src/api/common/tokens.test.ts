@@ -116,7 +116,7 @@ describe('token updates', () => {
 
   it('only sends repeated updates when explicitly requested', async () => {
     const cache = getTokensCache();
-    const tokenId = 'ton-event-storm-regression';
+    const tokenId = buildTokenId('ton', `0:${'8'.repeat(64)}`);
     const token = makeToken(tokenId, 'ton', `0:${'8'.repeat(64)}`);
     const previousToken = cache.byTokenId[tokenId];
     const sendUpdate = jest.fn();
@@ -320,7 +320,10 @@ describe('backend token catalog and prices', () => {
   let backend: typeof import('./backend');
   type Reply = { body: unknown; status?: number; error?: Error; pending?: Promise<void> };
   let replies: Record<string, Reply>;
-  const token = makeToken('catalog-token', 'ton', 'catalog-address', { priceUsd: 2, percentChange24h: 3 });
+  const token = makeToken(
+    'ton:EQA-rPSACIW8hJL1IXaYAZUQva_Fb4i81pF1U2XwbbyTTo8Y', 'ton', 'EQA-rPSACIW8hJL1IXaYAZUQva_Fb4i81pF1U2XwbbyTTo8Y',
+    { priceUsd: 2, percentChange24h: 3 },
+  );
   const { priceUsd, percentChange24h, ...catalogToken } = token;
 
   beforeEach(() => {
@@ -360,15 +363,15 @@ describe('backend token catalog and prices', () => {
   const compactPath = '/assets/prices?format=compact-v1';
   const compact = {
     catalogVersion: 'v1',
-    pricesHash: '9034908425cfd6c9719fb16c4ae9ca2f93b2e8f5625d5e422c439fac07c014a8',
+    pricesHash: 'd35998ba6825f027ff2decf973f50afcb906afb6c4ba3fa0435607eac4ff9755',
     pricesByIndex: JSON.parse('[[2,3],null,[7,null]]') as unknown[],
     rates: CURRENCY_RATES,
     swapPolicyVersion: 'p1',
   };
   const assets = [
     catalogToken,
-    { ...catalogToken, tokenId: 'gap', chain: 'unsupported' },
-    { ...catalogToken, tokenId: 'last' },
+    { ...catalogToken, tokenId: 'unsupported:gap', chain: 'unsupported' },
+    { ...catalogToken, tokenId: 'zcash:native', chain: 'zcash', tokenAddress: undefined },
   ];
 
   it('joins compact prices before filtering and keeps holes, rates and swap policy', async () => {
@@ -377,10 +380,10 @@ describe('backend token catalog and prices', () => {
     const onRates = jest.fn();
     const rows = await sdk.fetchBackendTokens('en', onRates);
     expect(rows.map((row) => [row.tokenId, row.priceUsd, row.percentChange24h])).toEqual([
-      ['catalog-token', 2, 3], ['last', 7, undefined],
+      [token.tokenId, 2, 3], ['zcash:native', 7, undefined],
     ]);
-    expect(sdk.getCatalogSwapAssets()?.gap.priceUsd).toBe(0);
-    expect(sdk.getCatalogSwapAssets()?.last.priceUsd).toBe(7);
+    expect(sdk.getCatalogSwapAssets()?.['unsupported:gap'].priceUsd).toBe(0);
+    expect(sdk.getCatalogSwapAssets()?.['zcash:native'].priceUsd).toBe(7);
     expect(onRates.mock.calls).toEqual([[CURRENCY_RATES]]);
     expect(requestCount('/assets/prices')).toBe(1);
   });
@@ -389,19 +392,19 @@ describe('backend token catalog and prices', () => {
     ['version', { ...compact, catalogVersion: 'other' }, assets],
     ['length', {
       ...compact, pricesByIndex: [[2, 3]],
-      pricesHash: '26b4db2654337f466540c2462870a4a7708954e669eb2352a8eb1c5b991f55d8',
+      pricesHash: 'af803e9eabb0ea77c9b5b236829dbba849dcfd67b98790c5fd665c656f514732',
     }, assets],
     ['catalog order', {
-      ...compact, pricesHash: '3eb08dcbabcf3ce4ef9403967ca52a215baf172f84f901b0fc2b0ba27505dcca',
+      ...compact, pricesHash: '35207dfe3980747de4134aeb8539e9f227b21098f584aab90ef12a98c4a71f9d',
     }, [...assets].reverse()],
     ['duplicate', {
-      ...compact, pricesHash: '0aa4da6a154d6af05391f3ba6e8bc9b106461a855110456e5fc9b525316cc659',
+      ...compact, pricesHash: 'e42e0f1f031675008275d99bc3b4bed65ed83d4306350e0a5470f3b79fbe7e87',
     }, [catalogToken, catalogToken, assets[2]]],
     ['price order', { ...compact, pricesByIndex: [...compact.pricesByIndex].reverse() }, assets],
     ['hash', { ...compact, pricesHash: undefined }, assets],
     ['tuple', {
       ...compact, pricesByIndex: [compact.pricesByIndex[0], [], compact.pricesByIndex[2]],
-      pricesHash: '53e2d64f75e804e4501d1ca5df9b09ccc108b23a10bbeeb4859102785f53c5ce',
+      pricesHash: '9d3c5763e1be108f268270fcc16ddfd28055181def844e2694fb964381f2ab13',
     }, assets],
   ] as const)('uses one full response on a compact %s mismatch', async (_, body, catalog) => {
     replies[compactPath] = { body: { ...body, rates: undefined } };
@@ -409,7 +412,7 @@ describe('backend token catalog and prices', () => {
     const onRates = jest.fn();
     const rows = await sdk.fetchBackendTokens('en', onRates);
     expect(rows.find((row) => row.tokenId === token.tokenId)?.priceUsd).toBe(2);
-    expect(rows.find((row) => row.tokenId === 'last')?.priceUsd).toBeUndefined();
+    expect(rows.find((row) => row.tokenId === 'zcash:native')?.priceUsd).toBeUndefined();
     expect(onRates.mock.calls).toEqual([[undefined]]);
     expect(mockFetch.mock.calls.map(([url]) => new URL(url)).filter((url) => url.pathname === '/assets/prices')
       .map((url) => url.search)).toEqual(['?format=compact-v1', '']);
@@ -578,8 +581,13 @@ describe('backend token catalog and prices', () => {
   });
 
   it('joins the legacy token fields and preserves UI handling of absent prices and null changes', async () => {
+    const [nullChangeAddress, unpricedAddress] = [`0:${'c'.repeat(64)}`, `0:${'d'.repeat(64)}`];
+    const nullChangeId = buildTokenId('ton', nullChangeAddress);
+    const unpricedId = buildTokenId('ton', unpricedAddress);
     const assets = [
-      catalogToken, { ...catalogToken, tokenId: 'null-change' }, { ...catalogToken, tokenId: 'unpriced' },
+      catalogToken,
+      { ...catalogToken, tokenId: nullChangeId, tokenAddress: nullChangeAddress },
+      { ...catalogToken, tokenId: unpricedId, tokenAddress: unpricedAddress },
     ];
     const legacyTokens: ApiTokenWithMaybePrice[] = [
       { ...token, precision: 2 },
@@ -590,12 +598,12 @@ describe('backend token catalog and prices', () => {
     replies['/assets/prices'].body = {
       catalogVersion: 'v1',
       // eslint-disable-next-line no-null/no-null
-      prices: { [token.tokenId]: [2, 3], 'null-change': [4, null], 'unknown-tokenId': [99, 1] },
+      prices: { [token.tokenId]: [2, 3], [nullChangeId]: [4, null], 'unknown-tokenId': [99, 1] },
     };
     // JSON null from the legacy endpoint follows the same nullish merge path as an absent change
     replies['/assets'].body = legacyTokens.map((item) => (
       // eslint-disable-next-line no-null/no-null
-      item.tokenId === 'null-change' ? { ...item, percentChange24h: null } : item
+      item.tokenId === nullChangeId ? { ...item, percentChange24h: null } : item
     ));
 
     const joined = await sdk.fetchBackendTokens();
@@ -605,13 +613,13 @@ describe('backend token catalog and prices', () => {
       item.isFromBackend = true;
       item.isPriceFromBackend = item.priceUsd !== undefined;
     }
-    await sdk.updateTokens([makeToken('null-change', 'ton', 'catalog-address', { percentChange24h: 7 })]);
+    await sdk.updateTokens([makeToken(nullChangeId, 'ton', nullChangeAddress, { percentChange24h: 7 })]);
     await sdk.updateTokens(legacy);
     const expected = legacy.map(({ tokenId }) => sdk.getTokensCache().byTokenId[tokenId]);
     await sdk.updateTokensFromBackend(jest.fn());
     expect(legacy.map(({ tokenId }) => sdk.getTokensCache().byTokenId[tokenId])).toEqual(expected);
-    expect(sdk.getTokensCache().byTokenId['null-change'].percentChange24h).toBe(7);
-    expect(sdk.getTokensCache().byTokenId.unpriced.isPriceFromBackend).toBe(false);
+    expect(sdk.getTokensCache().byTokenId[nullChangeId].percentChange24h).toBe(7);
+    expect(sdk.getTokensCache().byTokenId[unpricedId].isPriceFromBackend).toBe(false);
     expect(sdk.getTokensCache().byTokenId['unknown-tokenId']).toBeUndefined();
   });
 

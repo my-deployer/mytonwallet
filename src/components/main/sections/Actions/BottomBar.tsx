@@ -200,6 +200,7 @@ function BottomBar({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
+        onMouseLeave={reorderPointerHandlers.onMouseLeave}
         onContextMenu={reorderPointerHandlers.onContextMenu}
       >
         {activeIndex !== -1 && <Pill isDragging={isDragging || isActiveTabDragged} squeeze={squeeze} />}

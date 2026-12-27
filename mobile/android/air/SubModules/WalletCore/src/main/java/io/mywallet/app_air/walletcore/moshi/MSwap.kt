@@ -204,6 +204,8 @@ data class MApiSwapBuildRequest(
         /** Built from the confirmed quote: the SDK refuses a build whose values differ from it. */
         fun fromEstimate(
             dex: MApiSwapEstimateResponse,
+            from: String,
+            to: String,
             fromAddress: String,
             historyAddress: String?,
             toAddress: String?,
@@ -213,7 +215,7 @@ data class MApiSwapBuildRequest(
             swapMode: MApiSwapMode
         ) = MApiSwapBuildRequest(
             dexLabel = dex.dexLabel?.name?.lowercase(),
-            from = dex.from,
+            from = from,
             fromAddress = fromAddress,
             historyAddress = historyAddress,
             toAddress = toAddress,
@@ -222,7 +224,7 @@ data class MApiSwapBuildRequest(
             shouldTryDiesel = shouldTryDiesel,
             slippage = slippage,
             swapFee = dex.swapFee,
-            to = dex.to,
+            to = to,
             toAmount = dex.toAmount,
             toMinAmount = dex.toMinAmount,
             ourFee = dex.ourFee,

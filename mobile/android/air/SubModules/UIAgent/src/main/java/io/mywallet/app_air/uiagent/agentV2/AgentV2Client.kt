@@ -201,7 +201,10 @@ class LiveAgentV2Client : AgentV2Client {
         walletState: String?,
         host: JSONObject?,
         shouldListAll: Boolean
-    ) = WalletCore.call(ApiMethod.AgentV2.GetStarterHints(walletState, host, shouldListAll))
+    ): AgentV2HintsResponse = withContext(Dispatchers.Default) {
+        // As in `updateHostContext`; on the main thread it would stall the search as it opens
+        WalletCore.call(ApiMethod.AgentV2.GetStarterHints(walletState, host, shouldListAll))
+    }
 
     override suspend fun supportHandoffStatus() =
         WalletCore.call(ApiMethod.AgentV2.GetSupportHandoffStatus())

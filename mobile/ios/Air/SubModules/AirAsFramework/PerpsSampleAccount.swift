@@ -326,7 +326,7 @@ private let HOUR: Int64 = 3_600_000
         if depositFee > 0 { quote.estimatedNetworkFeeUsdc = formatNumber(DEPOSIT_GAS_USDC) }
         if isSwapDeposit, let deposit = draft.depositFrom {
             quote.funding = .nearIntents
-            quote.swapDeposit = try makeSwapDepositQuote(deposit, amountOut: payment)
+            quote.swapDeposit = try makeSwapDepositQuote(deposit, accountId: accountId, amountOut: payment)
         }
         if kind != "leverage", kind != "unchanged" { quote.slippage = draft.slippage ?? DEFAULT_SLIPPAGE }
         return quote
@@ -358,8 +358,8 @@ private let HOUR: Int64 = 3_600_000
         return leverage != position.leverage ? "leverage" : "unchanged"
     }
 
-    private func makeSwapDepositQuote(_ deposit: ApiPerpsSwapDepositDraft, amountOut: Double) throws -> ApiPerpsSwapDepositQuote {
-        let priceUsd = PerpsStore.shared.depositAssets.first { $0.tokenId == deposit.tokenId }?.priceUsd ?? 0
+    private func makeSwapDepositQuote(_ deposit: ApiPerpsSwapDepositDraft, accountId: String, amountOut: Double) throws -> ApiPerpsSwapDepositQuote {
+        let priceUsd = PerpsStore.shared.depositAssets(accountId: accountId).first { $0.tokenId == deposit.tokenId }?.priceUsd ?? 0
         var object: [String: Any] = [
             "tokenId": deposit.tokenId, "symbol": deposit.symbol, "decimals": deposit.decimals, "blockchain": deposit.blockchain,
             "amountIn": formatNumber(priceUsd > 0 ? amountOut / priceUsd : amountOut, decimals: min(deposit.decimals, 8)),

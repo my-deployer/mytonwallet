@@ -468,7 +468,7 @@ export function parseUserPaidTokenAccountRent(
 // other addresses and nonce upkeep except initializing the user's own account show in the preview. A nonce withdrawal
 // or authorization accepts any signer of the instruction as the authority, and a parsed inner instruction does not list
 // them all, so such an inner one always counts
-export function hasHiddenSystemAccountChanges(
+function hasHiddenSystemAccountChanges(
   rawTx: SolanaCompiledTransaction,
   innerInstructions: SolanaTransactionEmulationResult['innerInstructions'] | undefined,
   userAddress: string,
@@ -567,7 +567,7 @@ export async function emulateTransaction(
 // covers all user-authorized issuance.
 // Approvals can be spent or revoked in the transaction, so their simulated sources must be closed or parsed token
 // accounts with a non-null info object, excluding arrays and any delegate field
-export async function hasHiddenTokenAuthorityChanges(
+async function hasHiddenTokenAuthorityChanges(
   rawTx: SolanaCompiledTransaction,
   emulation: SolanaTransactionEmulationResult,
   userAddress: string,
@@ -694,7 +694,7 @@ export async function hasHiddenTokenAuthorityChanges(
 // and merge can carry the user's authority into an account created in the transaction, whose pre-transaction state
 // cannot show it. Seed authorization uses a fixed signing base. A top-level instruction lists all accounts, so the
 // user's presence decides
-export async function hasHiddenStakeAuthorityChanges(
+async function hasHiddenStakeAuthorityChanges(
   rawTx: SolanaCompiledTransaction,
   innerInstructions: SolanaTransactionEmulationResult['innerInstructions'] | undefined,
   userAddress: string,
@@ -781,6 +781,26 @@ export async function hasHiddenStakeAuthorityChanges(
     logDebugError('solana:hasHiddenStakeAuthorityChanges', err);
     return true;
   }
+}
+
+/** Whether the transaction gives away control of the user's accounts in a way that balance changes do not show */
+export async function hasHiddenAccountChanges(
+  rawTx: SolanaCompiledTransaction,
+  emulation: SolanaTransactionEmulationResult,
+  userAddress: string,
+  transaction: string,
+  network: ApiNetwork,
+) {
+  // Instructions index the accounts of lookup tables after the static ones: the writable, then the read-only
+  const { writable = [], readonly = [] } = emulation?.loadedAddresses ?? {};
+  const resolvedTx = {
+    ...rawTx,
+    staticAccounts: [...rawTx.staticAccounts, ...writable, ...readonly] as Address[],
+  };
+
+  return hasHiddenSystemAccountChanges(resolvedTx, emulation?.innerInstructions, userAddress)
+    || await hasHiddenTokenAuthorityChanges(resolvedTx, emulation, userAddress, transaction, network)
+    || await hasHiddenStakeAuthorityChanges(resolvedTx, emulation?.innerInstructions, userAddress, network);
 }
 
 export function parsePriorityFee(rawTx: SolanaCompiledTransaction) {

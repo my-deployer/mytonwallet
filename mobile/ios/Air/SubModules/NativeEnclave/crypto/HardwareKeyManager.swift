@@ -5,7 +5,7 @@ import Security
 import WalletKeychain
 
 enum HardwareKeyManager {
-    private static let dataKeyAlias = "mtw_enclave_data"
+    private static let dataKeyAlias = WalletKeychain.dataKeyAccount
     private static let biometricKeyAlias = WalletKeychain.biometricKeyAccount
 
     static func encrypt(_ plaintext: String) throws -> String {

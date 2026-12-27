@@ -172,6 +172,11 @@ jest.mock('./preload', () => ({
   resolveDataPreloadPromise: jest.fn(),
 }));
 
+// Loading the module takes longer than the time limit of a test on a busy runner
+beforeAll(async () => {
+  await import('./polling');
+}, 30_000);
+
 describe('Perps catalogue polling', () => {
   beforeEach(() => {
     jest.useFakeTimers();

@@ -83,8 +83,8 @@ import WalletContext
             account: account
         )
         let swapBuildRequest = ApiSwapBuildRequest(
-            from: swapEstimate.from,
-            to: swapEstimate.to,
+            from: confirmation.selling.token.tokenId,
+            to: confirmation.buying.token.tokenId,
             fromAddress: fromAddress,
             historyAddress: historyAddress,
             dexLabel: swapEstimate.dexLabel,

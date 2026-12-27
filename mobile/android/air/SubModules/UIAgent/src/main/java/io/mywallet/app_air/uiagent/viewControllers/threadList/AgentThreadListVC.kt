@@ -261,6 +261,8 @@ class AgentThreadListVC(context: Context) :
         get() = composer.isFieldInUse
     private var isComposerFocused = false
     private var hostedBarProgress = 1f
+    private var hostedBarShift = 0f
+    private var hostedBarFlight = 0f
 
     // How far the field has widened over the search circle, as it does while composing, under a chat, or while the
     // field is in use
@@ -529,6 +531,11 @@ class AgentThreadListVC(context: Context) :
         super.viewWillDisappear()
         updateSupportEventsFollowing()
         model.updateStarterHintsVisibility(false)
+        // Each visit picks new suggestions, so the old ones leave with the list rather than in sight as it comes back.
+        // Behind a sheet the list stays in sight, and so do they.
+        if (window?.topNavigationController?.overFullScreen == true) {
+            updateComposeSuggestions(WGlobalStorage.getAreAnimationsActive())
+        }
         // A swipe back that gives up leaves the chat over the list, with its own composer
         val isSwipeCancelled = isChatTakingOver
         if (isChatTakingOver) {
@@ -955,7 +962,29 @@ class AgentThreadListVC(context: Context) :
         val swell = (1 + BAR_SWELL * 4 * progress * (1 - progress)).coerceIn(0.9f, 1.2f)
         // The microphone's circle comes with the field where the toolbar's "+" folds away, swelling as it does
         composer.setHostedMorph(appearance, swell, BAR_GROW_FROM)
-        if (!composer.isGone) composer.isInvisible = appearance <= 0f
+        updateHostedBarVisibility()
+    }
+
+    /**
+     * Flies the hosted bar off past the trailing edge by [flight], 0 to 1, ahead of the toolbar's search circle as it
+     * widens into the search field over the list, as on iOS
+     */
+    fun setHostedBarFlight(flight: Float) {
+        if (hostedBarFlight == flight) return
+        hostedBarFlight = flight
+        if (!isViewConfigured || barHost == null) return
+        applyHostedBarOffset()
+        updateHostedBarVisibility()
+    }
+
+    private fun updateHostedBarVisibility() {
+        if (composer.isGone) return
+        composer.isInvisible = hostedBarProgress <= BAR_APPEAR_START || hostedBarFlight >= 1f
+    }
+
+    private fun applyHostedBarOffset() {
+        val travel = composer.width * hostedBarFlight * LocaleController.rtlMultiplier
+        composer.translationX = if (barHost != null) hostedBarShift + travel else 0f
     }
 
     /**
@@ -963,12 +992,14 @@ class AgentThreadListVC(context: Context) :
      * page's offset
      */
     fun setHostedBarShift(shift: Float) {
-        if (!isViewConfigured) return
-        composer.translationX = if (barHost != null) shift else 0f
+        hostedBarShift = shift
+        if (isViewConfigured) applyHostedBarOffset()
     }
 
     private fun resetHostedBar() {
-        composer.translationX = 0f
+        hostedBarShift = 0f
+        hostedBarFlight = 0f
+        applyHostedBarOffset()
         composer.setHostedMorph(1f, 1f, 1f)
         if (!composer.isGone) composer.isInvisible = false
     }
@@ -1657,14 +1688,15 @@ class AgentThreadListVC(context: Context) :
 
     private fun updateBarVisibility() {
         val isBarShown = isBarShown
-        composer.isGone = !isBarShown
+        // A hosting toolbar flies the bar off as the search opens
+        composer.isGone = if (barHost != null) !hasConsentResult else !isBarShown
         // A hosting toolbar draws the search circle
         searchButton.isGone = !isBarShown || barHost != null ||
             navigationController?.tabBarController?.isAgentSearchSupported != true
         searchGlass?.isGone = searchButton.isGone
         applySearchSlide()
         bottomGradientView.isGone = !hasConsentResult
-        if (isBarShown && barHost != null) setHostedBarProgress(hostedBarProgress)
+        if (barHost != null) setHostedBarProgress(hostedBarProgress)
         // Without its bar, as before the list knows the consent, the list needs no toolbar
         if (hasBarBeenShown != isBarShown) {
             hasBarBeenShown = isBarShown

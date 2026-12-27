@@ -146,6 +146,7 @@ import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
 import io.mywallet.app_air.walletbasecontext.utils.y
 import io.mywallet.app_air.walletcontext.DeeplinkOpenSource
+import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.utils.IndexPath
 import io.mywallet.app_air.walletcore.WalletCore
@@ -1356,6 +1357,21 @@ class AgentVC(
         }
     }
 
+    private fun confirmSharingLogs(titleKey: String, onConfirmed: () -> Unit) {
+        val model = preparedVM ?: return
+        showSupportMessageWarning(
+            titleKey,
+            "\$agent_support_logs_explanation",
+            "\$agent_support_logs_share"
+        ) {
+            if (!isDisappeared && preparedVM === model &&
+                WalletContextManager.delegate?.get()?.isAppUnlocked() == true
+            ) {
+                onConfirmed()
+            }
+        }
+    }
+
     private fun shareSupportLogs() {
         val model = preparedVM ?: return
         val applicationContext = context.applicationContext
@@ -1386,7 +1402,7 @@ class AgentVC(
         cancelDictation()
         view.hideKeyboard()
         if (!attachment.isMedia) {
-            shareFile(messageId, attachment)
+            confirmSharingLogs("Export Logs") { shareFile(messageId, attachment) }
             return
         }
         val media = message.attachments.filter { it.isMedia && !it.isRemoved }
@@ -4844,7 +4860,12 @@ class AgentVC(
                             item.message,
                             preparedVM?.getSupportLogsRequestState(item.message.id)
                                 ?: AgentLogsRequestState.HIDDEN,
-                            ::shareSupportLogs
+                            {
+                                confirmSharingLogs(
+                                    "\$agent_support_logs_requested",
+                                    ::shareSupportLogs
+                                )
+                            }
                         )
                     } else {
                         val isRated = item.message.id == preparedVM?.supportRatingMessageId

@@ -51,6 +51,10 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>MigrationSigningTeam</key>
+	<string>$(DEVELOPMENT_TEAM)</string>
+	<key>MigrationTelemetryEnabled</key>
+	<string>$(IOS_MIGRATION_TELEMETRY)</string>
 	<key>FirebaseCrashlyticsCollectionEnabled</key>
 	<string>$(CRASHLYTICS_COLLECTION_ENABLED)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

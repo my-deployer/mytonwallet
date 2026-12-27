@@ -24,6 +24,10 @@ import kotlin.math.pow
  * On News the toolbar folds into the same search circle, without the list's bar, as on iOS: News's scroll button
  * stands at the row's other end, where the "+" folds away.
  *
+ * The circle opens into the search as on iOS: it widens into the field evenly from where it stands, while the list's
+ * bar flies off past the trailing edge ahead of it and the "X" that closes the search comes up in its place. Closing
+ * plays it backwards.
+ *
  * At rest it gives the toolbar its look as the field takes focus and buttons fade in or out, which is all the tablet's
  * toolbar, with no Agent bar to turn into and no circle, takes from it.
  */
@@ -38,8 +42,11 @@ internal class AgentRootBarMorph(
     private val circleButton: View?,
     /** Lays the toolbar out for the field's [collapse] into the circle and the search [focus] */
     private val layoutToolbar: (collapse: Float, focus: Float) -> Unit,
-    /** How far the toolbar has folded into the circle, and how far the list's bar has grown beside it */
-    private val onProgress: (toolbar: Float, bar: Float) -> Unit,
+    /**
+     * How far the toolbar has folded into the circle, how far the list's bar has grown beside it, and how far it has
+     * flown off for the search
+     */
+    private val onProgress: (toolbar: Float, bar: Float, flight: Float) -> Unit,
     private val applyTextAlpha: (Float) -> Unit,
     /** Called when the springs come to rest, when the toolbar may hide or show */
     private val onSettled: () -> Unit
@@ -51,7 +58,10 @@ internal class AgentRootBarMorph(
     private val away = Spring()
     private val dissolve = Spring()
     private val slide = Spring()
-    private val springs = arrayOf(paging, bar, away, dissolve, slide)
+
+    // The circle opening into the search field in place, with its page still under it
+    private val search = Spring()
+    private val springs = arrayOf(paging, bar, away, dissolve, slide, search)
     private var lastFrameNanos = 0L
     private var isRunning = false
 
@@ -67,7 +77,8 @@ internal class AgentRootBarMorph(
 
     /** Whether the toolbar is now the list's bar, or on its way */
     val isEngaged: Boolean
-        get() = paging.value > 0f || paging.target > 0f
+        get() = (paging.value > 0f || paging.target > 0f) &&
+            !(search.target == 1f && search.isSettled)
 
     /** The toolbar stays on screen for the bar: on the Agent tab, unless a chat has sent it away */
     val shouldKeepToolbar: Boolean
@@ -79,7 +90,7 @@ internal class AgentRootBarMorph(
      */
     val isCircleInteractive: Boolean
         get() = paging.target == 1f && away.target == 0f && dissolve.target == 0f &&
-            slide.target == 0f
+            slide.target == 0f && search.target == 0f
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -107,7 +118,8 @@ internal class AgentRootBarMorph(
     /**
      * [isAgent] when paging has committed to the Agent tab with its list on top, [isCircleOnly] when it has committed
      * to a page that keeps only the search circle, [isCovered] while a chat is over the list, [isComposing] while a
-     * question is written in the list's bar, [isSearchAway] while the bar's field records, recognizes or holds a draft
+     * question is written in the list's bar, [isSearchAway] while the bar's field records, recognizes or holds a draft,
+     * [isSearchOpen] while the circle has opened into the search
      */
     fun setTargets(
         isAgent: Boolean,
@@ -115,8 +127,10 @@ internal class AgentRootBarMorph(
         isCovered: Boolean,
         isComposing: Boolean,
         isSearchAway: Boolean,
+        isSearchOpen: Boolean,
         isAnimated: Boolean
     ) {
+        val wasSearchOpen = search.target == 1f && search.isSettled
         paging.target = if (isAgent || isCircleOnly) 1f else 0f
         // Between the Agent tab and News the circle stays, and the list's bar grows out of it or folds back into it
         bar.target = if (isAgent) 1f else 0f
@@ -124,6 +138,12 @@ internal class AgentRootBarMorph(
         dissolve.target = if (isAgent && isComposing && !isCovered) 1f else 0f
         // It stays away under a chat and on the other tabs, where the toolbar's progress undoes it
         slide.target = if (isSearchAway) 1f else 0f
+        search.target = if (isSearchOpen) 1f else 0f
+        if (wasSearchOpen && paging.target == 0f) {
+            // The search leaves for a tab with the whole toolbar, whose field it already is
+            paging.jump()
+            search.jump()
+        }
         val shouldAnimate = isAnimated && canAnimate && searchView.isAttachedToWindow
         if (!shouldAnimate) {
             for (spring in springs) spring.jump()
@@ -149,12 +169,18 @@ internal class AgentRootBarMorph(
     /** Lays the pieces out for the progress shown now */
     fun apply() {
         if (searchView.layoutParams == null) return
-        val progress = paging.value
+        val searchValue = search.value.clampToUnit()
+        val progress = paging.value * (1 - search.value)
         val clamped = progress.clampToUnit()
-        val swell = (1 + SWELL * 4 * progress * (1 - progress)).coerceIn(0.9f, 1.2f)
-        // The field shrinks into the circle ahead of its leading edge, so they part in the second half
-        val collapse = 1 - (1 - clamped).pow(COLLAPSE_POWER)
-        val focus = searchView.focusProgress
+        // The field, wide for most of the way into the search, would swell past the screen's edge
+        val swell = (1 + SWELL * 4 * paging.value * (1 - paging.value)).coerceIn(0.9f, 1.2f)
+        // The field shrinks into the circle ahead of its leading edge, so they part in the second half; into the
+        // search it widens evenly
+        val collapse =
+            (1 - (1 - paging.value.clampToUnit()).pow(COLLAPSE_POWER)) * (1 - searchValue)
+        // The buttons a focused field hides don't show on the way into the search and back
+        val focus =
+            maxOf(searchView.focusProgress, (searchValue / SEARCH_FOCUS_END).clampToUnit())
         layoutToolbar(collapse, focus)
         // The placeholder is gone before the field gets narrower than it
         val textFade = 1 - (clamped / TEXT_FADE_END).clampToUnit()
@@ -200,11 +226,12 @@ internal class AgentRootBarMorph(
             button.isClickable = actionsButton.isClickable && focus < 0.5f
         }
         // Bound for the list's bar, the toolbar's own field and button take no touches and are not read out
-        val isBound = paging.target == 1f
+        val isBound = paging.target == 1f && search.target == 0f
+        val isAtBar = isBound && paging.isSettled && search.isSettled
         // Until the list's field appears where the toolbar's still is, a tap there does nothing at all
         searchView.touchMode = when {
             !isBound -> HomeSearchField.TouchMode.FIELD
-            paging.value < FIELD_APPEARS -> HomeSearchField.TouchMode.SWALLOW
+            progress < FIELD_APPEARS -> HomeSearchField.TouchMode.SWALLOW
             else -> HomeSearchField.TouchMode.PASS_THROUGH
         }
         val accessibility = if (isBound) {
@@ -216,10 +243,10 @@ internal class AgentRootBarMorph(
         actionsButton.importantForAccessibility = accessibility
         toolbarButtons.forEach { it.importantForAccessibility = accessibility }
         if (searchView.visibility != View.GONE) {
-            val isSlidAway = slide.target == 1f && slide.isSettled && isBound && paging.isSettled
+            val isSlidAway = slide.target == 1f && slide.isSettled && isAtBar
             searchView.isInvisible = (dissolve.target == 1f && dissolve.isSettled) || isSlidAway
         }
-        val shouldHideButtons = isBound && clamped >= 1f && paging.isSettled
+        val shouldHideButtons = isAtBar && clamped >= 1f
         if (actionsButton.visibility != View.GONE && !checkHeld(actionsButton)) {
             actionsButton.isInvisible = shouldHideButtons
         }
@@ -228,7 +255,7 @@ internal class AgentRootBarMorph(
             button.isInvisible = shouldHideButtons || focus >= 1f
         }
         circleButton?.isInvisible = !isCircleInteractive
-        onProgress(progress, minOf(progress, bar.value))
+        onProgress(progress, minOf(paging.value, bar.value), searchValue)
     }
 
     // A critically damped or bouncy spring toward its target, integrated per frame
@@ -280,6 +307,7 @@ internal class AgentRootBarMorph(
         const val BUTTON_GONE = 0.7f
         const val FOCUSED_BUTTON_SCALE = 0.6f
         const val DISSOLVE_SCALE = 1.2f
+        const val SEARCH_FOCUS_END = 0.1f
 
         // Where the list's field starts to appear (the list's `BAR_APPEAR_START`)
         const val FIELD_APPEARS = 0.45f

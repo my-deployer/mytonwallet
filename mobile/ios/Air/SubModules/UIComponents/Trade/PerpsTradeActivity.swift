@@ -285,7 +285,11 @@ public struct PerpsTradeActivity: Identifiable {
         }
         let ids = Set(margins.map(\.activityId))
         let operations: [PerpsTradeActivity] = recorded
-            .filter { OperationDisplayAdapter.isPerpsOrder($0) && (assetId == nil || $0.order?.assetId == assetId) }
+            .filter {
+                // The swap before an unsent order did spend, which only the operation of the whole route tells
+                OperationDisplayAdapter.isPerpsOrder($0) && !($0.order?.route != nil && $0.error?.code == "not_sent")
+                    && (assetId == nil || $0.order?.assetId == assetId)
+            }
             .sorted { $0.createdAt > $1.createdAt }
             .compactMap { operation in
                 let isMargin = operation.order?.isMarginChange == true

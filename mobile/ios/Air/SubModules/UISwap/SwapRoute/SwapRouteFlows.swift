@@ -4,9 +4,9 @@ import UIComponents
 import WalletContext
 import WalletCore
 
-/// What a swap route's banner, toast and push open: how the route goes, the authorization its hops wait for, and the
-/// swap again once the route stopped. A route of another wallet opens once that wallet is the open one, and not at all
-/// when the switch fails.
+/// What the banner, toast and push of a swap route, and of a Futures order paid through one, open: how it goes, the
+/// authorization its steps wait for, and the swap again once the route stopped. A route of another wallet opens once that
+/// wallet is the open one, and not at all when the switch fails.
 @MainActor public enum SwapRouteFlows {
     /// A sheet with how the route goes, which follows it while it is open
     public static func showProgress(_ operation: ApiOperation) {

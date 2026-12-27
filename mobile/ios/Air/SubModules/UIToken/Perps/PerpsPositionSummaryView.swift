@@ -11,6 +11,8 @@ struct PerpsPositionSummaryView: View {
     var amountText: String?
     var previousMargin: BaseCurrencyAmount? = nil
     var showsPlus = false
+    /// The position gets `margin` or more
+    var isLeast = false
     var amountTone: PerpsValue.Tone = .neutral
     var shouldHideUnavailableAmount = false
     var spacing: CGFloat = 24
@@ -95,6 +97,11 @@ struct PerpsPositionSummaryView: View {
 
     private func knownAmount(_ value: BaseCurrencyAmount, previous: Bool) -> some View {
         HStack(spacing: 4) {
+            if !previous && isLeast {
+                Text("≥")
+                    .font(.system(size: 31, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color(secondaryAmountColor))
+            }
             if value.amount < 0 || (!previous && showsPlus && value.amount > 0) {
                 Text(value.amount < 0 ? "−" : "+")
                     .font(.system(size: 31, weight: .bold, design: .rounded))
@@ -108,6 +115,6 @@ struct PerpsPositionSummaryView: View {
                        integerColor: amountTone.uiColor, fractionColor: secondaryAmountColor, symbolColor: secondaryAmountColor)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(value.formatted(.defaultAdaptive, showPlus: !previous && showsPlus))
+        .accessibilityLabel((!previous && isLeast ? "≥ " : "") + value.formatted(.defaultAdaptive, showPlus: !previous && showsPlus))
     }
 }

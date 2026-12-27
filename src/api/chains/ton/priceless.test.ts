@@ -28,7 +28,7 @@ jest.mock('../../common/backend', () => ({
 jest.mock('./toncenter', () => ({ getAccountStates: jest.fn() }));
 
 const TOKEN: ApiTokenWithPrice = {
-  tokenId: 'ton-lp-delivery',
+  tokenId: 'ton:EQLpDelivery',
   tokenAddress: 'EQLpDelivery',
   chain: 'ton',
   name: 'Liquidity pool',

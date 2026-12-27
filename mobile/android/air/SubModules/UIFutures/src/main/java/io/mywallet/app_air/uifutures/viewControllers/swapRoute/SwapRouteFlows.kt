@@ -9,6 +9,9 @@ import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.base.showAlert
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.widgets.WLabel
+import io.mywallet.app_air.uifutures.FuturesPasscodeConfirmVC
+import io.mywallet.app_air.uifutures.viewControllers.futuresRoute.isSdkRefusal
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationSamples
 import io.mywallet.app_air.uifutures.viewControllers.operations.OperationToastController
 import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsKeepAlive
 import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsPresentation
@@ -66,7 +69,20 @@ object SwapRouteFlows : SwapRouteHandoff {
     /** Authorizes the hops the route has left, or hides one that ended */
     fun continueOperation(screen: WViewController, operation: MApiOperation) {
         if (operation.state == OPERATION_NEEDS_AUTHORIZATION) {
-            withRouteAccount(screen, operation.accountId) { finish(screen, operation.id) }
+            withRouteAccount(screen, operation.accountId) {
+                authorize(
+                    screen,
+                    operation.id,
+                    LocaleController.getString("Continue")
+                ) { current ->
+                    val route = current.swapRoute?.route ?: return@authorize null
+                    val hopsLeft = current.steps.count { it.state != OPERATION_STEP_DONE }
+                    Authorization(
+                        finishHeader(screen.context, route),
+                        hopsLeft.coerceAtLeast(1) * SWAP_ROUTE_HOP_SECRET_READS
+                    )
+                }
+            }
             return
         }
         dismiss(screen, operation)
@@ -113,7 +129,7 @@ object SwapRouteFlows : SwapRouteHandoff {
     private fun swapAsset(tokenId: String): MApiSwapAsset? =
         TokenStore.getToken(tokenId)?.let(MApiSwapAsset::from)
 
-    private fun dismiss(screen: WViewController, operation: MApiOperation) {
+    internal fun dismiss(screen: WViewController, operation: MApiOperation) {
         OperationToastController.scope.launch {
             try {
                 OperationsStore.dismiss(operation)
@@ -125,50 +141,71 @@ object SwapRouteFlows : SwapRouteHandoff {
         }
     }
 
+    /** What the passcode of an operation shows over it, and how many times the steps left read the secret */
+    internal class Authorization(val header: View, val secretReads: Int)
+
     /**
-     * The passcode that lets the hops left read the secret, each as a swap does, after the SDK lost the authorization
-     * the route started with. The SDK keeps it for those hops, so it is given back only when the resume fails.
+     * The passcode that lets the steps left read the secret, each as a swap does, after the SDK lost the authorization
+     * the operation started with. The SDK keeps it for those steps, so it is given back only when the resume fails.
      */
-    private fun finish(screen: WViewController, operationId: String) {
+    internal fun authorize(
+        screen: WViewController,
+        operationId: String,
+        title: String,
+        isFutures: Boolean = false,
+        prepare: (MApiOperation) -> Authorization?
+    ) {
         val operation = OperationsStore.operation(operationId)
             ?.takeIf { it.state == OPERATION_NEEDS_AUTHORIZATION }
             ?: return
-        val swapRoute = operation.swapRoute ?: return
+        val authorization = prepare(operation) ?: return
+        val secretReads = authorization.secretReads
         val window = screen.window ?: return
-        val hopsLeft = operation.steps.count { it.state != OPERATION_STEP_DONE }.coerceAtLeast(1)
-        val secretReads = hopsLeft * SWAP_ROUTE_HOP_SECRET_READS
         val sheet = OperationsRouter.makeConfirmationSheet(window, operation.id) ?: return
         var isSubmitted = false
-        sheet.setRoot(
-            PasscodeConfirmVC(
-                screen.context,
-                PasscodeViewState.CustomHeader(
-                    finishHeader(screen.context, swapRoute.route),
-                    LocaleController.getString("Continue")
-                ),
-                task = task@{ enclaveToken ->
-                    if (isSubmitted) return@task
-                    isSubmitted = true
-                    OperationToastController.scope.launch {
-                        val resumed = try {
-                            OperationsStore.resume(operation, enclaveToken)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            AuthStore.releaseAuthUsages(enclaveToken, secretReads)
-                            window.dismissNav(sheet)
-                            screen.showFailure(e)
-                            return@launch
-                        }
-                        // The user resumed it, so it keeps the app running off screen while it runs
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                            OperationsKeepAlive.follow(resumed.id)
-                        }
+        val state = PasscodeViewState.CustomHeader(authorization.header, title)
+        val task = task@{ enclaveToken: String ->
+            if (isSubmitted) return@task
+            isSubmitted = true
+            // A sample, which the SDK has no record of, plays its steps itself
+            if (OperationSamples.resume(operation)) {
+                window.dismissNav(sheet)
+                return@task
+            }
+            OperationToastController.scope.launch {
+                val resumed = try {
+                    OperationsStore.resume(operation, enclaveToken)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (isFutures && !e.isSdkRefusal) {
+                        // The order may be on its way, so the authorization stays for its steps
+                        OperationsStore.refreshAnew(operation.accountId)
                         window.dismissNav(sheet)
+                        screen.showAlert(
+                            LocaleController.getString("Error"),
+                            LocaleController.getString("PerpsExecutionUnknown")
+                        )
+                        return@launch
                     }
-                },
-                extraAuthUsages = secretReads - 1
-            )
+                    AuthStore.releaseAuthUsages(enclaveToken, secretReads)
+                    window.dismissNav(sheet)
+                    screen.showFailure(e)
+                    return@launch
+                }
+                // The user resumed it, so it keeps the app running off screen while it runs
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    OperationsKeepAlive.follow(resumed.id)
+                }
+                window.dismissNav(sheet)
+            }
+        }
+        sheet.setRoot(
+            if (isFutures) {
+                FuturesPasscodeConfirmVC(screen.context, state, task, secretReads - 1)
+            } else {
+                PasscodeConfirmVC(screen.context, state, task, extraAuthUsages = secretReads - 1)
+            }
         )
         window.present(sheet)
     }
@@ -189,7 +226,7 @@ object SwapRouteFlows : SwapRouteHandoff {
 
     // The swap form trades with the open wallet, and Home shows it, so a route of another wallet opens over its own.
     // Nothing opens when the switch fails, or another one took its place.
-    private fun withRouteAccount(screen: WViewController, accountId: String, action: () -> Unit) {
+    internal fun withRouteAccount(screen: WViewController, accountId: String, action: () -> Unit) {
         if (AccountStore.activeAccountId == accountId) {
             action()
             return

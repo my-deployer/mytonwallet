@@ -2,7 +2,9 @@ import type { LangCode } from '../../global/types';
 import type { CctpDepositReview } from '../chains/evm/providerPayment';
 import type { HyperliquidBookOrder } from '../common/hyperliquidBook';
 import type {
-  ApiBackendConfig, ApiChain, ApiFuturesRouteOpenClaim, ApiPerpsActivityPageRequest, ApiPerpsAssetWithdrawalStatus,
+  ApiBackendConfig, ApiChain, ApiFuturesRouteOpenClaim, ApiFuturesRouteOrderRequest, ApiOperation,
+  ApiPerpsActivityPageRequest,
+  ApiPerpsAssetWithdrawalStatus,
   ApiPerpsBuildWithdrawalRequest,
   ApiPerpsDepositAsset,
   ApiPerpsEstimatePositionRequest,
@@ -73,8 +75,8 @@ import {
 } from '../common/hyperliquidMarketData';
 import { fetchHyperliquidWithdrawalState, readAbstractionMode } from '../common/hyperliquidPositions';
 import { closeIdleHyperliquidSocket } from '../common/hyperliquidSocket';
-import { FINISHED_RETENTION, forgetOperationAuthorization, forgetPerpsOrderRecord, getOperationAuthorization,
-  getOperationStepState, isOperationRunning, readLatestOperation, readOperation,
+import { FINISHED_RETENTION, forgetOperationAuthorization, forgetPerpsOrderRecord, getAccountOperations,
+  getOperationAuthorization, getOperationStepState, isOperationRunning, readLatestOperation, readOperation,
   requestOperationAuthorization, resumeOperationRun, saveOperation, setOperationStep, startOperationRun,
   startOperationWaiting, stopOperation,
 } from '../common/operations';
@@ -96,6 +98,7 @@ import {
   PERPS_CCTP_FORWARD_FEE_USDC,
   PERPS_CCTP_WITHDRAW_GAS_RESERVE_USDC,
   PERPS_GASLESS_GAS_FALLBACK_USDC,
+  PERPS_REVIEW_PRICE_TOLERANCE,
   PERPS_SWAP_DEPOSIT_EXECUTE_TIMEOUT_MS,
   PERPS_SWAP_ORIGIN_TOLERANCE,
   PERPS_TRADE_WINDOW_MS,
@@ -221,6 +224,8 @@ type BalanceDepositReview = { accountId: string; address: string; expiresAt: num
 const balanceDepositReviews = new Map<string, BalanceDepositReview>();
 const balanceAccountIds = new Set<string>();
 const operations = new Map<string, ApiPerpsOperation>();
+/** The account and the market of each Futures route order being started, until it is recorded */
+const startingRouteOrders = new Set<string>();
 const followedOrders = new Set<ApiPerpsOperation>();
 const withdrawalReviews = new Map<string, {
   request: ApiPerpsBuildWithdrawalRequest;
@@ -318,7 +323,7 @@ function readExistingOperation(accountId: string, operationId: string): ApiPerps
 
 function hasBlockingOperation(accountId: string, { exceptId, quote }: {
   exceptId?: string;
-  quote?: ApiPerpsQuote;
+  quote?: Pick<ApiPerpsQuote, 'assetId' | 'kind' | 'withdrawToWallet'>;
 } = {}): boolean {
   if (balanceAccountIds.has(accountId)) return true;
   for (const operation of operations.values()) {
@@ -331,6 +336,82 @@ function hasBlockingOperation(accountId: string, { exceptId, quote }: {
     return true;
   }
   return false;
+}
+
+async function hasStoredRouteOrder(accountId: string, assetId: string) {
+  return (await getAccountOperations(accountId)).some((operation) => (
+    operation.kind === 'futuresRouteOrder' && operation.order.assetId === assetId && isUnfinished(operation)
+  ));
+}
+
+/** `hasBlockingOperation` by the storage, which also has the orders another app instance sent */
+async function hasBlockingStoredOrder(accountId: string, { assetId, kind }: Pick<ApiPerpsQuote, 'assetId' | 'kind'>) {
+  if (await hasStoredRouteOrder(accountId, assetId)) return true;
+
+  return (await getAccountOperations(accountId)).some((operation) => {
+    // A traded order may still wait for its withdrawal, which leaves the market free
+    if (operation.kind !== 'perpsOrder' || !isUnfinished(operation)
+      || !operation.steps.some(({ id, state }) => id === 'trade' && state !== 'done')) return false;
+    if (operation.order.assetId === assetId) return true;
+    if (operation.state === 'needsAuthorization' || operations.has(operation.id)) return false;
+    // The rule of `otherMarketPermissions` for a sent deposit
+    const { kind: otherKind, deposit } = operation.order;
+    const isDepositSent = getOperationStepState(operation, 'deposit') === 'done' && Boolean(deposit?.txHash);
+    return !(kind === 'open' && (otherKind === 'open' || otherKind === 'increase') && isDepositSent);
+  });
+}
+
+function isUnfinished({ state, isOutcomePending }: ApiOperation) {
+  return state === 'running' || state === 'waiting' || state === 'needsAuthorization' || Boolean(isOutcomePending);
+}
+
+/**
+ * Takes the market for a Futures route order that is about to start, whose own operation comes only once its swap
+ * delivered: an order sent meanwhile would add to the same position twice. It refuses what the order itself would be
+ * refused for after the swap: another order in its way and a position other than the confirmed one. `release` is
+ * called once the start is recorded or failed, and `price` is what the least order of the review would fill at now.
+ */
+export async function reservePerpsRouteOrder(
+  accountId: string,
+  { kind = 'open', assetId, side, leverage, orderSize, previousCollateral, previousSize }: ApiFuturesRouteOrderRequest,
+): Promise<{ price: string; positionSize?: string; release: NoneToVoidFunction }> {
+  const key = `${accountId} ${assetId}`;
+  if (startingRouteOrders.has(key) || hasBlockingOperation(accountId, { quote: { assetId, kind } })) {
+    throw new Error('PerpsOperationPending');
+  }
+
+  startingRouteOrders.add(key);
+  const release = () => {
+    startingRouteOrders.delete(key);
+  };
+  try {
+    if (await hasBlockingStoredOrder(accountId, { assetId, kind })) {
+      throw new Error('PerpsOperationPending');
+    }
+    const [{ address }, { asset }] = await Promise.all([
+      getPerpsWallet(accountId, true), getPerpsQuoteMarket(assetId),
+    ]);
+    // The swap can't be taken back, so the position is read as for an order about to be sent
+    const [positions, book] = await Promise.all([
+      readPerpsAccountPositions(accountId, address, { submitDex: asset.dex }, 'reservePerpsRouteOrder'),
+      waitForHyperliquidBookPrice(
+        asset.name, orderSize ? { isBuying: side === 'long', size: orderSize } : undefined, PERPS_BOOK_WAIT_MS,
+      ),
+    ]);
+    const position = findPerpsPosition(accountId, asset, positions);
+    const isAsConfirmed = kind === 'open' ? !position : position?.side === side
+      && position.raw.leverage.type === 'isolated' && position.raw.leverage.value === leverage
+      && !(previousCollateral && Big(previousCollateral).minus(position.collateral).gte(MIN_COLLATERAL_LOSS))
+      && !(previousSize && Big(position.size).lt(previousSize));
+    if (!isAsConfirmed) throw new Error('PerpsPositionChanged');
+
+    if (!book.price) throw new Error(book.error);
+
+    return { price: book.price, positionSize: position?.size, release };
+  } catch (err) {
+    release();
+    throw err;
+  }
 }
 
 function isRejectedExchangeSignature(operation: ApiPerpsOperation): boolean {
@@ -411,6 +492,8 @@ const PERPS_BALANCE_DEPOSIT_FEE_BUDGET_FACTOR = 4;
 let lastOriginFee: { accountId: string; tokenId: string; fee: bigint; expiresAt: number } | undefined;
 /** How long a quote to sign waits for the first order book of its market before it takes `allMids` */
 const PERPS_BOOK_WAIT_MS = 1_500;
+/** In USDC. Hourly funding takes less from most positions, and the clients round what they show to cents */
+const MIN_COLLATERAL_LOSS = 0.01;
 
 /**
  * A budgeted open spends a fixed origin amount and sizes the order from the minimum USDC credit.
@@ -1488,6 +1571,7 @@ async function quoteRoutedOrder(accountId: string, draft: ApiPerpsDraftRequest, 
 
   // An increase spends the dollars it adds to the collateral of the position, at the price an edit shows the token by
   let collateral = Big(0);
+  let szDecimals = 0;
   let budget = readPositiveDecimal(draft.amount);
   let tokenPrice = getPerpsOpenTokenPrice(deposit.tokenId, deposit.priceUsd);
   if (draft.editing) {
@@ -1500,6 +1584,7 @@ async function quoteRoutedOrder(accountId: string, draft: ApiPerpsDraftRequest, 
     const position = findPerpsPosition(accountId, asset, positions);
     if (!position) throw new Error('PerpsPositionChanged');
     collateral = Big(position.collateral);
+    szDecimals = asset.szDecimals;
     budget = readSwapIncrease(draft, position);
     tokenPrice = deposit.priceUsd;
   }
@@ -1588,7 +1673,7 @@ async function quoteRoutedOrder(accountId: string, draft: ApiPerpsDraftRequest, 
           amountIn: route.spendMinAmount,
           depositAmount: least.paymentAmount,
           orderSize: least.orderSize,
-          notional: least.notional,
+          notional: draft.editing ? getLeastIncreasedNotional(quote, least, szDecimals) : least.notional,
           collateral: least.estimatedCollateral ?? least.collateral,
         },
       }),
@@ -1597,6 +1682,24 @@ async function quoteRoutedOrder(accountId: string, draft: ApiPerpsDraftRequest, 
   if (!draft.editing) routed.openPayment = getPerpsOpenPayment(routed, getTokenById);
 
   return routed;
+}
+
+/**
+ * The least an increase makes of the position, valued at the reviewed price: what it adds buys fewer lots where the
+ * order fills at the furthest price it is still sent at.
+ */
+function getLeastIncreasedNotional(
+  { referencePrice, previousSize, side, slippage }: ApiPerpsQuote, least: ApiPerpsQuote, szDecimals: number,
+) {
+  if (!referencePrice || !previousSize || !least.referencePrice || !least.orderSize) {
+    throw new Error('PerpsIncompleteData');
+  }
+
+  const furthestMove = side === 'long' ? normalizePerpsSlippage(slippage) : PERPS_REVIEW_PRICE_TOLERANCE;
+  // The two are quoted one after another, each at its own price
+  const spent = Big(least.orderSize).times(least.referencePrice);
+  const added = spent.div(Big(referencePrice).times(Big(1).plus(furthestMove))).round(szDecimals, Big.roundDown);
+  return Big(previousSize).plus(added).times(referencePrice).round(6, Big.roundDown).toFixed();
 }
 
 /** The opening form checks the spending limit without reserving a swap or preparing an order. */
@@ -2523,6 +2626,8 @@ export interface PerpsOrderRouteHandoff {
   onAccepted: () => void;
   /** The run failed with this error, which the operation it answers keeps only the message of */
   onFailed: (error: unknown) => void;
+  /** The furthest price the user confirmed the order to fill at */
+  worstPrice: string;
 }
 
 /**
@@ -2532,7 +2637,7 @@ export interface PerpsOrderRouteHandoff {
 export function executePerpsRouteOrder(
   accountId: string, enclaveToken: string, quoteId: string, operationId: string, handoff: PerpsOrderRouteHandoff,
 ): Promise<ApiPerpsOperation> {
-  return executeReviewedOrder(accountId, enclaveToken, quoteId, operationId, undefined, handoff);
+  return executeReviewedOrder(accountId, enclaveToken, quoteId, operationId, handoff.worstPrice, handoff);
 }
 
 async function executeReviewedOrder(
@@ -2566,7 +2671,9 @@ async function executeReviewedOrder(
   if (concurrent) return concurrent;
   if (!getIsFuturesAvailable()) throw new Error('PerpsUnsupportedAccount');
   // Another confirmation can have started while resolving the wallet.
-  if (hasBlockingOperation(accountId, { quote }) || !quotes.has(quoteId)) {
+  const canRepeatRouteOrder = !handoff && (quote.kind === 'open' || quote.kind === 'increase');
+  if (hasBlockingOperation(accountId, { quote }) || !quotes.has(quoteId)
+    || (canRepeatRouteOrder && startingRouteOrders.has(`${accountId} ${quote.assetId}`))) {
     throw new Error('PerpsOperationPending');
   }
 
@@ -2585,6 +2692,15 @@ async function executeReviewedOrder(
     ...(handoff && { routeOperationId: handoff.route.operationId }),
   };
   operations.set(operationId, operation);
+  if (canRepeatRouteOrder) {
+    // Read with the market already taken, so a route order that starts meanwhile finds it busy
+    try {
+      if (await hasStoredRouteOrder(accountId, quote.assetId)) throw new Error('PerpsOperationPending');
+    } catch (err) {
+      operations.delete(operationId);
+      throw err;
+    }
+  }
   quotes.delete(quoteId);
   const swapQuoteId = quote.openFromSwap?.swapQuoteId;
   if (swapQuoteId) {
@@ -2667,7 +2783,7 @@ async function executeReviewedOrder(
     // Past the reviewed worst price the order would not fill; before it, the build's limit keeps to that price
     let slippage = quote.slippage;
     const confirmedPrice = confirmedWorstPrice ?? quote.confirmedWorstPrice;
-    if (confirmedPrice !== undefined && quote.kind === 'open' && quote.spendBudget) {
+    if (confirmedPrice !== undefined && (handoff || (quote.kind === 'open' && quote.spendBudget))) {
       let cap = readPositiveDecimal(confirmedPrice);
       if (!cap || !quote.worstPrice || !quote.referencePrice) throw new Error('PerpsReviewChanged');
       const isBuy = quote.side === 'long';

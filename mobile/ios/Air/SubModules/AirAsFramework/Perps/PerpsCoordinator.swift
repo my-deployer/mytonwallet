@@ -197,7 +197,7 @@ import UniversalSearchWalletCore
             data.descriptionStatus = descriptionStatus
             data.isStale = snapshotLoading.update(isStale: store.isMarketStale(), hasData: store.market != nil)
             data.isActivityStale = historyLoading.update(isStale: store.isHistoryStale(accountId: context.accountId), hasData: fills != nil)
-            data.operations = OperationsPresentation.shared.makeBanners(accountId: context.accountId) { $0.order?.assetId == id }
+            data.operations = OperationsPresentation.shared.makeBanners(accountId: context.accountId) { $0.perpsAssetId == id }
             return data
         }
         let load: (ApiPriceHistoryPeriod) -> Void = { selected in
@@ -274,7 +274,7 @@ import UniversalSearchWalletCore
             data.isActivityStale = historyLoading.update(isStale: store.isHistoryStale(accountId: context.accountId),
                                                          hasData: fills != nil)
             if current == nil { data.equity.optionalAmount = nil }
-            data.market.operations = OperationsPresentation.shared.makeBanners(accountId: context.accountId) { $0.order?.assetId == asset.id }
+            data.market.operations = OperationsPresentation.shared.makeBanners(accountId: context.accountId) { $0.perpsAssetId == asset.id }
             return data
         }
         let load: (ApiPriceHistoryPeriod) -> Void = { selected in
@@ -338,7 +338,9 @@ import UniversalSearchWalletCore
     /// Retries an order that stopped from where it was made: the market or the position comes up, with the form of the
     /// order over it, filled in with what the order asked for, or the review of the close for a close. `onPresented` runs
     /// once it has come up, or the market in place of a position there is nothing left to change of.
-    func retryOrder(_ order: ApiOperation.PerpsOrder, from origin: UIViewController, onPresented: @escaping () -> Void) {
+    /// With `funding`, which only a Futures route order has, the form takes that source and asks for the amount anew.
+    func retryOrder(_ order: ApiOperation.PerpsOrder, funding: PerpsOrderPrefill? = nil, from origin: UIViewController,
+                    onPresented: @escaping () -> Void) {
         // Without the account's positions, one that is open would read as gone
         guard store.snapshots[context.accountId] != nil, let asset = asset(order.assetId) else {
             Task { [self, weak origin] in
@@ -348,7 +350,7 @@ import UniversalSearchWalletCore
                     AppActions.showError(error: PerpsExecutionError(message: lang("PerpsUnavailable")))
                     return
                 }
-                retryOrder(order, from: origin, onPresented: onPresented)
+                retryOrder(order, funding: funding, from: origin, onPresented: onPresented)
             }
             return
         }
@@ -362,6 +364,18 @@ import UniversalSearchWalletCore
         }
         let present = { [self] (screen: UIViewController) in
             let current = store.snapshots[context.accountId]?.positions.first { $0.assetId == order.assetId }
+            if let funding {
+                // The stopped order stays while no form opens, as it tells where its funds are
+                let isPositionAsLeft = order.kind == "open" ? current == nil
+                    : current.map { $0.raw.leverage.type != "cross" && (order.side == nil || $0.side.rawValue == order.side) } == true
+                guard canTrade(assetId: asset.id, kind: order.kind), isPositionAsLeft else {
+                    AppActions.showError(error: DisplayError(text: lang("This action is no longer available.")))
+                    return
+                }
+                let side: PerpsTradeDirection = current?.side ?? (order.side == "short" ? .short : .long)
+                presentOrder(makeOrder(asset: asset, side: side, position: current, prefill: funding), from: screen, onPresented: onPresented)
+                return
+            }
             switch order.kind {
             case "marginTopUp", "marginRemoval":
                 guard !store.isSnapshotStale(accountId: context.accountId, dex: asset.dex) else {
@@ -428,6 +442,43 @@ import UniversalSearchWalletCore
                 return
             }
         }
+    }
+
+    /// Starts an order that was paid through a route over from its form, paid from where the stopped one left the funds
+    func retryRouteOrder(_ operation: ApiOperation, from origin: UIViewController, onPresented: @escaping () -> Void) {
+        guard let routeOrder = operation.futuresRouteOrder else { return }
+        let funding = PerpsOrderPrefill(retrying: operation, paidBy: routeOrder)
+        Task { [self, weak origin] in
+            let assetId = routeOrder.order.assetId
+            let isStale = { [store, context] in store.isSnapshotStale(accountId: context.accountId, dex: store.asset(id: assetId)?.dex) }
+            // The saved positions and tokens may be of an earlier launch, and the stopped order stays while the form that
+            // takes its place cannot come up
+            if isStale() { await store.refresh(accountId: context.accountId, includesHistory: false, force: true) }
+            if let tokenId = funding.depositTokenId, !canPay(with: tokenId) { await store.loadDepositAssets(accountId: context.accountId) }
+            guard let origin, origin.viewIfLoaded?.window != nil else { return }
+            guard !isStale(), funding.depositTokenId.map(canPay) != false else {
+                AppActions.showError(error: PerpsExecutionError(message: lang("PerpsUnavailable")))
+                return
+            }
+            retryOrder(routeOrder.perpsOrder, funding: funding, from: origin, onPresented: onPresented)
+        }
+    }
+
+    /// Whether the wallet holds a token that pays for orders
+    private func canPay(with tokenId: String) -> Bool {
+        context.balances[tokenId] ?? 0 > 0
+            && store.depositAssets(accountId: context.accountId).contains { $0.priceUsd > 0 && PerpsSDKAdapter.walletToken($0)?.tokenId == tokenId }
+    }
+
+    /// The tokens of an order paid through a route are counted from the price of its token, which moves while the form or its
+    /// review is open. The store keeps its catalogue, as a new price there restarts the estimate of the form and drops the
+    /// review the user asked for. Nil when no route pays; an unknown price throws, as an old one takes another number of tokens.
+    private func readRoutePrice(of draft: ApiPerpsDraft) async throws -> Double? {
+        guard let tokenId = draft.depositFrom?.tokenId,
+              store.depositAssets(accountId: context.accountId).contains(where: { $0.tokenId == tokenId && $0.isRoute }) else { return nil }
+        guard let asset = try await store.client.depositAssets(context.accountId).first(where: { $0.tokenId == tokenId }),
+              asset.priceUsd > 0 else { throw PerpsError.unavailable }
+        return asset.priceUsd
     }
 
     private func presentOrder(_ controller: PerpsOrderVC, from origin: UIViewController, onPresented: () -> Void) {
@@ -574,10 +625,10 @@ import UniversalSearchWalletCore
     func makeOrder(asset: ApiPerpsAsset, side: PerpsTradeDirection, position: ApiPerpsAccountPosition? = nil,
                    prefill: PerpsOrderPrefill? = nil) -> PerpsOrderVC {
         let entryKind = position == nil ? "open" : editEntryKind(asset.id)
-        let input = PerpsOrderInput(amount: prefill.map { PerpsSDKAdapter.currentInput($0.amount).text }
+        let input = PerpsOrderInput(amount: prefill?.amount.map { PerpsSDKAdapter.currentInput($0).text }
                                         ?? position.map { PerpsSDKAdapter.currentInput($0.collateral).text } ?? "",
                                     leverage: prefill?.leverage ?? position?.raw.leverage.value ?? min(2, asset.maxLeverage),
-                                    intent: prefill == nil && position != nil ? .current : .amount,
+                                    intent: prefill?.amount == nil && position != nil ? .current : .amount,
                                     funding: prefill?.isFromBalance == true ? .balance : .bridge)
         let balances = { [context, store] (deposit: ApiPerpsDepositAsset?) in
             var wallet = context.balances[PerpsSDKAdapter.usdc.tokenId].map { bigIntToDoubleString($0, decimals: PerpsSDKAdapter.usdc.decimals) }
@@ -704,6 +755,7 @@ import UniversalSearchWalletCore
                             return
                         }
                     }
+                    if request.action == .review, let price = try await readRoutePrice(of: draft) { draft.depositFrom?.priceUsd = price }
                     let quote = try await (request.action == .review ? store.client.prepare : store.client.preview)(context.accountId, draft)
                     guard generation == requestID, let screen else { return }
                     if input.isMargin && !matchesMargin(quote, draft: draft) {
@@ -719,7 +771,7 @@ import UniversalSearchWalletCore
                                                  balances: balances(input.deposit))
                     guard screen.update(data: data, for: request) else { return }
                     if request.action == .review && quote.kind != "unchanged" && !data.isFeeInsufficient
-                        && (!input.isMargin || data.status == .ready) {
+                        && (!input.isMargin && quote.route == nil || data.status == .ready) {
                         showReview(quote, draft: draft, asset: asset, from: screen)
                     }
                 } catch {
@@ -748,12 +800,25 @@ import UniversalSearchWalletCore
         // is worth more, once the catalogue of those tokens is in. Both tabs of an edit also count the Futures balance,
         // which wins a tie, since it crosses no bridge. An open picks its source once. The balances of chains load one by one,
         // so an edit follows them until its amount changes, and then moves only as `sourceForIncrease` has it.
+        let isPaidAsRetried = prefill?.depositTokenId != nil || prefill?.isFromBalance == true
         var isFundingPreselected = position == nil && input.hasAmount && prefill?.depositTokenId == nil
+            || prefill?.isFromBalance == true
         // The catalogue can be read and empty, and the source stays then too
         var hasReadCatalogue = false
         // What there was of USDC when the source was picked
         var pickedUsdc = PerpsFundingSources.Usdc()
-        let readFundingSources: @MainActor () -> PerpsFundingSources = { [context, store] in
+        // The tokens that pay through a route are the whole swap catalogue, of which the wallet can pay with those it holds.
+        // The token of a retried order stays even once spent, as its form would otherwise pay with another
+        let readDepositAssets: @MainActor () -> [ApiPerpsDepositAsset] = { [context, store] in
+            let balances = context.balances
+            return store.depositAssets(accountId: context.accountId).filter { asset in
+                guard asset.isRoute else { return true }
+                guard let token = PerpsSDKAdapter.walletToken(asset) else { return false }
+                return balances[asset.tokenId] ?? 0 > 0 || token.tokenId == prefill?.depositTokenId
+            }
+        }
+        // A change of the margin takes no route
+        let readFundingSources: @MainActor (_ isMargin: Bool) -> PerpsFundingSources = { [context, store] isMargin in
             let balances = context.balances
             var sources = PerpsFundingSources()
             sources.usdc.wallet = balances[PerpsSDKAdapter.usdc.tokenId]
@@ -761,17 +826,19 @@ import UniversalSearchWalletCore
             if position != nil {
                 sources.usdc.balance = store.snapshots[context.accountId]?.spendableUsdcByDex?[asset.dex].flatMap(Double.init) ?? 0
             }
-            sources.tokens = store.depositAssets.compactMap { asset -> PerpsFundingSources.Source? in
+            for asset in readDepositAssets() where !(asset.isRoute && isMargin) {
                 guard let token = PerpsSDKAdapter.walletToken(asset), let balance = balances[token.tokenId], balance > 0,
-                      let amount = Double(bigIntToDoubleString(balance, decimals: token.decimals)) else { return nil }
-                return (token.tokenId, amount * asset.priceUsd)
+                      let amount = Double(bigIntToDoubleString(balance, decimals: token.decimals)) else { continue }
+                let source = (token.tokenId, amount * asset.priceUsd)
+                if asset.isRoute { sources.routeTokens.append(source) } else { sources.tokens.append(source) }
             }
             return sources
         }
         let updateFunding: @MainActor () -> Void = { [weak controller, context, store] in
             guard let controller else { return }
-            controller.setDepositCatalogue(position == nil ? store.depositAssets.filter { $0.priceUsd > 0 } : store.depositAssets)
-            if !isFundingPreselected, !store.depositAssets.isEmpty, let tokenId = prefill?.depositTokenId {
+            let depositAssets = readDepositAssets()
+            controller.setDepositCatalogue(position == nil ? depositAssets.filter { $0.priceUsd > 0 } : depositAssets)
+            if !isFundingPreselected, !depositAssets.isEmpty, let tokenId = prefill?.depositTokenId {
                 // A retried order pays as it did
                 isFundingPreselected = true
                 controller.preselectFunding(tokenId: tokenId)
@@ -782,21 +849,21 @@ import UniversalSearchWalletCore
             isDemo = store.isUsingDemoClient
             #endif
             // An edit starts from the Futures balance or USDC while the catalogue loads, which a token worth more then replaces
-            let isCatalogueLoaded = hasReadCatalogue || !store.depositAssets.isEmpty
-            let keepsFunding = isFundingPreselected && (position == nil || prefill?.depositTokenId != nil || controller.hasPositionChanges)
-            if !keepsFunding, isCatalogueLoaded || (position != nil && prefill?.depositTokenId == nil) {
+            let isCatalogueLoaded = hasReadCatalogue || !depositAssets.isEmpty
+            let keepsFunding = isFundingPreselected && (position == nil || isPaidAsRetried || controller.hasPositionChanges)
+            if !keepsFunding, isCatalogueLoaded || (position != nil && !isPaidAsRetried) {
                 // An amount changed before the balances are in still gets their source
                 isFundingPreselected = isCatalogueLoaded && (position == nil || !context.balances.isEmpty)
                 if !isDemo {
-                    let sources = readFundingSources()
+                    let sources = readFundingSources(controller.isMargin)
                     pickedUsdc = sources.usdc
-                    let tokenId = sources.largest.tokenId
+                    let tokenId = sources.largest().tokenId
                     if position != nil || tokenId != PerpsSDKAdapter.usdc.tokenId { controller.preselectFunding(tokenId: tokenId) }
                 }
-            } else if keepsFunding, !isDemo, position != nil, prefill?.depositTokenId == nil, !controller.isCovered,
+            } else if keepsFunding, !isDemo, position != nil, !isPaidAsRetried, !controller.isCovered,
                       let increase = controller.increase,
-                      let tokenId = readFundingSources().sourceForIncrease(from: increase.sourceTokenId, required: increase.dollars,
-                                                                          picked: pickedUsdc) {
+                      let tokenId = readFundingSources(controller.isMargin).sourceForIncrease(
+                          from: increase.sourceTokenId, required: increase.dollars, picked: pickedUsdc) {
                 controller.preselectFunding(tokenId: tokenId)
             }
             let balances = context.balances
@@ -829,8 +896,8 @@ import UniversalSearchWalletCore
             controller?.showPrice(PerpsFormatting.price(markPx, sizeDecimals: asset.szDecimals),
                                   markPrice: Decimal(string: markPx, locale: Locale(identifier: "en_US_POSIX")))
         }
-        Task { [store] in
-            guard await store.loadDepositAssets() else { return }
+        Task { [store, context] in
+            guard await store.loadDepositAssets(accountId: context.accountId) else { return }
             hasReadCatalogue = true
             updateFunding()
         }
@@ -847,6 +914,11 @@ import UniversalSearchWalletCore
         weak var screen: PerpsOrderReviewVC?
         var latestRefresh = UUID()
         var isConfirming = false
+        let readRouteShortfall = { [context] (quote: ApiPerpsQuote) -> String? in
+            let balances = context.balances
+            guard let route = quote.route, !balances.isEmpty, let token = TokenStore.getToken(tokenId: route.tokenId) else { return nil }
+            return PerpsSDKAdapter.routeShortfall(quote, available: bigIntToDoubleString(balances[route.tokenId] ?? 0, decimals: token.decimals))
+        }
         /// A change the user made in the review does not show a price update notice.
         @discardableResult func refreshReview(for request: PerpsOrderReviewRequest?, updateTitle: String? = lang("$perps_review_updated_title"),
                                                   isRenewal: Bool = false) async -> Bool {
@@ -856,11 +928,13 @@ import UniversalSearchWalletCore
             // must not replace it. One a confirmation waits for always answers it.
             let isSuperseded = { request == nil && latestRefresh != refresh }
             do {
-                let refreshed = try await isRenewal ? store.client.renew(context.accountId, draft, quote.id)
+                if let price = try await readRoutePrice(of: draft) { draft.depositFrom?.priceUsd = price }
+                var refreshed = try await isRenewal ? store.client.renew(context.accountId, draft, quote.id)
                     : store.client.prepare(context.accountId, draft)
+                if !PerpsSDKAdapter.keepsRouteTerms(of: quote, in: refreshed) { refreshed.confirmedWorstPrice = nil }
                 guard !isSuperseded() else { return false }
                 guard quote.accountId == refreshed.accountId, quote.assetId == refreshed.assetId,
-                      quote.kind == refreshed.kind, quote.side == refreshed.side, quote.previousSize == refreshed.previousSize,
+                      quote.kind == refreshed.kind, quote.route?.tokenId == refreshed.route?.tokenId, quote.side == refreshed.side, quote.previousSize == refreshed.previousSize,
                       !quote.isMarginChange || (refreshed.funding == quote.funding && refreshed.marginTopUp != nil
                           && refreshed.swapDeposit?.tokenId == quote.swapDeposit?.tokenId
                           && refreshed.marginTopUp?.amount == quote.marginTopUp?.amount
@@ -877,6 +951,7 @@ import UniversalSearchWalletCore
                 var updated = PerpsSDKAdapter.review(refreshed, asset: self.asset(asset.id) ?? asset)
                 let keepsConfirmation = isRenewal && refreshed.confirmedWorstPrice != nil
                 updated.updateTitle = keepsConfirmation ? nil : updateTitle
+                if let shortfall = readRouteShortfall(refreshed) { updated.status = .unavailable(shortfall) }
                 guard keepsConfirmation || screen?.update(data: updated, for: request) == true else { return false }
                 quote = refreshed
                 #if DEBUG
@@ -951,22 +1026,34 @@ import UniversalSearchWalletCore
                 }
                 // Reading the disclosure can outlast the quote
                 guard await continuesWithCurrentQuote(request, on: screen) else { return }
+                if let shortfall = readRouteShortfall(quote) {
+                    data.status = .unavailable(shortfall)
+                    _ = screen.update(data: data, for: request)
+                    return
+                }
                 // Authentication must authorize this exact displayed quote, even if it expires while entering the code.
                 let reviewedQuote = quote
                 let movesFunds = PerpsSDKAdapter.movesFunds(reviewedQuote)
                 let header = PerpsTradeConfirmationHeader(data: data)
-                let outcome = await confirmReviewed(header: header, movesFunds: movesFunds,
+                let outcome: PerpsReviewedOutcome
+                if reviewedQuote.route != nil {
+                    outcome = await confirmRouteOrder(reviewedQuote, readShortfall: readRouteShortfall, header: header,
+                                                      successColors: Self.successColors(data, unrealizedPnl: nil),
+                                                      successTitle: data.startedTitle, from: screen)
+                } else {
+                    outcome = await confirmReviewed(header: header, movesFunds: movesFunds,
                                                     successColors: Self.successColors(data, unrealizedPnl: store.snapshots[context.accountId]?
                                                         .positions.first { $0.assetId == asset.id }?.raw.unrealizedPnl),
                                                     successTitle: data.startedTitle,
                                                     from: screen,
                                                     reviewChanged: Self.pricesUpdatedError) { [self] token in
-                    try await store.execute(quote: reviewedQuote, enclaveToken: token)
-                } replacement: { [self] operation in
-                    guard let controller = makeOperationReceipt(operation, asset: asset) else { return nil }
-                    return Replacement(viewController: controller, animateAlongside: { [weak controller] in
-                        controller?.animateToCollapsed()
-                    })
+                        try await store.execute(quote: reviewedQuote, enclaveToken: token)
+                    } replacement: { [self] operation in
+                        guard let controller = makeOperationReceipt(operation, asset: asset) else { return nil }
+                        return Replacement(viewController: controller, animateAlongside: { [weak controller] in
+                            controller?.animateToCollapsed()
+                        })
+                    }
                 }
                 switch outcome {
                 case .finished:
@@ -1116,6 +1203,63 @@ import UniversalSearchWalletCore
             return .finished
         case .indeterminate(_, let receipt):
             if let operation = receipt?.payload?.operation { showOperation(operation, from: screen, replacingOrder: true) }
+            return .finished
+        case .failed(let error):
+            if failureCode == "PerpsQuoteExpired" || failureCode == "PerpsReviewChanged" { return .needsReview }
+            return .failed(error.localizedDescription, code: failureCode)
+        case .cancelled:
+            return .cancelled
+        }
+    }
+
+    /// Authenticates and starts an order paid through a route. Its swap takes minutes, so the sheet goes and the toast
+    /// follows the operation. A start that fails leaves nothing behind.
+    private func confirmRouteOrder(_ quote: ApiPerpsQuote, readShortfall: @escaping @MainActor (ApiPerpsQuote) -> String?,
+                                   header: PerpsTradeConfirmationHeader, successColors: [UIColor], successTitle: String, from screen: UIViewController) async -> PerpsReviewedOutcome {
+        var failureCode: String?
+        var operationId: String?
+        let action = ProtectedAction<PerpsTradeConfirmationHeader, LongOperationResult>(
+            account: context.account,
+            software: .custom { [store] token in
+                // The token may be spent while the passcode is entered
+                if let shortfall = readShortfall(quote) { return .resolved(.notCommitted(PerpsExecutionError(message: shortfall))) }
+                do {
+                    let operation = try await store.startRouteOrder(quote: quote, enclaveToken: token)
+                    return .resolved(.committed(.init(payload: LongOperationResult(operation: operation))))
+                } catch PerpsError.expired {
+                    failureCode = "PerpsQuoteExpired"
+                    return .resolved(.notCommitted(Self.pricesUpdatedError))
+                } catch SdkError.decoding, SdkError.invalidResponse, SdkError.unexpected {
+                    // The SDK answered, and the app could not read it, so the swap may be under way
+                    OperationsStore.shared.refresh(accountId: quote.accountId)
+                    return .resolved(.indeterminate(error: PerpsExecutionError(message: lang("PerpsExecutionUnknown")), receipt: nil))
+                } catch {
+                    failureCode = (error as? SdkError)?.backendMessage
+                    let needsReview = failureCode == "PerpsQuoteExpired" || failureCode == "PerpsReviewChanged"
+                    return .resolved(.notCommitted(needsReview ? Self.pricesUpdatedError
+                        : PerpsExecutionError(message: PerpsFormatting.error(error))))
+                }
+            },
+            hardware: nil,
+            confirmation: .init(title: lang("Confirm"), header: header, requiresFreshAuthentication: true,
+                                successToast: SuccessToast(colors: successColors, title: successTitle, open: {
+                                    if let operationId { AppActions.showOperation(id: operationId) }
+                                })),
+            completion: .handoff { [weak screen] receipt in
+                screen?.dismissConfirmation()
+                guard let operation = receipt.payload?.operation else { return }
+                operationId = operation.id
+                AppActions.followOperation(operation)
+            }
+        )
+        OperationsPresentation.shared.beginStart(accountId: context.accountId)
+        defer { OperationsPresentation.shared.endStart(accountId: context.accountId) }
+        switch await ProtectedActionExecutor.execute(action, in: .init(screen)) {
+        case .completed, .partiallyCommitted:
+            return .finished
+        case .indeterminate:
+            // No second confirmation while the first may have started the swap
+            screen.dismissConfirmation()
             return .finished
         case .failed(let error):
             if failureCode == "PerpsQuoteExpired" || failureCode == "PerpsReviewChanged" { return .needsReview }
@@ -1642,7 +1786,7 @@ import UniversalSearchWalletCore
     func homeDisplayData() -> PerpsHomeDisplayData {
         let accountId = context.accountId
         var data = PerpsHomeAdapter.home(store: store, accountId: accountId, isViewOnly: context.account.isView)
-        data.operations = OperationsPresentation.shared.makeBanners(accountId: accountId, where: OperationDisplayAdapter.isPerpsOrder)
+        data.operations = OperationsPresentation.shared.makeBanners(accountId: accountId) { $0.perpsAssetId != nil }
         data.activities = PerpsTradeActivity.merge(PerpsTradeActivity.makeOperations(accountId: accountId), into: data.activities)
         data.operationStatus = operationStatus()
         data.showsOnboarding = data.showsOnboarding && !context.settings.dismissedHomeBannerIds.contains(PerpsOnboarding.bannerID)
@@ -1771,13 +1915,23 @@ private struct PerpsExecutionError: LocalizedError {
 
 /// What an order retried after it stopped fills its form in with: the collateral, the leverage and the token it paid with
 struct PerpsOrderPrefill {
-    var amount: String
+    /// Nil leaves a new position's form empty and an edit's at the current amount
+    var amount: String?
     var leverage: Int?
     var depositTokenId: String?
     var isFromBalance = false
 }
 
 extension PerpsOrderPrefill {
+    /// An order paid through a route left its funds in the Futures balance once the deposit arrived, in the native coin once
+    /// the swap delivered, and in the token before that
+    init(retrying operation: ApiOperation, paidBy routeOrder: ApiOperation.FuturesRouteOrder) {
+        let isDeposited = operation.stepState("deposit") == "done"
+        let token = routeOrder.receivedAmount == nil ? routeOrder.from : routeOrder.to
+        self.init(leverage: routeOrder.order.kind == "open" ? routeOrder.order.leverage : nil,
+                  depositTokenId: isDeposited ? nil : token.tokenId, isFromBalance: isDeposited)
+    }
+
     init(retrying order: ApiOperation.PerpsOrder) {
         let sent = order.deposit?.txHash != nil
         var amount = order.spendBudget ?? order.amount

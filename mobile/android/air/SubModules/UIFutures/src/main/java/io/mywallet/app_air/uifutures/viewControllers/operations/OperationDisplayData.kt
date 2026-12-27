@@ -20,12 +20,14 @@ import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
 import io.mywallet.app_air.walletcore.moshi.OPERATION_CANCELLED
 import io.mywallet.app_air.walletcore.moshi.OPERATION_COMPLETED
 import io.mywallet.app_air.walletcore.moshi.OPERATION_FAILED
+import io.mywallet.app_air.walletcore.moshi.OPERATION_KIND_FUTURES_ROUTE_ORDER
 import io.mywallet.app_air.walletcore.moshi.OPERATION_KIND_PERPS_ORDER
 import io.mywallet.app_air.walletcore.moshi.OPERATION_KIND_SWAP_ROUTE
 import io.mywallet.app_air.walletcore.moshi.OPERATION_NEEDS_ATTENTION
 import io.mywallet.app_air.walletcore.moshi.OPERATION_NEEDS_AUTHORIZATION
 import io.mywallet.app_air.walletcore.moshi.OPERATION_RUNNING
 import io.mywallet.app_air.walletcore.moshi.OPERATION_STEP_DONE
+import io.mywallet.app_air.walletcore.moshi.PERPS_PARTIAL_FILL_ERROR
 import io.mywallet.app_air.walletcore.moshi.PERPS_PAYMENT_TOKEN_ID
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_CLOSE
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_MARGIN
@@ -33,7 +35,9 @@ import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_MARGIN_REMOVAL
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_OPEN
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_REDUCE
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_WITHDRAW
+import io.mywallet.app_air.walletcore.moshi.futuresRouteOrder
 import io.mywallet.app_air.walletcore.moshi.isPerpsMarginChange
+import io.mywallet.app_air.walletcore.moshi.routeOperationId
 import io.mywallet.app_air.walletcore.moshi.swapRoute
 import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.OperationsStore
@@ -66,7 +70,9 @@ data class OperationDisplayData(
      * A Futures close filled in part, which left the rest of the position open. Its banner stays until the user closes it,
      * and its button, [actionTitle], closes the rest as a retry does.
      */
-    val leavesPositionOpen: Boolean = false
+    val leavesPositionOpen: Boolean = false,
+    /** A routed order filled in part, which its banner tells until the user closes it */
+    val isFilledInPart: Boolean = false
 ) {
     enum class Phase {
         IN_PROGRESS,
@@ -105,14 +111,18 @@ data class OperationDisplayData(
 
     /**
      * The phase its status glyph and color show: one whose outcome is unknown neither runs nor failed, and the rest of a
-     * position left open waits for the user, so both show as waiting for a look
+     * position left open or of an order not filled waits for the user, so they show as waiting for a look
      */
     val shownPhase: Phase
-        get() = if (isOutcomeUnknown || leavesPositionOpen) Phase.NEEDS_ACTION else phase
+        get() = if (isOutcomeUnknown || leavesPositionOpen || isFilledInPart) {
+            Phase.NEEDS_ACTION
+        } else {
+            phase
+        }
 
-    /** Whether its banner stays until the user closes it: one that stopped, or a close that left the rest open */
+    /** Whether its banner stays until the user closes it: one that stopped, or that filled in part */
     val isClosable: Boolean
-        get() = phase == Phase.FAILED || leavesPositionOpen
+        get() = phase == Phase.FAILED || leavesPositionOpen || isFilledInPart
 }
 
 object OperationDisplayAdapter {
@@ -142,12 +152,16 @@ object OperationDisplayAdapter {
 
             OPERATION_KIND_SWAP_ROUTE -> makeSwapRoute(operation)
 
+            OPERATION_KIND_FUTURES_ROUTE_ORDER ->
+                if (ConfigStore.isFuturesEnabled) makeFuturesRouteOrder(operation) else null
+
             else -> OperationKindAddon.of(operation)?.makeDisplayData(operation)
         }
 
-    // A swap route names its hops, and an addon's kind the steps it has
+    // A swap route names its hops, a routed order its swap and its position, and an addon's kind the steps it has
     private fun makeSteps(operation: MApiOperation): List<OperationDisplayData.Step> {
         operation.swapRoute?.let { return swapRouteSteps(operation, it) }
+        operation.futuresRouteOrder?.let { return futuresRouteOrderSteps(operation, it) }
         val kind = OperationKindAddon.of(operation)
         return steps(operation, title = { kind?.stepTitle(it) })
     }
@@ -161,15 +175,23 @@ object OperationDisplayAdapter {
             return order.deposit?.let { it.tokenId == tokenId }
                 ?: (tokenId == PERPS_PAYMENT_TOKEN_ID)
         }
-        operation.swapRoute?.let { swapRoute ->
-            return tokenId == swapRoute.route.from.tokenId || tokenId == swapRoute.route.to.tokenId
+        (operation.swapRoute?.route ?: operation.futuresRouteOrder?.route)?.let { route ->
+            return tokenId == route.from.tokenId || tokenId == route.to.tokenId
         }
         return OperationKindAddon.of(operation)?.movesToken(operation, tokenId) == true
     }
 
-    /** Whether the operation is a Futures order, which Futures home shows too */
+    /** Whether the operation is a Futures order or withdrawal with a record of its own */
     fun isPerpsOrder(operation: MApiOperation): Boolean =
         operation.kind == OPERATION_KIND_PERPS_ORDER
+
+    /** Whether the operation is a Futures order, one paid through a route too, which Futures home shows too */
+    fun isFuturesOrder(operation: MApiOperation): Boolean =
+        isPerpsOrder(operation) || operation.kind == OPERATION_KIND_FUTURES_ROUTE_ORDER
+
+    /** The market a Futures order trades */
+    fun tradedAssetId(operation: MApiOperation): String? =
+        operation.order?.assetId ?: operation.futuresRouteOrder?.order?.assetId
 
     /**
      * Whether an operation stopped without knowing its result, as when its funds may have moved and its status tells
@@ -185,6 +207,11 @@ object OperationDisplayAdapter {
             operation.order?.kind == PERPS_QUOTE_CLOSE &&
             operation.order?.result?.isPartialFill == true
 
+    /** An order paid through a route that completed filled in part */
+    fun isPartialRouteOrder(operation: MApiOperation): Boolean =
+        operation.state == OPERATION_COMPLETED &&
+            operation.futuresRouteOrder?.order?.result?.isPartialFill == true
+
     /**
      * The two lines of the toast that tells how a Futures order or withdrawal ended, as the toast after a confirmation
      * has them: what happened, and what it was about, as "Position Opened" over "BTC 2x Long · $10". A close tells the
@@ -192,7 +219,11 @@ object OperationDisplayAdapter {
      * gone through, which reads as its banner does.
      */
     fun perpsResultLines(operation: MApiOperation): Pair<String, String>? {
-        val order = operation.order?.takeIf { !isPerpsMarginChange(it.kind) } ?: return null
+        // One that stopped reads as its banner does, which tells where the funds are
+        val routed = operation.futuresRouteOrder?.order
+        if (routed != null && operation.state != OPERATION_COMPLETED) return null
+        val order = routed?.toPerpsOrder()
+            ?: operation.order?.takeIf { !isPerpsMarginChange(it.kind) } ?: return null
         val phase = phase(operation.state)
         val isDone = phase == OperationDisplayData.Phase.COMPLETED
         if (!isDone && phase != OperationDisplayData.Phase.FAILED) return null
@@ -229,6 +260,11 @@ object OperationDisplayAdapter {
             else -> "Position Increased" to "Position Didn't Increase"
         }
         if (!isDone) return LocaleController.getString(failedKey) to label
+        // The review expected the whole order, so its amount would tell more than what filled
+        if (isPartialRouteOrder(operation)) {
+            return LocaleController.getString(doneKey) to
+                LocaleController.getString(PERPS_PARTIAL_FILL_ERROR)
+        }
         val quote = PerpsStore.reviewedQuoteOf(operation.accountId, operation.id)
         val isClose = order.kind == PERPS_QUOTE_CLOSE
         val value = if (isClose) {
@@ -406,7 +442,7 @@ private fun OperationDisplayAdapter.makePerpsOrder(
 }
 
 /** The titles of the order feedback the Futures screens show elsewhere, as on iOS */
-private fun perpsOrderTitle(
+internal fun perpsOrderTitle(
     order: MApiOperation.Order,
     phase: OperationDisplayData.Phase,
     symbol: String?,
@@ -628,9 +664,9 @@ object OperationsPresentation {
 
     /**
      * The account's banners: the newest operation in progress, and the newest that stopped or waits for the user. A
-     * completed operation has none, only its toast, and a stopped one has none once a later operation of its kind, or a
-     * later Futures trade or withdrawal, puts its funds to use. A banner held back for a toast leaves its place empty
-     * rather than to an older operation.
+     * completed operation has none, only its toast, unless it filled in part, and a stopped one has none once a later
+     * operation of its kind, or a later Futures trade or withdrawal, puts its funds to use. A banner held back for a
+     * toast leaves its place empty rather than to an older operation.
      */
     fun makeBanners(
         accountId: String?,
@@ -646,7 +682,8 @@ object OperationsPresentation {
             cards.firstOrNull { it.phase == OperationDisplayData.Phase.IN_PROGRESS },
             cards.firstOrNull {
                 it.phase == OperationDisplayData.Phase.FAILED ||
-                    it.phase == OperationDisplayData.Phase.NEEDS_ACTION || it.leavesPositionOpen
+                    it.phase == OperationDisplayData.Phase.NEEDS_ACTION || it.leavesPositionOpen ||
+                    it.isFilledInPart
             }
         ).filter { it.id !in toastCounts }
     }
@@ -655,11 +692,13 @@ object OperationsPresentation {
         accountId: String?,
         isIncluded: (MApiOperation) -> Boolean
     ): List<OperationDisplayData> = OperationsStore.operations(accountId).filter { operation ->
-        if (!isIncluded(operation)) return@filter false
+        // The record of a routed order shows as that order alone
+        if (operation.routeOperationId != null || !isIncluded(operation)) return@filter false
         when (operation.state) {
-            // A close that left the rest of the position open stays, as one that stopped does, until the user hides it
+            // One filled in part stays, as one that stopped does, until the user hides it
             OPERATION_COMPLETED -> OperationsStore.isRecentlyCompleted(operation.id) ||
-                OperationDisplayAdapter.isPartialClose(operation)
+                OperationDisplayAdapter.isPartialClose(operation) ||
+                OperationDisplayAdapter.isPartialRouteOrder(operation)
 
             OPERATION_CANCELLED -> false
 
@@ -703,7 +742,7 @@ internal fun perpsWithdrawalFailedTitle(amount: String?): String {
 
 // The amounts of an operation are the USDC it moves, as its banner shows them on iOS and Classic, or a mask while amounts
 // are hidden
-private fun money(value: String?, isHidden: Boolean): String {
+internal fun money(value: String?, isHidden: Boolean): String {
     if (isHidden) return HIDDEN_AMOUNT
     val amount = value?.toBigDecimalOrNull() ?: return "—"
     return amount.toDouble().toUsdcString(FuturesReceipt.USDC, isEstimated = false)
@@ -713,7 +752,7 @@ private fun money(value: String?, isHidden: Boolean): String {
  * The market, the leverage and the side of an order, as in "BTC 2x Long". The Latin ticker is wrapped, so in Arabic and
  * Persian it doesn't turn the line left to right.
  */
-private fun perpsPositionLabel(order: MApiOperation.Order): String {
+internal fun perpsPositionLabel(order: MApiOperation.Order): String {
     // A catalogue not read yet leaves the venue's name, the last part of the ID
     val ticker =
         PerpsStore.assetsById[order.assetId]?.symbol ?: order.assetId.substringAfterLast(":")

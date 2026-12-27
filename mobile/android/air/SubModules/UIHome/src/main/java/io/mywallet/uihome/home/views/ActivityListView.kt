@@ -103,9 +103,12 @@ import io.mywallet.uihome.home.cells.HomeTabletAssetsSkeletonCell
 import io.mywallet.uihome.home.cells.HomeTokensCell
 import io.mywallet.uihome.home.cells.IHomeAssetsCell
 import io.mywallet.uihome.home.getHomeInfoBannerTestViewIds
+import io.mywallet.uihome.home.openYearRecap
 import io.mywallet.uihome.home.views.header.HomeHeaderView
+import io.mywallet.uihome.yearRecap.YearRecapCapsuleView
 import io.mywallet.uihome.yearRecap.YearRecapDemo
 import io.mywallet.uihome.yearRecap.YearRecapStore
+import io.mywallet.uihome.yearRecap.getYearRecapCapsuleTitle
 import java.lang.ref.WeakReference
 import java.util.Date
 import java.util.concurrent.Executors
@@ -1018,9 +1021,14 @@ class ActivityListView<T>(
         }
     }
 
-    /** The front banner of the list, for the stories it invites to to grow out of. */
-    fun makeInfoBannerStoriesSource(): StoriesPresentationSource? =
-        promotionStackView.makeStoriesSource()
+    private val yearRecapCapsule by lazy {
+        YearRecapCapsuleView(context) { source ->
+            val account = AccountStore.accountById(showingAccountId)
+            (context as? WWindow)?.let { window ->
+                account?.let { openYearRecap(window, it, source) }
+            }
+        }
+    }
 
     private fun configureInfoBanners(animated: Boolean = true) {
         val accountId = showingAccountId
@@ -1038,7 +1046,9 @@ class ActivityListView<T>(
                 delegate?.onInfoBannerDismiss(accountId, promotion)
             }
         }
-        promotionStackView.configure(infoBanners, animated)
+        val capsule = AccountStore.accountById(accountId)?.let(::getYearRecapCapsuleTitle)
+            ?.let { yearRecapCapsule.apply { setTitle(it) } }
+        promotionStackView.configure(infoBanners, animated, header = capsule)
         showsInfoBanners = infoBanners.isNotEmpty() || promotionStackView.isPresenting
     }
 

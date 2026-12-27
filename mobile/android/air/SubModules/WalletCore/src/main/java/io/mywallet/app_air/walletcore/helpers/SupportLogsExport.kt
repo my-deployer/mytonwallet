@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import io.mywallet.app_air.walletbasecontext.logger.Logger
 import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
+import io.mywallet.app_air.walletcontext.WalletContextManager
 import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
@@ -32,6 +33,8 @@ object SupportLogsExport {
 
     private val isExporting = AtomicBoolean(false)
 
+    private fun isAppUnlocked() = WalletContextManager.delegate?.get()?.isAppUnlocked() == true
+
     suspend fun share(context: Context) {
         if (!isExporting.compareAndSet(false, true)) return
         try {
@@ -46,7 +49,8 @@ object SupportLogsExport {
      * oldest lines of the app's own logs go until the archive fits, if it can.
      */
     suspend fun buildArchive(context: Context, maxByteSize: Long = Long.MAX_VALUE): File {
-        val diagnostics = withContext(Dispatchers.IO) { collectDiagnostics(context) }
+        val wasUnlocked = withContext(Dispatchers.Main.immediate) { isAppUnlocked() }
+        val diagnostics = withContext(Dispatchers.IO) { collectDiagnostics(context, wasUnlocked) }
         val sdkLogs = collectSdkLogs()
         return withContext(Dispatchers.IO) {
             val archive = prepareArchiveFile(context)
@@ -64,6 +68,10 @@ object SupportLogsExport {
 
     /** Opens the share sheet for the log archive [file], one of the app's own files, from [context]'s screen */
     fun shareArchive(context: Context, file: File) {
+        if (!isAppUnlocked()) {
+            file.delete()
+            return
+        }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "application/zip"
@@ -84,8 +92,8 @@ object SupportLogsExport {
         }
     }
 
-    private fun collectDiagnostics(context: Context): String = try {
-        SupportDiagnosticsReport.collect(context).toString(2) + "\n"
+    private fun collectDiagnostics(context: Context, isAppUnlocked: Boolean): String = try {
+        SupportDiagnosticsReport.collect(context, isAppUnlocked).toString(2) + "\n"
     } catch (e: Exception) {
         Logger.e(
             Logger.LogTag.AIR_APPLICATION,

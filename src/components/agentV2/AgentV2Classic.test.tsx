@@ -1476,7 +1476,7 @@ describe('AgentV2Classic', () => {
     expect(AgentConversationShellMock.mock.calls.at(-1)![0].header?.subtitle).toBe('$agent_support_label');
   });
 
-  it('saves a log archive clicked in a message, under its name, after reading its expired link again', async () => {
+  it('downloads a log archive from a message only after confirmation and refreshes its expired link', async () => {
     const archive = {
       id: 'logs', kind: 'logs', mime: 'application/zip', fileName: 'logs.zip', byteSize: 2048,
       url: 'https://agent.test/v2/attachments/logs?sig=old', urlExpiresAt: '2020-01-01T00:00:00.000Z',
@@ -1510,8 +1510,19 @@ describe('AgentV2Classic', () => {
       TeactDOM.render(conversation.renderMessage(message, context) as unknown as VirtualElementComponent, bubbleRoot);
       await pause(20);
 
-      bubbleRoot.querySelector<HTMLButtonElement>('button[data-attachment-id="logs"]')!.click();
+      const file = bubbleRoot.querySelector<HTMLButtonElement>('button[data-attachment-id="logs"]')!;
+      const findButton = (title: string) => [...portals.querySelectorAll('button')]
+        .find((button) => button.textContent === title);
+      file.click();
+      expect(await waitFor(() => Boolean(findButton('Download Logs')), 10, 50)).toBe(true);
+      expect(portals.textContent).toContain('$agent_support_logs_explanation');
+      findButton('Cancel')!.click();
+      expect(await waitFor(() => !findButton('Download Logs'), 10, 100)).toBe(true);
+      expect(saved).toHaveLength(0);
 
+      file.click();
+      expect(await waitFor(() => Boolean(findButton('Download Logs')), 10, 50)).toBe(true);
+      findButton('Download Logs')!.click();
       expect(await waitFor(() => saved.length > 0, 10, 20)).toBe(true);
       expect(refreshAttachments).toHaveBeenCalledWith(message.id);
       expect(saved).toEqual([{ href: refreshedUrl, download: 'logs.zip' }]);

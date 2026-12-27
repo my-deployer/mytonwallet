@@ -17,9 +17,7 @@ import {
 import { getTransferSolInstructionDataDecoder, TRANSFER_SOL_DISCRIMINATOR } from '../../../lib/solana-program/system';
 import {
   emulateTransaction,
-  hasHiddenStakeAuthorityChanges,
-  hasHiddenSystemAccountChanges,
-  hasHiddenTokenAuthorityChanges,
+  hasHiddenAccountChanges,
   parseTokenOperation,
   parseUserPaidTokenAccountRent,
 } from './util/programParsers';
@@ -63,9 +61,7 @@ export async function parseTransactionForPreview(rawTx: string, address: string,
   if (isComplexTransaction(decompiled)) {
     const emulated = await emulateTransaction(rawTx, network);
 
-    if (hasHiddenSystemAccountChanges(decompiled, emulated?.innerInstructions, address)
-      || await hasHiddenTokenAuthorityChanges(decompiled, emulated, address, rawTx, network)
-      || await hasHiddenStakeAuthorityChanges(decompiled, emulated?.innerInstructions, address, network)) {
+    if (await hasHiddenAccountChanges(decompiled, emulated, address, rawTx, network)) {
       return { transfers: [getFakeTransfer(rawTx, true)], emulation };
     }
 

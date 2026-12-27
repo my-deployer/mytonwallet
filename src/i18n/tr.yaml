@@ -2716,7 +2716,7 @@ Play: Oynat
 Pause: Duraklat
 "$agent_support_attach": "Fotoğraf veya video ekle"
 "$agent_support_logs_requested": "Destek ekibi uygulama günlüklerini istedi"
-"$agent_support_logs_explanation": "Günlükler uygulama ve cihaz bilgilerini, hesap tanımlayıcılarını ve uygulama etkinliğini içerir. Kurtarma ifadenizi veya anahtarlarınızı asla içermez."
+"$agent_support_logs_explanation": "Günlükler tüm cüzdanlarınızın tam adreslerini, bağlı alan adlarını, Telegram MFA adresinizi ve Telegram kimliğinizi, adınızı ve kullanıcı adınızı içerebilir. Ayrıca uygulama ve cihaz bilgilerini, hesap kimliklerini ve uygulama etkinliğini içerir. Kurtarma ifadenizi veya özel anahtarlarınızı asla içermez."
 "$agent_support_logs_share": "Günlükleri paylaş"
 "$agent_support_logs_shared": "Günlükler paylaşıldı"
 "$agent_support_logs_file": "Günlük dosyası"
@@ -2990,3 +2990,6 @@ $import_discovery_incomplete: "Şu ağlar içe aktarma sırasında yanıt vermed
 push_year_recap_title: "%year% Yılınızın Özeti"
 push_year_recap_body: "Takaslar, transferler, staking ve daha fazlası."
 "PerpsOrderNotSigned": "Verileri kontrolden geçmediği için emir imzalanmadı. Hiçbir şey gönderilmedi."
+
+Wallet Recovery: "Cüzdanları kurtar"
+$wallet_selection_unavailable: "Hangi cüzdanın seçili olduğu belirlenemedi. Tekrar deneyin veya “Cüzdanları kurtar” seçeneğini açın."

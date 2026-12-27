@@ -74,6 +74,11 @@ class InfoBannerStackView @JvmOverloads constructor(
 
     private var cards: List<Card> = emptyList()
     private var departingCard: Card? = null
+
+    // Stands above the cards, and comes, goes and moves them in one motion with their own
+    private var header: View? = null
+    private var headerStartAlpha = 1f
+    private var headerHeight = 0
     private var promotions: List<ApiPromotion> = emptyList()
     private var loadingActionId: String? = null
     private var startPositions: Map<BannerView, Position> = emptyMap()
@@ -122,8 +127,11 @@ class InfoBannerStackView @JvmOverloads constructor(
             departingCard?.view?.setGlassRoot(value)
         }
 
-    val isPresenting: Boolean
+    private val isPresentingCards: Boolean
         get() = cards.isNotEmpty() || departingCard != null || pendingAnimation || spring != null
+
+    val isPresenting: Boolean
+        get() = isPresentingCards || header != null
 
     init {
         id = generateViewId()
@@ -131,12 +139,13 @@ class InfoBannerStackView @JvmOverloads constructor(
         clipToPadding = false
     }
 
-    fun configure(promotions: List<ApiPromotion>, animated: Boolean = true) {
+    @JvmOverloads
+    fun configure(promotions: List<ApiPromotion>, animated: Boolean = true, header: View? = null) {
         val banners = promotions.filter {
             it.infoBanner != null && (it.kind == "infoBanner" || it.kind == "foreignStaking")
         }
             .distinctBy { it.id }
-        if (this.promotions == banners) return
+        if (this.promotions == banners && this.header === header) return
         val wasDragging = dragCard != null
         cancelDrag()
         spring?.cancel()
@@ -144,7 +153,8 @@ class InfoBannerStackView @JvmOverloads constructor(
         val oldCards = cards
         val oldFront = oldCards.firstOrNull()
         val wasSwipeDismissal = swipedOutCard != null && swipedOutCard === oldFront
-        isAppearing = oldFront == null && banners.isNotEmpty()
+        isAppearing = oldFront == null && this.header == null &&
+            (banners.isNotEmpty() || header != null)
         val animate =
             animated && (!wasDragging || wasSwipeDismissal) &&
                 (isAppearing || (isAttachedToWindow && width > 0 && measuredHeight > 0)) &&
@@ -163,6 +173,7 @@ class InfoBannerStackView @JvmOverloads constructor(
         departingCard?.let { removeView(it.view) }
         departingCard = null
         this.promotions = banners
+        setHeader(header)
         cards = banners.take(3).map { promotion ->
             oldCards.firstOrNull { it.promotion == promotion } ?: Card(
                 promotion,
@@ -205,6 +216,14 @@ class InfoBannerStackView @JvmOverloads constructor(
         requestLayout()
     }
 
+    private fun setHeader(header: View?) {
+        headerStartAlpha = if (header != null && header === this.header) header.alpha else 0f
+        if (header === this.header) return
+        this.header?.let(::removeView)
+        this.header = header
+        header?.let(::addView)
+    }
+
     private fun setInteractionEnabled(enabled: Boolean) {
         cards.forEachIndexed { index, card -> card.view.setInteractive(enabled && index == 0) }
         departingCard?.view?.setInteractive(false)
@@ -219,7 +238,7 @@ class InfoBannerStackView @JvmOverloads constructor(
         cards.forEach { it.view.setActionLoading(it.promotion.id == loadingActionId) }
     }
 
-    override fun canScrollHorizontally(direction: Int): Boolean = isPresenting
+    override fun canScrollHorizontally(direction: Int): Boolean = isPresentingCards
 
     // Floating cards keep the spacing only for the card that shows below the front one
     private val effectiveBottomSpacing: Int
@@ -228,11 +247,12 @@ class InfoBannerStackView @JvmOverloads constructor(
     fun containsBannerTouch(rawX: Int, rawY: Int): Boolean {
         val cardHeight = cards.firstOrNull()?.view?.height
             ?: departingCard?.view?.height
-            ?: (height - effectiveBottomSpacing).coerceAtLeast(0)
+            ?: (height - headerHeight - effectiveBottomSpacing).coerceAtLeast(0)
         val location = IntArray(2)
         getLocationOnScreen(location)
         return rawX >= location[0] && rawX < location[0] + width &&
-            rawY >= location[1] && rawY < location[1] + minOf(cardHeight, height)
+            rawY >= location[1] + headerHeight &&
+            rawY < location[1] + minOf(headerHeight + cardHeight, height)
     }
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
@@ -248,7 +268,7 @@ class InfoBannerStackView @JvmOverloads constructor(
                     parent?.requestDisallowInterceptTouchEvent(true)
                     return true
                 }
-                touchCard = cards.firstOrNull()?.takeIf { event.y <= it.view.height }
+                touchCard = cards.firstOrNull()?.takeIf { event.y <= headerHeight + it.view.height }
                 if (touchCard == null) return false
                 velocityTracker?.recycle()
                 velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
@@ -417,9 +437,18 @@ class InfoBannerStackView @JvmOverloads constructor(
                 MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
             )
         }
-        targetHeight = cards.firstOrNull()?.view?.measuredHeight?.let {
-            it + effectiveBottomSpacing
+        headerHeight = header?.let {
+            it.measure(
+                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            )
+            it.measuredHeight
         } ?: 0
+        targetHeight = headerHeight + (
+            cards.firstOrNull()?.view?.measuredHeight?.let {
+                it + effectiveBottomSpacing
+            } ?: 0
+            )
         setMeasuredDimension(
             width,
             // A floating stack is held by its bottom, so it keeps its height while a card is dragged
@@ -427,7 +456,7 @@ class InfoBannerStackView @JvmOverloads constructor(
                 targetHeight
             } else if (dragCard != null) {
                 val nextHeight = cards.getOrNull(1)?.view?.measuredHeight?.let {
-                    it + effectiveBottomSpacing
+                    headerHeight + it + effectiveBottomSpacing
                 } ?: 0
                 (
                     targetHeight + (
@@ -476,13 +505,19 @@ class InfoBannerStackView @JvmOverloads constructor(
         }
         val frontHeight = cards.firstOrNull()?.view?.measuredHeight ?: 0
         alpha = if (isAppearing) ((progress - 0.7f) / 0.3f).coerceIn(0f, 1f) else 1f
+        header?.let {
+            // Comes in over the second half, once the leaving card it stands in for has mostly faded
+            val shown = if (isAppearing) 1f else ((progress - 0.5f) / 0.5f).coerceIn(0f, 1f)
+            it.alpha = headerStartAlpha + (1f - headerStartAlpha) * shown
+            it.layout(0, 0, width, headerHeight)
+        }
         if (dragCard != null) {
             layoutDrag(width, frontHeight)
             return
         }
         cards.forEachIndexed { index, card ->
             val targetScale = (1f - index * 48f.dp / width.coerceAtLeast(1)).coerceAtLeast(0f)
-            val targetOffset = index * 6f.dp
+            val targetOffset = headerHeight + index * 6f.dp
             val targetAlpha = if (index < 2) 1f else 0f
             val start =
                 startPositions[card.view]
@@ -542,7 +577,7 @@ class InfoBannerStackView @JvmOverloads constructor(
                 card.view.translationX = 0f
                 card.view.scaleX =
                     (1f - position * 48f.dp / width.coerceAtLeast(1)).coerceAtLeast(0f)
-                card.view.translationY = position * 6f.dp
+                card.view.translationY = headerHeight + position * 6f.dp
                 card.view.alpha = if (index == 1) 1f else fraction
                 card.view.contentOpacity = if (index == 1) fraction else 0f
                 val height = (frontHeight + (nextHeight - frontHeight) * fraction).roundToInt()
@@ -552,6 +587,7 @@ class InfoBannerStackView @JvmOverloads constructor(
     }
 
     override fun updateTheme() {
+        (header as? WThemedView)?.updateTheme()
         cards.forEach { it.view.updateTheme() }
         departingCard?.view?.updateTheme()
     }

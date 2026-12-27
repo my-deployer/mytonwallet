@@ -1,7 +1,9 @@
-import type { ApiTokenWithMaybePrice, ApiTokenWithPrice } from '../types';
+import type { ApiChain, ApiTokenWithMaybePrice, ApiTokenWithPrice } from '../types';
 
 import { ETH_USDC_MAINNET, TON_USDT_MAINNET, TRC20_USDT_MAINNET } from '../../config';
 import { getStablecoinTokenIds } from '../../util/chain';
+import Deferred from '../../util/Deferred';
+import { parseTokenId } from '../../util/tokenId';
 
 jest.mock('../db', () => ({
   tokenRepository: {
@@ -89,7 +91,7 @@ describe('initial token snapshots and quote availability', () => {
     'solana:USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA',
   ])('uses a dollar for amount entry of known stablecoin %s', async (tokenId) => {
     const token = {
-      ...TON_USDT_MAINNET, tokenId, priceUsd: 0.999, percentChange24h: -0.1,
+      ...TON_USDT_MAINNET, ...getAssetById(tokenId), priceUsd: 0.999, percentChange24h: -0.1,
     };
     await sdk.updateTokens([token]);
     const onUpdate = jest.fn();
@@ -116,7 +118,7 @@ describe('initial token snapshots and quote availability', () => {
     ['USDS', 'base:0xdC035D45d973E3EC169d2276DDab16f1e407384F'],
   ])('does not trust the symbol %s or a cached entry price', async (symbol, tokenId) => {
     const token = {
-      ...TON_USDT_MAINNET, tokenId, symbol, priceUsd: 0.999, priceUsdForTrade: 1, percentChange24h: 0,
+      ...TON_USDT_MAINNET, ...getAssetById(tokenId), symbol, priceUsd: 0.999, priceUsdForTrade: 1, percentChange24h: 0,
     };
     await sdk.updateTokens([token]);
 
@@ -198,6 +200,44 @@ describe('initial token snapshots and quote availability', () => {
     expect(onUpdate.mock.lastCall![0].tokens[token.tokenId]).toMatchObject({ priceUsd: 2400, percentChange24h: 3 });
   });
 
+  it('keeps a new catalog quote when an earlier details request returns zero for the same token', async () => {
+    const onUpdate = jest.fn();
+    const mint = '5GgRAEmv8ZxF2PR5hY72Qs5x1bnQ6UK2RbTPoqJ3wSwW';
+    const token = makeToken({ chain: 'solana', tokenAddress: mint, tokenId: `solana:${mint}`, symbol: 'PAXG' });
+    const address = '0x1111111111111111111111111111111111111111';
+    const other = makeToken({ tokenAddress: address, tokenId: `ethereum:${address}`, symbol: 'PAXG', priceUsd: 1 });
+    await sdk.updateTokens([token, other]);
+
+    const requested = new Deferred();
+    const release = new Deferred();
+    jest.mocked(backend.callBackendPost).mockImplementationOnce(async () => {
+      requested.resolve();
+      await release.promise;
+      return [
+        { tokenId: token.tokenId, priceUsd: 0, percentChange24h: 0 },
+        { tokenId: other.tokenId, priceUsd: 0, percentChange24h: 0 },
+      ];
+    });
+    const pending = sdk.updateTokensFromBackend(onUpdate);
+    await requested.promise;
+
+    mockBackendTokens([{ ...token, priceUsd: 3846.49, percentChange24h: 2 }]);
+    await sdk.updateTokensFromBackend(onUpdate, { shouldNarrowToHeldTokens: true });
+    expect(onUpdate.mock.lastCall![0].tokens[token.tokenId].priceUsd).toBe(3846.49);
+
+    release.resolve();
+    await pending;
+    expect(sdk.getTokenById(token.tokenId)).toMatchObject({ priceUsd: 3846.49, percentChange24h: 2 });
+    expect(onUpdate.mock.lastCall![0].tokens).toEqual({ [other.tokenId]: expect.objectContaining({ priceUsd: 0 }) });
+
+    // Once the token leaves the catalog, a fresh zero from the details endpoint applies again
+    jest.mocked(backend.callBackendPost).mockResolvedValueOnce([
+      { tokenId: token.tokenId, priceUsd: 0, percentChange24h: 0 },
+    ]);
+    await sdk.updateTokensFromBackend(onUpdate);
+    expect(onUpdate.mock.lastCall![0].tokens[token.tokenId].priceUsd).toBe(0);
+  });
+
   it('uses balance quotes as fallback until POST /assets supplies a quote, including zero', async () => {
     const token = makeToken({ priceUsd: 2, percentChange24h: 1 });
     await sdk.updateTokens([token]);
@@ -241,7 +281,7 @@ describe('initial token snapshots and quote availability', () => {
   it('releases omitted requested quotes while retaining quotes outside the request', async () => {
     const onUpdate = jest.fn();
     const token = makeToken({ priceUsd: 4, percentChange24h: 2 }) as ApiTokenWithPrice;
-    const unrequested = { ...token, tokenId: 'base-unrequested', chain: 'base' as const };
+    const unrequested = { ...token, tokenId: 'base:0xSnapshot', chain: 'base' as const };
     mockBackendTokens([token, unrequested]);
     await sdk.updateTokensFromBackend(onUpdate);
 
@@ -272,7 +312,7 @@ describe('initial token snapshots and quote availability', () => {
     await sdk.updateTokensFromBackend(jest.fn());
     await sdk.updateTokens([makeToken({ priceUsd: 6, percentChange24h: 3 })]);
 
-    expect(sdk.getTokensCache().byTokenId['ethereum-0xsnapshot']).toMatchObject({
+    expect(sdk.getTokensCache().byTokenId['ethereum:0xSnapshot']).toMatchObject({
       priceUsd: 6, percentChange24h: 3, isPriceFromBackend: false,
     });
   });
@@ -308,9 +348,14 @@ describe('initial token snapshots and quote availability', () => {
   }
 });
 
+function getAssetById(tokenId: string) {
+  const { chain, address } = parseTokenId(tokenId)!;
+  return { tokenId, chain: chain as ApiChain, tokenAddress: address };
+}
+
 function makeToken(rest?: Partial<ApiTokenWithPrice>): ApiTokenWithMaybePrice {
   return {
-    tokenId: 'ethereum-0xsnapshot', chain: 'ethereum', tokenAddress: '0xSnapshot',
+    tokenId: 'ethereum:0xSnapshot', chain: 'ethereum', tokenAddress: '0xSnapshot',
     name: 'Snapshot', symbol: 'SNAP', decimals: 18,
     priceUsd: undefined, percentChange24h: undefined, ...rest,
   };

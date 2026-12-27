@@ -13,6 +13,11 @@ public enum WalletKeychain {
     public static let enclaveStorageService = "org.mytonwallet.native-enclave.storage"
     public static let enclaveKeysService = "org.mytonwallet.native-enclave"
     public static let biometricKeyAccount = "mtw_enclave_biometric"
+    public static let dataKeyAccount = "mtw_enclave_data"
+    public static let versionAccount = "state:enclave_version"
+    public static let credentialAccount = "auth:passcode_credential"
+    public static let biometricMasterKeyAccount = "master_key:biometric"
+    public static let secretPrefix = "secret#"
 
     /// `nil` for targets that hold no wallet records. They keep the default access group.
     public static let accessGroup = accessGroup(forBundleIdentifier: Bundle.main.bundleIdentifier)

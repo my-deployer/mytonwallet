@@ -258,7 +258,7 @@ class TabletTabsVC(context: Context) :
             getButtonFade = toolbar::getButtonFade,
             circleButton = null,
             layoutToolbar = toolbar::layout,
-            onProgress = { _, _ -> },
+            onProgress = { _, _, _ -> },
             applyTextAlpha = {},
             onSettled = {}
         )

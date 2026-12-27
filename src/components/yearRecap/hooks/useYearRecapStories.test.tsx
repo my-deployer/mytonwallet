@@ -1,23 +1,30 @@
 import '../../../../tests/initFakeTimers';
 import '../../../global/actions/ui/misc';
 
+import type { ElementRef } from '../../../lib/teact/teact';
 import React, { useEffect as mockUseEffect } from '../../../lib/teact/teact';
 import TeactDOM from '../../../lib/teact/teact-dom';
-import { addActionHandler, getGlobal, setGlobal } from '../../../global';
+import { addActionHandler, getActions, getGlobal, setGlobal } from '../../../global';
 
 import type { ApiYearRecap } from '../../../api/types';
 
 import { INITIAL_STATE } from '../../../global/initialState';
-import { selectIsYearRecapNeeded, selectYearRecap } from '../../../global/selectors';
+import { selectIsYearRecapBannerClosed, selectYearRecap } from '../../../global/selectors';
 import useYearRecapStories from './useYearRecapStories';
 
 let mockCloseStories: NoneToVoidFunction | undefined;
+let mockSource: HTMLElement | undefined;
 // How many times the stories were made anew, each time with a page and pictures of their own
 let mockStoriesCount = 0;
 jest.mock('../YearRecapStories', () => ({
   __esModule: true,
-  default: ({ isOpen, onClose }: { isOpen: boolean; onClose: NoneToVoidFunction }) => {
+  default: ({ isOpen, sourceRef, onClose }: {
+    isOpen: boolean;
+    sourceRef: ElementRef<HTMLElement>;
+    onClose: NoneToVoidFunction;
+  }) => {
     mockCloseStories = onClose;
+    mockSource = sourceRef.current;
     mockUseEffect(() => {
       mockStoriesCount += 1;
     }, []);
@@ -29,13 +36,6 @@ jest.mock('../YearRecapStories', () => ({
 let mockLoadFailure: Error | undefined;
 jest.mock('../helpers/fonts', () => ({
   loadRecapFonts: () => (mockLoadFailure ? Promise.reject(mockLoadFailure) : Promise.resolve({})),
-}));
-
-// jsdom has no focus, so the app would always be away from the screen
-jest.mock('../../../hooks/useBackgroundMode', () => ({
-  __esModule: true,
-  default: jest.fn(),
-  isBackgroundModeActive: () => false,
 }));
 
 const showError = jest.fn();
@@ -58,16 +58,16 @@ const RECAP: ApiYearRecap = {
 describe('useYearRecapStories', () => {
   let root: HTMLDivElement;
   let stories: ReturnType<typeof useYearRecapStories>;
-
-  let isHomeActive: boolean;
   let accountId: string;
 
   function Home() {
-    stories = useYearRecapStories(accountId, isHomeActive);
+    stories = useYearRecapStories(accountId);
 
     return (
       <div>
-        <div ref={stories.bannerRef} />
+        {selectIsYearRecapBannerClosed(getGlobal(), accountId)
+          ? <div key="capsule" ref={stories.capsuleRef} className="capsule" />
+          : <div key="banner" ref={stories.bannerRef} className="banner" />}
         {stories.renderStories()}
       </div>
     );
@@ -76,7 +76,6 @@ describe('useYearRecapStories', () => {
   beforeEach(async () => {
     mockLoadFailure = undefined;
     mockStoriesCount = 0;
-    isHomeActive = true;
     accountId = ACCOUNT_ID;
     showError.mockClear();
     jest.setSystemTime(new Date(2026, 11, 25, 12));
@@ -100,31 +99,17 @@ describe('useYearRecapStories', () => {
     root.remove();
   });
 
-  it('notes the wallet as shown as its stories open, so that it asks for its year and shows it no more', async () => {
-    expect(selectYearRecap(getGlobal(), ACCOUNT_ID)).toBeDefined();
-
+  it('keeps the closing stories on the page for a second', async () => {
     void stories.openStories();
     await jest.advanceTimersByTimeAsync(100);
-
-    expect(root.textContent).toBe('the stories');
-    expect(getGlobal().settings.byAccountId[ACCOUNT_ID].dismissedHomeBannerIds).toEqual(['year-recap-2026']);
-    expect(selectYearRecap(getGlobal(), ACCOUNT_ID)).toBeUndefined();
-    expect(selectIsYearRecapNeeded(getGlobal(), ACCOUNT_ID)).toBe(false);
-  });
-
-  it('keeps the banner under the open stories and lets it go once they have closed into it', async () => {
-    void stories.openStories();
-    await jest.advanceTimersByTimeAsync(100);
-    expect(stories.shownYear).toBe(2026);
 
     mockCloseStories!();
     await jest.advanceTimersByTimeAsync(500);
     expect(root.textContent).toBe('the stories close');
-    expect(stories.shownYear).toBe(2026);
+    expect(mockSource!.className).toBe('banner');
 
     await jest.advanceTimersByTimeAsync(600);
     expect(root.textContent).toBe('');
-    expect(stories.shownYear).toBeUndefined();
   });
 
   it('makes the stories of another wallet anew when they open while the ones before them close', async () => {
@@ -177,79 +162,35 @@ describe('useYearRecapStories', () => {
     expect(root.textContent).toBe('the stories');
   });
 
-  it('says nothing of stories that failed to load when they were opening with no tap', async () => {
-    mockLoadFailure = new Error('Failed to fetch dynamically imported module');
-
-    void stories.openStories(true);
-    await jest.advanceTimersByTimeAsync(100);
-
-    expect(root.textContent).toBe('');
-    expect(showError).not.toHaveBeenCalled();
-    expect(selectYearRecap(getGlobal(), ACCOUNT_ID)).toBeDefined();
-  });
-
-  it('opens the stories with no tap, and notes the wallet as shown', async () => {
-    void stories.openStories(true);
-    await jest.advanceTimersByTimeAsync(100);
-
-    expect(root.textContent).toBe('the stories');
-    expect(selectYearRecap(getGlobal(), ACCOUNT_ID)).toBeUndefined();
-  });
-
-  it('waits ten seconds before stories that failed to load open with no tap again', async () => {
-    mockLoadFailure = new Error('Failed to fetch dynamically imported module');
-    void stories.openStories(true);
-    await jest.advanceTimersByTimeAsync(100);
-    mockLoadFailure = undefined;
-
-    void stories.openStories(true);
-    await jest.advanceTimersByTimeAsync(9000);
-    expect(root.textContent).toBe('');
-
-    await jest.advanceTimersByTimeAsync(1000);
-    void stories.openStories(true);
-    await jest.advanceTimersByTimeAsync(100);
-    expect(root.textContent).toBe('the stories');
-  });
-
-  it('does not open the stories with no tap when the app was locked while they loaded', async () => {
-    void stories.openStories(true);
-    setGlobal({ ...getGlobal(), isAppLockActive: true });
-    await jest.advanceTimersByTimeAsync(100);
-
-    expect(root.textContent).toBe('');
-    expect(selectYearRecap(getGlobal(), ACCOUNT_ID)).toBeDefined();
-  });
-
-  it('does not open the stories with no tap when another screen is in front of Home', async () => {
-    isHomeActive = false;
-    TeactDOM.render(<Home />, root);
-    await jest.advanceTimersByTimeAsync(100);
-
-    void stories.openStories(true);
-    await jest.advanceTimersByTimeAsync(100);
-
-    expect(root.textContent).toBe('');
-    expect(selectYearRecap(getGlobal(), ACCOUNT_ID)).toBeDefined();
-  });
-
-  it('does not open the stories with no tap when the user left Home while they loaded', async () => {
-    void stories.openStories(true);
-    isHomeActive = false;
-    TeactDOM.render(<Home />, root);
-    await jest.advanceTimersByTimeAsync(100);
-
-    expect(root.textContent).toBe('');
-    expect(selectYearRecap(getGlobal(), ACCOUNT_ID)).toBeDefined();
-  });
-
-  it('does not open the stories of a wallet that has seen them', async () => {
+  it('opens the stories of a wallet that has seen them once more', async () => {
     void stories.openStories();
     await jest.advanceTimersByTimeAsync(100);
     mockCloseStories!();
     await jest.advanceTimersByTimeAsync(1100);
+    expect(root.textContent).toBe('');
 
     void stories.openStories();
+    await jest.advanceTimersByTimeAsync(100);
+
+    expect(root.textContent).toBe('the stories');
+  });
+
+  it('opens the stories out of the capsule on a wallet whose banner the user has closed before', async () => {
+    void getActions().dismissHomeBanner({ accountId: ACCOUNT_ID, id: 'year-recap-banner-2026' });
+    await jest.advanceTimersByTimeAsync(100);
+    TeactDOM.render(<Home />, root);
+    await jest.advanceTimersByTimeAsync(100);
+
+    void stories.openStories();
+    await jest.advanceTimersByTimeAsync(100);
+
+    expect(root.textContent).toBe('the stories');
+    expect(mockSource!.className).toBe('capsule');
+  });
+
+  it('does not open the stories whose banner the user closes while they load', async () => {
+    void stories.openStories();
+    void getActions().dismissHomeBanner({ accountId: ACCOUNT_ID, id: 'year-recap-banner-2026' });
     await jest.advanceTimersByTimeAsync(100);
 
     expect(root.textContent).toBe('');

@@ -10,11 +10,11 @@ struct PerpsFundingSourcesTests {
     private let gram = "toncoin"
 
     @Test func `the source worth the most starts, and the Futures balance wins a tie`() {
-        #expect(sources(futures: 8, wallet: 5, gram: 7.5).largest.tokenId == futures)
-        #expect(sources(futures: 5, wallet: 5, gram: 5).largest.tokenId == futures)
-        #expect(sources(futures: 6, wallet: 5, gram: 7.5).largest.tokenId == gram)
-        #expect(sources(futures: 6, wallet: 7).largest.tokenId == wallet)
-        #expect(sources().largest.tokenId == wallet)
+        #expect(sources(futures: 8, wallet: 5, gram: 7.5).largest().tokenId == futures)
+        #expect(sources(futures: 5, wallet: 5, gram: 5).largest().tokenId == futures)
+        #expect(sources(futures: 6, wallet: 5, gram: 7.5).largest().tokenId == gram)
+        #expect(sources(futures: 6, wallet: 7).largest().tokenId == wallet)
+        #expect(sources().largest().tokenId == wallet)
     }
 
     @Test func `USDC that covers the change stays`() {
@@ -43,8 +43,30 @@ struct PerpsFundingSourcesTests {
         #expect(next(from: wallet, sources(wallet: 30, gram: 45)) == nil)
     }
 
-    private func sources(futures: Double = 0, wallet: Double = 0, gram: Double = 0) -> PerpsFundingSources {
-        PerpsFundingSources(usdc: .init(balance: futures, wallet: wallet), tokens: gram > 0 ? [(self.gram, gram)] : [])
+    @Test func `a token that has to be swapped first starts only where nothing else pays`() {
+        #expect(sources(route: 90).largest().tokenId == route)
+        #expect(sources(wallet: 1, route: 90).largest().tokenId == wallet)
+        #expect(sources(gram: 1, route: 90).largest().tokenId == gram)
+        // Too little on the Futures balance for any order
+        #expect(sources(futures: 0.2, route: 90).largest().tokenId == route)
+        #expect(sources(futures: 0.3, route: 90).largest().tokenId == futures)
+    }
+
+    @Test func `a token that has to be swapped first pays only while the others do not cover the change`() {
+        #expect(next(from: wallet, sources(wallet: 30, route: 90)) == route)
+        #expect(next(from: route, sources(wallet: 30, route: 90), picked: .init(wallet: 30)) == nil)
+        #expect(next(from: route, sources(wallet: 55, route: 90), picked: .init(wallet: 55)) == wallet)
+        // Enough for the change but not for its fees
+        #expect(next(from: route, sources(wallet: 50, route: 90), picked: .init(wallet: 50)) == nil)
+        #expect(next(from: route, sources(wallet: 50, route: 40), picked: .init(wallet: 50)) == wallet)
+        #expect(next(from: wallet, sources(wallet: 60, route: 90)) == nil)
+    }
+
+    private let route = "ton-dust"
+
+    private func sources(futures: Double = 0, wallet: Double = 0, gram: Double = 0, route: Double = 0) -> PerpsFundingSources {
+        PerpsFundingSources(usdc: .init(balance: futures, wallet: wallet), tokens: gram > 0 ? [(self.gram, gram)] : [],
+                            routeTokens: route > 0 ? [(self.route, route)] : [])
     }
 
     /// What takes over from `tokenId` once an edit adds $50

@@ -40,6 +40,7 @@ class MoshiBuilder {
             .add(JSONArrayAdapter())
             .add(JSONObjectAdapter())
             .add(OperationFieldsAdapterFactory)
+            .add(PerpsQuoteRouteAdapterFactory)
             .add(KnownActivitiesAdapterFactory)
             .add(
                 PolymorphicJsonAdapterFactory.of(StakingState::class.java, "type")

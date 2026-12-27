@@ -24,7 +24,7 @@ import { ApiCommonError, ApiSwapError } from '../../types';
 import { Big } from '../../../lib/big.js';
 import { parseAccountId } from '../../../util/account';
 import { logDebugError } from '../../../util/logs';
-import { parseTokenOperation } from './util/programParsers';
+import { hasHiddenAccountChanges, parseTokenOperation } from './util/programParsers';
 import { fetchStoredWallet } from '../../common/accounts';
 import { patchSwapItem } from '../../common/swap';
 import { callHook } from '../../hooks';
@@ -121,6 +121,10 @@ export async function validateSwapTransaction(
 
   if (!emulated || emulated.err) {
     throw new Error(`Swap transaction simulation failed: ${JSON.stringify(emulated?.err)}`);
+  }
+
+  if (await hasHiddenAccountChanges(compiled, emulated, walletAddress, transaction, network)) {
+    throw new Error('Swap transaction must not change control of the wallet accounts');
   }
 
   const tokenOperation = await parseTokenOperation(

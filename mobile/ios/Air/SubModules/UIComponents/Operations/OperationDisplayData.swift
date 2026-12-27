@@ -123,7 +123,11 @@ public struct OperationDisplayData: Equatable, Identifiable {
         let addonKind = addonKinds.all.first { $0.kind == operation.kind }
         var data: OperationDisplayData? = switch operation.kind {
         case PERPS_ORDER_KIND:
-            ConfigStore.shared.config?.isFuturesEnabled == true ? makePerpsOrder(operation, hidesAmounts: hidesAmounts) : nil
+            // An order paid by a Futures route order shows as that operation
+            ConfigStore.shared.config?.isFuturesEnabled == true && operation.order?.route == nil
+                ? makePerpsOrder(operation, hidesAmounts: hidesAmounts) : nil
+        case FUTURES_ROUTE_ORDER_OPERATION_KIND:
+            ConfigStore.shared.config?.isFuturesEnabled == true ? makeFuturesRouteOrder(operation, hidesAmounts: hidesAmounts) : nil
         case SWAP_ROUTE_OPERATION_KIND:
             makeSwapRoute(operation, hidesAmounts: hidesAmounts)
         default:
@@ -132,7 +136,7 @@ public struct OperationDisplayData: Equatable, Identifiable {
         if let routedSwap = operation.routedSwap {
             data?.steps = makeSteps(operation, makeTitle: { makeSwapRouteStepTitle(routedSwap, stepId: $0, of: operation) },
                                     makeDetail: { makeSwapRouteStepDetail(routedSwap, stepId: $0, of: operation, hidesAmounts: hidesAmounts) })
-        } else {
+        } else if operation.futuresRouteOrder == nil {
             // Futures orders name none of their steps
             data?.steps = makeSteps(operation) { addonKind?.makeStepTitle($0) }
         }
@@ -216,7 +220,7 @@ public struct OperationDisplayData: Equatable, Identifiable {
     }
 
     /// The market, the leverage and the side of an order, as in "BTC 2x Long"
-    private static func positionLabel(_ order: ApiOperation.PerpsOrder, symbol: String?) -> String {
+    static func positionLabel(_ order: ApiOperation.PerpsOrder, symbol: String?) -> String {
         // An isolated ticker leaves the direction of the line to the translated words after it
         let ticker = (symbol ?? order.assetId.components(separatedBy: ":").last ?? order.assetId).leftToRightIsolated
         guard let side = order.side else { return ticker }
@@ -231,6 +235,9 @@ public struct OperationDisplayData: Equatable, Identifiable {
     public static func movesToken(_ operation: ApiOperation, tokenId: String) -> Bool {
         if let routedSwap = operation.routedSwap {
             return routedSwap.from.tokenId == tokenId || routedSwap.to.tokenId == tokenId
+        }
+        if let routeOrder = operation.futuresRouteOrder {
+            return routeOrder.from.tokenId == tokenId || routeOrder.to.tokenId == tokenId
         }
         guard let order = operation.order else { return operation.addonDeposit?.tokenId == tokenId }
         if order.isMarginChange { return false }
@@ -349,7 +356,7 @@ extension OperationDisplayAdapter {
 
     /// The titles of the order feedback the Futures screens show elsewhere. A failed withdrawal names no hidden amount, as
     /// on Android and Classic.
-    private static func makePerpsOrderTitle(_ order: ApiOperation.PerpsOrder, phase: OperationDisplayData.Phase, symbol: String?,
+    static func makePerpsOrderTitle(_ order: ApiOperation.PerpsOrder, phase: OperationDisplayData.Phase, symbol: String?,
                                             hidesAmounts: Bool, money: (String?) -> String) -> String {
         if order.kind == PERPS_WITHDRAW_KIND {
             let amount = money(order.amount)
@@ -476,10 +483,10 @@ extension OperationDisplayAdapter {
             guard isIncluded(operation) else { return false }
             guard operation.isStopped || OperationDisplayAdapter.isPartialClose(operation) else { return true }
             let isPerpsOrder = OperationDisplayAdapter.isPerpsOrder(operation)
-            let isAnyMarket = !isPerpsOrder || OperationDisplayAdapter.leavesFundsInBalance(operation)
+            let isAnyMarket = operation.perpsAssetId == nil || OperationDisplayAdapter.leavesFundsInBalance(operation)
             let hasLaterOperation = operations.contains {
                 $0.kind == operation.kind && $0.createdAt > operation.createdAt
-                    && (isAnyMarket || $0.order?.assetId == operation.order?.assetId)
+                    && (isAnyMarket || $0.perpsAssetId == operation.perpsAssetId)
             }
             let hasLaterTrade = isPerpsOrder && PerpsStore.shared.operations.values.contains {
                 $0.accountId == accountId && $0.id != operation.id && $0.createdAt > operation.updatedAt

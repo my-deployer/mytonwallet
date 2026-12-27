@@ -806,6 +806,25 @@ it('sends the SDK entry price with swap assets without changing their market pri
   });
 });
 
+it('lists swap assets whose contract is the one of their ID, with the decimals of the app config', async () => {
+  const usdt = { tokenId: 'tron:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', blockchain: 'tron', symbol: 'USDT', priceUsd: 1 };
+  replies[SWAP_PATH].text = JSON.stringify([
+    { ...usdt, contract: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', decimals: 18 },
+    { ...usdt, tokenId: 'ton:native', blockchain: 'ton', contract: 'TON', decimals: 9 },
+    { ...usdt, tokenId: 'cardano:native', blockchain: 'cardano', decimals: 6 },
+    {
+      ...usdt, tokenId: 'ethereum:0xdAC17F958D2ee523a2206206994597C13D831ec7', blockchain: 'ethereum',
+      contract: '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599', decimals: 6,
+    },
+  ]);
+  await startPolling();
+
+  const tokens = swapUpdates().at(-1)!.tokens;
+  expect(Object.values(tokens).map(({ tokenId, decimals }) => [tokenId, decimals])).toEqual([
+    ['tron:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', 6], ['ton:native', 9], ['cardano:native', 6],
+  ]);
+});
+
 async function startPolling() {
   initPolling(mockOnUpdate);
   await jest.advanceTimersByTimeAsync(0);

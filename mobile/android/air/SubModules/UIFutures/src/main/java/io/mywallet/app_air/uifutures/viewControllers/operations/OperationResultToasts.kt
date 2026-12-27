@@ -12,6 +12,7 @@ import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.moshi.MApiOperation
 import io.mywallet.app_air.walletcore.moshi.OPERATION_CANCELLED
 import io.mywallet.app_air.walletcore.moshi.OPERATION_NEEDS_AUTHORIZATION
+import io.mywallet.app_air.walletcore.moshi.routeOperationId
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.OperationsStore
 
@@ -56,6 +57,8 @@ object OperationResultToasts : WalletCore.EventObserver {
         val operations = OperationsStore.allOperations()
         states = operations.associateBy { it.id }
         for (operation in operations) {
+            // The record of a routed order ends with that order, which tells of both
+            if (operation.routeOperationId != null) continue
             val earlier = previous[operation.id] ?: continue
             if (earlier.state == operation.state &&
                 earlier.isOutcomePending == operation.isOutcomePending
@@ -83,11 +86,11 @@ object OperationResultToasts : WalletCore.EventObserver {
         }
         // Only a known end that went through holds its banner while the toast tells of it. The banner of one that failed
         // or may have gone through stays beside the toast, with its Retry or where to look, as does that of a close
-        // filled in part, with Close the Rest, as on iOS and Classic.
+        // filled in part, with Close the Rest, as on iOS and Classic, and of a routed order filled in part.
         val holdsBanner =
             data.phase == OperationDisplayData.Phase.COMPLETED &&
                 !data.isOutcomeUnknown &&
-                !OperationDisplayAdapter.isPartialClose(operation)
+                !OperationDisplayAdapter.isPartialClose(operation) && !data.isFilledInPart
         OperationToastController.show(OperationResultSubject(operation, holdsBanner))
     }
 
@@ -155,7 +158,7 @@ private class OperationResultSubject(private val ended: MApiOperation, holdsBann
 
     // A Futures order or withdrawal
     override val showsToken: Boolean
-        get() = OperationDisplayAdapter.isPerpsOrder(ended)
+        get() = OperationDisplayAdapter.isFuturesOrder(ended)
 
     override val heldOperationId = ended.id.takeIf { holdsBanner }
 

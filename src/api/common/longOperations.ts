@@ -92,6 +92,8 @@ export interface LongOperationKind<T extends ApiOperation = ApiOperation, Local 
    * authorization meanwhile, and takes the step again once it holds one.
    */
   isAwaitingSignature?: (step: string, entry: LongOperationEntry<Local>) => boolean;
+  /** One dismissed while a warning keeps it from being cancelled signs nothing more, as one that was cancelled */
+  isEndedByDismissal?: true;
 }
 
 export interface LongOperationStepAttempt {
@@ -518,6 +520,7 @@ export async function dismissLongOperation(id: string): Promise<boolean> {
   if (!record) return false;
   if (runs.has(id)) throw new Error('Wait until this step finishes.');
   if (isOpen(record) && record.view?.warning) {
+    if (kinds.get(record.kind)!.isEndedByDismissal) forgetAuthorization(id);
     await hideRecord(record);
     return true;
   }

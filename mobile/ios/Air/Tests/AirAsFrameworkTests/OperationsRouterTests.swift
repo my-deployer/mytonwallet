@@ -88,6 +88,32 @@ final class OperationsRouterTests: XCTestCase {
         XCTAssertNil(balance.depositTokenId)
     }
 
+    /// The form starts empty and pays from where the stopped order left the funds
+    func testRetryOfARouteOrderPaysFromWhereItsFundsAre() throws {
+        let nothingMoved = try makeRoutePrefill(steps: ["failed", "pending", "pending"], received: nil)
+        XCTAssertEqual(nothingMoved.depositTokenId, "ton-dust")
+        XCTAssertNil(nothingMoved.amount)
+        XCTAssertEqual(nothingMoved.leverage, 3)
+
+        XCTAssertEqual(try makeRoutePrefill(steps: ["done", "failed", "pending"], received: "9.9").depositTokenId, "toncoin")
+
+        let deposited = try makeRoutePrefill(steps: ["done", "done", "failed"], received: "9.9")
+        XCTAssertNil(deposited.depositTokenId)
+        XCTAssertTrue(deposited.isFromBalance)
+    }
+
+    private func makeRoutePrefill(steps: [String], received: String?) throws -> PerpsOrderPrefill {
+        var route: [String: Any] = ["from": ["tokenId": "ton-dust", "symbol": "DUST"], "to": ["tokenId": "toncoin", "symbol": "TON"],
+                                    "fromAmount": "100", "toAmount": "10", "toMinAmount": "9.5"]
+        route["receivedAmount"] = received
+        let operation = try JSONDecoder().decode(ApiOperation.self, from: JSONSerialization.data(withJSONObject: [
+            "id": "route", "kind": "futuresRouteOrder", "accountId": "a", "state": "needsAttention", "createdAt": 1, "updatedAt": 1,
+            "steps": zip(["swap", "deposit", "trade"], steps).map { ["id": $0, "state": $1] }, "route": route,
+            "order": ["kind": "open", "assetId": "eth", "side": "long", "leverage": 3, "price": "2000"] as [String: Any],
+        ] as [String: Any]))
+        return PerpsOrderPrefill(retrying: operation, paidBy: try XCTUnwrap(operation.futuresRouteOrder))
+    }
+
     private func decodeOrder(_ order: [String: Any]) throws -> ApiOperation.PerpsOrder {
         try JSONDecoder().decode(ApiOperation.PerpsOrder.self, from: JSONSerialization.data(withJSONObject: order))
     }

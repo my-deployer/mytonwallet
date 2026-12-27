@@ -14,6 +14,8 @@ import { withTimeout } from '../../util/schedulers';
 import { shareFile } from '../../util/share';
 import { IS_IOS } from '../../util/windowEnvironment';
 import { callApi } from '../../api';
+import { getGlobal } from '../index';
+import { selectCurrentAccountId } from '../selectors/accounts';
 
 interface LogsContext {
   currentAccountId?: string;
@@ -35,8 +37,14 @@ export const EXPORT_LOGS_TITLE = CAN_DOWNLOAD_LOGS ? 'Download Logs' : 'Copy Log
  * Resolves to `true` where the logs go to the clipboard and `false` where they are saved as a file. The share sheet
  * opens only within the click's user activation, so a caller that can collect `logs` before the click passes them in.
  */
-export async function exportLogs(context: LogsContext, logs = collectLogs(context)) {
-  const logsString = await logs;
+export async function exportLogs(context: LogsContext, logs = prepareLogs()) {
+  const logsString = await collectLogs(context, logs);
+  if (context.accountsById) {
+    const current = getGlobal();
+    if (current.isAppLockActive || !current.currentAccountId
+      || selectCurrentAccountId(current) !== context.currentAccountId
+      || current.accounts?.byId !== context.accountsById) return false;
+  }
 
   if (!CAN_DOWNLOAD_LOGS) {
     await copyTextToClipboard(logsString);
@@ -49,15 +57,8 @@ export async function exportLogs(context: LogsContext, logs = collectLogs(contex
   return false;
 }
 
-export async function collectLogs({
-  currentAccountId,
-  accountsById,
-}: LogsContext) {
-  const accountsInfo = accountsById && mapValues(accountsById, (account) => ({
-    type: account.type,
-    addressByChain: mapValues(account.byChain, (accountChain) => accountChain.address),
-  }));
-
+// Only the slow reads run before confirmation. Wallet details are added once the user chooses to export.
+export async function prepareLogs() {
   const mainLogs = getLogs();
   let isApiLogsTimedOut = false;
   const [apiLogs, diskStorage, shellLogs] = await Promise.all([
@@ -67,6 +68,22 @@ export async function collectLogs({
     getDiskStorage(),
     getShellLogs(),
   ]);
+  return { mainLogs, apiLogs, diskStorage, shellLogs, isApiLogsTimedOut };
+}
+
+export async function collectLogs({ currentAccountId, accountsById }: LogsContext, logs = prepareLogs()) {
+  const { mainLogs, apiLogs, diskStorage, shellLogs, isApiLogsTimedOut } = await logs;
+  const accountsInfo = accountsById && mapValues(accountsById, (account) => ({
+    type: account.type,
+    addressByChain: mapValues(account.byChain, (accountChain) => accountChain.address),
+    domainByChain: mapValues(account.byChain, (accountChain) => accountChain.domain),
+    mfaByChain: mapValues(account.byChain, ({ mfa }) => mfa && ({
+      address: mfa.address,
+      telegramUserId: mfa.user?.id,
+      telegramName: mfa.user?.name,
+      telegramUsername: mfa.user?.username,
+    })),
+  }));
 
   const time = new Date();
   const timezoneOffset = -time.getTimezoneOffset();

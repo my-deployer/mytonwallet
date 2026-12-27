@@ -1484,6 +1484,7 @@ jobs:
     env:
       APP_VARIANT: ${{ matrix.app_variant }}
       IOS_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      IOS_MIGRATION_TELEMETRY: ${{ vars.IOS_MIGRATION_TELEMETRY }}
       IOS_EXTERNAL_BETA_ENABLED: "true"
       IS_RELEASE_CANDIDATE: ${{ startsWith(github.ref, 'refs/heads/release/') && '1' || '' }}
       RC_NUMBER: ${{ needs.detect-changes.outputs.rc-number }}

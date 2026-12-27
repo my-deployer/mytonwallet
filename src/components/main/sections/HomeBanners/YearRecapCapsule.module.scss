@@ -1,0 +1,65 @@
+@use "../../../../styles/mixins";
+
+.root {
+  display: flex;
+  justify-content: center;
+}
+
+.capsule {
+  max-width: 100%;
+  border-radius: 0.9375rem;
+  background-color: var(--color-activity-blue-background);
+
+  @supports (background-color: color-mix(in srgb, var(--color-accent) 10%, transparent)) {
+    background-color: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  }
+}
+
+.button {
+  position: relative;
+
+  display: flex;
+  gap: 0.3125rem;
+  align-items: center;
+
+  max-width: 100%;
+  height: 1.875rem;
+  padding: 0 0.75rem;
+  border-radius: inherit;
+
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.25rem;
+  color: var(--color-accent);
+
+  // Extends the touch target over the gaps around the capsule
+  &::after {
+    content: "";
+    position: absolute;
+    inset: -0.4375rem 0;
+  }
+
+  @media (hover: hover) {
+    &:hover,
+    &:focus-visible {
+      background-color: var(--color-interactive-item-hover);
+    }
+  }
+}
+
+.icon {
+  flex-shrink: 0;
+  width: 0.5625rem;
+  height: 0.625rem;
+  fill: currentColor;
+
+  :global([dir="rtl"]) & {
+    transform: scaleX(-1);
+  }
+}
+
+.title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

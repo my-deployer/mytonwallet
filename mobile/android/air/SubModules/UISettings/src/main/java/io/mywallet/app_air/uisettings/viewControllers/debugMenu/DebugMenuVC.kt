@@ -53,6 +53,8 @@ import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.helpers.SupportLogsExport
 import io.mywallet.app_air.walletcore.models.PerpsRegionAccess
+import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
+import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ActivityStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.EnvironmentStore
@@ -100,18 +102,42 @@ class DebugMenuVC(context: Context) : WViewController(context) {
 
     private val shareLogRow = KeyValueRowView(
         context,
-        "Share Log Files",
+        LocaleController.getString("\$agent_support_logs_share"),
         "",
         KeyValueRowView.Mode.PRIMARY,
         isLast = true
     ).apply {
         setOnClickListener {
-            val window = window ?: return@setOnClickListener
-            WalletCore.scope.launch { SupportLogsExport.share(window) }
+            showAlert(
+                LocaleController.getString("Export Logs"),
+                LocaleController.getString("\$agent_support_logs_explanation"),
+                button = LocaleController.getString("\$agent_support_logs_share"),
+                buttonPressed = {
+                    val window = window ?: return@showAlert
+                    if (WalletContextManager.delegate?.get()?.isAppUnlocked() == true) {
+                        WalletCore.scope.launch { SupportLogsExport.share(window) }
+                    }
+                },
+                secondaryButton = LocaleController.getString("Cancel")
+            )
         }
     }
 
     private val spacer1 = WBaseView(context)
+
+    // TON-only wallet, a section without a title
+    private val createTonOnlyWalletRow = KeyValueRowView(
+        context,
+        LocaleController.getString("Create TON-Only Wallet"),
+        "",
+        KeyValueRowView.Mode.PRIMARY,
+        isLast = true
+    ).apply {
+        setTopRadius(ViewConstants.BLOCK_RADIUS.dp)
+        setOnClickListener { createTonOnlyWallet() }
+    }
+
+    private val tonOnlyWalletSpacer = WBaseView(context)
 
     // Section 2: Testnet
     private val testnetTitleLabel = HeaderCell(context).apply {
@@ -416,7 +442,7 @@ class DebugMenuVC(context: Context) : WViewController(context) {
                     KeyValueRowView.Mode.PRIMARY,
                     isLast = index == operationSamples.lastIndex
                 ).apply {
-                    setOnClickListener { startOperationSample(start) }
+                    setOnClickListener { closeMenuAndRun(start) }
                 }
             }
         }
@@ -436,15 +462,15 @@ class DebugMenuVC(context: Context) : WViewController(context) {
         }
     }
 
-    // The menu closes first, so what the sample shows is in sight
-    private fun startOperationSample(start: () -> Unit) {
+    // The menu closes first, so what the action shows is in sight
+    private fun closeMenuAndRun(action: () -> Unit) {
         val navigation = navigationController
         if (navigation?.viewControllers?.size == 1) {
             window?.dismissNav(navigation)
         } else {
             navigation?.pop()
         }
-        start()
+        action()
     }
 
     // Optional features' own sections, each after a gap
@@ -479,6 +505,12 @@ class DebugMenuVC(context: Context) : WViewController(context) {
             addView(viewLogsRow)
             addView(shareLogRow)
             addView(spacer1, ViewGroup.LayoutParams(MATCH_PARENT, ViewConstants.GAP.dp))
+            // TON-only wallet
+            addView(createTonOnlyWalletRow)
+            addView(
+                tonOnlyWalletSpacer,
+                ViewGroup.LayoutParams(MATCH_PARENT, ViewConstants.GAP.dp)
+            )
             // Section 2: Testnet
             addView(testnetTitleLabel, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(addTestnetRow)
@@ -531,8 +563,12 @@ class DebugMenuVC(context: Context) : WViewController(context) {
                 topToBottom(shareLogRow, viewLogsRow)
                 toCenterX(shareLogRow)
                 topToBottom(spacer1, shareLogRow)
+                // TON-only wallet
+                topToBottom(createTonOnlyWalletRow, spacer1)
+                toCenterX(createTonOnlyWalletRow)
+                topToBottom(tonOnlyWalletSpacer, createTonOnlyWalletRow)
                 // Testnet
-                topToBottom(testnetTitleLabel, spacer1)
+                topToBottom(testnetTitleLabel, tonOnlyWalletSpacer)
                 topToBottom(addTestnetRow, testnetTitleLabel)
                 toCenterX(addTestnetRow)
                 topToBottom(spacer2, addTestnetRow)
@@ -634,6 +670,7 @@ class DebugMenuVC(context: Context) : WViewController(context) {
         )
         viewLogsRow.setBackgroundColor(WColor.Background.color)
         shareLogRow.setBackgroundColor(WColor.Background.color)
+        createTonOnlyWalletRow.setBackgroundColor(WColor.Background.color)
         testnetTitleLabel.setBackgroundColor(
             WColor.Background.color,
             ViewConstants.BLOCK_RADIUS.dp,
@@ -690,6 +727,34 @@ class DebugMenuVC(context: Context) : WViewController(context) {
             ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarEndInset,
             0
         )
+    }
+
+    private fun createTonOnlyWallet() {
+        val window = window ?: return
+        if (createTonOnlyWalletRow.isLoading) return
+        createTonOnlyWalletRow.isLoading = true
+        WalletCore.call(ApiMethod.Auth.GenerateMnemonic(isBip39 = false), callback = { words, err ->
+            // The menu can be closed while the words are generated
+            if (isDestroyed || navigationController?.isDismissed == true) return@call
+            createTonOnlyWalletRow.isLoading = false
+            if (words == null) {
+                showError(err?.parsed)
+                return@call
+            }
+            lateinit var nav: WNavigationController
+            val createWalletVC = WalletContextManager.delegate?.get()?.getCreateWalletVC(
+                AccountStore.activeAccount?.network ?: MBlockchainNetwork.MAINNET,
+                words,
+                LocaleController.getString("Create TON-Only Wallet"),
+                onWalletCreated = { window.dismissNav(nav) }
+            ) as? WViewController ?: return@call
+            nav = WNavigationController(
+                window,
+                WNavigationController.PresentationConfig.PreferredFullScreen
+            )
+            nav.setRoot(createWalletVC)
+            closeMenuAndRun { window.present(nav) }
+        })
     }
 
     private fun clearCache() {

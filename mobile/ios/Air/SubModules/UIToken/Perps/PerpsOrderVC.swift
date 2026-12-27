@@ -27,18 +27,24 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
     private var applicationSubscription: AnyCancellable?
     private let loadEstimate: (@MainActor (PerpsOrderInput) async throws -> PerpsOrderDisplayData)?
     private let loadLeverageEstimate: ((PerpsOrderInput) async throws -> PerpsOrderDisplayData.LeverageEstimate)?
+    /// Every form of the app shares the few quotes a minute a route provider allows, so a route is asked for again less
+    /// often, and not as the price of a fill moves
+    private let routeRefreshSeconds: Int
     private lazy var estimateRefresh = DraftEngine<PerpsOrderState.EstimateRefreshRequest, Bool>(
-        debounce: { _, _ in .seconds(1) }, refreshInterval: .seconds(10), load: { [weak self] request, _ in
+        debounce: { [weak self] _, _ in
+            .seconds(self.map { $0.state.paysThroughRoute ? $0.routeRefreshSeconds : 1 } ?? 1)
+        }, refreshInterval: .seconds(10), load: { [weak self] request, _ in
             guard let self, let loadEstimate = self.loadEstimate else { return false }
             let data = try await loadEstimate(request.input)
             return self.state.applyEstimateRefresh(data, for: request)
         })
 
-    public init(data: PerpsOrderDisplayData,
+    public init(data: PerpsOrderDisplayData, routeRefreshSeconds: Int = 30,
                 loadLeverageEstimate: ((PerpsOrderInput) async throws -> PerpsOrderDisplayData.LeverageEstimate)? = nil,
                 loadEstimate: (@MainActor (PerpsOrderInput) async throws -> PerpsOrderDisplayData)? = nil,
                 onSelectAccount: (@MainActor (String) async throws -> Void)? = nil,
                 onRequest: @escaping (PerpsOrderRequest) -> Void) {
+        self.routeRefreshSeconds = routeRefreshSeconds
         self.loadLeverageEstimate = loadLeverageEstimate
         self.loadEstimate = loadEstimate
         self.onSelectAccount = onSelectAccount
@@ -77,6 +83,10 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
         updateEstimateRefreshActivity()
     }
 
+    private var estimateRefreshSeconds: Int {
+        state.paysThroughRoute ? routeRefreshSeconds : 10
+    }
+
     private func updateEstimateRefreshActivity() {
         guard loadEstimate != nil else { return }
         let active = isVisible && !estimateRefreshSuspended && !isChangingAccount && CardBackgroundAnimationEnvironment.shared.applicationActive
@@ -93,6 +103,9 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
         hasPendingFundingRefresh = false
         state.request(.refreshFunding)
     }
+
+    /// The form changes the margin of the position alone
+    public var isMargin: Bool { state.data.input.isMargin }
 
     /// The user has changed the amount of the position on the form
     public var hasPositionChanges: Bool { state.hasPositionChanges }
@@ -171,13 +184,14 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
         configureInfoButton()
         if loadEstimate != nil {
             estimateRefresh.onLoad = { [weak self] _ in
-                self?.estimateRefreshFailures = 0
-                self?.estimateRefresh.refreshInterval = .seconds(10)
+                guard let self else { return }
+                estimateRefreshFailures = 0
+                estimateRefresh.refreshInterval = .seconds(estimateRefreshSeconds)
             }
             estimateRefresh.onFailure = { [weak self] _, _ in
                 guard let self else { return }
                 estimateRefreshFailures = min(estimateRefreshFailures + 1, 3)
-                estimateRefresh.refreshInterval = .seconds(min(60, 10 * (1 << estimateRefreshFailures)))
+                estimateRefresh.refreshInterval = .seconds(max(estimateRefreshSeconds, min(60, 10 * (1 << estimateRefreshFailures))))
             }
             estimateRefresh.start { [weak self] in self?.state.estimateRefreshRequest }
             applicationSubscription = CardBackgroundAnimationEnvironment.shared.$applicationActive
@@ -198,7 +212,7 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
             state.updateSwapAssets()
         case let .updatePerpsPreviewPrice(accountId, assetId):
             if state.data.account?.id == accountId, state.data.token.tokenId == "perps/" + assetId,
-               (estimateRefreshFailures == 0 || state.data.status.needsBook),
+               (estimateRefreshFailures == 0 || state.data.status.needsBook), !state.paysThroughRoute,
                state.estimateRefreshRequest != nil {
                 estimateRefresh.refresh()
             }

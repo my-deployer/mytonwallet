@@ -29,7 +29,7 @@ import org.json.JSONObject
 object SupportDiagnosticsReport {
     private const val SCHEMA_VERSION = 1
 
-    fun collect(context: Context): JSONObject {
+    fun collect(context: Context, isAppUnlocked: Boolean): JSONObject {
         val generatedAt = System.currentTimeMillis()
         val inspectionErrors = JSONObject()
         val currentAccountId = AccountStore.activeAccountId
@@ -70,6 +70,7 @@ object SupportDiagnosticsReport {
 
         val accountItems = makeAccountItems(
             databaseAccounts = databaseAccounts,
+            includeAccountDetails = isAppUnlocked && currentAccountId != null,
             currentAccountId = currentAccountId,
             orderedAccountIds = orderedAccountIds,
             secureInspection = secureInspection,
@@ -259,6 +260,7 @@ object SupportDiagnosticsReport {
 
     private fun makeAccountItems(
         databaseAccounts: Map<String, JSONObject?>,
+        includeAccountDetails: Boolean,
         currentAccountId: String?,
         orderedAccountIds: List<String>,
         secureInspection: SecureAccountsInspection,
@@ -304,12 +306,7 @@ object SupportDiagnosticsReport {
             val json = JSONObject()
                 .put("id", accountId)
                 .put("type", account?.optString("type")?.ifEmpty { null }.orNull())
-                .put(
-                    "chains",
-                    account?.optJSONObject(
-                        "byChain"
-                    )?.keys()?.asSequence()?.toSet().orEmpty().toSortedJson()
-                )
+                .apply { putChainInfo(account?.optJSONObject("byChain"), includeAccountDetails) }
                 .put("isTemporary", isTemporary)
                 .put("isCurrent", isCurrent)
                 .put("orderIndex", orderByAccountId[accountId].orNull())
@@ -332,6 +329,34 @@ object SupportDiagnosticsReport {
                 .put("health", makeHealth(status, issues))
             AccountItem(issues, json)
         }
+    }
+
+    private fun JSONObject.putChainInfo(byChain: JSONObject?, includeAccountDetails: Boolean) {
+        val chains = byChain?.keys()?.asSequence()?.sorted()?.toList().orEmpty()
+        put("chains", JSONArray(chains))
+        if (!includeAccountDetails || byChain == null) return
+
+        val addresses = JSONObject()
+        val domains = JSONObject()
+        val mfaByChain = JSONObject()
+        for (chain in chains) {
+            val wallet = byChain.optJSONObject(chain) ?: continue
+            addresses.put(chain, wallet.opt("address") as? String)
+            domains.put(chain, wallet.opt("domain") as? String)
+            val mfa = wallet.optJSONObject("mfa") ?: continue
+            val user = mfa.optJSONObject("user")
+            mfaByChain.put(
+                chain,
+                JSONObject()
+                    .put("address", mfa.opt("address") as? String)
+                    .put("telegramUserId", user?.opt("id") as? String)
+                    .put("telegramName", user?.opt("name") as? String)
+                    .put("telegramUsername", user?.opt("username") as? String)
+            )
+        }
+        put("addressByChain", addresses)
+        put("domainByChain", domains)
+        put("mfaByChain", mfaByChain)
     }
 
     private fun makeOverallHealth(

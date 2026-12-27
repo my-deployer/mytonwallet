@@ -48,6 +48,7 @@ describe('fetchYearRecap', () => {
       },
       // This is the web build, which no push reaches: only the native apps ask to be told
       shouldNotify: false,
+      isOpenedByTap: true,
     }, { authToken: 'signature:abcd' });
   });
 

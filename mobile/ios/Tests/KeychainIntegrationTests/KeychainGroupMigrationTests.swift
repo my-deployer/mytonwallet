@@ -70,6 +70,31 @@ final class KeychainGroupMigrationTests: XCTestCase {
 
     // MARK: - Moving
 
+    func testScanRequiresCurrentDestinationRecordsEvenAfterSuccessfulMoves() throws {
+        func launch() throws -> WalletKeychainMigrationReport {
+            try WalletKeychainMigration.run(stores: realStores, accessGroup: destination, client: .live, defaults: defaults)
+        }
+        XCTAssertEqual(try launch().scan?.isEmpty, true)
+        addRecord("mnemonicsEncrypted", data: Data("{}".utf8), service: WalletKeychain.sdkRecordsService)
+        XCTAssertEqual(try launch().scan?.hasMaterial, false)
+        let storage = WalletKeychain.enclaveStorageService
+        addRecord("secret#disposable", data: Data([1]), service: storage)
+        XCTAssertEqual(try launch().scan?.verifiedRecords, false)
+        addRecord("auth:passcode_credential", data: Data([2]), service: storage)
+        addRecord("state:enclave_version", data: Data("0".utf8), service: storage)
+        XCTAssertEqual(try launch().scan?.verifiedRecords, false)
+        addEnclaveKey("mtw_enclave_data", data: Data([3]))
+        let first = try XCTUnwrap(launch().scan)
+        let second = try XCTUnwrap(launch().scan)
+        XCTAssertTrue(first.verifiedRecords)
+        XCTAssertTrue(second.verifiedRecords)
+        XCTAssertNotEqual(first.id, second.id)
+        try KeychainHelper.deleteAllWallets()
+        let empty = try launch()
+        XCTAssertGreaterThan(empty.movedItems, 0)
+        XCTAssertEqual(empty.scan?.verifiedRecords, false)
+    }
+
     func testEveryStoreMovesInPlaceKeepingBytesAndProtection() throws {
         let binary = Data([0, 255, 128, 42])
         addRecord("accounts", data: binary, accessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
@@ -201,8 +226,14 @@ final class KeychainGroupMigrationTests: XCTestCase {
             "clientId": 1, "agentV2DeviceIdentity": 1, "sdk.other": 1, "enclave.secret": 2, "legacy.credential": 1,
         ])
         XCTAssertEqual(WalletKeychainMigration.lastReport(in: defaults)?.conflictingKeys, report.conflictingKeys)
-        let json = String(decoding: try JSONEncoder().encode(report), as: UTF8.self)
+        let scanId = try XCTUnwrap(report.scan?.id)
+        let diagnostics = report.forDiagnostics
+        let json = String(decoding: try JSONEncoder().encode(diagnostics), as: UTF8.self)
         XCTAssertFalse(json.contains("private-"))
+        XCTAssertNil(diagnostics.scan)
+        XCTAssertFalse(json.contains(scanId.uuidString))
+        XCTAssertEqual(diagnostics.conflictingKeys, report.conflictingKeys)
+        XCTAssertEqual(WalletKeychainMigration.lastReport(in: defaults)?.scan?.id, scanId)
 
         try KeychainHelper.deleteAllWallets()
         let next = try WalletKeychainMigration.run(stores: realStores, accessGroup: destination, client: .live, defaults: defaults)
@@ -620,6 +651,11 @@ final class KeychainGroupMigrationTests: XCTestCase {
             stores: realStores, accessGroup: destination, client: client, defaults: defaults
         )
         XCTAssertEqual(report.state, .complete)
+        XCTAssertEqual(report.scan?.biometricUnknown, true)
+        XCTAssertFalse(WalletKeychainMigration.finishBiometricKeyMove(
+            context: authenticatedContext, accessGroup: destination, client: client, defaults: defaults
+        ))
+        XCTAssertEqual(WalletKeychainMigration.lastReport(in: defaults)?.scan?.biometricUnknown, false)
         XCTAssertEqual(try HardwareKeyManager.loadBiometricKey(context: LAContext()), SymmetricKey(data: Data([1, 2, 3])))
     }
 
@@ -696,13 +732,20 @@ final class KeychainGroupMigrationTests: XCTestCase {
         addEnclaveKey(WalletKeychain.biometricKeyAccount, data: Data([1, 2, 3]))
         let authenticatedContext = LAContext()
         let client = deviceClient(authenticatedContext: authenticatedContext)
-        XCTAssertEqual(try WalletKeychainMigration.run(
+        let report = try WalletKeychainMigration.run(
             stores: realStores, accessGroup: destination, client: client, defaults: defaults
-        ).state, .pendingBiometricKey)
+        )
+        XCTAssertEqual(report.state, .pendingBiometricKey)
+        let scanId = try XCTUnwrap(report.scan?.id)
         let announcements = OSAllocatedCounter()
         let observer = NotificationCenter.default.addObserver(
             forName: WalletKeychainMigration.reportDidChangeNotification, object: nil, queue: nil
-        ) { _ in announcements.increment() }
+        ) { notification in
+            let change = notification.object as? WalletKeychainMigrationReport
+            XCTAssertEqual(change?.scan?.id, scanId)
+            XCTAssertEqual(change?.state, .complete)
+            announcements.increment()
+        }
         defer { NotificationCenter.default.removeObserver(observer) }
 
         for _ in 0..<2 {
@@ -713,6 +756,25 @@ final class KeychainGroupMigrationTests: XCTestCase {
 
         XCTAssertEqual(announcements.value, 1)
         XCTAssertEqual(WalletKeychainMigration.lastReport(in: defaults)?.state, .complete)
+    }
+
+    func testAnAbsentBiometricKeyCannotConfirmADestinationMove() throws {
+        addRecord("master_key:biometric", data: Data([1]), service: WalletKeychain.enclaveStorageService)
+        let missing = try WalletKeychainMigration.run(
+            stores: realStores, accessGroup: destination, client: .live, defaults: defaults
+        )
+        XCTAssertEqual(missing.scan?.biometricUnknown, true)
+
+        addEnclaveKey(WalletKeychain.biometricKeyAccount, data: Data([2]))
+        let pending = try WalletKeychainMigration.run(
+            stores: realStores, accessGroup: destination, client: deviceClient(), defaults: defaults
+        )
+        XCTAssertEqual(pending.state, .pendingBiometricKey)
+        try KeychainHelper.deleteAllWallets()
+        XCTAssertFalse(WalletKeychainMigration.finishBiometricKeyMove(
+            context: LAContext(), accessGroup: destination, client: .live, defaults: defaults
+        ))
+        XCTAssertEqual(WalletKeychainMigration.lastReport(in: defaults)?.scan?.biometricUnknown, true)
     }
 
     func testStoreHoldingOnlyTheBiometricKeyIsNotEmptyOnADevice() throws {

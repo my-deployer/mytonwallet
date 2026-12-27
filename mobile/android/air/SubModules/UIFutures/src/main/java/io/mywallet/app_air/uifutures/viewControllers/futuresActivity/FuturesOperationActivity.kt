@@ -20,6 +20,7 @@ import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_REDUCE
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_WITHDRAW
 import io.mywallet.app_air.walletcore.moshi.PerpsWithdrawalStop
 import io.mywallet.app_air.walletcore.moshi.isPerpsMarginChange
+import io.mywallet.app_air.walletcore.moshi.routeOperationId
 import io.mywallet.app_air.walletcore.stores.OperationsStore
 import io.mywallet.app_air.walletcore.stores.PerpsStore
 
@@ -132,6 +133,8 @@ data class FuturesOperationActivity(
                 // Margin changes have their own journal entries.
                 OperationDisplayAdapter.isPerpsOrder(it) &&
                     !isPerpsMarginChange(it.order?.kind) &&
+                    // The swap before it did spend, which only the operation of the whole route tells
+                    !(it.routeOperationId != null && it.error?.code == "not_sent") &&
                     (assetId == null || it.order?.assetId == assetId)
             }
             .sortedByDescending { it.createdAt }

@@ -64,7 +64,8 @@ const PasswordFormWithState = PasswordForm as FC<Parameters<typeof PasswordForm>
 
 const DATA_MISSING_DIALOG = {
   title: '$enclave_data_missing_title',
-  buttons: { confirm: { action: 'exportLogs' }, cancel: { title: 'Close' } },
+  isInAppLock: true,
+  buttons: { confirm: { action: 'exportLogs', shouldStayOpen: true }, cancel: { title: 'Close' } },
 };
 
 describe('PasswordForm unlock', () => {

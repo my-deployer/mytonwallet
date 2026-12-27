@@ -57,6 +57,17 @@ public struct WalletKeychainMigrationReport: Codable, Equatable, Sendable {
         case failed
     }
 
+    /// Evidence from the two listings of this run alone. No item identifiers leave the migration.
+    public struct Scan: Codable, Equatable, Sendable {
+        /// Local correlation only. A biometric notification may outlive this launch attempt.
+        public let id: UUID
+        public let isEmpty: Bool
+        public let hasMaterial: Bool
+        public let verifiedRecords: Bool
+        public fileprivate(set) var biometricUnknown: Bool
+    }
+
+    public fileprivate(set) var scan: Scan?
     public var state: State
     public var movedItems = 0
     public var removedDuplicates = 0
@@ -78,6 +89,7 @@ public struct WalletKeychainMigrationReport: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         state = try container.decode(State.self, forKey: .state)
+        scan = try container.decodeIfPresent(Scan.self, forKey: .scan)
         movedItems = try container.decodeIfPresent(Int.self, forKey: .movedItems) ?? 0
         removedDuplicates = try container.decodeIfPresent(Int.self, forKey: .removedDuplicates) ?? 0
         conflictingItems = try container.decodeIfPresent(Int.self, forKey: .conflictingItems) ?? 0
@@ -89,6 +101,13 @@ public struct WalletKeychainMigrationReport: Codable, Equatable, Sendable {
         isBiometricKeyConflicting = try container.decodeIfPresent(Bool.self, forKey: .isBiometricKeyConflicting) ?? false
         sourceGroups = try container.decodeIfPresent([String].self, forKey: .sourceGroups) ?? []
         failure = try container.decodeIfPresent(String.self, forKey: .failure)
+    }
+
+    /// The scan and its callback ID stay on the device, including when support logs are exported.
+    public var forDiagnostics: Self {
+        var summary = self
+        summary.scan = nil
+        return summary
     }
 
     /// Either copy can be the only one with the credentials for a restored account.
@@ -232,11 +251,11 @@ public enum WalletKeychainMigration {
         guard let accessGroup else {
             return false
         }
-        let (isMoved, isReportChanged) = WalletKeychain.withMutationLock {
+        let (isMoved, changedReport) = WalletKeychain.withMutationLock { () -> (Bool, WalletKeychainMigrationReport?) in
             context.interactionNotAllowed = true
             let outcome = try? moveBiometricKey(to: accessGroup, context: context, client: client)
             guard let earlier = lastReport(in: defaults) else {
-                return (outcome == .moved, false)
+                return (outcome == .moved, nil)
             }
             var report = earlier
             switch outcome {
@@ -247,23 +266,29 @@ public enum WalletKeychainMigration {
             case .conflict:
                 report.isBiometricKeyPending = false
                 report.isBiometricKeyConflicting = true
-            case .nothingToMove:
+            case .inDestination, .absent:
                 report.isBiometricKeyPending = false
                 report.isBiometricKeyConflicting = false
             case .pendingAuthentication, .unverifiable, nil:
                 break
             }
+            if outcome == .moved || outcome == .inDestination || outcome == .conflict {
+                report.scan?.biometricUnknown = false
+            } else if outcome == .absent && (earlier.isBiometricKeyPending || earlier.isBiometricKeyConflicting) {
+                // Losing sight of an expected key can end the move without verifying it.
+                report.scan?.biometricUnknown = true
+            }
             guard report != earlier else {
-                return (outcome == .moved, false)
+                return (outcome == .moved, nil)
             }
             if earlier.state != .failed {
                 report.updateState()
             }
             record(report, in: defaults)
-            return (outcome == .moved, true)
+            return (outcome == .moved, report)
         }
-        if isReportChanged {
-            NotificationCenter.default.post(name: reportDidChangeNotification, object: nil)
+        if let changedReport {
+            NotificationCenter.default.post(name: reportDidChangeNotification, object: changedReport)
         }
         return isMoved
     }
@@ -291,9 +316,28 @@ public enum WalletKeychainMigration {
         var isBiometricKeyUnverifiable = false
         var sourceGroups = Set<String>()
         var itemsLeftInPlace = Set<WalletKeychainItem.Identity>()
+        var expected = Set<WalletKeychainItem.Identity>()
+        var hasSecret = false
+        var hasCredential = false
+        var hasVersion = false
+        var hasDataKey = false
+        var hasBiometricMasterKey = false
+        var hasBiometricKey = false
 
         for store in stores {
-            for item in try client.items(in: store) where item.accessGroup != accessGroup && !item.isBiometricKey {
+            for item in try client.items(in: store) where !item.isBiometricKey {
+                let account = item.accountBytes
+                expected.insert(.init(selector: item.identity.selector, account: account, accessGroup: accessGroup))
+                if store.selector == .service(WalletKeychain.enclaveStorageService) {
+                    let prefix = WalletKeychain.secretPrefix.utf8
+                    if account.count > prefix.count && account.starts(with: prefix) { hasSecret = true }
+                    if account.elementsEqual(WalletKeychain.credentialAccount.utf8) { hasCredential = true }
+                    if account.elementsEqual(WalletKeychain.versionAccount.utf8) { hasVersion = true }
+                    if account.elementsEqual(WalletKeychain.biometricMasterKeyAccount.utf8) { hasBiometricMasterKey = true }
+                } else if store.holdsBiometricKey && account.elementsEqual(WalletKeychain.dataKeyAccount.utf8) {
+                    hasDataKey = true
+                }
+                guard item.accessGroup != accessGroup else { continue }
                 sourceGroups.insert(item.accessGroup)
                 do {
                     switch try migrate(item, to: accessGroup, client: client) {
@@ -320,7 +364,9 @@ public enum WalletKeychainMigration {
             }
             do {
                 let context = WalletKeychainClient.silentContext()
-                switch try moveBiometricKey(to: accessGroup, context: context, client: client) {
+                let outcome = try moveBiometricKey(to: accessGroup, context: context, client: client)
+                hasBiometricKey = outcome != .absent
+                switch outcome {
                 case .moved:
                     report.movedItems += 1
                 case .conflict:
@@ -329,7 +375,7 @@ public enum WalletKeychainMigration {
                     report.isBiometricKeyPending = true
                 case .unverifiable:
                     isBiometricKeyUnverifiable = true
-                case .nothingToMove:
+                case .inDestination, .absent:
                     break
                 }
             } catch let error as WalletKeychainMigrationError where !error.blocksStartup {
@@ -341,14 +387,26 @@ public enum WalletKeychainMigration {
 
         // An item that the moves above did not account for must not pass as migrated. The biometric key
         // has its own check after its move.
+        var found = Set<WalletKeychainItem.Identity>()
         for store in stores {
-            for item in try client.items(in: store)
-            where item.accessGroup != accessGroup && !item.isBiometricKey
-                && !itemsLeftInPlace.contains(item.identity) {
-                report.recordUnmovedItem(WalletKeychainMigrationError.verificationFailed)
+            for item in try client.items(in: store) where !item.isBiometricKey {
+                if item.accessGroup == accessGroup {
+                    found.insert(item.identity)
+                } else if !itemsLeftInPlace.contains(item.identity) {
+                    report.recordUnmovedItem(WalletKeychainMigrationError.verificationFailed)
+                }
             }
         }
 
+        // A legacy SDK field can hold an empty dictionary. Require the native secret and all
+        // records needed for passcode access without reading any additional values.
+        report.scan = .init(
+            id: UUID(),
+            isEmpty: expected.isEmpty && found.isEmpty && !hasBiometricKey,
+            hasMaterial: hasSecret,
+            verifiedRecords: hasSecret && hasCredential && hasVersion && hasDataKey && found == expected,
+            biometricUnknown: isBiometricKeyUnverifiable || (hasBiometricMasterKey && !hasBiometricKey)
+        )
         report.sourceGroups = sourceGroups.sorted()
         report.updateState()
         return (report, isBiometricKeyUnverifiable)
@@ -425,7 +483,8 @@ public enum WalletKeychainMigration {
         case pendingAuthentication
         /// The key is in the destination, and the context cannot tell whether another group holds a copy.
         case unverifiable
-        case nothingToMove
+        case inDestination
+        case absent
     }
 
     /// Moves the biometric key as far as `context` allows. A device answers nothing about the key, not even
@@ -443,7 +502,7 @@ public enum WalletKeychainMigration {
             return destinationKeys?.isEmpty == true ? .pendingAuthentication : .unverifiable
         }
         guard let key = keys.first(where: { $0.accessGroup != accessGroup }) else {
-            return .nothingToMove
+            return keys.isEmpty ? .absent : .inDestination
         }
 
         var query = key.referenceQuery

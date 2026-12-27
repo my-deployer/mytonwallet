@@ -26,7 +26,7 @@ final class RootStateCoordinator: WalletCoreData.EventsObserver {
     // Let the main run loop process events between building the toolbar, mounting the first
     // tab and laying out the wallet's initial cells. The lock still controls presentation.
     func prepareActiveRoot() async {
-        guard !AccountStore.accountsById.isEmpty,
+        guard AccountStore.account != nil,
               hostViewController.traitCollection.horizontalSizeClass == .compact else { return }
         let root = layoutResolver.buildActiveRootViewController()
         preparedActiveRoot = root
@@ -84,6 +84,20 @@ final class RootStateCoordinator: WalletCoreData.EventsObserver {
     func showStartupFailure(_ failure: StartupFailure, onRetry: @escaping () -> Void) {
         startupFailureController = StartupFailureVC(failure: failure, onRetry: onRetry)
         transition(to: .startupFailure, animationDuration: hostViewController.currentRootState == .unlock ? nil : 0.2)
+    }
+
+    func showWalletSelectionFailure(onRetry: @escaping () -> Void) {
+        let message = lang("$wallet_selection_unavailable")
+        let failure = StartupFailure(
+            phase: .walletCoreBootstrap,
+            kind: .databaseFailure,
+            title: lang("Error"),
+            message: message,
+            technicalCode: "walletCoreBootstrap.walletSelection",
+            detailsText: message
+        )
+        startupFailureController = StartupFailureVC(failure: failure, onRetry: onRetry, allowsWalletRecovery: true)
+        transition(to: .startupFailure, animationDuration: nil)
     }
 
     func installAsRootViewController(on window: UIWindow, animationDuration: Double?) {

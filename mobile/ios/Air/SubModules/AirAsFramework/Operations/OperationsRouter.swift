@@ -21,7 +21,10 @@ import WalletCore
             finish(operation, from: presenter)
         } else if OperationDisplayAdapter.isPerpsOrder(operation) {
             PerpsCoordinator(accountId: operation.accountId).showRecordedOperation(operation, from: presenter)
-        } else if OperationDisplayAdapter.isSwapRoute(operation) {
+        } else if operation.state == .completed, let order = operation.futuresRouteOrder?.order {
+            // The market shows the position the order opened or added to
+            AppActions.showPerpsMarket(accountId: operation.accountId, assetId: order.assetId)
+        } else if OperationDisplayAdapter.isSwapRoute(operation) || OperationDisplayAdapter.isFuturesRouteOrder(operation) {
             SwapRouteFlows.showProgress(operation)
         } else {
             OperationAddons.addon(for: operation)?.showDetails(operation, presenter)
@@ -77,6 +80,12 @@ import WalletCore
             }
             return
         }
+        if operation.futuresRouteOrder != nil {
+            if let origin = topWViewController() {
+                PerpsCoordinator(accountId: operation.accountId).retryRouteOrder(operation, from: origin, onPresented: clear)
+            }
+            return
+        }
         guard OperationDisplayAdapter.isPerpsOrder(operation), let order = operation.order else {
             if let addon = OperationAddons.addon(for: operation) {
                 addon.retry(operation)
@@ -98,7 +107,7 @@ import WalletCore
     private func finish(_ operation: ApiOperation, from presenter: UIViewController) {
         if OperationDisplayAdapter.isPerpsOrder(operation) {
             PerpsCoordinator(accountId: operation.accountId).finishWithdrawal(operation, from: presenter)
-        } else if OperationDisplayAdapter.isSwapRoute(operation) {
+        } else if OperationDisplayAdapter.isSwapRoute(operation) || OperationDisplayAdapter.isFuturesRouteOrder(operation) {
             SwapRouteFlows.finish(operation)
         } else {
             OperationAddons.addon(for: operation)?.finish(operation, presenter)

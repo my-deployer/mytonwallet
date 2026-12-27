@@ -62,7 +62,10 @@ import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesEditPosi
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesEditPositionView
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesModifyReviewVC
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesPositionChange
+import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.balance
+import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.findFunds
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.futuresErrorText
+import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.loadDepositAssets
 import io.mywallet.app_air.uifutures.viewControllers.futuresOpen.FuturesOpenPositionVC
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.FuturesOperationActions
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.FuturesOrderFeedback
@@ -75,6 +78,9 @@ import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.cells.Futur
 import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.cells.FuturesPositionDetailsCell
 import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.cells.FuturesPositionHeaderCell
 import io.mywallet.app_air.uifutures.viewControllers.futuresPosition.cells.FuturesPositionInfoCell
+import io.mywallet.app_air.uifutures.viewControllers.futuresRoute.retryRefusal
+import io.mywallet.app_air.uifutures.viewControllers.futuresRoute.tellsPositions
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationDisplayAdapter
 import io.mywallet.app_air.uifutures.viewControllers.operations.OperationDisplayData
 import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsPresentation
 import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsRouter
@@ -93,7 +99,9 @@ import io.mywallet.app_air.walletcontext.utils.VerticalImageSpan
 import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.models.MAccount
+import io.mywallet.app_air.walletcore.moshi.MApiFuturesRouteOrder
 import io.mywallet.app_air.walletcore.moshi.MApiOperation
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsDepositAsset
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsOperation
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_CLOSE
@@ -112,8 +120,12 @@ import java.util.Date
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @SuppressLint("ViewConstructor")
 class FuturesPositionVC(context: Context, val coin: String) :
@@ -523,6 +535,7 @@ class FuturesPositionVC(context: Context, val coin: String) :
 
     // An order that stopped, made again here once this screen has come in and settled, and when to stop waiting
     private var pendingRetry: MApiOperation.Order? = null
+    private var routeRetry: Job? = null
     private var onRetryPresented: (() -> Unit)? = null
     private var retryDeadline = 0L
     private val retryHandler = Handler(Looper.getMainLooper())
@@ -539,6 +552,87 @@ class FuturesPositionVC(context: Context, val coin: String) :
         retryHandler.removeCallbacksAndMessages(null)
         retryHandler.postDelayed(::pollPendingRetry, RETRY_POLL_MS)
     }
+
+    /**
+     * Opens the form of a routed order that stopped, once the positions are read again and both the catalogue and the
+     * wallet have [depositTokenId], which holds its funds, or paying from the Futures balance with none. Until then no
+     * form comes up, as another source would pay in it. [onUnavailable] tells why none did, by a localization key.
+     */
+    internal fun retryRouteOrder(
+        order: MApiFuturesRouteOrder.Order,
+        depositTokenId: String?,
+        onUnavailable: (String) -> Unit,
+        onPresented: () -> Unit
+    ) {
+        routeRetry?.cancel()
+        routeRetry = scope.launch {
+            val accountId = displayedAccount.accountId ?: return@launch
+            withTimeoutOrNull(RETRY_WAIT_MS) {
+                while (!isTopAndSettled) delay(RETRY_POLL_MS)
+            } ?: return@launch
+            // The user may leave the market meanwhile, which drops the retry
+            fun stop(key: String) {
+                if (isTopAndSettled) onUnavailable(key)
+            }
+            val deposit = depositTokenId?.let { tokenId ->
+                withTimeoutOrNull(ROUTE_RETRY_WAIT_MS) { awaitFunds(accountId, tokenId) }
+            }
+            // After the funds, as the position may change while they load
+            val snapshot = withTimeoutOrNull(ROUTE_RETRY_WAIT_MS) { PerpsStore.readSnapshotAnew() }
+            if (!snapshot.tellsPositions || (depositTokenId != null && deposit == null)) {
+                stop("PerpsUnavailable")
+                return@launch
+            }
+            fun readPosition() = PerpsStore.snapshotFor(accountId)?.openPositions
+                ?.firstOrNull { it.assetId == order.assetId }
+            val isReady = withTimeoutOrNull(ROUTE_RETRY_WAIT_MS) {
+                while (!canPresentRetry(readPosition()?.side)) delay(RETRY_POLL_MS)
+            } != null
+            val isSameAccount = displayedAccount.accountId == accountId &&
+                AccountStore.activeAccountId == accountId
+            val position = readPosition()
+            val refusal = order.retryRefusal(position, positionVM.asset)
+                ?: "PerpsUnavailable".takeUnless { isReady && isSameAccount }
+            if (refusal != null) {
+                stop(refusal)
+                return@launch
+            }
+            val prefill = FuturesOrderPrefill(
+                margin = if (position == null) 0.0 else null,
+                leverage = order.leverage,
+                depositTokenId = null,
+                isFromBalance = deposit == null,
+                deposit = deposit
+            )
+            val isPresented = if (position != null) {
+                openEditPosition(prefill)
+            } else {
+                openNewPosition(order.side, prefill)
+            }
+            if (isPresented) onPresented()
+        }
+    }
+
+    // The balances of a chain load on their own, after those of the others
+    private suspend fun awaitFunds(accountId: String, tokenId: String): MApiPerpsDepositAsset {
+        while (true) {
+            loadDepositAssets(accountId)
+                ?.findFunds(tokenId) { it.balance(accountId) }
+                ?.let { return it }
+            delay(FUNDS_POLL_MS)
+        }
+    }
+
+    private fun canPresentRetry(side: MApiPerpsSide?): Boolean {
+        val position = positionVM.position
+        if (!isTopAndSettled || position?.side != side) return false
+        if (position != null) return position.asset != null && position.markPrice != null
+        return positionVM.asset?.context?.markPx != null
+    }
+
+    private val isTopAndSettled: Boolean
+        get() = isViewConfigured && !isDisappeared && isOnTop() && window?.isAnimating != true &&
+            navigationController?.isTransitioning != true
 
     private fun pollPendingRetry() {
         if (pendingRetry == null || runPendingRetry()) return
@@ -928,10 +1022,14 @@ class FuturesPositionVC(context: Context, val coin: String) :
         positionVM.switchAccount(accountId)
     }
 
-    private fun openNewPosition(side: MApiPerpsSide, prefill: FuturesOrderPrefill? = null) {
-        val asset = positionVM.asset?.takeIf { it.context?.markPx != null } ?: return
-        if (presentPendingOperation(asset.id, PERPS_QUOTE_OPEN)) return
-        val window = window ?: return
+    /** Whether the form has come up */
+    private fun openNewPosition(
+        side: MApiPerpsSide,
+        prefill: FuturesOrderPrefill? = null
+    ): Boolean {
+        val asset = positionVM.asset?.takeIf { it.context?.markPx != null } ?: return false
+        if (presentPendingOperation(asset.id, PERPS_QUOTE_OPEN)) return false
+        val window = window ?: return false
         val navVC = marginNavigationController(window)
         navVC.setRoot(
             FuturesOpenPositionVC(
@@ -943,6 +1041,7 @@ class FuturesPositionVC(context: Context, val coin: String) :
             )
         )
         window.present(navVC)
+        return true
     }
 
     override fun priceDataUpdated() {
@@ -959,14 +1058,16 @@ class FuturesPositionVC(context: Context, val coin: String) :
             )
         }
 
-    private fun openEditPosition(prefill: FuturesOrderPrefill? = null) {
+    /** Whether the form has come up */
+    private fun openEditPosition(prefill: FuturesOrderPrefill? = null): Boolean {
         val position = positionVM.position?.takeIf { it.asset != null && it.markPrice != null }
-            ?: return
-        if (presentPendingOperation(position.assetId, PERPS_QUOTE_INCREASE)) return
-        val window = window ?: return
+            ?: return false
+        if (presentPendingOperation(position.assetId, PERPS_QUOTE_INCREASE)) return false
+        val window = window ?: return false
         val navVC = marginNavigationController(window)
         navVC.setRoot(FuturesEditPositionVC(context, position, positionVM.displayName, prefill))
         window.present(navVC)
+        return true
     }
 
     private fun retryMargin(order: MApiOperation.Order): Boolean {
@@ -1106,7 +1207,7 @@ class FuturesPositionVC(context: Context, val coin: String) :
         get() {
             val assetId = marketAssetId ?: return emptyList()
             return OperationsPresentation.makeBanners(positionVM.accountId) {
-                it.order?.assetId == assetId
+                OperationDisplayAdapter.tradedAssetId(it) == assetId
             }
         }
 
@@ -1346,6 +1447,8 @@ class FuturesPositionVC(context: Context, val coin: String) :
         const val SIDE_ICON_SIZE = 20
         const val RETRY_POLL_MS = 100L
         const val RETRY_WAIT_MS = 2_000L
+        const val ROUTE_RETRY_WAIT_MS = 15_000L
+        const val FUNDS_POLL_MS = 1_000L
         val HEADER_CELL = WCell.Type(1)
         val DETAILS_CELL = WCell.Type(2)
         val CHART_CELL = WCell.Type(3)

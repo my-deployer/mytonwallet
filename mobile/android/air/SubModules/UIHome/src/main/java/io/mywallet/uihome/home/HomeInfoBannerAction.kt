@@ -33,7 +33,6 @@ import io.mywallet.uihome.yearRecap.YEAR_RECAP_ACTION
 import io.mywallet.uihome.yearRecap.YearRecapStore
 import io.mywallet.uihome.yearRecap.YearRecapStories
 import io.mywallet.uihome.yearRecap.buildYearRecapInvitation
-import io.mywallet.uihome.yearRecap.closeYearRecapForGood
 import io.mywallet.uihome.yearRecap.yearRecap
 import java.math.BigInteger
 import kotlinx.coroutines.CancellationException
@@ -152,20 +151,18 @@ internal fun getHomeInfoBanners(accountId: String): List<ApiPromotion> {
     ) + AccountStore.getVisibleHomeBanners(accountId).filter { it.isSupportedOnHome(account) }
 }
 
-/**
- * A wallet sees the stories of its recap once: it is noted as shown as they open, after which it neither asks the
- * backend for its year nor is invited again, and its banner goes when they close.
- */
+/** Opens the stories after a tap on their banner or capsule, which stay for another look, or on the push. */
 internal fun openYearRecap(
     window: WWindow,
     account: MAccount,
     storiesSource: StoriesPresentationSource?
 ) {
-    val entry = account.yearRecap ?: return
     val accountId = account.accountId
+    // During a swipe between the wallets the next one shows, and takes taps, before it is the active one
+    if (accountId != AccountStore.activeAccountId) return
+    val entry = account.yearRecap ?: return
     if (YearRecapStore.isShowing(accountId)) return
     YearRecapStore.show(accountId)
-    account.closeYearRecapForGood()
     YearRecapStories.present(
         window,
         entry.recap,

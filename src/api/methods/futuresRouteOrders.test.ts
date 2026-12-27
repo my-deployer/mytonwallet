@@ -14,7 +14,9 @@ import { futuresRouteOrderEstimate, futuresRouteOrderStart } from './futuresRout
 import {
   destroyOperations, initOperations, operationsDismiss, operationsGetAll, operationsResume,
 } from './operations';
-import { executePerpsRouteOrder, perpsPrepareOrder, resumePerpsOrder } from './perpsTrading';
+import {
+  executePerpsRouteOrder, perpsPrepareOrder, reservePerpsRouteOrder, resumePerpsOrder,
+} from './perpsTrading';
 import { swapBuildTransfer, swapEstimate, swapSubmit } from './swap';
 
 jest.mock('./swap', () => ({
@@ -28,6 +30,7 @@ jest.mock('./swap', () => ({
   swapSubmit: jest.fn(),
 }));
 jest.mock('./perpsTrading', () => ({
+  reservePerpsRouteOrder: jest.fn(),
   perpsPrepareOrder: jest.fn(),
   executePerpsRouteOrder: jest.fn(),
   isPerpsOrderSigning: () => false,
@@ -111,6 +114,7 @@ let tonAfter: bigint;
 let views: Map<string, ApiOperationView>;
 /** What the order of the operations a test starts does, as the backend's view tells it: absent for an open */
 let viewOrderKind: 'increase' | undefined;
+let viewOrderSide: 'long' | 'short';
 let secretHashes: Map<string, string>;
 const updates: ApiUpdate[] = [];
 /** How the run of the open the app starts ends, which a test settles: with the error it failed with, or none */
@@ -149,7 +153,7 @@ function setView(
       }],
       order: {
         ...(viewOrderKind && { kind: viewOrderKind }),
-        chain: 'hyperliquid', address: '0xFutures', asset: BTC, side: 'long', leverage: 5, price: '100000',
+        chain: 'hyperliquid', address: '0xFutures', asset: BTC, side: viewOrderSide, leverage: 5, price: '100000',
         maxPriceMove: 0.05, from: 'ton:native', fromChain: 'ton',
         ...(orderFromAmount && { fromAmount: orderFromAmount }),
       },
@@ -207,9 +211,9 @@ async function start(terms: Partial<Parameters<typeof futuresRouteOrderStart>[3]
 }
 
 /** Starts an operation whose order adds to the open position, which the backend's view then tells so */
-function startIncrease() {
+function startIncrease(terms: Partial<Parameters<typeof futuresRouteOrderStart>[3]> = {}) {
   viewOrderKind = 'increase';
-  return start({ kind: 'increase' });
+  return start({ kind: 'increase', ...terms });
 }
 
 /** The swap delivered 19.9 TON, and the next read carries the order ready with 19.4 TON to spend */
@@ -247,6 +251,7 @@ beforeEach(() => {
   updates.length = 0;
   views = new Map();
   viewOrderKind = undefined;
+  viewOrderSide = 'long';
   secretHashes = new Map();
   handoffs = [];
   jest.mocked(fetchStoredAccount).mockResolvedValue(
@@ -271,6 +276,7 @@ beforeEach(() => {
     return Promise.resolve(BUILD as never);
   });
   jest.mocked(swapSubmit).mockResolvedValue({ activityId: 'activity', swapId: 'swap-1' });
+  jest.mocked(reservePerpsRouteOrder).mockResolvedValue({ price: '100000', release: () => {} });
   // The open is prepared at the reviewed price, and its run ends as the test settles it
   jest.mocked(perpsPrepareOrder).mockResolvedValue(
     { id: 'quote-1', referencePrice: '100000', markPrice: '100000', openFromSwap: {} } as never,
@@ -391,6 +397,38 @@ describe('futuresRouteOrderStart', () => {
       .rejects.toThrow('The quote has expired');
     expect(callBackendPost).not.toHaveBeenCalled();
   });
+
+  it('swaps nothing for an order that could not be sent after the swap', async () => {
+    jest.mocked(reservePerpsRouteOrder).mockRejectedValueOnce(new Error('PerpsPositionChanged'));
+
+    await expect(futuresRouteOrderStart(accountId, 'authorization', quote, { ...ORDER, kind: 'increase' }))
+      .rejects.toThrow('PerpsPositionChanged');
+    expect(reservePerpsRouteOrder).toHaveBeenCalledWith(accountId, { ...ORDER, kind: 'increase' });
+    expect(callBackendPost).not.toHaveBeenCalled();
+    expect(swapBuildTransfer).not.toHaveBeenCalled();
+  });
+
+  it('swaps nothing where the market is past the slippage already, and gives the market back', async () => {
+    const release = jest.fn();
+    jest.mocked(reservePerpsRouteOrder).mockResolvedValueOnce({ price: '101000', release });
+
+    await expect(futuresRouteOrderStart(accountId, 'authorization', quote, { ...ORDER, slippage: 0.01 }))
+      .rejects.toThrow('PerpsReviewChanged');
+    expect(callBackendPost).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds the market until the operation is recorded', async () => {
+    let recorded: number | undefined;
+    const release = jest.fn(() => {
+      recorded = Object.keys(saved.longOperations ?? {}).length;
+    });
+    jest.mocked(reservePerpsRouteOrder).mockResolvedValueOnce({ price: '100000', release });
+
+    await futuresRouteOrderStart(accountId, 'authorization', quote, ORDER);
+
+    expect(recorded).toBe(1);
+  });
 });
 
 describe('the order', () => {
@@ -461,6 +499,27 @@ describe('the order', () => {
     expect(getReportedEvents()).toEqual([expect.objectContaining({
       type: 'stepFailed', step: 'open', code: 'open_not_sent',
     })]);
+  });
+
+  it.each([
+    ['got smaller than its review showed', { previousSize: '0.01' }, '0.02', '0.009', false],
+    ['got smaller than at the start', {}, '0.01', '0.009', false],
+    ['stayed the same', { previousSize: '0.01' }, '0.01', '0.010', true],
+    ['grew', { previousSize: '0.01' }, '0.01', '0.02', true],
+  ])('adds to a position only while it is not smaller: it %s', async (_, terms, positionSize, previousSize, isSent) => {
+    jest.mocked(reservePerpsRouteOrder).mockResolvedValue({ price: '100000', positionSize, release: () => {} });
+    const id = await startIncrease(terms);
+    jest.mocked(perpsPrepareOrder).mockResolvedValue({
+      id: 'quote-1', side: 'long', referencePrice: '100000', paymentAmount: '38', previousSize,
+      increaseFromSwap: { originAmount: '19.4' },
+    } as never);
+
+    await deliverSwap(id);
+
+    expect(handoffs).toHaveLength(isSent ? 1 : 0);
+    if (!isSent) {
+      expect(getReportedEvents()).toEqual([expect.objectContaining({ step: 'open', code: 'open_not_sent' })]);
+    }
   });
 
   it('is not sent when its deposit credits less than the review promised, and the coin stays in the wallet',
@@ -564,6 +623,26 @@ describe('the order', () => {
     await deliverSwap(id);
 
     expect(executePerpsRouteOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    // 1% against a long of 100000 is 101000, and against a short 99000
+    { side: 'long' as const, referencePrice: '100999', worstPrice: '101000', isSent: true },
+    { side: 'long' as const, referencePrice: '101000', worstPrice: '101000', isSent: false },
+    { side: 'long' as const, referencePrice: '97000', worstPrice: '101000', isSent: true },
+    { side: 'short' as const, referencePrice: '99001', worstPrice: '99000', isSent: true },
+    { side: 'short' as const, referencePrice: '99000', worstPrice: '99000', isSent: false },
+  ])('counts the slippage from the reviewed price: a $side at $referencePrice', async ({
+    side, referencePrice, worstPrice, isSent,
+  }) => {
+    viewOrderSide = side;
+    const id = await start({ side, slippage: 0.01 });
+    jest.mocked(perpsPrepareOrder).mockResolvedValue({ id: 'quote-1', referencePrice, openFromSwap: {} } as never);
+
+    await deliverSwap(id);
+
+    expect(handoffs.map((handoff) => handoff.worstPrice)).toEqual(isSent ? [worstPrice] : []);
+    expect(getReportedEvents().map(({ code }) => code)).toEqual(isSent ? [] : ['price_moved']);
   });
 
   it('is not sent for another market, side or leverage than the confirmed ones', async () => {
@@ -950,6 +1029,19 @@ describe('one operation from the swap to the position', () => {
         error: { code: 'open_not_sent', message: 'InsufficientBalance' },
       });
     });
+
+  it('sends no order once it was dismissed with its swap late, though the swap delivers after that', async () => {
+    const id = await start();
+    setView(id, { hop1: 'submitted', hop1Result: 'running', open: 'pending' });
+    views.set(id, { ...views.get(id)!, warning: { code: 'hop_uncertain', message: 'Not known yet.' } });
+    await jest.advanceTimersByTimeAsync(3000);
+
+    await operationsDismiss(id);
+    await deliverSwap(id);
+
+    expect(saved.longOperations[id].view.steps.at(-1)).toMatchObject({ id: 'open', state: 'ready' });
+    expect(handoffs).toEqual([]);
+  });
 
   it('is dismissed as a whole: the order\'s record stops being followed and the backend\'s part is forgotten',
     async () => {

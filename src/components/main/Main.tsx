@@ -78,8 +78,6 @@ import styles from './Main.module.scss';
 
 interface OwnProps {
   accountId?: string;
-  /** Whether this is the screen in front, not one that stays rendered under another screen or beside an open section */
-  isActive?: boolean;
 }
 
 type StateProps = {
@@ -112,7 +110,6 @@ const TOKEN_DETAILS_PRELOAD_INTERVAL = 60000; // 1 min
 
 function Main({
   accountId,
-  isActive,
   stakingState,
   isTestnet,
   isViewMode,
@@ -176,9 +173,12 @@ function Main({
 
   // Stands over both layouts, so that turning the device leaves the stories open
   const {
-    bannerRef: yearRecapBannerRef, isOpening: isYearRecapOpening, shownYear: shownYearRecapYear,
-    openStories: openYearRecap, renderStories,
-  } = useYearRecapStories(accountId, isActive);
+    bannerRef: yearRecapBannerRef,
+    capsuleRef: yearRecapCapsuleRef,
+    isOpening: isYearRecapOpening,
+    openStories: openYearRecap,
+    renderStories,
+  } = useYearRecapStories(accountId);
 
   usePreventPinchZoomGesture(isMediaViewerOpen);
 
@@ -287,10 +287,9 @@ function Main({
 
         <div ref={homeBannersRef} className={styles.accountRegion} inert={isAccountInert}>
           <HomeBanners
-            isActive={isActive}
             yearRecapBannerRef={yearRecapBannerRef}
+            yearRecapCapsuleRef={yearRecapCapsuleRef}
             isYearRecapOpening={isYearRecapOpening}
-            shownYearRecapYear={shownYearRecapYear}
             onYearRecapOpen={openYearRecap}
             onHeightChange={handleBannersHeightChange}
           />

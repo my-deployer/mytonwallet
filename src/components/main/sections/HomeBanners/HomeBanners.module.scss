@@ -9,21 +9,43 @@
   padding-top: 1rem;
 }
 
-// The transition replaces the one of the card, so it repeats the hover transition of the card
-.banner {
+.banner,
+.capsule {
   animation: fade-in 300ms ease;
-
-  @include mixins.transition('opacity 300ms ease, transform 300ms ease, background-color 150ms');
 
   :global(html.animation-level-0) & {
     animation: none;
   }
 }
 
+// The transition replaces the one of the card, so it repeats the hover transition of the card
+.banner {
+  @include mixins.transition('opacity 300ms ease, transform 300ms ease, background-color 150ms');
+}
+
 .bannerClosing {
   pointer-events: none;
   transform: translateY(-0.75rem);
   opacity: 0;
+}
+
+// The card that has given its place to the capsule fades out over the content that moves up
+.bannerLeft {
+  position: absolute;
+  top: 1rem;
+  right: 0;
+  left: 0;
+}
+
+// Comes in once the card has mostly faded, so that their texts do not lie over each other
+.bannerLeft + .capsule {
+  animation-duration: 150ms;
+  animation-fill-mode: backwards;
+  animation-delay: 150ms;
+}
+
+.capsuleAboveBanner {
+  margin-bottom: 1rem;
 }
 
 // The edge of the second card peeks out from under the first one and lies in the gap below the block
@@ -41,6 +63,10 @@
 
   background-image: linear-gradient(to bottom, var(--color-background-second) calc(100% - 0.5rem), var(--color-background-first));
   clip-path: inset(0 1.5rem round 1.3125rem);
+
+  .rootWithCapsule & {
+    top: 3.875rem;
+  }
 
   animation: fade-in 300ms ease;
 

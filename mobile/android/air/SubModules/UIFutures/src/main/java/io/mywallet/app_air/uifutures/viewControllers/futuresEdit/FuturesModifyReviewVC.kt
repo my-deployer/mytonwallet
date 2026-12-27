@@ -79,6 +79,10 @@ import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.futuresSub
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.hasOrderFeedback
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.movesFunds
 import io.mywallet.app_air.uifutures.viewControllers.futuresOperation.paysFromArbitrum
+import io.mywallet.app_air.uifutures.viewControllers.futuresRoute.isOutdatedBy
+import io.mywallet.app_air.uifutures.viewControllers.futuresRoute.isSdkRefusal
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationToastController
+import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsKeepAlive
 import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsPresentation
 import io.mywallet.app_air.uifutures.viewControllers.operations.OperationsRouter
 import io.mywallet.app_air.uifutures.viewControllers.statusRow.StatusRow
@@ -97,10 +101,12 @@ import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
+import io.mywallet.app_air.walletcore.moshi.MApiOperation
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsDraftRequest
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsNativePosition
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsOperation
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsQuote
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsQuoteRoute
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
 import io.mywallet.app_air.walletcore.moshi.PERPS_FUNDING_BALANCE
 import io.mywallet.app_air.walletcore.moshi.PERPS_OPERATION_COMPLETED
@@ -118,13 +124,17 @@ import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_REDUCE
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.moshi.isPerpsMarginChange
 import io.mywallet.app_air.walletcore.moshi.isPerpsSwapFunding
+import io.mywallet.app_air.walletcore.moshi.keepsRouteTermsOf
+import io.mywallet.app_air.walletcore.moshi.toRouteOrderRequest
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.AuthStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.OperationsStore
 import io.mywallet.app_air.walletcore.stores.PerpsDemo
 import io.mywallet.app_air.walletcore.stores.PerpsStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -263,6 +273,11 @@ class FuturesModifyReviewVC(
         get() = (quote.estimatedCollateral ?: quote.collateral).toDoubleOrNull()
             ?: position?.invested
             ?: 0.0
+
+    // The least an increase paid through a route leaves in the position, which its order is held to
+    private val leastMargin
+        get() = quote.route?.minimum?.collateral?.toDoubleOrNull()
+            ?.takeIf { change == FuturesPositionChange.INCREASE }
     private val badgeText
         get() = "${quote.leverage}x ${quote.side.title}"
 
@@ -391,6 +406,7 @@ class FuturesModifyReviewVC(
         WalletCore.unregisterObserver(this)
         submittingOperationId?.let { orderFeedback?.releaseConfirmation(it) }
         handoff?.stop()
+        submittingOperationId = null
         scope.cancel()
         super.onDestroy()
     }
@@ -477,12 +493,25 @@ class FuturesModifyReviewVC(
         if (showsWithdrawalChoice) withdrawalSwitch.isEnabled = false
         confirmButton.isLoading = true
         scope.launch {
-            val refreshed = prepareFuturesQuote(
-                accountId,
-                draft,
-                loadsFunding = false,
-                confirmedQuoteId = quote.id.takeIf { isRenewal }
-            )
+            val reviewed = quote
+            val confirmedQuoteId = reviewed.id.takeIf { isRenewal }
+            val refreshed = if (reviewed.route != null) {
+                val (priced, result) = prepareRoutedQuote(
+                    accountId,
+                    draft,
+                    loadsFunding = false,
+                    confirmedQuoteId = confirmedQuoteId
+                )
+                draft = priced
+                result
+            } else {
+                prepareFuturesQuote(
+                    accountId,
+                    draft,
+                    loadsFunding = false,
+                    confirmedQuoteId = confirmedQuoteId
+                )
+            }
             isRefreshing = false
             confirmButton.isLoading = false
             if (showsWithdrawalChoice) withdrawalSwitch.isEnabled = true
@@ -510,7 +539,9 @@ class FuturesModifyReviewVC(
             quote = PerpsDemo.shortenExpiry(updated)
             bindQuote()
             updateTheme()
-            if (isRenewal && quote.confirmedWorstPrice != null) {
+            if (isRenewal && quote.confirmedWorstPrice != null &&
+                quote.keepsRouteTermsOf(reviewed)
+            ) {
                 updateReviewNotice(null)
                 scheduleExpiryRefresh()
                 confirm()
@@ -522,7 +553,10 @@ class FuturesModifyReviewVC(
                 LocaleController.getString("\$perps_review_updated_title")
             }
             configureUpdateRow(title)
-            updateReviewNotice(null, arePricesUpdated = !isSlippageChange && !isWithdrawalChange)
+            updateReviewNotice(
+                quote.routeShortfallText(),
+                arePricesUpdated = !isSlippageChange && !isWithdrawalChange
+            )
             scheduleExpiryRefresh()
             if (isConfirming) {
                 showAlert(
@@ -532,6 +566,9 @@ class FuturesModifyReviewVC(
             }
         }
     }
+
+    private fun MApiPerpsQuote.routeShortfallText(): String? =
+        routeShortfall(accountId)?.let { futuresErrorText(it.error.orEmpty(), it.errorDetails) }
 
     // As in Classic, a quote that expires on screen is asked for again, so the prices the user
     // confirms are current. While a confirmation runs or another screen covers this one, the next
@@ -631,6 +668,7 @@ class FuturesModifyReviewVC(
                 card(
                     listOf(
                         reviewPaymentRow(),
+                        *routeRows().toTypedArray(),
                         row(
                             "Position Margin",
                             quote.estimatedCollateral.budgetEstimate(futuresPaymentSymbol)
@@ -645,10 +683,16 @@ class FuturesModifyReviewVC(
                 )
             )
         } else {
+            // The swap and the deposit of an increase paid through a route pay their network fees in the native coin
             val networkFee = quote.openPayment?.networkFee?.let {
-                row("Network Fee", it.amount.toFuturesTokenEstimate(it.symbol))
-            }
-            addSection(card(listOfNotNull(reviewPaymentRow(), networkFee)))
+                it.amount.toFuturesTokenEstimate(it.symbol)
+            } ?: quote.routeNetworkFee()
+            addSection(
+                card(
+                    listOfNotNull(reviewPaymentRow()) + routeRows() +
+                        listOfNotNull(networkFee?.let { row("Network Fee", it) })
+                )
+            )
             quote.estimatedRemainingCollateral?.toDoubleOrNull()?.takeIf { it > 0 }?.let {
                 addSection(
                     card(
@@ -663,19 +707,88 @@ class FuturesModifyReviewVC(
                 )
             }
         }
+        routeNotice()?.let { addSection(noticeCard(it)) }
         if (quote.switchesToUnified == true) {
             addSection(noticeCard(LocaleController.getString("PerpsSwitchesToUnifiedAccount")))
         }
     }
 
-    private fun positionSizeRow() = row(
-        "Position Size",
-        formatFuturesChange(quote.previousNotional, quote.notional)
-    ).apply {
+    // What the swap is quoted to deliver, and the part of it that stays in the wallet for the deposit's network fee
+    private fun routeRows(): List<KeyValueRowView> {
+        val route = quote.route ?: return emptyList()
+        val coin = quote.swapDeposit?.symbol ?: return emptyList()
+        return listOfNotNull(
+            row("\$futures_route_swap", route.toAmount.tokenAmountText(coin)),
+            route.gasReserve?.let { reserve ->
+                row("\$futures_route_gas_reserve", reserve.tokenAmountText(coin)).apply {
+                    setHint {
+                        showAlert(
+                            key,
+                            LocaleController.getStringWithKeyValues(
+                                "\$futures_route_gas_reserve_hint",
+                                listOf("%coin%" to coin)
+                            )
+                        )
+                    }
+                }
+            }
+        )
+    }
+
+    private fun routeNotice(): String? {
+        val route = quote.route ?: return null
+        val coin = quote.swapDeposit?.symbol ?: return null
+        return LocaleController.getStringWithKeyValues(
+            if (change == FuturesPositionChange.INCREASE) {
+                "\$futures_route_increase_notice"
+            } else {
+                "\$futures_route_notice"
+            },
+            listOf(
+                "%from%" to route.symbol,
+                "%to%" to coin,
+                "%asset%" to displayName,
+                "%percent%" to (quote.slippage ?: DEFAULT_SLIPPAGE).toSlippageString()
+            )
+        )
+    }
+
+    private fun String?.tokenAmountText(symbol: String): String =
+        this?.toDoubleOrNull()?.toTokenPaymentText(symbol) ?: "—"
+
+    private fun positionSizeRow() = row("Position Size", positionSizeText()).apply {
         setHint { showAlert(key, positionSizeHint()) }
     }
 
+    // An order paid through a route trades what its swap delivers: an open shows the size from the least the swap may
+    // deliver to the quoted delivery, and an increase the least size the position gets
+    private fun positionSizeText(): CharSequence {
+        val least = quote.route?.minimum?.notional?.takeIf { it.toDoubleOrNull() != null }
+        val quoted = quote.notional.toDoubleOrNull()
+        return when {
+            least == null || quoted == null ->
+                formatFuturesChange(quote.previousNotional, quote.notional)
+
+            change == FuturesPositionChange.INCREASE ->
+                formatFuturesChange(quote.previousNotional, least, isAfterMinimum = true)
+
+            else -> wrapLtrInRtl(
+                "${least.toDouble().toFuturesAmountString()} – ${quoted.toFuturesAmountString()}"
+            )
+        }
+    }
+
     private fun positionSizeHint(): String {
+        val coin = quote.swapDeposit?.symbol?.takeIf { quote.route != null }
+            ?: return quotedSizeHint()
+        val routeHint = LocaleController.getStringWithKeyValues(
+            "\$futures_route_size_hint",
+            listOf("%to%" to coin)
+        )
+        return "${quotedSizeHint()}\n\n$routeHint"
+    }
+
+    private fun quotedSizeHint(): String {
         val size = quote.notional.toDoubleOrNull()
             ?: return LocaleController.getString("PerpsPositionSizeEstimateHint")
         return LocaleController.getStringWithKeyValues(
@@ -899,8 +1012,9 @@ class FuturesModifyReviewVC(
             PerpsStore.assetsById[quote.assetId],
             quote.side,
             badgeText,
-            newMargin,
-            previousAmount = margin
+            leastMargin ?: newMargin,
+            previousAmount = margin,
+            isAmountMinimum = leastMargin != null
         )
     }
 
@@ -968,13 +1082,14 @@ class FuturesModifyReviewVC(
         }
 
     private fun paymentText(): String {
+        quote.route?.let { return it.amountIn.tokenAmountText(it.symbol) }
         val swap = quote.swapDeposit?.takeIf {
             paysForPosition &&
                 isPerpsSwapFunding(quote.funding)
         }
         if (swap != null) {
-            return (quote.openPayment?.transferAmount ?: swap.amountIn).toDoubleOrNull()
-                ?.toTokenPaymentText(swap.symbol) ?: "—"
+            return (quote.openPayment?.transferAmount ?: swap.amountIn)
+                .tokenAmountText(swap.symbol)
         }
         if (isPerpsMarginChange(quote.kind)) return quote.paymentAmount + " USDC"
         val amount = if (paysForPosition) {
@@ -1060,7 +1175,23 @@ class FuturesModifyReviewVC(
         }
         updateReviewNotice(null)
         val reviewedQuote = quote
-        val task = { enclaveToken: String -> submit(reviewedQuote, enclaveToken) }
+        // Sending it as a direct deposit would spend a coin the user didn't choose
+        if (reviewedQuote.hasUnreadableRoute) {
+            updateReviewNotice(futuresErrorText("PerpsUnavailable"))
+            return
+        }
+        reviewedQuote.routeShortfallText()?.let {
+            updateReviewNotice(it)
+            return
+        }
+        val route = reviewedQuote.route
+        val task = { enclaveToken: String ->
+            if (route != null) {
+                startRouteOrder(reviewedQuote, route, enclaveToken)
+            } else {
+                submit(reviewedQuote, enclaveToken)
+            }
+        }
         ProtectedActionAuth.confirm(
             onConfirmed = task,
             requiresFreshAuthentication = true,
@@ -1074,18 +1205,15 @@ class FuturesModifyReviewVC(
                             LocaleController.getString("Confirm")
                         ),
                         task = task,
-                        extraAuthUsages = extraAuthUsages(reviewedQuote)
+                        extraAuthUsages = reviewedQuote.extraAuthUsages
                     )
                 )
             }
         )
     }
 
-    /** The swap history proof and origin transfer share the confirmation. */
-    private fun extraAuthUsages(quote: MApiPerpsQuote) = if (quote.swapDeposit != null) 2 else 0
-
     private fun releaseAuthUsages(quote: MApiPerpsQuote, enclaveToken: String) =
-        AuthStore.releaseAuthUsages(enclaveToken, 1 + extraAuthUsages(quote))
+        AuthStore.releaseAuthUsages(enclaveToken, 1 + quote.extraAuthUsages)
 
     private fun createConfirmationHeader() = futuresConfirmationHeader(
         context,
@@ -1111,6 +1239,105 @@ class FuturesModifyReviewVC(
         }
         updateReviewNotice(LocaleController.getString(refusal))
         return false
+    }
+
+    /**
+     * Starts the swap of an order paid through a route together with the order. The SDK keeps the authorization for the
+     * steps after the swap, so it is given back only when nothing started, and the operation's banners tell the rest.
+     */
+    private fun startRouteOrder(
+        reviewedQuote: MApiPerpsQuote,
+        route: MApiPerpsQuoteRoute,
+        enclaveToken: String
+    ) {
+        if (submittingOperationId != null) return
+        val shortfall = reviewedQuote.routeShortfallText()
+        val isOutdated = reviewedQuote.isOutdatedBy(PerpsStore.snapshotFor(accountId))
+        val isAllowed = isOrderAllowed(reviewedQuote, withdrawsToWallet = true) &&
+            shortfall == null && !isOutdated
+        shortfall?.let(::updateReviewNotice)
+        if (isOutdated) showPositionChanged()
+        if (!isAllowed || reviewedQuote.expiresAt <= System.currentTimeMillis()) {
+            releaseAuthUsages(reviewedQuote, enclaveToken)
+            popPasscodeIfShown()
+            // The passcode authorized exactly this quote, so one that expired meanwhile is reviewed again
+            if (isAllowed) refreshReview(isConfirming = true)
+            return
+        }
+        val submissionId = UUID.randomUUID().toString()
+        submittingOperationId = submissionId
+        view.lockView()
+        confirmButton.isLoading = true
+        // Outlives the review, as the authorization has to be given back even once it has closed
+        OperationToastController.scope.launch {
+            // Null, like an answer that doesn't read, tells nothing of the order, which may be on its way
+            val operation: MApiOperation? = try {
+                WalletCore.call(
+                    ApiMethod.Perps.StartRouteOrder(
+                        accountId,
+                        enclaveToken,
+                        route,
+                        reviewedQuote.toRouteOrderRequest(route)
+                    )
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e.isSdkRefusal) {
+                    releaseAuthUsages(reviewedQuote, enclaveToken)
+                    if (submittingOperationId == submissionId) showRouteOrderFailure(e)
+                    return@launch
+                }
+                null
+            }
+            if (operation == null) {
+                OperationsStore.refreshAnew(accountId)
+                if (submittingOperationId == submissionId) closeWithUnknownOutcome()
+                return@launch
+            }
+            // The user started it, so it keeps the app running off screen while it runs
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                OperationsKeepAlive.follow(operation.id)
+            }
+            if (submittingOperationId != submissionId) return@launch
+            submittingOperationId = null
+            finishWithSuccessToast(
+                operation.id,
+                title = startedTitle(),
+                onCovered = ::finish,
+                onTap = { screen -> OperationsRouter.open(screen, operation.id) },
+                namesPosition = false
+            )
+        }
+    }
+
+    // The swap may be under way, so nothing here can start it again; its banner comes with the operations
+    private fun closeWithUnknownOutcome() {
+        val window = window ?: return
+        window.dismissLastNav(onCompletion = {
+            window.topViewController?.showAlert(
+                LocaleController.getString("Error"),
+                LocaleController.getString("PerpsExecutionUnknown")
+            )
+        })
+    }
+
+    private fun showRouteOrderFailure(error: Exception) {
+        submittingOperationId = null
+        view.unlockView()
+        confirmButton.isLoading = false
+        popPasscodeIfShown()
+        val code = (error as? JSWebViewBridge.ApiError)?.thrownMessage.orEmpty()
+        when {
+            POSITION_CHANGED_ERRORS.any(code::contains) -> showPositionChanged()
+
+            REVIEW_CHANGED_ERRORS.any(code::contains) -> {
+                quote = quote.copy(expiresAt = 0L)
+                refreshReview(isConfirming = true)
+            }
+
+            else -> showAlert(LocaleController.getString("Error"), futuresErrorText(code))
+        }
     }
 
     /** Signs the quote shown at confirmation, even if it has expired since. */
@@ -1387,6 +1614,7 @@ class FuturesModifyReviewVC(
         const val WARNING_ICON_SIZE = 40
         const val PAYMENT_ROW_HEIGHT = 50
         const val EXPIRY_RETRY_MS = 5_000L
+        const val DEFAULT_SLIPPAGE = 0.05
         val POSITION_CHANGED_ERRORS = setOf("PerpsPositionChanged", "PerpsPositionExists")
         val REVIEW_CHANGED_ERRORS =
             setOf(

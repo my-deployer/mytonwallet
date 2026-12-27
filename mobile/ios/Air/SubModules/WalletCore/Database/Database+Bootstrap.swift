@@ -121,11 +121,31 @@ public enum DatabaseBootstrap {
         }
     }
 
+    /// Restore the empty row created by the original schema. Only the legacy bootstrap may set its migration date.
+    static func restoreCommonRowIfMissing(db: any DatabaseWriter) async {
+        do {
+            let hasRow = try await db.read { db in
+                try Int.fetchOne(db, sql: "SELECT 1 FROM common LIMIT 1") != nil
+            }
+            guard !hasRow else { return }
+            try await db.write { db in
+                try db.execute(
+                    sql: "INSERT INTO common (id) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM common)",
+                    arguments: [SINGLETON_TABLE_ROW_ID]
+                )
+            }
+        } catch {
+            // A failed read or repair must not prevent wallet recovery
+            log.fault("failed to restore the common row during startup")
+        }
+    }
+
     @MainActor
     private static func bootstrapLegacyStorageIfNeeded(
         db: any DatabaseWriter,
         walletEvidence initialWalletEvidence: StartupWalletEvidence
     ) async throws -> StartupWalletEvidence {
+        await restoreCommonRowIfMissing(db: db)
         var walletEvidence = initialWalletEvidence
         guard walletEvidence.keychainAccountCount > 0 else {
             log.info("skipping global storage bootstrap because keychain accounts are missing")

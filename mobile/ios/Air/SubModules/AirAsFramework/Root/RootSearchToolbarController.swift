@@ -32,9 +32,6 @@ protocol RootSearchToolbarHost: AnyObject {
     var canFloatPromotions: Bool { get }
     /// The loaded root screens the floating banners cover, which keep their content clear of them
     var promotionOverlayContentControllers: [UIViewController] { get }
-    /// Whether Home is the screen in front. The floating banners stand over every root tab, and the stories of the
-    /// year open by themselves over Home only.
-    var isHomeInFrontOfPromotions: Bool { get }
     var searchToolbarVerticalEdge: UIRectEdge? { get }
     /// Whether the toolbar shows the account button where the user puts it; the split layout keeps the settings in
     /// its sidebar instead
@@ -49,8 +46,6 @@ protocol RootSearchToolbarHost: AnyObject {
 }
 
 extension RootSearchToolbarHost {
-    var isHomeInFrontOfPromotions: Bool { true }
-
     var searchToolbarVerticalEdge: UIRectEdge? {
         guard #available(iOS 27.1, *), let view = searchNavigationController?.view else { return nil }
         let isLTR = view.effectiveUserInterfaceLayoutDirection == .leftToRight
@@ -192,7 +187,6 @@ final class RootSearchToolbarController: NSObject {
     }
 
     func attach(to host: any RootSearchToolbarHost) {
-        promotionOverlay.isHomeInFront = { [weak self] in self?.host?.isHomeInFrontOfPromotions ?? true }
         guard let navigation = host.searchNavigationController else { return }
         if sharedMainNavigationController !== navigation {
             if !isMigrating { discardSearch() }

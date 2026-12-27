@@ -16,12 +16,22 @@ final class PerpsOrderState {
     private var estimateRefreshActive = false
     private var estimateRefreshGeneration = UUID()
     @PerceptionIgnored private let onRequest: (PerpsOrderRequest) -> Void
+    /// The quote asked for as coins take another margin at the price of the one before it
+    @PerceptionIgnored private var coinRequestID: UUID?
     /// What was typed before the unit was switched, and the field it became, so switching back brings back what was typed
     @PerceptionIgnored private var unitToggle: (typed: TypedAmount, converted: TradeAmountInput)?
 
     init(data: PerpsOrderDisplayData, onRequest: @escaping (PerpsOrderRequest) -> Void) {
         self.data = data
         self.onRequest = onRequest
+    }
+
+    /// Each quote of this order asks a route provider for one of its few quotes a minute
+    var paysThroughRoute: Bool {
+        guard data.input.deposit?.isRoute == true, !data.input.isMargin else { return false }
+        guard let position = data.editingPosition else { return true }
+        guard let current = decimal(position.currentCollateral), let target = decimal(data.input.amount.text) else { return false }
+        return target > current
     }
 
     var canReview: Bool {
@@ -166,7 +176,9 @@ final class PerpsOrderState {
             return true
         }
         // The review goes on with the quote it asked for
-        replace(with: data, keepingInput: false, keepsCoins: request?.action != .review)
+        // and a route is not asked for again at each price it comes with
+        let isRepeatedRoute = paysThroughRoute && request != nil && request?.id == coinRequestID
+        replace(with: data, keepingInput: false, keepsCoins: request?.action != .review && !isRepeatedRoute)
         return true
     }
 
@@ -211,14 +223,18 @@ final class PerpsOrderState {
         let amount = updated.input.amount
         keepCoinField(coins)
         // Cents that stay the same keep the quote
-        if self.data.input.amount != amount { request(.amountChanged) }
+        if self.data.input.amount != amount {
+            request(.amountChanged)
+            coinRequestID = latestRequestID
+        }
     }
 
     /// A new origin price changes the number of tokens the same spending budget buys.
     func setDepositCatalogue(_ assets: [ApiPerpsDepositAsset]) {
         guard data.depositAssets != assets else { return }
         data.depositAssets = assets
-        if data.editingPosition == nil, let selected = data.input.deposit,
+        // An increase names no price of its token unless it pays through a route
+        if let selected = data.input.deposit, data.editingPosition == nil || selected.isRoute,
            let asset = assets.first(where: { $0.tokenId == selected.tokenId }), asset.priceUsd != selected.priceUsd {
             data.input.deposit = asset
             data.availableCollateral = nil
@@ -275,6 +291,12 @@ final class PerpsOrderState {
         let amount = target.map { TradeAmountInput(text: $0) } ?? (shown == position.currentInput ? currentInput : shown)
         data.editingPosition?.currentInput = currentInput
         data.input.isMargin = toMargin
+        // A margin change takes no route, so the form picks another source
+        if toMargin, data.input.deposit?.isRoute == true {
+            data.input.deposit = nil
+            data.input.funding = .bridge
+            hasChosenFunding = false
+        }
         data.input.leverage = position.currentLeverage
         data.input.amount = amount
         data.input.intent = amount == currentInput ? .current : .amount
@@ -371,7 +393,12 @@ final class PerpsOrderState {
 
     /// Wallet tokens the order can pay with: Arbitrum USDC over the bridge, and the tokens a Near Intents swap deposits
     var fundingTokenIds: Set<String> {
-        Set([PerpsSDKAdapter.usdc.tokenId] + data.depositAssets.compactMap { PerpsSDKAdapter.walletToken($0)?.tokenId })
+        Set([PerpsSDKAdapter.usdc.tokenId] + offeredAssets.compactMap { PerpsSDKAdapter.walletToken($0)?.tokenId })
+    }
+
+    /// A token that pays through a route pays for an open or an increase, and for no change of the margin
+    private var offeredAssets: [ApiPerpsDepositAsset] {
+        data.input.isMargin ? data.depositAssets.filter { !$0.isRoute } : data.depositAssets
     }
 
     /// Pays with a source nobody picked: the Futures balance, Arbitrum USDC or a deposit token, on both tabs of an edit.
@@ -394,7 +421,7 @@ final class PerpsOrderState {
     }
 
     private func depositAsset(for tokenId: String) -> ApiPerpsDepositAsset? {
-        data.depositAssets.first { PerpsSDKAdapter.walletToken($0)?.tokenId == tokenId }
+        offeredAssets.first { PerpsSDKAdapter.walletToken($0)?.tokenId == tokenId }
     }
 
     func selectDeposit(_ asset: ApiPerpsDepositAsset) {

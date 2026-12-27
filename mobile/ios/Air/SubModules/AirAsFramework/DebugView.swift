@@ -69,6 +69,7 @@ struct DebugView: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    @State private var showsLogExportConfirmation = false
     @State private var showsClearCachesConfirmation = false
     @State private var isClearingCaches = false
     @State private var showsDeleteWalletsConfirmation = false
@@ -112,12 +113,19 @@ struct DebugView: View {
     @ViewBuilder
     private var publicSections: some View {
         Section {
-            Button("Share logs") {
-                log.info("Share logs requested")
-                Task { await onLogExport() }
+            Button(lang("$agent_support_logs_share")) {
+                showsLogExportConfirmation = true
             }
         } header: {
             Text("Logs")
+        }
+        .alert(lang("Export Logs"), isPresented: $showsLogExportConfirmation) {
+            Button(lang("Cancel"), role: .cancel) {}
+            Button(lang("$agent_support_logs_share")) {
+                Task { await onLogExport() }
+            }
+        } message: {
+            Text(lang("$agent_support_logs_explanation"))
         }
 
         if let recoveryDiagnostics {
@@ -430,13 +438,17 @@ struct DebugView: View {
         }
     }
 
-    func onLogExport() async {
+    @MainActor private func onLogExport() async {
+        guard AirLauncher.isAppUnlocked else { return }
+        log.info("Share logs requested")
         do {
-            let logs = try await SupportDiagnostics.prepareLogsExportFile()
-            await MainActor.run {
-                let vc = UIActivityViewController(activityItems: [logs], applicationActivities: nil)
-                topViewController()?.presentActivityViewController(vc)
+            let logs = try await SupportDiagnostics.prepareLogsExportFile(includeAccountDetails: true)
+            guard AirLauncher.isAppUnlocked else {
+                try? FileManager.default.removeItem(at: logs)
+                return
             }
+            let vc = UIActivityViewController(activityItems: [logs], applicationActivities: nil)
+            topViewController()?.presentActivityViewController(vc)
         } catch {
             Log.shared.error("failed to share logs \(error, .public)")
         }

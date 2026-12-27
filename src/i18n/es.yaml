@@ -2724,7 +2724,7 @@ Play: Reproducir
 Pause: Pausa
 "$agent_support_attach": "Adjuntar foto o vídeo"
 "$agent_support_logs_requested": "Soporte ha solicitado los registros de la app"
-"$agent_support_logs_explanation": "Los registros contienen información de la app y del dispositivo, identificadores de cuentas y actividad en la app. Nunca contienen tu frase de recuperación ni tus claves."
+"$agent_support_logs_explanation": "Los registros pueden incluir las direcciones completas de todas tus billeteras, los dominios vinculados, tu dirección de MFA de Telegram y tu ID, nombre y nombre de usuario de Telegram. También incluyen datos de la app y del dispositivo, los ID de las cuentas y la actividad en la app. Nunca incluyen tu frase de recuperación ni tus claves privadas."
 "$agent_support_logs_share": "Compartir registros"
 "$agent_support_logs_shared": "Registros compartidos"
 "$agent_support_logs_file": "Archivo de registros"
@@ -2998,3 +2998,6 @@ $import_discovery_incomplete: "Estas redes no respondieron durante la importaci�
 push_year_recap_title: "Tu %year% en resumen"
 push_year_recap_body: "Intercambios, transferencias, staking y más."
 "PerpsOrderNotSigned": "La orden no se firmó porque sus datos no superaron la verificación. No se envió nada."
+
+Wallet Recovery: "Recuperar monederos"
+$wallet_selection_unavailable: "No se pudo determinar qué monedero estaba seleccionado. Vuelve a intentarlo o abre «Recuperar monederos»."

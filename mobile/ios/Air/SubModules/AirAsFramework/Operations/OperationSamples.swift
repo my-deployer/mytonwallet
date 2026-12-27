@@ -301,6 +301,16 @@ private let SAMPLE_CLOSE_PROFIT = "12.4"
             object["route"] = route
             object["hops"] = hops
         }
+        if let routeOrder = operation.futuresRouteOrder,
+           let from = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(routeOrder.from)),
+           let to = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(routeOrder.to)),
+           let order = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(routeOrder.order)) {
+            var route: [String: Any] = ["from": from, "to": to, "fromAmount": routeOrder.fromAmount]
+            route["toAmount"] = routeOrder.toAmount
+            route["receivedAmount"] = routeOrder.receivedAmount
+            object["route"] = route
+            object["order"] = order
+        }
         return object
     }
 

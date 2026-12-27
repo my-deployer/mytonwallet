@@ -8,17 +8,20 @@ final class StartupFailureVC: WViewController {
     private let log = Log("StartupFailureVC")
     private let failure: StartupFailure
     private let onRetry: () -> Void
+    private let allowsWalletRecovery: Bool
 
     private let iconView = UIImageView(image: UIImage(systemName: "exclamationmark.triangle.fill"))
     private let titleLabel = UILabel()
     private let messageLabel = UILabel()
     private let detailsLabel = UILabel()
     private let retryButton = WButton(style: .primary)
+    private let recoveryButton = WButton(style: .secondary)
     private let moreDetailsButton = WButton(style: .clearBackground)
     private let exportLogsButton = WButton(style: .secondary)
     private let supportButton = WButton(style: .clearBackground)
 
-    init(failure: StartupFailure, onRetry: @escaping () -> Void) {
+    init(failure: StartupFailure, onRetry: @escaping () -> Void, allowsWalletRecovery: Bool = false) {
+        self.allowsWalletRecovery = allowsWalletRecovery
         self.failure = failure
         self.onRetry = onRetry
         super.init(nibName: nil, bundle: nil)
@@ -59,7 +62,7 @@ final class StartupFailureVC: WViewController {
         detailsLabel.text = "Code: \(failure.technicalCode)"
 
         retryButton.translatesAutoresizingMaskIntoConstraints = false
-        retryButton.setTitle(lang("Try Again"), for: .normal)
+        retryButton.setTitle(allowsWalletRecovery ? lang("Retry") : lang("Try Again"), for: .normal)
         retryButton.addTarget(self, action: #selector(onRetryPressed), for: .touchUpInside)
 
         moreDetailsButton.translatesAutoresizingMaskIntoConstraints = false
@@ -85,7 +88,15 @@ final class StartupFailureVC: WViewController {
         stack.alignment = .fill
         stack.spacing = 16
 
-        var actionViews: [UIView] = [retryButton, moreDetailsButton, exportLogsButton]
+        var actionViews: [UIView] = [retryButton]
+        if allowsWalletRecovery {
+            recoveryButton.translatesAutoresizingMaskIntoConstraints = false
+            recoveryButton.setTitle(lang("Wallet Recovery"), for: .normal)
+            recoveryButton.addTarget(self, action: #selector(onRecoveryPressed), for: .touchUpInside)
+            actionViews.append(recoveryButton)
+        } else {
+            actionViews.append(contentsOf: [moreDetailsButton, exportLogsButton])
+        }
         if ConfigStore.shared.config?.supportAccountsCount ?? 1 > 0 {
             actionViews.append(supportButton)
         }
@@ -114,9 +125,16 @@ final class StartupFailureVC: WViewController {
     }
 
     @objc private func onRetryPressed() {
+        guard !allowsWalletRecovery || AirLauncher.isAppUnlocked else { return }
+        recoveryButton.isEnabled = false
         retryButton.isEnabled = false
         retryButton.showLoading = true
         onRetry()
+    }
+
+    @objc private func onRecoveryPressed() {
+        guard AirLauncher.isAppUnlocked else { return }
+        present(WNavigationController(rootViewController: WalletSelectionRecoveryVC()), animated: true)
     }
 
     @objc private func onMoreDetailsPressed() {
@@ -153,6 +171,7 @@ final class StartupFailureVC: WViewController {
     }
 
     @objc private func onSupportPressed() {
+        guard !allowsWalletRecovery || AirLauncher.isAppUnlocked else { return }
         UIApplication.shared.open(SupportDiagnostics.supportURL, options: [:]) { [weak self] didOpen in
             guard !didOpen else { return }
             Task { @MainActor in

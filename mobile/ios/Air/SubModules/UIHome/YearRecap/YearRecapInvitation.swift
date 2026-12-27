@@ -26,7 +26,9 @@ private var today: Date {
     #endif
 }
 
-private func yearRecapBannerId(_ year: Int) -> String { "year-recap-\(year)" }
+/// The id of the banner that invites to the stories. Once the user closes the banner, the wallet keeps the id with the banners it has
+/// closed, and has no year to look back on from then on.
+private func yearRecapBannerId(_ year: Int) -> String { "year-recap-banner-\(year)" }
 
 func yearRecapBanner(for recap: ApiYearRecap) -> ApiPromotion {
     ApiPromotion(
@@ -40,18 +42,19 @@ func yearRecapBanner(for recap: ApiYearRecap) -> ApiPromotion {
 }
 
 extension AccountContext {
-    /// The year this wallet may ask for a recap of now. A wallet whose recap has been shown or turned down asks no more: the id of the
-    /// recap's banner is kept with the banners the wallet has closed.
+    /// The year this wallet may ask for a recap of now. A wallet whose user has closed the recap's banner asks no more: the id of the
+    /// banner is kept with the banners the wallet has closed.
     @MainActor var yearRecapYear: Int? {
         guard let year = YearRecapStore.shared.year, account.network == .mainnet,
               !settings.dismissedHomeBannerIds.contains(yearRecapBannerId(year)) else { return nil }
         return year
     }
 
-    /// The recap of an account that has one to show: a wallet without swaps and transfers this year is not invited. It stays through
-    /// its one show, which begins after the wallet is noted as shown.
+    /// The recap of an account that its banner invites to: a wallet without swaps and transfers this year is not invited, and one whose
+    /// user has closed the banner has no year to look back on any more. A wallet that has seen its stories keeps its recap for another
+    /// look.
     @MainActor var yearRecap: YearRecapStore.Entry? {
-        guard let entry = YearRecapStore.shared.entry(of: account),
+        guard yearRecapYear != nil, let entry = YearRecapStore.shared.entry(of: account),
               entry.recap.swapCount + entry.recap.sentCount + entry.recap.receivedCount > 0 else { return nil }
         return entry
     }
@@ -64,17 +67,5 @@ extension AccountContext {
     @MainActor public func settleYearRecap() async {
         guard isCurrent, yearRecapYear != nil else { return }
         await YearRecapStore.shared.load(AccountContext(source: .accountId(accountId)))
-    }
-
-    /// Asks for the recap at once: the backend's push says it is counted
-    @MainActor public func hurryYearRecap() async {
-        YearRecapStore.shared.hurry(accountId)
-        await settleYearRecap()
-    }
-
-    /// Notes for good that the wallet's recap has been shown or turned down, so that it is neither asked for nor shown again
-    @MainActor func closeYearRecapForGood() {
-        guard let year = YearRecapStore.shared.year else { return }
-        settings.dismissHomeBanner(id: yearRecapBannerId(year))
     }
 }

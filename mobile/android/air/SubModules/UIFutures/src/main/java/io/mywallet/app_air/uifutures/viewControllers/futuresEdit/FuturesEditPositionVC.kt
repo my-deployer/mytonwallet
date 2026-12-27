@@ -96,15 +96,13 @@ class FuturesEditPositionVC(
 
             WalletEvent.PerpsUpdated -> {
                 val assetId = model.position.asset?.id ?: return
-                PerpsStore.snapshotFor(displayedAccount.accountId)?.openPositions
+                val isOutdated = PerpsStore.snapshotFor(displayedAccount.accountId)?.openPositions
                     ?.firstOrNull { it.assetId == assetId }
-                    ?.let {
-                        model.refreshPosition(it)
-                    }
+                    ?.let(model::refreshPosition) == true
                 // The Futures balance comes with the positions
                 followBalances()
                 updatePriceSubtitle()
-                refreshEstimate()
+                if (isOutdated) restartEstimate() else refreshEstimate()
                 amountView.render()
             }
 
@@ -143,9 +141,7 @@ class FuturesEditPositionVC(
 
     override fun refreshFunding() = scheduleEstimate()
 
-    override fun refreshBlockedFunding() {
-        if (model.estimate?.funding != null || model.hasDepositShortfall) scheduleEstimate()
-    }
+    override fun refreshBlockedFunding() = refreshHeldEstimate()
 
     override fun scheduleEstimate() {
         // Every quote takes the current price of the coins. The review keeps the money the form shows.
@@ -164,13 +160,16 @@ class FuturesEditPositionVC(
                 return
             }
         }
+        val revision = model.positionRevision
         estimate {
-            model.setEstimate(draft, previewFuturesQuote(displayedAccount.accountId, draft))
+            val result = previewFuturesQuote(displayedAccount.accountId, draft)
+            model.setEstimate(draft, result, revision)
         }
     }
 
     override fun reviewRequest(): ReviewRequest {
         val draft = model.draft
+        val revision = model.positionRevision
         val preview = model.currentEstimate
         return ReviewRequest(draft) { result ->
             val reviewed = result.quote
@@ -182,7 +181,7 @@ class FuturesEditPositionVC(
             if (draft.marginTarget == true && changed) {
                 model.setEstimate(draft, FuturesQuoteResult(null, "PerpsPositionChanged"))
             } else {
-                model.setEstimate(draft, result)
+                model.setEstimate(draft, result, revision)
             }
         }
     }

@@ -36,7 +36,6 @@ import io.mywallet.app_air.uicomponents.helpers.AnimationSuspension
 import io.mywallet.app_air.uicomponents.helpers.CubicBezierInterpolator
 import io.mywallet.app_air.uicomponents.helpers.DirectionalTouchHandler
 import io.mywallet.app_air.uicomponents.helpers.HomeToolbarActions
-import io.mywallet.app_air.uicomponents.helpers.PopupHelpers
 import io.mywallet.app_air.uicomponents.helpers.RevealUpdates
 import io.mywallet.app_air.uicomponents.helpers.ToastHelper
 import io.mywallet.app_air.uicomponents.widgets.WCell
@@ -97,9 +96,6 @@ import io.mywallet.uihome.tabs.BaseTabsVC
 import io.mywallet.uihome.tabs.PhoneTabsVC
 import io.mywallet.uihome.tabs.views.HomeSearchField
 import io.mywallet.uihome.walletsTabs.WalletsTabsVC
-import io.mywallet.uihome.yearRecap.YearRecapStore
-import io.mywallet.uihome.yearRecap.yearRecap
-import io.mywallet.uihome.yearRecap.yearRecapYear
 import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.absoluteValue
@@ -115,9 +111,6 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
     WProtectedView,
     ISortableView {
     companion object {
-        /** In milliseconds. How often a counted recap looks whether its stories can open by themselves by now. */
-        private const val YEAR_RECAP_SELF_OPENING_CHECK_PERIOD = 500L
-
         private const val TOP_TABS_CARD_OFFSET = 7
         private const val WIDE_HOME_TOP_GAP_REDUCTION = 10
 
@@ -266,41 +259,6 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
             },
             onDismiss = { promotion -> homeVM.dismissInfoBanner(accountId, promotion.id) }
         )
-        openYearRecapBySelf()
-    }
-
-    private val retryYearRecapSelfOpening = Runnable { openYearRecapBySelf() }
-
-    /**
-     * A counted recap opens its stories by itself, once since the launch: with its wallet on the screen, the app
-     * unlocked and in front, and nothing over Home, a menu and the search included. Until then it is looked at again, as nothing
-     * tells when the app is unlocked or what stood over Home is gone. Its banner is there for a tap all the while.
-     */
-    private fun openYearRecapBySelf() {
-        view.removeCallbacks(retryYearRecapSelfOpening)
-        if (mode != MScreenMode.Default) return
-        val account = AccountStore.accountById(AccountStore.activeAccountId) ?: return
-        val accountId = account.accountId
-        if (account.yearRecapYear == null || account.yearRecap == null ||
-            YearRecapStore.hasSelfOpened(accountId)
-        ) {
-            return
-        }
-        val window = window
-        val tabs = navigationController?.tabBarController as? BaseTabsVC
-        // A window of the system over the app's, such as the scanner's dialog, takes the focus from it
-        if (window == null || isDisappeared || !YearRecapStore.isAppInForeground ||
-            WalletContextManager.delegate?.get()?.isAppUnlocked() != true ||
-            window.navigationControllers.size > 1 || PopupHelpers.isPopupShown ||
-            tabs?.isSearchOverTabs == true || !window.hasWindowFocus()
-        ) {
-            view.postDelayed(retryYearRecapSelfOpening, YEAR_RECAP_SELF_OPENING_CHECK_PERIOD)
-            return
-        }
-        if (!YearRecapStore.takeSelfOpening(accountId)) return
-        val source = allActivityListViews.firstOrNull { it.showingAccountId == accountId }
-            ?.makeInfoBannerStoriesSource()
-        openYearRecap(window, account, source)
     }
 
     fun setInfoBanners(
@@ -354,13 +312,14 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
     override fun onInfoBannerDismiss(accountId: String, promotion: ApiPromotion) {
         val banners = infoBannersByAccount[accountId] ?: return
         if (banners.promotions.firstOrNull()?.id != promotion.id) return
+        // Goes first: the recap's capsule comes in as its banner leaves, once the banner counts as closed
+        banners.onDismiss(promotion)
         setInfoBanners(
             accountId,
             banners.promotions.filter { it.id != promotion.id },
             banners.onAction,
             banners.onDismiss
         )
-        banners.onDismiss(promotion)
     }
 
     private val homeVM by lazy {
@@ -529,6 +488,9 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
             onScrollDetected = { isVertical ->
                 phoneHeaderView.releaseCardPress(cancelled = true)
                 if (isVertical) {
+                    if (phoneHeaderView.mode == HomeHeaderView.Mode.Collapsed) {
+                        phoneHeaderView.cancelTouch()
+                    }
                     moveHeaderViewToCell()
                 } else {
                     phoneHeaderView.beginHorizontalScroll()
@@ -547,9 +509,10 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
             private var isPassingToDirectionalTouchHandler = false
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
                 if (ev.action == MotionEvent.ACTION_DOWN) {
+                    val canSwipeHeader = phoneHeaderView.mode == HomeHeaderView.Mode.Expanded ||
+                        (!isWideHome && phoneHeaderView.canSwipeCollapsed)
                     isPassingToDirectionalTouchHandler =
-                        phoneHeaderView.mode == HomeHeaderView.Mode.Expanded &&
-                        ev.y < activityListViewHeaderHeight()
+                        canSwipeHeader && ev.y < activityListViewHeaderHeight()
                     if (!isPassingToDirectionalTouchHandler) {
                         if (phoneHeaderView.mode ==
                             HomeHeaderView.Mode.Expanded
@@ -1111,7 +1074,6 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
     override fun onDestroy() {
         super.onDestroy()
         isSwipingBetweenWallets = false
-        view.removeCallbacks(retryYearRecapSelfOpening)
         topOverlayHeightAnimator?.cancel()
         wideActionBarSpaceAnimator?.cancel()
         initialContentRenderCallback = null
@@ -1539,7 +1501,8 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
                 }
                 ).apply {
                 if (!isSwipingBetweenWallets && isVisible) hideOffscreenPage(this)
-                if (prevView == null || alpha == 0f) instantScrollToTop()
+                // The expanded card would cover a list that a later swipe shows scrolled
+                if (prevView == null || !isVisible) instantScrollToTop()
             }
         currentActivityListView =
             (
@@ -1568,7 +1531,7 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
             }
             ).apply {
             if (!isSwipingBetweenWallets && isVisible) hideOffscreenPage(this)
-            if (nextView == null || alpha == 0f) instantScrollToTop()
+            if (nextView == null || !isVisible) instantScrollToTop()
         }
     }
 

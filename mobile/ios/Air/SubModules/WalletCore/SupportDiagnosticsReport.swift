@@ -15,7 +15,7 @@ struct SupportDiagnosticsReport: Encodable {
     let walletRecovery: WalletRecoveryDiagnostics?
 
     @MainActor
-    static func collect() async -> SupportDiagnosticsReport {
+    static func collect(includeAccountDetails: Bool) async -> SupportDiagnosticsReport {
         let generatedAt = Date()
         let accountsById: [String: MAccount] = AccountStore.accountsById
         let currentAccountId = AccountStore.accountId
@@ -57,6 +57,7 @@ struct SupportDiagnosticsReport: Encodable {
         }
         let accountSummaries = makeAccountSummaries(
             accountsById: accountsById,
+            includeAccountDetails: includeAccountDetails && currentAccountId != nil,
             currentAccountId: currentAccountId,
             orderedAccountIds: orderedAccountIds,
             keychainInspection: keychainInspection,
@@ -180,6 +181,9 @@ extension SupportDiagnosticsReport {
         let id: String
         let type: String?
         let chains: [String]
+        let addressByChain: [String: String]?
+        let domainByChain: [String: String]?
+        let mfaByChain: [String: MfaInfo]?
         let isMfaEnabled: Bool?
         let isTemporary: Bool?
         let isCurrent: Bool
@@ -189,6 +193,20 @@ extension SupportDiagnosticsReport {
         let legacySecretState: String
         let enclaveSecretState: String
         let health: HealthInfo
+    }
+
+    struct MfaInfo: Encodable {
+        let address: String
+        let telegramUserId: String?
+        let telegramName: String?
+        let telegramUsername: String?
+
+        init(_ mfa: AccountMfa) {
+            address = mfa.address
+            telegramUserId = mfa.user?.id
+            telegramName = mfa.user?.name
+            telegramUsername = mfa.user?.username
+        }
     }
 
     struct HealthInfo: Encodable {
@@ -377,7 +395,7 @@ private extension SupportDiagnosticsReport {
                 keychainCurrentAccountId: KeychainStorageProvider.get(key: "currentAccountId").1,
                 baseCurrency: KeychainStorageProvider.get(key: "baseCurrency").1,
                 keychainKeys: Set(KeychainStorageProvider.keys().map(WalletKeychainDiagnosticKey.sdkLabel(for:))).sorted(),
-                keychainGroupMigration: KeychainHelper.walletAccessGroupMigrationReport,
+                keychainGroupMigration: KeychainHelper.walletAccessGroupMigrationReport?.forDiagnostics,
                 databaseFileExists: fileManager.fileExists(atPath: databasePath),
                 databaseSizeBytes: databaseSize
             ),
@@ -447,6 +465,7 @@ private extension SupportDiagnosticsReport {
 
     static func makeAccountSummaries(
         accountsById: [String: MAccount],
+        includeAccountDetails: Bool,
         currentAccountId: String?,
         orderedAccountIds: [String],
         keychainInspection: KeychainAccountsInspection,
@@ -488,10 +507,14 @@ private extension SupportDiagnosticsReport {
                 issues.append("missingEnclaveSecret")
             }
 
+            let chainDetails = includeAccountDetails ? account?.byChain : nil
             return AccountInfo(
                 id: accountId,
                 type: account?.type.rawValue,
                 chains: account?.byChain.keys.sorted() ?? [],
+                addressByChain: chainDetails?.mapValues(\.address),
+                domainByChain: chainDetails?.compactMapValues(\.domain),
+                mfaByChain: chainDetails?.compactMapValues { $0.mfa.map(MfaInfo.init) },
                 isMfaEnabled: account.map { $0.byChain.values.contains { $0.mfa != nil } },
                 isTemporary: account?.isTemporary,
                 isCurrent: currentAccountId == accountId,

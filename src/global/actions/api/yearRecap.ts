@@ -15,8 +15,8 @@ const FIRST_DELAY = 5000;
 const FAILURE_DELAY = 5000;
 const DELAY_GROWTH = 4;
 const LONGEST_DELAY = 10 * 60 * 1000;
-/** The shortest wait before a recap that is being counted is asked about again */
-const SHORTEST_PENDING_DELAY = 10 * 1000;
+/** The shortest wait before a recap that is being counted is asked about again. The backend counts one in seconds. */
+const SHORTEST_PENDING_DELAY = 5 * 1000;
 
 const loadingAccountIds = new Set<string>();
 /**

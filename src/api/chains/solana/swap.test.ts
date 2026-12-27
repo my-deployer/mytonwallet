@@ -40,6 +40,7 @@ jest.mock('./transfer', () => ({
 }));
 
 jest.mock('./util/programParsers', () => ({
+  hasHiddenAccountChanges: jest.fn(() => Promise.resolve(false)),
   parseTokenOperation: jest.fn(),
 }));
 

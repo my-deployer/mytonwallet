@@ -110,10 +110,12 @@ public class AirLauncher {
         do {
             launchPreparation = try await DatabaseBootstrap.prepare()
         } catch {
+            await migrationTelemetry?.resolveScan(with: nil)
             StartupTrace.endInterval("airLauncher.soarIntoAir", details: "result=failed.bootstrap")
             await presentStartupFailure(error, phase: .databaseBootstrap)
             return
         }
+        await migrationTelemetry?.resolveScan(with: launchPreparation.walletEvidence)
         let db = launchPreparation.db
         self.db = db
         WalletCore.db = db
@@ -134,7 +136,8 @@ public class AirLauncher {
         }
         StartupTrace.mark("airLauncher.walletCoreData.minimal.end")
 
-        if isFirstLaunch && AccountStore.accountsById.isEmpty && launchPreparation.shouldDeletePreviousInstallAccountsOnFirstLaunch {
+        if isFirstLaunch, !AccountStore.needsStartupSelectionRetry, AccountStore.accountsById.isEmpty,
+           launchPreparation.shouldDeletePreviousInstallAccountsOnFirstLaunch {
             log.info("Deleting accounts from previous install")
             KeychainHelper.deleteAccountsFromPreviousInstall()
         }
@@ -164,14 +167,41 @@ public class AirLauncher {
         StartupTrace.endInterval("airLauncher.soarIntoAir")
     }
 
-    private static func migrateWalletKeychain() async throws {
-        // While locked, a search can come back empty for records that exist, and nothing can tell them apart.
-        guard UIApplication.shared.isProtectedDataAvailable else {
-            throw WalletKeychainMigrationError.keychainLocked
+    private static let migrationTelemetry = MigrationTelemetry.shared.map { telemetry in
+        NotificationCenter.default.addObserver(
+            forName: WalletKeychainMigration.reportDidChangeNotification, object: nil, queue: nil
+        ) { notification in
+            guard let report = notification.object as? WalletKeychainMigrationReport else { return }
+            Task { await telemetry.biometricChanged(report) }
         }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil
+        ) { _ in
+            Task { await telemetry.active() }
+        }
+        return telemetry
+    }
+
+    private static func migrateWalletKeychain() async throws {
+        let isAvailable = UIApplication.shared.isProtectedDataAvailable
+        let telemetry = migrationTelemetry
         StartupTrace.mark("airLauncher.keychainMigration.begin")
         let report = try await Task.detached(priority: .userInitiated) {
-            try KeychainHelper.migrateToWalletAccessGroup()
+            let attempt = await telemetry?.begin()
+            do {
+                // While locked a search can come back empty for records that exist.
+                guard isAvailable else { throw WalletKeychainMigrationError.keychainLocked }
+                let report = try KeychainHelper.migrateToWalletAccessGroup()
+                if let attempt {
+                    await telemetry?.scanned(report, for: attempt)
+                }
+                return report
+            } catch {
+                if let attempt {
+                    await telemetry?.finish(attempt, with: .failure(error))
+                }
+                throw error
+            }
         }.value
         StartupTrace.mark("airLauncher.keychainMigration.end", details: "state=\(report?.state.rawValue ?? "skipped")")
     }
@@ -214,6 +244,7 @@ public class AirLauncher {
         }
         StartupTrace.mark("airLauncher.walletCoreData.start.end")
         hasStartedWalletCore = true
+        Task { await migrationTelemetry?.didInitialize() }
         if let pendingPushToken {
             AccountStore.didRegisterForPushNotifications(userToken: pendingPushToken)
             self.pendingPushToken = nil

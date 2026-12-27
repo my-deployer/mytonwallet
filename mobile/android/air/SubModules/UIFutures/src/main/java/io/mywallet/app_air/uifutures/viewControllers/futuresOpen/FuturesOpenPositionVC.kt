@@ -113,14 +113,17 @@ class FuturesOpenPositionVC(
             // A streamed price moves only the shown price; the estimate follows its own refreshes
             WalletEvent.PerpsPricesUpdated -> {
                 val asset = PerpsStore.assetsById[model.asset.id]
-                if (asset == null || asset == model.asset) return
+                if (asset == null || asset == model.asset || holdsRoutePrice) return
                 model.asset = asset
                 updatePriceSubtitle()
                 amountView.render()
+                if (model.isPaidThroughRoute && model.isCoinAmount) refreshEstimate()
             }
 
             WalletEvent.PerpsUpdated -> {
-                PerpsStore.assetsById[model.asset.id]?.let { model.asset = it }
+                if (!holdsRoutePrice) {
+                    PerpsStore.assetsById[model.asset.id]?.let { model.asset = it }
+                }
                 updatePriceSubtitle()
                 refreshMissingFunding()
                 refreshEstimate()
@@ -143,11 +146,7 @@ class FuturesOpenPositionVC(
 
     override fun refreshBlockedFunding() {
         refreshEmptyFunding()
-        if (model.estimate?.funding != null || model.hasDepositShortfall) {
-            scheduleEstimate()
-        } else {
-            amountView.render()
-        }
+        refreshHeldEstimate()
     }
 
     override fun scheduleEstimate() {

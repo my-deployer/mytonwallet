@@ -7,8 +7,9 @@ import { getIsSwipeToCloseDisabled } from '../util/modalSwipeManager';
 import { pause } from '../util/schedulers';
 import { getTabShift, moveTab } from '../util/tabReorder';
 import { waitForCondition } from '../../tests/util/async';
-import useTabReorder, { TAB_HOLD_DURATION_MS } from './useTabReorder';
+import useTabReorder, { TAB_HOLD_DURATION_MS, TAB_RELEASE_GRACE_MS } from './useTabReorder';
 
+const LIFT_WAIT_MS = TAB_HOLD_DURATION_MS + TAB_RELEASE_GRACE_MS + 50;
 const TAB_HEIGHT_PX = 48;
 const ORDER: NavigationTab[] = ['wallet', 'market', 'agent', 'explore', 'settings'];
 
@@ -16,6 +17,14 @@ const CHAIN_ORDER = ['bitcoin', 'ethereum', 'ton', 'tron', 'bnb'];
 const CHAIN_TAB_WIDTHS_PX = [60, 100, 40, 80, 70];
 const TAB_GAP_PX = 4;
 const BAR_WIDTH_PX = 200;
+
+// The bar captures the pointer as it lifts a tab, and renders the lifted tab next
+async function waitForLift() {
+  const { calls } = jest.mocked(Element.prototype.setPointerCapture).mock;
+  const count = calls.length;
+  await waitForCondition(() => calls.length > count, { timeout: 5000 });
+  await pause(50);
+}
 
 describe('useTabReorder', () => {
   let root: HTMLDivElement;
@@ -118,7 +127,7 @@ describe('useTabReorder', () => {
     const market = getTab('market');
     const bar = market.parentElement!;
     await dispatchPointer(market, 'pointerdown', 60);
-    await pause(TAB_HOLD_DURATION_MS + 50);
+    await waitForLift();
     const count = renders.length;
 
     await dispatchPointer(market, 'pointermove', 70);
@@ -137,7 +146,7 @@ describe('useTabReorder', () => {
   it('lifts a tab held still, makes room as it is dragged and saves the order without opening it', async () => {
     const market = getTab('market');
     await dispatchPointer(market, 'pointerdown', 60);
-    await pause(TAB_HOLD_DURATION_MS + 50);
+    await waitForLift();
     await dispatchPointer(market, 'pointermove', 161);
 
     expect(getShifts()).toEqual([0, 101, -TAB_HEIGHT_PX, -TAB_HEIGHT_PX, 0]);
@@ -159,11 +168,27 @@ describe('useTabReorder', () => {
     expect(onOpen).toHaveBeenCalledWith('wallet');
   });
 
+  it('opens a tab tapped while the page is frozen past the hold', async () => {
+    const market = getTab('market');
+    dispatchPointerNow(market, 'pointerdown', 60);
+    window.setTimeout(() => {
+      dispatchPointerNow(market, 'pointerup', 60);
+      market.click();
+    }, TAB_HOLD_DURATION_MS + 5);
+    // Both timers are due when the page wakes up, and the one of the hold runs first
+    const wakeUpAt = performance.now() + TAB_HOLD_DURATION_MS + 100;
+    while (performance.now() < wakeUpAt);
+    await pause(LIFT_WAIT_MS);
+
+    expect(onOpen).toHaveBeenCalledWith('market');
+    expect(renders.some(({ isDragging }) => isDragging)).toBe(false);
+  });
+
   // What follows the tabs, such as the highlight of the active one, eases along from the render that drops the tab
   it('eases the tabs back from the drop of a tab in its own place, not of one in another place', async () => {
     const market = getTab('market');
     await dispatchPointer(market, 'pointerdown', 60);
-    await pause(TAB_HOLD_DURATION_MS + 50);
+    await waitForLift();
     await dispatchPointer(market, 'pointermove', 80);
     await dispatchPointer(market, 'pointerup', 80);
     await pause(100);
@@ -175,7 +200,7 @@ describe('useTabReorder', () => {
 
     renders = [];
     await dispatchPointer(market, 'pointerdown', 60);
-    await pause(TAB_HOLD_DURATION_MS + 50);
+    await waitForLift();
     await dispatchPointer(market, 'pointermove', 161);
     await dispatchPointer(market, 'pointerup', 161);
     await pause(100);
@@ -200,7 +225,7 @@ describe('useTabReorder', () => {
   it('takes a tab to the first place however far the pointer goes', async () => {
     const settings = getTab('settings');
     await dispatchPointer(settings, 'pointerdown', 200);
-    await pause(TAB_HOLD_DURATION_MS + 50);
+    await waitForLift();
     await dispatchPointer(settings, 'pointermove', -800);
     await dispatchPointer(settings, 'pointerup', -800);
 
@@ -210,7 +235,7 @@ describe('useTabReorder', () => {
   it('leaves every tab in place for a pointer moving on with no button pressed after the drop', async () => {
     const market = getTab('market');
     await dispatchPointer(market, 'pointerdown', 60);
-    await pause(TAB_HOLD_DURATION_MS + 50);
+    await waitForLift();
     await dispatchPointer(market, 'pointermove', 161);
     // The mouse moves on before the bar renders the drop, when the tab taking the dropped one's place has its index
     dispatchPointerNow(market, 'pointerup', 161);
@@ -225,7 +250,7 @@ describe('useTabReorder', () => {
   it('drops a tab whose release the bar did not see once the pointer moves with no button pressed', async () => {
     const market = getTab('market');
     await dispatchPointer(market, 'pointerdown', 60);
-    await pause(TAB_HOLD_DURATION_MS + 50);
+    await waitForLift();
     await dispatchPointer(market, 'pointermove', 161);
     await dispatchPointer(market, 'pointermove', 200, false);
     await dispatchPointer(market, 'pointermove', 10, false);
@@ -237,7 +262,7 @@ describe('useTabReorder', () => {
   it('cancels the pending drop frame when the bar unmounts', async () => {
     const market = getTab('market');
     await dispatchPointer(market, 'pointerdown', 60);
-    await pause(TAB_HOLD_DURATION_MS + 50);
+    await waitForLift();
 
     const cancelFrame = jest.spyOn(window, 'cancelAnimationFrame');
     dispatchPointerNow(market, 'pointerup', 60);
@@ -252,7 +277,7 @@ describe('useTabReorder', () => {
     const market = getTab('market');
     await dispatchPointer(market, 'pointerdown', 60);
     market.remove();
-    await pause(TAB_HOLD_DURATION_MS + 50);
+    await pause(LIFT_WAIT_MS);
 
     expect(Element.prototype.setPointerCapture).not.toHaveBeenCalled();
     expect(getIsSwipeToCloseDisabled()).toBe(false);
@@ -262,7 +287,7 @@ describe('useTabReorder', () => {
     const market = getTab('market');
     await dispatchPointer(market, 'pointerdown', 60);
     root.querySelector('div')!.dispatchEvent(new MouseEvent('mouseleave'));
-    await pause(TAB_HOLD_DURATION_MS + 50);
+    await pause(LIFT_WAIT_MS);
     await dispatchPointer(market, 'pointermove', 161);
 
     expect(Element.prototype.setPointerCapture).not.toHaveBeenCalled();
@@ -275,7 +300,7 @@ describe('useTabReorder', () => {
     });
     const market = getTab('market');
     await dispatchPointer(market, 'pointerdown', 60);
-    await pause(TAB_HOLD_DURATION_MS + 50);
+    await pause(LIFT_WAIT_MS);
     await dispatchPointer(market, 'pointermove', 161);
 
     expect(getShifts()).toEqual([0, 0, 0, 0, 0]);
@@ -286,7 +311,7 @@ describe('useTabReorder', () => {
     const wallet = getTab('wallet');
     await dispatchPointer(wallet, 'pointerdown', 10);
     await dispatchPointer(wallet, 'pointermove', 20);
-    await pause(TAB_HOLD_DURATION_MS + 50);
+    await pause(LIFT_WAIT_MS);
     await dispatchPointer(wallet, 'pointermove', 110);
 
     expect(getShifts()).toEqual([0, 0, 0, 0, 0]);
@@ -392,7 +417,7 @@ describe('useTabReorder on a bar of tabs that differ in width', () => {
 
   async function lift(tab: string, clientX: number) {
     await dispatchPointer(getTab(tab), 'pointerdown', clientX);
-    await pause(TAB_HOLD_DURATION_MS + 50);
+    await waitForLift();
   }
 
   it('keeps a short tab in its place until it covers half of the longer tab after it', async () => {

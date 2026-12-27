@@ -38,11 +38,6 @@ final class SplitRootViewController: UISplitViewController, VisibleContentProvid
 
     private var selectedTab: AppTabId { viewModel.selectedTab }
     var currentTabId: AppTabId { selectedTab }
-    /// Whether Home is the screen beside the sidebar: the wallet's section with nothing pushed over Home and the search closed
-    private var isHomeInFrontOfSidebar: Bool {
-        selectedTab == .wallet && (navControllersByTabId[.wallet]?.viewControllers.count ?? 0) <= 1
-            && !searchController.isSearchOpen
-    }
     override var childForStatusBarStyle: UIViewController? { currentNavigationController }
 
     func takeNavigationStack(for id: AppTabId, keepingRoot: Bool) -> [UIViewController]? {
@@ -121,7 +116,6 @@ final class SplitRootViewController: UISplitViewController, VisibleContentProvid
         sidebarNavigationController.onDismissSearch = { [weak searchController] in
             searchController?.closeSearch()
         }
-        sidebarViewController.isHomeInFront = { [weak self] in self?.isHomeInFrontOfSidebar ?? false }
     }
 
     required init?(coder: NSCoder) {

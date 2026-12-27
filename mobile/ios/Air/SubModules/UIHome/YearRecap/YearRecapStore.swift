@@ -9,8 +9,8 @@ private let FIRST_PAUSE: TimeInterval = 2
 /// After a request that failed, and each failure makes the next pause longer
 private let FAILURE_PAUSE: TimeInterval = 5
 private let LONGEST_PAUSE: TimeInterval = 10 * 60
-/// The shortest pause before a recap that is being counted is asked about again
-private let SHORTEST_PENDING_PAUSE: TimeInterval = 10
+/// The shortest pause before a recap that is being counted is asked about again. The backend counts one in seconds.
+private let SHORTEST_PENDING_PAUSE: TimeInterval = 5
 
 /// The recaps the backend has counted for the wallets that were current since the launch. The backend counts a recap ahead of the request,
 /// and all that the stories show comes in its one answer, so nothing here reads what a wallet did. A recap that is not counted yet is counted after the request, and is asked about again while
@@ -31,9 +31,9 @@ final class YearRecapStore: WalletCoreData.EventsObserver {
     private(set) var year = yearRecapYear()
     private var entries: [String: Entry] = [:]
     @PerceptionIgnored private var loadingAccountIds: Set<String> = []
-    /// The wallets with no recap to show until the next launch: the backend gives them none, or theirs has been shown
+    /// The wallets with no recap to show until the next launch, as the backend gives them none
     @PerceptionIgnored private var closedAccountIds: Set<String> = []
-    /// The wallet whose stories are on the screen. It is noted as shown by then, and its banner stays under them.
+    /// The wallet whose stories are on the screen, where they do not open a second time over themselves
     @PerceptionIgnored private var showingAccountId: String?
     /// The wallets whose next request is not to wait out its pause
     @PerceptionIgnored private var hurriedAccountIds: Set<String> = []
@@ -109,16 +109,14 @@ final class YearRecapStore: WalletCoreData.EventsObserver {
         showingAccountId == accountId
     }
 
-    /// The stories of the wallet are on the screen, so its banner stays until they close
+    /// The stories of the wallet are on the screen
     func show(_ accountId: String) {
         showingAccountId = accountId
     }
 
-    /// The recap of the wallet has been shown or turned down, so it has none to show any more
+    /// The stories of the wallet have closed. Its recap stays for another look.
     func close(_ accountId: String) {
         if showingAccountId == accountId { showingAccountId = nil }
-        closedAccountIds.insert(accountId)
-        entries[accountId] = nil
     }
 
     func walletCore(event: WalletCoreData.Event) {

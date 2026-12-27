@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.text.TextUtils
 import android.view.GestureDetector
 import android.view.Gravity
@@ -224,6 +225,11 @@ open class HomeHeaderView(
 
     // Horizontal scroll state variables ///////////////////////////////////////////////////////////
     private var horizontalScrollOffset = 0f
+        set(value) {
+            field = value
+            // The collapsed page moves only as it is drawn
+            if (mode == Mode.Collapsed) invalidate()
+        }
     private var initialTouchX = 0f
     private var initialTouchY = 0f
     private var lastTouchX = 0f
@@ -539,9 +545,21 @@ open class HomeHeaderView(
         cardViews.forEach { it.releasePress(cancelled = cancelled) }
     }
 
+    /** Ends a press on the collapsed header, which lies over the list, as the list takes the touch over to scroll */
+    fun cancelTouch() {
+        val now = SystemClock.uptimeMillis()
+        val cancelEvent = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        dispatchTouchEvent(cancelEvent)
+        cancelEvent.recycle()
+    }
+
     fun beginHorizontalScroll() {
         removeCallbacks(cardEffectsIdle)
-        if (mode != Mode.Expanded || isAccountSwipeGesture) return
+        if (isAccountSwipeGesture) return
+        if (mode == Mode.Collapsed) {
+            isAccountSwipeGesture = canSwipeCollapsed
+            return
+        }
         isAccountSwipeGesture = true
         updateCollapsedBalanceVisibility()
         animateCarouselEdges(1f)
@@ -607,7 +625,7 @@ open class HomeHeaderView(
     }
 
     private val isCollapsedBalanceVisible: Boolean
-        get() = expandProgress <= 0.98f && !isAccountSwipeGesture
+        get() = expandProgress <= 0.98f && !isCardSwipeGesture
 
     private fun updateCollapsedBalanceVisibility() {
         val visible = isCollapsedBalanceVisible && !isShowingSkeletons
@@ -690,7 +708,23 @@ open class HomeHeaderView(
         onLayoutRecalculated?.invoke()
     }
 
+    // The collapsed header holds one wallet at a time, so its balance and small card slide out and fade together, and
+    // from halfway those of the next wallet come in from the other side.
+    private fun drawCollapsedPage(canvas: Canvas) {
+        val halfwayProgress = 2 * horizontalScrollOffset / pageStride
+        val alpha = (255 * (1 - halfwayProgress.pow(2))).roundToInt().coerceIn(0, 255)
+        if (alpha == 0) return
+        val layer = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), alpha)
+        canvas.translate(-horizontalScrollOffset, 0f)
+        super.dispatchDraw(canvas)
+        canvas.restoreToCount(layer)
+    }
+
     override fun dispatchDraw(canvas: Canvas) {
+        if (mode == Mode.Collapsed && horizontalScrollOffset != 0f) {
+            drawCollapsedPage(canvas)
+            return
+        }
         if (topContentClipInset <= 0 || width == 0 || height == 0) {
             super.dispatchDraw(canvas)
             drawCarouselEdges(canvas)
@@ -806,6 +840,7 @@ open class HomeHeaderView(
     }
 
     fun expand(animated: Boolean, velocity: Float?) {
+        if (mode == Mode.Collapsed && isAccountSwipeGesture) cancelAccountScroll()
         mode = Mode.Expanded
         cardViews.forEach { it.headerMode = Mode.Expanded }
         onModeChange?.invoke(animated)
@@ -939,6 +974,7 @@ open class HomeHeaderView(
         }
         cardView.isInGoneState = false
         cardView.alpha = 1f
+        cardView.isClickable = mode == Mode.Collapsed
         nextCardView = (nextView ?: cardViewsCopy.removeAt(0)).apply {
             bindCard(this, AccountStore.accountById(nextAccountId))
             expand(false)
@@ -1022,7 +1058,7 @@ open class HomeHeaderView(
     private val balanceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
     fun updateBalance(animated: Boolean = true) {
-        if (isAccountSwipeGesture) {
+        if (isCardSwipeGesture) {
             pendingBalanceUpdate = true
             return
         }
@@ -1071,7 +1107,7 @@ open class HomeHeaderView(
         snapshot: BalanceSnapshot?,
         animated: Boolean
     ) {
-        if (isAccountSwipeGesture) {
+        if (isCardSwipeGesture) {
             pendingBalanceUpdate = true
             return
         }
@@ -1652,11 +1688,29 @@ open class HomeHeaderView(
     }
 
     // Horizontal Scroll Implementation ///////////////////////////////////////////////////////////
+
+    /** Whether the cards move under the finger, rather than the collapsed header that shows its balance meanwhile */
+    private val isCardSwipeGesture: Boolean
+        get() = isAccountSwipeGesture && mode == Mode.Expanded
+
+    /** Whether a swipe across the collapsed header switches wallets: on the phone, while all of the header shows */
+    val canSwipeCollapsed: Boolean
+        get() = scrollCollapsedContent && mode == Mode.Collapsed && expandProgress <= .05f &&
+            scrollY <= 1 && (prevCardView.account != null || nextCardView.account != null)
+
+    private val canSwipeAccounts: Boolean
+        get() = if (mode == Mode.Expanded) expandProgress >= .95f else canSwipeCollapsed
+
+    private val pageWidth: Int
+        get() = if (mode == Mode.Expanded) cardView.width else width
+    private val pageStride: Int
+        get() = pageWidth + 8.dp
+
     override fun canScrollHorizontally(direction: Int): Boolean {
         if (!scrollCollapsedContent) {
             return super.canScrollHorizontally(direction)
         }
-        if (mode != Mode.Expanded || expandProgress < 0.95f) return false
+        if (!canSwipeAccounts) return false
         return when {
             direction < 0 -> prevCardView.account != null
             direction > 0 -> nextCardView.account != null
@@ -1753,7 +1807,7 @@ open class HomeHeaderView(
         val dy = abs(event.y - initialTouchY)
         if (dy > touchSlop && dy > dx) {
             scrollDirectionLocked = true
-        } else if (dx > touchSlop && dx > dy && mode == Mode.Expanded && expandProgress >= .95f) {
+        } else if (dx > touchSlop && dx > dy && canSwipeAccounts) {
             scrollDirectionLocked = true
             isHorizontalScrolling = true
             initialTouchX = event.x + horizontalScrollOffset
@@ -1766,9 +1820,7 @@ open class HomeHeaderView(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!isHorizontalScrolling && (mode != Mode.Expanded || expandProgress < .95f)) {
-            return super.onTouchEvent(event)
-        }
+        if (!isHorizontalScrolling && !canSwipeAccounts) return super.onTouchEvent(event)
         // The garland's touch never scrolls the cards, whichever way it gets here
         if (GarlandTouch.owns(event.downTime)) return true
         if (event.actionMasked != MotionEvent.ACTION_DOWN) horizontalVelocity?.addMovement(event)
@@ -1786,7 +1838,7 @@ open class HomeHeaderView(
                     ) {
                         candidate =
                             candidate * .55f /
-                            (1 + .55f * abs(candidate) / cardView.width.coerceAtLeast(1))
+                            (1 + .55f * abs(candidate) / pageWidth.coerceAtLeast(1))
                     }
                     onScrollOffsetChanged(candidate)
                     return true
@@ -1812,7 +1864,7 @@ open class HomeHeaderView(
             ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat()
         )
         val velocity = if (cancelled) 0f else -(horizontalVelocity?.xVelocity ?: 0f)
-        val stride = cardView.width + 8.dp
+        val stride = pageStride
         val predicted = horizontalScrollOffset + velocity * .18f
         val hasNext = nextCardView.account != null
         val hasPrevious = prevCardView.account != null
@@ -1901,8 +1953,8 @@ open class HomeHeaderView(
     private fun onScrollOffsetChanged(value: Float) {
         if (horizontalScrollOffset == value) return
         horizontalScrollOffset = value
-        if (cardView.width == 0) return
-        val progress = horizontalScrollOffset / (cardView.width + 8.dp)
+        if (pageWidth == 0) return
+        val progress = horizontalScrollOffset / pageStride
         if (progress > 0.5 || progress < -0.5) {
             val nextAccount =
                 if (progress > 0) nextCardView.account else prevCardView.account
@@ -1910,7 +1962,7 @@ open class HomeHeaderView(
                 nextAccount?.accountId?.let { nextAccountId ->
                     changingAccountTo = nextAccountId
                     Haptics.play(this, HapticType.TRANSITION)
-                    val rebase = (if (progress > 0) -1f else 1f) * (cardView.width + 8.dp)
+                    val rebase = (if (progress > 0) -1f else 1f) * pageStride
                     scrollerOffset += rebase
                     initialTouchX += rebase
                     horizontalScrollOffset += rebase
@@ -1951,7 +2003,7 @@ open class HomeHeaderView(
                             changingAccountTo = null
                         }
                     }
-                    val progress = horizontalScrollOffset / (cardView.width + 8.dp)
+                    val progress = horizontalScrollOffset / pageStride
                     notifyVerticalOffsetChange(progress)
                     return
                 }

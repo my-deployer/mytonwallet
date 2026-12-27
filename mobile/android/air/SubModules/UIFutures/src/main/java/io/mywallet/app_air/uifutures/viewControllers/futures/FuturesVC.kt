@@ -465,7 +465,7 @@ class FuturesVC(context: Context) :
             Row.Operations(
                 OperationsPresentation.makeBanners(
                     AccountStore.activeAccountId,
-                    OperationDisplayAdapter::isPerpsOrder
+                    OperationDisplayAdapter::isFuturesOrder
                 )
             )
         )

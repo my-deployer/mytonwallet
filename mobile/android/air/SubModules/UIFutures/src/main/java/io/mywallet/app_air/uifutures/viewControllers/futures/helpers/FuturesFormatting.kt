@@ -33,6 +33,7 @@ import io.mywallet.app_air.walletcore.moshi.PERPS_PAYMENT_TOKEN_ID
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_CLOSE
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_OPEN
 import io.mywallet.app_air.walletcore.moshi.PERPS_QUOTE_REDUCE
+import io.mywallet.app_air.walletcore.moshi.routeOrderPrice
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
@@ -266,13 +267,16 @@ internal fun formatFuturesChange(
     after: String?,
     isAfterKnown: Boolean = true,
     isPrice: Boolean = false,
-    sizeDecimals: Int? = null
+    sizeDecimals: Int? = null,
+    isAfterMinimum: Boolean = false
 ): CharSequence {
     val format = { value: Double ->
         if (isPrice) value.toPriceString(sizeDecimals) else value.toFuturesAmountString()
     }
     val formattedAfter = after?.toDoubleOrNull()?.let(format)
-    val beforeText = before?.toDoubleOrNull()?.let(format) ?: return formattedAfter ?: "—"
+        ?.let { if (isAfterMinimum) "≥ $it" else it }
+    val beforeText = before?.toDoubleOrNull()?.let(format)
+        ?: return formattedAfter?.let { if (isAfterMinimum) wrapLtrInRtl(it) else it } ?: "—"
     val afterText = formattedAfter ?: if (isAfterKnown) return beforeText else "—"
     if (afterText == beforeText) return afterText
     val arrow = FuturesChangeArrowDrawable().apply {
@@ -323,9 +327,16 @@ fun Double.toFillSlippageString(): String {
     return "$sign${percent.abs().stripTrailingZeros().toPlainString()}%"
 }
 
-/** The price Review shows. A close shows the mark, which its profit is counted from. */
+/**
+ * The price Review shows. A close shows the mark, which its profit is counted from, and an order paid through a route
+ * the price it is held to.
+ */
 val MApiPerpsQuote.reviewedPrice: String
-    get() = referencePrice?.takeIf { kind == PERPS_QUOTE_OPEN } ?: markPrice
+    get() = if (route != null) {
+        routeOrderPrice
+    } else {
+        referencePrice?.takeIf { kind == PERPS_QUOTE_OPEN } ?: markPrice
+    }
 
 /**
  * How far a trade at [price] went from the price this order was reviewed at, as a fraction with a

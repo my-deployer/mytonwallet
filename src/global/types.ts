@@ -484,7 +484,7 @@ export type DialogType = {
   noBackdropClose?: boolean;
   isInAppLock?: boolean;
   buttons?: {
-    confirm: { title?: string; action?: DialogAction; isDestructive?: boolean };
+    confirm: { title?: string; action?: DialogAction; isDestructive?: boolean; shouldStayOpen?: boolean };
     cancel?: { title?: string };
   };
 };
@@ -952,6 +952,7 @@ export interface AccountChain {
   mfa?: {
     address: string;
     user?: {
+      id?: string;
       name: string;
       username?: string;
       avatarUrl?: string;

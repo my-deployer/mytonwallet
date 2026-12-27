@@ -2,7 +2,7 @@ import type { ApiYearRecap } from '../../api/types';
 import type { AccountSettings, GlobalState } from '../types';
 
 import { INITIAL_STATE } from '../initialState';
-import { selectIsYearRecapNeeded, selectYearRecap } from './yearRecap';
+import { selectIsYearRecapBannerClosed, selectIsYearRecapNeeded, selectYearRecap } from './yearRecap';
 
 const ACCOUNT_ID = '0-mainnet';
 const OTHER_ACCOUNT_ID = '1-mainnet';
@@ -56,15 +56,25 @@ describe('selectYearRecap', () => {
     expect(selectIsYearRecapNeeded(global, TESTNET_ACCOUNT_ID)).toBe(false);
   });
 
-  it('leaves out the wallet and the year whose invitation is closed', () => {
-    const settings = { dismissedHomeBannerIds: ['year-recap-2026'] };
+  it('keeps the year of a wallet whose banner the user has closed, for that wallet and that year alone', () => {
+    const settings = { dismissedHomeBannerIds: ['year-recap-banner-2026'] };
     const global = buildGlobal({ settings });
 
-    expect(selectYearRecap(global, ACCOUNT_ID)).toBeUndefined();
-    expect(selectIsYearRecapNeeded(global, ACCOUNT_ID)).toBe(false);
-    expect(selectYearRecap(buildGlobal({ settings, accountId: OTHER_ACCOUNT_ID }), OTHER_ACCOUNT_ID)).toBeDefined();
-    expect(selectYearRecap(buildGlobal({ settings: { dismissedHomeBannerIds: ['year-recap-2025'] } }), ACCOUNT_ID))
-      .toBeDefined();
+    expect(selectYearRecap(global, ACCOUNT_ID)).toBeDefined();
+    expect(selectIsYearRecapBannerClosed(global, ACCOUNT_ID)).toBe(true);
+    expect(selectIsYearRecapBannerClosed(
+      buildGlobal({ settings, accountId: OTHER_ACCOUNT_ID }), OTHER_ACCOUNT_ID,
+    )).toBe(false);
+    const lastYearSettings = { dismissedHomeBannerIds: ['year-recap-banner-2025'] };
+    expect(selectIsYearRecapBannerClosed(buildGlobal({ settings: lastYearSettings }), ACCOUNT_ID)).toBe(false);
+  });
+
+  it('asks for the year of a wallet that closed its banner before the year was here', () => {
+    const global = buildGlobal({
+      settings: { dismissedHomeBannerIds: ['year-recap-banner-2026'] }, addressByChain: { ton: 'UQ-removed-wallet' },
+    });
+
+    expect(selectIsYearRecapNeeded(global, ACCOUNT_ID)).toBe(true);
   });
 
   it('leaves out the recap of a wallet that had the account id before', () => {
