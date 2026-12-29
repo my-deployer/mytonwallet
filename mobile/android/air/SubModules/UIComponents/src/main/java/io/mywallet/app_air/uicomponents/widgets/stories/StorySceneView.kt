@@ -27,6 +27,18 @@ abstract class StorySceneView(context: Context) : View(context) {
     /** A view of the picture's own that stands right under this one, for what a plain view cannot draw. */
     open val canvas: View? get() = null
 
+    /**
+     * Whether the pages next to it have the same background, which then stays as it is while one
+     * page gives way to the other.
+     */
+    open val sharesBackground: Boolean get() = false
+
+    /**
+     * Runs [action] once the picture covers what is under it, on the main thread: at once for one
+     * that does so from its first frame. It is never run for a picture that is gone before that.
+     */
+    open fun doOnCovering(action: () -> Unit) = action()
+
     /** The page starts as the previous one ended: the stories advanced by themselves. */
     protected var isContinuing = false
         private set
@@ -116,18 +128,6 @@ abstract class StorySceneView(context: Context) : View(context) {
      * whole touch: the stories don't take it as a tap, a hold or a swipe.
      */
     open fun isControl(x: Float, y: Float): Boolean = false
-
-    /**
-     * A finger dragged across the page any way but down, which closes the stories, takes hold of the picture. Only in
-     * stories whose pages turn by buttons alone, and not while motion is off.
-     */
-    open fun startPan() {}
-
-    /** The finger that holds the picture has gone [dx] and [dy] pixels since it took hold. */
-    open fun pan(dx: Float, dy: Float) {}
-
-    /** The finger lets the picture go at a speed in pixels a second. */
-    open fun endPan(velocityX: Float, velocityY: Float) {}
 
     /**
      * The user holds one of the picture's controls, or let go of it: the page's progress and time

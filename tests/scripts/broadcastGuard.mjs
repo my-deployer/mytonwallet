@@ -12,6 +12,7 @@ import tls from 'node:tls';
 import { pathToFileURL } from 'node:url';
 
 import { getAddonBuildConfigs } from './addonBuildConfigs.mjs';
+import { renderCallingFrame, renderCallingPage } from './callingPage.mjs';
 import { checkDappAnswer, renderDappPage } from './dappPage.mjs';
 import {
   buildEvmChainKey, getPassEvmPolicy, readEvmAddress, readEvmSpend,
@@ -1464,6 +1465,12 @@ async function handleControlRequest(req, res, broadcasts, proxiedCounts, {
   if (url.pathname === '/link-page') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end(renderLinkPage(url.searchParams.get('href') ?? '', url.searchParams.get('open')));
+    return;
+  }
+
+  if (url.pathname === '/calling-page' || url.pathname === '/calling-page/frame') {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(url.pathname === '/calling-page' ? renderCallingPage() : renderCallingFrame());
     return;
   }
 

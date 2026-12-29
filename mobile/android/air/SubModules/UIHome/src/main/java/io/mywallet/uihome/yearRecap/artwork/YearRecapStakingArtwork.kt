@@ -25,7 +25,7 @@ import io.mywallet.uihome.yearRecap.glass.Vec2
 import io.mywallet.uihome.yearRecap.glass.Vec3
 import io.mywallet.uihome.yearRecap.glass.addBackdrop
 import io.mywallet.uihome.yearRecap.glass.addSnowfall
-import io.mywallet.uihome.yearRecap.glass.addTurnable
+import io.mywallet.uihome.yearRecap.glass.addTurning
 import io.mywallet.uihome.yearRecap.glass.bow
 import io.mywallet.uihome.yearRecap.glass.coin
 import io.mywallet.uihome.yearRecap.glass.cylinder
@@ -57,7 +57,7 @@ private val STACK_GOLD =
 private class StakingTier(
     val radius: Float,
     val boughs: Int,
-    /** How far the tier is turned to the right where the tree looks best, in radians. */
+    /** How far the tier is turned to the right once it has opened, in radians. */
     val rest: Float,
     /** So many coins hang evenly from the tips of its boughs, the first one from the front. */
     val coins: Int,
@@ -69,10 +69,10 @@ private class StakingTier(
  * chequered board.
  */
 private val TIERS = listOf(
-    StakingTier(radius = 113f, boughs = 12, rest = 0.10f, coins = 0, coinScale = 1f),
-    StakingTier(radius = 93f, boughs = 12, rest = 0.5f - PI_F / 4, coins = 4, coinScale = 1f),
-    StakingTier(radius = 72f, boughs = 8, rest = 0.5f, coins = 4, coinScale = 0.92f),
-    StakingTier(radius = 50f, boughs = 8, rest = 0.5f - PI_F / 4, coins = 4, coinScale = 0.76f)
+    StakingTier(radius = 113f, boughs = 12, rest = -0.1f, coins = 0, coinScale = 1f),
+    StakingTier(radius = 93f, boughs = 12, rest = 0.3f - PI_F / 4, coins = 4, coinScale = 1f),
+    StakingTier(radius = 72f, boughs = 8, rest = 0.3f, coins = 4, coinScale = 0.92f),
+    StakingTier(radius = 50f, boughs = 8, rest = 0.3f - PI_F / 4, coins = 4, coinScale = 0.76f)
 )
 
 /** Half of a tier's section in its radii, from the middle of the bottom around the hem to the top. */
@@ -154,8 +154,6 @@ private val TREE_PLACE = Vec3(0f, -16f, 0f)
 private const val TREE_PITCH = 11f
 private val TREE_POSE = GlassPose(TREE_PLACE, pitch = TREE_PITCH)
 
-/** In radians a second. */
-private const val TREE_SPEED = 0.2f
 private const val TRUNK_RADIUS = 15f
 
 /** From the lowest hem down to the ground. */
@@ -310,17 +308,16 @@ internal class YearRecapStakingArtwork(
 
     override fun makeFrame(moment: GlassMoment, board: GlassBoard): GlassFrame {
         val frame = GlassFrame()
-        frame.addBackdrop(moment, board.screen)
-        frame.addTurnable(TREE_POSE, moment) { scene ->
-            val tree = GlassPose(TREE_PLACE, pitch = TREE_PITCH, roll = 1.2f * moment.sway(5.6))
+        frame.addBackdrop(moment, board)
+        frame.addTurning(TREE_POSE, moment) { scene ->
             val bankPose = GROUND.placing(GlassPose(scale = moment.spring(0.0)))
             scene.add(GlassBody(bank, bankPose, GlassTint.SNOW, GlassSurface.SNOW))
             addStacks(scene, moment)
-            val top = addTree(scene, tree, moment)
+            val top = addTree(scene, moment)
             addGifts(scene, moment)
             addStar(scene, top, moment)
         }
-        frame.addSnowfall(moment, board.screen)
+        frame.addSnowfall(moment, board)
 
         amount.addTo(frame, moment, board)
         return frame
@@ -329,19 +326,19 @@ internal class YearRecapStakingArtwork(
     // Tree
 
     /** Grows the tree out of the snow and returns where its top is. */
-    private fun addTree(frame: GlassFrame, tree: GlassPose, moment: GlassMoment): Vec3 {
+    private fun addTree(frame: GlassFrame, moment: GlassMoment): Vec3 {
         val trunkGrowth = moment.spring(TRUNK_START)
         var height = TRUNK_LENGTH * (trunkGrowth - 1)
         var top = height
-        val trunkPose = tree.placing(GlassPose(Vec3(0f, -TRUNK_LENGTH, 0f), scale = trunkGrowth))
+        val trunkPose = GROUND.placing(GlassPose(scale = trunkGrowth))
         frame.add(GlassBody(trunk, trunkPose, GlassTint.WOOD, GlassSurface.WOOD, restScale = 1f))
         tiers.forEachIndexed { index, tier ->
             val look = tier.look
             val start = TIER_START + TIER_INTERVAL * index
             val growth = moment.spring(start)
-            val turn = look.rest + TREE_SPEED * moment.drift -
-                TIER_TURN * (1 - moment.progress(start, TIER_TURN_DURATION))
-            val pose = tree.placing(
+            val turn =
+                look.rest - TIER_TURN * (1 - moment.progress(start, TIER_TURN_DURATION))
+            val pose = TREE_POSE.placing(
                 GlassPose(
                     Vec3(0f, height, 0f),
                     yaw = turn * 180 / PI_F,
@@ -373,7 +370,7 @@ internal class YearRecapStakingArtwork(
             top = max(top, height + look.radius * growth)
             height += look.radius * TIER_STEP * growth
         }
-        return tree.point(Vec3(0f, top, 0f))
+        return TREE_POSE.point(Vec3(0f, top, 0f))
     }
 
     /**
@@ -468,8 +465,12 @@ internal class YearRecapStakingArtwork(
         )
         frame.lamps +=
             GlassLamp(place - Vec3(0f, 6f, 5f), reach = 52f, STAR_HALO, strength = 1.5f * growth)
-        val yaw = 14 * moment.sway(5.0) + 120 * (1 - growth)
-        val pose = GlassPose(place, yaw = yaw, roll = 5f, scale = STAR_RADIUS * growth)
+        val pose = GlassPose(
+            place,
+            yaw = 120 * (1 - growth),
+            roll = 5f,
+            scale = STAR_RADIUS * growth
+        )
         frame.add(GlassBody(star, pose, GlassTint.BRASS, GlassSurface.BRASS))
     }
 
@@ -598,18 +599,17 @@ private class HungCoin(
     }
 }
 
-/** The coins that hang from the tier [index] where the tree looks best, as they are around the tier [other]. */
+/** The coins that hang from the tier [index] once it has opened, as they are around the tier [other]. */
 private fun getHungCoins(index: Int, other: Int): List<HungCoin> {
     val look = TIERS[index]
-    val turn = look.rest - TREE_SPEED
-    val view = GlassPose(yaw = turn * 180 / PI_F, pitch = TREE_PITCH).rotation.inverse
+    val view = GlassPose(yaw = look.rest * 180 / PI_F, pitch = TREE_PITCH).rotation.inverse
     val lift = if (index == other) 0f else TIERS[other].radius * TIER_STEP
     val toOther = GlassPose(Vec3(0f, lift, 0f), yaw = (look.rest - TIERS[other].rest) * 180 / PI_F)
     return List(look.coins) { place ->
         val angle = 2 * PI_F * place / look.coins
         val radius = COIN_RADIUS * look.coinScale
         val outward = Vec3(sin(angle), 0f, cos(angle))
-        val down = view.act(getHangingWay(sin(angle + turn), cos(angle + turn)))
+        val down = view.act(getHangingWay(sin(angle + look.rest), cos(angle + look.rest)))
         val hook = (outward * 0.95f - Vec3(0f, 0.18f, 0f)) * look.radius
         val middle = hook + down * (COIN_GAP + radius)
         HungCoin(

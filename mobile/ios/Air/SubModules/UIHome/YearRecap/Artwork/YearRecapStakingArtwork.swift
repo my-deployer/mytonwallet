@@ -1,16 +1,16 @@
 import CoreGraphics
 import Foundation
-import Metal
+@preconcurrency import Metal
 import simd
 
 /// Lying coins are seen at a sharp angle, so a deeper gold parts one from another
 private let STACK_GOLD = GlassTint(light: SIMD3(1, 0.91, 0.50), dark: SIMD3(0.80, 0.50, 0.08), edge: SIMD3(0.66, 0.36, 0.04))
 
-/// The tiers from the lowest one up. `rest` is how far a tier is turned to the right where the tree looks best, in radians.
+/// The tiers from the lowest one up. `rest` is how far a tier is turned to the right once it has opened, in radians.
 /// So many coins hang evenly from the tips of its boughs, the first one from the front. From tier to tier they are half a step apart,
 /// so that they hang as on a chequered board.
 private let TIERS: [(radius: Float, boughs: Int, rest: Float, coins: Int, coinScale: Float)] = [
-    (113, 12, 0.10, 0, 1), (93, 12, 0.5 - .pi / 4, 4, 1), (72, 8, 0.5, 4, 0.92), (50, 8, 0.5 - .pi / 4, 4, 0.76),
+    (113, 12, -0.1, 0, 1), (93, 12, 0.3 - .pi / 4, 4, 1), (72, 8, 0.3, 4, 0.92), (50, 8, 0.3 - .pi / 4, 4, 0.76),
 ]
 /// Half of a tier's section in its radii, from the middle of the bottom around the hem to the top
 private let TIER_SECTION: [SIMD2<Float>] = [
@@ -49,8 +49,6 @@ private let GARLAND_DURATION = 0.4
 private let TREE_PLACE = SIMD3<Float>(0, -16, 0)
 /// The viewer looks at the tree from a little above
 private let TREE_PITCH: Float = 11
-/// In radians a second
-private let TREE_SPEED: Float = 0.2
 private let TRUNK_RADIUS: Float = 15
 /// From the lowest hem down to the ground
 private let TRUNK_LENGTH: Float = 89
@@ -81,7 +79,7 @@ private let PERCENT_SIZE: CGFloat = 34
 
 /// The snow that the tree and everything around it stand in. The first swell is under the tree, the next two rise behind the stacks,
 /// each gift has one, and the coin in front of the trunk lies on the last but one.
-@MainActor private let BANK = GlassSnowbank(depth: 10, swells: [
+private let BANK = GlassSnowbank(depth: 10, swells: [
     (SIMD2(2, -10), SIMD2(112, 66), 13), (SIMD2(-34, -50), SIMD2(66, 36), 22), (SIMD2(66, -46), SIMD2(58, 34), 19),
     (SIMD2(-107, 30), SIMD2(49, 52), 12), (SIMD2(109, 14), SIMD2(48, 48), 12), (SIMD2(-12, 58), SIMD2(52, 37), 15.5), (SIMD2(62, 48), SIMD2(41, 36), 13.5),
 ])
@@ -126,13 +124,13 @@ private let BOW_SIZE: Float = 0.92
     private let bow: GlassMesh
     private let coin: GlassMesh
     private let stackCoin: GlassMesh
-    private let logo: (picture: MTLTexture, rim: GlassTint)?
+    nonisolated(unsafe) private let logo: (picture: MTLTexture, rim: GlassTint)?
     private let percent: GlassText
     private let amount: GlassCounter
 
     /// `format` makes the text of `amount` and of the numbers it counts up through, without a currency, which the mark `unit`
     /// stands for. `title` is over them. `logo` is the token's round logo on the coins; without one they are golden and bear a percent sign.
-    init?(renderer: GlassRenderer, title: String, amount: Double, format: @escaping (Double) -> String, unit: CGImage?, logo: CGImage?) {
+    nonisolated init?(renderer: GlassRenderer, title: String, amount: Double, format: @escaping @Sendable (Double) -> String, unit: CGImage?, logo: CGImage?) {
         let typesetter = renderer.typesetter
         device = renderer.device
         tiers = TIERS.compactMap { [device] look in
@@ -174,17 +172,17 @@ private let BOW_SIZE: Float = 0.92
 
     func frame(at moment: GlassMoment, on board: GlassBoard) -> GlassFrame {
         var frame = GlassFrame()
-        frame.addBackdrop(at: moment, on: board.screen)
-        frame.addTurnable(on: GlassPose(TREE_PLACE, pitch: TREE_PITCH), at: moment) { frame in
-            let tree = GlassPose(TREE_PLACE, pitch: TREE_PITCH, roll: 1.2 * moment.sway(5.6))
-            let ground = GlassPose(TREE_PLACE, pitch: TREE_PITCH).placing(GlassPose(SIMD3(0, -TRUNK_LENGTH, 0)))
+        frame.addBackdrop(at: moment, on: board)
+        let tree = GlassPose(TREE_PLACE, pitch: TREE_PITCH)
+        frame.addTurning(on: tree, at: moment) { frame in
+            let ground = tree.placing(GlassPose(SIMD3(0, -TRUNK_LENGTH, 0)))
             frame.add(GlassBody(mesh: bank, pose: ground.placing(GlassPose(scale: moment.spring(from: 0))), tint: .snow, surface: .snow))
             addStacks(on: ground, to: &frame, at: moment)
             let top = addTree(at: tree, to: &frame, at: moment)
             addGifts(on: ground, to: &frame, at: moment)
             addStar(over: top, to: &frame, at: moment)
         }
-        frame.addSnowfall(at: moment, on: board.screen)
+        frame.addSnowfall(at: moment, on: board)
 
         amount.add(to: &frame, at: moment, on: board)
         return frame
@@ -200,8 +198,7 @@ private let BOW_SIZE: Float = 0.92
                             restScale: 1))
         for (index, look) in TIERS.enumerated() {
             let start = TIER_START + TIER_INTERVAL * Double(index), growth = moment.spring(from: start)
-            let turn = look.rest + TREE_SPEED * moment.drift
-                - TIER_TURN * (1 - moment.progress(from: start, duration: TIER_TURN_DURATION))
+            let turn = look.rest - TIER_TURN * (1 - moment.progress(from: start, duration: TIER_TURN_DURATION))
             let pose = tree.placing(GlassPose(SIMD3(0, height, 0), yaw: turn * 180 / .pi, scale: look.radius * growth))
             let coins = (0..<look.coins).map { place in
                 (angle: 2 * .pi * Float(place) / Float(look.coins),
@@ -261,7 +258,7 @@ private let BOW_SIZE: Float = 0.92
             GlassLight(.glow, at: behind, size: 220 * growth, color: STAR_HALO, opacity: 0.34),
         ])
         frame.lamps = [GlassLamp(position: place - SIMD3(0, 6, 5), reach: 52, color: STAR_HALO, strength: 1.5 * growth)]
-        let pose = GlassPose(place, yaw: 14 * moment.sway(5) + 120 * (1 - growth), roll: 5, scale: STAR_RADIUS * growth)
+        let pose = GlassPose(place, yaw: 120 * (1 - growth), roll: 5, scale: STAR_RADIUS * growth)
         frame.add(GlassBody(mesh: star, pose: pose, tint: .brass, surface: .brass))
     }
 
@@ -343,14 +340,14 @@ private struct HungCoin {
     }
 }
 
-/// The coins that hang from the tier `index` where the tree looks best, as they are around the tier `other`
+/// The coins that hang from the tier `index` once it has opened, as they are around the tier `other`
 private func hungCoins(on index: Int, around other: Int) -> [HungCoin] {
-    let look = TIERS[index], turn = look.rest - TREE_SPEED
-    let view = GlassPose(yaw: turn * 180 / .pi, pitch: TREE_PITCH).rotation.inverse
+    let look = TIERS[index]
+    let view = GlassPose(yaw: look.rest * 180 / .pi, pitch: TREE_PITCH).rotation.inverse
     let toOther = GlassPose(SIMD3(0, index == other ? 0 : TIERS[other].radius * TIER_STEP, 0), yaw: (look.rest - TIERS[other].rest) * 180 / .pi)
     return (0..<look.coins).map { place in
         let angle = 2 * .pi * Float(place) / Float(look.coins), radius = COIN_RADIUS * look.coinScale, outward = SIMD3(sin(angle), 0, cos(angle))
-        let down = view.act(simd_normalize(SIMD3(COIN_LEAN * sin(angle + turn), -1, COIN_LEAN * cos(angle + turn))))
+        let down = view.act(simd_normalize(SIMD3(COIN_LEAN * sin(angle + look.rest), -1, COIN_LEAN * cos(angle + look.rest))))
         let middle = look.radius * (0.95 * outward - SIMD3(0, 0.18, 0)) + down * (COIN_GAP + radius)
         return HungCoin(middle: toOther.point(middle), front: toOther.rotation.act(outward), radius: radius, isOwn: index == other)
     }

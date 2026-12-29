@@ -4,6 +4,7 @@ import {
   addScaled3, getRemainder, mix, normalize3, scale3, smoothstep,
 } from './math';
 import { MeshBuilder } from './mesh';
+import { mapInSlices } from './slices';
 
 /**
  * The roots around the y axis: at which angle from the front to the right each one lies, how far it goes out of the
@@ -65,15 +66,15 @@ const SEGMENTS = 160;
  *
  * A normal is as long as its place is open, from 0 deep in a fold to 1.
  */
-export function createTrunk(radius: number, length: number) {
+export async function createTrunk(radius: number, length: number) {
   const step = 2 * Math.PI / SEGMENTS;
   const heights = [...Array.from({ length: DENSE_HEIGHT + 1 }, (_, height) => height), ...UPPER_HEIGHTS, length];
-  const reaches = heights.map((height) => (
+  const reaches = await mapInSlices(heights, (height) => (
     Array.from({ length: SEGMENTS }, (_, segment) => getTrunkReach(segment * step, height, radius))
   ));
   const last = heights.length - 1;
   const builder = new MeshBuilder();
-  builder.addRings(heights.map((height, ring) => {
+  builder.addRings(await mapInSlices(heights, (height, ring) => {
     const below = Math.max(ring - 1, 0);
     const above = Math.min(ring + 1, last);
 

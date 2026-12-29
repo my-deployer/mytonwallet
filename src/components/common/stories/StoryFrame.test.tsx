@@ -8,6 +8,8 @@ import useStoryPlayer from './useStoryPlayer';
 import StoryFrame from './StoryFrame';
 
 const PAGE_DURATIONS = [6, 6, 6];
+const WIDTH = 400;
+const HEIGHT = 700;
 const mockLang = Object.assign((key: string) => key, { code: 'en', isRtl: false });
 
 jest.mock('../../../hooks/useLang', () => ({
@@ -23,6 +25,8 @@ describe('StoryFrame', () => {
   beforeEach(() => {
     onClose.mockClear();
     mockLang.isRtl = false;
+    jest.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(WIDTH);
+    jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(HEIGHT);
     global.ResizeObserver ??= class {
       observe() {}
 
@@ -39,6 +43,7 @@ describe('StoryFrame', () => {
     TeactDOM.render(undefined, root);
     await jest.advanceTimersByTimeAsync(1000);
     document.body.replaceChildren();
+    jest.restoreAllMocks();
   });
 
   it('turns the page once for two keys that come before it changes', async () => {
@@ -86,22 +91,20 @@ describe('StoryFrame', () => {
   });
 
   describe('without page durations', () => {
-    const onPageDrag = jest.fn();
-    const onPageDragEnd = jest.fn();
-    const props = { pageDurations: undefined, onPageDrag, onPageDragEnd };
+    const props = { pageDurations: undefined };
 
-    beforeEach(() => {
-      onPageDrag.mockClear();
-      onPageDragEnd.mockClear();
-    });
-
-    it('stays on a page that is tapped or swiped', async () => {
+    it('stays on a page that is swiped or pulled down and leaves one that is tapped', async () => {
       await renderStories(props);
 
-      getTapArea().click();
       drag([-60, 0]);
+      drag([0, 300]);
       await jest.advanceTimersByTimeAsync(10000);
       expect(getShownCopy()).toBe('Page 0');
+      expect(onClose).not.toHaveBeenCalled();
+
+      drag([0, 0]);
+      await jest.advanceTimersByTimeAsync(100);
+      expect(getShownCopy()).toBe('Page 1');
     });
 
     it('turns the pages with the buttons and keeps the last one open', async () => {
@@ -118,64 +121,14 @@ describe('StoryFrame', () => {
       await clickButton('back');
       expect(getShownCopy()).toBe('Page 1');
     });
-
-    it('reports a drag aside to its end, wherever it goes', async () => {
-      await renderStories(props);
-
-      drag([10, 0], [40, 5], [40, 90]);
-
-      expect(onPageDrag.mock.calls.map(([offset]) => offset)).toEqual([{ x: 40, y: 5 }, { x: 40, y: 90 }]);
-      expect(onPageDragEnd).toHaveBeenCalledTimes(1);
-    });
-
-    it('leaves a drag down to the window', async () => {
-      await renderStories(props);
-
-      drag([5, 20], [80, 30]);
-
-      expect(onPageDrag).not.toHaveBeenCalled();
-      expect(onPageDragEnd).not.toHaveBeenCalled();
-    });
-
-    it('ends a drag whose mouse button was let go unseen', async () => {
-      await renderStories(props);
-
-      fireMouse(getTapArea(), 'mousedown', [0, 0]);
-      fireMouse(document, 'mousemove', [40, 0]);
-      fireMouse(document, 'mousemove', [80, 0], 0);
-      fireMouse(document, 'mousemove', [120, 0], 0);
-
-      expect(onPageDrag).toHaveBeenCalledTimes(1);
-      expect(onPageDragEnd).toHaveBeenCalledTimes(1);
-    });
-
-    it('takes a new drag after the stories closed in the middle of another one', async () => {
-      await renderStories(props);
-      fireMouse(getTapArea(), 'mousedown', [0, 0]);
-      fireMouse(document, 'mousemove', [0, 40]);
-      await renderStories({ ...props, isOpen: false });
-      await renderStories(props);
-
-      drag([40, 0]);
-
-      expect(onPageDrag).toHaveBeenCalledTimes(1);
-    });
   });
 
   describe('out of a banner as wide as the stories', () => {
     const BANNER_TOP = 100;
     const BANNER_HEIGHT = 100;
-    const WIDTH = 400;
-    const HEIGHT = 700;
 
     beforeEach(() => {
-      jest.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(WIDTH);
-      jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(HEIGHT);
       source.getBoundingClientRect = () => new DOMRect(0, BANNER_TOP, WIDTH, BANNER_HEIGHT);
-    });
-
-    afterEach(() => {
-      jest.restoreAllMocks();
     });
 
     it('keeps the round corners of the banner on the way out of it and back', async () => {
@@ -258,13 +211,11 @@ interface TestProps {
   isOpen?: boolean;
   source: HTMLElement;
   pageDurations?: number[];
-  onPageDrag?: NoneToVoidFunction;
-  onPageDragEnd?: NoneToVoidFunction;
   onClose: NoneToVoidFunction;
 }
 
 function TestStories({
-  isOpen = true, source, pageDurations, onPageDrag, onPageDragEnd, onClose,
+  isOpen = true, source, pageDurations, onClose,
 }: TestProps) {
   const player = useStoryPlayer({
     isOpen,
@@ -273,8 +224,6 @@ function TestStories({
     pageDurations,
     copyState: undefined,
     sourceRef: { current: source, onChange: undefined },
-    onPageDrag,
-    onPageDragEnd,
     onClose,
   });
 
@@ -319,7 +268,9 @@ function drag(...offsets: [number, number][]) {
 }
 
 function fireMouse(target: EventTarget, type: string, [x, y]: [number, number], buttons = 1) {
-  const event = new MouseEvent(type, { bubbles: true, cancelable: true, buttons });
+  const event = new MouseEvent(type, {
+    bubbles: true, cancelable: true, buttons, clientX: 100 + x, clientY: 100 + y,
+  });
   // jsdom has no page coordinates
   Object.defineProperties(event, { pageX: { value: 100 + x }, pageY: { value: 100 + y } });
   target.dispatchEvent(event);

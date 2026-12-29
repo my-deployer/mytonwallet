@@ -1,10 +1,10 @@
 import CoreGraphics
-import Metal
+@preconcurrency import Metal
 import simd
 
 private let RADIUS: Float = 134
 /// The snow on the coin, with the ornament's cap in the fold between its swells
-@MainActor private let SNOW = GlassSnowbank(depth: -3, swells: [
+private let SNOW = GlassSnowbank(depth: -3, swells: [
     (SIMD2(0, 0), SIMD2(48, 22), 13.5), (SIMD2(-41, 1), SIMD2(37, 21.5), 18), (SIMD2(39, 0), SIMD2(36, 19.5), 14.5),
 ])
 private let TURN_DURATION = 1.7
@@ -19,7 +19,7 @@ private let KNOT_HEIGHT: Float = 640
 private let STRING_OPACITY: Float = 0.6
 
 /// A large coin with snow on its edge, hung as an ornament. It comes down on its string and turns around once on the way.
-@MainActor final class YearRecapFinaleCoin {
+final class YearRecapFinaleCoin: Sendable {
     static let radius = RADIUS
     /// How far over the coin's middle its eyelet ends, at the full size
     static let top = EYELET_HEIGHT + EYELET_RADIUS
@@ -47,10 +47,10 @@ private let STRING_OPACITY: Float = 0.6
     func add(to frame: inout GlassFrame, at moment: GlassMoment, height: Float, scale: Float, top: Float) {
         let turn = 360 * (moment.progress(from: 0, duration: TURN_DURATION) - 1)
         let drop = (KNOT_HEIGHT - height) * settling(moment.time, period: 1.5, damping: 4.8)
-        let swing = 1.6 * settling(moment.time, period: 2.6, damping: 0.9) + 0.9 * moment.sway(4.4)
+        let swing = 1.6 * settling(moment.time, period: 2.6, damping: 0.9)
         let knot = GlassPose(SIMD3(0, KNOT_HEIGHT + drop, 0), roll: swing)
-        let pose = knot.placing(GlassPose(SIMD3(0, height - KNOT_HEIGHT, 0), yaw: turn - 14 + 9 * moment.sway(5.6) + moment.turn.x,
-                                               pitch: 8 + moment.turn.y, roll: swing, scale: scale))
+        let pose = knot.placing(GlassPose(SIMD3(0, height - KNOT_HEIGHT, 0), yaw: turn - 14 + 9 * moment.sway(5.6) + moment.turn, pitch: 8,
+                                               roll: swing, scale: scale))
         let coinPose = pose.placing(GlassPose(scale: RADIUS))
         // While the coin is over the screen, so is a short piece of the string
         let end = pose.point(SIMD3(0, Self.top, 0)), share = min(1, max(0.1, (top - end.y) / (knot.position.y - end.y)))

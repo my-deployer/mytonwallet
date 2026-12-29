@@ -3,6 +3,7 @@ import type { Vec2, Vec3 } from './math';
 import {
   add3, addScaled3, cross3, dot3, getDistance3, getLength3, mix, mix3, normalize3, scale3, subtract3,
 } from './math';
+import { giveWay, mapInSlices } from './slices';
 
 /** A closed surface, wound counter-clockwise as seen from outside */
 export interface GlassMesh {
@@ -173,13 +174,22 @@ export function createRevolution(
  * bends into waves, drips or scallops: it takes a point of the profile with the angle around the axis, from the front
  * to the right, and returns where the point goes. An end of the profile that stays on the axis closes the surface.
  */
-export function createSculpture(profile: Vec2[], shape: (point: Vec2, angle: number) => Vec2, segments = 160) {
-  return createSurface(profile.map((point) => Array.from({ length: segments }, (_, segment): Vec3 => {
-    const angle = segment / segments * 2 * Math.PI;
-    const [radius, height] = shape(point, angle);
+export async function createSculpture(
+  profile: Vec2[], shape: (point: Vec2, angle: number) => Vec2, segments = 160,
+) {
+  const spots = findSpots(await mapInSlices(profile, (point) => (
+    Array.from({ length: segments }, (_, segment): Vec3 => {
+      const angle = segment / segments * 2 * Math.PI;
+      const [radius, height] = shape(point, angle);
 
-    return [radius * Math.sin(angle), height, radius * Math.cos(angle)];
-  })));
+      return [radius * Math.sin(angle), height, radius * Math.cos(angle)];
+    })
+  )));
+  await giveWay();
+  const builder = new MeshBuilder();
+  builder.addRings(spots);
+
+  return builder.build();
 }
 
 /**

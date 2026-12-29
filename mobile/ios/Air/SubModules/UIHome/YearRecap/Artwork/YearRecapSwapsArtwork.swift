@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import Metal
+@preconcurrency import Metal
 import simd
 
 /// The tokens' radius, and how far from the middle of the ring they are, for two and for three of them
@@ -8,7 +8,7 @@ private let TOKEN_SIZES: [(radius: Float, distance: Float)] = [(88, 112), (63, 1
 /// How far the tokens turn around as they change places, in degrees
 private let TOKEN_TURN: Float = 180
 /// The snow on the tokens, in another shape on each
-@MainActor private let HEAPS = [
+private let HEAPS = [
     GlassSnowbank(depth: -3, swells: [
         (SIMD2(-4, 0), SIMD2(54, 21), 10), (SIMD2(-16, 1), SIMD2(40, 22), 17), (SIMD2(44, 0), SIMD2(34, 19), 13), (SIMD2(-54, 0), SIMD2(26, 17.5), 10),
     ]),
@@ -62,10 +62,10 @@ private let HEAD_ROOM: Float = 13
 
 /// The tokens swapped most often changing places along the arrows between them, over the number of swaps
 @MainActor final class YearRecapSwapsArtwork: GlassArtwork {
-    struct Token {
+    struct Token: Sendable {
         /// Stand for the token until its logo has loaded
         let initials: String
-        let loadLogo: () async -> CGImage?
+        let loadLogo: @Sendable () async -> CGImage?
     }
 
     private let renderer: GlassRenderer
@@ -86,7 +86,7 @@ private let HEAD_ROOM: Float = 13
 
     /// `title` is over the number, `format` makes the text of `count` and of the numbers it counts up through, and `tokens` are
     /// three at most
-    init?(renderer: GlassRenderer, title: String, count: Int, format: @escaping (Int) -> String, tokens: [Token]) {
+    nonisolated init?(renderer: GlassRenderer, title: String, count: Int, format: @escaping @Sendable (Int) -> String, tokens: [Token]) {
         let device = renderer.device
         placeCount = max(LEAST_PLACE_COUNT, tokens.count)
         let size = TOKEN_SIZES[placeCount - LEAST_PLACE_COUNT], halfWay = .pi / Float(placeCount)
@@ -130,10 +130,10 @@ private let HEAD_ROOM: Float = 13
 
     func frame(at moment: GlassMoment, on board: GlassBoard) -> GlassFrame {
         var frame = GlassFrame()
-        frame.addBackdrop(at: moment, on: board.screen)
-        frame.addTurnable(on: GlassPose(RING_PLACE, pitch: RING_PITCH), at: moment) { addRing(to: &$0, at: moment) }
+        frame.addBackdrop(at: moment, on: board)
+        frame.addTurning(on: GlassPose(RING_PLACE, pitch: RING_PITCH), at: moment) { addRing(to: &$0, at: moment) }
         // Under the number, so that no flake covers it
-        frame.addSnowfall(at: moment, on: board.screen)
+        frame.addSnowfall(at: moment, on: board)
         number.add(to: &frame, at: moment, on: board)
         return frame
     }
@@ -167,8 +167,7 @@ private let HEAD_ROOM: Float = 13
 
     private func addToken(_ index: Int, at place: SIMD3<Float>, scale: Float, turn: Float, to frame: inout GlassFrame,
                           at moment: GlassMoment) {
-        let sway = moment.sway(4.4, phase: Double(index) / 3)
-        let pose = GlassPose(place, yaw: 6 * sway - 12 + turn, pitch: 10, roll: 5 * sway, scale: scale)
+        let pose = GlassPose(place, yaw: 6 * moment.sway(4.4, phase: Double(index) / 3) - 12 + turn, pitch: 10, scale: scale)
         guard index < tokens.count else {
             frame.add([GlassBody(mesh: star, pose: pose, tint: .brass, surface: .brass), GlassBody(mesh: starSnow, pose: pose, tint: .snow, surface: .snow)])
             return

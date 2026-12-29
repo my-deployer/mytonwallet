@@ -4,6 +4,7 @@ import {
   add2, getLength2, mix, normalize2, normalize3, scale2, scale3, smoothstep, subtract2,
 } from './math';
 import { bendMesh, MeshBuilder } from './mesh';
+import { giveWay, mapInSlices } from './slices';
 
 interface Swell {
   /** Where its middle is on the ground, x and z */
@@ -58,7 +59,7 @@ export function getSnowHeight(bank: Snowbank, place: Vec2) {
 }
 
 /** A thick pillow of fresh snow: a few large swells that have grown into one another, with a full round border */
-export function createSnowbank(bank: Snowbank, segments = 270) {
+export async function createSnowbank(bank: Snowbank, segments = 270) {
   const { depth = 0, swells } = bank;
   // From the middle of the bottom around the border to the middle of the top. Little of the bottom is seen.
   const turns = Array.from({ length: LOWER_RINGS + UPPER_RINGS + 1 }, (_, index) => {
@@ -69,14 +70,14 @@ export function createSnowbank(bank: Snowbank, segments = 270) {
   // The ways to the border fan out from a line across the snow and go almost straight to the front, so that each of
   // them crosses the border once, also where swells part
   const line = LINE_SHARE * Math.max(...swells.map(({ place, reach }) => Math.abs(place[0]) + reach[0]));
-  const ways = Array.from({ length: segments }, (_, segment) => {
-    const angle = segment / segments * 2 * Math.PI;
+  const angles = Array.from({ length: segments }, (_, segment) => segment / segments * 2 * Math.PI);
+  const ways = await mapInSlices(angles, (angle) => {
     const start: Vec2 = [line * Math.sin(angle), 0];
 
     return { start, end: findBorder(bank, start, normalize2([Math.sin(angle) ** 3, Math.cos(angle)])) };
   });
   const builder = new MeshBuilder();
-  builder.addRings(turns.map((turn) => {
+  builder.addRings(await mapInSlices(turns, (turn) => {
     const share = turn < 0 ? -UNDERSIDE : 1;
 
     return ways.map(({ start, end }) => {
@@ -96,8 +97,11 @@ export function createSnowbank(bank: Snowbank, segments = 270) {
 }
 
 /** Snow on the edge of an upright coin of radius 1, for which `bank` has a hundred points */
-export function createHeap(bank: Snowbank) {
-  return bendMesh(createSnowbank(bank, 90), (point) => {
+export async function createHeap(bank: Snowbank) {
+  const snowbank = await createSnowbank(bank, 90);
+  await giveWay();
+
+  return bendMesh(snowbank, (point) => {
     const [x, y, z] = bendOverLedge(point);
 
     return [x / LEDGE_RADIUS, y / LEDGE_RADIUS + 1, z / LEDGE_RADIUS];

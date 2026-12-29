@@ -23,7 +23,8 @@ import io.mywallet.uihome.yearRecap.glass.Vec2
 import io.mywallet.uihome.yearRecap.glass.Vec3
 import io.mywallet.uihome.yearRecap.glass.addBackdrop
 import io.mywallet.uihome.yearRecap.glass.addSnowfall
-import io.mywallet.uihome.yearRecap.glass.addTurnable
+import io.mywallet.uihome.yearRecap.glass.addTurning
+import io.mywallet.uihome.yearRecap.glass.getTurnPose
 import io.mywallet.uihome.yearRecap.glass.mix
 import io.mywallet.uihome.yearRecap.glass.remainder
 import io.mywallet.uihome.yearRecap.glass.revolution
@@ -211,13 +212,13 @@ internal class YearRecapTransfersArtwork(
 
     override fun makeFrame(moment: GlassMoment, board: GlassBoard): GlassFrame {
         val frame = GlassFrame()
-        frame.addBackdrop(moment, board.screen)
-        frame.addTurnable(GROUND, moment) { turnable ->
+        frame.addBackdrop(moment, board)
+        frame.addTurning(GROUND, moment) { scene ->
             val bankPose = GROUND.placing(GlassPose(scale = moment.spring(BANK_START)))
-            turnable.add(GlassBody(bank, bankPose, GlassTint.SNOW, GlassSurface.SNOW))
-            for (candle in candles) addCandle(turnable, candle, moment)
+            scene.add(GlassBody(bank, bankPose, GlassTint.SNOW, GlassSurface.SNOW))
+            for (candle in candles) addCandle(scene, candle, moment)
         }
-        frame.addSnowfall(moment, board.screen)
+        frame.addSnowfall(moment, board)
         for (candle in candles) addLabel(frame, candle, moment, board)
         return frame
     }
@@ -298,10 +299,13 @@ internal class YearRecapTransfersArtwork(
     private fun addFlame(frame: GlassFrame, candle: Candle, start: Vec3, moment: GlassMoment) {
         val flicker = getFlicker(candle, moment)
         val size = FLAME_SIZE * moment.spring(candle.start + FLAME_START) * (1 + 0.05f * flicker)
+        // It faces the viewer however far the candle has turned, so it stands straight over the wick
+        val rise = moment.getTurnPose(GROUND).rotation.inverse
+            .act(Vec3(0f, 0.44f * size, FLAME_DEPTH))
         frame.add(
             GlassLight(
                 GlassLight.Kind.FLAME,
-                start + Vec3(0f, 0.44f * size, FLAME_DEPTH),
+                start + rise,
                 size,
                 turn = 2.5f * flicker,
                 time = (moment.time + 3 * candle.start).toFloat()

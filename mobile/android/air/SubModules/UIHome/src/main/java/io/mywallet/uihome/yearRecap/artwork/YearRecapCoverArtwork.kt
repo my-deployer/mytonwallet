@@ -272,14 +272,14 @@ internal class YearRecapCoverArtwork(typesetter: GlassTypesetter, year: String, 
 
     override fun makeFrame(moment: GlassMoment, board: GlassBoard): GlassFrame {
         val frame = GlassFrame()
-        frame.addBackdrop(moment, board.screen)
+        frame.addBackdrop(moment, board)
         FIREWORKS.addTo(frame, moment)
         for (index in GARLANDS.indices) addGarland(frame, index, moment, board.screen)
         for (index in BAUBLES.indices) addBauble(frame, index, moment, board.screen)
         addStar(frame, moment, board.screen)
         for (index in digits.indices) addDigit(frame, index, moment)
         frame.addLargeText(title, board.numberLine, moment, board.numberScale)
-        frame.addSnowfall(moment, board.screen)
+        frame.addSnowfall(moment, board)
         return frame
     }
 
@@ -302,11 +302,8 @@ internal class YearRecapCoverArtwork(typesetter: GlassTypesetter, year: String, 
         frame.add(GlassLine(points, width = 1.3f, glow = 0.1f, opacity = 0.7f))
         val lights = ArrayList<GlassLight>(4 * bulbsAside)
         for (bulbIndex in 0 until 2 * bulbsAside) {
-            val knot = GlassPose(
-                getPoint((bulbIndex - bulbsAside + 0.5f) * BULB_SPACING),
-                roll = 5 * moment.sway(3.4, phase + bulbIndex * 0.29)
-            )
-            val socket = knot.placing(SOCKET_POSE)
+            val socket = GlassPose(getPoint((bulbIndex - bulbsAside + 0.5f) * BULB_SPACING))
+                .placing(SOCKET_POSE)
             val light = min(1f, moment.spring(garland.start + 0.8 + 0.08 * bulbIndex)) *
                 (0.86f + 0.14f * moment.sway(1.9, phase + bulbIndex * 0.37))
             val heart = socket.point(Vec3(0f, -1.5f * BULB_RADIUS, 0f))
@@ -379,9 +376,7 @@ internal class YearRecapCoverArtwork(typesetter: GlassTypesetter, year: String, 
         val elapsed = moment.time - start
         val drop =
             (screen.maxY + DROP_MARGIN - place.y) * settle(elapsed, period = 1.5, damping = 4.8)
-        val swing =
-            5 * settle(elapsed, period = 1.9, damping = 1.1) +
-                2 * moment.sway(4.1 + 0.8 * start, start)
+        val swing = 5 * settle(elapsed, period = 1.9, damping = 1.1)
         val knot = GlassPose(place + Vec3(0f, reach + STRING_LENGTH + drop, 0f), roll = swing)
         val ends = listOf(knot.position, knot.point(Vec3(0f, -STRING_LENGTH, 0f)))
         frame.add(GlassLine(ends, width = 1.2f, glow = 0.15f, startOpacity = 0f))
@@ -396,17 +391,13 @@ internal class YearRecapCoverArtwork(typesetter: GlassTypesetter, year: String, 
         val side = if (look.place.x < 0) 1f else -1f
         val shortage = settle(elapsed, period = 2.2, damping = 3.4)
         val rise = DIGIT_RISE * shortage
-        val drift = Vec3(
-            1.5f * moment.sway(7.1, phase + 0.2),
-            4 * moment.sway(4.4 + 0.35 * index, phase) - rise,
-            0f
-        )
+        val drift = Vec3(0f, 4 * moment.sway(4.4 + 0.35 * index, phase) - rise, 0f)
         val spin = side * 70 * settle(elapsed, period = 2.4, damping = 2.0)
         val swing = side * 9 * settle(elapsed, period = 2.6, damping = 1.4)
         val pose = GlassPose(
             look.place + drift,
             yaw = look.yaw + spin + 5 * moment.sway(6.3, phase),
-            roll = look.roll + swing + 1.5f * moment.sway(5.2, phase + 0.4),
+            roll = look.roll + swing,
             scale = DIGIT_SCALE * (1 - shortage)
         )
         val digit = digits[index]

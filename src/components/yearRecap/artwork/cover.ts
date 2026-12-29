@@ -17,6 +17,7 @@ import { addLargeText } from '../glass/numbers';
 import { outlineLine } from '../glass/outline';
 import { createFigure, createStar } from '../glass/plates';
 import { createPose } from '../glass/pose';
+import { giveWay, mapInSlices } from '../glass/slices';
 import { createSnowcap, createStarSnow } from '../glass/snowcap';
 import { createEvenTint, SURFACES, TINTS } from '../glass/surfaces';
 import { addFireworks, SPARKS } from './fireworks';
@@ -157,16 +158,18 @@ const LOOPED_DIGIT = 0;
  * The year in thick enamel digits with a little snow on them, which float in the air, two over two, with strings of
  * lights, small baubles and fireworks behind them and a large title below. `year` has four digits.
  */
-export function createCoverArtwork(
+export async function createCoverArtwork(
   typesetter: GlassTypesetter, { year, title }: { year: string; title: string },
-): GlassArtwork {
-  const digits = Array.from(year, (digit, index) => createDigit(Number(digit), index));
-  const hanger = createHanger();
+): Promise<GlassArtwork> {
+  const digits = await mapInSlices(Array.from(year), (digit, index) => createDigit(Number(digit), index));
+  const hanger = await createHanger();
   const ball = createBall();
-  const ballSnow = createBallSnow();
+  const ballSnow = await createBallSnow();
   const star = createStar();
+  await giveWay();
   const starSnow = createStarSnow(STAR_SNOW);
   const bulb = createRevolution(smoothCurve(BULB_PROFILE, 5), { segments: 32 });
+  await giveWay();
   const titleLines = typesetter.setLargeText(title, TITLE_WIDTH);
 
   /** A string of lamps from edge to edge of the screen, which light up one after another */
@@ -188,9 +191,8 @@ export function createCoverArtwork(
 
     const lights: GlassLight[] = [];
     for (let seed = 0; seed < 2 * bulbsAside; seed++) {
-      const socket = createPose(getPoint((seed - bulbsAside + 0.5) * BULB_SPACING), {
-        roll: 5 * moment.sway(3.4, phase + seed * 0.29),
-      }).place(createPose([0, -SOCKET_LENGTH, 0]));
+      const [x, y, z] = getPoint((seed - bulbsAside + 0.5) * BULB_SPACING);
+      const socket = createPose([x, y - SOCKET_LENGTH, z]);
       const light = Math.min(1, moment.spring(start + 0.8 + 0.08 * seed))
         * (0.86 + 0.14 * moment.sway(1.9, phase + seed * 0.37));
       const heart = socket.transform([0, -1.5 * BULB_RADIUS, 0]);
@@ -269,12 +271,10 @@ export function createCoverArtwork(
     const phase = 0.27 * index;
     const side = place[0] < 0 ? 1 : -1;
     const shortage = settle(elapsed, 2.2, 3.4);
-    const drift: Vec3 = [
-      1.5 * moment.sway(7.1, phase + 0.2), 4 * moment.sway(4.4 + 0.35 * index, phase) - DIGIT_RISE * shortage, 0,
-    ];
-    const pose = createPose(add3(place, drift), {
+    const lift = 4 * moment.sway(4.4 + 0.35 * index, phase) - DIGIT_RISE * shortage;
+    const pose = createPose(add3(place, [0, lift, 0]), {
       yaw: yaw + side * 70 * settle(elapsed, 2.4, 2) + 5 * moment.sway(6.3, phase),
-      roll: roll + side * 9 * settle(elapsed, 2.6, 1.4) + 1.5 * moment.sway(5.2, phase + 0.4),
+      roll: roll + side * 9 * settle(elapsed, 2.6, 1.4),
       scale: DIGIT_SCALE * (1 - shortage),
     });
     const { plate, snow } = digits[index];
@@ -315,7 +315,7 @@ function hang(
   const elapsed = moment.time - start;
   const drop = (maxY + DROP_MARGIN - place[1]) * settle(elapsed, 1.5, 4.8);
   const knot = createPose(add3(place, [0, reach + STRING_LENGTH + drop, 0]), {
-    roll: 5 * settle(elapsed, 1.9, 1.1) + 2 * moment.sway(4.1 + 0.8 * start, start),
+    roll: 5 * settle(elapsed, 1.9, 1.1),
   });
   frame.addLine({
     points: [knot.position, knot.transform([0, -STRING_LENGTH, 0])], width: 1.2, glow: 0.15, startOpacity: 0,
@@ -324,15 +324,18 @@ function hang(
   return knot.place(createPose([0, -STRING_LENGTH - reach, 0]));
 }
 
-function createDigit(value: number, index: number) {
+async function createDigit(value: number, index: number) {
   const isLoop = value === LOOPED_DIGIT;
   const filled = fillLine(DIGIT_LINES[value], isLoop);
   const places = filled.map(([x]) => x);
   const middle = (Math.min(...places) + Math.max(...places)) / 2;
   const line = filled.map(([x, y]): Vec2 => [x - middle, y]);
 
+  const plate = await createFigure(line, { ...DIGIT_SHAPE, isLoop });
+  await giveWay();
+
   return {
-    plate: createFigure(line, { ...DIGIT_SHAPE, isLoop }),
+    plate,
     snow: createSnowcap(outlineLine(line, isLoop, DIGIT_RADIUS), {
       depth: DIGIT_SHAPE.thickness,
       thickness: SNOW_THICKNESS,

@@ -1,7 +1,8 @@
 import Accelerate
 import CoreText
-import Metal
+@preconcurrency import Metal
 import simd
+import WalletContext
 
 /// Pixels a glyph's em takes in its texture
 private let EM_PIXELS: CGFloat = 256
@@ -46,8 +47,8 @@ struct GlassFigures {
 
 /// A line of text as glyphs around its middle: x from its left edge to its right one, y from its baseline to the top of
 /// its capitals. Core Text lays it out, so any currency's sign and any script works.
-@MainActor final class GlassText {
-    struct Glyph {
+final class GlassText: Sendable {
+    struct Glyph: Sendable {
         let texture: MTLTexture
         /// The left bottom corner of the glyph's quad and its size
         let rect: SIMD4<Float>
@@ -67,14 +68,14 @@ struct GlassFigures {
 
 extension GlassPose {
     /// The middle of a page's large text of `height`, which stands on `line`. It is there as the page opens and grows a little.
-    @MainActor init(ofLargeText height: Float, on line: Float, at moment: GlassMoment, scale: Float = 1) {
+    init(ofLargeText height: Float, on line: Float, at moment: GlassMoment, scale: Float = 1) {
         self.init(SIMD3(0, line + scale * height / 2, 0), scale: scale * mix(0.8, 1, t: moment.spring(from: 0)))
     }
 }
 
 extension GlassFrame {
     /// Adds a page's large text, the last of its lines standing on `line`
-    @MainActor mutating func addLargeText(_ text: [GlassText], on line: Float, at moment: GlassMoment, scale: Float = 1) {
+    mutating func addLargeText(_ text: [GlassText], on line: Float, at moment: GlassMoment, scale: Float = 1) {
         guard let height = text.last?.height else { return }
         let pose = GlassPose(ofLargeText: height, on: line, at: moment, scale: scale)
         for (index, text) in text.reversed().enumerated() {
@@ -83,17 +84,17 @@ extension GlassFrame {
     }
 
     /// From the line that a page's large text stands on to the tops of its first line's capitals
-    @MainActor static func height(ofLargeText text: [GlassText]) -> Float {
+    static func height(ofLargeText text: [GlassText]) -> Float {
         text.last.map { $0.height * (1 + LINE_STEP * Float(text.count - 1)) } ?? 0
     }
 }
 
 /// A page's large number under a small title of its own. Both are there as the page opens, and the number counts up from 0. Its
 /// digits are of equal widths, so they keep their places when the count stops.
-@MainActor final class GlassCounter {
+final class GlassCounter: Sendable {
     private let title: GlassText
     private let value: Double
-    private let layout: (Double) -> GlassText
+    private let layout: @Sendable (Double) -> GlassText
     private let last: GlassText
     /// The mark of the unit and what it takes of the line with the gap between them
     private let unit: GlassText?
@@ -104,8 +105,8 @@ extension GlassFrame {
     /// paler fraction and currency. `unit` is a mark before the number, as pale as a currency and `unitHeight` heights of the
     /// number's capitals tall.
     init(_ typesetter: GlassTypesetter, title: String, value: Double, isAmount: Bool, unit: CGImage? = nil, unitHeight: Float = 1,
-         format: @escaping (Double) -> String) {
-        func text(_ value: Double, size: CGFloat) -> GlassText {
+         format: @escaping @Sendable (Double) -> String) {
+        @Sendable func text(_ value: Double, size: CGFloat) -> GlassText {
             isAmount ? typesetter.amount(format(value), size: size) : typesetter.text(format(value), size: size, isMonospaced: true)
         }
         let unitRoom = unit.map { unitHeight * Float($0.width) / Float($0.height) + UNIT_GAP } ?? 0
@@ -158,7 +159,7 @@ extension GlassFrame {
 }
 
 /// What the texts are set in, each at any size
-struct GlassFonts {
+struct GlassFonts: @unchecked Sendable {
     let number: CTFont
     /// Of texts as large as the numbers
     let title: CTFont
@@ -169,24 +170,29 @@ struct GlassFonts {
     let boldRow: CTFont
 }
 
-/// Lays out text and keeps the relief of every glyph it has drawn
-@MainActor final class GlassTypesetter {
+/// Lays out text and keeps the relief of every glyph it has drawn. Artworks are made with it on other threads while the main one draws.
+final class GlassTypesetter: Sendable {
     private struct Key: Hashable {
         let font: String
         let glyph: CGGlyph
     }
 
-    private struct Relief {
+    private struct Relief: Sendable {
         let texture: MTLTexture
         /// In ems
         let rect: CGRect
     }
 
+    private struct Cache: Sendable {
+        var reliefs: [Key: Relief] = [:]
+        var lines: [String: GlassText] = [:]
+    }
+
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private let fonts: GlassFonts
-    private var reliefs: [Key: Relief] = [:]
-    private var lines: [String: GlassText] = [:]
+    /// Locked only to look up and to add, so that drawing never waits for a text being made
+    private let cache = UnfairLock(initialState: Cache())
 
     init(queue: MTLCommandQueue, fonts: GlassFonts) {
         device = queue.device
@@ -237,7 +243,7 @@ struct GlassFonts {
     /// `parts` one after another, each in letters of its own share of `size` and with its own opacity
     private func text(_ parts: [(string: String, scale: CGFloat, opacity: Float)], in font: CTFont, size: CGFloat, isMonospaced: Bool) -> GlassText {
         let name = "\(CTFontCopyPostScriptName(font)) \(size) \(isMonospaced) \(parts)"
-        if let line = lines[name] { return line }
+        if let line = cache.withLock({ $0.lines[name] }) { return line }
         var styled = CTFontCreateCopyWithAttributes(font, size, nil, nil)
         if isMonospaced {
             let feature = [kCTFontFeatureTypeIdentifierKey: kNumberSpacingType, kCTFontFeatureSelectorIdentifierKey: kMonospacedNumbersSelector]
@@ -270,13 +276,13 @@ struct GlassFonts {
             }
         }
         let text = GlassText(glyphs: glyphs, width: Float(width), height: Float(height))
-        lines[name] = text
+        cache.withLock { $0.lines[name] = text }
         return text
     }
 
     private func relief(of glyph: CGGlyph, in font: CTFont) -> Relief? {
         let key = Key(font: CTFontCopyPostScriptName(font) as String, glyph: glyph)
-        if let relief = reliefs[key] { return relief }
+        if let relief = cache.withLock({ $0.reliefs[key] }) { return relief }
         let large = CTFontCreateCopyWithAttributes(font, EM_PIXELS, nil, nil)
         guard let path = CTFontCreatePathForGlyph(large, glyph, nil), !path.isEmpty else { return nil }
         let box = path.boundingBoxOfPath.insetBy(dx: -EM_PIXELS * 0.12, dy: -EM_PIXELS * 0.12).integral
@@ -294,7 +300,7 @@ struct GlassFonts {
         guard let texture = withExtendedLifetime(context, { makeRelief(data, width: width, height: height) }) else { return nil }
         let rect = CGRect(x: box.minX / EM_PIXELS, y: box.minY / EM_PIXELS, width: box.width / EM_PIXELS, height: box.height / EM_PIXELS)
         let relief = Relief(texture: texture, rect: rect)
-        reliefs[key] = relief
+        cache.withLock { $0.reliefs[key] = relief }
         return relief
     }
 

@@ -28,6 +28,7 @@ import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.requireDrawableCompat
 import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
+import io.mywallet.app_air.walletcore.APP_ICON_URL
 import io.mywallet.app_air.walletcore.models.MExploreSite
 
 @SuppressLint("ViewConstructor")
@@ -48,10 +49,12 @@ class ExploreTrendingItemCell(
 
     private companion object {
         const val RADIUS = 22f
+
+        /** Of a card's shade under the text, in the blue of its picture */
+        const val SHADE_COLOR = 0xFF0F35D6.toInt()
     }
 
     private val site = (item as? ExploreFeaturedItem.Site)?.site
-    private val hasThumb = item.isWide && site != null
 
     private val imageView = WCustomImageView(context).apply {
         defaultRounding = Content.Rounding.Radius(0f)
@@ -73,7 +76,10 @@ class ExploreTrendingItemCell(
 
     private val thumbImageView = WCustomImageView(context).apply {
         defaultRounding = Content.Rounding.Radius(12f.dp)
-        site?.iconUrl?.let {
+        when (item) {
+            is ExploreFeaturedItem.Card -> APP_ICON_URL
+            is ExploreFeaturedItem.Site -> item.site.iconUrl
+        }?.let {
             set(Content.ofIcon(it))
         }
     }
@@ -133,7 +139,7 @@ class ExploreTrendingItemCell(
         if (item is ExploreFeaturedItem.Card) {
             foreground = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.TRANSPARENT, Color.BLACK.colorWithAlpha(128))
+                intArrayOf(SHADE_COLOR.colorWithAlpha(0), SHADE_COLOR.colorWithAlpha(230))
             )
         }
     }
@@ -141,7 +147,7 @@ class ExploreTrendingItemCell(
     private val bottomView = WView(context).apply {
         setBackgroundColor(Color.TRANSPARENT, 0f, RADIUS.dp, true)
         addView(bottomBlurContainerView, ViewGroup.LayoutParams(0, 0))
-        if (hasThumb) {
+        if (item.isWide) {
             addView(thumbImageView, ViewGroup.LayoutParams(48.dp, 48.dp))
         }
         addView(textsContainerView, ViewGroup.LayoutParams(0, WRAP_CONTENT))
@@ -152,7 +158,7 @@ class ExploreTrendingItemCell(
             toCenterY(thumbImageView)
             toCenterY(textsContainerView)
             toCenterX(textsContainerView)
-            toStart(textsContainerView, if (hasThumb) 75f else 12f)
+            toStart(textsContainerView, if (item.isWide) 75f else 12f)
             toEnd(textsContainerView, 12f)
         }
     }

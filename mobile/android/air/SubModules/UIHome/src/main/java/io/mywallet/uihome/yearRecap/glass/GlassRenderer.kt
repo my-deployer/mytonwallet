@@ -323,8 +323,9 @@ internal class GlassRenderer(assets: AssetManager) {
         numbers.fill(0f)
         numbers.write(0, stage.width, stage.height, stage.originX, stage.originY)
         numbers.write(4, EYE_DISTANCE, 0f, stage.contentAlpha, 0f)
-        numbers[8] = frame.glowHeight
+        numbers[8] = stage.haloHeight
         numbers[12] = stage.copyTop ?: 0f
+        numbers[13] = stage.copyScale
         SKY.forEachIndexed { index, color -> numbers.write(16 + index * 4, color, 1f) }
         numbers.write(32, SKY_LIGHT, 1f)
         for (index in 0 until min(frame.lamps.size, LAMP_COUNT)) {

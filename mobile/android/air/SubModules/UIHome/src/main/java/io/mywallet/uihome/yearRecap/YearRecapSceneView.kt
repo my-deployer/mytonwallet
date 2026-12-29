@@ -1,18 +1,17 @@
 package io.mywallet.uihome.yearRecap
 
-import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
-import android.graphics.drawable.ColorDrawable
 import android.text.Layout as TextLayout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.TextureView
 import android.view.View
+import android.view.animation.AnimationUtils
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.HapticBlow
 import io.mywallet.app_air.uicomponents.helpers.Haptics
@@ -21,18 +20,47 @@ import io.mywallet.uihome.yearRecap.glass.GlassArtworkMaker
 import io.mywallet.uihome.yearRecap.glass.GlassBoard
 import io.mywallet.uihome.yearRecap.glass.GlassMoment
 import io.mywallet.uihome.yearRecap.glass.GlassStudio
-import io.mywallet.uihome.yearRecap.glass.GlassSwing
 import io.mywallet.uihome.yearRecap.glass.GlassTap
 import kotlin.math.max
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
+/**
+ * The longest step of a page's time that is felt. A page that starts over or shows its last frame at once jumps further.
+ */
+private const val LONGEST_STEP = 0.25
+
+/** The time in the sky that all the pages share, so that the snow falls on as one page gives way to another. */
+internal class YearRecapSkyClock {
+    /** In seconds. */
+    var time = 0.0
+        private set
+    private var lastStep = 0L
+    private var page: YearRecapSceneView? = null
+    private var previousPage: YearRecapSceneView? = null
+
+    /** Moves the time on by one more frame of [page], unless the stories were held before it. */
+    fun step(page: YearRecapSceneView) {
+        val now = AnimationUtils.currentAnimationTimeMillis()
+        val step = (now - lastStep) / 1000.0
+        if (step < LONGEST_STEP) time += step
+        lastStep = now
+        if (page !== this.page) {
+            previousPage = this.page
+            this.page = page
+        }
+        // It still shows through until the sweep to the page is over
+        previousPage?.showSky()
+    }
+}
+
 /** A page of the recap: its artwork on the sky all the pages share. */
 @SuppressLint("ViewConstructor")
 internal class YearRecapSceneView(
     context: Context,
     private val studio: GlassStudio,
+    private val skyClock: YearRecapSkyClock,
     makeArtwork: GlassArtworkMaker,
     /** What the artwork shows, for screen readers and for a device that cannot draw it. */
     private val value: String,
@@ -44,26 +72,30 @@ internal class YearRecapSceneView(
     class Layout(val share: Float = 1f, val lift: Float = 0f)
 
     private val scope = MainScope()
-    private val swing = GlassSwing()
     private var work: GlassStudio.Work? = null
     private var taps = emptyList<GlassTap>()
     private var texture: GlassStudio.Canvas? = null
     private var board: GlassBoard? = null
 
-    // The page's time starts once its artwork shows, so none of it is missed: until then the page waits
-    private var isReady = false
+    // The page's time starts once its artwork can show, so none of it is missed: until then the page waits
+    private val isReady get() = work != null && hasDrawn
+    private var hasDrawn = false
     private var hasFailed = false
     private var storyTime: Double? = null
     private var waited = 0.0
     private var time = 0.0
+    private var skyTime = 0.0
 
-    private val cover = ColorDrawable(COVER_COLOR)
-    private var coverAnimator: ValueAnimator? = null
+    private var isCovering = false
+    private val coveringActions = ArrayList<() -> Unit>()
+
+    override val sharesBackground get() = true
 
     override val canvas: View = TextureView(context).apply {
         id = generateViewId()
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         isOpaque = true
+        alpha = 0f
         surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(
                 surface: SurfaceTexture,
@@ -104,7 +136,6 @@ internal class YearRecapSceneView(
     init {
         id = generateViewId()
         contentDescription = value
-        background = cover
         studio.build(makeArtwork) { work ->
             if (work == null) {
                 onFail()
@@ -124,13 +155,24 @@ internal class YearRecapSceneView(
         val step = storyTime?.let { (seconds ?: it) - it } ?: 0.0
         if (!isReady && step > 0 && step < LONGEST_STEP) waited += step
         storyTime = seconds
+        if (step > 0) skyClock.step(this)
         show(seconds?.let { max(0.0, it - waited) } ?: restingTime)
+        showSky()
+    }
+
+    /** Brings the sky up to the time that all the pages share. */
+    fun showSky() {
+        if (skyTime != skyClock.time) redraw()
+    }
+
+    /** What is under the page shows until its first frame has come in. */
+    override fun doOnCovering(action: () -> Unit) {
+        if (isCovering) action() else coveringActions += action
     }
 
     private fun show(time: Double) {
         if (time == this.time) return
         playTaps(time)
-        swing.advance(time - this.time)
         this.time = time
         redraw()
     }
@@ -153,18 +195,6 @@ internal class YearRecapSceneView(
         Haptics.play(this, blow, tap.strength)
     }
 
-    override fun startPan() = swing.grab()
-
-    override fun pan(dx: Float, dy: Float) {
-        val density = resources.displayMetrics.density
-        swing.drag(dx / density, dy / density)
-    }
-
-    override fun endPan(velocityX: Float, velocityY: Float) {
-        val density = resources.displayMetrics.density
-        swing.letGo(velocityX / density, velocityY / density)
-    }
-
     override fun onStageChanged() {
         board = null
         redraw()
@@ -183,9 +213,9 @@ internal class YearRecapSceneView(
 
     private fun redraw() {
         val texture = texture ?: return
-        val work = work ?: return
         val board = board ?: makeBoard()?.also { board = it } ?: return
-        texture.draw(work, GlassMoment(time, swing.turn), board, contentAlpha)
+        skyTime = skyClock.time
+        texture.draw(work, GlassMoment.makeTurning(time, skyTime), board, contentAlpha)
     }
 
     private fun makeBoard(): GlassBoard? {
@@ -207,25 +237,27 @@ internal class YearRecapSceneView(
     }
 
     private fun onDrawn() {
-        if (isReady) return
-        isReady = true
-        coverAnimator = ValueAnimator.ofInt(OPAQUE, 0).apply {
-            duration = COVER_DURATION
-            addUpdateListener { cover.alpha = it.animatedValue as Int }
-            start()
-        }
+        if (hasDrawn) return
+        hasDrawn = true
+        canvas.animate().alpha(1f).setDuration(ENTRANCE_DURATION).withEndAction(::cover)
     }
 
     private fun onFail() {
         hasFailed = true
-        coverAnimator?.cancel()
-        cover.alpha = OPAQUE
-        invalidate()
+        setBackgroundColor(BACKGROUND_COLOR)
+        cover()
+    }
+
+    private fun cover() {
+        isCovering = true
+        coveringActions.forEach { it() }
+        coveringActions.clear()
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        coverAnimator?.cancel()
+        coveringActions.clear()
+        canvas.animate().cancel()
         scope.cancel()
     }
 
@@ -253,16 +285,10 @@ internal class YearRecapSceneView(
     }
 
     private companion object {
-        /** Shows until the artwork does. */
-        val COVER_COLOR = Color.rgb(0x1F, 0x55, 0xCC)
-        const val COVER_DURATION = 150L
+        /** Shows where the artwork cannot be drawn. */
+        val BACKGROUND_COLOR = Color.rgb(0x1F, 0x55, 0xCC)
+        const val ENTRANCE_DURATION = 150L
         const val OPAQUE = 255
-
-        /**
-         * The longest step of a page's time that is felt. A page that starts over or shows its last frame at once jumps
-         * further.
-         */
-        const val LONGEST_STEP = 0.25
         const val SIDE_INSET = 24
         const val TEXT_SIZE = 24f
         const val TEXT_WEIGHT = 600

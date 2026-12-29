@@ -7,6 +7,7 @@ import {
 } from '../glass/math';
 import { createSurfaces } from '../glass/mesh';
 import { createNeedles } from '../glass/needles';
+import { giveWay, mapInSlices } from '../glass/slices';
 import { createSnowPads, SnowPad } from '../glass/snowPad';
 import { SURFACES, TINTS } from '../glass/surfaces';
 
@@ -49,7 +50,8 @@ const TWIGS_END = 0.96;
 const TWIG_LEAN = 0.35;
 
 /** A small fir with snow on its boughs, which stands in the snow */
-export function createSmallFir() {
+export async function createSmallFir() {
+  await giveWay();
   const boughs = createSurfaces(TIERS.map(({ foot, height }, tier) => [
     createLevel(() => [0, foot + HOLLOW, 0]),
     ...Array.from({ length: SLOPE_STEPS }, (_, step) => (
@@ -60,11 +62,11 @@ export function createSmallFir() {
 
   const tierSnow = TIERS.map((_, tier) => createSnowOnBoughs(tier));
   const pads = tierSnow.flatMap((snow, tier) => snow.map((boughSnow) => ({ tier, boughSnow })));
-  const snow = createSnowPads(pads.map(({ boughSnow }) => boughSnow.pad), PAD_SIDES, (index, place) => (
+  const snow = await createSnowPads(pads.map(({ boughSnow }) => boughSnow.pad), PAD_SIDES, (index, place) => (
     getSnowPoint(pads[index].tier, pads[index].boughSnow, place)
   ));
 
-  const needles = TIERS.map(({ boughCount }, tier) => createNeedles({
+  const needles = await mapInSlices(TIERS, ({ boughCount }, tier) => createNeedles({
     slope: (share, angle) => getSlopePoint(tier, share * TWIGS_END, angle),
     boughCount,
     twigLength: TWIG_LENGTH,

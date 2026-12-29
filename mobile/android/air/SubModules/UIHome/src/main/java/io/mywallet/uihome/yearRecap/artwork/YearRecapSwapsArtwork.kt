@@ -26,7 +26,7 @@ import io.mywallet.uihome.yearRecap.glass.Vec2
 import io.mywallet.uihome.yearRecap.glass.Vec3
 import io.mywallet.uihome.yearRecap.glass.addBackdrop
 import io.mywallet.uihome.yearRecap.glass.addSnowfall
-import io.mywallet.uihome.yearRecap.glass.addTurnable
+import io.mywallet.uihome.yearRecap.glass.addTurning
 import io.mywallet.uihome.yearRecap.glass.arrow
 import io.mywallet.uihome.yearRecap.glass.coin
 import io.mywallet.uihome.yearRecap.glass.heap
@@ -105,7 +105,7 @@ private val RING_PLACE = Vec3(0f, 42f, 0f)
 private const val RING_YAW = -16f
 private const val RING_PITCH = 8f
 
-/** What the ring turns on as a finger turns it. */
+/** What the ring turns on. */
 private val GROUND = GlassPose(RING_PLACE, pitch = RING_PITCH)
 
 /** The light behind the ring. */
@@ -238,10 +238,10 @@ internal class YearRecapSwapsArtwork(
 
     override fun makeFrame(moment: GlassMoment, board: GlassBoard): GlassFrame {
         val frame = GlassFrame()
-        frame.addBackdrop(moment, board.screen)
-        frame.addTurnable(GROUND, moment) { addRing(it, moment) }
+        frame.addBackdrop(moment, board)
+        frame.addTurning(GROUND, moment) { addRing(it, moment) }
         // Under the number, so that no flake covers it
-        frame.addSnowfall(moment, board.screen)
+        frame.addSnowfall(moment, board)
         number.addTo(frame, moment, board)
         return frame
     }
@@ -300,15 +300,12 @@ internal class YearRecapSwapsArtwork(
         turn: Float,
         moment: GlassMoment
     ) {
-        val sway = moment.sway(4.4, phase = index / 3.0)
-        val pose =
-            GlassPose(
-                place,
-                yaw = 6 * sway - 12 + turn,
-                pitch = 10f,
-                roll = 5 * sway,
-                scale = scale
-            )
+        val pose = GlassPose(
+            place,
+            yaw = 6 * moment.sway(4.4, phase = index / 3.0) - 12 + turn,
+            pitch = 10f,
+            scale = scale
+        )
         if (index >= tokens.size) {
             frame.add(GlassBody(star, pose, GlassTint.BRASS, GlassSurface.BRASS))
             frame.add(GlassBody(starSnow, pose, GlassTint.SNOW, GlassSurface.SNOW))

@@ -339,6 +339,8 @@ class JSWebViewBridge(context: Context) : WebView(context) {
             BRIDGE_OBJECT_NAME,
             setOf(SDK_PAGE_ORIGIN_RULE)
         ) { view, message, sourceOrigin, isMainFrame, _ ->
+            // Disposed. The listener is not removed: see `TonConnectInjectedInterface.close`
+            if (this.jsWebInterface !== jsWebInterface) return@addWebMessageListener
             // `data` throws for a message that is not a string, so it is read only once the type is known
             val isFromPage = isMainFrame && view.url == SDK_PAGE_URL
             val data = if (isFromPage &&
@@ -448,8 +450,6 @@ class JSWebViewBridge(context: Context) : WebView(context) {
     private fun disposeJsWebInterface() {
         val jsWebInterface = jsWebInterface ?: return
         this.jsWebInterface = null
-        // Messages the page sends from now on no longer reach the listener
-        WebViewCompat.removeWebMessageListener(this, BRIDGE_OBJECT_NAME)
         jsWebInterface.dispose()
     }
 

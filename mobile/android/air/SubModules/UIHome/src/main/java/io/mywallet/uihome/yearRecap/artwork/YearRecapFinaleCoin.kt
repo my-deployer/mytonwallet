@@ -58,14 +58,13 @@ internal class YearRecapFinaleCoin(logo: Bitmap) {
     fun addTo(frame: GlassFrame, moment: GlassMoment, height: Float, scale: Float, top: Float) {
         val turn = 360 * (moment.progress(0.0, TURN_DURATION) - 1)
         val drop = (KNOT_HEIGHT - height) * settle(moment.time, period = 1.5, damping = 4.8)
-        val swing =
-            1.6f * settle(moment.time, period = 2.6, damping = 0.9) + 0.9f * moment.sway(4.4)
+        val swing = 1.6f * settle(moment.time, period = 2.6, damping = 0.9)
         val knot = GlassPose(Vec3(0f, KNOT_HEIGHT + drop, 0f), roll = swing)
         val pose = knot.placing(
             GlassPose(
                 Vec3(0f, height - KNOT_HEIGHT, 0f),
-                yaw = turn - 14 + 9 * moment.sway(5.6) + moment.turn.x,
-                pitch = 8 + moment.turn.y,
+                yaw = turn - 14 + 9 * moment.sway(5.6) + moment.turn,
+                pitch = 8f,
                 roll = swing,
                 scale = scale
             )

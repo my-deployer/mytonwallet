@@ -3,12 +3,11 @@ import {
   useEffect, useLayoutEffect, useRef, useState,
 } from '../../../lib/teact/teact';
 
-import type { MoveOffsets } from '../../../util/captureEvents';
 import type { StorySourceMorph } from './storyMorph';
 
 import { IS_TELEGRAM_APP } from '../../../config';
 import captureEscKeyListener from '../../../util/captureEscKeyListener';
-import { captureEvents, MOVE_THRESHOLD, SwipeDirection } from '../../../util/captureEvents';
+import { captureEvents, SwipeDirection } from '../../../util/captureEvents';
 import captureKeyboardListeners from '../../../util/captureKeyboardListeners';
 import { disableTelegramMiniAppSwipeToClose, enableTelegramMiniAppSwipeToClose } from '../../../util/telegram';
 import trapFocus from '../../../util/trapFocus';
@@ -26,8 +25,8 @@ interface Options<T> {
   isMotionDisabled: boolean;
   pageCount: number;
   /**
-   * How long each page shows, in seconds, without its pauses. Without them, a page stays until a button of its own or an
-   * arrow key turns it, whatever a finger does, and the stories close only when the user closes them.
+   * How long each page shows, in seconds, without its pauses. Without them, a page stays until a tap, a button of its own
+   * or an arrow key turns it. No finger pauses it then or drags the window, and the last page stays as well.
    */
   pageDurations?: number[];
   /** What pauses the page besides a finger that holds it, such as a control of the page */
@@ -40,12 +39,6 @@ interface Options<T> {
   sourceMorph?: StorySourceMorph;
   /** Another page takes over from the current one, which has run its whole time with `isAutoAdvance` */
   onPageChange?: (isAutoAdvance: boolean) => void;
-  /**
-   * A finger or a mouse goes over the page any way but down, which moves the window: how far it has come and when, in
-   * pixels and milliseconds
-   */
-  onPageDrag?: (offset: { x: number; y: number }, time: number) => void;
-  onPageDragEnd?: (time: number) => void;
   /** The stories have been opened again while they closed on a later page, and start over from the first one */
   onStartOver?: NoneToVoidFunction;
   onClose: NoneToVoidFunction;
@@ -61,9 +54,11 @@ interface LeavingCopy<T> {
 export type StoryPlayer<T> = ReturnType<typeof useStoryPlayer<T>>;
 
 const HOLD_THRESHOLD_MS = 200;
+/** A press this long is no tap on a page without a duration */
+const LONG_PRESS_MS = 500;
 const PROGRESS_END_TOLERANCE_S = 0.1;
-/** `MouseEvent.buttons` while only the primary button is pressed */
-const PRIMARY_BUTTON = 1;
+/** A tap closer than that to a button was meant for it, in pixels */
+const BUTTON_MARGIN = 12;
 
 /**
  * Plays full-screen stories: which page shows, what pauses it, and the taps, swipes, keys and buttons that turn the
@@ -71,7 +66,7 @@ const PRIMARY_BUTTON = 1;
  */
 export default function useStoryPlayer<T>({
   isOpen, isMotionDisabled, pageCount, pageDurations, isPaused: isPausedByPage = false, copyState,
-  sourceRef, sourceMorph, onPageChange, onPageDrag, onPageDragEnd, onStartOver, onClose,
+  sourceRef, sourceMorph, onPageChange, onStartOver, onClose,
 }: Options<T>) {
   const lang = useLang();
   const [index, setIndex] = useState(0);
@@ -87,8 +82,6 @@ export default function useStoryPlayer<T>({
   const [hasLeftOpeningPage, markLeftOpeningPage, unmarkLeftOpeningPage] = useFlag();
   // The stories opened again while they closed on a later page, and show the first one in its place at once
   const [hasStartedOver, markStartedOver, unmarkStartedOver] = useFlag();
-  // What follows the finger or the mouse until it lets go
-  const dragTargetRef = useRef<'window' | 'page'>();
 
   const startOver = useLastCallback(() => {
     onStartOver?.();
@@ -101,7 +94,7 @@ export default function useStoryPlayer<T>({
   });
 
   const {
-    shouldRender, canPlay, rootRef, cardRef, backdropRef, handleDrag, handleRelease,
+    shouldRender, isShown, canPlay, rootRef, cardRef, backdropRef, handleDrag, handleRelease,
   } = useStoryWindow({
     isOpen,
     isMotionDisabled,
@@ -211,71 +204,55 @@ export default function useStoryPlayer<T>({
       if (isMotionDisabled) onClose();
       return true;
     }
-    if (direction === SwipeDirection.Up || !canPlay || !pageDurations) return false;
+    if (direction === SwipeDirection.Up || !canPlay) return false;
 
     if ((direction === SwipeDirection.Left) !== lang.isRtl) showNextPage();
     else showPreviousPage();
     return true;
   });
 
-  const endPageDrag = useLastCallback((time: number) => {
-    if (dragTargetRef.current !== 'page') return;
+  const turnPageAt = useLastCallback((x: number) => {
+    const { left, width } = cardRef.current!.getBoundingClientRect();
+    const isLeftHalf = x < left + width / 2;
 
-    dragTargetRef.current = undefined;
-    onPageDragEnd?.(time);
+    if (isLeftHalf !== lang.isRtl) showPreviousPage();
+    else showNextPage();
   });
 
-  const endDrag = useLastCallback((e: Event) => {
-    if (dragTargetRef.current === 'page') {
-      endPageDrag(e.timeStamp);
-    } else {
-      dragTargetRef.current = undefined;
-      handleRelease();
-    }
+  const handleTap = useLastCallback((e: React.MouseEvent) => turnPageAt(e.clientX));
+
+  const pressedAtRef = useRef(0);
+  const isTouchedRef = useRef(false);
+
+  // The mouse events of a touch come only after the finger is up, so its press has begun before them
+  const handlePress = useLastCallback((e: Event) => {
+    const isTouch = e.type === 'touchstart';
+    if (isTouch || !isTouchedRef.current) pressedAtRef.current = Date.now();
+    isTouchedRef.current = isTouch;
   });
 
-  // A second finger starts the gesture anew
-  const handleCapture = useLastCallback((e: Event) => endPageDrag(e.timeStamp));
+  // The browser follows a tap of a finger with the events of a mouse, and only those come here
+  const handleClick = useLastCallback((e: MouseEvent | TouchEvent) => {
+    if (Date.now() - pressedAtRef.current > LONG_PRESS_MS) return;
 
-  // The way a drag goes at first decides what follows it to its end
-  const handleCardDrag = useLastCallback((e: Event, captureEvent: Event, offsets: MoveOffsets) => {
-    const { dragOffsetX: x, dragOffsetY: y } = offsets;
-    // A context menu takes the release of the mouse button, and the mouse goes on without it
-    if (onPageDrag && e instanceof MouseEvent && e.buttons !== PRIMARY_BUTTON) {
-      if (dragTargetRef.current) endDrag(e);
-      return;
-    }
-
-    if (onPageDrag && !dragTargetRef.current) {
-      // Ends of shorter drags are not reported
-      if (Math.max(Math.abs(x), Math.abs(y)) < MOVE_THRESHOLD) return;
-
-      dragTargetRef.current = y > Math.abs(x) ? 'window' : 'page';
-    }
-    if (dragTargetRef.current === 'page') onPageDrag?.({ x, y }, e.timeStamp);
-    else handleDrag(e, captureEvent, offsets);
+    const { clientX, clientY } = e as MouseEvent;
+    if (isShown && !getIsNearButton(cardRef.current!, clientX, clientY)) turnPageAt(clientX);
   });
+
+  const isTimed = Boolean(pageDurations);
 
   useEffect(() => {
     if (!isOpen || !cardRef.current) return undefined;
 
-    const stopCapture = captureEvents(cardRef.current, {
+    return captureEvents(cardRef.current, {
       excludedClosestSelector: 'button, input',
-      onCapture: handleCapture,
-      onSwipe: handleSwipe,
-      onDrag: handleCardDrag,
-      onRelease: endDrag,
+      ...(isTimed
+        ? { onSwipe: handleSwipe, onDrag: handleDrag, onRelease: handleRelease }
+        : { onCapture: handlePress, onClick: handleClick }),
     });
+  }, [isOpen, isTimed, cardRef, handleClick, handleDrag, handlePress, handleRelease, handleSwipe]);
 
-    // A key can close the stories before the finger or the mouse lets go
-    return () => {
-      stopCapture();
-      endPageDrag(performance.now());
-      dragTargetRef.current = undefined;
-    };
-  }, [isOpen, cardRef, endDrag, endPageDrag, handleCapture, handleSwipe, handleCardDrag]);
-
-  // A pull that closes the stories would drag the whole Mini App along
+  // A pull down would drag the whole Mini App along
   useEffect(() => {
     if (!IS_TELEGRAM_APP || !isOpen) return undefined;
 
@@ -293,14 +270,6 @@ export default function useStoryPlayer<T>({
 
     return trapFocus(card);
   }, [isOpen, cardRef]);
-
-  const handleTap = useLastCallback((e: React.MouseEvent) => {
-    const { left, width } = e.currentTarget.getBoundingClientRect();
-    const isLeftHalf = e.clientX < left + width / 2;
-
-    if (isLeftHalf !== lang.isRtl) showPreviousPage();
-    else showNextPage();
-  });
 
   const tapHandlers = useLongPress({
     onStart: hold,
@@ -325,11 +294,22 @@ export default function useStoryPlayer<T>({
     rootRef,
     cardRef,
     backdropRef,
-    tapHandlers: pageDurations && tapHandlers,
+    tapHandlers: isTimed ? tapHandlers : undefined,
     showPreviousPage,
     showNextPage,
     handleCopyLeft,
     handleProgressEnd,
     onClose,
   };
+}
+
+function getIsNearButton(card: HTMLElement, x: number, y: number) {
+  return Array.from(card.querySelectorAll('button')).some((button) => {
+    const {
+      left, right, top, bottom,
+    } = button.getBoundingClientRect();
+
+    return x > left - BUTTON_MARGIN && x < right + BUTTON_MARGIN
+      && y > top - BUTTON_MARGIN && y < bottom + BUTTON_MARGIN;
+  });
 }

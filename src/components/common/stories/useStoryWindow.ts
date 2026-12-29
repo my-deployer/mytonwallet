@@ -1457,6 +1457,8 @@ export default function useStoryWindow({
 
   return {
     shouldRender: isOpen || isRendered,
+    /** The window has come to its place */
+    isShown,
     // The story plays from the first frame of the window's flight, as an app shows its live content while it opens,
     // unless the source's parts turn into it, which it goes on from once they have landed
     canPlay: !sourceMorph || isShown || hasMorphLanded,

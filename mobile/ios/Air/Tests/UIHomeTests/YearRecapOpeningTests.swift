@@ -34,6 +34,25 @@ struct YearRecapOpeningTests {
         #expect(!YearRecapStories.canOpenOverScreen(in: screen.window))
     }
 
+    @Test func closedStoriesOpenAgainAtOnce() {
+        let stories = Stories(), store = YearRecapStore.shared, accountId = "0-mainnet"
+        stories.presenter = UIViewController()
+        store.didOpen(stories, of: accountId)
+        #expect(store.isShowing(accountId))
+        #expect(!store.isShowing("1-mainnet"))
+
+        stories.presenter = nil
+        #expect(!store.isShowing(accountId))
+
+        let reopened = Stories()
+        reopened.presenter = UIViewController()
+        store.didOpen(reopened, of: accountId)
+        store.didClose(stories)
+        #expect(store.isShowing(accountId))
+        store.didClose(reopened)
+        #expect(!store.isShowing(accountId))
+    }
+
     @Test(arguments: [false, true]) func alertHoldsTheStoriesUp(isOwnAlert: Bool) {
         let screen = Screen()
         defer { screen.close() }
@@ -43,6 +62,11 @@ struct YearRecapOpeningTests {
         screen.root.present(alert, animated: false)
         #expect(screen.root.presentedViewController === alert)
         #expect(!YearRecapStories.canOpenOverScreen(in: screen.window))
+    }
+
+    private final class Stories: UIViewController {
+        var presenter: UIViewController?
+        override var presentingViewController: UIViewController? { presenter }
     }
 
     private struct Screen {

@@ -24,7 +24,7 @@ private let TWIGS_END: Float = 0.96
 private let TWIG_LEAN: Float = 0.35
 
 /// A small fir with snow on its boughs, which stands in the snow
-@MainActor struct YearRecapSmallFir {
+struct YearRecapSmallFir {
     private let boughs: GlassMesh
     private let needles: [GlassMesh]
     private let snow: GlassMesh

@@ -8,6 +8,7 @@ import {
 } from './math';
 import { createRevolution, MeshBuilder, smoothCurve } from './mesh';
 import { getOutward, insetOutline, outlineLine, resampleOutline, triangulate } from './outline';
+import { giveWay } from './slices';
 
 /**
  * How much a figure's edge is like a square's, from 2 for a round one up, and the edge from the front face to the back
@@ -68,10 +69,12 @@ export function createFigure(line: Vec2[], {
 }
 
 /** A plate that faces the viewer. Its faces are flat, and its edge is as round as a coin's. */
-export function createPlate(outline: Outline, {
+export async function createPlate(outline: Outline, {
   inset = 0, bevel, thickness, step = FIGURE_STEP,
 }: PlateOptions) {
+  await giveWay();
   const borders = resampleOutline(insetOutline(outline, inset + bevel), step);
+  await giveWay();
   const builder = new MeshBuilder();
   const sides = FIGURE_EDGE.length;
   for (const border of borders) {
@@ -96,6 +99,7 @@ export function createPlate(outline: Outline, {
       }
     });
   }
+  await giveWay();
   // The points of the borders are the first ones of the edge and, on the back, the last ones
   for (const [a, b, c] of triangulate(borders)) {
     builder.addTriangle(a * sides, b * sides, c * sides);

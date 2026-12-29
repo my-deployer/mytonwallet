@@ -48,7 +48,7 @@ private let CURL_TURNS: Float = 1.6
 private let THICKNESS: Float = 0.024
 
 /// Scraps of paper and foil that tumble down from above all the time and stay where they land
-@MainActor struct Confetti {
+struct Confetti {
     /// What is under a place of the ground
     enum Floor {
         case height(Float)

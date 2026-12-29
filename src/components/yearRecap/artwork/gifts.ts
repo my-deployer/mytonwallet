@@ -11,9 +11,10 @@ import { GlassFrame } from '../glass/frame';
 import { add2, add3, subtract2 } from '../glass/math';
 import { GlassCounter } from '../glass/numbers';
 import { createPose } from '../glass/pose';
+import { giveWay } from '../glass/slices';
 import { createSnowbank, getSnowHeight } from '../glass/snowbank';
 import { SURFACES, TINTS } from '../glass/surfaces';
-import { addTurned } from '../glass/turntable';
+import { createTurnPose } from '../glass/turntable';
 import { createCandyCane, getIsUnderCandyCane } from './candyCane';
 import { createConfetti } from './confetti';
 import { createBow, createPresent, getIsOverPresent } from './present';
@@ -82,15 +83,19 @@ const LEDGE_MARGIN = 7;
  * The number of Telegram gifts under two boxes that fall on top of each other beside a candy cane, in a shower of
  * confetti
  */
-export function createGiftsArtwork(typesetter: GlassTypesetter, {
+export async function createGiftsArtwork(typesetter: GlassTypesetter, {
   title, count, unit, format,
-}: GiftsOptions): GlassArtwork {
-  const bank = createSnowbank(BANK);
+}: GiftsOptions): Promise<GlassArtwork> {
+  const bank = await createSnowbank(BANK);
+  await giveWay();
   const lower = createPresent(LOWER_SIZE, LOWER_FOIL);
   const upper = createPresent(UPPER_SIZE, UPPER_FOIL);
+  await giveWay();
   const bow = createBow();
-  const cane = createCandyCane();
+  const cane = await createCandyCane();
+  await giveWay();
   const confetti = createConfetti((place) => getConfettiFloor(place, lower.ribbonTop));
+  await giveWay();
   const number = new GlassCounter(typesetter, {
     title, value: count, unit, unitHeight: UNIT_HEIGHT, format: (value) => format(Math.round(value)),
   });
@@ -132,7 +137,7 @@ export function createGiftsArtwork(typesetter: GlassTypesetter, {
       }
       scene.addBodies(...cane.place(GROUND, maxY, time - CANE_START), ...confetti.place(GROUND, time));
       addSplash(scene, landed);
-      addTurned(frame, scene, moment.turn, GROUND);
+      frame.addScene(scene, createTurnPose(GROUND, moment.turn));
       addSnowfall(frame, moment, board.screen);
       number.addTo(frame, moment, board);
 

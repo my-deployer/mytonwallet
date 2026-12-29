@@ -14,8 +14,8 @@ const CAP_PROFILE: Vec2[] = [
 const CAP_FLUTES = 12;
 
 /** The brass cap and the eyelet that ornaments hang by */
-export function createHanger() {
-  const cap = createSculpture(smoothCurve(CAP_PROFILE, 4), ([radius, height], angle) => (
+export async function createHanger() {
+  const cap = await createSculpture(smoothCurve(CAP_PROFILE, 4), ([radius, height], angle) => (
     [radius * (1 + 0.06 * smoothstep(0.6, 0.9, radius) * Math.cos(CAP_FLUTES * angle)), height]
   ));
   const eyelet = createRing(0.36, 0.36);

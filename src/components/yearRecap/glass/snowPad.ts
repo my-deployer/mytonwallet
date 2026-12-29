@@ -4,6 +4,7 @@ import {
   cross3, dot2, mix, normalize3, scale3, smoothstep, subtract3,
 } from './math';
 import { MeshBuilder } from './mesh';
+import { giveWay } from './slices';
 
 interface PadSwell {
   middle: Vec2;
@@ -153,9 +154,12 @@ export class SnowPad {
  * Many pads in one mesh, their sections of so many `sides`. `placeOnSlope` takes the number of a pad, a place in it and
  * the height over the slope.
  */
-export function createSnowPads(pads: SnowPad[], sides: number, placeOnSlope: (pad: number, place: Vec3) => Vec3) {
+export async function createSnowPads(
+  pads: SnowPad[], sides: number, placeOnSlope: (pad: number, place: Vec3) => Vec3,
+) {
   const builder = new MeshBuilder();
-  pads.forEach((pad, index) => {
+  for (const [index, pad] of pads.entries()) {
+    await giveWay();
     const spots = pad.createRings(sides);
     const rings = spots.map((ring) => ring.map(({ point }) => placeOnSlope(index, point)));
     const lastRing = rings.length - 1;
@@ -175,7 +179,7 @@ export function createSnowPads(pads: SnowPad[], sides: number, placeOnSlope: (pa
         return { point, normal: scale3(normal, spots[number][side].openness) };
       });
     }).reverse());
-  });
+  }
 
   return builder.build();
 }

@@ -147,6 +147,17 @@ $listHorizontalPadding: 1rem;
   }
 }
 
+.recapInfoWrapper {
+  /* The picture has room for the text, and a blur would cut the digits over it */
+  &::before {
+    content: none;
+  }
+
+  &::after {
+    background: linear-gradient(180deg, rgba(15, 53, 214, 0) 0%, rgba(15, 53, 214, 0.9) 100%);
+  }
+}
+
 .badge {
   position: absolute;
   z-index: 2;

@@ -1,8 +1,9 @@
 import type { GlassFrame, GlassLight } from './frame';
-import type { Vec2, Vec3 } from './math';
+import type { Vec3 } from './math';
 import type { Stage } from './renderer';
 
 import { REST_TIME } from '../constants';
+import { EYE_DISTANCE } from './frame';
 import { clamp } from './math';
 
 /**
@@ -50,7 +51,12 @@ const BOARD_HEIGHT = 540;
 const NUMBER_GAP = 23;
 /** How far the middle of a number's small title is over the number's top */
 const LABEL_GAP = 42;
+/** The screen that the stars and the snow are laid out for. On another one they are as much larger as it fits into it. */
+const SKY_WIDTH = 457;
+const SKY_HEIGHT = 865;
 const STAR_COUNT = 20;
+/** How far down the screen a star can be, as a share of it. Lower, still dots would stand beside the texts. */
+const STAR_REACH = 0.56;
 const SNOW_COUNT = 34;
 /** How many of the flakes in the sky are near enough to see their arms */
 const FLAKE_COUNT = 15;
@@ -74,6 +80,7 @@ export class GlassBoard {
   readonly numberScale: number;
   readonly labelGap: number;
   private readonly copyTop?: number;
+  private readonly haloHeight: number;
 
   constructor({
     area, size, hasCopy = false, fit: { share, lift } = { share: 1, lift: 0 }, numberGap = NUMBER_GAP,
@@ -95,6 +102,8 @@ export class GlassBoard {
     this.numberScale = 1 / share;
     this.labelGap = labelGap;
     this.copyTop = hasCopy ? bottom / this.scale : undefined;
+    // The sky does not go up with the artwork, so that it is the same behind all pages
+    this.haloHeight = -lift / this.scale;
   }
 
   /** `contentAlpha` is how much of everything but the sky shows */
@@ -104,15 +113,25 @@ export class GlassBoard {
     } = this.screen;
 
     return {
-      width: maxX - minX, height: maxY - minY, originX: -minX, originY: maxY, copyTop: this.copyTop, contentAlpha,
+      width: maxX - minX,
+      height: maxY - minY,
+      originX: -minX,
+      originY: maxY,
+      haloHeight: this.haloHeight,
+      copyTop: this.copyTop,
+      copyScale: this.numberScale,
+      contentAlpha,
     };
   }
 }
 
 /** A moment of a page, in seconds from its start, and how far its movements have come by then */
 export class GlassMoment {
-  /** `turn` is how far the user has turned the artwork, in radians to the right and down */
-  constructor(readonly time: number, readonly turn: Vec2 = [0, 0]) {}
+  /**
+   * `skyTime` is that of the stars and the snow, in seconds too, which go on from page to page. `turn` is how far the
+   * artwork is turned to the side, in degrees.
+   */
+  constructor(readonly time: number, readonly skyTime = time, readonly turn = 0) {}
 
   /**
    * The seconds of a slow and even turn that comes to where it looks best at `REST_TIME`, when they are 0. It sways
@@ -152,22 +171,28 @@ export function settle(elapsed: number, period: number, damping: number) {
 }
 
 /** Stars and snow that falls slowly at three depths, behind the artwork */
-export function addBackdrop(frame: GlassFrame, { time }: GlassMoment, screen: ScreenArea) {
-  const width = screen.maxX - screen.minX;
-  const height = screen.maxY - screen.minY;
-  const stars = Array.from({ length: STAR_COUNT }, (_, seed): GlassLight => ({
-    kind: 'dot',
-    position: [screen.minX + getRandom(seed, 1) * width, screen.maxY - getRandom(seed, 2) * height * 0.72, -200],
-    size: 2.4 + 1.6 * getRandom(seed, 4),
-    opacity: 0.33 + 0.56 * (0.5 + 0.5 * Math.sin(time * (0.8 + getRandom(seed, 3)) + seed * 2.4)),
-  }));
+export function addBackdrop(
+  frame: GlassFrame, { skyTime: time }: GlassMoment, screen: ScreenArea, starOpacity = 1,
+) {
+  const sky = new Sky(screen);
+  const stars = Array.from({ length: STAR_COUNT }, (_, seed) => seed).flatMap((seed): GlassLight[] => {
+    const height = 0.72 * getRandom(seed, 2);
+    if (height >= STAR_REACH) return [];
+
+    return [{
+      kind: 'dot',
+      position: sky.getPlace(sky.minX + getRandom(seed, 1) * sky.width, sky.maxY - height * sky.height, -200),
+      size: (2.4 + 1.6 * getRandom(seed, 4)) * sky.scale,
+      opacity: starOpacity * (0.33 + 0.56 * (0.5 + 0.5 * Math.sin(time * (0.8 + getRandom(seed, 3)) + seed * 2.4))),
+    }];
+  });
   const snow = Array.from({ length: SNOW_COUNT }, (_, index): GlassLight => {
     const depth = (index % 3) / 2;
 
     return {
       kind: 'dot',
-      position: getFlakePlace(index + 100, 16 + 30 * depth, -150, time, screen),
-      size: 4 + 5 * depth,
+      position: getFlakePlace(index + 100, 16 + 30 * depth, -150, time, sky),
+      size: (4 + 5 * depth) * sky.scale,
       opacity: 0.22 + 0.33 * depth,
     };
   });
@@ -177,8 +202,8 @@ export function addBackdrop(frame: GlassFrame, { time }: GlassMoment, screen: Sc
 
     return {
       kind: 'flake',
-      position: getFlakePlace(seed, 15 + 14 * getRandom(seed, 5), -150, time, screen),
-      size: 11 + 8 * getRandom(seed, 4),
+      position: getFlakePlace(seed, 15 + 14 * getRandom(seed, 5), -150, time, sky),
+      size: (11 + 8 * getRandom(seed, 4)) * sky.scale,
       opacity: 0.62 + 0.30 * getRandom(seed, 6),
       turn: 2 * Math.PI * getRandom(seed, 7) + side * 0.4 * time,
       time: 2 * Math.PI * getRandom(seed, 8) + side * (0.9 + 1.1 * getRandom(seed, 9)) * time,
@@ -189,27 +214,61 @@ export function addBackdrop(frame: GlassFrame, { time }: GlassMoment, screen: Sc
 }
 
 /** A few large flakes out of focus, falling close to the viewer in front of the artwork */
-export function addSnowfall(frame: GlassFrame, { time }: GlassMoment, screen: ScreenArea) {
+export function addSnowfall(frame: GlassFrame, { skyTime }: GlassMoment, screen: ScreenArea) {
+  const sky = new Sky(screen);
   frame.addLights(...Array.from({ length: NEAR_COUNT }, (_, index): GlassLight => {
     const seed = index + 200;
 
     return {
       kind: 'dot',
-      position: getFlakePlace(seed, 62 + 26 * getRandom(seed, 5), 160, time, screen),
-      size: 8 + 6 * getRandom(seed, 4),
+      position: getFlakePlace(seed, 62 + 26 * getRandom(seed, 5), 160, skyTime, sky),
+      size: (8 + 6 * getRandom(seed, 4)) * sky.scale,
       opacity: 0.55,
     };
   }));
 }
 
-function getFlakePlace(seed: number, speed: number, depth: number, time: number, screen: ScreenArea): Vec3 {
-  const travel = screen.maxY - screen.minY + 60;
+/**
+ * The room of the stars and the snow, in points of its own around the middle of the screen. It is laid out by the
+ * screen alone, so that one sky stands behind all pages, however large and high their boards are.
+ */
+class Sky {
+  /** Points of the board in a point of the sky */
+  readonly scale: number;
+  readonly width: number;
+  readonly height: number;
+  readonly minX: number;
+  readonly maxY: number;
+
+  constructor(private readonly screen: ScreenArea) {
+    const width = screen.maxX - screen.minX;
+    const height = screen.maxY - screen.minY;
+    this.scale = Math.min(width / SKY_WIDTH, height / SKY_HEIGHT);
+    this.width = width / this.scale;
+    this.height = height / this.scale;
+    this.minX = -this.width / 2;
+    this.maxY = this.height / 2;
+  }
+
+  /** Where on the board something `depth` toward the viewer is seen at a point of the sky */
+  getPlace(x: number, y: number, depth: number): Vec3 {
+    const {
+      minX, maxX, minY, maxY,
+    } = this.screen;
+    const closeness = 1 - depth / EYE_DISTANCE;
+
+    return [
+      ((minX + maxX) / 2 + this.scale * x) * closeness, ((minY + maxY) / 2 + this.scale * y) * closeness, depth,
+    ];
+  }
+}
+
+function getFlakePlace(seed: number, speed: number, depth: number, time: number, sky: Sky) {
+  const travel = sky.height + 60;
   const fall = (getRandom(seed, 1) * travel + time * speed) % travel;
   const drift = 14 * Math.sin(time * (0.4 + 0.5 * getRandom(seed, 3)) + seed);
 
-  return [
-    screen.minX + getRandom(seed, 2) * (screen.maxX - screen.minX) + drift, screen.maxY + 30 - fall, depth,
-  ];
+  return sky.getPlace(sky.minX + getRandom(seed, 2) * sky.width + drift, sky.maxY + 30 - fall, depth);
 }
 
 /** A number from 0 to 1 that is always the same for the same seed */

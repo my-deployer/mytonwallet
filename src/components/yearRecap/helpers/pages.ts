@@ -40,7 +40,7 @@ import telegramMarkUrl from '../../../assets/yearRecap/telegramMark.svg';
 import starsMarkUrl from '../../../assets/yearRecap/telegramStarsMark.svg';
 import transfersMarkUrl from '../../../assets/yearRecap/transfers.svg';
 
-export type CreateArtwork = (typesetter: GlassTypesetter) => GlassArtwork | Promise<GlassArtwork>;
+export type CreateArtwork = (typesetter: GlassTypesetter) => Promise<GlassArtwork>;
 
 /** A page of the recap: an artwork that shows a result of the year, with a caption under it */
 export interface RecapPage {

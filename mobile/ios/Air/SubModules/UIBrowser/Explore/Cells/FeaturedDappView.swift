@@ -22,7 +22,20 @@ import WalletCore
 enum ExploreFeaturedCard {
     static let cornerRadius: Double = 22
     static let footerInsets = EdgeInsets(top: 22, leading: 16, bottom: 14, trailing: 16)
-    static let iconSide: Double = 48
+}
+
+struct ExploreFeaturedCardIcon: View {
+    let url: URL
+
+    var body: some View {
+        KFImage(url)
+            .resizable()
+            .loadDiskFileSynchronously(false)
+            .aspectRatio(1, contentMode: .fill)
+            .frame(width: 48, height: 48)
+            .clipShape(.rect(cornerRadius: 12))
+            .padding(.trailing, 10)
+    }
 }
 
 struct ExploreFeaturedCardText: View {
@@ -120,13 +133,7 @@ struct ExploreScreenFeaturedDappView: View {
     private var footerInformationView: some View {
         HStack(spacing: 0) {
             if let iconURL = URL(string: site.icon) {
-                KFImage(iconURL)
-                    .resizable()
-                    .loadDiskFileSynchronously(false)
-                    .aspectRatio(1, contentMode: .fill)
-                    .frame(width: ExploreFeaturedCard.iconSide, height: ExploreFeaturedCard.iconSide)
-                    .clipShape(.rect(cornerRadius: 12))
-                    .padding(.trailing, 10)
+                ExploreFeaturedCardIcon(url: iconURL)
             }
 
             ExploreFeaturedCardText(title: site.name, text: site.description, isVerified: site.isVerified == true)

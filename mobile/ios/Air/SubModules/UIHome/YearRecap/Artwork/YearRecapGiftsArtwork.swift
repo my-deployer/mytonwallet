@@ -9,7 +9,7 @@ private let DROP_MARGIN: Float = 40
 /// The middle of the snow, which the viewer looks at from a little above
 private let GROUND = GlassPose(SIMD3(0, -101, 0), pitch: 11)
 /// The lower box stands on the first swell and presses down the snow at its nearest corner, and the cane sticks in the last one
-@MainActor private let BANK = GlassSnowbank(depth: 4, swells: [
+private let BANK = GlassSnowbank(depth: 4, swells: [
     (SIMD2(0, -12), SIMD2(140, 78), 17), (SIMD2(-117, -14), SIMD2(54, 54), 23), (SIMD2(118, -40), SIMD2(56, 46), 25),
     (SIMD2(-113, 46), SIMD2(65, 47), 19), (SIMD2(-12, 68), SIMD2(62, 38), 20), (SIMD2(66, 62), SIMD2(46, 42), 14.5), (SIMD2(130, 34), SIMD2(50, 54), 22),
 ])
@@ -62,7 +62,7 @@ private let LEDGE_MARGIN: Float = 7
     private let number: GlassCounter
 
     /// `title` is over the number and the mark `unit` before it, and `format` makes the text of `count` and of the numbers it counts up through
-    init?(renderer: GlassRenderer, title: String, count: Int, unit: CGImage?, format: @escaping (Int) -> String) {
+    nonisolated init?(renderer: GlassRenderer, title: String, count: Int, unit: CGImage?, format: @escaping @Sendable (Int) -> String) {
         let device = renderer.device
         guard let bank = BANK.mesh(device: device),
               let lower = Present(LOWER_SIZE, foil: LOWER_FOIL, device: device), let upper = Present(UPPER_SIZE, foil: UPPER_FOIL, device: device),
@@ -88,8 +88,8 @@ private let LEDGE_MARGIN: Float = 7
 
     func frame(at moment: GlassMoment, on board: GlassBoard) -> GlassFrame {
         var frame = GlassFrame()
-        frame.addBackdrop(at: moment, on: board.screen)
-        frame.addTurnable(on: GROUND, at: moment) { frame in
+        frame.addBackdrop(at: moment, on: board)
+        frame.addTurning(on: GROUND, at: moment) { frame in
             frame.add(GlassBody(mesh: bank, pose: GROUND.placing(GlassPose(scale: moment.spring(from: 0))), tint: .snow, surface: .snow))
             let top = Float(board.screen.maxY) + DROP_MARGIN, landing = moment.time - FALL_DURATION
             // The lower box shakes again under the upper one
@@ -109,7 +109,7 @@ private let LEDGE_MARGIN: Float = 7
             frame.add(confetti.bodies(on: GROUND, at: moment.time))
             addSplash(at: landing, to: &frame)
         }
-        frame.addSnowfall(at: moment, on: board.screen)
+        frame.addSnowfall(at: moment, on: board)
         number.add(to: &frame, at: moment, on: board)
         return frame
     }
@@ -133,7 +133,7 @@ private let LEDGE_MARGIN: Float = 7
 }
 
 /// What confetti comes down on at a place of the ground, x and z
-@MainActor private func floor(at place: SIMD2<Float>) -> Confetti.Floor {
+private func floor(at place: SIMD2<Float>) -> Confetti.Floor {
     /// Whether it is over the lid of a box of `size` or no farther than `margin` from it
     func isOver(_ size: SIMD3<Float>, margin: Float, middle: SIMD2<Float>, yaw: Float) -> Bool {
         let angle = yaw * .pi / 180, way = place - middle, reach = SIMD2(size.x, size.z) / 2 + LID_REACH * size.x + margin
@@ -151,7 +151,7 @@ private let LEDGE_MARGIN: Float = 7
 }
 
 /// A closed box in foil with a ribbon, one wide in its meshes, as the print of the foil is made for that
-@MainActor private struct Present {
+private struct Present {
     /// How high the top of its lid is, in points
     let height: Float
     private let width: Float
@@ -188,7 +188,7 @@ private let LEDGE_MARGIN: Float = 7
 }
 
 /// A box of `size` without a top, standing on the origin
-@MainActor private func openBox(_ size: SIMD3<Float>, device: MTLDevice) -> GlassMesh? {
+private func openBox(_ size: SIMD3<Float>, device: MTLDevice) -> GlassMesh? {
     let edge: Float = 0.004, rim = WALL / 2
     // How far inside the box's outline and how high each ring is: up the outer side, over the rim and down to the inner bottom
     let turns = (0...8).map { step -> SIMD2<Float> in
@@ -216,7 +216,7 @@ private func outline(width: Float, depth: Float, corner: Float) -> [SIMD2<Float>
 }
 
 /// The ribbon over the walls of an open box of `size`, and under its bottom where that is the top of a lid
-@MainActor private func ribbon(of size: SIMD3<Float>, isLid: Bool, device: MTLDevice) -> [(mesh: GlassMesh, pose: GlassPose)]? {
+private func ribbon(of size: SIMD3<Float>, isLid: Bool, device: MTLDevice) -> [(mesh: GlassMesh, pose: GlassPose)]? {
     let depth = WALL + 2 * RIBBON_LIFT, height = size.y + 2 * RIBBON_LIFT, rim = 0.45 * depth
     guard let upright = GlassMesh.slab(size: SIMD3(RIBBON_WIDTH, height, depth), corner: rim, rim: rim, device: device) else { return nil }
     let reach = SIMD2(size.x, size.z) / 2 - WALL / 2

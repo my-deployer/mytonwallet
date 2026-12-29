@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import Metal
+@preconcurrency import Metal
 import simd
 
 /// Where the mountain stands with all that is on it and around it, over the page's number and its title
@@ -72,7 +72,7 @@ private let SNOW_BLEND: Float = 24
 private let TONGUE_BLEND: Float = 80
 private let ICE = GlassTint(light: SIMD3(0.92, 1, 1), dark: SIMD3(0.30, 0.55, 0.97), edge: SIMD3(0.20, 0.44, 0.95))
 /// The first swell is under the mountain, and the others come out of the valleys between its spurs from the left to the right
-@MainActor private let BANK = GlassSnowbank(swells: [
+private let BANK = GlassSnowbank(swells: [
     (SIMD2(0, -8), SIMD2(170, 90), 11), (SIMD2(-128, 34), SIMD2(57, 60), 15.5), (SIMD2(-50, 76), SIMD2(60, 48), 17),
     (SIMD2(60, 81), SIMD2(57, 43), 16.5), (SIMD2(140, 40), SIMD2(54, 60), 15.5),
 ])
@@ -125,7 +125,7 @@ private let SPARK_COUNT = 12
     private let device: MTLDevice
     /// The flag at each step of its wave, made as the wave first gets there
     private var flags = [GlassMesh?](repeating: nil, count: WAVE_STEPS)
-    private let logo: MTLTexture?
+    nonisolated(unsafe) private let logo: MTLTexture?
     /// Points at even steps along the ridge
     private let line: [SIMD3<Float>]
     private let summit: SIMD3<Float>
@@ -137,8 +137,8 @@ private let SPARK_COUNT = 12
     /// `points` are two or more of the year's balances with time and share of the highest balance from 0 to 1, `format` makes
     /// the text of `amount` and of the numbers it counts up through, `title` is over them, and `logo` is a square picture with
     /// a white logo on blue, whose white is printed on the flag
-    init?(renderer: GlassRenderer, points: [CGPoint], title: String, amount: Double, format: @escaping (Double) -> String,
-          logo: CGImage?) {
+    nonisolated init?(renderer: GlassRenderer, points: [CGPoint], title: String, amount: Double, format: @escaping @Sendable (Double) -> String,
+                      logo: CGImage?) {
         let device = renderer.device, ridge = Self.ridge(through: points)
         let line = Self.line(along: ridge), summitIndex = line.indices.max { line[$0].y < line[$1].y }!
         let summit = line[summitIndex], flagSide: Float = summit.x > RIDGE_REACH * 0.4 ? -1 : 1
@@ -169,7 +169,7 @@ private let SPARK_COUNT = 12
 
     func frame(at moment: GlassMoment, on board: GlassBoard) -> GlassFrame {
         var frame = GlassFrame()
-        frame.addBackdrop(at: moment, on: board.screen)
+        frame.addBackdrop(at: moment, on: board)
         addDawn(at: moment, to: &frame)
         let growth = moment.spring(from: 0.1), mountainPose = pose(at: moment, scale: growth)
         frame.add([
@@ -181,18 +181,16 @@ private let SPARK_COUNT = 12
         addFlag(on: mountainPose, at: moment, to: &frame)
         addLine(on: mountainPose, at: moment, to: &frame)
         addBurst(on: mountainPose, at: moment, to: &frame)
-        frame.addSnowfall(at: moment, on: board.screen)
+        frame.addSnowfall(at: moment, on: board)
 
         amount.add(to: &frame, at: moment, on: board)
         return frame
     }
 
-    /// Where the mountain is when it has grown to `scale`: its foot stays in place as it grows and turns, by itself
-    /// and by a finger
+    /// Where the mountain is when it has grown to `scale`: its foot stays in place as it grows and turns
     private func pose(at moment: GlassMoment, scale: Float) -> GlassPose {
         let foot = SIMD3<Float>(0, FOOT_HEIGHT, 0)
-        var pose = GlassPose(yaw: MOUNTAIN_YAW + MOUNTAIN_SWING * moment.sway(9) + moment.turn.x, pitch: MOUNTAIN_PITCH + moment.turn.y,
-                             scale: scale)
+        var pose = GlassPose(yaw: MOUNTAIN_YAW + MOUNTAIN_SWING * moment.sway(9) + moment.turn, pitch: MOUNTAIN_PITCH, scale: scale)
         pose.position = foot - pose.point(foot)
         return SCENE.placing(pose)
     }
@@ -211,7 +209,7 @@ private let SPARK_COUNT = 12
 
     private func addFlag(on mountain: GlassPose, at moment: GlassMoment, to frame: inout GlassFrame) {
         let growth = moment.spring(from: summitStart + 0.12), foot = mountain.point(summit - SIMD3(0, 8, 0))
-        let pose = GlassPose(foot, roll: flagSide * (1.5 * moment.sway(4) - 3), scale: SCENE.scale * growth)
+        let pose = GlassPose(foot, roll: -3 * flagSide, scale: SCENE.scale * growth)
         frame.add(GlassBody(mesh: cylinder, pose: pose.placing(GlassPose(SIMD3(0, POLE_HEIGHT / 2, 0), scale: POLE_RADIUS)), tint: .silver,
                             surface: .silver, stretch: SIMD3(0, POLE_HEIGHT / POLE_RADIUS - 2, 0)))
         let top = pose.placing(GlassPose(SIMD3(0, POLE_HEIGHT + 0.7 * KNOB_RADIUS, 0), scale: KNOB_RADIUS))
@@ -267,7 +265,7 @@ private let SPARK_COUNT = 12
 
     /// A flag that flies from its pole to `side`, bent by waves at `phase` from 0 to 1, which gather from the pole on and lean
     /// as the cloth hangs. It faces the viewer, and its measures are in halves of the logo.
-    private static func flag(at phase: Float, side: Float, device: MTLDevice) -> GlassMesh? {
+    nonisolated private static func flag(at phase: Float, side: Float, device: MTLDevice) -> GlassMesh? {
         GlassMesh.sheet(rows: 64, sides: 56, thickness: CLOTH_THICKNESS / (LOGO_SIZE / 2), device: device) { across, along in
             let distance = along * CLOTH_SIZE.x, turn = 2 * Float.pi * (distance / WAVE_LENGTH - phase)
             let folds = sin(turn + 0.7 * across) + 0.30 * sin(2 * turn + 1.9 * across + 0.9)
@@ -280,7 +278,7 @@ private let SPARK_COUNT = 12
     // MARK: - Shape
 
     /// Heights of the smoothed balance at even steps of the year, the highest one only at the summit
-    private static func ridge(through points: [CGPoint]) -> [Float] {
+    nonisolated private static func ridge(through points: [CGPoint]) -> [Float] {
         let shares = (0...SAMPLE_COUNT).map { Float($0) / Float(SAMPLE_COUNT) }
         var span = 0
         let balances = shares.map { share -> Float in
@@ -308,9 +306,9 @@ private let SPARK_COUNT = 12
         return smoothed.map { top - (1 - $0) / range * room }
     }
 
-    private static func bell(_ distance: Float, width: Float) -> Float { exp(-distance * distance / (2 * width * width)) }
+    nonisolated private static func bell(_ distance: Float, width: Float) -> Float { exp(-distance * distance / (2 * width * width)) }
 
-    private static func line(along ridge: [Float]) -> [SIMD3<Float>] {
+    nonisolated private static func line(along ridge: [Float]) -> [SIMD3<Float>] {
         let points = ridge.indices.map { SIMD3((Float($0) / Float(SAMPLE_COUNT) * 2 - 1) * RIDGE_REACH, ridge[$0], 0) }
         var lengths: [Float] = [0]
         for (from, to) in zip(points, points.dropFirst()) { lengths.append(lengths.last! + simd_distance(from, to)) }
@@ -326,19 +324,19 @@ private let SPARK_COUNT = 12
     // MARK: - Time
 
     /// How far along the line its head is after `elapsed` seconds, from 0 to 1, gathering speed and slowing down
-    private static func course(_ elapsed: TimeInterval, duration: TimeInterval) -> Float {
+    nonisolated private static func course(_ elapsed: TimeInterval, duration: TimeInterval) -> Float {
         Float(1 - cos(.pi * min(1, max(0, elapsed / duration)))) / 2
     }
 
     /// When the line's head comes to a point of it
-    private static func passing(_ index: Int) -> TimeInterval {
+    nonisolated private static func passing(_ index: Int) -> TimeInterval {
         DRAWING_START + DRAWING_DURATION * acos(1 - 2 * Double(index) / Double(LIGHT_COUNT - 1)) / .pi
     }
 }
 
 /// A mountain under a ridge: flat faces between knots, which stand out on its spurs and lie back in the valleys between them,
 /// and the snow that lies on its upper part
-@MainActor private struct Massif {
+private struct Massif {
     private let ridge: [Float]
     /// Places on the ridge from the left to the right, 0 on a spur to 1 in a valley
     private let columns: [(x: Float, valley: Float)]

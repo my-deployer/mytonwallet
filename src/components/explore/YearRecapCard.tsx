@@ -1,6 +1,7 @@
 import type { ElementRef } from '../../lib/teact/teact';
 import React, { memo } from '../../lib/teact/teact';
 
+import { APP_ICON_URL } from '../../config';
 import buildClassName from '../../util/buildClassName';
 import { vibrate } from '../../util/haptics';
 
@@ -53,8 +54,10 @@ function YearRecapCard({
       <div className={buildClassName(styles.item, styles.extended)}>
         <Image url={pictureUrl} className={styles.imageWrapper} imageClassName={styles.image} />
 
-        <div className={styles.infoWrapper}>
+        <div className={buildClassName(styles.infoWrapper, styles.recapInfoWrapper)}>
           <div className={buildClassName(siteStyles.item, siteStyles.embedded)}>
+            <Image url={APP_ICON_URL} className={siteStyles.imageWrapper} imageClassName={siteStyles.image} />
+
             <div className={siteStyles.infoWrapper}>
               <b className={siteStyles.title}>{lang('$year_recap_banner_title', { year: String(year) })}</b>
               <div className={siteStyles.description}>{lang('$year_recap_banner_text')}</div>

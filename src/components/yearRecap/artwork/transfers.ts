@@ -1,6 +1,6 @@
 import type { GlassArtwork, GlassBoard, GlassMoment } from '../glass/artwork';
 import type { GlassFrame as Frame } from '../glass/frame';
-import type { Vec2, Vec3 } from '../glass/math';
+import type { Quaternion, Vec2, Vec3 } from '../glass/math';
 import type { Snowbank } from '../glass/snowbank';
 import type { GlassTint } from '../glass/surfaces';
 import type { GlassText, GlassTypesetter } from '../glass/typesetter';
@@ -8,16 +8,17 @@ import type { GlassText, GlassTypesetter } from '../glass/typesetter';
 import { addBackdrop, addSnowfall, GlassMoment as Moment } from '../glass/artwork';
 import { GlassFrame } from '../glass/frame';
 import {
-  add3, getRemainder, mix, smoothstep, subtract3,
+  add3, getRemainder, invertRotation, mix, rotate, smoothstep, subtract3,
 } from '../glass/math';
 import {
   createRevolution, createSculpture, createTube, smoothCurve,
 } from '../glass/mesh';
 import { getCountProgress } from '../glass/numbers';
 import { createPose } from '../glass/pose';
+import { giveWay } from '../glass/slices';
 import { createSnowbank } from '../glass/snowbank';
 import { createEvenTint, SURFACES, TINTS } from '../glass/surfaces';
-import { addTurned } from '../glass/turntable';
+import { createTurnPose } from '../glass/turntable';
 import { LABEL_OPACITY, NUMBER_SIZE } from '../glass/typesetter';
 
 interface TransfersOptions {
@@ -119,13 +120,15 @@ const GROWTH_PACE = 0.5;
 const FLAME_START = 0.35;
 
 /** Two burning wax candles, as tall as the numbers of transfers sent and received */
-export function createTransfersArtwork(typesetter: GlassTypesetter, {
+export async function createTransfersArtwork(typesetter: GlassTypesetter, {
   sent, received, sentTitle, receivedTitle, format,
-}: TransfersOptions): GlassArtwork {
-  const bank = createSnowbank(BANK);
-  const wax = createWax();
+}: TransfersOptions): Promise<GlassArtwork> {
+  const bank = await createSnowbank(BANK);
+  const wax = await createWax();
+  await giveWay();
   const dish = createRevolution(smoothCurve(DISH_OUTLINE, 6));
   const wick = createTube(smoothCurve(WICK_LINE, 6), WICK_RADIUS, 16);
+  await giveWay();
   const candles: Candle[] = [
     {
       x: -CANDLE_DISTANCE,
@@ -156,7 +159,7 @@ export function createTransfersArtwork(typesetter: GlassTypesetter, {
     return Math.max(SHORTEST_CANDLE, TALLEST_CANDLE * count / Math.max(sent, received, 1));
   }
 
-  function addCandle(frame: Frame, candle: Candle, moment: GlassMoment) {
+  function addCandle(frame: Frame, candle: Candle, moment: GlassMoment, toScene: Quaternion) {
     const {
       x, tint, yaw, start,
     } = candle;
@@ -187,7 +190,7 @@ export function createTransfersArtwork(typesetter: GlassTypesetter, {
         mesh: dish, pose: placeAt(DISH_HEIGHT, CANDLE_RADIUS), tint: TINTS.brass, surface: SURFACES.brass,
       },
     );
-    addFlame(frame, candle, flameStart, moment);
+    addFlame(frame, candle, flameStart, moment, toScene);
   }
 
   function addLabel(frame: Frame, { x, count, title }: Candle, moment: GlassMoment, board: GlassBoard) {
@@ -220,8 +223,11 @@ export function createTransfersArtwork(typesetter: GlassTypesetter, {
         tint: TINTS.snow,
         surface: SURFACES.snow,
       });
-      candles.forEach((candle) => addCandle(scene, candle, moment));
-      addTurned(frame, scene, moment.turn, GROUND);
+      const turned = createTurnPose(GROUND, moment.turn);
+      // The flames face the viewer however the scene is turned, and stand right over their wicks on the screen
+      const toScene = invertRotation(turned.rotation);
+      candles.forEach((candle) => addCandle(scene, candle, moment, toScene));
+      frame.addScene(scene, turned);
       addSnowfall(frame, moment, board.screen);
       candles.forEach((candle) => addLabel(frame, candle, moment, board));
 
@@ -260,12 +266,13 @@ function addLight(frame: Frame, candle: Candle, place: Vec3, moment: GlassMoment
   })));
 }
 
-function addFlame(frame: Frame, candle: Candle, place: Vec3, moment: GlassMoment) {
+/** `toScene` turns the way up of the screen into that of the scene */
+function addFlame(frame: Frame, candle: Candle, place: Vec3, moment: GlassMoment, toScene: Quaternion) {
   const flicker = getFlicker(candle, moment);
   const size = FLAME_SIZE * moment.spring(candle.start + FLAME_START) * (1 + 0.05 * flicker);
   frame.addLights({
     kind: 'flame',
-    position: add3(place, [0, 0.44 * size, FLAME_DEPTH]),
+    position: add3(place, rotate(toScene, [0, 0.44 * size, FLAME_DEPTH])),
     size,
     turn: 2.5 * flicker * Math.PI / 180,
     time: moment.time + 3 * candle.start,

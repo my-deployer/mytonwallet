@@ -10,6 +10,7 @@ import { trimPicture } from '../glass/logo';
 import { add3, scale3 } from '../glass/math';
 import { createPane, createSquircle } from '../glass/plates';
 import { createPose } from '../glass/pose';
+import { giveWay, mapInSlices } from '../glass/slices';
 import { createEvenTint, SURFACES } from '../glass/surfaces';
 
 export interface SummaryRow {
@@ -96,7 +97,7 @@ const ROWS_START = 0.28;
 const ROW_DELAY = 0.1;
 
 /** What the wallet did in up to six rows on a panel, with a heading over it */
-export function createFinaleSummary(typesetter: GlassTypesetter, heading: string, rows: SummaryRow[]) {
+export async function createFinaleSummary(typesetter: GlassTypesetter, heading: string, rows: SummaryRow[]) {
   /**
    * The panel is laid out along x in the direction the language is read: rows begin on the left, or on the right with
    * -1
@@ -107,7 +108,8 @@ export function createFinaleSummary(typesetter: GlassTypesetter, heading: string
   const panelHeight = rows.length * rowHeight + 2 * PANEL_INSET;
   /** How high over the panel's middle its top is */
   const top = panelHeight / 2;
-  const lines = layOutRows(typesetter, rows, rowHeight, top - PANEL_INSET, direction);
+  const lines = await layOutRows(typesetter, rows, rowHeight, top - PANEL_INSET, direction);
+  await giveWay();
   const panel = createPane([PANEL_WIDTH, panelHeight, PANEL_DEPTH], PANEL_CORNER, PANEL_RIM);
   const badge = createSquircle(BADGE_DEPTH);
 
@@ -178,10 +180,10 @@ export function createFinaleSummary(typesetter: GlassTypesetter, heading: string
  * Lays the rows out from `top` down, their titles at the start and the values at the end. All of them have one size, in
  * which the longest fits.
  */
-function layOutRows(
+async function layOutRows(
   typesetter: GlassTypesetter, rows: SummaryRow[], height: number, top: number, direction: number,
 ) {
-  const parts = rows.map(({
+  const parts = await mapInSlices(rows, ({
     mark, title, value, unit, unitHeight = UNIT_HEIGHT,
   }) => {
     const image = trimPicture(mark);

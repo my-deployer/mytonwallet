@@ -5,7 +5,7 @@ import type { Snowbank } from '../glass/snowbank';
 
 import { settle } from '../glass/artwork';
 import { getEdgeTint } from '../glass/logo';
-import { clamp, mix3, scale2 } from '../glass/math';
+import { clamp, mix3 } from '../glass/math';
 import { createCoin } from '../glass/plates';
 import { createPose } from '../glass/pose';
 import { createHeap } from '../glass/snowbank';
@@ -46,21 +46,20 @@ const STRING_OPACITY = 0.6;
  * A large coin with snow on its edge, hung as an ornament. It comes down on its string and turns around once on the
  * way. `logo` covers both its faces.
  */
-export function createFinaleCoin(logo: HTMLCanvasElement) {
+export async function createFinaleCoin(logo: HTMLCanvasElement) {
   const coin = createCoin();
-  const snow = createHeap(SNOW);
-  const hanger = createHanger();
+  const snow = await createHeap(SNOW);
+  const hanger = await createHanger();
   const rim = getEdgeTint(logo) ?? TINTS.blue;
 
   return {
     addTo(frame: GlassFrame, moment: GlassMoment, { height, scale, top }: CoinPlace) {
       const turn = 360 * (moment.getProgress(0, TURN_DURATION) - 1);
       const drop = (KNOT_HEIGHT - height) * settle(moment.time, 1.5, 4.8);
-      const swing = 1.6 * settle(moment.time, 2.6, 0.9) + 0.9 * moment.sway(4.4);
-      const [aside, down] = scale2(moment.turn, 180 / Math.PI);
+      const swing = 1.6 * settle(moment.time, 2.6, 0.9);
       const knot: Vec3 = [0, KNOT_HEIGHT + drop, 0];
       const pose = createPose(knot, { roll: swing }).place(createPose([0, height - KNOT_HEIGHT, 0], {
-        yaw: turn - 14 + 9 * moment.sway(5.6) + aside, pitch: 8 + down, roll: swing, scale,
+        yaw: turn - 14 + 9 * moment.sway(5.6) + moment.turn, pitch: 8, roll: swing, scale,
       }));
       const coinPose = pose.place(createPose([0, 0, 0], { scale: COIN_RADIUS }));
       // While the coin is over the screen, so is a short piece of the string

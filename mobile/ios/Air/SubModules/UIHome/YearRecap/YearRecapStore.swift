@@ -25,6 +25,11 @@ final class YearRecapStore: WalletCoreData.EventsObserver {
         let addresses: [String: String]
     }
 
+    private struct OpenedStories {
+        let accountId: String
+        weak var controller: UIViewController?
+    }
+
     static let shared = YearRecapStore()
 
     /// The year to look back on now, or nil when there is none
@@ -35,8 +40,8 @@ final class YearRecapStore: WalletCoreData.EventsObserver {
     @PerceptionIgnored private var loadingAccountIds: Set<String> = []
     /// The wallets with no recap to show until the next launch, as the backend gives them none
     @PerceptionIgnored private var closedAccountIds: Set<String> = []
-    /// The wallet whose stories are on the screen, where they do not open a second time over themselves
-    private var showingAccountId: String?
+    /// The stories opened last, which do not open a second time over themselves
+    private var opened: OpenedStories?
     /// The wallets whose next request is not to wait out its pause
     @PerceptionIgnored private var hurriedAccountIds: Set<String> = []
 
@@ -111,18 +116,18 @@ final class YearRecapStore: WalletCoreData.EventsObserver {
         if loadingAccountIds.contains(accountId) { hurriedAccountIds.insert(accountId) }
     }
 
+    /// Whether the stories of the wallet are on the screen
     func isShowing(_ accountId: String) -> Bool {
-        showingAccountId == accountId
+        opened?.accountId == accountId && opened?.controller?.presentingViewController != nil
     }
 
-    /// The stories of the wallet are on the screen
-    func show(_ accountId: String) {
-        showingAccountId = accountId
+    func didOpen(_ stories: UIViewController, of accountId: String) {
+        opened = OpenedStories(accountId: accountId, controller: stories)
     }
 
-    /// The stories of the wallet have closed. Its recap stays for another look.
-    func close(_ accountId: String) {
-        if showingAccountId == accountId { showingAccountId = nil }
+    /// The stories opened after these stay
+    func didClose(_ stories: UIViewController) {
+        if opened?.controller === stories { opened = nil }
     }
 
     func walletCore(event: WalletCoreData.Event) {
@@ -133,12 +138,12 @@ final class YearRecapStore: WalletCoreData.EventsObserver {
             entries[accountId] = nil
             closedAccountIds.remove(accountId)
             hurriedAccountIds.remove(accountId)
-            if showingAccountId == accountId { showingAccountId = nil }
+            if opened?.accountId == accountId { opened = nil }
         case .accountsReset:
             entries = [:]
             closedAccountIds = []
             hurriedAccountIds = []
-            showingAccountId = nil
+            opened = nil
         default:
             break
         }

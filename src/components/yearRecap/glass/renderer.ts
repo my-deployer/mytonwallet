@@ -20,8 +20,12 @@ export interface Stage {
   height: number;
   originX: number;
   originY: number;
+  /** How high over the origin the light behind the artwork stands */
+  haloHeight: number;
   /** Where the page's text starts on the screen, if there is one */
   copyTop?: number;
+  /** Points of the board in a point of the text, which is as large on all boards */
+  copyScale: number;
   /** How much of everything but the sky shows */
   contentAlpha: number;
 }
@@ -396,8 +400,8 @@ export class GlassRenderer {
     numbers.fill(0);
     numbers.set([stage.width, stage.height, stage.originX, stage.originY], 0);
     numbers.set([EYE_DISTANCE, 0, stage.contentAlpha], 4);
-    numbers[8] = frame.glowHeight;
-    numbers[12] = stage.copyTop ?? 0;
+    numbers[8] = stage.haloHeight;
+    numbers.set([stage.copyTop ?? 0, stage.copyScale], 12);
     SKY.forEach((color, index) => numbers.set([...color, 1], 16 + index * 4));
     numbers.set([...SKY_LIGHT, 1], 32);
     frame.lamps.slice(0, LAMP_COUNT).forEach(({
