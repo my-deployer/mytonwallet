@@ -310,7 +310,7 @@ export type ApiPerpsQuote = {
       symbol: string;
       /** Minimum wallet balance in base units, including any transfer in this token. */
       requiredBalance: string;
-      /** A small native fee can be hidden only when the wallet covers the full reserve. */
+      /** A fee below $0.50 can be hidden only when the wallet covers the full reserve */
       canHideIfCovered: boolean;
     };
   };

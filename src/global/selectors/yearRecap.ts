@@ -8,8 +8,8 @@ import {
 import { selectAccount, selectAccountSettings, selectAccountState } from './accounts';
 
 /**
- * The account's counted year, which its banner invites to, or the capsule in place of a closed banner. A wallet that
- * did nothing in the year is not invited.
+ * The account's counted year, which its banner and the card in Explore invite to, and the capsule in place of a closed
+ * banner. A wallet that did nothing in the year is not invited.
  */
 export function selectYearRecap(global: GlobalState, accountId: string) {
   if (!selectYearRecapYear(global, accountId)) return undefined;
@@ -18,11 +18,13 @@ export function selectYearRecap(global: GlobalState, accountId: string) {
   return entry && getHasYearRecapOperations(entry.recap) ? entry : undefined;
 }
 
-/** Whether the backend is to be asked for the account's year: the account may have one, and it is not here yet */
+/** Whether the backend is to be asked for the account's year: the account may have one, and this launch has none yet */
 export function selectIsYearRecapNeeded(global: GlobalState, accountId: string) {
   if (!selectYearRecapYear(global, accountId)) return false;
 
-  return !selectYearRecapEntry(global, accountId);
+  const entry = selectYearRecapEntry(global, accountId);
+
+  return !entry || Boolean(entry.isFromLastLaunch);
 }
 
 /** The recap of the wallet that the account holds now */

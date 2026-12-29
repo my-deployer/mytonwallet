@@ -370,11 +370,13 @@ export default defineConfig(({ command, mode }) => {
 
     build: {
       // Binary data is loaded with `fetch`, and the CSP `connect-src` rule blocks the `data:` URL that an inlined
-      // asset becomes, so small `.bin` files stay separate files. The account button backgrounds stay separate as well:
+      // asset becomes, so small `.bin` files stay separate files, and so do the animations in the extension, whose CSP
+      // covers the worker that loads them. The account button backgrounds stay separate as well:
       // `card-image` names them in three modules, each JPEG twice, and every name would carry its own copy of the file
       // into the stylesheet that blocks the first render.
       assetsInlineLimit: (file: string) => (
-        file.endsWith('.bin') || /\/account_button(_gramwallet)?_bg(@2x)?\.(jpg|avif)$/.test(file) ? false : undefined
+        file.endsWith('.bin') || (IS_EXTENSION && file.endsWith('.tgs'))
+        || /\/account_button(_gramwallet)?_bg(@2x)?\.(jpg|avif)$/.test(file) ? false : undefined
       ),
       rolldownOptions: {
         input: { main: path.resolve(ROOT_DIR, 'src/index.html') },

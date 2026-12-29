@@ -1,3 +1,4 @@
+import type { TeactNode } from '../../../../lib/teact/teact';
 import React, { memo, useRef } from '../../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../../global';
 
@@ -103,7 +104,6 @@ function LandscapeWalletOverview({
   const rowRef = useRef<HTMLDivElement>();
   const rowContainerRef = useRef<HTMLDivElement>();
   const perpsPositionsCount = useCataloguePositions(perpsPositions, perpsAssetsById)?.length;
-  const hasMorePositions = (perpsPositionsCount ?? 0) > POSITIONS_PREVIEW_LIMIT;
 
   // A failed load keeps polling, so a position opened on another device still shows up
   usePerpsSnapshotPolling(isPerpsBlockVisible, !perpsPositionsCount && !isPerpsSnapshotLoadFailed);
@@ -227,17 +227,7 @@ function LandscapeWalletOverview({
             </OverviewCell>
           )}
           {isPositionsCellVisible && (
-            <OverviewCell
-              caption={lang(positionsTitleKey)}
-              showAllLabel={lang('Show All Positions')}
-              showAllIcon="positions"
-              showAllAmount={perpsPositionsCount}
-              size={overviewCellSize}
-              isStretched={shouldStretchCell}
-              onShowAllClick={hasMorePositions ? handleShowAllPositions : undefined}
-            >
-              <PositionList limit={POSITIONS_PREVIEW_LIMIT} />
-            </OverviewCell>
+            <PositionList limit={POSITIONS_PREVIEW_LIMIT} renderContainer={renderPositionsCell} />
           )}
           {isAddonCellVisible && addonCell && (
             <OverviewCell
@@ -325,6 +315,22 @@ function LandscapeWalletOverview({
       </div>
     </div>
   );
+
+  function renderPositionsCell(list: TeactNode, hasHiddenPositions: boolean) {
+    return (
+      <OverviewCell
+        caption={lang(positionsTitleKey)}
+        showAllLabel={lang('Show All Positions')}
+        showAllIcon="positions"
+        showAllAmount={perpsPositionsCount}
+        size={overviewCellSize}
+        isStretched={shouldStretchCell}
+        onShowAllClick={hasHiddenPositions ? handleShowAllPositions : undefined}
+      >
+        {list}
+      </OverviewCell>
+    );
+  }
 }
 
 export default memo(

@@ -179,7 +179,9 @@ class MToken internal constructor(json: TokenFields) :
         if (WGlobalStorage.getAreNoCostTokensHidden()) {
             val tokenBalance =
                 (BalanceStore.getBalances(account.accountId)?.get(tokenId) ?: BigInteger.ZERO)
-            return priceUsd * tokenBalance.doubleAbsRepresentation(decimals) < 0.01
+            // `priceUsd` is NaN until the first price arrives, and NaN < 0.01 is false
+            return tokenBalance == BigInteger.ZERO ||
+                priceUsd * tokenBalance.doubleAbsRepresentation(decimals) < 0.01
         }
         return false
     }

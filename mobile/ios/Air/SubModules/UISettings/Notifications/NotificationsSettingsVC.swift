@@ -337,7 +337,7 @@ public final class NotificationsSettingsVC: SettingsBaseVC {
                 AccountStore.setSupportRepliesEnabled($0)
             }
         case .marketing:
-            toggle(lang("Product News & Offers"), "marketing", settings?.isMarketingEnabled ?? false) {
+            toggle(lang("Product News & Offers"), "marketing", settings?.isMarketingEnabled ?? true) {
                 AccountStore.setMarketingNotificationsEnabled($0)
             }
         case .sounds:

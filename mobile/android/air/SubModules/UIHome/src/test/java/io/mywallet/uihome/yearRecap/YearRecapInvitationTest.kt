@@ -1,6 +1,7 @@
 package io.mywallet.uihome.yearRecap
 
 import io.mywallet.app_air.walletcore.moshi.ApiYearRecap
+import io.mywallet.uihome.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -12,11 +13,32 @@ class YearRecapInvitationTest {
     }
 
     @Test
-    fun closedBannerLeavesTheCapsule() {
+    fun closedBannerLeavesNothingOnHomeUnlessTheBackendTurnsTheCapsuleOn() {
+        val closed = setOf("quantum-protection", "year-recap-banner-2026")
+        assertNull(invitation(closedBannerIds = closed, isCapsuleEnabled = false))
+        assertEquals(YearRecapInvitation.CAPSULE, invitation(closedBannerIds = closed))
+    }
+
+    @Test
+    fun recapStaysInExploreOnceItsBannerIsClosed() {
+        val closed = setOf("year-recap-banner-2026")
+        assertNull(invitation(closedBannerIds = closed, isCapsuleEnabled = false))
         assertEquals(
-            YearRecapInvitation.CAPSULE,
-            invitation(closedBannerIds = setOf("quantum-protection", "year-recap-banner-2026"))
+            R.drawable.img_year_recap_explore_2026,
+            getYearRecapPicture(makeRecap(), year = 2026)
         )
+    }
+
+    @Test
+    fun exploreHasNoCardWithoutARecapToShow() {
+        assertNull(getYearRecapPicture(null, year = 2026))
+        assertNull(getYearRecapPicture(makeRecap(receivedCount = 0), year = 2026))
+        assertNull(getYearRecapPicture(makeRecap(), year = null))
+    }
+
+    @Test
+    fun exploreHasNoCardForAYearWithoutAPicture() {
+        assertNull(getYearRecapPicture(makeRecap(year = 2027), year = 2027))
     }
 
     @Test
@@ -42,11 +64,12 @@ class YearRecapInvitationTest {
     private fun invitation(
         recap: ApiYearRecap? = makeRecap(),
         year: Int? = 2026,
-        closedBannerIds: Set<String> = emptySet()
-    ) = getYearRecapInvitation(recap, year, closedBannerIds)
+        closedBannerIds: Set<String> = emptySet(),
+        isCapsuleEnabled: Boolean = true
+    ) = getYearRecapInvitation(recap, year, closedBannerIds, isCapsuleEnabled)
 
-    private fun makeRecap(receivedCount: Int = 1) = ApiYearRecap(
-        year = 2026,
+    private fun makeRecap(receivedCount: Int = 1, year: Int = 2026) = ApiYearRecap(
+        year = year,
         swapCount = 0,
         topSwapTokenIds = emptyList(),
         sentCount = 0,

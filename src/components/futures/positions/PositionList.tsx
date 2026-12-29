@@ -1,3 +1,4 @@
+import type { TeactNode } from '../../../lib/teact/teact';
 import React, { memo } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
@@ -27,6 +28,7 @@ import styles from './PositionList.module.scss';
 interface OwnProps {
   limit?: number;
   isStale?: boolean;
+  renderContainer?: (list: TeactNode, hasHiddenPositions: boolean) => TeactNode;
   onShowAllClick?: NoneToVoidFunction;
 }
 
@@ -50,6 +52,7 @@ function PositionList({
   assetsById,
   currency,
   isSensitiveDataHidden,
+  renderContainer,
   onShowAllClick,
 }: OwnProps & StateProps) {
   const { openFuturesPosition, openFutures, loadPerpsSnapshot } = getActions();
@@ -74,23 +77,15 @@ function PositionList({
     return limit === undefined ? <p className={styles.status}>{lang('$perps_no_positions')}</p> : undefined;
   }
 
+  const rows = shownPositions.map(renderPosition);
+  const hasHiddenPositions = rows.includes(undefined);
+  const list = <div className={styles.rows}>{rows}</div>;
+  if (renderContainer) return renderContainer(list, hasHiddenPositions);
+
   return (
     <>
-      <div className={styles.rows}>
-        {shownPositions.slice(0, limit).map((position) => (
-          <PositionRow
-            key={position.id}
-            position={position}
-            asset={assetsById?.[position.assetId]}
-            currency={currency}
-            isSensitiveDataHidden={isSensitiveDataHidden}
-            isStale={isStale}
-            isAtRisk={isPerpsPositionAtRisk(position, liveContextById?.[position.assetId], isSnapshotStale)}
-            onClick={handlePositionClick}
-          />
-        ))}
-      </div>
-      {onShowAllClick && limit !== undefined && shownPositions.length > limit && (
+      {list}
+      {onShowAllClick && hasHiddenPositions && (
         <ShowAllButton
           icon="icon-show-all-positions"
           label={lang('Show All Positions')}
@@ -100,6 +95,24 @@ function PositionList({
       )}
     </>
   );
+
+  function renderPosition(position: ApiPerpsAccountPosition, index: number) {
+    const isAtRisk = isPerpsPositionAtRisk(position, liveContextById?.[position.assetId], isSnapshotStale);
+    if (limit !== undefined && index >= limit && !isAtRisk) return undefined;
+
+    return (
+      <PositionRow
+        key={position.id}
+        position={position}
+        asset={assetsById?.[position.assetId]}
+        currency={currency}
+        isSensitiveDataHidden={isSensitiveDataHidden}
+        isStale={isStale}
+        isAtRisk={isAtRisk}
+        onClick={handlePositionClick}
+      />
+    );
+  }
 }
 
 export default memo(withGlobal<OwnProps>((global): StateProps => {

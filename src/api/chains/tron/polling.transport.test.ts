@@ -48,15 +48,39 @@ describe('TRON polling under the backend transport', () => {
     setIsBackendTransportEnabled(false);
   });
 
-  it('shows whether the wallet is a multisig as the backend sends it, until the polling stops', () => {
+  it('tells who can sign for the wallet as the backend sends it, until the polling stops', () => {
     const stop = setupActivePolling(ACCOUNT_ID, ACCOUNT, onUpdate, jest.fn(), {});
 
-    pushFromBackend('tron:account', { accountId: ACCOUNT_ID, isMultisig: true });
+    pushFromBackend('tron:account', {
+      accountId: ACCOUNT_ID, isMultisig: true, canSignAlone: false, canOthersSpend: true,
+    });
     stop();
-    pushFromBackend('tron:account', { accountId: ACCOUNT_ID, isMultisig: false });
+    pushFromBackend('tron:account', {
+      accountId: ACCOUNT_ID, isMultisig: false, canSignAlone: true, canOthersSpend: false,
+    });
+
+    expect(onUpdate.mock.calls).toEqual([[{
+      type: 'updateAccount', accountId: ACCOUNT_ID, chain: 'tron', isMultisig: true, canOthersSpend: true,
+    }]]);
+  });
+
+  it.each([true, false])('does not block a wallet that signs alone, with `canOthersSpend` %s', (canOthersSpend) => {
+    setupActivePolling(ACCOUNT_ID, ACCOUNT, onUpdate, jest.fn(), {});
+
+    pushFromBackend('tron:account', { accountId: ACCOUNT_ID, isMultisig: true, canSignAlone: true, canOthersSpend });
 
     expect(onUpdate.mock.calls).toEqual([
-      [{ type: 'updateAccount', accountId: ACCOUNT_ID, chain: 'tron', isMultisig: true }],
+      [{ type: 'updateAccount', accountId: ACCOUNT_ID, chain: 'tron', isMultisig: false, canOthersSpend }],
+    ]);
+  });
+
+  it.each([true, false])('takes `isMultisig` %s of a backend that sends nothing else', (isMultisig) => {
+    setupActivePolling(ACCOUNT_ID, ACCOUNT, onUpdate, jest.fn(), {});
+
+    pushFromBackend('tron:account', { accountId: ACCOUNT_ID, isMultisig });
+
+    expect(onUpdate.mock.calls).toEqual([
+      [{ type: 'updateAccount', accountId: ACCOUNT_ID, chain: 'tron', isMultisig }],
     ]);
   });
 });

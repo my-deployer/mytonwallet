@@ -112,7 +112,11 @@ class FuturesPositionVM(private val coin: String, accountId: String?, delegate: 
         get() = asset?.displayName ?: asset?.symbol ?: coin
 
     val description: String?
-        get() = asset?.description
+        get() = marketTrades.description?.description ?: asset?.description
+
+    /** The English text that [description] translates */
+    val originalDescription: String?
+        get() = marketTrades.description?.originalDescription
 
     /** Stand-in token for the price chart, which shows its USD price. */
     val chartToken: MToken?

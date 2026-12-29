@@ -344,6 +344,7 @@ class NotificationSettingsVC private constructor(
                 LocaleController.getString(kind.group?.title ?: requireNotNull(kind.title)),
                 false,
                 switchViewId = when (kind) {
+                    Kind.Offers -> R.id.notifications_marketing
                     Kind.Sounds -> R.id.notifications_play_sounds
                     Kind.Wallets -> R.id.notifications_wallets
                     Kind.Transactions -> R.id.notifications_transactions

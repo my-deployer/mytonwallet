@@ -370,6 +370,8 @@ export type ApiPerpsMarketAsset = ApiPerpsListedAsset & {
   tradingAvailability?: ApiPerpsTradingAvailability;
   displayName?: string;
   description?: string;
+  /** The English text that `description` translates, which only a market's details carry */
+  originalDescription?: string;
   label?: string;
   keywords?: string[];
   /** Closed UTC days in the backend catalogue. Only Movers carry history. */

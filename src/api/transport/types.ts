@@ -307,8 +307,12 @@ export type TransportTonSubscription = {
 /** The wallet of a TRON account as the chain knows it */
 export type TransportTronAccountEvent = {
   accountId: string;
-  /** Whether a transfer of the wallet takes the signature of more than its own key */
+  /** Read only when the backend does not send `canSignAlone` */
   isMultisig: boolean;
+  /** Whether the wallet's own key is enough to sign its transfers */
+  canSignAlone?: boolean;
+  /** Whether keys other than the wallet's own can move its funds without it */
+  canOthersSpend?: boolean;
 };
 
 /** TRON events of the active account, heard through `sdk.tron.onEvent`. They come as the TON ones do. */

@@ -47,6 +47,8 @@ public struct ApiPerpsAsset: Codable, Sendable, Equatable {
     public var image: String?
     public var displayName: String?
     public var description: String?
+    /// The English text that `description` translates, which only a market's details carry
+    public var originalDescription: String?
     public var label: String?
     public var keywords: [String]?
     public var tintColor: String?

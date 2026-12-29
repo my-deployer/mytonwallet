@@ -150,13 +150,14 @@ async function extractJson(tgsUrl: string) {
     throw new Error(`[TLottie] Failed to load ${tgsUrl}: ${response.status}`);
   }
 
-  const contentType = response.headers.get('Content-Type')?.split(';')[0];
-  if (contentType === 'application/json') {
-    return response.text();
+  const arrayBuffer = await response.arrayBuffer();
+  // The Opera extension ships `.tgs` files named `.json`, so the type of the response doesn't tell whether it's gzipped
+  const [firstByte, secondByte] = new Uint8Array(arrayBuffer, 0, Math.min(arrayBuffer.byteLength, 2));
+  if (firstByte !== 0x1f || secondByte !== 0x8b) {
+    return new TextDecoder().decode(arrayBuffer);
   }
 
   try {
-    const arrayBuffer = await response.arrayBuffer();
     const inflated = await ungzip(arrayBuffer);
     return new TextDecoder().decode(inflated);
   } catch (err: any) {

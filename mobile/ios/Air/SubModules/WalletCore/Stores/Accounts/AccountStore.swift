@@ -1339,6 +1339,10 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
                 didChange = true
             }
         }
+        if let canOthersSpend = update.canOthersSpend, account.byChain[chain]?.canOthersSpend != canOthersSpend {
+            account.byChain[chain]?.canOthersSpend = canOthersSpend
+            didChange = true
+        }
         if let derivation = update.derivation {
             if account.byChain[chain]?.derivation != derivation {
                 account.byChain[chain]?.derivation = derivation
@@ -1603,7 +1607,7 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
             replaceAll: true
         )
         props.preferencesByAccountId = info.preferences(for: ids)
-        props.isMarketingEnabled = info.isMarketingEnabled ?? false
+        props.isMarketingEnabled = info.isMarketingEnabled ?? true
 
         do {
             if let previousToken, previousToken != userToken {

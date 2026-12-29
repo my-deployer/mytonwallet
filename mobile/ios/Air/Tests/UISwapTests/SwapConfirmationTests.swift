@@ -323,6 +323,20 @@ struct SwapConfirmationTests {
     }
 
     @Test
+    func `an amount outside the exchange limits stretches the refresh and a price restores it`() async throws {
+        let harness = Harness(crosschain: true)
+        let model = harness.model
+        for expected in [1.5, 3, 6] {
+            try await harness.publishRefresh(quote(crosschain: true, amount: 0.05, toAmount: 0))
+            #expect(model.estimate.refreshInterval == .seconds(expected))
+        }
+        #expect(model.estimate.current?.draft.hasQuote == true)
+
+        try await harness.publishRefresh(quote(crosschain: true, amount: 1))
+        #expect(model.estimate.refreshInterval == .seconds(1.5))
+    }
+
+    @Test
     func `a route through an exchange first warns of the price impact of its later hops`() async throws {
         let harness = Harness(crosschain: true, tokenOut: .ETH_USDT_MAINNET)
         let model = harness.model
@@ -414,6 +428,15 @@ private let rateLimitError = SdkError.apiReturnedError(error: "Requests limit ex
         model.estimate.refreshInterval = nil
     }
 
+    /// Finishes one load, waits for the interval the model picks, and asks for the next one at once
+    func publishRefresh(_ update: SwapEstimateUpdate) async throws {
+        model.estimate.refreshInterval = nil
+        if !probe.hasPendingLoad { model.estimate.refresh() }
+        try await waitUntil { self.probe.hasPendingLoad }
+        try probe.finish(.success(update))
+        try await waitUntil { self.model.estimate.refreshInterval != nil }
+    }
+
     /// The quote as the form shows a route of hops: the estimate of its first hop, beside the route with its impact
     func publishRoute(impact: Double) async throws {
         try await waitUntil { self.probe.hasPendingLoad }
@@ -463,12 +486,13 @@ private let rateLimitError = SdkError.apiReturnedError(error: "Requests limit ex
 }
 
 private func quote(
-    crosschain: Bool, amount: Double, networkFee: String = "0.01", realNetworkFee: String = "0.01", side: SwapSide = .selling
+    crosschain: Bool, amount: Double, networkFee: String = "0.01", realNetworkFee: String = "0.01", side: SwapSide = .selling,
+    toAmount: Double? = nil
 ) throws -> SwapEstimateUpdate {
     var payload: [String: Any] = [
         "route": crosschain ? "cex" : "dex", "from": TONCOIN_TOKEN_ID,
         "to": crosschain ? ETH_TOKEN_ID : TON_USDT_TOKEN_ID,
-        "fromAmount": String(amount), "toAmount": String(amount * 5), "swapFee": "0",
+        "fromAmount": String(amount), "toAmount": String(toAmount ?? amount * 5), "swapFee": "0",
         "networkFee": networkFee, "realNetworkFee": realNetworkFee, "dieselStatus": DieselStatus.notAvailable.rawValue
     ]
     if crosschain {
@@ -486,7 +510,7 @@ private func quote(
     }
     return SwapEstimateUpdate(
         changedFrom: side,
-        estimatedAmounts: .init(changedFrom: side, fromAmount: MDouble(amount), toAmount: MDouble(amount * 5)),
+        estimatedAmounts: .init(changedFrom: side, fromAmount: MDouble(amount), toAmount: MDouble(toAmount ?? amount * 5)),
         backendMaxAmount: nil,
         stateUpdate: SwapEstimateResult(changedFrom: side, response: response)
     )

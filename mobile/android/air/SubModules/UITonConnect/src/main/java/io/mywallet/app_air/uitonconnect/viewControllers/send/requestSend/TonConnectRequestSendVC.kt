@@ -85,7 +85,8 @@ import kotlinx.coroutines.launch
 private const val NOT_RESPONDING_DELAY_MS = 7000L
 private const val BUTTONS_CONTENT_INSET_DP = 90
 private const val BUTTONS_BOTTOM_MARGIN_DP = 15
-private const val ERROR_CONTENT_INSET_DP = 26
+private const val ERROR_CONTENT_MARGIN_DP = 7
+private const val ERROR_HORIZONTAL_MARGIN_DP = 20
 
 @SuppressLint("ViewConstructor")
 class TonConnectRequestSendVC(
@@ -97,7 +98,8 @@ class TonConnectRequestSendVC(
     private val returnUrl: String? = null
 ) : WViewControllerWithModelStore(context),
     CustomListAdapter.ItemClickListener,
-    SkeletonContainer {
+    SkeletonContainer,
+    WalletCore.EventObserver {
     // Shown while the request is still loading; the request fills it through `setUpdate`
     fun isPlaceholderFor(connectionType: ApiConnectionType) =
         update == null && this.connectionType == connectionType
@@ -168,7 +170,7 @@ class TonConnectRequestSendVC(
         setStyle(14f)
         setTextColor(WColor.Error)
         gravity = Gravity.CENTER
-        maxLines = 2
+        maxLines = 4
         visibility = View.GONE
     }
     private val rvAdapter = Adapter()
@@ -362,7 +364,7 @@ class TonConnectRequestSendVC(
             startToEnd(confirmButtonView, cancelButtonView, 6f)
             endToStart(cancelButtonView, confirmButtonView, 6f)
 
-            toCenterX(errorLabel, 20f)
+            toCenterX(errorLabel, ERROR_HORIZONTAL_MARGIN_DP.toFloat())
             bottomToTop(errorLabel, cancelButtonView, 12f)
 
             toTopPx(
@@ -463,8 +465,19 @@ class TonConnectRequestSendVC(
             }
         }
 
+        WalletCore.registerObserver(this)
+        updateOffline(!WalletCore.isConnected())
+
         updateTheme()
         insetsUpdated()
+    }
+
+    override fun onWalletEvent(walletEvent: WalletEvent) {
+        when (walletEvent) {
+            WalletEvent.NetworkConnected -> updateOffline(false)
+            WalletEvent.NetworkDisconnected -> updateOffline(true)
+            else -> {}
+        }
     }
 
     private fun showFeeDetails(item: TonConnectItem.PreviewFee) {
@@ -525,13 +538,31 @@ class TonConnectRequestSendVC(
     private fun updateInsufficientTokens(symbols: String?) {
         if (insufficientTokens == symbols) return
         insufficientTokens = symbols
-        errorLabel.text = symbols?.let {
-            LocaleController.getStringWithKeyValues(
-                "Not Enough %symbol%",
-                listOf(Pair("%symbol%", it))
+        updateError()
+    }
+
+    private var isOffline = false
+    private fun updateOffline(isOffline: Boolean) {
+        if (this.isOffline == isOffline) return
+        this.isOffline = isOffline
+        updateError()
+    }
+
+    private fun updateError() {
+        val symbols = insufficientTokens
+        errorLabel.text = when {
+            isOffline -> LocaleController.getString(
+                "No internet connection. Please check your connection and try again."
             )
+
+            symbols != null -> LocaleController.getStringWithKeyValues(
+                "Not Enough %symbol%",
+                listOf(Pair("%symbol%", symbols))
+            )
+
+            else -> null
         }
-        errorLabel.visibility = if (symbols == null) View.GONE else View.VISIBLE
+        errorLabel.isVisible = !errorLabel.text.isNullOrEmpty()
         updateConfirmButtonEnabled()
         insetsUpdated()
     }
@@ -539,7 +570,9 @@ class TonConnectRequestSendVC(
     private fun updateConfirmButtonEnabled() {
         val hasScamRecipient =
             (update as? ApiUpdate.ApiUpdateDappSendTransactions)?.let(::hasScamRecipient) == true
-        confirmButtonView.isEnabled = !hasScamRecipient && insufficientTokens == null
+        // The network can come back while the request is still loading, so there is nothing to confirm yet
+        confirmButtonView.isEnabled =
+            update != null && !isOffline && !hasScamRecipient && insufficientTokens == null
     }
 
     private fun updateConfirmButtonStyle() {
@@ -574,6 +607,7 @@ class TonConnectRequestSendVC(
         this.update = newUpdate
         if (isViewConfigured) {
             initializeWithUpdate()
+            updateOffline(!WalletCore.isConnected())
         }
     }
 
@@ -598,6 +632,7 @@ class TonConnectRequestSendVC(
         if (!isAutoConfirmSubmitting) return
         isAutoConfirmSubmitting = false
         view.unlockView()
+        updateConfirmButtonEnabled()
         confirmButtonView.isLoading = false
     }
 
@@ -884,6 +919,7 @@ class TonConnectRequestSendVC(
         isShowingSkeleton = false
         skeletonView.onDestroy()
         super.onDestroy()
+        WalletCore.unregisterObserver(this)
 
         notRespondingHandler.removeCallbacksAndMessages(null)
         update?.let {
@@ -951,7 +987,7 @@ class TonConnectRequestSendVC(
             navigationController?.getSystemBars()?.bottom ?: 0
         )
         val errorContentInset =
-            if (errorLabel.isVisible) ERROR_CONTENT_INSET_DP.dp else 0
+            if (errorLabel.isVisible) measuredErrorHeight() + ERROR_CONTENT_MARGIN_DP.dp else 0
         val contentBottomInset =
             BUTTONS_CONTENT_INSET_DP.dp + errorContentInset + systemBottomInset
 
@@ -980,6 +1016,19 @@ class TonConnectRequestSendVC(
                 BUTTONS_BOTTOM_MARGIN_DP.dp + systemBottomInset
             )
         }
+    }
+
+    private fun measuredErrorHeight(): Int {
+        val width = maxOf(view.width, navigationController?.width ?: 0)
+            .takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels
+        errorLabel.measure(
+            View.MeasureSpec.makeMeasureSpec(
+                width - 2 * ERROR_HORIZONTAL_MARGIN_DP.dp,
+                View.MeasureSpec.EXACTLY
+            ),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        return errorLabel.measuredHeight
     }
 
     // A transfer ends in a toast over the app, unless the app goes back to the dapp that asked for it

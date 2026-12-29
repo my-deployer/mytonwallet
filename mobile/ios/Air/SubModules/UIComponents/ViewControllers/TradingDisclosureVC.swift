@@ -55,6 +55,15 @@ public final class TradingDisclosureVC: WViewController, UISheetPresentationCont
             self?.updateSheetHeight(height)
         }, onContinue: { [weak self] in self?.close(isAccepted: true) })
         addHostingController(content, constraints: .fill).sizingOptions = .preferredContentSize
+        if case .futures = market { view.isUserInteractionEnabled = false }
+    }
+
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // The futures button agrees with one tap, and the second tap of a double tap on Confirm must not agree to anything
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            self?.view.isUserInteractionEnabled = true
+        }
     }
 
     public override var keyCommands: [UIKeyCommand]? {
@@ -104,62 +113,81 @@ private struct TradingDisclosureView: View {
     let onContinue: () -> Void
     @State private var hasAcceptedStatement = false
     @State private var isNotUSPerson = false
-
-    private var identifierPrefix: String {
-        switch market {
-        case .futures: "futures_risk_disclosure"
-        case .provider(let disclosure): disclosure.identifierPrefix
-        }
-    }
-
-    private var acceptStatement: (text: String, identifier: String) {
-        switch market {
-        case .futures: (lang("PerpsRiskDisclosureUnderstand"), "futures_risk_disclosure_risks")
-        case .provider(let disclosure): (disclosure.acceptStatement, "\(disclosure.identifierPrefix)_accept")
-        }
-    }
+    @State private var bottomSafeArea: CGFloat = 0
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                description
-                VStack(alignment: .leading, spacing: 0) {
-                    statement(acceptStatement.text, isOn: $hasAcceptedStatement, identifier: acceptStatement.identifier)
-                    Divider().padding(.leading, 46)
-                    statement(lang("PerpsRiskDisclosureUSPerson"), isOn: $isNotUSPerson,
-                              identifier: "\(identifierPrefix)_us_person")
+            Group {
+                switch market {
+                case .futures: futuresContent
+                case .provider(let disclosure): providerContent(disclosure)
                 }
-                .background(Color.air.groupedItem, in: .rect(cornerRadius: 16))
-                Button(lang("Continue"), action: onContinue)
-                    .buttonStyle(.airPrimary)
-                    .disabled(!hasAcceptedStatement || !isNotUSPerson)
-                    .accessibilityIdentifier("\(identifierPrefix)_continue")
             }
             .padding(.horizontal, 20)
             .padding(.top, 8)
-            .padding(.bottom, 16)
+            .padding(.bottom, bottomPadding)
             .frame(maxWidth: 580)
             .frame(maxWidth: .infinity)
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { onHeightChange($0) }
         }
         .backportScrollBounceBehaviorBasedOnSize()
+        .onGeometryChange(for: CGFloat.self, of: \.safeAreaInsets.bottom) { bottomSafeArea = $0 }
     }
 
-    @ViewBuilder private var description: some View {
+    /// The safe area is gap enough under the button, and only a sheet without one needs its own
+    private var bottomPadding: CGFloat {
         switch market {
-        case .futures:
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+        case .futures: max(16 - bottomSafeArea, 0)
+        case .provider: 16
+        }
+    }
+
+    private var futuresContent: some View {
+        VStack(spacing: 16) {
+            VStack(spacing: 8) {
+                WUIAnimatedSticker("animation_warning", size: 88, loop: false)
+                    .frame(width: 88, height: 88)
                     .accessibilityHidden(true)
                 Text(lang("PerpsRiskDisclosureDescription"))
                     .foregroundStyle(Color.air.primaryLabel)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
             }
-        case .provider(let disclosure):
+            // The icon has its own free space above the triangle
+            .padding(.top, -16)
+            VStack(spacing: 24) {
+                ProviderLegalText(markdown: L10n.perpsRiskDisclosureConsent(
+                    terms: "[\(lang("$perps_risk_disclosure_terms"))](\(APP_TERMS_OF_USE_URL))"
+                ))
+                    .font(.footnote)
+                    .foregroundStyle(Color.air.secondaryLabel)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                Button(lang("Agree and Continue"), action: onContinue)
+                    .buttonStyle(.airPrimary)
+                    .accessibilityIdentifier("futures_risk_disclosure_continue")
+            }
+        }
+        .multilineTextAlignment(.center)
+    }
+
+    private func providerContent(_ disclosure: TradingDisclosureVC.ProviderDisclosure) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
             ProviderLegalText(markdown: "\(disclosure.documents.legalMessage) \(ProviderDocuments.extendedTermsMessage)")
                 .foregroundStyle(Color.air.primaryLabel)
                 .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 0) {
+                statement(disclosure.acceptStatement, isOn: $hasAcceptedStatement,
+                          identifier: "\(disclosure.identifierPrefix)_accept")
+                Divider().padding(.leading, 46)
+                statement(lang("PerpsRiskDisclosureUSPerson"), isOn: $isNotUSPerson,
+                          identifier: "\(disclosure.identifierPrefix)_us_person")
+            }
+            .background(Color.air.groupedItem, in: .rect(cornerRadius: 16))
+            Button(lang("Continue"), action: onContinue)
+                .buttonStyle(.airPrimary)
+                .disabled(!hasAcceptedStatement || !isNotUSPerson)
+                .accessibilityIdentifier("\(disclosure.identifierPrefix)_continue")
         }
     }
 

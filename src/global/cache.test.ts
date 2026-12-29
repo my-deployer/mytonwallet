@@ -415,7 +415,8 @@ describe('persistCache', () => {
     const restored = loadCache(INITIAL_STATE).byAccountId[ACCOUNT_ID].yearRecap;
     jest.useRealTimers();
 
-    expect(restored).toEqual(isRestored ? yearRecap : undefined);
+    expect(restored).toEqual(isRestored ? { ...yearRecap, isFromLastLaunch: true } : undefined);
+    expect(getGlobal().byAccountId[ACCOUNT_ID].yearRecap).toEqual(yearRecap);
   });
 
   it.each([undefined, { dislike: true }])('keeps agent and support reaction toasts after relaunch (%j)', (

@@ -28,10 +28,15 @@ final class PerpsOrderState {
 
     /// Each quote of this order asks a route provider for one of its few quotes a minute
     var paysThroughRoute: Bool {
-        guard data.input.deposit?.isRoute == true, !data.input.isMargin else { return false }
+        guard isDepositRouted, !data.input.isMargin else { return false }
         guard let position = data.editingPosition else { return true }
         guard let current = decimal(position.currentCollateral), let target = decimal(data.input.amount.text) else { return false }
         return target > current
+    }
+
+    private var isDepositRouted: Bool {
+        guard let deposit = data.input.deposit else { return false }
+        return deposit.isRoute || deposit.tokenId == data.routedTokenId
     }
 
     var canReview: Bool {
@@ -292,7 +297,7 @@ final class PerpsOrderState {
         data.editingPosition?.currentInput = currentInput
         data.input.isMargin = toMargin
         // A margin change takes no route, so the form picks another source
-        if toMargin, data.input.deposit?.isRoute == true {
+        if toMargin, isDepositRouted {
             data.input.deposit = nil
             data.input.funding = .bridge
             hasChosenFunding = false

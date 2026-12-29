@@ -142,10 +142,22 @@ class WTokenMaxButton(context: Context) :
             invalidate()
         }
 
+    // A disabled button that still shows an amount reads as plain text
+    override fun setEnabled(enabled: Boolean) {
+        if (isEnabled == enabled) return
+        super.setEnabled(enabled)
+        updateTheme()
+        invalidate()
+    }
+
     override val isTinted = true
     override fun updateTheme() {
         textPaintSecondary.color = if (isError) WColor.Error.color else WColor.SecondaryText.color
-        textPaintTint.color = if (isError) WColor.Error.color else WColor.Tint.color
+        textPaintTint.color = when {
+            isError -> WColor.Error.color
+            !isEnabled -> WColor.SecondaryText.color
+            else -> WColor.Tint.color
+        }
 
         background = ViewHelpers.roundedRippleDrawable(
             null,

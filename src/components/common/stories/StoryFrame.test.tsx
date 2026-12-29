@@ -162,9 +162,95 @@ describe('StoryFrame', () => {
     });
   });
 
+  describe('out of a banner as wide as the stories', () => {
+    const BANNER_TOP = 100;
+    const BANNER_HEIGHT = 100;
+    const WIDTH = 400;
+    const HEIGHT = 700;
+
+    beforeEach(() => {
+      jest.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(WIDTH);
+      jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(HEIGHT);
+      source.getBoundingClientRect = () => new DOMRect(0, BANNER_TOP, WIDTH, BANNER_HEIGHT);
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('keeps the round corners of the banner on the way out of it and back', async () => {
+      source.style.borderTopLeftRadius = '24px';
+
+      await expectCorners(24);
+    });
+
+    it('draws the squircle corners of the banner as round ones that look the same', async () => {
+      // Browsers with `corner-shape` get the radius of 24px enlarged to this one
+      source.style.borderTopLeftRadius = '41.16px';
+      const { getPropertyValue } = CSSStyleDeclaration.prototype;
+      jest.spyOn(CSSStyleDeclaration.prototype, 'getPropertyValue').mockImplementation(function getValue(
+        this: CSSStyleDeclaration, name,
+      ) {
+        if (name !== 'corner-shape') return getPropertyValue.call(this, name);
+
+        return this.borderTopLeftRadius === '41.16px' ? 'superellipse(2)' : 'round';
+      });
+
+      await expectCorners(24);
+    });
+
+    it('goes on with the corners it was dragged with when a quick flick closes the stories', async () => {
+      source.style.borderTopLeftRadius = '24px';
+      source.getBoundingClientRect = () => new DOMRect(10, BANNER_TOP, WIDTH - 20, BANNER_HEIGHT);
+      await renderStories();
+
+      const dragged: number[] = [];
+      fireMouse(getTapArea(), 'mousedown', [0, 0]);
+      for (const offset of [20, 40, 60, 80]) {
+        fireMouse(document, 'mousemove', [0, offset]);
+        dragged.push(...await collectRadii(16));
+      }
+      fireMouse(document, 'mouseup', [0, 80], 0);
+      expect(onClose).toHaveBeenCalledTimes(1);
+      const closing = await collectRadii(1000, { isOpen: false });
+
+      expect(Math.abs(closing[0] - dragged[dragged.length - 1])).toBeLessThan(1);
+      expect(closing[closing.length - 1]).toBeGreaterThan(20);
+    });
+
+    /** Opens and closes the stories, whose window has the corners of `radius` pixels at the banner and nowhere rounder */
+    async function expectCorners(radius: number) {
+      const opening = await collectRadii(3000, {});
+      const closing = await collectRadii(3000, { isOpen: false });
+
+      expect(opening.length).toBeGreaterThan(10);
+      expect(closing.length).toBeGreaterThan(10);
+      expect(opening[0]).toBeCloseTo(radius, 0);
+      expect(closing[closing.length - 1]).toBeCloseTo(radius, 0);
+      expect(Math.max(...opening, ...closing)).toBeCloseTo(radius, 0);
+    }
+
+    /** The corners that the window has in every frame of its way, in the pixels of the stories, as wide as the banner */
+    async function collectRadii(duration: number, props?: Partial<TestProps>) {
+      const radii: number[] = [];
+      if (props) renderFrame(props);
+      for (let time = 0; time < duration; time += 16) {
+        await jest.advanceTimersByTimeAsync(16);
+        const clipPath = document.querySelector<HTMLElement>('[role="dialog"]')?.style.clipPath;
+        if (clipPath) radii.push(parseFloat(clipPath.split('round ')[1]));
+      }
+
+      return radii;
+    }
+  });
+
   async function renderStories(props: Partial<TestProps> = {}) {
-    TeactDOM.render(<TestStories source={source} pageDurations={PAGE_DURATIONS} onClose={onClose} {...props} />, root);
+    renderFrame(props);
     await jest.advanceTimersByTimeAsync(3000);
+  }
+
+  function renderFrame(props: Partial<TestProps>) {
+    TeactDOM.render(<TestStories source={source} pageDurations={PAGE_DURATIONS} onClose={onClose} {...props} />, root);
   }
 });
 

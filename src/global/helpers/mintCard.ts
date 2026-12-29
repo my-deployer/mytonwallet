@@ -12,12 +12,11 @@ import {
   MINT_CARD_REFUND_COMMENT,
   MYWALLET_CARDS_COLLECTION,
 } from '../../config';
-import { getIsActivityPending } from '../../util/activities';
+import { getIsActivityPending, getIsTxIdLocal } from '../../util/activities';
 import { callApi } from '../../api';
 import { getActions, getGlobal } from '../index';
 import { updateAccountState } from '../reducers';
 import { selectAccountOrAuthAccount, selectAccountSettings, selectAccountState } from '../selectors';
-import { isLaterNftTransfer } from './nfts';
 
 /** A card paid for at `submittedAt` may still be minted: past the timeout its card or refund is taken as lost */
 export function getIsCardMintPending(submittedAt: number) {
@@ -87,12 +86,32 @@ export function resolveCardMintFromHistory(global: GlobalState, accountId: strin
   const activities = Object.values(accountState.activities?.byId ?? {})
     .filter((activity) => !getIsActivityPending(activity));
   const { global: newGlobal, delivery } = processCardMintingActivity(global, accountId, activities);
-  const mintedCard = delivery?.nft;
+
+  return { global: newGlobal, cardToInstall: delivery && getDeliveredCard(global, accountId, delivery) };
+}
+
+/** The minted card, unless the history shows it sent away since. NFT polling may bring the card later than that */
+export function getDeliveredCard(global: GlobalState, accountId: string, delivery: ApiTransactionActivity) {
+  const mintedCard = delivery.nft;
+  if (!mintedCard) return undefined;
+
+  const activities = Object.values(selectAccountState(global, accountId)?.activities?.byId ?? {});
+  // A send older than the delivery took away an earlier copy of the card, not the minted one.
   // For `nftTrade` `isIncoming` is the direction of the payment, not of the NFT.
-  const isSentLater = mintedCard && activities.some((activity) => isLaterNftTransfer(activity, delivery)
+  const isSentLater = activities.some((activity) => activity.kind === 'transaction'
+    && activity.id !== delivery.id
+    && (activity.status === 'confirmed' || activity.status === 'completed')
+    && !getIsTxIdLocal(activity.id)
+    // A listing adds a hidden copy of the transfer between two other addresses
+    && !activity.shouldHide
+    && activity.timestamp >= delivery.timestamp
+    // An auction start or cancel only lists the card or takes it off sale
+    && activity.type !== 'nftAuctionStart'
+    && activity.type !== 'nftAuctionCancel'
+    && activity.nft?.address === mintedCard.address
     && (activity.type === 'nftTrade' ? activity.isIncoming : !activity.isIncoming));
 
-  return { global: newGlobal, cardToInstall: isSentLater ? undefined : mintedCard };
+  return isSentLater ? undefined : mintedCard;
 }
 
 export function processCardMintingActivity(global: GlobalState, accountId: string, activities: ApiActivity[]) {

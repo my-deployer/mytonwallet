@@ -10,7 +10,9 @@ public final class QRScanVC: WViewController {
     private var callback: (@MainActor (_ result: ScanResult?) -> Void)?
     private var lastScannedString: String?
     private var scanTask: Task<Void, Never>?
-    private var isDismissingWithResult = false
+    private var dismissalResult: ScanResult?
+    private var isPresentationFinished = false
+    private var resultAwaitingPresentation: ScanResult?
     private var isShowingScanView = false
     #if DEBUG
     private var e2eInjectedText: String?
@@ -96,9 +98,21 @@ public final class QRScanVC: WViewController {
 
     public override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if (isBeingDismissed || isMovingFromParent || navigationController?.isBeingDismissed == true) && !isDismissingWithResult {
+        if let dismissalResult {
+            // UIKit can close the scanner and still drop the completion of its dismissal
+            finish(with: dismissalResult)
+        } else if isBeingDismissed || isMovingFromParent || navigationController?.isBeingDismissed == true {
             finish(with: nil)
         }
+    }
+
+    /// The presenter calls this right after the completion of `present`. UIKit refuses a dismissal that starts earlier,
+    /// or drops its completion, so a code read by then waits here.
+    public func presentationDidFinish() {
+        isPresentationFinished = true
+        guard let result = resultAwaitingPresentation else { return }
+        resultAwaitingPresentation = nil
+        dismiss(with: result)
     }
 
     private func configureCameraAccess() async {
@@ -202,14 +216,22 @@ public final class QRScanVC: WViewController {
             return
         }
 
-        if navigationController?.viewControllers.count ?? 0 > 1 {
-            finish(with: result)
-            navigationController?.popViewController(animated: true)
+        if isPresentationFinished {
+            dismiss(with: result)
         } else {
-            isDismissingWithResult = true
-            dismiss(animated: true) { [weak self] in
-                self?.finish(with: result)
-            }
+            resultAwaitingPresentation = result
+        }
+    }
+
+    private func dismiss(with result: ScanResult) {
+        guard navigationController?.isBeingDismissed != true else {
+            // The scanner is already closing; if it stays open after all, it reads the code again
+            lastScannedString = nil
+            return
+        }
+        dismissalResult = result
+        dismiss(animated: true) { [weak self] in
+            self?.finish(with: result)
         }
     }
 

@@ -27,7 +27,7 @@ export default class PasscodeAuth extends BaseAuth {
     STORAGE_KEY_SALT, STORAGE_KEY_VERIFIER_SALT, STORAGE_KEY_VERIFIER, STORAGE_KEY_OPENS_MASTER_KEY,
   ] as const;
 
-  #sessionFingerprint?: string;
+  #fingerprints = new WeakMap<CryptoKey, string>();
 
   // Builds that wrote the records and the master key wrapped under the passcode apart may have left, cut short,
   // records that check a passcode the wrap does not answer to
@@ -37,9 +37,9 @@ export default class PasscodeAuth extends BaseAuth {
     return Boolean(fingerprint) && await storage.getItem(STORAGE_KEY_OPENS_MASTER_KEY) === fingerprint;
   }
 
-  /** For the caller that has just opened the master key with this session's key */
-  async recordOpensMasterKey() {
-    const fingerprint = this.#sessionFingerprint;
+  /** For the caller that has just opened the master key with `kek`, the key of a session */
+  async recordOpensMasterKey(kek: CryptoKey) {
+    const fingerprint = this.#fingerprints.get(kek);
 
     try {
       if (!fingerprint || await readFingerprint(this.storage) !== fingerprint) return;
@@ -60,7 +60,7 @@ export default class PasscodeAuth extends BaseAuth {
     const fingerprint = await fingerprintRecords([salt, verifierSalt, storedVerifier]);
 
     const session = await this.setupSession([passcode, salt, SETUP_ITERATIONS]);
-    this.#sessionFingerprint = fingerprint;
+    this.#keepFingerprint(session.token, fingerprint);
 
     return {
       session,
@@ -92,9 +92,14 @@ export default class PasscodeAuth extends BaseAuth {
 
     const fingerprint = await fingerprintRecords([salt, verifierSalt, storedVerifier]);
     const session = await this.setupSession([passcode, salt, expected.iterations], isLong, usageCount);
-    this.#sessionFingerprint = fingerprint;
+    this.#keepFingerprint(session.token, fingerprint);
 
     return session;
+  }
+
+  #keepFingerprint(token: string, fingerprint: string) {
+    const key = this.peekKey(token);
+    if (key) this.#fingerprints.set(key, fingerprint);
   }
 }
 

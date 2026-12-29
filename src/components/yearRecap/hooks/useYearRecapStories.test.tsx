@@ -59,15 +59,17 @@ describe('useYearRecapStories', () => {
   let root: HTMLDivElement;
   let stories: ReturnType<typeof useYearRecapStories>;
   let accountId: string;
+  let ownSourceRef: ElementRef<HTMLDivElement> | undefined;
 
   function Home() {
-    stories = useYearRecapStories(accountId);
+    stories = useYearRecapStories(accountId, ownSourceRef);
 
     return (
       <div>
         {selectIsYearRecapBannerClosed(getGlobal(), accountId)
           ? <div key="capsule" ref={stories.capsuleRef} className="capsule" />
           : <div key="banner" ref={stories.bannerRef} className="banner" />}
+        {ownSourceRef && <div key="own" ref={ownSourceRef} className="own" />}
         {stories.renderStories()}
       </div>
     );
@@ -77,6 +79,7 @@ describe('useYearRecapStories', () => {
     mockLoadFailure = undefined;
     mockStoriesCount = 0;
     accountId = ACCOUNT_ID;
+    ownSourceRef = undefined;
     showError.mockClear();
     jest.setSystemTime(new Date(2026, 11, 25, 12));
     setGlobal({
@@ -186,6 +189,17 @@ describe('useYearRecapStories', () => {
 
     expect(root.textContent).toBe('the stories');
     expect(mockSource!.className).toBe('capsule');
+  });
+
+  it('opens the stories out of its own source whether the banner is closed or not', async () => {
+    ownSourceRef = { current: undefined };
+    TeactDOM.render(<Home />, root);
+    void stories.openStories();
+    void getActions().dismissHomeBanner({ accountId: ACCOUNT_ID, id: 'year-recap-banner-2026' });
+    await jest.advanceTimersByTimeAsync(100);
+
+    expect(root.textContent).toBe('the stories');
+    expect(mockSource!.className).toBe('own');
   });
 
   it('does not open the stories whose banner the user closes while they load', async () => {

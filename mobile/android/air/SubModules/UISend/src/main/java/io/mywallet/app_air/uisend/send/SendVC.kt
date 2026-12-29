@@ -1138,7 +1138,7 @@ class SendVC(
             if (initialPreparation !is SendViewModel.TransferPreparation.Ready) {
                 Logger.e(
                     Logger.LogTag.SEND,
-                    "Send confirmation blocked: resolved destination is missing"
+                    "Send confirmation blocked: $initialPreparation"
                 )
                 showError(null)
                 return@let
@@ -1173,7 +1173,7 @@ class SendVC(
                             if (preparation !is SendViewModel.TransferPreparation.Ready) {
                                 Logger.e(
                                     Logger.LogTag.SEND,
-                                    "Send submission blocked: resolved destination is missing"
+                                    "Send submission blocked: $preparation"
                                 )
                                 showSubmissionError(null)
                                 return@launch

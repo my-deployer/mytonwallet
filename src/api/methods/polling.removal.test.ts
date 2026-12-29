@@ -322,7 +322,7 @@ it.each(['account', 'network', 'all'] as const)(
   'retires a delayed previous-account poller during %s removal',
   async (scope) => {
     await polling.setActivePollingAccount(A, {});
-    const held = holdRead(stored, 'fetchMaybeStoredAccount', A);
+    const held = holdRead(stored, 'fetchStoredAccounts');
     await accounts.activateAccount(B);
     await waitFor(() => held.entered);
 
@@ -428,7 +428,7 @@ it('cleans a poller recreated while SDK deletion is pending', async () => {
 
 it('completes the removal of an account whose dApp cleanup fails and keeps that cleanup for a retry', async () => {
   await polling.setActivePollingAccount(A, {});
-  const held = holdRead(stored, 'fetchMaybeStoredAccount', A);
+  const held = holdRead(stored, 'fetchStoredAccounts');
   await accounts.activateAccount(B);
   await waitFor(() => held.entered);
   mockRemoveDapps.mockRejectedValueOnce(new Error('dApp cleanup failed'));

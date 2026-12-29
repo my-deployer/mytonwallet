@@ -54,7 +54,10 @@ public class MainActivity extends BaseActivity {
 
     // Do not let MainActivity open again if My Wallet Air is already on, just pass deeplink to handle, if required.
     if (airLauncher != null && airLauncher.getIsOnTheAir()) {
-      airLauncher.handle(activity, getIntent(), isLaunchedByOwnPackage);
+      if (!airLauncher.handle(activity, getIntent(), isLaunchedByOwnPackage)) {
+        // The system can remove the task with Air's window and keep the process. Nothing is left to return to then.
+        airLauncher.bringAirToFront(activity);
+      }
       finish();
       return;
     }

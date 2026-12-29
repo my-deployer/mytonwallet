@@ -65,7 +65,10 @@ internal object DefaultTokens {
         json.put("symbol", symbol)
         json.put("decimals", decimals)
         json.put("chain", chain)
-        tokenAddress?.let { json.put("tokenAddress", it) }
+        // These stand in for the catalog until it loads, and a transfer of a token without its
+        // contract address goes out as the native coin.
+        (tokenAddress ?: tokenId.substringAfter(':').takeUnless { it == "native" })
+            ?.let { json.put("tokenAddress", it) }
         image?.let { json.put("image", it) }
         priceUsd?.let { json.put("priceUsd", it) }
         cmcSlug?.let { json.put("cmcSlug", it) }

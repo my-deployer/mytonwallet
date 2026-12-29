@@ -42,6 +42,7 @@ import {
   executePerpsOpenPosition,
   executePerpsOpenPositionFromBalance,
   executePerpsWithdrawMargin,
+  hasPerpsDepositMovedToRoute,
   initPerps,
   isPerpsRouteDeposit,
   perpsBuildWithdrawal,
@@ -1253,11 +1254,15 @@ test.each([
     'Deposit is below the minimum, Invalid size'],
   [{ error: 'Order value too small for BTC' }, 'PerpsOrderTooSmall'],
   [{ errors: [{ msg: 'Order value too small for ETH' }] }, 'PerpsOrderTooSmall'],
+  [{ error: 'Order value must be at least 10 USDC after lot rounding' }, 'PerpsOrderTooSmall'],
   [{ error: 'PerpsOrderTooSmall' }, 'PerpsOrderTooSmall'],
+  [{ error: 'Order size rounds to zero at the current price' }, 'PerpsOrderSizeRounding'],
   [{ error: 'Near Intents is not quoting this pair right now' }, 'PerpsRouteUnavailable'],
   [{ error: 'Relay is not quoting this pair right now' }, 'PerpsRouteUnavailable'],
   [{ errors: [{ msg: 'Origin asset is not available through Relay' }] }, 'PerpsRouteUnavailable'],
-  [{ error: 'Near Intents quote failed: rate budget spent' }, 'Near Intents quote failed: rate budget spent'],
+  [{ error: 'Near Intents quote failed: rate budget spent' }, 'PerpsRouteUnavailable'],
+  [{ error: 'Near Intents quote failed: unrecognized refusal' }, 'PerpsRouteUnavailable'],
+  [{ error: 'Relay quote failed: HTTP 502' }, 'PerpsRouteUnavailable'],
   [{ error: 'Position is no longer open' }, 'Position is no longer open'],
   [{ errors: [] }, 'Estimate failed.'],
   [{ error: '' }, 'Estimate failed.'],
@@ -2474,6 +2479,66 @@ describe('the tokens that pay for an order', () => {
     await expect(isPerpsRouteDeposit('1-mainnet', { tokenId: 'ton:native', blockchain: 'ton' })).resolves.toBe(false);
     await expect(isPerpsRouteDeposit('1-mainnet', { tokenId: 'solana:BONK', blockchain: 'solana' }))
       .resolves.toBe(false);
+  });
+});
+
+describe('a token whose swap deposit was refused', () => {
+  const gram = {
+    tokenId: 'ton:native', symbol: 'GRAM', name: 'Gram', decimals: 9, blockchain: 'ton', image: '',
+    priceUsd: 2, sources: ['relay'],
+  };
+  const usdt = {
+    tokenId: 'ton:EQUSDT', symbol: 'USDT', name: 'Tether USD', decimals: 6, blockchain: 'ton', image: '',
+    priceUsd: 1, sources: ['nearIntents'],
+  };
+  const deposit = { tokenId: 'ton:EQUSDT', blockchain: 'ton' };
+
+  beforeEach(async () => {
+    jest.mocked(fetchStoredAccount).mockResolvedValue({
+      type: 'bip39', byChain: { ton: { address: 'UQ-owner' } },
+    } as any);
+    jest.mocked(callBackendGet).mockResolvedValue({ assets: [gram, usdt], routeChains: ['ton'] });
+    await perpsGetDepositAssets();
+    jest.mocked(callBackendGet).mockClear();
+  });
+
+  afterAll(async () => {
+    jest.mocked(callBackendGet).mockResolvedValue({ assets: [] });
+    await perpsGetDepositAssets();
+  });
+
+  test('pays through a route once the backend took it off the list, however fresh the old list is', async () => {
+    jest.mocked(callBackendGet).mockResolvedValue({ assets: [gram], routeChains: ['ton'] });
+    await expect(isPerpsRouteDeposit('1-mainnet', deposit)).resolves.toBe(false);
+
+    await expect(hasPerpsDepositMovedToRoute('1-mainnet', deposit)).resolves.toBe(true);
+    await expect(isPerpsRouteDeposit('1-mainnet', deposit)).resolves.toBe(true);
+    expect(callBackendGet).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not while the list still has it or cannot be read', async () => {
+    await expect(hasPerpsDepositMovedToRoute('1-mainnet', deposit)).resolves.toBe(false);
+
+    jest.mocked(callBackendGet).mockRejectedValue(new Error('offline'));
+    await expect(hasPerpsDepositMovedToRoute('1-mainnet', deposit)).resolves.toBe(false);
+
+    // The next quote asks for the list again instead of trusting the one older than the refusal
+    jest.mocked(callBackendGet).mockResolvedValue({ assets: [gram], routeChains: ['ton'] });
+    await expect(isPerpsRouteDeposit('1-mainnet', deposit)).resolves.toBe(true);
+  });
+
+  test('stays on the route when a list asked for before the refusal comes after it', async () => {
+    let answerOld!: (list: any) => void;
+    jest.mocked(callBackendGet).mockReturnValueOnce(new Promise((resolve) => {
+      answerOld = resolve;
+    }));
+    const old = perpsGetDepositAssets();
+    jest.mocked(callBackendGet).mockResolvedValue({ assets: [gram], routeChains: ['ton'] });
+    await expect(hasPerpsDepositMovedToRoute('1-mainnet', deposit)).resolves.toBe(true);
+
+    answerOld({ assets: [gram, usdt], routeChains: ['ton'] });
+    await old;
+    await expect(isPerpsRouteDeposit('1-mainnet', deposit)).resolves.toBe(true);
   });
 });
 

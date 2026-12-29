@@ -285,6 +285,14 @@ object AccountStore : IStore {
             }
         }
 
+        update.canOthersSpend?.let { newCanOthersSpend ->
+            val existing = byChain[chain]
+            if (existing != null && existing.canOthersSpend != newCanOthersSpend) {
+                byChain[chain] = existing.copy(canOthersSpend = newCanOthersSpend)
+                didChange = true
+            }
+        }
+
         update.derivation?.let { newDerivation ->
             val existing = byChain[chain]
             if (existing != null && existing.derivation != newDerivation) {

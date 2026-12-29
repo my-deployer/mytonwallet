@@ -140,7 +140,8 @@ final class TokenInfoModel: ObservableObject {
         guard self.state != state || ownershipChanged else { return }
         // New values for the same rows keep the layout, so they replace the content in place.
         if !ownershipChanged, case .summary(let current) = self.state, case .summary(let next) = state,
-           current.description == next.description, current.fields.map(\.id) == next.fields.map(\.id) {
+           current.description == next.description, current.originalDescription == next.originalDescription,
+           current.fields.map(\.id) == next.fields.map(\.id) {
             self.state = state
             return
         }
@@ -453,6 +454,11 @@ struct TokenInfoView: View {
                         .padding(.horizontal, 16)
                         .padding(.bottom, 12)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                } else if summary.originalDescription != nil, summary.description != nil {
+                    translationAttribution(showsOriginalDescription: showsOriginalDescription)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if !summary.fields.isEmpty {
                     divider
@@ -630,7 +636,7 @@ struct TokenInfoView: View {
                 )
             }
         case .summary:
-            if let text = state.description {
+            if let text = displayedDescription(state, showsOriginalDescription: showsOriginalDescription) {
                 descriptionStack(text, color: state.hasDescription ? Color.air.primaryLabel : Color.air.secondaryLabel,
                                  expansionProgress: expansionProgress)
             } else {
@@ -702,8 +708,8 @@ struct TokenInfoView: View {
         switch state {
         case .details(let details):
             displayedDescription(details, showsOriginalDescription: showsOriginalDescription)
-        case .summary:
-            state.description
+        case .summary(let summary):
+            showsOriginalDescription ? summary.originalDescription ?? state.description : state.description
         case .loading, .fallback, .error:
             nil
         }

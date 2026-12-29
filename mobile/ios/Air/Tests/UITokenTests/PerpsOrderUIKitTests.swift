@@ -247,6 +247,55 @@ struct PerpsOrderUIKitTests {
         #expect(!presence.showsContent)
     }
 
+    @Test func networkFeeStaysWhileTheNextAmountIsEstimatedAndGoesAsAnotherSourcePays() throws {
+        var data = order(amount: "20")
+        data.hyperliquidBalance = "30"
+        data.status = .ready
+        data.networkFee = "0.73 USDC"
+        data.showsPaymentFee = true
+        let state = PerpsOrderState(data: data, onRequest: { _ in })
+        let content = PerpsOrderView(state: state, selectFunding: {}, selectLeverage: {})
+        content.frame = CGRect(x: 0, y: 0, width: 402, height: 640)
+        content.layoutIfNeeded()
+        let fee = try #require(descendants(content).first { $0.accessibilityIdentifier == "futures_order_network_fee" })
+        let presence = try #require(fee.superview?.superview as? TradePresenceView)
+        #expect(presence.showsContent)
+
+        state.editAmount(.init(text: "25"))
+        content.refreshContent()
+        #expect(state.data.status == .loading)
+        #expect(presence.showsContent)
+
+        state.selectFunding(.balance)
+        content.refreshContent()
+        #expect(state.data.status == .loading)
+        #expect(!presence.showsContent)
+    }
+
+    @Test func networkFeeOfAnIncreaseGoesAsTheAmountBecomesSmallerThanTheCurrentOne() throws {
+        var data = order(amount: "120")
+        data.editingPosition = .init(id: "position", currentInput: .init(text: "100"), currentCollateral: "100",
+            currentAmount: "$100", currentLeverage: 5, change: .increase)
+        data.status = .ready
+        data.networkFee = "0.3 GRAM"
+        data.showsPaymentFee = true
+        let state = PerpsOrderState(data: data, onRequest: { _ in })
+        let content = PerpsOrderView(state: state, selectFunding: {}, selectLeverage: {})
+        content.frame = CGRect(x: 0, y: 0, width: 402, height: 640)
+        content.layoutIfNeeded()
+        let fee = try #require(descendants(content).first { $0.accessibilityIdentifier == "futures_order_network_fee" })
+        let presence = try #require(fee.superview?.superview as? TradePresenceView)
+
+        state.editAmount(.init(text: "130"))
+        content.refreshContent()
+        #expect(presence.showsContent)
+
+        state.editAmount(.init(text: "80"))
+        content.refreshContent()
+        #expect(state.data.status == .loading)
+        #expect(!presence.showsContent)
+    }
+
     @Test func positionEditingUsesTheSharedUIKitControlsWithoutHostingTheForm() throws {
         var data = order(amount: "5")
         data.direction = .short

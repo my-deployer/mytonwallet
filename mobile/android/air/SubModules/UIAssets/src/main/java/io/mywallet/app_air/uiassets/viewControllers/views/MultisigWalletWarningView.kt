@@ -16,11 +16,15 @@ import io.mywallet.app_air.walletbasecontext.utils.toProcessedSpannableStringBui
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
+import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 
 @SuppressLint("ViewConstructor")
 class MultisigWalletWarningView(context: Context) :
     WAlertLabel(context, alertColor = WColor.Red.color, coloredText = true),
     WThemedView {
+
+    /** The chain another key can spend on; without it the view shows the multisig warning */
+    var otherKeyWarningChain: String? = null
 
     companion object {
         private fun helpUrl(): String {
@@ -40,6 +44,32 @@ class MultisigWalletWarningView(context: Context) :
     }
 
     private fun configure() {
+        val chain = otherKeyWarningChain
+        val title =
+            if (chain == null) "Multisig Wallet Detected" else "Another Key Can Spend Your Funds"
+        val body = if (chain == null) buildMultisigBody() else buildOtherKeyBody(chain)
+
+        text = SpannableStringBuilder(
+            LocaleController.getString(title).toProcessedSpannableStringBuilder()
+        ).apply {
+            setSpan(
+                android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                0,
+                length,
+                SpannableStringBuilder.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            append("\n")
+            append(body)
+        }
+    }
+
+    private fun buildOtherKeyBody(chain: String): CharSequence =
+        LocaleController.getStringWithKeyValues(
+            "\$other_key_warning_text",
+            listOf(Pair("%chain%", MBlockchain.valueOfOrNull(chain)?.displayName ?: chain))
+        ).toProcessedSpannableStringBuilder()
+
+    private fun buildMultisigBody(): CharSequence {
         val appName = ApplicationContextHolder.applicationContext
             .getString(BaseR.string.app_locale_name_key)
         val url = helpUrl()
@@ -54,28 +84,13 @@ class MultisigWalletWarningView(context: Context) :
                 SpannableStringBuilder.SPAN_EXCLUSIVE_EXCLUSIVE
             )
         }
-        val body = LocaleController.getSpannableStringWithKeyValues(
+        return LocaleController.getSpannableStringWithKeyValues(
             "\$multisig_warning_text",
             listOf(
                 Pair("%app_name%", appName),
                 Pair("%multisig_warning_link%", linkSpannable)
             )
         ).toProcessedSpannableStringBuilder()
-
-        text = SpannableStringBuilder(
-            LocaleController.getString(
-                "Multisig Wallet Detected"
-            ).toProcessedSpannableStringBuilder()
-        ).apply {
-            setSpan(
-                android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
-                0,
-                length,
-                SpannableStringBuilder.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
-            append("\n")
-            append(body)
-        }
     }
 
     override fun updateTheme() {

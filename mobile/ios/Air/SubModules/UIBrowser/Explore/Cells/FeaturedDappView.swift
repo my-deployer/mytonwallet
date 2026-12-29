@@ -18,11 +18,52 @@ import WalletCore
 }
 #endif
 
+/// What every card of the featured row has in common
+enum ExploreFeaturedCard {
+    static let cornerRadius: Double = 22
+    static let footerInsets = EdgeInsets(top: 22, leading: 16, bottom: 14, trailing: 16)
+    static let iconSide: Double = 48
+}
+
+struct ExploreFeaturedCardText: View {
+    let title: String
+    let text: String
+    var isVerified = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .center, spacing: 4) {
+                Text(title).textStyle(.subheadlineStrong)
+                    .kerning(-0.28)
+                    .lineLimit(1)
+                    .frame(height: 18) // should lineHeight
+                    .foregroundStyle(.white)
+
+                if isVerified {
+                    Image(systemName: "checkmark.seal.fill")
+                        .imageScale(.small)
+                        .foregroundStyle(.blue)
+                }
+            }
+
+            Text(text).textStyle(.footnoteEmphasized)
+                .kerning(-0.55)
+                .applyModifierConditionally {
+                    if #available(iOS 26.0, *) {
+                        $0.lineHeight(.exact(points: 16))
+                    } else {
+                        $0
+                    }
+                }
+                .foregroundStyle(Color.white.opacity(0.5))
+                .lineLimit(2)
+        }
+    }
+}
+
 struct ExploreScreenFeaturedDappView: View {
     let site: ApiSite
     let onTap: @MainActor () -> Void
-
-    private let cornerRadius: Double = 22
 
     var body: some View {
         VStack {
@@ -32,7 +73,7 @@ struct ExploreScreenFeaturedDappView: View {
         .background(alignment: .topLeading) { backgroundImageView }
         .onTapWithHighlightInScroll(action: onTap)
         .outerStrokeOverlay(shapeStyleGradient,
-                            cornerRadius: cornerRadius,
+                            cornerRadius: ExploreFeaturedCard.cornerRadius,
                             lineWidth: 2,
                             clipToStroke: true,
                             isVisible: site.withBorder == true)
@@ -83,42 +124,16 @@ struct ExploreScreenFeaturedDappView: View {
                     .resizable()
                     .loadDiskFileSynchronously(false)
                     .aspectRatio(1, contentMode: .fill)
-                    .frame(width: 48, height: 48)
+                    .frame(width: ExploreFeaturedCard.iconSide, height: ExploreFeaturedCard.iconSide)
                     .clipShape(.rect(cornerRadius: 12))
                     .padding(.trailing, 10)
             }
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .center, spacing: 4) {
-                    Text(site.name).textStyle(.subheadlineStrong)
-                        .kerning(-0.28)
-                        .lineLimit(1)
-                        .frame(height: 18) // should lineHeight
-                        .foregroundStyle(.white)
-
-                    if site.isVerified == true {
-                        Image(systemName: "checkmark.seal.fill")
-                            .imageScale(.small)
-                            .foregroundStyle(.blue)
-                    }
-                }
-
-                Text(site.description).textStyle(.footnoteEmphasized)
-                    .kerning(-0.55)
-                    .applyModifierConditionally {
-                        if #available(iOS 26.0, *) {
-                            $0.lineHeight(.exact(points: 16))
-                        } else {
-                            $0
-                        }
-                    }
-                    .foregroundStyle(Color.white.opacity(0.5))
-                    .lineLimit(2)
-            }
+            ExploreFeaturedCardText(title: site.name, text: site.description, isVerified: site.isVerified == true)
 
             Spacer()
         }
-        .padding(EdgeInsets(top: 22, leading: 16, bottom: 14, trailing: 16))
+        .padding(ExploreFeaturedCard.footerInsets)
     }
 
     // MARK: Gradient

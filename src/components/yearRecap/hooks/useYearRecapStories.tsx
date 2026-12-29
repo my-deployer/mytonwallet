@@ -36,10 +36,10 @@ interface StoriesSource {
 }
 
 /**
- * The stories of the year of the current account, `accountId`, which load as the user opens them from their banner, or
- * from the capsule in place of the closed banner.
+ * The stories of the year of the current account, `accountId`, which load as the user opens them from `ownSourceRef`,
+ * or without one from their banner on Home or the capsule in place of the closed banner.
  */
-export default function useYearRecapStories(accountId?: string) {
+export default function useYearRecapStories(accountId?: string, ownSourceRef?: ElementRef<HTMLDivElement>) {
   const lang = useLang();
   const bannerRef = useRef<HTMLDivElement>();
   const capsuleRef = useRef<HTMLDivElement>();
@@ -65,7 +65,7 @@ export default function useYearRecapStories(accountId?: string) {
     if (!accountId) return;
 
     const wasBannerClosed = selectIsYearRecapBannerClosed(getGlobal(), accountId);
-    const sourceRef = wasBannerClosed ? capsuleRef : bannerRef;
+    const sourceRef = ownSourceRef ?? (wasBannerClosed ? capsuleRef : bannerRef);
     markOpening();
     const loaded = await loadStories()
       .then(async ({ Stories, loadRecapFonts }) => ({ Stories, fonts: await loadRecapFonts(lang) }))
@@ -75,7 +75,7 @@ export default function useYearRecapStories(accountId?: string) {
     // The user can go to another wallet or close the banner during the first download
     const global = getGlobal();
     if (accountId !== selectCurrentAccountId(global)) return;
-    if (selectIsYearRecapBannerClosed(global, accountId) !== wasBannerClosed) return;
+    if (!ownSourceRef && selectIsYearRecapBannerClosed(global, accountId) !== wasBannerClosed) return;
 
     const entry = selectYearRecap(global, accountId);
     if (!entry || !sourceRef.current) return;
@@ -113,6 +113,6 @@ export default function useYearRecapStories(accountId?: string) {
   }
 
   return {
-    bannerRef, capsuleRef, isOpening, openStories, renderStories,
+    bannerRef, capsuleRef, isOpening, isOpen, openStories, renderStories,
   };
 }

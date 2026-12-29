@@ -114,6 +114,7 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
     var isInputListenerLocked = false
     private var restakeAmount: BigInteger? = null
     var isUnstakeMax = false
+        get() = field || isOnlyFullAmount
         private set
 
     //
@@ -122,6 +123,11 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
         get() {
             return AccountStore.stakingData?.stakingState(tokenId)
         }
+
+    // A nominators pool pays out the whole position, so an unstake holds all of it
+    val isOnlyFullAmount: Boolean
+        get() = isUnstake() && stakingState is StakingState.Nominators
+    private var wasOnlyFullAmount = false
 
     private fun liquidState(): StakingState.Liquid? = stakingState as? StakingState.Liquid
 
@@ -203,6 +209,7 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
         val amountInCrypto = tokenBalance?.let { balance ->
             restakeAmount?.min(balance) ?: balance
         }?.takeIf { it > BigInteger.ZERO }
+        wasOnlyFullAmount = isOnlyFullAmount
         val input = inputStateValue()
         val fiatAmount = PriceConversionUtils.convertTokenToBaseCurrency(
             amountInCrypto ?: BigInteger.ZERO,
@@ -210,7 +217,7 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
             tokenPrice ?: 0.0,
             WalletCore.baseCurrency.decimalsCount
         )
-        val showTokens = isUnstakeMax && fiatAmount.signum() <= 0
+        val showTokens = isOnlyFullAmount || (isUnstakeMax && fiatAmount.signum() <= 0)
         isInputListenerLocked = true
         _inputStateFlow.tryEmit(
             input.copy(
@@ -222,8 +229,23 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
         updateViewStateOnInputChanged()
     }
 
+    // A position that stops being nominators leaves no amount the user entered
+    private fun clearReleasedFullAmount() {
+        if (!wasOnlyFullAmount || isOnlyFullAmount) return
+        wasOnlyFullAmount = false
+        isUnstakeMax = false
+        isInputListenerLocked = true
+        _inputStateFlow.tryEmit(
+            inputStateValue().copy(amountInCrypto = null, amountInBaseCurrency = null)
+        )
+    }
+
     //
     fun onAmountInputChanged(inputAmount: CharSequence?) {
+        if (isOnlyFullAmount) {
+            applyPrefilledAmount()
+            return
+        }
         clearRestakeAmount()
         isUnstakeMax = false
         updateInputAmount(inputAmount)
@@ -269,6 +291,7 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
     }
 
     fun onEquivalentClicked() {
+        if (isOnlyFullAmount) return
         val input = inputStateValue()
         val switched = input.switchCurrency(isUnstakeMax)
         if (switched == input) return
@@ -283,7 +306,18 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
         val amountInCrypto = inputStateValue().amountInCrypto ?: BigInteger.ZERO
 
         if (amountInCrypto == BigInteger.ZERO) {
-            val emptyState = viewStateValue().emptyInput()
+            // A locked field with nothing left to unstake, as after a requested withdrawal
+            val isNothingToUnstake = isOnlyFullAmount && tokenBalance?.signum() == 0
+            val emptyState = viewStateValue().emptyInput().let {
+                if (isNothingToUnstake) {
+                    it.copy(
+                        buttonState = StakeButtonState.InsufficientBalance,
+                        isInputTextRed = true
+                    )
+                } else {
+                    it
+                }
+            }
             _viewState.tryEmit(
                 emptyState.copy(
                     isFeeShort = isFeeShort(emptyState.buttonState, amountInCrypto, nativeBalance),
@@ -608,6 +642,8 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
                 )
             )
         }
+
+        if (isOnlyFullAmount) applyPrefilledAmount()
     }
 
     private fun updateBalance() {
@@ -663,6 +699,7 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
                 }
                 if (isUnstake()) {
                     updateBalance()
+                    clearReleasedFullAmount()
                     if (isUnstakeMax) applyPrefilledAmount() else updateViewStateOnInputChanged()
                 }
             }
@@ -695,6 +732,7 @@ class StakingViewModel(val tokenId: String, val mode: Mode) :
                     )
                 }
 
+                clearReleasedFullAmount()
                 if (restakeAmount != null || isUnstakeMax) {
                     applyPrefilledAmount()
                     return

@@ -12,6 +12,7 @@ import {
   JVAULT_URL,
   TONCOIN,
 } from '../../config';
+import { errorCodeToMessage } from '../../global/helpers/errors';
 import { getHelpCenterUrl } from '../../global/helpers/getHelpCenterUrl';
 import renderText from '../../global/helpers/renderText';
 import {
@@ -279,7 +280,7 @@ function StakingInitial({
 
     if (apiError) {
       content = (
-        <span className={styles.balanceError}>{lang(apiError)}</span>
+        <span className={styles.balanceError}>{lang(errorCodeToMessage(apiError))}</span>
       );
     } else {
       // The real fee is smaller than the amount the stake must be sent with, so a shortage shows the latter

@@ -7,6 +7,7 @@ import type {
 
 import { requestForcedReflow, requestMeasure, requestMutation } from '../../../lib/fasterdom/fasterdom';
 import { animate, timingFunctions } from '../../../util/animation';
+import { getClipCornerRadii } from '../../../util/clipCornerRadius';
 import { parseCssColor } from '../../../util/colors';
 import { clamp, lerp } from '../../../util/math';
 import { throttleWith } from '../../../util/schedulers';
@@ -38,6 +39,7 @@ interface Point {
 interface Source {
   element: HTMLElement;
   rect: Rect;
+  /** The radius of round corners that look as the source's own */
   radius: number;
   /** The opaque color under the source, which a see-through source shows */
   backdropColor: string;
@@ -169,8 +171,8 @@ interface WindowLook {
   pictureOpacity?: number;
   /** How much the story's content shows over the story's background */
   contentOpacity?: number;
-  /** A finger or a mouse holds the window, whose corners round steadily as it shrinks, without the flight's swell */
-  isHeld?: boolean;
+  /** The window is dragged or closes from a drag, so its corners round steadily as it shrinks, without the flight's swell */
+  isFromDrag?: boolean;
 }
 
 interface Spring {
@@ -251,7 +253,7 @@ const FULL = 0.999;
 const NARROW_CLOSE_PLACE = { distance: 1, speed: 60 };
 // A source of parts takes them over where they land, so the window comes as close to it as it does opening
 const MORPH_CLOSE_PLACE = OPEN_PLACE;
-// The corners grow rounder in flight
+// The corners grow rounder in flight, except for a wide source's
 const FLIGHT_ROUNDING = 32;
 const BEHIND_BLUR = 20;
 const BEHIND_SCALE = 0.94;
@@ -675,6 +677,7 @@ export default function useStoryWindow({
       pictureOpacity: smoothStep(crossfade),
       // Easing out, the content's fade shows from its first frames
       contentOpacity: 1 - timingFunctions.easeOutQuad(contentFade),
+      isFromDrag: flight.dragSpeed !== undefined,
     };
   };
 
@@ -872,7 +875,7 @@ export default function useStoryWindow({
         if (motionId !== motionIdRef.current) return;
 
         applyWindow(stage, positions, {
-          progress, shownShare: 1, opacity: 1, isHeld: true,
+          progress, shownShare: 1, opacity: 1, isFromDrag: true,
         });
         if (isInPlace) onArrival?.();
       });
@@ -1466,17 +1469,21 @@ export default function useStoryWindow({
 }
 
 /**
- * The window's corner radius on the screen, which grows rounder in flight. A pill's window keeps the flight's radius
+ * The window's corner radius on the screen, which grows rounder in flight. A wide source's window keeps the source's
+ * corners for most of the way, so the source is not seen changing its shape. A pill's window keeps the flight's radius
  * from the pill's end of the way and is a capsule wherever it is less than twice that tall, so its corners never dip.
  */
 function getWindowRadius({
-  cardRect, cardRadius, source, isNarrow,
-}: Stage, corners: Point[], { progress, shownShare, isHeld }: WindowLook) {
+  cardRect, cardRadius, source, isNarrow, isWide,
+}: Stage, corners: Point[], { progress, shownShare, isFromDrag }: WindowLook) {
   if (!isNarrow) {
     // A flying window swells its corners on the way. A held one only shrinks a little, so swelling there would round
-    // its corners most as the finger sets off.
-    const swell = isHeld ? 0 : FLIGHT_ROUNDING * 4 * progress * (1 - progress);
-    return lerp(source?.radius ?? cardRadius, cardRadius, progress) + swell;
+    // its corners most as the finger sets off, and swelling once it is let go would round them in one frame.
+    const swell = isFromDrag ? 0 : FLIGHT_ROUNDING * 4 * progress * (1 - progress);
+    const sourceRadius = source?.radius ?? cardRadius;
+    const radius = lerp(sourceRadius, cardRadius, progress) + swell;
+
+    return isWide ? Math.min(radius, Math.max(sourceRadius, cardRadius)) : radius;
   }
 
   const { width, height } = getBounds(getWindowCorners(cardRect, corners, shownShare));
@@ -1917,7 +1924,7 @@ function measureSource(element?: HTMLElement, getPageRect = (rect: Rect) => rect
     rect: {
       left, top, width, height,
     },
-    radius: parseFloat(getComputedStyle(element).borderTopLeftRadius) || 0,
+    radius: getClipCornerRadii(getComputedStyle(element))[0],
     backdropColor,
     shownColors: getShownColors(element),
     inline: { filter: element.style.filter, translate: element.style.translate, scale: element.style.scale },

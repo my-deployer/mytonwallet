@@ -163,8 +163,11 @@ final class RootAgentBarController {
             }
             return
         }
-        questionAnimator?.stopAnimation(false)
-        questionAnimator?.finishAnimation(at: .current)
+        // Finishing runs the completion, which clears `questionAnimator` while the animator is still stopped
+        withExtendedLifetime(questionAnimator) { animator in
+            animator?.stopAnimation(false)
+            animator?.finishAnimation(at: .current)
+        }
         // The circle keeps its glass on the way out and lets it go once out of sight; coming back it has its glass
         // before it moves
         if !isAway {

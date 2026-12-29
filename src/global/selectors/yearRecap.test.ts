@@ -93,6 +93,13 @@ describe('selectYearRecap', () => {
     expect(selectYearRecap(global, ACCOUNT_ID)).toBeDefined();
   });
 
+  it('asks again about a recap kept from the last launch, and shows it meanwhile', () => {
+    const global = buildGlobal({ isFromLastLaunch: true });
+
+    expect(selectIsYearRecapNeeded(global, ACCOUNT_ID)).toBe(true);
+    expect(selectYearRecap(global, ACCOUNT_ID)).toBeDefined();
+  });
+
   it('does not ask again when the base currency changes, as the counts are in no currency', () => {
     const global = buildGlobal();
     const euroGlobal: GlobalState = { ...global, settings: { ...global.settings, baseCurrency: 'EUR' } };
@@ -107,12 +114,13 @@ function setDate(year: number, month: number, day: number) {
 }
 
 function buildGlobal({
-  accountId = ACCOUNT_ID, recap, addressByChain = { ton: 'UQ-wallet' }, settings,
+  accountId = ACCOUNT_ID, recap, addressByChain = { ton: 'UQ-wallet' }, settings, isFromLastLaunch,
 }: {
   accountId?: string;
   recap?: Partial<ApiYearRecap>;
   addressByChain?: { ton: string };
   settings?: Partial<AccountSettings>;
+  isFromLastLaunch?: true;
 } = {}): GlobalState {
   return {
     ...INITIAL_STATE,
@@ -132,6 +140,7 @@ function buildGlobal({
       },
       baseCurrency: 'USD',
       addressByChain,
+      isFromLastLaunch,
     } } },
   };
 }

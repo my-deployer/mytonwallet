@@ -384,7 +384,7 @@ class SellVC(
         if (preparation !is SendViewModel.TransferPreparation.Ready) {
             Logger.e(
                 Logger.LogTag.SEND,
-                "Hardware sell blocked: resolved destination is missing"
+                "Hardware sell blocked: $preparation"
             )
             showError(null)
             return
@@ -490,7 +490,7 @@ class SellVC(
                 if (preparation !is SendViewModel.TransferPreparation.Ready) {
                     Logger.e(
                         Logger.LogTag.SEND,
-                        "Sell submission blocked: resolved destination is missing"
+                        "Sell submission blocked: $preparation"
                     )
                     showSubmissionError(null)
                     return@launch

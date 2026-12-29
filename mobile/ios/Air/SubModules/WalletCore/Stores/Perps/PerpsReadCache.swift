@@ -51,6 +51,8 @@ struct PerpsCachedMarket: Codable, Sendable, Equatable {
     var market: ApiPerpsMarketSnapshot
     /// Descriptions read with asset details; the catalogue carries them only for featured assets.
     var descriptions: [String: String]
+    /// The English texts of the descriptions that are translations. Optional, as older caches have none.
+    var originalDescriptions: [String: String]?
 }
 
 /// Persistent display data. Quotes and execution state are never restored from it.

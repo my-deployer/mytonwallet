@@ -65,6 +65,7 @@ import io.mywallet.app_air.walletcore.stores.TokenStore
 import io.mywallet.uihome.home.HomeVC
 import io.mywallet.uihome.home.promotion.PromotionVC
 import io.mywallet.uihome.tabs.views.HomeSearchField
+import io.mywallet.uihome.yearRecap.YearRecapExploreCard
 
 internal fun routeOpenUrlDeeplink(
     event: WalletEvent.OpenUrl,
@@ -86,6 +87,7 @@ abstract class BaseTabsVC(context: Context) :
     init {
         // The appearance settings show and arrange the tabs through the tabs' menu, in either container
         AppTabsArrangement.arranger = AppTabsMenu
+        ExploreVC.featuredCardProvider = YearRecapExploreCard
     }
 
     override val shouldDisplayBottomBar: Boolean

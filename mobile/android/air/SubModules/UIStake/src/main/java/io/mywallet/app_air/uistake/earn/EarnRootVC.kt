@@ -5,6 +5,7 @@ import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
 import androidx.core.graphics.toColorInt
+import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView
 import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.commonViews.AccountSelectorView
@@ -46,84 +47,54 @@ class EarnRootVC(context: Context, private val tokenId: String = TONCOIN_TOKEN_I
         segmentView.updateBlurViews(recyclerView)
     }
 
-    private val tonVC = EarnVC(
-        context = context,
-        tokenId = TONCOIN_TOKEN_ID,
-        onScroll = onScrollListener
+    private val earnVCs = mutableMapOf<String, EarnVC>()
+
+    private fun availableTokenIds(): List<String> = listOfNotNull(
+        TONCOIN_TOKEN_ID,
+        MYCOIN_TOKEN_ID.takeIf {
+            it in earnVCs || AccountStore.stakingData?.hasActiveStaking(it) == true
+        },
+        USDE_TOKEN_ID.takeIf {
+            it in earnVCs ||
+                BalanceStore.hasTokenInBalances(
+                    AccountStore.activeAccountId,
+                    USDE_TOKEN_ID,
+                    STAKED_USDE_TOKEN_ID
+                )
+        }
     )
 
-    private val mycoinVC =
-        if (AccountStore.stakingData?.hasActiveStaking(MYCOIN_TOKEN_ID) == true) {
-            EarnVC(
-                context = context,
-                tokenId = MYCOIN_TOKEN_ID,
-                onScroll = onScrollListener
+    private fun segmentItems(): MutableList<WSegmentedControllerItem> =
+        availableTokenIds().mapTo(mutableListOf()) { itemTokenId ->
+            WSegmentedControllerItem(
+                earnVCs.getOrPut(itemTokenId) {
+                    EarnVC(context = context, tokenId = itemTokenId, onScroll = onScrollListener)
+                },
+                itemTokenId,
+                TAB_COLORS.getValue(itemTokenId)
             )
-        } else {
-            null
-        }
-
-    private val usdeVC =
-        if (BalanceStore.hasTokenInBalances(
-                AccountStore.activeAccountId,
-                USDE_TOKEN_ID,
-                STAKED_USDE_TOKEN_ID
-            )
-        ) {
-            EarnVC(
-                context = context,
-                tokenId = USDE_TOKEN_ID,
-                onScroll = onScrollListener
-            )
-        } else {
-            null
         }
 
     private val segmentView: WSegmentedController by lazy {
-        val viewControllers =
-            mutableListOf(
-                WSegmentedControllerItem(
-                    tonVC,
-                    null,
-                    "#0098EB".toColorInt()
-                )
-            ).apply {
-                if (mycoinVC != null) {
-                    add(
-                        WSegmentedControllerItem(
-                            mycoinVC,
-                            null,
-                            "#4C84D7".toColorInt()
-                        )
-                    )
-                }
-                if (usdeVC != null) {
-                    add(
-                        WSegmentedControllerItem(
-                            usdeVC,
-                            null,
-                            "#606060".toColorInt()
-                        )
-                    )
-                }
-            }
+        val items = segmentItems()
         val segmentedController = WSegmentedController(
             navigationController!!,
-            viewControllers,
-            defaultSelectedIndex =
-                max(
-                    0,
-                    viewControllers.indexOfFirst {
-                        (it.viewController as EarnVC).tokenId ==
-                            tokenId
-                    }
-                ),
+            items,
+            defaultSelectedIndex = max(0, items.indexOfFirst { it.identifier == tokenId }),
             applySideGutters = false,
             forceCenterTabs = true,
             pilledTabs = true
         )
         segmentedController.addCloseButton()
         segmentedController
+    }
+
+    // Earn can open before the staking data and balances arrive, so the missing tabs join later
+    private fun addMissingTabs() {
+        if (displayedAccount.accountId != AccountStore.activeAccountId) return
+        if (availableTokenIds().size == earnVCs.size) return
+        segmentView.updateItems(segmentItems(), keepSelection = true)
+        titleLabel.isVisible = false
     }
 
     private val accountSelectorView by lazy {
@@ -147,7 +118,7 @@ class EarnRootVC(context: Context, private val tokenId: String = TONCOIN_TOKEN_I
         super.setupViews()
 
         view.addView(segmentView, LayoutParams(0, 0))
-        if (mycoinVC == null && usdeVC == null) {
+        if (earnVCs.size == 1) {
             view.addView(
                 titleLabel,
                 LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
@@ -226,14 +197,22 @@ class EarnRootVC(context: Context, private val tokenId: String = TONCOIN_TOKEN_I
 
     override fun onWalletEvent(walletEvent: WalletEvent) {
         when (walletEvent) {
-            is WalletEvent.AccountChanged -> {}
-            is WalletEvent.StakingDataUpdated -> {}
+            is WalletEvent.StakingDataUpdated, is WalletEvent.BalanceChanged -> addMissingTabs()
             else -> {}
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        WalletCore.unregisterObserver(this)
         segmentView.onDestroy()
+    }
+
+    private companion object {
+        val TAB_COLORS = mapOf(
+            TONCOIN_TOKEN_ID to "#0098EB".toColorInt(),
+            MYCOIN_TOKEN_ID to "#4C84D7".toColorInt(),
+            USDE_TOKEN_ID to "#606060".toColorInt()
+        )
     }
 }

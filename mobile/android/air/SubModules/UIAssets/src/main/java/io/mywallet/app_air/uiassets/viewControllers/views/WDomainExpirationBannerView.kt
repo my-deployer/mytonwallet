@@ -136,9 +136,9 @@ class WDomainExpirationBannerView(context: Context) :
         img2.isInvisible = iconNfts.size < 2
         img3.isInvisible = iconNfts.size < 3
 
-        if (iconNfts.isNotEmpty()) img1.setNftImage(iconNfts[0].thumbnail)
-        if (iconNfts.size >= 2) img2.setNftImage(iconNfts[1].thumbnail)
-        if (iconNfts.size >= 3) img3.setNftImage(iconNfts[2].thumbnail)
+        listOf(img1, img2, img3).zip(iconNfts).forEach { (img, nft) ->
+            img.setNftImage(nft.thumbnail, fallbackUrl = nft.image)
+        }
 
         val lastImg = when {
             iconNfts.size >= 3 -> img3

@@ -83,6 +83,9 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
         updateEstimateRefreshActivity()
     }
 
+    /// Whether the token of the order is swapped first, by the catalogue or by the last quote
+    public var paysThroughRoute: Bool { state.paysThroughRoute }
+
     private var estimateRefreshSeconds: Int {
         state.paysThroughRoute ? routeRefreshSeconds : 10
     }

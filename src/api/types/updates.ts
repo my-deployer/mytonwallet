@@ -465,6 +465,8 @@ export type ApiUpdateAccount = {
   /** `false` means that the account has no domain; `undefined` means that the domain has not changed */
   domain?: string | false;
   isMultisig?: boolean;
+  /** Whether keys other than the wallet's own can move its funds without it */
+  canOthersSpend?: boolean;
   derivation?: ApiDerivation;
   /** The index of the wallet on the Ledger device, for a Ledger account */
   ledgerIndex?: number;

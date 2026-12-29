@@ -55,6 +55,7 @@ import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toPriceStri
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.wrapLtrInRtl
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.FuturesAmountModel
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.FuturesFundsHint
+import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.FuturesPaymentFee
 import io.mywallet.app_air.uiswap.screens.swap.views.SwapHintView
 import io.mywallet.app_air.uiswap.screens.tokenTrade.views.TokenTradeAmountField
 import io.mywallet.app_air.uiswap.screens.tokenTrade.views.TokenTradeConversionPill
@@ -266,6 +267,24 @@ class FuturesEditPositionView(
             LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = METRICS_GAP.dp }
         )
     }
+    private val networkFeeLabel = WLabel(context).apply {
+        id = R.id.futures_order_network_fee
+        setStyle(METRICS_TEXT_SIZE)
+        setSingleLine()
+        ellipsize = TextUtils.TruncateAt.END
+        gravity = Gravity.END
+        isVisible = false
+    }
+    private var shownNetworkFee: FuturesPaymentFee? = null
+    private var networkFeePayment: Pair<String?, Boolean>? = null
+    private val metrics = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(infoRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        addView(
+            networkFeeLabel,
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = 4.dp }
+        )
+    }
 
     private data class Notice(
         val title: String,
@@ -321,11 +340,6 @@ class FuturesEditPositionView(
         setSingleLine()
     }
     private val paymentSource = FuturesFundingTag(context)
-    private val paymentFee = WLabel(context).apply {
-        setStyle(12f)
-        setSingleLine()
-        isVisible = false
-    }
     private val paymentDetails = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -342,12 +356,6 @@ class FuturesEditPositionView(
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = 4.dp }
         )
     }
-    private val paymentValues = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.END
-        addView(paymentDetails, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-        addView(paymentFee, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-    }
     private val paymentChevron = ImageView(context)
     private val paymentArrows = context.getDrawableCompat(
         io.mywallet.app_air.icons.R.drawable.ic_arrows_14
@@ -363,7 +371,7 @@ class FuturesEditPositionView(
             paymentTitle,
             LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = 10.dp }
         )
-        addView(paymentValues, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        addView(paymentDetails, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         addView(
             paymentChevron,
             LinearLayout.LayoutParams(14.dp, 14.dp).apply { marginStart = 4.dp }
@@ -386,7 +394,7 @@ class FuturesEditPositionView(
     val reviewButton = WButton(context).apply {
         id = R.id.futures_order_review
         buttonHeight = 52.dp
-        text = LocaleController.getString("Review")
+        text = LocaleController.getString("Continue")
         setOnClickListener { onReview() }
     }
     val keypad = TokenTradeKeypadView(
@@ -448,7 +456,7 @@ class FuturesEditPositionView(
         )
         amountCard.addView(View(context), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         amountCard.addView(
-            infoRow,
+            metrics,
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
                 setMargins(16.dp, 0, 24.dp, 22.dp)
             }
@@ -579,7 +587,7 @@ class FuturesEditPositionView(
         (cardFooter.layoutParams as LinearLayout.LayoutParams).bottomMargin =
             footerBottomMargin(isTight, isCompact)
         if (isShowingQuoteError) {
-            (infoRow.layoutParams as LinearLayout.LayoutParams).bottomMargin = QUOTE_ERROR_GAP.dp
+            (metrics.layoutParams as LinearLayout.LayoutParams).bottomMargin = QUOTE_ERROR_GAP.dp
         }
         val freeHeight = max(
             0,
@@ -616,10 +624,10 @@ class FuturesEditPositionView(
     )
 
     private val cardFooter: View
-        get() = if (notices.isVisible) notices else infoRow
+        get() = if (notices.isVisible) notices else metrics
 
     private val isShowingQuoteError: Boolean
-        get() = notices.isVisible && infoRow.isVisible
+        get() = notices.isVisible && metrics.isVisible
 
     private val noticeInset: Int
         get() = if (isShowingQuoteError) QUOTE_ERROR_INSET.dp else FUNDS_HINT_INSET.dp
@@ -654,8 +662,6 @@ class FuturesEditPositionView(
         } else {
             0
         }
-        val feeLimit = detailsWidth + paymentSymbol.calcWidth()
-        if (paymentFee.maxWidth != feeLimit) paymentFee.maxWidth = feeLimit
         val amountLimit = detailsWidth - sourceWidth
         if (paymentSource.maxWidth != sourceLimit) paymentSource.maxWidth = sourceLimit
         if (paymentAmount.maxWidth != amountLimit) paymentAmount.maxWidth = amountLimit
@@ -676,12 +682,7 @@ class FuturesEditPositionView(
                     0
                 }
                 )
-        val feeWidth = if (paymentFee.isVisible) {
-            paymentFee.calcWidth() - paymentSymbol.calcWidth()
-        } else {
-            0
-        }
-        val isWrapped = singleLineWidth > textWidth - max(detailsWidth, feeWidth)
+        val isWrapped = singleLineWidth > textWidth - detailsWidth
         paymentTitle.maxLines = if (isWrapped) 2 else 1
         if (!isWrapped) return singleLineWidth
         paymentTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, PAYMENT_TITLE_WRAPPED_SIZE)
@@ -689,10 +690,10 @@ class FuturesEditPositionView(
     }
 
     private fun cardFooterHeight(contentWidth: Int): Int {
-        val infoHeight = if (infoRow.isVisible) {
+        val infoHeight = if (metrics.isVisible) {
             val footerWidth = contentWidth - 40.dp
             layoutPositionMetrics(footerWidth)
-            infoRow.heightAt(footerWidth)
+            metrics.heightAt(footerWidth)
         } else {
             0
         }
@@ -756,7 +757,7 @@ class FuturesEditPositionView(
         positionSizeLabel.setTextColor(WColor.SecondaryText.color)
         paymentAmount.setTextColor(WColor.PrimaryText.color)
         paymentSymbol.setTextColor(WColor.SecondaryText.color)
-        updatePaymentFeeColor()
+        updateNetworkFeeColor()
         titleTabs?.updateTheme()
         paymentSource.updateTheme()
         paymentArrows?.setTint(WColor.SecondaryText.color)
@@ -868,9 +869,19 @@ class FuturesEditPositionView(
         paymentAmount.alpha = staleAlpha
         paymentSymbol.text = model.paymentSymbol
         val fee = model.paymentFee
-        paymentFee.text = fee?.let { "+ ${it.text}" }
-        paymentFee.isVisible = fee != null
-        updatePaymentFeeColor()
+        // Kept while the next estimate of the same payment loads, so the form does not jump. A smaller amount is not
+        // paid for.
+        val feePayment = model.paymentTokenId to model.isFundedFromBalance
+        shownNetworkFee = fee ?: shownNetworkFee?.takeIf {
+            model.isEstimating && model.shouldShowFundingSource && networkFeePayment == feePayment
+        }
+        networkFeePayment = feePayment
+        networkFeeLabel.isVisible = shownNetworkFee != null
+        shownNetworkFee?.let {
+            networkFeeLabel.text =
+                "${LocaleController.getString("Fee")} ~ ${wrapLtrInRtl(it.text)}"
+        }
+        updateNetworkFeeColor()
         if (fee?.isInsufficient == true) {
             val values = listOf("%token%" to fee.symbol)
             feeHintView.configure(
@@ -927,7 +938,7 @@ class FuturesEditPositionView(
         }
         notice?.let { fundsHintView.configure(it.title, it.message, it.actionTitle) }
         fundsHintView.isVisible = notice != null
-        infoRow.isVisible = notice?.isFunding != true
+        metrics.isVisible = notice?.isFunding != true
         notices.isVisible = fundsHintView.isVisible || feeHintView.isVisible
         (feeHintView.layoutParams as LinearLayout.LayoutParams).topMargin =
             if (fundsHintView.isVisible) QUOTE_ERROR_GAP.dp else 0
@@ -953,7 +964,7 @@ class FuturesEditPositionView(
             if (!isLoading) {
                 reviewButton.isEnabled = model.canReview
                 reviewButton.text =
-                    model.reviewBlocker ?: LocaleController.getString("Review")
+                    model.reviewBlocker ?: LocaleController.getString("Continue")
             }
         }
         keypad.setDeleteEnabled(model.input.text.isNotEmpty())
@@ -1011,11 +1022,9 @@ class FuturesEditPositionView(
         if (percentMenu == null) button.alpha = if (button.isEnabled) 1f else DISABLED_ALPHA
     }
 
-    private fun updatePaymentFeeColor() {
-        paymentFee.setTextColor(
-            if (model.paymentFee?.isInsufficient ==
-                true
-            ) {
+    private fun updateNetworkFeeColor() {
+        networkFeeLabel.setTextColor(
+            if (shownNetworkFee?.isInsufficient == true) {
                 WColor.Red.color
             } else {
                 WColor.SecondaryText.color

@@ -123,7 +123,7 @@ class HiddenNFTsItemCell(
     fun configure(nft: ApiNft, isLast: Boolean, showSeparator: Boolean) {
         this.nft = nft
         this.isLast = isLast
-        imageView.setNftImage(nft.thumbnail)
+        imageView.setNftImage(nft.thumbnail, fallbackUrl = nft.image)
         nft.name?.let {
             titleLabel.text = it
         } ?: run {

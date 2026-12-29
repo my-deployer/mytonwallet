@@ -313,12 +313,9 @@ class MfaVC(context: Context) :
             )
         }
         viewModel.onRemoveConfirmationRequested = { user ->
-            val resolvedUser = user ?: AccountMfa.User(
-                name = LocaleController.getString("Telegram Account")
-            )
             presentConfirm(
                 titleText = LocaleController.getString("Confirm Disconnection"),
-                user = resolvedUser,
+                user = user ?: AccountMfa.User.unknown(),
                 startWithBiometrics = true,
                 onSuccess = { popSelf() },
                 task = { passcode -> viewModel.confirmRemove(context, passcode) }
@@ -363,7 +360,7 @@ class MfaVC(context: Context) :
         configuredContainer.visibility = if (configured) View.VISIBLE else View.GONE
         installContainer.visibility = if (configured) View.GONE else View.VISIBLE
 
-        mfa?.user?.let { linkedAccountRow.bind(it) }
+        mfa?.let { linkedAccountRow.bind(it.user ?: AccountMfa.User.unknown()) }
 
         primaryButton.text = when {
             canRecover && recovery?.isRunning == true -> LocaleController.getString(

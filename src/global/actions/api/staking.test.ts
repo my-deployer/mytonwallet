@@ -170,6 +170,22 @@ describe('startStaking action', () => {
     await getHandler('submitStakingInitial')(store, {}, { amount: 1n });
     expect(setGlobal).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [ApiTransactionDraftError.InvalidToAddress, true],
+    [ApiCommonError.ServerError, true],
+    [ApiTransactionDraftError.InsufficientBalance, false],
+    [ApiTransactionDraftError.InvalidAmount, false],
+  ])('explains the refused unstake draft %s in a dialog: %s', async (error, isInDialog) => {
+    const actions = { showError: jest.fn() };
+    store = makeGlobal('ton-1');
+    (callApi as jest.Mock).mockResolvedValue({ error });
+
+    await getHandler('submitStakingInitial')(store, actions, { isUnstaking: true, amount: 1n });
+
+    expect(store.currentStaking).toMatchObject({ isLoading: false, error });
+    expect(actions.showError.mock.calls).toEqual(isInDialog ? [[{ error }]] : []);
+  });
 });
 
 describe('foreign unstake actions', () => {

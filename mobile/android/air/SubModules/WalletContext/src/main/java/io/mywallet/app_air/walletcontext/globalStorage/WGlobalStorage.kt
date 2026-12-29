@@ -811,7 +811,7 @@ object WGlobalStorage {
         globalStorageProvider.remove(keys.toTypedArray(), IGlobalStorageProvider.PERSIST_INSTANT)
     }
 
-    private const val CURRENT_FUTURES_RISK_DISCLOSURE_VERSION = 1
+    private const val CURRENT_FUTURES_RISK_DISCLOSURE_VERSION = 2
 
     fun isFuturesRiskDisclosureAccepted(): Boolean =
         (globalStorageProvider.getInt(FUTURES_RISK_DISCLOSURE_VERSION) ?: 0) >=
@@ -1351,7 +1351,7 @@ object WGlobalStorage {
     )
 
     var notificationOffersEnabled: Boolean
-        get() = globalStorageProvider.getBool("pushNotifications.offers") == true
+        get() = globalStorageProvider.getBool("pushNotifications.offers") != false
         set(
             value
         ) = globalStorageProvider.set(

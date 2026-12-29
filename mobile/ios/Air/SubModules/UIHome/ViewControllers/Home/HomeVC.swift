@@ -99,6 +99,8 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
     /// Banners of the long operations the toast doesn't follow, such as a Deposit and Buy left running, under the actions
     private let operationsSection = OperationsSectionDataProvider(id: "home-operations", topSpacing: 16)
     private var operationsAccountId: String?
+    /// The key warning of the displayed account
+    private var keyWarning: AccountKeyWarning?
     private var exploreAccountId: String?
     private var hasLivePerpsSections = false
     /// The account whose positions were read because none were known; cleared once they arrive.
@@ -193,6 +195,13 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
         }
     }
 
+    private func renderKeyWarningSection() {
+        guard let account = AccountStore.accountsById[homeVM.account.id], isViewLoaded, !isCommittingAccount,
+              account.id == displayedActivitiesAccountId, account.keyWarning != keyWarning else { return }
+        keyWarning = account.keyWarning
+        applySnapshot(makeSnapshot(reconfiguringCustomSections: [otherKeyWalletWarningCustomSectionID]), animatingDifferences: true)
+    }
+
     private func renderLivePerpsSections() {
         let account = homeVM.account
         guard account.network == .mainnet, account.byChain["arbitrum"] != nil else {
@@ -284,10 +293,12 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
     private var hasStartedInitialFadeIn = false
     private var hasCompletedInitialTopTabsAppearance = false
     private let multisigWalletWarningCustomSectionID = "multisig-wallet-warning"
+    private let otherKeyWalletWarningCustomSectionID = "other-key-wallet-warning"
     private let tokensCustomSectionID = "tokens"
     let assetsCustomSectionID = "assets"
     private let activityCustomSectionID = "activity"
     private var multisigWalletWarningCustomSectionDescriptor: CustomSectionDescriptor?
+    private var otherKeyWalletWarningCustomSectionDescriptor: CustomSectionDescriptor?
     private var assetsCustomSectionDescriptor: CustomSectionDescriptor?
 
     public init(
@@ -614,6 +625,7 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
                                                name: ConfigStore.addonFlagsDidChange, object: nil)
         addonControllers.forEach { $0.start() }
         observe { [weak self] in self?.renderOperationsSection() }
+        observe { [weak self] in self?.renderKeyWarningSection() }
         observeCurrentAccount()
         observeActionsRowHeight()
         actionsVC.onAnimatedHeightChange = { [weak self] in self?.actionsRowHeightChanged() }
@@ -914,6 +926,7 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
     public override var customSections: [any CustomSectionDataProvider] {
         var dataProviders: [any CustomSectionDataProvider] = [
             multisigWalletWarningCustomSectionDescriptor,
+            otherKeyWalletWarningCustomSectionDescriptor,
         ].compactMap { $0 }
         dataProviders.append(tokensSectionDataProvider)
         dataProviders.insert(bannersSection.descriptor, at: 0)
@@ -942,12 +955,13 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
         activityPreviewViewModel?.accountId ?? homeVM.account.id
     }
     private func customSectionIDs(for accountId: String) -> [String] {
-        let account = AccountStore.get(accountId: accountId)
         var ids: [String] = []
         if operationsAccountId == accountId, !operationsSection.cards.isEmpty { ids.append(operationsSection.id) }
         if bannersSection.isVisible { ids.append(bannersSection.id) }
-        if account.byChain.values.contains(where: { $0.isMultisig == true }) {
-            ids.append(multisigWalletWarningCustomSectionID)
+        switch keyWarning {
+        case .multisig: ids.append(multisigWalletWarningCustomSectionID)
+        case .otherKey: ids.append(otherKeyWalletWarningCustomSectionID)
+        case nil: break
         }
         ids.append(tokensCustomSectionID)
         if let data = perpsSections.data, data.accountID == accountId, !data.positions.isEmpty {
@@ -973,23 +987,11 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
         cell.host(assetsView: walletAssetsVC.view, height: assetsCustomSectionHeight)
     }
     private func configureCustomSections() {
-        let multisigWalletWarningCustomSectionCellRegistration = UICollectionView.CellRegistration<UICollectionViewCell, Row> { cell, _, _ in
-            cell.backgroundColor = .clear
-            cell.contentConfiguration = UIHostingConfiguration {
-                MultisigWalletWarning()
-            }
-            .background {
-                Color.clear
-            }
-            .margins(.all, 0)
+        multisigWalletWarningCustomSectionDescriptor = makeKeyWarningSectionDescriptor(id: multisigWalletWarningCustomSectionID) {
+            .multisig
         }
-        multisigWalletWarningCustomSectionDescriptor = CustomSectionDescriptor(
-            id: multisigWalletWarningCustomSectionID,
-            usesInsetGroupedMargins: true,
-            topSpacing: sectionSpacing,
-            bottomSpacing: 0
-        ) { [unowned self] collectionView, indexPath in
-            collectionView.dequeueConfiguredReusableCell(using: multisigWalletWarningCustomSectionCellRegistration, for: indexPath, item: .custom(multisigWalletWarningCustomSectionID))
+        otherKeyWalletWarningCustomSectionDescriptor = makeKeyWarningSectionDescriptor(id: otherKeyWalletWarningCustomSectionID) { [unowned self] in
+            keyWarning == .multisig ? nil : keyWarning
         }
         // The shared assets view is hosted in `willDisplay` rather than at dequeue, so prefetched
         // cells size correctly without stealing the view from the cell that is on screen
@@ -1010,6 +1012,32 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
                 }
             }
         )
+    }
+
+    /// `getWarning` returns `nil` once the section is being removed, and its cell then keeps its text
+    private func makeKeyWarningSectionDescriptor(
+        id: String,
+        getWarning: @escaping @MainActor () -> AccountKeyWarning?
+    ) -> CustomSectionDescriptor {
+        let cellRegistration = UICollectionView.CellRegistration<UICollectionViewCell, Row> { cell, _, _ in
+            guard let warning = getWarning() else { return }
+            cell.backgroundColor = .clear
+            cell.contentConfiguration = UIHostingConfiguration {
+                MultisigWalletWarning(kind: warning)
+            }
+            .background {
+                Color.clear
+            }
+            .margins(.all, 0)
+        }
+        return CustomSectionDescriptor(
+            id: id,
+            usesInsetGroupedMargins: true,
+            topSpacing: sectionSpacing,
+            bottomSpacing: 0
+        ) { collectionView, indexPath in
+            collectionView.dequeueConfiguredReusableCell(using: cellRegistration, for: indexPath, item: .custom(id))
+        }
     }
 
     private func tokensSectionDidChange(hasStructuralChanges: Bool, animated: Bool) {
@@ -1374,6 +1402,7 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
                 canFloat: homeVM.isTrackingActiveAccount
             )
             tokensSectionDataProvider.topSpacing = bannersSection.isVisible ? 8 : nil
+            keyWarning = AccountStore.get(accountId: accountId).keyWarning
             activitySectionDataProvider.update(viewModel: presentation.activities)
             tokensSectionDataProvider.switchAccountTo(accountId)
             walletAssetsVC?.switchAccountTo(accountId, preparedTabs: presentation.assetTabs)
@@ -1388,6 +1417,7 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
         }) { [weak self] in
             guard let self, self.accountPresentationRevision == revision else { return }
             self.updateSkeletonState()
+            self.renderKeyWarningSection()
             self.preloadNeighboringContent()
         }
     }

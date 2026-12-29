@@ -111,6 +111,22 @@ describe('checkTransactionDraft', () => {
   });
 
   it.each([
+    { isAmountExact: undefined, fullFee: FEE * 3n / 2n },
+    { isAmountExact: true, fullFee: FEE },
+  ])('reserves $fullFee for a native transfer that leaves 1.2 fees, isAmountExact: $isAmountExact', async ({
+    isAmountExact, fullFee,
+  }) => {
+    jest.mocked(getWalletBalance).mockResolvedValue(123n + FEE * 6n / 5n);
+
+    const result = await checkTransactionDraft(CHAIN, {
+      accountId: ACCOUNT_ID, toAddress: RECIPIENT, amount: 123n, isAmountExact,
+    }, signal);
+
+    expect(result.error).toBeUndefined();
+    expect(result.explainedFee?.fullFee?.nativeSum).toBe(fullFee);
+  });
+
+  it.each([
     { amount: 123n },
     // A form asks with zero before an amount is entered
     { amount: 0n },

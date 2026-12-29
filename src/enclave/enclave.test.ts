@@ -475,6 +475,24 @@ describe('enclave', () => {
     await expect(readSecret(enclave, 'passcode', NEW_PASSCODE)).resolves.toBe(SECRET);
   });
 
+  it('lets an operation that waits read its secret after the user authorizes another one', async () => {
+    const enclave = await createWallet(createMemoryStorage());
+    const waiting = await enclave.authorizeOrThrow('passcode', false, PASSCODE);
+    const another = await enclave.authorizeOrThrow('passcode', false, PASSCODE);
+    enclave.releaseSession(another.token);
+
+    await expect(enclave.exportSecret(ACCOUNT_ID, waiting.token)).resolves.toBe(SECRET);
+  });
+
+  it('ends every session of the old passcode when the passcode changes', async () => {
+    const enclave = await createWallet(createMemoryStorage());
+    const waiting = await enclave.authorizeOrThrow('passcode', false, PASSCODE);
+    const change = await enclave.authorizeOrThrow('passcode', false, PASSCODE);
+    await enclave.migrateAuth(change.token, 'passcode', NEW_PASSCODE, true);
+
+    await expect(enclave.exportSecret(ACCOUNT_ID, waiting.token)).rejects.toMatchObject({ code: 'session_expired' });
+  });
+
   it('refuses a passcode change while another tab is changing the passcode', async () => {
     const restoreLocks = mockExclusiveWebLocks();
 
@@ -742,6 +760,19 @@ describe('enclave with a passcode and Touch ID', () => {
 
     await expect(enclave.removeAuth('biometric', session!.token)).rejects.toThrow();
     expect(await enclave.isAuthProvisioned('biometric')).toBe(true);
+  });
+
+  it('keeps Touch ID when only a session of the previous passcode opens the master key', async () => {
+    const storage = createMemoryStorage();
+    const enclave = await setupBothAuths(storage);
+    const previous = await enclave.authorizeOrThrow('passcode', false, PASSCODE);
+    await writeCutShortPasscodeChange(storage, '222222');
+    await enclave.authorizeOrThrow('passcode', false, '222222');
+
+    await expect(enclave.exportSecret(ACCOUNT_ID, previous.token)).resolves.toBe(SECRET);
+
+    const { default: PasscodeAuth } = await import('./auth/PasscodeAuth');
+    await expect(PasscodeAuth.opensMasterKey(storage)).resolves.toBe(false);
   });
 
   it('changes the passcode only with a passcode session', async () => {

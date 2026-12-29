@@ -113,7 +113,7 @@ class FuturesOpenPositionVC(
             // A streamed price moves only the shown price; the estimate follows its own refreshes
             WalletEvent.PerpsPricesUpdated -> {
                 val asset = PerpsStore.assetsById[model.asset.id]
-                if (asset == null || asset == model.asset || holdsRoutePrice) return
+                if (asset == null || asset == model.asset || holdsCoinPrice) return
                 model.asset = asset
                 updatePriceSubtitle()
                 amountView.render()
@@ -121,7 +121,7 @@ class FuturesOpenPositionVC(
             }
 
             WalletEvent.PerpsUpdated -> {
-                if (!holdsRoutePrice) {
+                if (!holdsCoinPrice) {
                     PerpsStore.assetsById[model.asset.id]?.let { model.asset = it }
                 }
                 updatePriceSubtitle()
@@ -158,6 +158,7 @@ class FuturesOpenPositionVC(
         estimate {
             val result = previewFuturesQuote(displayedAccount.accountId, model.draft(key))
             model.setEstimate(key, result)
+            result
         }
     }
 

@@ -1,4 +1,4 @@
-import type { TronWeb } from 'tronweb';
+import type { TronWeb, Types } from 'tronweb';
 
 import type { ApiAddressInfo, ApiBalanceByTokenId, ApiNetwork } from '../../types';
 import { ApiCommonError } from '../../types';
@@ -10,8 +10,18 @@ import { logDebugError } from '../../../util/logs';
 import { buildTokenId } from '../../../util/tokenId';
 import { getTronClient } from './util/tronweb';
 import { getKnownAddressInfo } from '../../common/addresses';
-import { isValidAddress } from './address';
+import { hexToBytes } from '../../common/utils';
+import { isValidAddress, normalizeAddress } from './address';
 import { NETWORK_CONFIG } from './constants';
+
+type Permission = Types.Permission;
+type Key = Permission['keys'][number];
+
+/**
+ * The contracts that can take the funds: transfers, contract calls, exchange orders and a change of the permissions.
+ * Voting, staking and delegating are left out, because energy rental services hold keys for them.
+ */
+const SPENDING_CONTRACT_IDS = [1, 2, 9, 30, 31, 41, 42, 44, 46, 52];
 
 /*
 * We display unconfirmed balance and transactions to user.
@@ -85,44 +95,42 @@ export async function callContract(
   }
 }
 
-export async function isTronAccountMultisig(network: ApiNetwork, address: string) {
-  try {
-    const tronWeb = getTronClient(network);
-    const account = await tronWeb.trx.getAccount(address);
-    if (!account || isEmptyObject(account)) {
-      return false;
-    }
-    const managerAddresses = new Set<string>();
-    if (account.owner_permission.threshold > 1) {
-      return true;
-    }
-    for (const permKey of account.owner_permission.keys) {
-      managerAddresses.add(tronWeb.address.fromHex(permKey.address));
-    }
-    for (const perm of account.active_permission) {
-      if (perm.threshold > 1) {
-        return true;
-      }
-      for (const permKey of perm.keys) {
-        managerAddresses.add(tronWeb.address.fromHex(permKey.address));
-      }
-    }
-
-    if (managerAddresses.size > 1) {
-      return true;
-    }
-
-    for (const managerAddress of managerAddresses) {
-      if (managerAddress !== address) {
-        return true;
-      }
-    }
-
-    return false;
-  } catch (e) {
-    logDebugError('isTronAccountMultisig', e);
-    return false;
+/**
+ * Tells whose keys can sign for the wallet: `isMultisig` when its own key is not enough for the owner permission, which
+ * every transfer here is sent under, and `canOthersSpend` when the other keys can move the funds without it.
+ */
+export async function fetchTronSigners(network: ApiNetwork, address: string) {
+  const tronWeb = getTronClient(network);
+  const account = await tronWeb.trx.getAccount(address);
+  // The node answers an error with the status 200, and an address the chain has not seen yet with an empty object
+  if (typeof account !== 'object' || (!isEmptyObject(account) && !account.address)) {
+    throw new Error('Unexpected TRON account response');
   }
+
+  const owner: Permission | undefined = account.owner_permission;
+  const actives: Permission[] = account.active_permission ?? [];
+  // A view-only wallet may be stored by the hex form of its address
+  const ownAddress = normalizeAddress(address);
+  const isOwnKey = (key: Key) => tronWeb.address.fromHex(key.address) === ownAddress;
+  const canOthersSign = (permission: Permission) => canSign(permission, (key) => !isOwnKey(key));
+
+  return {
+    // Without an owner permission the chain takes the wallet's own key
+    isMultisig: Boolean(owner) && !canSign(owner, isOwnKey),
+    canOthersSpend: (Boolean(owner) && canOthersSign(owner))
+      || actives.some((permission) => canSpend(permission) && canOthersSign(permission)),
+  };
+}
+
+/** Whether the keys that pass the filter reach the threshold of the permission together */
+function canSign({ keys, threshold }: Permission, filter: (key: Key) => boolean) {
+  return keys.filter(filter).reduce((sum, { weight }) => sum + weight, 0) >= threshold;
+}
+
+/** `operations` is a hex bit mask of contract ids, the least significant bit of each byte first */
+function canSpend({ operations = '' }: Permission) {
+  const mask = hexToBytes(operations);
+  return SPENDING_CONTRACT_IDS.some((id) => mask[Math.floor(id / 8)] & (1 << (id % 8)));
 }
 
 export function getAddressInfo(

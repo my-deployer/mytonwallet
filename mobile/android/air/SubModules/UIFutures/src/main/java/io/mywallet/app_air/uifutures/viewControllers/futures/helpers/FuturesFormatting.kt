@@ -114,9 +114,9 @@ internal fun String?.budgetEstimate(symbol: String): String {
 }
 
 internal fun MApiPerpsQuote.OpenPayment.Breakdown.feeEstimate(symbol: String): String {
-    val total = feesUsdc?.toBigDecimalOrNull()?.paymentText() ?: return "—"
+    if (feesUsdc?.toBigDecimalOrNull() == null) return "—"
     val native = nativeFee?.let { " + " + it.amount.toFuturesTokenEstimate(it.symbol) }.orEmpty()
-    return "$total $symbol$native"
+    return feesUsdc.budgetEstimate(symbol) + native
 }
 
 internal fun String.toFuturesTokenEstimate(symbol: String): String {

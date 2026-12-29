@@ -86,7 +86,7 @@ public var APP_PRIVACY_POLICY_URL: String { IS_GRAMWALLET ? "https://gramwallet.
 // Increasing it asks every user to accept the third-party provider terms again
 public let THIRD_PARTY_PROVIDERS_TERMS_VERSION = 1
 // Increasing it asks every user to accept the Futures risk disclosure again before the next opening
-public let FUTURES_RISK_DISCLOSURE_VERSION = 1
+public let FUTURES_RISK_DISCLOSURE_VERSION = 2
 public var APP_THIRD_PARTY_PROVIDERS_URL: String { IS_GRAMWALLET ? "https://gramwallet.io/third-party-providers/" : "https://mywallet.io/third-party-providers/" }
 public var APP_STORE_URL: String { IS_GRAMWALLET ? "https://gramwallet.io/ios-store" : "https://get.mywallet.io/ios-store" }
 public var APP_INSTALL_URL: String { "\(APP_STORE_URL)?utm_source=app_share" }

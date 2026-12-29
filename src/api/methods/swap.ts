@@ -46,6 +46,7 @@ import { parseTokenId } from '../../util/tokenId';
 import { getChainByTokenId } from '../../util/tokens';
 import withCacheAsync from '../../util/withCacheAsync';
 import chains from '../chains';
+import { isSameUtxoAddress } from '../chains/utxo/address';
 import { fetchStoredAccount, fetchStoredWallet } from '../common/accounts';
 import {
   getSwapRowBackendId,
@@ -681,6 +682,11 @@ export async function swapCexCreateTransaction(
     throw new Error('Unexpected non-CEX response for swapCexCreateTransaction');
   }
 
+  // A route compares the order with its hop itself, so that it can report the hop as not sent
+  if (!routeHop && !isCexOrderOfRequest(buildResponse.swap, request)) {
+    throw new Error('The exchange order does not match the request');
+  }
+
   const swap = convertSwapItemToTrusted(buildResponse.swap);
   createdCexSwaps.set(`${accountId}:${swap.id}`, swap);
   if (createdCexSwaps.size > MAX_CREATED_CEX_SWAPS) {
@@ -699,6 +705,33 @@ export async function swapCexCreateTransaction(
   void callHook('onSwapCreated', accountId, swap.timestamp - 1);
 
   return { swap, activity };
+}
+
+function isCexOrderOfRequest(swap: ApiSwapHistoryItem, request: ApiSwapCexBuildRequest) {
+  const isSameAsset = (asset: string, tokenId: string) => (
+    getSwapItemTokenId(asset, getChainByTokenId(tokenId)) === tokenId
+  );
+  // The backend rounds the amount to 18 decimals, while some coins have more
+  const maxFromAmount = Big(request.fromAmount).round(18, Big.roundUp);
+
+  return isSameAsset(swap.from, request.from)
+    && isSameAsset(swap.to, request.to)
+    && Big(swap.fromAmount).lte(maxFromAmount)
+    && isSamePayoutAddress(request.to, swap.cex?.payoutAddress, request.toAddress);
+}
+
+/** An exchange may spell the address in another letter case or, for Bitcoin Cash, in another format */
+function isSamePayoutAddress(tokenId: string, left: string | undefined, right: string) {
+  return left !== undefined && (
+    isSameTokenAddress(tokenId, left, right)
+    || (isCaseInsensitiveAddress(left) && isCaseInsensitiveAddress(right) && left.toLowerCase() === right.toLowerCase())
+    || (getChainByTokenId(tokenId) === 'bitcoincash' && isSameUtxoAddress('bitcoincash', 'mainnet', left, right))
+  );
+}
+
+/** Hex and Bech32 addresses mean the same in either letter case, while Base58 ones mix the cases and differ by them */
+function isCaseInsensitiveAddress(address: string) {
+  return /^0x/i.test(address) || address === address.toLowerCase() || address === address.toUpperCase();
 }
 
 export async function swapCexSubmit(

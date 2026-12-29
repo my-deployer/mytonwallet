@@ -79,6 +79,22 @@ struct PerpsRouteOrderTests {
         #expect(!data.isFeeInsufficient)
     }
 
+    /// $0.50 at $2 a coin is 0.25 of it. A fee of an unknown value stays in the form, as one the wallet does not cover.
+    @Test(arguments: [
+        ("0.2499", 2.0, 1_000_000_000, false), ("0.25", 2.0, 1_000_000_000, true), ("0.05", nil, 1_000_000_000, true),
+        ("0.05", 0, 1_000_000_000, true), ("0.2499", 2.0, 249_899_999, true),
+    ] as [(String, Double?, BigInt, Bool)])
+    func `an increase hides only a swap fee below fifty cents that the wallet covers`(
+        swapFee: String, priceUsd: Double?, balance: BigInt, isShown: Bool
+    ) throws {
+        let input = PerpsOrderInput(amount: "120", leverage: 2, deposit: try route())
+        let data = PerpsSDKAdapter.order(asset: try asset(), account: MAccount(id: "a", title: nil, type: .mnemonic, byChain: [.ton: .init(address: "UQ")]), side: .long,
+                                         input: input, position: try position(), quote: try quote(kind: "increase", swapFee: swapFee),
+                                         balances: .init(wallet: "0", hyperliquid: nil, deposit: "100", byTokenId: [TONCOIN_TOKEN_ID: balance]),
+                                         coinPriceUsd: { $0 == TONCOIN_TOKEN_ID ? priceUsd : nil })
+        #expect(data.showsPaymentFee == isShown)
+    }
+
     /// A prepared quote can take more than the preview did, or the wallet can hold less by then
     @Test(arguments: [("100", true), ("99.9", false)])
     func `a prepared open needs the wallet to hold what its swap takes`(balance: String, isReady: Bool) throws {
@@ -119,6 +135,28 @@ struct PerpsRouteOrderTests {
         state.switchEditMode(toMargin: true)
         #expect(state.data.input.deposit == nil)
         #expect(requests.last?.input.deposit == nil)
+        #expect(!state.paysThroughRoute)
+    }
+
+    @Test func `a token its quote pays through a route with waits as one before the catalogue tells so`() throws {
+        var requests: [PerpsOrderRequest] = []
+        let direct = try route(isRoute: false)
+        let state = PerpsOrderState(data: try openData(isRoute: false)) { requests.append($0) }
+        #expect(!state.paysThroughRoute)
+
+        let answer = PerpsSDKAdapter.order(asset: try asset(), account: MAccount(id: "a", title: nil, type: .mnemonic, byChain: [.ton: .init(address: "UQ")]), side: .long,
+                                           input: PerpsOrderInput(amount: "20", leverage: 2, deposit: direct), quote: try quote(kind: "open"),
+                                           balances: .init(wallet: "0", hyperliquid: nil, deposit: "100"))
+        state.editAmount(.init(text: "20.5"))
+        #expect(state.update(data: answer, for: try #require(requests.last)))
+        #expect(state.paysThroughRoute)
+
+        state.editAmount(.init(text: "30"))
+        #expect(state.paysThroughRoute)
+        // Another token pays its own way
+        var other = direct
+        other.tokenId = "ton:native"
+        state.selectDeposit(other)
         #expect(!state.paysThroughRoute)
     }
 
@@ -205,14 +243,14 @@ struct PerpsRouteOrderTests {
         return asset
     }
 
-    private func quote(kind: String) throws -> ApiPerpsQuote {
+    private func quote(kind: String, swapFee: String = "0.05") throws -> ApiPerpsQuote {
         try decode("""
         {"id":"quote","accountId":"a","assetId":"eth","kind":"\(kind)","side":"long","leverage":2,"inputAmount":"20","collateral":"19.4",
          "estimatedCollateral":"19.4","size":"0.0194","notional":"38.8","markPrice":"2000","slippage":0.005,"paymentAmount":"19.4",
          "bridgeFee":"0","expiresAt":1792866060000,"createdAt":1792866000000,"funding":"relay",
          "swapDeposit":{"tokenId":"ton:native","symbol":"GRAM","decimals":9,"blockchain":"ton","amountIn":"9.7","amountOut":"19.4"},
          "route":{"tokenId":"\(ApiToken.MYCOIN.tokenId)","symbol":"MY","decimals":9,"amountIn":"100",
-           "quote":{"toAmount":"10","spendAmount":"9.7","networkFeeByChain":{"ton":"0.05"}},
+           "quote":{"toAmount":"10","spendAmount":"9.7","networkFeeByChain":{"ton":"\(swapFee)"}},
            "minimum":{"amountIn":"9.2","depositAmount":"18.4","notional":"36.8","collateral":"18.4"}}}
         """)
     }

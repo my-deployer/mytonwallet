@@ -87,6 +87,7 @@ abstract class FuturesAmountVC(context: Context) :
     private var hasPendingEstimateRefresh = false
     private var estimatedAt = 0L
     private val routePrice = FuturesRoutePrice()
+    private val refusalPause = FuturesRefusalPause(SystemClock::elapsedRealtime)
     private var reviewJob: Job? = null
     private var displayedRate = FuturesCurrency.rate
 
@@ -272,12 +273,14 @@ abstract class FuturesAmountVC(context: Context) :
 
     protected fun onInputChanged() {
         cancelReview()
+        refusalPause.reset()
         amountView.render()
         scheduleEstimate()
     }
 
     protected fun onFundingSelected() {
         cancelReview()
+        refusalPause.reset()
         amountView.render()
         refreshSelectedFunding()
     }
@@ -317,15 +320,22 @@ abstract class FuturesAmountVC(context: Context) :
         get() = model.isPaidThroughRoute && !model.isEstimating &&
             SystemClock.elapsedRealtime() - estimatedAt < ROUTE_REFRESH_INTERVAL_MS
 
-    /** A routed amount in coins keeps the price of its quote, as another price is another draft to quote. */
-    protected val holdsRoutePrice: Boolean
-        get() = model.isPaidThroughRoute && model.isCoinAmount &&
-            (estimateJob?.isActive == true || isRouteQuoteFresh)
+    /** A refusal stays until the next answer, so what the form hears of meanwhile makes no other draft of the same order. */
+    protected val keepsRefusal: Boolean
+        get() = refusalPause.isActive ||
+            (refusalPause.isAfterRefusal && estimateJob?.isActive == true)
+
+    /** An amount in coins keeps the price of its answer until the next one, as another price is another draft to quote. */
+    protected val holdsCoinPrice: Boolean
+        get() = model.isCoinAmount && (
+            keepsRefusal ||
+                (model.isPaidThroughRoute && (estimateJob?.isActive == true || isRouteQuoteFresh))
+            )
 
     // Re-quotes on each refresh while shown, as iOS does
     protected fun refreshEstimate() {
         if (model.isPreparingReview || isDisappeared || isEstimateRefreshSuspended) return
-        if (isRouteQuoteFresh) return
+        if (isRouteQuoteFresh || refusalPause.isActive) return
         if (estimateJob?.isActive == true) {
             hasPendingEstimateRefresh = true
         } else if (model.isPaidThroughRoute) {
@@ -454,7 +464,7 @@ abstract class FuturesAmountVC(context: Context) :
         amountView.render()
     }
 
-    protected fun estimate(isDebounced: Boolean = true, load: suspend () -> Unit) {
+    protected fun estimate(isDebounced: Boolean = true, load: suspend () -> FuturesQuoteResult) {
         cancelEstimate()
         hasPendingEstimateRefresh = false
         if (model.isPaidThroughRoute && routePrice.isOutdated) {
@@ -463,8 +473,14 @@ abstract class FuturesAmountVC(context: Context) :
         }
         estimateJob = scope.launch {
             if (isDebounced) delay(ESTIMATE_DEBOUNCE_MS)
-            load()
+            val result = load()
             estimatedAt = SystemClock.elapsedRealtime()
+            // The providers' limit holds back swaps alone, and an order paid in USDC needs none
+            if (model.isPaidBySwap) {
+                refusalPause.follow(result, isShown = !model.isEstimating)
+            } else {
+                refusalPause.reset()
+            }
             amountView.render()
             if (hasPendingEstimateRefresh) {
                 hasPendingEstimateRefresh = false
@@ -515,7 +531,9 @@ abstract class FuturesAmountVC(context: Context) :
             // An answer for the position as it was leaves the form without a quote
             fun tellForm(answer: FuturesQuoteResult) {
                 request.onResult(answer)
-                if (model.isEstimating) refreshEstimate()
+                if (!model.isEstimating) return
+                refusalPause.reset()
+                refreshEstimate()
             }
             if (quote == null || FuturesPositionChange.of(quote) == null) {
                 tellForm(result)

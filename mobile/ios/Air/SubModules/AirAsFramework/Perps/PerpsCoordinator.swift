@@ -473,9 +473,10 @@ import UniversalSearchWalletCore
     /// The tokens of an order paid through a route are counted from the price of its token, which moves while the form or its
     /// review is open. The store keeps its catalogue, as a new price there restarts the estimate of the form and drops the
     /// review the user asked for. Nil when no route pays; an unknown price throws, as an old one takes another number of tokens.
-    private func readRoutePrice(of draft: ApiPerpsDraft) async throws -> Double? {
+    /// The quote can tell of a route before the catalogue of the store does.
+    private func readRoutePrice(of draft: ApiPerpsDraft, isQuotedThroughRoute: Bool) async throws -> Double? {
         guard let tokenId = draft.depositFrom?.tokenId,
-              store.depositAssets(accountId: context.accountId).contains(where: { $0.tokenId == tokenId && $0.isRoute }) else { return nil }
+              isQuotedThroughRoute || store.depositAssets(accountId: context.accountId).contains(where: { $0.tokenId == tokenId && $0.isRoute }) else { return nil }
         guard let asset = try await store.client.depositAssets(context.accountId).first(where: { $0.tokenId == tokenId }),
               asset.priceUsd > 0 else { throw PerpsError.unavailable }
         return asset.priceUsd
@@ -755,7 +756,7 @@ import UniversalSearchWalletCore
                             return
                         }
                     }
-                    if request.action == .review, let price = try await readRoutePrice(of: draft) { draft.depositFrom?.priceUsd = price }
+                    if request.action == .review, let price = try await readRoutePrice(of: draft, isQuotedThroughRoute: screen?.paysThroughRoute == true) { draft.depositFrom?.priceUsd = price }
                     let quote = try await (request.action == .review ? store.client.prepare : store.client.preview)(context.accountId, draft)
                     guard generation == requestID, let screen else { return }
                     if input.isMargin && !matchesMargin(quote, draft: draft) {
@@ -928,7 +929,7 @@ import UniversalSearchWalletCore
             // must not replace it. One a confirmation waits for always answers it.
             let isSuperseded = { request == nil && latestRefresh != refresh }
             do {
-                if let price = try await readRoutePrice(of: draft) { draft.depositFrom?.priceUsd = price }
+                if let price = try await readRoutePrice(of: draft, isQuotedThroughRoute: quote.route != nil) { draft.depositFrom?.priceUsd = price }
                 var refreshed = try await isRenewal ? store.client.renew(context.accountId, draft, quote.id)
                     : store.client.prepare(context.accountId, draft)
                 if !PerpsSDKAdapter.keepsRouteTerms(of: quote, in: refreshed) { refreshed.confirmedWorstPrice = nil }

@@ -2,6 +2,7 @@ package io.mywallet.app_air.uifutures.viewControllers.futuresActivity
 
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsActivityHistory
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsAssetDescription
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsMarginTopUp
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
@@ -34,6 +35,10 @@ internal class FuturesMarketTrades(
 
     /** The newest page of the market followed has come */
     var hasLoaded = false
+        private set
+
+    /** The market's description, which comes with the newest page */
+    var description: MApiPerpsAssetDescription? = null
         private set
 
     /** Older pages of the market's trades or added margin to load */
@@ -70,6 +75,7 @@ internal class FuturesMarketTrades(
             margins = emptyList()
             marginCursor = null
             hasLoaded = false
+            description = null
             newestJob?.cancel()
             newestJob = null
             moreJob?.cancel()
@@ -124,14 +130,20 @@ internal class FuturesMarketTrades(
                         )
                     )
                 } else {
-                    WalletCore.call(
+                    val detail = WalletCore.call(
                         ApiMethod.Perps.GetAssetDetail(
                             accountId,
                             assetId,
                             pageCursor,
                             pageMarginCursor
                         )
-                    ).history
+                    )
+                    if (!isNextPage && accountId == this@FuturesMarketTrades.accountId &&
+                        assetId == this@FuturesMarketTrades.assetId
+                    ) {
+                        description = detail.asset?.takeIf { it.description != null } ?: description
+                    }
+                    detail.history
                 }
             } catch (e: CancellationException) {
                 throw e

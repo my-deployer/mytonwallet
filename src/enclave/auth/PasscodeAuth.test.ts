@@ -200,6 +200,16 @@ describe('PasscodeAuth', () => {
     expect(getKeyError(auth, token).code).toBe('session_expired');
   });
 
+  it('grants nothing to a session with no uses', async () => {
+    const storage = createMemoryStorage();
+    await setupPasscode(storage, '123456');
+
+    const auth = new PasscodeAuth(storage);
+    const { token } = await auth.authorize(false, '123456', 0);
+
+    expect(getKeyError(auth, token).code).toBe('session_expired');
+  });
+
   describe('long session expiry', () => {
     beforeEach(() => jest.useFakeTimers());
     afterEach(() => jest.useRealTimers());
@@ -216,6 +226,66 @@ describe('PasscodeAuth', () => {
       jest.advanceTimersByTime(5 * 60 * 1000 + 1);
 
       expect(getKeyError(auth, token).code).toBe('session_expired');
+    });
+  });
+
+  describe('a session that a newer one replaces', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    async function authorizeTwice(usageCount?: number) {
+      const storage = createMemoryStorage();
+      await setupPasscode(storage, '123456');
+
+      const auth = new PasscodeAuth(storage);
+      const { token: replacedToken } = await auth.authorize(false, '123456', usageCount);
+      const { token: newToken } = await auth.authorize(false, '123456');
+
+      return { auth, replacedToken, newToken };
+    }
+
+    it('still gives the operation that holds it the uses it was granted, and no more', async () => {
+      const { auth, replacedToken, newToken } = await authorizeTwice(2);
+
+      expect(auth.getKey(replacedToken)).toBeDefined();
+      expect(auth.getKey(replacedToken)).toBeDefined();
+      expect(getKeyError(auth, replacedToken).code).toBe('session_expired');
+      expect(auth.getKey(newToken)).toBeDefined();
+    });
+
+    it('works for five minutes and then ends, while the newer one waits on', async () => {
+      const { auth, replacedToken, newToken } = await authorizeTwice(2);
+
+      jest.advanceTimersByTime(5 * 60 * 1000 - 1);
+      expect(auth.getKey(replacedToken)).toBeDefined();
+
+      jest.advanceTimersByTime(1);
+      expect(getKeyError(auth, replacedToken).code).toBe('session_expired');
+      expect(auth.getKey(newToken)).toBeDefined();
+    });
+
+    it('gets no more time from the sessions that follow', async () => {
+      const { auth, replacedToken } = await authorizeTwice();
+
+      jest.advanceTimersByTime(3 * 60 * 1000);
+      await auth.authorize(false, '123456');
+      jest.advanceTimersByTime(2 * 60 * 1000);
+
+      expect(getKeyError(auth, replacedToken).code).toBe('session_expired');
+    });
+
+    it('ends at once when its operation releases it or the auth is destroyed', async () => {
+      const released = await authorizeTwice();
+      released.auth.releaseSession(released.replacedToken);
+
+      expect(getKeyError(released.auth, released.replacedToken).code).toBe('session_expired');
+      expect(released.auth.getKey(released.newToken)).toBeDefined();
+
+      const destroyed = await authorizeTwice();
+      await destroyed.auth.destroy();
+
+      expect(getKeyError(destroyed.auth, destroyed.replacedToken).code).toBe('session_expired');
+      expect(getKeyError(destroyed.auth, destroyed.newToken).code).toBe('session_expired');
     });
   });
 

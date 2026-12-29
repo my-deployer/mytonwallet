@@ -29,12 +29,14 @@ final class YearRecapStore: WalletCoreData.EventsObserver {
 
     /// The year to look back on now, or nil when there is none
     private(set) var year = yearRecapYear()
+    /// Kept here as a change of the config is not observed by itself
+    private(set) var isCapsuleEnabled = ConfigStore.shared.isEnabled(.yearRecapCapsule)
     private var entries: [String: Entry] = [:]
     @PerceptionIgnored private var loadingAccountIds: Set<String> = []
     /// The wallets with no recap to show until the next launch, as the backend gives them none
     @PerceptionIgnored private var closedAccountIds: Set<String> = []
     /// The wallet whose stories are on the screen, where they do not open a second time over themselves
-    @PerceptionIgnored private var showingAccountId: String?
+    private var showingAccountId: String?
     /// The wallets whose next request is not to wait out its pause
     @PerceptionIgnored private var hurriedAccountIds: Set<String> = []
 
@@ -74,7 +76,7 @@ final class YearRecapStore: WalletCoreData.EventsObserver {
             let answer = try? await Api.fetchYearRecap(accountId: id, year: year)
             // The answer goes by the account id, which can hold another wallet by now. That wallet is asked about anew, and no
             // answer about the one before it is taken for its own.
-            guard AccountStore.accountsById[id]?.addressByChain == addresses else {
+            guard let account = AccountStore.accountsById[id], account.addressByChain == addresses else {
                 pause = FIRST_PAUSE
                 failurePause = FAILURE_PAUSE
                 continue
@@ -87,7 +89,7 @@ final class YearRecapStore: WalletCoreData.EventsObserver {
             switch answer.status {
             case .ready:
                 guard let recap = answer.recap else { return }
-                entries[id] = Entry(recap: recap, baseCurrency: TokenStore.baseCurrency, addresses: addresses)
+                keep(recap, of: account)
                 return
             case .pending:
                 pause = max((answer.retryAfterMs ?? 0) / 1000, SHORTEST_PENDING_PAUSE)
@@ -97,6 +99,10 @@ final class YearRecapStore: WalletCoreData.EventsObserver {
                 return
             }
         }
+    }
+
+    func keep(_ recap: ApiYearRecap, of account: MAccount) {
+        entries[account.id] = Entry(recap: recap, baseCurrency: TokenStore.baseCurrency, addresses: account.addressByChain)
     }
 
     /// Asks about the wallet's recap now where it was to be asked about after a pause: the backend's push says it is counted, or the app
@@ -121,6 +127,8 @@ final class YearRecapStore: WalletCoreData.EventsObserver {
 
     func walletCore(event: WalletCoreData.Event) {
         switch event {
+        case .configChanged:
+            isCapsuleEnabled = ConfigStore.shared.isEnabled(.yearRecapCapsule)
         case .accountDeleted(let accountId):
             entries[accountId] = nil
             closedAccountIds.remove(accountId)

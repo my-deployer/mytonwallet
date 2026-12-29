@@ -5,6 +5,7 @@ import React, {
   useMemo,
   useRef,
   useSignal,
+  useState,
 } from '../../../../lib/teact/teact';
 import { getActions, getGlobal, withGlobal } from '../../../../global';
 
@@ -14,13 +15,17 @@ import { ANIMATION_LEVEL_MED } from '../../../../config';
 import {
   selectCurrentAccount,
   selectCurrentAccountId,
+  selectCurrentAccountState,
   selectIs3dCardDisabled,
+  selectIsContentListOpen,
+  selectOpenSection,
   selectOrderedAccounts,
   selectShownCardAccountId,
 } from '../../../../global/selectors';
 import buildClassName from '../../../../util/buildClassName';
 import { getCarouselWindowRadius, startCarouselScroll } from '../../../../util/card/carouselScroll';
 import { orderBy } from '../../../../util/iteratees';
+import { getScrollableContainer } from '../../helpers/scrollableContainer';
 
 import { preloadCardArtworks } from '../../../../hooks/useCardArtwork';
 import { useDeviceScreen } from '../../../../hooks/useDeviceScreen';
@@ -28,6 +33,7 @@ import useLang from '../../../../hooks/useLang';
 import useLastCallback from '../../../../hooks/useLastCallback';
 import { useMediaQuery } from '../../../../hooks/useMediaQuery';
 import useSnapCarousel from '../../../../hooks/useSnapCarousel';
+import useToggleClass from '../../../../hooks/useToggleClass';
 
 import Card from './Card';
 
@@ -47,6 +53,10 @@ interface StateProps {
   accounts: Array<[string, Account]>;
   temporaryAccount?: Account;
   isMotionDisabled: boolean;
+  /** Whether portrait Home is the open screen, rather than a section, a token or a full list over the mounted Home */
+  isPortraitHomeShown: boolean;
+  /** Whether the mascot of the current account's promotion rises above its card */
+  hasRisingPromoMascot: boolean;
 }
 
 function CardCarousel({
@@ -56,6 +66,8 @@ function CardCarousel({
   accounts,
   temporaryAccount,
   isMotionDisabled,
+  isPortraitHomeShown,
+  hasRisingPromoMascot,
   onYieldClick,
 }: OwnProps & StateProps) {
   const { isPortrait } = useDeviceScreen();
@@ -65,6 +77,10 @@ function CardCarousel({
   const [getCardWidth, setCardWidth] = useSignal<number | undefined>();
   const hasReducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
   const isCarouselMotionDisabled = Boolean(hasReducedMotion || isMotionDisabled);
+  // Measured only while Home shows, as a hidden screen reads as scrolled to its top
+  const [isAtTop, setIsAtTop] = useState(false);
+  // The portrait toolbar lies over the space above the card, into which the mascot rises
+  const shouldWatchScroll = isPortrait && hasRisingPromoMascot && isPortraitHomeShown;
 
   const shownAccounts: Array<[string, Account]> = temporaryAccount ? [[accountId, temporaryAccount]] : accounts;
   const accountIds = useMemo(() => (
@@ -122,6 +138,29 @@ function CardCarousel({
   });
 
   useEffect(repose, [isCarouselMotionDisabled, repose]);
+
+  useEffect(() => {
+    if (!shouldWatchScroll) return undefined;
+
+    const scrollContainer = getScrollableContainer(rootRef.current, true);
+    if (!scrollContainer) return undefined;
+
+    const update = () => setIsAtTop(scrollContainer.scrollTop <= 0);
+
+    update();
+    scrollContainer.addEventListener('scroll', update, { passive: true });
+    return () => {
+      scrollContainer.removeEventListener('scroll', update);
+      setIsAtTop(false);
+    };
+  }, [shouldWatchScroll]);
+
+  // At the top of the wallet, the toolbar's background matches the screen behind it, so the toolbar leaves it out and
+  // the mascot shows whole. The toolbar's buttons stay above the mascot and take the taps where the two overlap.
+  useToggleClass({
+    className: 'with-clear-home-toolbar',
+    isActive: shouldWatchScroll && isAtTop,
+  });
 
   useEffect(() => {
     preloadCardArtworks(getCardNftsByDistance(getAccountIds(), accountId));
@@ -191,6 +230,8 @@ function CardCarousel({
 
 export default memo(withGlobal<OwnProps>((global): StateProps => {
   const account = selectCurrentAccount(global);
+  const accountState = selectCurrentAccountState(global);
+  const mascotTop = accountState?.config?.activePromotion?.cardOverlay?.mascotIcon?.top;
 
   return {
     accountId: selectCurrentAccountId(global)!,
@@ -198,6 +239,11 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     accounts: selectOrderedAccounts(global),
     temporaryAccount: account?.isTemporary ? account : undefined,
     isMotionDisabled: selectIs3dCardDisabled(global) || global.settings.animationLevel === ANIMATION_LEVEL_MED,
+    // In portrait a token or a full list shows instead of Home, as a section does
+    isPortraitHomeShown: !selectOpenSection(global)
+      && !accountState?.currentTokenId
+      && !selectIsContentListOpen(global),
+    hasRisingPromoMascot: Boolean(mascotTop && mascotTop > 0),
   };
 })(CardCarousel));
 

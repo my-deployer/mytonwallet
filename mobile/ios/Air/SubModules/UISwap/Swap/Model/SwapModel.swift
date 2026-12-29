@@ -183,7 +183,7 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
         }
         estimate.onFailure = { [weak self] request, _ in
             guard let self else { return }
-            recordEstimateOutcome(hasQuote: false)
+            recordEstimateOutcome(isPriced: false)
             quoteDiagnostics.state(currentEstimateRequest, event: "failure", state: currentButtonState, loading: estimate.isLoading)
             // A refresh failure (a rate limit, a transient error) keeps
             // the current estimate displayable — its derived amount stays.
@@ -512,13 +512,13 @@ private extension SwapModel {
         return routeQuote.impactWarning
     }
 
-    func recordEstimateOutcome(hasQuote: Bool) {
-        failedEstimateAttempts = hasQuote ? 0 : failedEstimateAttempts + 1
+    func recordEstimateOutcome(isPriced: Bool) {
+        failedEstimateAttempts = isPriced ? 0 : failedEstimateAttempts + 1
         estimate.refreshInterval = estimateRefreshInterval * estimateTicksToWait(failedAttempts: failedEstimateAttempts)
     }
 
     func applyEstimate(_ update: SwapEstimateUpdate) {
-        recordEstimateOutcome(hasQuote: update.hasQuote)
+        recordEstimateOutcome(isPriced: update.isPriced)
         if update.hasQuote {
             isValidPair = true
         } else if update.stateUpdate?.estimateIssue == .invalidPair {

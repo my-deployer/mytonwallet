@@ -3,6 +3,9 @@ package io.mywallet.app_air.uiswap.screens.swap.models
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.IApiToken
 import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
+import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateResponse
+import io.mywallet.app_air.walletcore.moshi.MDieselStatus
+import java.math.BigDecimal
 import java.math.BigInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -190,6 +193,53 @@ class SwapEstimateRequestTest {
         val cex = request(toncoin, baseUsdc).estimateRequestCex
         assertEquals("ton:native", cex.from)
         assertEquals(baseUsdc.tokenId, cex.to)
+    }
+
+    // The backend answers `not-available` to every quote that asks for no gasless fee, like one that sells GRAM
+    @Test
+    fun tokenSoldAfterGramAsksForGaslessFeeWithoutGramForTheFee() {
+        val gram = MApiSwapAsset(tokenId = "ton:native", chain = "ton", decimals = 9)
+        val usdt = MApiSwapAsset(tokenId = "ton:usdt", chain = "ton", decimals = 6)
+        val wallet = SwapWalletState(
+            accountId = "account",
+            addressByChain = mapOf("ton" to "ton-sender"),
+            balances = mapOf("ton:native" to BigInteger.ZERO, "ton:usdt" to BigInteger("15000000")),
+            assets = listOf(gram, usdt)
+        )
+
+        fun request(
+            tokenToSend: MApiSwapAsset,
+            tokenToReceive: MApiSwapAsset,
+            prevEst: SwapEstimateResponse?
+        ) = requireNotNull(
+            SwapEstimateRequest.create(
+                key = tokenToSend.tokenId, wallet = wallet,
+                tokenToSend = tokenToSend, tokenToReceive = tokenToReceive,
+                nativeTokenToSend = gram, nativeTokenToSendBalance = "0",
+                amount = BigInteger("1000000"), slippage = 1f,
+                reverse = false, isFromAmountMax = false, prevEst = prevEst
+            )
+        )
+
+        val gramRequest = request(gram, usdt, prevEst = null)
+        val gramQuote = SwapEstimateResponse(
+            request = gramRequest,
+            dex = MApiSwapEstimateResponse(
+                toAmount = BigDecimal("1"), fromAmount = BigDecimal("1"),
+                toMinAmount = BigDecimal("1"), networkFee = "0.27", realNetworkFee = "0.03",
+                swapFee = BigDecimal.ZERO, swapFeePercent = 0.0,
+                ourFee = null, ourFeePercent = null, impact = 0.0, dexLabel = null,
+                dieselStatus = MDieselStatus.NOT_AVAILABLE, dieselFee = null,
+                from = "ton:native", to = "ton:usdt", slippage = 1.0, routes = null
+            ),
+            cex = null,
+            fee = BigInteger("270000000"),
+            realFee = null,
+            error = null
+        )
+
+        assertEquals(false, gramRequest.estimateRequestDex.shouldTryDiesel)
+        assertEquals(true, request(usdt, gram, gramQuote).estimateRequestDex.shouldTryDiesel)
     }
 
     private fun createRequest(tokenToSend: IApiToken, nativeTokenToSend: IApiToken?) =

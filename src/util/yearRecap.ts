@@ -22,7 +22,7 @@ export function getYearRecapYear(date = new Date()) {
 
 /**
  * The id of the banner that invites to the stories. Once the user closes the banner, the wallet keeps the id with the
- * banners it has closed, and a capsule opens the stories from then on.
+ * banners it has closed.
  */
 export function getYearRecapBannerId(year: number) {
   return `year-recap-banner-${year}`;

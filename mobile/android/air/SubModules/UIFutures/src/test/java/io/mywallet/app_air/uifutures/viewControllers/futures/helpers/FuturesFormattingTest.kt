@@ -314,7 +314,11 @@ class FuturesFormattingTest {
             feesUsdc = "0.035",
             nativeFee = MApiPerpsQuote.OpenPayment.Fee("0.01872513", "GRAM")
         )
-        assertEquals("0.035 USDC + 0.018725 GRAM", fees.feeEstimate("USDC"))
+        assertEquals("0.04 USDC + 0.018725 GRAM", fees.feeEstimate("USDC"))
+        assertEquals(
+            "4.3 USDC",
+            fees.copy(feesUsdc = "4.30359", nativeFee = null).feeEstimate("USDC")
+        )
         assertEquals("—", fees.copy(feesUsdc = null).feeEstimate("USDC"))
         assertEquals("0.018725 GRAM", "0.01872513".toFuturesTokenEstimate("GRAM"))
         assertEquals("0.00000012346 ETH", "0.000000123455".toFuturesTokenEstimate("ETH"))

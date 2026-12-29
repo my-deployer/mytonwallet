@@ -423,6 +423,7 @@ class StakingVC(
 
     private fun setupObservers() {
         collectFlow(stakingViewModel.viewState) { viewState ->
+            stakeInputView.setAmountLocked(stakingViewModel.isOnlyFullAmount)
             updateView(viewState)
             stakeInputView.setMaxBalance(viewState.maxAmountString)
         }

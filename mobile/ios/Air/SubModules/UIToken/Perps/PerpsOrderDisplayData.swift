@@ -151,6 +151,9 @@ public struct PerpsOrderDisplayData {
     public var markPrice: Decimal?
     /// The coins of position size the quote of a new position opens after its fees, with the order it was asked for
     var quotedSize: QuotedSize?
+    /// The token its quote pays with through a route. The SDK goes to one when the token's own deposit is refused, before
+    /// the catalogue of the form tells so
+    var routedTokenId: String?
     /// The fraction digits of the market's size step, in which a coin amount is entered
     public var sizeDecimals = 0
     /// The smallest margin the SDK accepts for the draft, in dollars, which the notice tells in the field's unit

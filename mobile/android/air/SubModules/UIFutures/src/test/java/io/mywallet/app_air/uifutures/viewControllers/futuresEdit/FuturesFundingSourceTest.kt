@@ -88,6 +88,13 @@ class FuturesFundingSourceTest {
     }
 
     @Test
+    fun aTokenMovesToARouteWithTheCatalogueAndBack() {
+        val direct = USDT.copy(sources = listOf("nearIntents"))
+        assertEquals(USDT, direct.withRoutePriceOf(listOf(GRAM, USDT)))
+        assertEquals(direct, USDT.withRoutePriceOf(listOf(GRAM, direct)))
+    }
+
+    @Test
     fun aPreparedRoutedOrderTakesTheCurrentPriceOfItsTokenAlone() {
         fun draft(asset: MApiPerpsDepositAsset) = MApiPerpsDraftRequest(
             assetId = "btc",

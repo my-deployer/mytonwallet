@@ -8,8 +8,8 @@ import type { ApiBaseCurrency, ApiInfoBannerPromotion } from '../../../../api/ty
 
 import { ANIMATION_LEVEL_MIN, TONCOIN } from '../../../../config';
 import {
-  selectCurrentAccountHomeBanners, selectCurrentAccountId, selectIsCardAccountPending, selectIsYearRecapBannerClosed,
-  selectIsYearRecapNeeded, selectYearRecap,
+  selectCurrentAccountHomeBanners, selectCurrentAccountId, selectIsCardAccountPending, selectIsFeatureEnabled,
+  selectIsYearRecapBannerClosed, selectIsYearRecapNeeded, selectYearRecap,
 } from '../../../../global/selectors';
 import buildClassName from '../../../../util/buildClassName';
 import { getYearRecapBannerId } from '../../../../util/yearRecap';
@@ -40,6 +40,7 @@ interface StateProps {
   yearRecapYear?: number;
   isYearRecapNeeded: boolean;
   isYearRecapBannerClosed: boolean;
+  isYearRecapCapsuleEnabled: boolean;
   baseCurrency: ApiBaseCurrency;
   isSensitiveDataHidden?: true;
   noAnimation: boolean;
@@ -57,6 +58,7 @@ function HomeBanners({
   yearRecapYear,
   isYearRecapNeeded,
   isYearRecapBannerClosed,
+  isYearRecapCapsuleEnabled,
   baseCurrency,
   isSensitiveDataHidden,
   noAnimation,
@@ -84,13 +86,14 @@ function HomeBanners({
     if (accountId && isYearRecapNeeded) loadYearRecap({ accountId });
   }, [accountId, isYearRecapNeeded, baseCurrency]);
 
-  // The season's invitation stands before the banners of the server. Once the user closes it, a capsule stays above them.
+  // The season's invitation stands before the banners of the server. Once the user closes it, a capsule stays above them
+  // if the backend turns it on.
   const yearRecapBanner = useMemo(() => (
     yearRecapYear ? buildYearRecapBanner(yearRecapYear) : undefined
   ), [yearRecapYear]);
   const serverBanner = banners?.[0];
-  const hasCapsule = Boolean(yearRecapBanner) && isYearRecapBannerClosed;
-  const invitation = hasCapsule ? undefined : yearRecapBanner;
+  const hasCapsule = Boolean(yearRecapBanner) && isYearRecapBannerClosed && isYearRecapCapsuleEnabled;
+  const invitation = isYearRecapBannerClosed ? undefined : yearRecapBanner;
   const frontBanner = invitation ?? serverBanner;
   const nextBanner = invitation ? serverBanner : banners?.[1];
   const isClosing = frontBanner !== undefined && frontBanner.id === closingId;
@@ -104,7 +107,10 @@ function HomeBanners({
 
   const handleYearRecapClick = useLastCallback(() => {
     const global = getGlobal();
-    if (accountId !== selectCurrentAccountId(global) || selectIsCardAccountPending(global)) return;
+    if (accountId !== selectCurrentAccountId(global) || selectIsCardAccountPending(global)
+      || (invitation && isClosing)) {
+      return;
+    }
 
     onYearRecapOpen();
   });
@@ -140,8 +146,13 @@ function HomeBanners({
     }, noAnimation ? 0 : CLOSE_DURATION);
   });
 
-  // The capsule comes in at once, and the card fades out over it
+  // The capsule, if there is one, comes in at once, and the card fades out over it
   const handleYearRecapClose = useLastCallback((id: string) => {
+    if (!isYearRecapCapsuleEnabled) {
+      handleClose(id);
+      return;
+    }
+
     if (!noAnimation) {
       markYearRecapLeaving();
       setTimeout(unmarkYearRecapLeaving, CLOSE_DURATION);
@@ -166,7 +177,9 @@ function HomeBanners({
           key={yearRecapBanner.id}
           banner={yearRecapBanner}
           isLoading={isYearRecapOpening}
-          className={buildClassName(styles.banner, hasCapsule && styles.bannerClosing, hasCapsule && styles.bannerLeft)}
+          className={buildClassName(
+            styles.banner, (hasCapsule || isClosing) && styles.bannerClosing, hasCapsule && styles.bannerLeft,
+          )}
           onActionClick={handleYearRecapClick}
           onClose={handleYearRecapClose}
         />
@@ -205,6 +218,7 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     yearRecapYear: accountId ? selectYearRecap(global, accountId)?.recap.year : undefined,
     isYearRecapNeeded: Boolean(accountId) && selectIsYearRecapNeeded(global, accountId),
     isYearRecapBannerClosed: Boolean(accountId) && selectIsYearRecapBannerClosed(global, accountId),
+    isYearRecapCapsuleEnabled: selectIsFeatureEnabled(global, 'yearRecapCapsule'),
     baseCurrency: global.settings.baseCurrency,
     isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
     noAnimation: global.settings.animationLevel === ANIMATION_LEVEL_MIN,

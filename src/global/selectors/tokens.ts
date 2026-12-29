@@ -1,4 +1,5 @@
 import type {
+  ApiActivity,
   ApiBalanceByTokenId,
   ApiBaseCurrency,
   ApiChain,
@@ -8,6 +9,7 @@ import type {
 import type { AccountSettings, AccountState, GlobalState, UserToken } from '../types';
 
 import { MYCOIN_MAINNET, MYCOIN_TESTNET, TONCOIN } from '../../config';
+import { getIsTxIdLocal } from '../../util/activities';
 import { calculateTokenPrice } from '../../util/calculatePrice';
 import { toBig } from '../../util/decimals';
 import { sortByLocaleKeys } from '../../util/iteratees';
@@ -23,17 +25,20 @@ import {
 } from './accounts';
 
 const EMPTY_BALANCES: ApiBalanceByTokenId = {};
+const CONFIRMED_ACTIVITY_STATUSES: ReadonlySet<ApiActivity['status'] | undefined> = new Set(['confirmed', 'completed']);
 
 // The order `selectSortedTokenInfo` produced last. It depends on names and symbols alone, and every price tick
 // replaces the whole `tokenInfo`, so re-sorting thousands of tokens with `localeCompare` costs far more than
 // checking that none was added, removed or renamed.
 let lastSortedTokenInfo: ApiTokenWithPrice[] | undefined;
 
+// A pending, failed or expired activity confirms nothing, such as a swap the backend records before any of its
+// transactions reaches the chain
 export function getHasConfirmedActivities(activities: AccountState['activities']) {
-  const confirmedCount = (activities?.idsMain?.length ?? 0)
-    - (activities?.localActivityIds?.length ?? 0)
-    - Object.values(activities?.pendingActivityIds ?? {}).reduce<number>((sum, ids) => sum + (ids?.length ?? 0), 0);
-  return confirmedCount > 0;
+  if (!activities?.idsMain) return false;
+
+  const { byId, idsMain } = activities;
+  return idsMain.some((id) => CONFIRMED_ACTIVITY_STATUSES.has(byId[id]?.status) && !getIsTxIdLocal(id));
 }
 
 // A price tick replaces the whole `tokenInfo`, even when no token of this account changed. Only the entries of the

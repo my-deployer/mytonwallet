@@ -1638,7 +1638,7 @@ abstract class ApiMethod<T> {
 
         /**
          * The account's trades of one market, from their [cursor] on, the newest without one, with the margin added to
-         * its positions from [marginCursor] on
+         * its positions from [marginCursor] on, and the market's description in the app's language
          */
         class GetAssetDetail(
             accountId: String,
@@ -1652,6 +1652,7 @@ abstract class ApiMethod<T> {
                 .string(accountId)
                 .string(assetId)
                 .jsonObject(historyPage(cursor, marginCursor))
+                .string(WGlobalStorage.getLangCode())
                 .build()
         }
 

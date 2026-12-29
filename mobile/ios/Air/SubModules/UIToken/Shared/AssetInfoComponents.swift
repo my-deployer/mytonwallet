@@ -28,6 +28,8 @@ public enum AssetDescriptionStatus {
 /// Info card content for an asset without token details, such as a futures market.
 struct AssetInfoSummary: Equatable {
     var description: String?
+    /// The English text that `description` translates, when both are at hand to switch between
+    var originalDescription: String?
     /// Under a description that can be read in the app's language
     var translation: AssetInfoTranslation?
     var fields: [AssetInfoField]

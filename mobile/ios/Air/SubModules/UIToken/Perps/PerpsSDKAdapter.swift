@@ -43,6 +43,7 @@ import WalletContext
               volume24h: asset.context.dayNtlVlm.flatMap(Double.init).map(PerpsFormatting.compactBaseCurrency),
               openInterest: asset.context.openInterestUsd.flatMap(Double.init).map(PerpsFormatting.compactBaseCurrency),
               canTrade: available, tradingUnavailableReason: available ? nil : unavailableReason)
+        data.originalDescription = asset.originalDescription
         data.activities = PerpsTradeActivity.merge(activityOperations, into: activity(fills: fills, asset: asset))
         return data
     }
@@ -161,7 +162,8 @@ import WalletContext
                              input: PerpsOrderInput, position: ApiPerpsAccountPosition? = nil,
                              quote: ApiPerpsQuote? = nil,
                              fundingRequirements: ApiPerpsFundingRequirements? = nil,
-                             balances: FundingBalances? = nil) -> PerpsOrderDisplayData {
+                             balances: FundingBalances? = nil,
+                             coinPriceUsd: (_ tokenId: String) -> Double? = { TokenStore.tokens[$0]?.priceUsd }) -> PerpsOrderDisplayData {
         var data = PerpsOrderDisplayData(token: PerpsFormatting.token(asset), direction: side,
                                          paymentToken: input.funding == .balance ? hyperliquidUsdc : usdc,
                                          input: input, maxLeverage: asset.maxLeverage)
@@ -205,6 +207,7 @@ import WalletContext
                 data.positionSize = PerpsFormatting.positionMoney(position.raw.positionValue)
             }
         }
+        data.routedTokenId = quote?.route?.tokenId
         if let quote {
             // A reduction releases its margin to the wallet; the selected funding stays for a later increase.
             if quote.kind == "reduce" { data.paymentToken = usdc }
@@ -247,7 +250,7 @@ import WalletContext
                 data.status = .unavailable(shortfall, isDepositShortfall: true)
             }
             data.fee = orderFee(quote).map { PerpsFormatting.payment($0) }
-            let paymentFee = quote.openPayment?.networkFee ?? routeSwapFee(quote)
+            let paymentFee = quote.openPayment?.networkFee ?? routeSwapFee(quote, coinPriceUsd: coinPriceUsd)
             let swapFee = quote.openPayment?.networkFee == nil ? paymentFee : nil
             data.networkFee = swapFee.map { PerpsFormatting.tokenEstimate($0.amount, symbol: $0.symbol) } ?? networkFee(quote, shouldRoundUsdc: true)
             if let fee = paymentFee {
@@ -462,7 +465,7 @@ import WalletContext
             let nativeFee = breakdown.nativeFee.map { " + " + PerpsFormatting.tokenEstimate($0.amount, symbol: $0.symbol) } ?? ""
             data.budgetBreakdown = .init(
                 margin: PerpsFormatting.budgetEstimate(quote.estimatedCollateral),
-                fees: breakdown.feesUsdc.map { formatUsdcFee($0) + nativeFee } ?? "—",
+                fees: breakdown.feesUsdc.map { PerpsFormatting.budgetEstimate($0) + nativeFee } ?? "—",
                 feesHint: quote.funding?.isSwap == true ? lang("PerpsOpenSwapFeesHint") : lang("$perps_fees_hint"),
                 remaining: PerpsFormatting.budgetEstimate(breakdown.remaining)
             )
@@ -483,7 +486,7 @@ import WalletContext
             data.networkFee = networkFee(quote)
         case "increase":
             data.mode = .increase(previous)
-            if quote.route != nil { data.networkFee = routedIncreaseFee(quote) }
+            data.networkFee = increaseNetworkFee(quote)
         case "reduce": data.mode = .reduce(previous)
         case "leverage": data.status = .unavailable(lang("PerpsUnavailable"))
         case "close":
@@ -556,17 +559,27 @@ import WalletContext
 
     /// The network fee of the swap a route starts with, which the wallet's own native coin pays. The fee of the deposit comes
     /// out of what the swap delivers.
-    private static func routeSwapFee(_ quote: ApiPerpsQuote) -> ApiPerpsQuote.OpenPayment.NetworkFee? {
+    private static func routeSwapFee(
+        _ quote: ApiPerpsQuote, coinPriceUsd: (_ tokenId: String) -> Double?
+    ) -> ApiPerpsQuote.OpenPayment.NetworkFee? {
         guard let chain = quote.swapDeposit.flatMap({ ApiChain(rawValue: $0.blockchain) }), !isUnsupported(chain),
               let amount = quote.route?.quote.networkFee(chain: chain.rawValue) else { return nil }
         let coin = chain.nativeToken
         return .init(amount: amount, symbol: coin.symbol, tokenId: coin.tokenId,
-                     requiredBalance: String(amountValue(amount, digits: coin.decimals)), canHideIfCovered: false)
+                     requiredBalance: String(amountValue(amount, digits: coin.decimals)),
+                     canHideIfCovered: isSmallNetworkFee(amount, priceUsd: coinPriceUsd(coin.tokenId)))
     }
 
-    /// The swap and the deposit of an increase paid through a route pay their network fees in the same native coin
-    private static func routedIncreaseFee(_ quote: ApiPerpsQuote) -> String? {
-        let swapFee = routeSwapFee(quote)
+    /// The form hides a network fee below $0.50 that the wallet covers, as the SDK marks it for an order without a route
+    private static func isSmallNetworkFee(_ amount: String, priceUsd: Double?) -> Bool {
+        guard let amount = decimal(amount), let priceUsd, priceUsd > 0 else { return false }
+        return amount * Decimal(priceUsd) < 0.5
+    }
+
+    /// The network fee of the deposit of an increase, with that of the swap a route starts with, both in the same native coin
+    private static func increaseNetworkFee(_ quote: ApiPerpsQuote) -> String? {
+        // Review shows a fee of any size
+        let swapFee = routeSwapFee(quote, coinPriceUsd: { _ in nil })
         guard let symbol = swapFee?.symbol ?? quote.originNetworkFee?.symbol else { return nil }
         let total = [swapFee?.amount, quote.originNetworkFee?.amount].compactMap { decimal($0) }.reduce(0, +)
         return PerpsFormatting.tokenEstimate(NSDecimalNumber(decimal: total).stringValue, symbol: symbol)

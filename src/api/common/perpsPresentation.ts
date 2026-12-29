@@ -200,7 +200,7 @@ export function getPerpsPaymentAmount(quote: ApiPerpsQuote) {
   return quote.route?.amountIn ?? quote.swapDeposit?.amountIn ?? quote.paymentAmount;
 }
 
-/** A small native fee can stay in the fee details only when the wallet covers the full reserve. */
+/** A small fee can stay in the fee details only when the wallet covers the full reserve */
 export function getPerpsPaymentFee(
   quote: ApiPerpsQuote,
   balances: ApiBalanceByTokenId | undefined,
@@ -226,8 +226,10 @@ function getOpenNetworkFee(quote: ApiPerpsQuote, getToken: (tokenId: string) => 
     // The wallet's own coin pays only for the swap: the deposit's fee comes out of what the swap delivers
     const swapFee = getPerpsRouteSwapFee(quote);
     const { tokenId, decimals } = getChainConfig(chain).nativeToken;
+    const price = getToken(tokenId)?.priceUsd;
     return swapFee && {
-      ...swapFee, tokenId, requiredBalance: fromDecimal(swapFee.amount, decimals).toString(), canHideIfCovered: false,
+      ...swapFee, tokenId, requiredBalance: fromDecimal(swapFee.amount, decimals).toString(),
+      canHideIfCovered: Boolean(price) && isSmallNetworkFee(Big(swapFee.amount).times(price)),
     };
   }
 
@@ -241,11 +243,16 @@ function getOpenNetworkFee(quote: ApiPerpsQuote, getToken: (tokenId: string) => 
   const paysInFeeToken = estimatedNetworkFeeUsdc || (swap && !swap.contract);
   const payment = paysInFeeToken ? fromDecimal(getPerpsPaymentAmount(quote), decimals) : 0n;
   const price = getToken(tokenId)?.priceUsd;
-  const usd = quote.estimatedNetworkFeeUsd ?? (price && price > 0 ? Big(fee.amount).times(price) : undefined);
+  const usd = estimatedNetworkFeeUsdc ?? quote.estimatedNetworkFeeUsd
+    ?? (price ? Big(fee.amount).times(price) : undefined);
   return {
     ...fee, tokenId, requiredBalance: (payment + reserve).toString(),
-    canHideIfCovered: !estimatedNetworkFeeUsdc && usd !== undefined && Big(usd).lt(MIN_VISIBLE_NETWORK_FEE_USD),
+    canHideIfCovered: usd !== undefined && isSmallNetworkFee(usd),
   };
+}
+
+function isSmallNetworkFee(usd: string | Big) {
+  return Big(usd).lt(MIN_VISIBLE_NETWORK_FEE_USD);
 }
 
 /** A deposit leaves part of its USDC credit free. A balance-funded order leaves the unused part of the budget. */
@@ -967,9 +974,14 @@ export function getPerpsConfirmedWorstPrice(previous: ApiPerpsQuote, quote: ApiP
   const tolerance = previous.confirmedWorstPrice ? 0 : PERPS_RENEWED_CREDIT_TOLERANCE;
   const didSwapWorsen = before && after && (Big(after.amountIn).gt(before.amountIn)
     || Big(after.amountOut).lt(Big(before.amountOut).mul(1 - tolerance)));
+  // The start of a routed order holds it to the least its last quote promises
+  const least = quote.route?.minimum;
+  const didGuaranteeWorsen = previous.route?.minimum && (!least
+    || Big(least.depositAmount).lt(previous.route.minimum.depositAmount)
+    || Big(least.orderSize ?? 0).lt(previous.route.minimum.orderSize ?? 0));
   const didServiceFeeIncrease = (quote.builderFee ?? HYPERLIQUID_BUILDER_ORDER_FEE)
     > (previous.builderFee ?? HYPERLIQUID_BUILDER_ORDER_FEE);
-  if (didPaymentIncrease || didSwapWorsen || didServiceFeeIncrease
+  if (didPaymentIncrease || didSwapWorsen || didGuaranteeWorsen || didServiceFeeIncrease
     || didNetworkFeeIncrease(previous.networkFeeLimit, quote.networkFeeLimit)
     || !isSameAmount(previous.orderSize, quote.orderSize) || !isSameReviewedPosition(previous, quote)
     || quote.funding !== previous.funding || quote.spendBudget !== previous.spendBudget

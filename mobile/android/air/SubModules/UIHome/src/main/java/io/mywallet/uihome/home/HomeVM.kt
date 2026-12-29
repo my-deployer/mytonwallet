@@ -43,6 +43,8 @@ class HomeVM(private val mode: MScreenMode, delegate: Delegate) : WalletCore.Eve
         fun walletCardTopLineChanged()
         fun cardActionsChanged()
         fun accountWillChange(fromHome: Boolean)
+        fun accountActivated()
+        fun accountChangeAborted()
         fun wideLayoutChanged()
         fun removeScreenFromStack()
 
@@ -256,9 +258,15 @@ class HomeVM(private val mode: MScreenMode, delegate: Delegate) : WalletCore.Eve
                 updateBalanceView(!walletEvent.fromHome)
             }
 
+            WalletEvent.AccountChangeAborted -> {
+                delegate.get()?.accountChangeAborted()
+            }
+
             is WalletEvent.AccountChanged -> {
-                if (!mode.isScreenActive || loadedAccountId == AccountStore.activeAccountId) return
-                accountChanged(walletEvent.fromHome, walletEvent.isSavingTemporaryAccount)
+                if (mode.isScreenActive && loadedAccountId != AccountStore.activeAccountId) {
+                    accountChanged(walletEvent.fromHome, walletEvent.isSavingTemporaryAccount)
+                }
+                delegate.get()?.accountActivated()
             }
 
             is WalletEvent.AccountNameChanged -> {

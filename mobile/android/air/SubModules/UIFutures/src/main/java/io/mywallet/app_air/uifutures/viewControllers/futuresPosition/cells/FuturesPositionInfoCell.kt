@@ -3,6 +3,8 @@ package io.mywallet.app_air.uifutures.viewControllers.futuresPosition.cells
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PorterDuff
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextUtils
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -21,6 +23,7 @@ import io.mywallet.app_air.icons.R as IconsR
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
+import io.mywallet.app_air.uicomponents.helpers.spans.WClickableSpan
 import io.mywallet.app_air.uicomponents.widgets.WBottomFadingFrameLayout
 import io.mywallet.app_air.uicomponents.widgets.WCell
 import io.mywallet.app_air.uicomponents.widgets.WFrameLayout
@@ -51,8 +54,13 @@ class FuturesPositionInfoCell(
 
     private var isExpanded = WGlobalStorage.getIsTokenInfoExpanded()
     private var hasDescription = false
+    private var hasTranslationLine = false
     private var isConfigured = false
     private var description: String? = null
+    private var asset: MApiPerpsListedAsset? = null
+    private var translation: String? = null
+    private var originalDescription: String? = null
+    private var isShowingOriginal = false
 
     /** Without a position the card stays expanded and offers Show More, like token info without a balance. */
     private var isCollapsible = true
@@ -110,6 +118,16 @@ class FuturesPositionInfoCell(
         rotation = COLLAPSED_ROTATION
     }
 
+    // As the token's info says that its description is a translation, with the original a tap away
+    private val translationLabel = WLabel(context).apply {
+        setStyle(13f)
+        setPaddingLocalized(20.dp, 0, 20.dp, 14.dp)
+        textDirection =
+            if (LocaleController.isRTL) TEXT_DIRECTION_RTL else TEXT_DIRECTION_LTR
+        visibility = GONE
+        setOnClickListener { toggleOriginal() }
+    }
+
     private val rowsView = LinearLayout(context).apply {
         id = generateViewId()
         orientation = LinearLayout.VERTICAL
@@ -134,6 +152,10 @@ class FuturesPositionInfoCell(
         headerView.setOnClickListener { if (isCollapsible) toggle() }
 
         contentView.addView(headerView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        contentView.addView(
+            translationLabel,
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+        )
         contentView.addView(rowsView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         cardView.addView(contentView, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         addView(cardView, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -142,12 +164,28 @@ class FuturesPositionInfoCell(
         }
     }
 
-    fun configure(asset: MApiPerpsListedAsset?, description: String?, isCollapsible: Boolean) {
+    fun configure(
+        asset: MApiPerpsListedAsset?,
+        description: String?,
+        originalDescription: String?,
+        isCollapsible: Boolean
+    ) {
         setCardPadding(ViewConstants.GAP.dp)
+        if (asset?.id != assetId) isShowingOriginal = false
         updateRows(asset)
-        val text = description?.takeIf { it.isNotBlank() }
+        val original = originalDescription?.takeIf { it.isNotBlank() }
+        val translation = description?.takeIf { it.isNotBlank() }
+        this.asset = asset
+        this.translation = translation
+        if (original == null || translation == null) isShowingOriginal = false
+        this.originalDescription = original.takeIf { translation != null }
+        val text = if (isShowingOriginal) original else translation
+        val hadTranslationLine = hasTranslationLine
+        hasTranslationLine = this.originalDescription != null
+        updateTranslationText()
         if (isConfigured &&
             text == this.description &&
+            hadTranslationLine == hasTranslationLine &&
             isCollapsible == this.isCollapsible
         ) {
             return
@@ -192,6 +230,35 @@ class FuturesPositionInfoCell(
         if (!isCollapsible) {
             descriptionColumn.doOnLayout { updateShowMore() }
         }
+    }
+
+    private fun updateTranslationText() {
+        translationLabel.text = SpannableStringBuilder().apply {
+            append(
+                LocaleController.getString(
+                    if (isShowingOriginal) "Original Text" else "Translated from English"
+                )
+            )
+            append(" ")
+            val actionStart = length
+            append(
+                LocaleController.getString(
+                    if (isShowingOriginal) "Show Translation" else "Show Original"
+                )
+            )
+            setSpan(
+                WClickableSpan("") { toggleOriginal() },
+                actionStart,
+                length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+    }
+
+    private fun toggleOriginal() {
+        if (!hasTranslationLine) return
+        isShowingOriginal = !isShowingOriginal
+        configure(asset, translation, originalDescription, isCollapsible)
     }
 
     fun onDestroy() {
@@ -379,6 +446,7 @@ class FuturesPositionInfoCell(
         collapsedDescriptionLabel.visibility = VISIBLE
         expandedDescriptionLabel.visibility = VISIBLE
         rowsView.visibility = VISIBLE
+        translationLabel.isGone = !hasTranslationLine
         contentView.updateLayoutParams { height = max(startContentHeight, targetHeight) }
         cardView.updateLayoutParams { height = startHeight }
 
@@ -412,6 +480,7 @@ class FuturesPositionInfoCell(
         collapsedDescriptionLabel.alpha = 1f - progress
         expandedDescriptionLabel.alpha = progress
         rowsView.alpha = if (hasDescription && isCollapsible) progress else 1f
+        translationLabel.alpha = rowsView.alpha
         arrowIcon.rotation =
             COLLAPSED_ROTATION + (EXPANDED_ROTATION - COLLAPSED_ROTATION) * progress
         arrowIcon.translationY = -ARROW_EXPANDED_SHIFT.dp * progress
@@ -425,6 +494,7 @@ class FuturesPositionInfoCell(
             if (showsFull) INVISIBLE else VISIBLE
         expandedDescriptionLabel.isGone = !showsFull
         rowsView.isGone = hasDescription && !isExpanded
+        translationLabel.isGone = !hasTranslationLine || rowsView.isGone
         showMoreLabel.isGone = isCollapsible || !isDescriptionLong
         // Only a description Show More toggles takes taps, so the collapsible card's header keeps its own
         descriptionColumn.isClickable = !showMoreLabel.isGone
@@ -440,6 +510,7 @@ class FuturesPositionInfoCell(
         )
         ripple.rippleColor = WColor.BackgroundRipple.color
         titleLabel.setTextColor(WColor.SecondaryText.color)
+        translationLabel.setTextColor(WColor.SecondaryText.color)
         collapsedDescriptionLabel.setTextColor(WColor.PrimaryText.color)
         expandedDescriptionLabel.setTextColor(WColor.PrimaryText.color)
         showMoreLabel.setTextColor(WColor.Tint.color)

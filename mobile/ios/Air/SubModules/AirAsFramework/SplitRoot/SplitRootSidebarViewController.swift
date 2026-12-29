@@ -27,7 +27,7 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
     }
     
     private enum Item: Hashable {
-        case multisigWarning(String)
+        case multisigWarning(String, AccountKeyWarning)
         case banners(String)
         case tab(AppTabId)
         case account(String)
@@ -57,7 +57,7 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
     private var bannersAccountId: String?
-    private var multisigWarningAccountId: String?
+    private var multisigWarningItem: Item?
 
     private var activateAccountTask: Task<Void, Never>?
     private var setUpdatingAfterDelayTask: Task<Void, Never>?
@@ -91,10 +91,10 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
             // The split layout has no Home of the current account, so the record waiting for the network settles here
             Task { await self.updateStatusAccountContext.settleQuantumProtection() }
             Task { [updateStatusAccountContext] in await updateStatusAccountContext.settleYearRecap() }
-            let multisigWarningAccountId = updateStatusAccountContext.account.byChain.values.contains { $0.isMultisig == true } ? accountId : nil
-            guard self.bannersAccountId != bannersAccountId || self.multisigWarningAccountId != multisigWarningAccountId else { return }
+            let multisigWarningItem = updateStatusAccountContext.account.keyWarning.map { Item.multisigWarning(accountId, $0) }
+            guard self.bannersAccountId != bannersAccountId || self.multisigWarningItem != multisigWarningItem else { return }
             self.bannersAccountId = bannersAccountId
-            self.multisigWarningAccountId = multisigWarningAccountId
+            self.multisigWarningItem = multisigWarningItem
             applySnapshot(animated: true)
         }
         updateStatusViewState(animated: false)
@@ -279,9 +279,9 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
             .margins(.all, 0)
         }
 
-        let multisigWarningRegistration = UICollectionView.CellRegistration<UICollectionViewCell, String> { cell, _, _ in
+        let multisigWarningRegistration = UICollectionView.CellRegistration<UICollectionViewCell, AccountKeyWarning> { cell, _, warning in
             cell.contentConfiguration = UIHostingConfiguration {
-                MultisigWalletWarning()
+                MultisigWalletWarning(kind: warning)
             }
             .background { Color.clear }
             .margins(.all, 0)
@@ -353,8 +353,8 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
         
         dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) { collectionView, indexPath, item in
             switch item {
-            case .multisigWarning(let accountId):
-                return collectionView.dequeueConfiguredReusableCell(using: multisigWarningRegistration, for: indexPath, item: accountId)
+            case .multisigWarning(_, let warning):
+                return collectionView.dequeueConfiguredReusableCell(using: multisigWarningRegistration, for: indexPath, item: warning)
             case .banners(let accountId):
                 return collectionView.dequeueConfiguredReusableCell(using: bannersRegistration, for: indexPath, item: accountId)
             case .tab(let tab):
@@ -444,9 +444,9 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
     
     private func makeSnapshot() -> NSDiffableDataSourceSnapshot<Section, Item> {
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
-        if let multisigWarningAccountId {
+        if let multisigWarningItem {
             snapshot.appendSections([.multisigWarning])
-            snapshot.appendItems([.multisigWarning(multisigWarningAccountId)], toSection: .multisigWarning)
+            snapshot.appendItems([multisigWarningItem], toSection: .multisigWarning)
         }
         if let bannersAccountId {
             snapshot.appendSections([.banners])

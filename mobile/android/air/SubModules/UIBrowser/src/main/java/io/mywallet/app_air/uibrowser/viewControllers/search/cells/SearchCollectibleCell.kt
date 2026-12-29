@@ -79,7 +79,7 @@ internal class SearchCollectibleCell(context: Context, private val onTap: (Searc
         nftImageView.isVisible = nft != null
         collectionImageView.isVisible = nft == null
         if (nft != null) {
-            nftImageView.setNftImage(nft.thumbnail ?: nft.image)
+            nftImageView.setNftImage(nft.thumbnail, fallbackUrl = nft.image)
             titleLabel.text = nft.name?.takeIf { it.isNotEmpty() }
                 ?: LocaleController.getString("NFT")
             subtitleLabel.text = LocaleController.getString("NFT")

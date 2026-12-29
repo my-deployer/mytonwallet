@@ -700,7 +700,18 @@ data class MApiPerpsActivityHistory(
 }
 
 @JsonClass(generateAdapter = true)
-data class MApiPerpsAssetDetail(val history: MApiPerpsActivityHistory)
+data class MApiPerpsAssetDetail(
+    val history: MApiPerpsActivityHistory,
+    val asset: MApiPerpsAssetDescription? = null
+)
+
+/** What a market's details tell of its asset that the catalogue leaves out */
+@JsonClass(generateAdapter = true)
+data class MApiPerpsAssetDescription(
+    val description: String? = null,
+    /** The English text that [description] translates */
+    val originalDescription: String? = null
+)
 
 @JsonClass(generateAdapter = true)
 data class MApiPerpsOpenBudget(val amount: String, val isFromBalance: Boolean)

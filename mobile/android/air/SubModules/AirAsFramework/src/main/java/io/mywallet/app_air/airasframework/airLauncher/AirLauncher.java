@@ -148,7 +148,10 @@ public class AirLauncher {
         currentActivity.finish();
     }
 
-    private void bringAirToFront(Activity currentActivity) {
+    /**
+     * Returns to Air's window and closes any activities above it, or opens a new one if it is gone.
+     */
+    public void bringAirToFront(Activity currentActivity) {
         Intent intent = new Intent(currentActivity, MainWindow.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
         intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);

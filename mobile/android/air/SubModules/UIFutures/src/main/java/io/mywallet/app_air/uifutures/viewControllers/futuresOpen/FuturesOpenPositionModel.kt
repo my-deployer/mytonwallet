@@ -16,6 +16,7 @@ import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.toFuturesDoll
 import io.mywallet.app_air.uifutures.viewControllers.futuresAmount.toFuturesInput
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FUTURES_FUNDING_ERRORS
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.FuturesQuoteResult
+import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.asPaidIn
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.balance
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.findLargerThanUsdc
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.formText
@@ -453,7 +454,10 @@ class FuturesOpenPositionModel(
     }
 
     fun setEstimate(key: EstimateKey, estimate: FuturesQuoteResult, fromReview: Boolean = false) {
-        if (key != currentKey) return
+        val isCurrent = key == currentKey
+        selectedDeposit = selectedDeposit?.asPaidIn(estimate.quote)
+        depositAssets = depositAssets.map { it.asPaidIn(estimate.quote) }
+        if (!isCurrent) return
         // A price refresh cannot clear a shortfall confirmed for this draft and balance.
         if (!fromReview && key == estimateKey) {
             blockedFee?.let { (tokenId, balance) ->
@@ -469,7 +473,7 @@ class FuturesOpenPositionModel(
         } else {
             estimate
         }
-        estimateKey = key
+        estimateKey = currentKey
         blockedFee = if (fromReview && paymentFee?.isInsufficient == true) {
             currentEstimate?.openPayment?.networkFee?.tokenId?.let { it to feeBalance(it) }
         } else {

@@ -71,6 +71,8 @@ class ExploreVC(context: Context) :
         const val SECTION_CONNECTED = 0
         const val SECTION_TRENDING = 1
         const val SECTION_ALL = 2
+
+        var featuredCardProvider: ExploreFeaturedCardProvider? = null
     }
 
     override val shouldDisplayTopBar = true
@@ -79,7 +81,7 @@ class ExploreVC(context: Context) :
     private var pendingTarget: Uri? = null
 
     private val exploreVMLazy = lazy {
-        ExploreVM(this)
+        ExploreVM(this, featuredCardProvider)
     }
     private val exploreVM by exploreVMLazy
 
@@ -318,7 +320,7 @@ class ExploreVC(context: Context) :
             }
 
             SECTION_TRENDING -> {
-                return if (exploreVM.showingTrendingSites.isEmpty()) 0 else 2
+                return if (exploreVM.featuredItems.isEmpty()) 0 else 2
             }
 
             SECTION_ALL -> {
@@ -358,8 +360,8 @@ class ExploreVC(context: Context) :
             }
 
             EXPLORE_TRENDING_CELL -> {
-                ExploreTrendingCell(context, trendingCellWidth) {
-                    onSiteTap(it)
+                ExploreTrendingCell(context, trendingCellWidth, ::onSiteTap) { source ->
+                    window?.let { featuredCardProvider?.open(it, source) }
                 }
             }
 
@@ -383,7 +385,7 @@ class ExploreVC(context: Context) :
     ) {
         when (cellHolder.cell) {
             is ExploreTrendingCell -> {
-                (cellHolder.cell as ExploreTrendingCell).configure(exploreVM.showingTrendingSites)
+                (cellHolder.cell as ExploreTrendingCell).configure(exploreVM.featuredItems)
             }
 
             is ExploreConnectedCell -> {
@@ -423,7 +425,7 @@ class ExploreVC(context: Context) :
         val categories = exploreVM.showingExploreCategories
         if (categories == null) {
             if ((emptyView?.alpha ?: 0f) > 0) emptyView?.fadeOut()
-        } else if (categories.isEmpty()) {
+        } else if (categories.isEmpty() && exploreVM.featuredItems.isEmpty()) {
             // switch from loading view to wallet created view
             if (emptyView == null) {
                 val emptyView =

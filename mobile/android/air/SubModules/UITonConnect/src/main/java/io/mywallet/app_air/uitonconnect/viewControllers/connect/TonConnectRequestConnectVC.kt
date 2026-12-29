@@ -62,7 +62,8 @@ import kotlinx.coroutines.launch
 class TonConnectRequestConnectVC(
     context: Context,
     private var update: ApiUpdate.ApiUpdateDappConnect? = null
-) : WViewController(context) {
+) : WViewController(context),
+    WalletCore.EventObserver {
     @Suppress("PropertyName")
     override val TAG = "TonConnectRequestConnect"
 
@@ -91,6 +92,16 @@ class TonConnectRequestConnectVC(
         visibility = View.GONE
         text = LocaleController.getString("No matching chains")
         gravity = Gravity.CENTER
+    }
+
+    private val offlineLabel = WLabel(context).apply {
+        setStyle(14f)
+        setTextColor(WColor.Error)
+        gravity = Gravity.CENTER
+        text = LocaleController.getString(
+            "No internet connection. Please check your connection and try again."
+        )
+        visibility = View.GONE
     }
 
     private val buttonView: WButton = WButton(context, WButton.Type.PRIMARY).apply {
@@ -144,6 +155,18 @@ class TonConnectRequestConnectVC(
     private val bottomContainer = LinearLayout(context).apply {
         id = View.generateViewId()
         orientation = LinearLayout.VERTICAL
+        addView(
+            offlineLabel,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                leftMargin = 20.dp
+                topMargin = 12.dp
+                rightMargin = 20.dp
+                bottomMargin = 4.dp
+            }
+        )
         addView(
             buttonView,
             LinearLayout.LayoutParams(
@@ -260,8 +283,31 @@ class TonConnectRequestConnectVC(
             }
         }
 
+        WalletCore.registerObserver(this)
+        updateOffline(!WalletCore.isConnected())
+
         updateTheme()
         insetsUpdated()
+    }
+
+    override fun onWalletEvent(walletEvent: WalletEvent) {
+        when (walletEvent) {
+            WalletEvent.NetworkConnected -> updateOffline(false)
+            WalletEvent.NetworkDisconnected -> updateOffline(true)
+            else -> {}
+        }
+    }
+
+    private var isOffline = false
+    private fun updateOffline(isOffline: Boolean) {
+        if (this.isOffline == isOffline) return
+        this.isOffline = isOffline
+        offlineLabel.isVisible = isOffline
+        updateButtonState()
+        insetsUpdated()
+        bottomContainer.post {
+            navigationController?.onBottomSheetHeightChanged()
+        }
     }
 
     override fun updateTheme() {
@@ -272,6 +318,8 @@ class TonConnectRequestConnectVC(
             0f,
             true
         )
+        // The content scrolls under the message and the button
+        bottomContainer.setBackgroundColor(WColor.SecondaryBackground.color)
         warningView.setTextColor(WColor.Orange.color)
     }
 
@@ -547,6 +595,7 @@ class TonConnectRequestConnectVC(
 
     override fun onDestroy() {
         super.onDestroy()
+        WalletCore.unregisterObserver(this)
 
         if (!isConfirmed) connectReject()
     }
@@ -555,6 +604,7 @@ class TonConnectRequestConnectVC(
         this.update = update
         normalizeSelectedAccount()
         requestView.configure(update.dapp, update.needsNewMultichainWallet)
+        updateOffline(!WalletCore.isConnected())
         updateButtonState()
         updateHeaderView()
         updateAccountView()
@@ -615,7 +665,8 @@ class TonConnectRequestConnectVC(
             return
         }
 
-        val isEnabled = isSelectedWalletConnectable()
+        // The SDK approves the session after the sheet closes, so offline the sheet would close as if connected
+        val isEnabled = !isOffline && isSelectedWalletConnectable()
         buttonView.isEnabled = isEnabled
         buttonView.alpha = if (isEnabled) 1.0f else 0.5f
 

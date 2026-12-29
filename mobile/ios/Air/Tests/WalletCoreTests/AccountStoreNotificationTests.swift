@@ -11,7 +11,7 @@ struct AccountStoreNotificationTests {
         #expect(settings.isEnabled(.incomingTransfers, for: "0-mainnet"))
         #expect(settings.isEnabled(.stakingRewards, for: "0-mainnet"))
         #expect(settings.areSupportRepliesEnabled != false)
-        #expect(settings.isMarketingEnabled != true)
+        #expect(settings.isMarketingEnabled == nil)
         #expect(settings.pausedAccounts == nil)
     }
 

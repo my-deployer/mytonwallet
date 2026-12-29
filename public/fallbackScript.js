@@ -34,7 +34,10 @@ function checkAppRendered() {
   messageEl.className = 'browser-update-message';
 
   var text = 'It looks like your browser is outdated. \nTry to update it.';
-  if (window.navigator.userAgent.includes('Android')) {
+  // Match `IS_ELECTRON_ENGINE` even when the preload script fails
+  if (window.electron || /\bElectron\//.test(navigator.userAgent)) {
+    text = 'The app is taking too long to load. \nPlease restart the app.';
+  } else if (window.navigator.userAgent.includes('Android')) {
     text = 'It looks like your browser is outdated. \nPlease update Google Chrome and Android WebView apps.';
   }
   messageEl.textContent = text;
