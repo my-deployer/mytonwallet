@@ -97,7 +97,7 @@ internal class YearRecapPeakArtwork(
 
     override fun makeFrame(moment: GlassMoment, board: GlassBoard): GlassFrame {
         val frame = GlassFrame()
-        frame.addBackdrop(moment, board.screen)
+        frame.addBackdrop(moment, board)
         addDawn(frame, moment)
         val pose = getPose(moment, moment.spring(0.1))
         frame.add(GlassBody(mountain.ice, pose, ICE, GlassSurface.ICE, restScale = SCENE.scale))
@@ -121,20 +121,17 @@ internal class YearRecapPeakArtwork(
         val linePose = getLinePose(pose)
         addLine(frame, moment, linePose)
         addBurst(frame, moment, linePose)
-        frame.addSnowfall(moment, board.screen)
+        frame.addSnowfall(moment, board)
 
         counter.addTo(frame, moment, board)
         return frame
     }
 
-    /**
-     * Where the mountain is when it has grown to [scale]: its foot stays in place as it grows and turns, by itself and
-     * by a finger.
-     */
+    /** Where the mountain is when it has grown to [scale]: its foot stays in place as it grows and turns. */
     private fun getPose(moment: GlassMoment, scale: Float): GlassPose {
         val pose = GlassPose(
-            yaw = MOUNTAIN_YAW + MOUNTAIN_SWING * moment.sway(9.0) + moment.turn.x,
-            pitch = MOUNTAIN_PITCH + moment.turn.y,
+            yaw = MOUNTAIN_YAW + MOUNTAIN_SWING * moment.sway(9.0) + moment.turn,
+            pitch = MOUNTAIN_PITCH,
             scale = scale
         )
         return SCENE.placing(pose.copy(position = FOOT - pose.point(FOOT)))

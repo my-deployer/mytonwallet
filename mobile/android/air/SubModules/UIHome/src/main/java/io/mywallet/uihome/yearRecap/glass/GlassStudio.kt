@@ -226,7 +226,7 @@ internal class GlassStudio(context: Context, makeFonts: () -> GlassFonts) {
         private val onFail: () -> Unit
     ) {
         private inner class Request(
-            val work: Work,
+            val work: Work?,
             val moment: GlassMoment,
             val board: GlassBoard,
             val contentAlpha: Float
@@ -239,7 +239,8 @@ internal class GlassStudio(context: Context, makeFonts: () -> GlassFonts) {
         private var surfaceHeight = 0
         private var hasDrawn = false
 
-        fun draw(work: Work, moment: GlassMoment, board: GlassBoard, contentAlpha: Float) {
+        /** Without [work] it shows the sky alone. */
+        fun draw(work: Work?, moment: GlassMoment, board: GlassBoard, contentAlpha: Float) {
             val previous = request.getAndSet(Request(work, moment, board, contentAlpha))
             if (previous == null) drawHandler.post(::drawNext)
         }
@@ -267,7 +268,8 @@ internal class GlassStudio(context: Context, makeFonts: () -> GlassFonts) {
                 val start = SystemClock.elapsedRealtimeNanos()
                 prepareSurface(egl)
                 egl.makeCurrent(surface)
-                val frame = request.work.artwork.makeFrame(request.moment, request.board)
+                val frame = request.work?.artwork?.makeFrame(request.moment, request.board)
+                    ?: makeSkyFrame(request.moment, request.board)
                 renderer.draw(
                     frame,
                     request.board.getStage(request.contentAlpha),

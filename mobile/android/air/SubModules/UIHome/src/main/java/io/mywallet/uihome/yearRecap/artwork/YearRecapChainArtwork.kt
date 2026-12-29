@@ -21,7 +21,7 @@ import io.mywallet.uihome.yearRecap.glass.Vec2
 import io.mywallet.uihome.yearRecap.glass.Vec3
 import io.mywallet.uihome.yearRecap.glass.addBackdrop
 import io.mywallet.uihome.yearRecap.glass.addSnowfall
-import io.mywallet.uihome.yearRecap.glass.addTurnable
+import io.mywallet.uihome.yearRecap.glass.addTurning
 import io.mywallet.uihome.yearRecap.glass.ball
 import io.mywallet.uihome.yearRecap.glass.coin
 import io.mywallet.uihome.yearRecap.glass.heap
@@ -219,8 +219,8 @@ internal class YearRecapChainArtwork(
 
     override fun makeFrame(moment: GlassMoment, board: GlassBoard): GlassFrame {
         val frame = GlassFrame()
-        frame.addBackdrop(moment, board.screen)
-        frame.addTurnable(GROUND, moment) { scene ->
+        frame.addBackdrop(moment, board)
+        frame.addTurning(GROUND, moment) { scene ->
             val ground = GROUND.placing(GlassPose(scale = moment.spring(0.0)))
             scene.add(GlassBody(bank, ground, GlassTint.SNOW, GlassSurface.SNOW))
             val fall = min(1.0, moment.time / FALL_DURATION).toFloat()
@@ -241,7 +241,7 @@ internal class YearRecapChainArtwork(
             )
             addSplash(scene, landing)
         }
-        frame.addSnowfall(moment, board.screen)
+        frame.addSnowfall(moment, board)
         number.addTo(frame, moment, board)
         return frame
     }

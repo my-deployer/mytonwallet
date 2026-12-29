@@ -5,6 +5,7 @@ import {
   add2, clamp, dot2, getDistance2, getLength2, mix, mix2, mix3, scale2, smoothstep, subtract2,
 } from '../glass/math';
 import { createSurface } from '../glass/mesh';
+import { giveWay } from '../glass/slices';
 import { getSnowHeight } from '../glass/snowbank';
 import { SnowMap } from '../glass/snowMap';
 
@@ -117,17 +118,22 @@ export const BANK_PLACE: Vec3 = [0, -119, 38];
  * A mountain of ice with snow on its upper part, whose ridge follows `points`: two or more of the year's balances with
  * time and share of the highest balance from 0 to 1
  */
-export function createMountain(points: Vec2[]) {
+export async function createMountain(points: Vec2[]) {
   const ridge = createRidge(points);
   const line = createLine(ridge);
   const massif = new Massif(ridge);
   const faces = massif.createFaces();
+  await giveWay();
+  const ice = createSurface(faces);
+  await giveWay();
+  const snow = massif.createSnow(line.map(([x, y]) => [x, y + CREST_RISE]), faces);
+  await giveWay();
 
   return {
     /** Points at even steps along the ridge */
     line,
-    ice: createSurface(faces),
-    snow: massif.createSnow(line.map(([x, y]) => [x, y + CREST_RISE]), faces).createMesh(SNOW_THICKNESS, SNOW_ROUNDING),
+    ice,
+    snow: await snow.createMesh(SNOW_THICKNESS, SNOW_ROUNDING),
   };
 }
 

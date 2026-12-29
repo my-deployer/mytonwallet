@@ -14,9 +14,10 @@ import { createBall, createRevolution, smoothCurve } from '../glass/mesh';
 import { GlassCounter } from '../glass/numbers';
 import { createCoin } from '../glass/plates';
 import { createPose } from '../glass/pose';
+import { giveWay } from '../glass/slices';
 import { createHeap, createSnowbank } from '../glass/snowbank';
 import { SURFACES, TINTS } from '../glass/surfaces';
-import { addTurned } from '../glass/turntable';
+import { createTurnPose } from '../glass/turntable';
 import { createHanger } from './hanger';
 import { createSmallFir } from './smallFir';
 
@@ -118,17 +119,21 @@ const SPLASH_DURATION = 0.75;
  * The network a person has used the most: its coin in a snow globe, which falls into the snow and whirls up the snow
  * inside
  */
-export function createChainArtwork(typesetter: GlassTypesetter, { title, name, logo }: ChainOptions): GlassArtwork {
-  const bank = createSnowbank(BANK);
+export async function createChainArtwork(
+  typesetter: GlassTypesetter, { title, name, logo }: ChainOptions,
+): Promise<GlassArtwork> {
+  const bank = await createSnowbank(BANK);
   const base = createRevolution(smoothCurve(BASE_PROFILE, 6));
   const band = createRevolution(smoothCurve(BAND_PROFILE, 5));
+  await giveWay();
   const ball = createBallWall();
-  const floor = createSnowbank(FLOOR_SNOW, 180);
+  const floor = await createSnowbank(FLOOR_SNOW, 180);
   const coin = createCoin();
-  const coinSnow = createHeap(COIN_SNOW);
-  const fir = createSmallFir();
+  const coinSnow = await createHeap(COIN_SNOW);
+  const fir = await createSmallFir();
   const bauble = createBall();
-  const hanger = createHanger();
+  const hanger = await createHanger();
+  await giveWay();
   const rim = getEdgeTint(logo) ?? TINTS.blue;
   const label = new GlassCounter(typesetter, { title, value: 0, format: () => name });
 
@@ -207,7 +212,7 @@ export function createChainArtwork(typesetter: GlassTypesetter, { title, name, l
         mesh: ball, pose: middle, tint: TINTS.clear, surface: SURFACES.clear, noShadow: true,
       });
       addSplash(scene, landing);
-      addTurned(frame, scene, moment.turn, GROUND);
+      frame.addScene(scene, createTurnPose(GROUND, moment.turn));
       addSnowfall(frame, moment, board.screen);
       label.addTo(frame, moment, board);
 

@@ -7,7 +7,7 @@ private let CAP_PROFILE: [SIMD2<Float>] = [SIMD2(0, 0), SIMD2(0.7, 0), SIMD2(1, 
 private let CAP_FLUTES: Float = 12
 
 /// The brass cap and the eyelet that ornaments hang by
-@MainActor struct YearRecapHanger {
+struct YearRecapHanger {
     private let cap: GlassMesh
     private let eyelet: GlassMesh
 

@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import Metal
+@preconcurrency import Metal
 import simd
 
 /// How much a figure's edge is like a square's, from 2 for a round one up, and the edge from the front face to the back one: how
@@ -25,7 +25,7 @@ private let CONTINUOUS_CORNER: [[SIMD2<Float>]] = [
 ]
 
 /// A closed surface, wound counter-clockwise as seen from outside
-@MainActor final class GlassMesh {
+final class GlassMesh: Sendable {
     let vertices: MTLBuffer
     let indices: MTLBuffer
     let indexCount: Int

@@ -3,7 +3,7 @@ layout(std140) uniform Stage {
     vec4 screen;    // xy: the drawable's size; zw: the origin on it, y down
     vec4 camera;    // x: the eye's distance; z: the opacity of everything but the sky
     vec4 sky;       // x: the height of the light behind the artwork over the origin
-    vec4 copy;      // x: the top of the page's text on the screen, y down, or 0 without one
+    vec4 copy;      // x: the top of the page's text on the screen, y down, or 0 without one; y: how large the text is
     vec4 heaven[4]; // rgb: the sky's colors from the top of the screen to the bottom
     vec4 halo;      // rgb: the light behind the artwork
     vec4 lamps[8];  // Pairs. xyz: where a lamp is, w: how far it reaches; rgb: its color, a: its strength

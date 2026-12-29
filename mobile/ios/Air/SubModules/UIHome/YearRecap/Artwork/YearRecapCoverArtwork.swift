@@ -121,7 +121,7 @@ private let LOOPED_DIGIT = 0
     private let title: [GlassText]
 
     /// `year` has four digits
-    init?(renderer: GlassRenderer, year: String, title: String) {
+    nonisolated init?(renderer: GlassRenderer, year: String, title: String) {
         let device = renderer.device
         let digits = year.compactMap(\.wholeNumberValue).enumerated().compactMap { index, value -> (plate: GlassMesh, snow: GlassMesh)? in
             let isLoop = value == LOOPED_DIGIT, filled = filled(DIGIT_LINES[value], isLoop: isLoop)
@@ -151,14 +151,14 @@ private let LOOPED_DIGIT = 0
 
     func frame(at moment: GlassMoment, on board: GlassBoard) -> GlassFrame {
         var frame = GlassFrame()
-        frame.addBackdrop(at: moment, on: board.screen)
+        frame.addBackdrop(at: moment, on: board)
         FIREWORKS.add(to: &frame, at: moment)
         for index in GARLANDS.indices { addGarland(index, at: moment, on: board.screen, to: &frame) }
         for index in BAUBLES.indices { addBauble(index, at: moment, on: board.screen, to: &frame) }
         addStar(at: moment, on: board.screen, to: &frame)
         for index in digits.indices { frame.add(digit(index, at: moment)) }
         frame.addLargeText(title, on: board.numberLine, at: moment, scale: board.numberScale)
-        frame.addSnowfall(at: moment, on: board.screen)
+        frame.addSnowfall(at: moment, on: board)
         return frame
     }
 
@@ -177,7 +177,7 @@ private let LOOPED_DIGIT = 0
         var lights: [GlassLight] = []
         for bulbIndex in 0..<2 * bulbsAside {
             let seed = Double(bulbIndex)
-            let socket = GlassPose(point((Float(bulbIndex - bulbsAside) + 0.5) * BULB_SPACING), roll: 5 * moment.sway(3.4, phase: phase + seed * 0.29))
+            let socket = GlassPose(point((Float(bulbIndex - bulbsAside) + 0.5) * BULB_SPACING))
                 .placing(GlassPose(SIMD3(0, -SOCKET_LENGTH, 0)))
             let light = min(1, moment.spring(from: garland.start + 0.8 + 0.08 * seed)) * (0.86 + 0.14 * moment.sway(1.9, phase: phase + seed * 0.37))
             let heart = socket.point(SIMD3(0, -1.5 * BULB_RADIUS, 0))
@@ -225,7 +225,7 @@ private let LOOPED_DIGIT = 0
                       in frame: inout GlassFrame) -> GlassPose {
         let elapsed = moment.time - start
         let drop = (Float(screen.maxY) + DROP_MARGIN - place.y) * settling(elapsed, period: 1.5, damping: 4.8)
-        let swing = 5 * settling(elapsed, period: 1.9, damping: 1.1) + 2 * moment.sway(4.1 + 0.8 * start, phase: start)
+        let swing = 5 * settling(elapsed, period: 1.9, damping: 1.1)
         let knot = GlassPose(place + SIMD3(0, reach + STRING_LENGTH + drop, 0), roll: swing)
         frame.add(GlassLine(points: [knot.position, knot.point(SIMD3(0, -STRING_LENGTH, 0))], width: 1.2, glow: 0.15, startOpacity: 0))
         return knot.placing(GlassPose(SIMD3(0, -STRING_LENGTH - reach, 0)))
@@ -237,10 +237,10 @@ private let LOOPED_DIGIT = 0
     private func digit(_ index: Int, at moment: GlassMoment) -> [GlassBody] {
         let look = DIGITS[index], elapsed = moment.time - look.start, phase = 0.27 * Double(index), side: Float = look.place.x < 0 ? 1 : -1
         let shortage = settling(elapsed, period: 2.2, damping: 3.4), rise = DIGIT_RISE * shortage
-        let drift = SIMD3(1.5 * moment.sway(7.1, phase: phase + 0.2), 4 * moment.sway(4.4 + 0.35 * Double(index), phase: phase) - rise, 0)
+        let drift = SIMD3(0, 4 * moment.sway(4.4 + 0.35 * Double(index), phase: phase) - rise, 0)
         let pose = GlassPose(look.place + drift,
                              yaw: look.yaw + side * 70 * settling(elapsed, period: 2.4, damping: 2) + 5 * moment.sway(6.3, phase: phase),
-                             roll: look.roll + side * 9 * settling(elapsed, period: 2.6, damping: 1.4) + 1.5 * moment.sway(5.2, phase: phase + 0.4),
+                             roll: look.roll + side * 9 * settling(elapsed, period: 2.6, damping: 1.4),
                              scale: DIGIT_SCALE * (1 - shortage))
         return [GlassBody(mesh: digits[index].plate, pose: pose, tint: look.tint, surface: .enamel),
                 GlassBody(mesh: digits[index].snow, pose: pose, tint: .snow, surface: .snow)]
@@ -248,7 +248,7 @@ private let LOOPED_DIGIT = 0
 }
 
 /// The snow on a ball of radius 1: a cap whose round border hangs lower at some places
-@MainActor private func snowOnBall(device: MTLDevice) -> GlassMesh? {
+private func snowOnBall(device: MTLDevice) -> GlassMesh? {
     // Around the border from inside the ball, then over the top
     let section = (0...36).map { SIMD2(mix(-0.7, .pi / 2, t: Float($0) / 36), 0) }
     return GlassMesh.sculpture(section, segments: 72, device: device) { spot, angle in

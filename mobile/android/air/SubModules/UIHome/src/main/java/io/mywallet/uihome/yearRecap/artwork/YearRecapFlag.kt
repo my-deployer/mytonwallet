@@ -72,7 +72,7 @@ internal class YearRecapFlag(private val side: Float, logo: Bitmap?) {
 
     /** The pole stands on [foot]. */
     fun addTo(frame: GlassFrame, moment: GlassMoment, foot: Vec3, scale: Float) {
-        val pose = GlassPose(foot, roll = side * (1.5f * moment.sway(4.0) - 3), scale = scale)
+        val pose = GlassPose(foot, roll = -3 * side, scale = scale)
         frame.add(
             GlassBody(
                 pole,

@@ -4,7 +4,8 @@ import simd
 
 /// The artwork of a page. It is drawn on a board 402 pt wide and 540 pt tall, which the scene fits into the room above
 /// the page's text on any screen, so an artwork places its parts by the board alone. Only its large number stands by the text.
-@MainActor protocol GlassArtwork: AnyObject {
+/// Making one takes longer than a frame, so its `init` is for any thread.
+@MainActor protocol GlassArtwork: AnyObject, Sendable {
     func frame(at moment: GlassMoment, on board: GlassBoard) -> GlassFrame
     /// What the hand feels as the page goes on
     var taps: [GlassTap] { get }
@@ -33,8 +34,13 @@ let GLASS_BOARD = CGSize(width: 402, height: 540)
 let GLASS_NUMBER_GAP: CGFloat = 23
 /// How far the middle of a number's small title is over the number's top
 let GLASS_LABEL_GAP: Float = 42
+/// How much of the screen's height from its top the stars take. A star by the page's text would look like a speck there, as it stands still.
+private let STAR_REACH = 0.56
 /// How many of the flakes in the sky are near enough to see their arms
 private let FLAKE_COUNT = 15
+/// The screen on which the stars and the snow have the sizes given here. They grow with the screen alone, so that they are the same on
+/// pages whose artwork is of different sizes.
+private let SKY_SCREEN = CGSize(width: 457, height: 865)
 
 /// The board as large as it fits into the free area of a screen
 struct GlassBoard {
@@ -47,6 +53,10 @@ struct GlassBoard {
     /// How large the number and the page's titles are on the board, and how far the small one is from the number at the full size
     let numberScale: Float
     let labelGap: Float
+    /// The whole screen in points of the sky, y up from the middle of the screen, and points of the board in one of them
+    let sky: CGRect
+    let skyScale: Float
+    private let haloHeight: CGFloat
     private let copyTop: CGFloat?
 
     /// `area` is the room for the artwork on a screen of `size`, y down. The page's text starts under it where `hasCopy`.
@@ -59,11 +69,22 @@ struct GlassBoard {
         numberLine = Float((middle - area.maxY + numberGap * full) / scale)
         numberScale = Float(1 / share)
         self.labelGap = labelGap
+        let skyPoint = min(size.width / SKY_SCREEN.width, size.height / SKY_SCREEN.height)
+        sky = CGRect(x: -0.5 * size.width / skyPoint, y: -0.5 * size.height / skyPoint, width: size.width / skyPoint, height: size.height / skyPoint)
+        skyScale = Float(skyPoint / scale)
+        // The sky does not go up with the artwork, so that it is the same on every page
+        haloHeight = -lift / scale
         copyTop = hasCopy ? area.maxY / scale : nil
     }
 
+    /// Where on the board something `depth` near is seen at a `place` of the sky, which is one point of the screen on every page
+    func point(inSky place: SIMD2<Float>, depth: Float) -> SIMD3<Float> {
+        SIMD3((SIMD2(Float(screen.midX), Float(screen.midY)) + skyScale * place) * (1 - depth / EYE_DISTANCE), depth)
+    }
+
     func stage(contentAlpha: CGFloat = 1) -> GlassRenderer.Stage {
-        GlassRenderer.Stage(size: screen.size, origin: CGPoint(x: -screen.minX, y: screen.maxY), copyTop: copyTop, contentAlpha: contentAlpha)
+        GlassRenderer.Stage(size: screen.size, origin: CGPoint(x: -screen.minX, y: screen.maxY), haloHeight: haloHeight,
+                            copyTop: copyTop, copyScale: numberScale, contentAlpha: contentAlpha)
     }
 }
 
@@ -76,11 +97,31 @@ func settling(_ elapsed: TimeInterval, period: TimeInterval, damping: Double) ->
 /// How many seconds of a slow turn it sways by
 private let DRIFT_REACH = 2.0
 
+/// How far the artwork of a page turns to each side, in degrees, and in how many seconds it comes back.
+/// It passes its middle place at the end of the page.
+private let TURN: Float = 8
+private let TURN_PERIOD: TimeInterval = 6
+/// How long it takes to turn that far, as the artwork's entrance comes first
+private let TURN_GROWTH: Float = 2
+
 /// A moment of a page, in seconds from its start, and how far its movements have come by then
 struct GlassMoment {
     let time: TimeInterval
-    /// How far a finger has turned the artwork to the right and down, in degrees
-    var turn = SIMD2<Float>.zero
+    /// The time in the sky, which goes on from page to page
+    let skyTime: TimeInterval
+    /// How far the artwork has turned to the right, in degrees
+    private(set) var turn: Float = 0
+
+    init(time: TimeInterval, skyTime: TimeInterval? = nil) {
+        self.time = time
+        self.skyTime = skyTime ?? time
+    }
+
+    /// A moment of a page on the screen, where the artwork turns gently from side to side
+    init(turningAt time: TimeInterval, skyTime: TimeInterval) {
+        self.init(time: time, skyTime: skyTime)
+        turn = smoothstep(0, TURN_GROWTH, Float(time)) * sway(TURN_PERIOD) * TURN
+    }
 
     /// From 0 at `start` to 1 after `duration`, slowing down toward the end
     func progress(from start: TimeInterval, duration: TimeInterval) -> Float {
@@ -113,63 +154,73 @@ struct GlassMoment {
     }
 }
 
-/// What a finger tips up and down turns around this place
-private let TURN_MIDDLE = SIMD3<Float>(0, 40, 0)
+extension GlassMoment {
+    /// How far the artwork has turned, like a turntable that lies on `ground`
+    func turnPose(on ground: GlassPose) -> GlassPose {
+        var pose = GlassPose()
+        pose.rotation = ground.rotation * GlassPose(yaw: turn).rotation * ground.rotation.inverse
+        pose.position = ground.position - pose.point(ground.position)
+        return pose
+    }
+}
 
 extension GlassFrame {
-    /// Adds what a finger can turn, as one. To the sides it turns like a turntable that lies on `ground`.
-    mutating func addTurnable(on ground: GlassPose, at moment: GlassMoment, _ add: (inout GlassFrame) -> Void) {
-        var turnable = GlassFrame()
-        add(&turnable)
-        var spin = GlassPose(), tip = GlassPose(pitch: moment.turn.y)
-        spin.rotation = ground.rotation * GlassPose(yaw: moment.turn.x).rotation * ground.rotation.inverse
-        spin.position = ground.position - spin.point(ground.position)
-        tip.position = TURN_MIDDLE - tip.point(TURN_MIDDLE)
-        self.add(turnable, at: tip.placing(spin))
+    /// Adds what turns on `ground`, as one
+    mutating func addTurning(on ground: GlassPose, at moment: GlassMoment, _ add: (inout GlassFrame) -> Void) {
+        var artwork = GlassFrame()
+        add(&artwork)
+        self.add(artwork, at: moment.turnPose(on: ground))
+    }
+
+    /// What every page shows around its artwork, as it is until the artwork has been made
+    static func sky(at moment: GlassMoment, on board: GlassBoard) -> GlassFrame {
+        var frame = GlassFrame()
+        frame.addBackdrop(at: moment, on: board)
+        frame.addSnowfall(at: moment, on: board)
+        return frame
     }
 
     /// Stars and snow that falls slowly at three depths, behind the artwork
-    mutating func addBackdrop(at moment: GlassMoment, on screen: CGRect) {
-        let time = moment.time
-        func place(_ seed: Double, height: Double) -> SIMD3<Float> {
-            SIMD3(Float(screen.minX + GlassMoment.random(seed, 1) * screen.width),
-                  Float(screen.maxY - GlassMoment.random(seed, 2) * screen.height * height), -200)
-        }
-        var lights = (0..<20).map { index -> GlassLight in
-            let seed = Double(index), shine = Float(0.5 + 0.5 * sin(time * (0.8 + GlassMoment.random(seed, 3)) + seed * 2.4))
-            return GlassLight(.dot, at: place(seed, height: 0.72), size: Float(2.4 + 1.6 * GlassMoment.random(seed, 4)),
-                              opacity: 0.33 + 0.56 * shine)
+    mutating func addBackdrop(at moment: GlassMoment, on board: GlassBoard, starOpacity: Float = 1) {
+        let time = moment.skyTime, sky = board.sky, scale = board.skyScale
+        var lights = (0..<20).compactMap { index -> GlassLight? in
+            let seed = Double(index), height = 0.72 * GlassMoment.random(seed, 2)
+            guard height < STAR_REACH else { return nil }
+            let place = SIMD2(Float(sky.minX + GlassMoment.random(seed, 1) * sky.width), Float(sky.maxY - height * sky.height))
+            let shine = Float(0.5 + 0.5 * sin(time * (0.8 + GlassMoment.random(seed, 3)) + seed * 2.4))
+            return GlassLight(.dot, at: board.point(inSky: place, depth: -200), size: scale * Float(2.4 + 1.6 * GlassMoment.random(seed, 4)),
+                              opacity: starOpacity * (0.33 + 0.56 * shine))
         }
         for index in 0..<34 {
             let seed = Double(index) + 100, depth = Double(index % 3) / 2
-            lights.append(GlassLight(.dot, at: spot(ofFlake: seed, speed: 16 + 30 * depth, depth: -150, at: time, on: screen),
-                                     size: Float(4 + 5 * depth), opacity: Float(0.22 + 0.33 * depth)))
+            lights.append(GlassLight(.dot, at: spot(ofFlake: seed, speed: 16 + 30 * depth, depth: -150, at: time, on: board),
+                                     size: scale * Float(4 + 5 * depth), opacity: Float(0.22 + 0.33 * depth)))
         }
         lights += (0..<FLAKE_COUNT).map { index in
             let seed = Double(index) + 300, side: Double = index.isMultiple(of: 2) ? 1 : -1
-            let place = spot(ofFlake: seed, speed: 15 + 14 * GlassMoment.random(seed, 5), depth: -150, at: time, on: screen)
+            let place = spot(ofFlake: seed, speed: 15 + 14 * GlassMoment.random(seed, 5), depth: -150, at: time, on: board)
             let tumble = 2 * .pi * GlassMoment.random(seed, 8) + side * (0.9 + 1.1 * GlassMoment.random(seed, 9)) * time
-            return GlassLight(flakeAt: place, size: Float(11 + 8 * GlassMoment.random(seed, 4)), opacity: Float(0.62 + 0.30 * GlassMoment.random(seed, 6)),
-                              turn: Float(2 * .pi * GlassMoment.random(seed, 7) + side * 0.4 * time), tumble: Float(tumble),
-                              axis: Float(.pi * GlassMoment.random(seed, 10) + 0.15 * time))
+            return GlassLight(flakeAt: place, size: scale * Float(11 + 8 * GlassMoment.random(seed, 4)),
+                              opacity: Float(0.62 + 0.30 * GlassMoment.random(seed, 6)), turn: Float(2 * .pi * GlassMoment.random(seed, 7) + side * 0.4 * time),
+                              tumble: Float(tumble), axis: Float(.pi * GlassMoment.random(seed, 10) + 0.15 * time))
         }
         add(lights)
     }
 
     /// A few large flakes out of focus, falling close to the viewer in front of the artwork
-    mutating func addSnowfall(at moment: GlassMoment, on screen: CGRect) {
+    mutating func addSnowfall(at moment: GlassMoment, on board: GlassBoard) {
         add((0..<7).map { index in
             let seed = Double(index) + 200
-            let place = spot(ofFlake: seed, speed: 62 + 26 * GlassMoment.random(seed, 5), depth: 160, at: moment.time, on: screen)
-            return GlassLight(.dot, at: place, size: Float(8 + 6 * GlassMoment.random(seed, 4)), opacity: 0.55)
+            let place = spot(ofFlake: seed, speed: 62 + 26 * GlassMoment.random(seed, 5), depth: 160, at: moment.skyTime, on: board)
+            return GlassLight(.dot, at: place, size: board.skyScale * Float(8 + 6 * GlassMoment.random(seed, 4)), opacity: 0.55)
         })
     }
 
-    private func spot(ofFlake seed: Double, speed: Double, depth: Float, at time: TimeInterval, on screen: CGRect) -> SIMD3<Float> {
-        let travel = screen.height + 60
+    private func spot(ofFlake seed: Double, speed: Double, depth: Float, at time: TimeInterval, on board: GlassBoard) -> SIMD3<Float> {
+        let sky = board.sky, travel = sky.height + 60
         let fall = (GlassMoment.random(seed, 1) * travel + time * speed).truncatingRemainder(dividingBy: travel)
         let drift = 14 * sin(time * (0.4 + 0.5 * GlassMoment.random(seed, 3)) + seed)
-        let x = screen.minX + GlassMoment.random(seed, 2) * screen.width + drift
-        return SIMD3(Float(x), Float(screen.maxY + 30 - fall), depth)
+        let x = sky.minX + GlassMoment.random(seed, 2) * sky.width + drift
+        return board.point(inSky: SIMD2(Float(x), Float(sky.maxY + 30 - fall)), depth: depth)
     }
 }

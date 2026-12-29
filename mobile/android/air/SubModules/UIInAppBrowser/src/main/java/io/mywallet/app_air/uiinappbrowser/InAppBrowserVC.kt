@@ -918,7 +918,7 @@ class InAppBrowserVC(context: Context, val config: InAppBrowserConfig) :
             webViewClient = WebViewClient()
             webChromeClient = null
             setDownloadListener(null)
-            injectedInterface?.uninstall()
+            injectedInterface?.close()
             removeJavascriptInterface(THEME_BRIDGE_INTERFACE)
             clearHistory()
             (parent as? ViewGroup)?.removeView(this)

@@ -6,7 +6,7 @@ import simd
 /// The snow that both candles stand in
 private let GROUND = GlassPose(SIMD3(0, -101, 0), pitch: 11)
 /// Each candle has a hill of its own with two swells in front, and one in the back joins the hills
-@MainActor private let BANK = GlassSnowbank(swells: [
+private let BANK = GlassSnowbank(swells: [
     (SIMD2(-90, -6), SIMD2(82, 82), 20), (SIMD2(92, -8), SIMD2(80, 80), 20), (SIMD2(5, -16), SIMD2(62, 72), 24),
     (SIMD2(-130, 34), SIMD2(52, 54), 19), (SIMD2(-64, 52), SIMD2(60, 50), 20.5), (SIMD2(60, 44), SIMD2(46, 47), 18), (SIMD2(121, 38), SIMD2(59, 56), 21),
 ])
@@ -86,10 +86,10 @@ private let FLAME_START: TimeInterval = 0.35
     /// What the numbers and the titles still have room at, the same for both of each, so that they stand as pairs
     private let largestNumberScale: Float
     private let largestTitleScale: Float
-    private let format: (Int) -> String
+    private let format: @Sendable (Int) -> String
     let taps: [GlassTap]
 
-    init?(renderer: GlassRenderer, sent: Int, received: Int, sentTitle: String, receivedTitle: String, format: @escaping (Int) -> String) {
+    nonisolated init?(renderer: GlassRenderer, sent: Int, received: Int, sentTitle: String, receivedTitle: String, format: @escaping @Sendable (Int) -> String) {
         let device = renderer.device
         guard let bank = BANK.mesh(device: device),
               let wax = Self.makeWax(device: device), let dish = Self.makeDish(device: device),
@@ -122,12 +122,12 @@ private let FLAME_START: TimeInterval = 0.35
 
     func frame(at moment: GlassMoment, on board: GlassBoard) -> GlassFrame {
         var frame = GlassFrame()
-        frame.addBackdrop(at: moment, on: board.screen)
-        frame.addTurnable(on: GROUND, at: moment) { frame in
+        frame.addBackdrop(at: moment, on: board)
+        frame.addTurning(on: GROUND, at: moment) { frame in
             frame.add(GlassBody(mesh: bank, pose: GROUND.placing(GlassPose(scale: moment.spring(from: BANK_START))), tint: .snow, surface: .snow))
             for candle in candles { add(candle, at: moment, to: &frame) }
         }
-        frame.addSnowfall(at: moment, on: board.screen)
+        frame.addSnowfall(at: moment, on: board)
         for candle in candles { addLabel(of: candle, at: moment, on: board, to: &frame) }
         return frame
     }
@@ -178,11 +178,13 @@ private let FLAME_START: TimeInterval = 0.35
 
     private func addFlame(of candle: Candle, from start: SIMD3<Float>, at moment: GlassMoment, to frame: inout GlassFrame) {
         let flicker = flicker(of: candle, at: moment), size = FLAME_SIZE * moment.spring(from: candle.start + FLAME_START) * (1 + 0.05 * flicker)
-        frame.add(GlassLight(.flame, at: start + SIMD3(0, 0.44 * size, 0) + FLAME_DEPTH, size: size, turn: 2.5 * flicker,
+        // It faces the viewer however far the candle has turned, so it stands straight over the wick
+        let rise = moment.turnPose(on: GROUND).rotation.inverse.act(SIMD3(0, 0.44 * size, 0) + FLAME_DEPTH)
+        frame.add(GlassLight(.flame, at: start + rise, size: size, turn: 2.5 * flicker,
                              time: Float(moment.time + 3 * candle.start)))
     }
 
-    private static func count(to value: Int, _ progress: Double) -> Int { Int((Double(value) * progress).rounded()) }
+    nonisolated private static func count(to value: Int, _ progress: Double) -> Int { Int((Double(value) * progress).rounded()) }
 
     private func addLabel(of candle: Candle, at moment: GlassMoment, on board: GlassBoard, to frame: inout GlassFrame) {
         // There as the page opens, ahead of the candles
@@ -200,7 +202,7 @@ private let FLAME_START: TimeInterval = 0.35
 
     /// A candle of radius 1 with a melted rim, a shallow pool inside it and drips down its wall. It stretches under the drips,
     /// so they and the rim keep their shape at any height.
-    private static func makeWax(device: MTLDevice) -> GlassMesh? {
+    nonisolated private static func makeWax(device: MTLDevice) -> GlassMesh? {
         let wall = stride(from: Float(-0.12), to: 0.9, by: 0.14).map { SIMD2<Float>(1, $0) }
         let outline: [SIMD2<Float>] = [SIMD2(0, -CANDLE_FOOT), SIMD2(0.45, -CANDLE_FOOT), SIMD2(0.76, -0.40), SIMD2(0.93, -0.28)] + wall + [
             SIMD2(1, 0.95), SIMD2(0.96, 1.07), SIMD2(0.88, CANDLE_RIM), SIMD2(0.80, 1.11), SIMD2(0.735, 1.03), SIMD2(0.65, 0.97),
@@ -229,12 +231,12 @@ private let FLAME_START: TimeInterval = 0.35
     }
 
     /// A candlestick's dish with a thick rolled rim, in the candle's radii
-    private static func makeDish(device: MTLDevice) -> GlassMesh? {
+    nonisolated private static func makeDish(device: MTLDevice) -> GlassMesh? {
         GlassMesh.revolution(GlassMesh.smooth(DISH_OUTLINE, steps: 6), device: device)
     }
 
     /// A bent wick growing out of the pool, in points
-    private static func makeWick(device: MTLDevice) -> GlassMesh? {
+    nonisolated private static func makeWick(device: MTLDevice) -> GlassMesh? {
         let bend = [SIMD3<Float>(0, -4, 0), SIMD3(0.4, 4, 0), SIMD3(-0.4, 11, 0), SIMD3(1.6, WICK_LENGTH, 0)]
         return GlassMesh.tube(GlassMesh.smooth(bend, steps: 6), radius: WICK_RADIUS, sides: 16, device: device)
     }

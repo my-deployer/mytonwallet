@@ -19,10 +19,6 @@ internal data class Vec2(val x: Float, val y: Float) {
     operator fun div(divisor: Float) = Vec2(x / divisor, y / divisor)
     operator fun div(other: Vec2) = Vec2(x / other.x, y / other.y)
     operator fun unaryMinus() = Vec2(-x, -y)
-
-    companion object {
-        val ZERO = Vec2(0f, 0f)
-    }
 }
 
 internal data class Vec3(val x: Float, val y: Float, val z: Float) {

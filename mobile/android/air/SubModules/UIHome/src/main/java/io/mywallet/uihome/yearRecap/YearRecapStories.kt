@@ -75,7 +75,7 @@ internal object YearRecapStories {
             window,
             pages,
             backgroundColors = intArrayOf(BACKGROUND_COLOR, BACKGROUND_COLOR),
-            turnsByButtonsOnly = true,
+            turnsByTime = false,
             actionGap = ACTION_GAP,
             sceneBoard = SizeF(GlassBoard.WIDTH, GlassBoard.HEIGHT)
         ).apply {
@@ -103,6 +103,7 @@ private class YearRecapPages(
     private val getToken: (tokenId: String) -> MToken?
 ) {
     private val images = YearRecapImages
+    private val skyClock = YearRecapSkyClock()
     private val titles = YearRecapTitles(recap)
     private val pages = ArrayList<StoryPage>()
     private val pictures = ArrayList<YearRecapPicture>()
@@ -182,6 +183,7 @@ private class YearRecapPages(
                 YearRecapSceneView(
                     it,
                     studio,
+                    skyClock,
                     makeArtwork,
                     value,
                     layout,
@@ -387,6 +389,7 @@ private class YearRecapPages(
                 YearRecapSceneView(
                     it,
                     studio,
+                    skyClock,
                     makeArtwork,
                     spokenSummary,
                     YearRecapSceneView.Layout(),

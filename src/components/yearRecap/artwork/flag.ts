@@ -4,10 +4,10 @@ import type { Vec3 } from '../glass/math';
 import type { GlassMesh } from '../glass/mesh';
 import type { GlassTint } from '../glass/surfaces';
 
-import { pause } from '../../../util/schedulers';
 import { scale3, smoothstep } from '../glass/math';
 import { createBall, createCylinder, createSheet } from '../glass/mesh';
 import { createPose } from '../glass/pose';
+import { giveWay } from '../glass/slices';
 import { SURFACES, TINTS } from '../glass/surfaces';
 
 const POLE_HEIGHT = 92;
@@ -53,14 +53,14 @@ export function createFlag(side: 1 | -1, logo?: GlassPicture) {
     /** Makes the shapes of the cloth ahead of the wave */
     async load() {
       for (let step = 0; step < WAVE_STEPS; step++) {
-        await pause(0);
+        await giveWay();
         getCloth(step);
       }
     },
 
     /** The flag stands on `foot` */
     addTo(frame: GlassFrame, moment: GlassMoment, foot: Vec3, scale: number) {
-      const pose = createPose(foot, { roll: side * (1.5 * moment.sway(4) - 3), scale });
+      const pose = createPose(foot, { roll: -3 * side, scale });
       const step = Math.floor(Math.max(0, moment.time) / WAVE_PERIOD * WAVE_STEPS) % WAVE_STEPS;
       // Its edge is inside the pole all the way down
       const hoist = createPose([side * 1.5, POLE_HEIGHT - 6 - CLOTH_HEIGHT / 2, 0], { yaw: -14 * side });

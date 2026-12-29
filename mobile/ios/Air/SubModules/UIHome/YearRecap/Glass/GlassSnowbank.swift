@@ -19,7 +19,7 @@ private let FOLD_SOFTNESS: Float = 4
 private let LINE_SHARE: Float = 0.62
 
 /// A thick pillow of fresh snow: a few large swells that have grown into one another, with a full round border
-@MainActor struct GlassSnowbank {
+struct GlassSnowbank {
     /// Where the middle of a swell is on the ground, x and z, how far it goes to the sides and to the viewer, and how high it is
     /// over the widest place of the snow
     typealias Swell = (place: SIMD2<Float>, reach: SIMD2<Float>, height: Float)

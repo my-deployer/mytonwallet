@@ -49,7 +49,7 @@ void main() {
     // Lights melt above the page's text, where they would read as dots of it,
     // and flakes with arms already do above its large number
     float room = v_shape.x > 4.5 ? 120.0 : 6.0;
-    float fade = stage.copy.x > 0.0 ? saturate((stage.copy.x - room - v_screenY) / 70.0) : 1.0;
+    float fade = stage.copy.x > 0.0 ? saturate(((stage.copy.x - v_screenY) / stage.copy.y - room) / 70.0) : 1.0;
     float opacity = v_color.a * stage.camera.z * fade;
     // The bloom adds its light, and the shape covers what is behind it
     o_color = vec4((color * amount + color * bloom * (1.0 - amount)) * opacity, amount * opacity);

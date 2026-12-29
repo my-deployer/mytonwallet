@@ -155,7 +155,7 @@ class WalletConnectPayDataCollectionVC(
     }
 
     private fun handleMessage(data: String) {
-        if (finished) return
+        if (finished || isDestroyed) return
         val json = runCatching { JSONObject(data) }.getOrNull() ?: return
         when (json.optString("type")) {
             "IC_COMPLETE" -> {
@@ -228,7 +228,7 @@ class WalletConnectPayDataCollectionVC(
 
     override fun onDestroy() {
         super.onDestroy()
-        if (usesWebMessageListener) WebViewCompat.removeWebMessageListener(webView, JS_INTERFACE)
+        // The listener is not removed: see `TonConnectInjectedInterface.close`
         webView.destroy()
         if (!finished) onClosed()
     }

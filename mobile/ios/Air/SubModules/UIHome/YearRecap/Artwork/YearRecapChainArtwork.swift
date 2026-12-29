@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import Metal
+@preconcurrency import Metal
 import simd
 
 /// How far above the screen the globe falls from
@@ -12,7 +12,7 @@ private let LANDING_STRENGTH: Float = 0.8
 /// The middle of the snow, which the viewer looks at from a little above
 private let GROUND = GlassPose(SIMD3(0, -89, 0), pitch: 11)
 /// The globe presses down the first swell, and the others lie around it from the left to the right
-@MainActor private let BANK = GlassSnowbank(depth: 4, swells: [
+private let BANK = GlassSnowbank(depth: 4, swells: [
     (SIMD2(0, 0), SIMD2(122, 124), 15.5), (SIMD2(-112, -44), SIMD2(62, 50), 27), (SIMD2(-131, 34), SIMD2(49, 56), 18),
     (SIMD2(-66, 83), SIMD2(66, 46), 17.5), (SIMD2(34, 90), SIMD2(58, 41), 17), (SIMD2(118, 54), SIMD2(57, 52), 19), (SIMD2(127, -18), SIMD2(48, 56), 22),
 ])
@@ -42,7 +42,7 @@ private let BALL_FOOT: Float = 102
 private let FLOOR: Float = -66
 private let FLOOR_BORDER: Float = -92
 /// The first swell fills the ball up to the glass, and the coin stands in the second one
-@MainActor private let FLOOR_SNOW = GlassSnowbank(swells: [
+private let FLOOR_SNOW = GlassSnowbank(swells: [
     (SIMD2(0, 0), SIMD2(97, 97), 19), (SIMD2(8, 16), SIMD2(64, 58), 30), (SIMD2(-44, 24), SIMD2(46, 48), 25),
     (SIMD2(55, 28), SIMD2(36, 42), 22.5),
 ])
@@ -50,7 +50,7 @@ private let FLOOR_BORDER: Float = -92
 private let COIN_RADIUS: Float = 87
 private let COIN_PLACE = SIMD3<Float>(0, 14, 6)
 /// The snow on the coin
-@MainActor private let SNOW = GlassSnowbank(depth: -3, swells: [
+private let SNOW = GlassSnowbank(depth: -3, swells: [
     (SIMD2(2, 0), SIMD2(54, 21), 10), (SIMD2(17, 1), SIMD2(44, 22), 16.5), (SIMD2(-47, 0), SIMD2(33, 19), 12.5), (SIMD2(58, 0), SIMD2(25, 17.5), 10.5),
 ])
 
@@ -84,12 +84,12 @@ private let SPLASH_DURATION = 0.75
     private let fir: YearRecapSmallFir
     private let bauble: GlassMesh
     private let hanger: YearRecapHanger
-    private let picture: MTLTexture
+    nonisolated(unsafe) private let picture: MTLTexture
     private let rim: GlassTint
     private let number: GlassCounter
 
     /// `title` is over the `name` of the network, and `logo` covers both faces of its coin
-    init?(renderer: GlassRenderer, title: String, name: String, logo: CGImage) {
+    nonisolated init?(renderer: GlassRenderer, title: String, name: String, logo: CGImage) {
         let device = renderer.device
         guard let bank = BANK.mesh(device: device),
               let base = GlassMesh.revolution(GlassMesh.smooth(BASE_PROFILE, steps: 6), device: device),
@@ -117,8 +117,8 @@ private let SPLASH_DURATION = 0.75
 
     func frame(at moment: GlassMoment, on board: GlassBoard) -> GlassFrame {
         var frame = GlassFrame()
-        frame.addBackdrop(at: moment, on: board.screen)
-        frame.addTurnable(on: GROUND, at: moment) { frame in
+        frame.addBackdrop(at: moment, on: board)
+        frame.addTurning(on: GROUND, at: moment) { frame in
             let ground = GROUND.placing(GlassPose(scale: moment.spring(from: 0)))
             frame.add(GlassBody(mesh: bank, pose: ground, tint: .snow, surface: .snow))
             let fall = Float(min(1, moment.time / FALL_DURATION)), landing = moment.time - FALL_DURATION
@@ -135,7 +135,7 @@ private let SPLASH_DURATION = 0.75
             frame.add(GlassBody(mesh: ball, pose: middle, tint: .clear, surface: .clear, castsShadow: false))
             addSplash(at: landing, to: &frame)
         }
-        frame.addSnowfall(at: moment, on: board.screen)
+        frame.addSnowfall(at: moment, on: board)
         number.add(to: &frame, at: moment, on: board)
         return frame
     }
@@ -208,7 +208,7 @@ private let SPLASH_DURATION = 0.75
 }
 
 /// The ball around its middle, open where it goes into the base
-@MainActor private func ballWall(device: MTLDevice) -> GlassMesh? {
+private func ballWall(device: MTLDevice) -> GlassMesh? {
     let start = asin(BALL_FOOT / BALL_RADIUS), steps = 60
     return GlassMesh.revolution((0...steps).map { step in
         let angle = mix(-start, .pi / 2, t: Float(step) / Float(steps))

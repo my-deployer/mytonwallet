@@ -4,6 +4,7 @@ import {
   clamp, getLength3, mix, mix2, scale3, smoothstep,
 } from './math';
 import { MeshBuilder } from './mesh';
+import { giveWay } from './slices';
 
 /**
  * How high over the smoothed shape of the body the border of the snow is, and which share of the snow's thickness an
@@ -91,17 +92,20 @@ export class SnowMap {
   }
 
   /** The snow, `thickness` thick from `rounding` inside its border on, and with a round border */
-  createMesh(thickness: number, rounding: number) {
+  async createMesh(thickness: number, rounding: number) {
     // The square of a quarter circle has an even slope at the border and none at the top
     const squares = this.smooth(this.insides.map((inside) => {
       const share = Math.min(1, inside / rounding);
 
       return share > 0 ? share * (2 - share) : Math.max(-1, 2 * share);
     }), 1);
+    await giveWay();
     const smoothGround = this.smooth(this.ground, 4);
+    await giveWay();
     const bed = this.smooth(this.widen(smoothGround.map((smooth, index) => (
       Math.max(smooth + LIFT, this.ground[index] + 1 - EDGE_SHARE * thickness * Math.max(0, squares[index]))
     )), 2), 1);
+    await giveWay();
     const openness = this.smooth(this.smooth(bed, 4).map((smooth, index) => (
       mix(1, SHADE_OPENNESS, smoothstep(0, DEEPEST_HOLLOW, smooth - bed[index]))
     )), 2);
@@ -169,10 +173,11 @@ class SnowCutter {
 
   constructor(private readonly map: SnowMap, private readonly shape: SnowShape) {}
 
-  cut() {
+  async cut() {
     const { columns, rows } = this.map;
     const { squares } = this.shape;
     for (let row = 1; row < rows - 2; row++) {
+      await giveWay();
       for (let column = 1; column < columns - 2; column++) {
         const a = row * columns + column;
         const b = a + 1;

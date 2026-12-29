@@ -145,6 +145,9 @@ describe('with the approved account in a lookup table', () => {
 
 it.each([
   ['leaves a delegate on a token account', approve],
+  ['leaves a delegate on a token account through a batch', instruction(
+    TOKEN_PROGRAM, [USER_OTHER_ACCOUNT, STRANGER, USER], [255, 3, approve.data!.length, ...approve.data!],
+  )],
   ['gives a token account to another owner', instruction(TOKEN_PROGRAM, [USER_OTHER_ACCOUNT, USER], [
     6, 2, 1, ...getAddressEncoder().encode(STRANGER),
   ])],

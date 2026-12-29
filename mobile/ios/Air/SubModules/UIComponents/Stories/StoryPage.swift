@@ -61,6 +61,10 @@ public struct StoryPage {
 /// A page's artwork drawn natively. The stories show it at their own progress on every frame, so it pauses with them,
 /// starts over whenever its page is shown again and holds its last frame when motion is reduced.
 @MainActor public protocol StoryScene: UIView {
+    /// Whether the scene has what it draws its artwork with. Its page waits at its start until then, for a short time at most.
+    var isReady: Bool { get }
+    /// Whether the pages next to it have the same background, which then stays as it is while one page gives way to another
+    var sharesBackground: Bool { get }
     /// Shows the scene `time` seconds into its page
     func show(at time: TimeInterval)
     /// The free space between the close button and the copy, in the scene's coordinates
@@ -77,9 +81,6 @@ public struct StoryPage {
     /// Set by the stories, and called by a scene whose page's text follows what the person sets in it, with the text
     /// to show in place of the page's body until the page is left
     var onBodyChange: ((String) -> Void)? { get set }
-    /// Follows a finger dragged across the page any way but down, which closes the stories. Only in stories whose pages turn by buttons
-    /// alone, and not while motion is reduced.
-    func panned(_ gesture: UIPanGestureRecognizer)
     /// How much of the scene shows over its own background, from 0 to 1: everything it draws on it, which the stories
     /// fade out as they close into their source and in as they open out of it, while the background stays
     var contentAlpha: CGFloat { get set }
@@ -122,6 +123,10 @@ public struct StoryPartCompanion {
 }
 
 public extension StoryScene {
+    var isReady: Bool { true }
+
+    var sharesBackground: Bool { false }
+
     func handOff(from previous: any StoryScene) -> Bool { false }
 
     func storyPart(_ name: StoryPartName) -> UIView? { nil }
@@ -133,8 +138,6 @@ public extension StoryScene {
     func storyPartCompanions(_ name: StoryPartName) -> [StoryPartCompanion] { [] }
 
     func skipEntrance() {}
-
-    func panned(_ gesture: UIPanGestureRecognizer) {}
 
     var onHold: ((Bool) -> Void)? {
         get { nil }

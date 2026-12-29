@@ -36,7 +36,7 @@ private let STAR_STEEPNESS: Float = 0.15
 
 /// Thick snow on one upper side of a plate that faces the viewer: a few swells in a row that have grown into one another, with a full
 /// round border that bulges over both faces of the plate
-@MainActor struct GlassSnowcap {
+struct GlassSnowcap {
     /// A point of the plate's border and the way out of the plate there
     private typealias Spot = (point: SIMD2<Float>, outward: SIMD2<Float>)
     /// Where the middle of a swell is on the way along the edge, how far it goes to both sides and how high it is, how low it hangs

@@ -95,8 +95,6 @@ type GlassItem = { kind: 'body'; body: GlassBody } | { kind: 'figures'; figures:
  */
 export class GlassFrame {
   readonly items: GlassItem[] = [];
-  /** How far above the origin the light behind the artwork stands */
-  glowHeight = 0;
   /** Up to four of them light the bodies */
   readonly lamps: GlassLamp[] = [];
 
@@ -117,11 +115,9 @@ export class GlassFrame {
   }
 
   /** Adds what another frame holds, moved from its own space by `pose` */
-  addScene({ items, lamps }: GlassFrame, pose?: GlassPose) {
-    this.items.push(...(pose ? items.map((item) => moveItem(item, pose)) : items));
-    this.lamps.push(...(pose
-      ? lamps.map((lamp) => ({ ...lamp, position: pose.transform(lamp.position) }))
-      : lamps));
+  addScene({ items, lamps }: GlassFrame, pose: GlassPose) {
+    this.items.push(...items.map((item) => moveItem(item, pose)));
+    this.lamps.push(...lamps.map((lamp) => ({ ...lamp, position: pose.transform(lamp.position) })));
   }
 }
 

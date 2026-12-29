@@ -346,7 +346,11 @@ const TOKEN_CLOSE_ACCOUNT = 9;
 const TOKEN_FREEZE_ACCOUNT = 10;
 const TOKEN_APPROVE_CHECKED = 13;
 const TOKEN_MINT_TO_CHECKED = 14;
+const TOKEN_TRANSFER_FEE_EXTENSION = 26;
+const TOKEN_TRANSFER_CHECKED_WITH_FEE = 1;
 const TOKEN_WITHDRAW_EXCESS_LAMPORTS = 38;
+const TOKEN_UNWRAP_LAMPORTS = 45;
+const TOKEN_BATCH = 255;
 const TOKEN_AUTHORITY_TYPE_CLOSE_ACCOUNT = 3;
 const TOKEN_AUTHORITY_ACCOUNT_INDICES: Partial<Record<number, number>> = {
   [TOKEN_APPROVE]: 2,
@@ -357,13 +361,30 @@ const TOKEN_AUTHORITY_ACCOUNT_INDICES: Partial<Record<number, number>> = {
   [TOKEN_APPROVE_CHECKED]: 3,
   [TOKEN_MINT_TO_CHECKED]: 2,
   [TOKEN_WITHDRAW_EXCESS_LAMPORTS]: 2,
+  [TOKEN_UNWRAP_LAMPORTS]: 2,
 };
+// Transfers and burns, which balance changes show, and instructions that give away no control of an account
+const HARMLESS_TOKEN_DISCRIMINATORS = new Set([0, 1, 2, 3, 5, 8, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+const HARMLESS_TOKEN_TYPES = new Set([
+  'transfer', 'transferChecked', 'transferCheckedWithFee', 'burn', 'burnChecked', 'revoke', 'thawAccount',
+  'syncNative', 'getAccountDataSize', 'amountToUiAmount', 'uiAmountToAmount',
+  // Initializers only set up a new mint or account. Token metadata and group ones are left out: the mint authority
+  // signs them, and they can hand control to another address
+  'initializeMint', 'initializeMint2', 'initializeAccount', 'initializeAccount2', 'initializeAccount3',
+  'initializeMultisig', 'initializeMultisig2', 'initializeImmutableOwner', 'initializeNonTransferableMint',
+  'initializeMintCloseAuthority', 'initializePermanentDelegate', 'initializeTransferFeeConfig',
+  'initializeTransferHook', 'initializeMetadataPointer', 'initializeGroupPointer', 'initializeGroupMemberPointer',
+  'initializeDefaultAccountState', 'initializeInterestBearingConfig', 'initializeScaledUiAmountConfig',
+  'initializePausableConfig', 'initializePermissionedBurnConfig', 'initializeConfidentialTransferMint',
+  'initializeConfidentialTransferFeeConfig', 'initializeConfidentialMintBurnMint',
+]);
 const TOKEN_AUTHORITY_FIELDS = new Map<string, readonly string[]>([
   ['approve', ['owner', 'multisigOwner']],
   ['approveChecked', ['owner', 'multisigOwner']],
   ['setAuthority', ['authority', 'multisigAuthority']],
   ['closeAccount', ['owner', 'multisigOwner']],
   ['withdrawExcessLamports', ['authority', 'multisigAuthority']],
+  ['unwrapLamports', ['authority', 'multisigAuthority']],
   ['mintTo', ['mintAuthority', 'multisigMintAuthority']],
   ['mintToChecked', ['mintAuthority', 'multisigMintAuthority']],
   ['freezeAccount', ['freezeAuthority', 'multisigFreezeAuthority']],
@@ -389,21 +410,61 @@ const SYSTEM_INSTRUCTION_TYPES = [
   'upgradeNonce',
 ] as const;
 
+type TokenInstruction = { data: Uint8Array; accounts: (Address | undefined)[] };
+
+/** Splits a Token Program batch into its instructions. Returns `undefined` if the batch is malformed or nested. */
+function splitTokenBatch({ data, accounts }: TokenInstruction) {
+  const children: TokenInstruction[] = [];
+  let dataOffset = 1;
+  let accountOffset = 0;
+
+  while (dataOffset < data.length) {
+    const accountsEnd = accountOffset + data[dataOffset];
+    const dataStart = dataOffset + 2;
+    const dataEnd = dataStart + data[dataOffset + 1];
+    // A missing length makes `dataEnd` NaN, which fails the comparison
+    if (!(dataEnd > dataStart && dataEnd <= data.length) || accountsEnd > accounts.length
+      || data[dataStart] === TOKEN_BATCH) return undefined;
+
+    children.push({ data: data.slice(dataStart, dataEnd), accounts: accounts.slice(accountOffset, accountsEnd) });
+    dataOffset = dataEnd;
+    accountOffset = accountsEnd;
+  }
+
+  return children;
+}
+
+/** Top-level token instructions, those inside a batch included. A batch that cannot be split gives `undefined`. */
+function getTokenInstructions(rawTx: SolanaCompiledTransaction) {
+  return rawTx.instructions.flatMap(({ programAddressIndex, accountIndices, data }) => {
+    if (!SOLANA_PROGRAM_IDS.token.includes(rawTx.staticAccounts[programAddressIndex]) || !data?.length) return [];
+
+    const instruction: TokenInstruction = {
+      data: data as Uint8Array,
+      accounts: (accountIndices ?? []).map((index) => rawTx.staticAccounts[index]),
+    };
+    return data[0] === TOKEN_BATCH ? splitTokenBatch(instruction) ?? [undefined] : [instruction];
+  });
+}
+
+type ParsedTokenInstruction = { type?: string; info?: Record<string, unknown> };
+
+/** Splits a batch the RPC parsed. A batch without readable instructions gives `undefined`. */
+function getParsedTokenInstructions(parsed: ParsedTokenInstruction): (ParsedTokenInstruction | undefined)[] {
+  if (parsed.type !== 'batch') return [parsed];
+
+  return Array.isArray(parsed.info?.instructions) ? parsed.info.instructions : [undefined];
+}
+
 function getClosedTokenAccounts(
   rawTx: SolanaCompiledTransaction,
   innerInstructions: SolanaTransactionEmulationResult['innerInstructions'] | undefined,
 ) {
   const closedAccounts = new Set<string>();
 
-  rawTx.instructions.forEach((instruction) => {
-    const accountIndex = instruction.accountIndices?.[0];
-    if (
-      SOLANA_PROGRAM_IDS.token.includes(rawTx.staticAccounts[instruction.programAddressIndex])
-      && instruction.data?.[0] === TOKEN_CLOSE_ACCOUNT
-      && accountIndex !== undefined
-    ) {
-      closedAccounts.add(rawTx.staticAccounts[accountIndex]);
-    }
+  getTokenInstructions(rawTx).forEach((instruction) => {
+    const account = instruction?.accounts[0];
+    if (instruction?.data[0] === TOKEN_CLOSE_ACCOUNT && account) closedAccounts.add(account);
   });
 
   // A token instruction the RPC could not parse may be a close, so every account it touches counts as closed
@@ -411,9 +472,12 @@ function getClosedTokenAccounts(
     if (!SOLANA_PROGRAM_IDS.token.includes(inner.programId)) return;
     if (!('parsed' in inner)) {
       inner.accounts.forEach((account) => closedAccounts.add(account));
-    } else if (inner.parsed.type === 'closeAccount') {
-      closedAccounts.add(inner.parsed.info.account);
+      return;
     }
+
+    getParsedTokenInstructions(inner.parsed).forEach((parsed) => {
+      if (parsed?.type === 'closeAccount') closedAccounts.add(parsed.info?.account as string);
+    });
   }));
 
   return closedAccounts;
@@ -566,7 +630,8 @@ export async function emulateTransaction(
 // to the user are harmless. Minting to user-owned accounts is visible only when the user's net increase per mint
 // covers all user-authorized issuance.
 // Approvals can be spent or revoked in the transaction, so their simulated sources must be closed or parsed token
-// accounts with a non-null info object, excluding arrays and any delegate field
+// accounts with a non-null info object, excluding arrays and any delegate field.
+// An instruction outside the known lists is hidden when it mentions the user, so a new one cannot pass unnoticed
 async function hasHiddenTokenAuthorityChanges(
   rawTx: SolanaCompiledTransaction,
   emulation: SolanaTransactionEmulationResult,
@@ -591,45 +656,41 @@ async function hasHiddenTokenAuthorityChanges(
     return true;
   }
 
-  const hasHiddenTopLevelChange = rawTx.instructions.some((instruction) => {
-    if (!SOLANA_PROGRAM_IDS.token.includes(rawTx.staticAccounts[instruction.programAddressIndex])
-      || !instruction.data?.length) return false;
+  function isHiddenInstruction(instruction?: TokenInstruction) {
+    if (!instruction) return true;
 
-    const type = instruction.data[0];
-    const authorityIndex = TOKEN_AUTHORITY_ACCOUNT_INDICES[type];
-    if (authorityIndex === undefined) return false;
+    const { data, accounts } = instruction;
+    const type = data[0];
+    if (HARMLESS_TOKEN_DISCRIMINATORS.has(type)
+      || (type === TOKEN_TRANSFER_FEE_EXTENSION && data[1] === TOKEN_TRANSFER_CHECKED_WITH_FEE)) return false;
 
-    const accounts = instruction.accountIndices ?? [];
-    if (!accounts.slice(authorityIndex).some((index) => rawTx.staticAccounts[index] === userAddress)) return false;
+    if (!accounts.slice(TOKEN_AUTHORITY_ACCOUNT_INDICES[type] ?? 0).includes(userAddress as Address)) return false;
 
     if (type === TOKEN_APPROVE || type === TOKEN_APPROVE_CHECKED) {
-      const source = rawTx.staticAccounts[accounts[0]];
+      const source = accounts[0];
       if (!source) return true;
       approvalSources.add(source);
       return false;
     }
-    if (type === TOKEN_SET_AUTHORITY && instruction.data[2] === 0
-      && instruction.data[1] !== TOKEN_AUTHORITY_TYPE_CLOSE_ACCOUNT) return false;
-    const destination = rawTx.staticAccounts[accounts[1]];
-    if ((type === TOKEN_CLOSE_ACCOUNT || type === TOKEN_WITHDRAW_EXCESS_LAMPORTS)
+    if (type === TOKEN_SET_AUTHORITY && data[2] === 0
+      && data[1] !== TOKEN_AUTHORITY_TYPE_CLOSE_ACCOUNT) return false;
+    const destination = accounts[1];
+    if ((type === TOKEN_CLOSE_ACCOUNT || type === TOKEN_WITHDRAW_EXCESS_LAMPORTS || type === TOKEN_UNWRAP_LAMPORTS)
       && destination === userAddress) return false;
     if ((type === TOKEN_MINT_TO || type === TOKEN_MINT_TO_CHECKED) && hasVisibleMint(destination)) {
-      if (instruction.data.length < 9) return true;
-      return !recordMint(rawTx.staticAccounts[accounts[0]], getU64Decoder().decode(instruction.data.slice(1, 9)));
+      if (data.length < 9) return true;
+      return !recordMint(accounts[0], getU64Decoder().decode(data.slice(1, 9)));
     }
     return true;
-  });
+  }
 
-  if (hasHiddenTopLevelChange) return true;
+  function isHiddenParsedInstruction(parsed?: ParsedTokenInstruction) {
+    const { type, info } = parsed ?? {};
+    if (typeof type !== 'string' || !info) return true;
+    if (HARMLESS_TOKEN_TYPES.has(type)) return false;
 
-  const hasHiddenInnerChange = emulation.innerInstructions?.some(({ instructions }) => instructions.some((inner) => {
-    if (!SOLANA_PROGRAM_IDS.token.includes(inner.programId)) return false;
-    if (!('parsed' in inner)) return inner.accounts.includes(userAddress);
-
-    const { type } = inner.parsed;
-    const info: Record<string, unknown> = inner.parsed.info;
     const authorityFields = TOKEN_AUTHORITY_FIELDS.get(type);
-    if (!authorityFields) return false;
+    if (!authorityFields) return JSON.stringify(info).includes(userAddress);
     const isUserAuthority = authorityFields.some((field) => info[field] === userAddress)
       || (Array.isArray(info.signers) && info.signers.includes(userAddress));
     if (!isUserAuthority) return false;
@@ -641,7 +702,7 @@ async function hasHiddenTokenAuthorityChanges(
     }
     // eslint-disable-next-line no-null/no-null -- RPC null removes authority, returning close rights to the owner
     if (type === 'setAuthority' && info.newAuthority === null && info.authorityType !== 'closeAccount') return false;
-    if ((type === 'closeAccount' || type === 'withdrawExcessLamports')
+    if ((type === 'closeAccount' || type === 'withdrawExcessLamports' || type === 'unwrapLamports')
       && info.destination === userAddress) return false;
     if ((type === 'mintTo' || type === 'mintToChecked') && hasVisibleMint(info.account)) {
       let amount: unknown = info.amount;
@@ -654,6 +715,15 @@ async function hasHiddenTokenAuthorityChanges(
       return !recordMint(info.mint, BigInt(amount));
     }
     return true;
+  }
+
+  if (getTokenInstructions(rawTx).some(isHiddenInstruction)) return true;
+
+  const hasHiddenInnerChange = emulation.innerInstructions?.some(({ instructions }) => instructions.some((inner) => {
+    if (!SOLANA_PROGRAM_IDS.token.includes(inner.programId)) return false;
+    if (!('parsed' in inner)) return inner.accounts.includes(userAddress);
+
+    return getParsedTokenInstructions(inner.parsed).some(isHiddenParsedInstruction);
   }));
   if (hasHiddenInnerChange) return true;
 

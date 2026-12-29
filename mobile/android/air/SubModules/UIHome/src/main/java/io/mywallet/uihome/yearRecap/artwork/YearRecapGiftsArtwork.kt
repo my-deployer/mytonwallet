@@ -21,7 +21,7 @@ import io.mywallet.uihome.yearRecap.glass.Vec2
 import io.mywallet.uihome.yearRecap.glass.Vec3
 import io.mywallet.uihome.yearRecap.glass.addBackdrop
 import io.mywallet.uihome.yearRecap.glass.addSnowfall
-import io.mywallet.uihome.yearRecap.glass.addTurnable
+import io.mywallet.uihome.yearRecap.glass.addTurning
 import io.mywallet.uihome.yearRecap.glass.bow
 import io.mywallet.uihome.yearRecap.glass.settle
 import io.mywallet.uihome.yearRecap.glass.slab
@@ -146,16 +146,16 @@ internal class YearRecapGiftsArtwork(
 
     override fun makeFrame(moment: GlassMoment, board: GlassBoard): GlassFrame {
         val frame = GlassFrame()
-        frame.addBackdrop(moment, board.screen)
-        frame.addTurnable(GROUND, moment) { turnable ->
+        frame.addBackdrop(moment, board)
+        frame.addTurning(GROUND, moment) { scene ->
             val bankPose = GROUND.placing(GlassPose(scale = moment.spring(0.0)))
-            turnable.add(GlassBody(bank, bankPose, GlassTint.SNOW, GlassSurface.SNOW))
-            addPresents(turnable, board.screen.maxY + DROP_MARGIN, moment.time)
-            cane.addTo(turnable, GROUND, board.screen.maxY, moment.time - CANE_START)
-            confetti.addTo(turnable, moment.time)
-            addSplash(turnable, moment.time - FALL_DURATION)
+            scene.add(GlassBody(bank, bankPose, GlassTint.SNOW, GlassSurface.SNOW))
+            addPresents(scene, board.screen.maxY + DROP_MARGIN, moment.time)
+            cane.addTo(scene, GROUND, board.screen.maxY, moment.time - CANE_START)
+            confetti.addTo(scene, moment.time)
+            addSplash(scene, moment.time - FALL_DURATION)
         }
-        frame.addSnowfall(moment, board.screen)
+        frame.addSnowfall(moment, board)
         number.addTo(frame, moment, board)
         return frame
     }

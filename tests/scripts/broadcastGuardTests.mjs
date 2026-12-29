@@ -129,6 +129,20 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
     assert.doesNotMatch(navigation, /<script>/);
   });
 
+  it('serves a page whose frames call the wallet and reload', async () => {
+    const page = (path) => fetch(`http://127.0.0.1:${guard.controlPort}${path}`).then((r) => r.text());
+
+    const outer = await page('/calling-page');
+    assert.doesNotMatch(outer, /Calling page/);
+
+    const frames = outer.match(/<iframe src="[^"]+"/g);
+    assert.equal(frames.length, 12);
+
+    const frame = await page(frames[0].match(/src="([^"]+)"/)[1]);
+    assert.match(frame, /_mywalletAirBridge\.postMessage\('\{\}'\);\s+parent\.document\.title = 'Calling page';/);
+    assert.match(frame, /location\.reload/);
+  });
+
   it('serves a dApp that asks for a transfer to the given address', async () => {
     const query = new URLSearchParams({ to: 'EQaddress</script>', amount: '1000000000' });
     const page = await fetch(`http://127.0.0.1:${guard.controlPort}/dapp-page?${query}`).then((r) => r.text());

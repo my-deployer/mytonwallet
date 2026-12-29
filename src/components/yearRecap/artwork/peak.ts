@@ -7,10 +7,11 @@ import type { GlassTypesetter } from '../glass/typesetter';
 import { addBackdrop, addSnowfall } from '../glass/artwork';
 import { EYE_DISTANCE, GlassFrame } from '../glass/frame';
 import {
-  add3, addScaled3, clamp, mix3, scale2, subtract3,
+  add3, addScaled3, clamp, mix3, subtract3,
 } from '../glass/math';
 import { GlassCounter } from '../glass/numbers';
 import { createPose, GlassPose } from '../glass/pose';
+import { giveWay } from '../glass/slices';
 import { createSnowbank } from '../glass/snowbank';
 import { SURFACES, TINTS } from '../glass/surfaces';
 import { createFlag } from './flag';
@@ -67,16 +68,17 @@ const SPARK_COUNT = 12;
  * The year's balance as the ridge of a mountain of ice and snow, which turns slowly to and fro: spurs run down from it
  * on all sides, and a line of light runs along it to the flag on its summit
  */
-export function createPeakArtwork(typesetter: GlassTypesetter, {
+export async function createPeakArtwork(typesetter: GlassTypesetter, {
   points, title, amount, format, logo,
-}: PeakOptions): GlassArtwork {
-  const { line, ice, snow } = createMountain(points);
+}: PeakOptions): Promise<GlassArtwork> {
+  const { line, ice, snow } = await createMountain(points);
   const last = line.length - 1;
   const summitIndex = line.reduce((highest, [, y], index) => (y > line[highest][1] ? index : highest), 0);
   const summit = line[summitIndex];
   const summitStart = getPassingTime(summitIndex / last);
   const flag = createFlag(summit[0] > RIDGE_REACH * LEFT_FLAG_SHARE ? -1 : 1, logo);
-  const bank = createSnowbank(MOUNTAIN_BANK);
+  const bank = await createSnowbank(MOUNTAIN_BANK);
+  await giveWay();
   const number = new GlassCounter(typesetter, {
     title, value: amount, isAmount: true, format,
   });
@@ -198,9 +200,8 @@ export function createPeakArtwork(typesetter: GlassTypesetter, {
 /** Where the mountain is when it has grown to `scale`: its foot stays in place as it grows and turns */
 function placeMountain(moment: GlassMoment, scale: number) {
   const foot: Vec3 = [0, FOOT_HEIGHT, 0];
-  const [aside, down] = scale2(moment.turn, 180 / Math.PI);
   const pose = createPose([0, 0, 0], {
-    yaw: MOUNTAIN_YAW + MOUNTAIN_SWING * moment.sway(9) + aside, pitch: MOUNTAIN_PITCH + down, scale,
+    yaw: MOUNTAIN_YAW + MOUNTAIN_SWING * moment.sway(9) + moment.turn, pitch: MOUNTAIN_PITCH, scale,
   });
 
   return SCENE.place(new GlassPose(subtract3(foot, pose.transform(foot)), pose.rotation, scale));

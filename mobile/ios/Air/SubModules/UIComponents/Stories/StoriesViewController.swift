@@ -12,6 +12,8 @@ private let STORY_COPY_SIDE_INSET: CGFloat = 24
 private let STORY_COPY_MINIMUM_SCALE: CGFloat = 0.5
 private let ACTION_HEIGHT: CGFloat = 52
 private let BACK_BUTTON_GAP: CGFloat = 8
+/// How near a button a tap on a page that waits for the person turns nothing, as it was meant for the button
+private let BUTTON_MISS_DISTANCE: CGFloat = 12
 private let BACK_BUTTON_DURATION: TimeInterval = 0.28
 /// Of the clear buttons where the system has no Liquid Glass
 private let STORY_CLEAR_TINT = UIColor.white.withAlphaComponent(0.17)
@@ -61,7 +63,7 @@ public final class StoriesViewController: UIViewController, UIGestureRecognizerD
     private(set) var isOpening = false
     private let backgroundView: UIView?
     private let backgroundColors: [UIColor]
-    private let turnsByButtonsOnly: Bool
+    private let turnsByTime: Bool
     /// From the copy to the bottom of the action under it
     private let actionRoom: CGFloat
     private let sceneBoard: CGSize?
@@ -70,10 +72,6 @@ public final class StoriesViewController: UIViewController, UIGestureRecognizerD
     private let gradient = CAGradientLayer()
     private let mediaContainer = StoryMediaContainerView()
     private var media: StoryMediaView?
-    /// Moves the scene, where the pages turn by buttons only
-    private lazy var scenePan = UIPanGestureRecognizer(target: self, action: #selector(scenePanned(_:)))
-    /// The page the finger took hold of
-    private weak var pannedMedia: StoryMediaView?
     private var preparedMedia: (index: Int, view: StoryMediaView)?
     private var mediaAnimator: UIViewPropertyAnimator?
     private let progressView: StoryProgressView
@@ -128,24 +126,24 @@ public final class StoriesViewController: UIViewController, UIGestureRecognizerD
     private var completionDelivered = false
     private var isClosing = false
 
-    /// With `turnsByButtonsOnly`, neither time nor taps and swipes to the side turn the pages, but only their buttons, the back button that
+    /// Unless `turnsByTime`, the pages wait for the person, who turns them with taps on the sides, their buttons, the back button that
     /// every page but the first has before its own, and VoiceOver. The last page then stays until the person closes the stories.
-    /// A finger dragged across a page goes to its scene, and one that rests on it pauses nothing.
+    /// Such stories take no other gestures: no drag closes them and no hold pauses them.
     /// `actionGap` is between a page's copy and its button.
     /// `sceneBoard` is the size at which the scenes are drawn, for scenes that fit it into their content area. They fill the window behind
     /// a bar at its side too, and in a card or beside such a bar the copy is as much larger or smaller than on a phone as the artwork.
     public init(pages: [StoryPage], backgroundView: UIView? = nil,
                 backgroundColors: [UIColor] = StoriesViewController.defaultBackgroundColors,
-                turnsByButtonsOnly: Bool = false, actionGap: CGFloat = 24, sceneBoard: CGSize? = nil,
+                turnsByTime: Bool = true, actionGap: CGFloat = 24, sceneBoard: CGSize? = nil,
                 onCompletion: (() -> Void)? = nil) {
         self.pages = pages
         self.backgroundView = backgroundView
         self.backgroundColors = backgroundColors.isEmpty ? Self.defaultBackgroundColors : backgroundColors
-        self.turnsByButtonsOnly = turnsByButtonsOnly
+        self.turnsByTime = turnsByTime
         actionRoom = ACTION_HEIGHT + actionGap
         self.sceneBoard = sceneBoard
         self.onCompletion = onCompletion
-        playback = StoryPlaybackState(pages: pages, turnsByTime: !turnsByButtonsOnly)
+        playback = StoryPlaybackState(pages: pages, turnsByTime: turnsByTime)
         progressView = StoryProgressView(count: pages.count)
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .custom
@@ -321,12 +319,14 @@ public final class StoriesViewController: UIViewController, UIGestureRecognizerD
             fittingContentHeight,
         ])
 
-        let dismissPan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
-        for recognizer in turnsByButtonsOnly ? [scenePan, dismissPan] : [dismissPan] {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        // A long press is not a tap
+        let others = turnsByTime ? makePlaybackGestures() : [UILongPressGestureRecognizer()]
+        for recognizer in others + [tap] {
             recognizer.delegate = self
             view.addGestureRecognizer(recognizer)
         }
-        if !turnsByButtonsOnly { addPageGestures(after: dismissPan) }
+        for recognizer in others { tap.require(toFail: recognizer) }
 
         let center = NotificationCenter.default
         for name in [UIApplication.willResignActiveNotification, UIApplication.didBecomeActiveNotification,
@@ -338,24 +338,19 @@ public final class StoriesViewController: UIViewController, UIGestureRecognizerD
         environmentChanged()
     }
 
-    /// Holding, which pauses the page, and taps on the sides and swipes, which turn the pages once neither it nor `dismissPan` takes
-    /// the touch
-    private func addPageGestures(after dismissPan: UIGestureRecognizer) {
+    /// Dragging the stories down, which closes them, holding, which pauses the page, and swipes to the sides, which turn the pages
+    private func makePlaybackGestures() -> [UIGestureRecognizer] {
+        let dismissPan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
         hold.minimumPressDuration = 0.15
         hold.allowableMovement = 20
         hold.cancelsTouchesInView = false
-        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         let swipes = [UISwipeGestureRecognizer.Direction.left, .right].map { direction in
             let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swiped(_:)))
             swipe.direction = direction
             return swipe
         }
-        for recognizer in [hold, tap] + swipes {
-            recognizer.delegate = self
-            view.addGestureRecognizer(recognizer)
-        }
-        for recognizer in swipes + [hold, dismissPan] { tap.require(toFail: recognizer) }
+        return [dismissPan, hold] + swipes
     }
 
     public override func viewSafeAreaInsetsDidChange() {
@@ -625,7 +620,8 @@ public final class StoriesViewController: UIViewController, UIGestureRecognizerD
             next.mask = mask
             let animator = UIViewPropertyAnimator(duration: PAGE_SWEEP_DURATION, curve: .easeInOut) {
                 mask.frame.origin.x = isRTL ? 0 : -3 * width
-                previous.alpha = 0
+                // A page that fades lets through the color behind the pages
+                if !next.sharesBackground { previous.alpha = 0 }
             }
             animator.addCompletion { [weak self, weak next, weak previous, index = playback.index] _ in
                 next?.mask = nil
@@ -636,6 +632,7 @@ public final class StoriesViewController: UIViewController, UIGestureRecognizerD
             animator.startAnimation()
         } else {
             previous?.removeFromSuperview()
+            if !turnsByTime { prepareNextMedia() }
         }
         updateCopy()
         updateButton(animated: shouldAnimate)
@@ -704,9 +701,12 @@ public final class StoriesViewController: UIViewController, UIGestureRecognizerD
         leavingMorph = nil
     }
 
+    /// Pages that wait for the person are prepared without motion too, as one that shows at once with no sweep would lack a scene that
+    /// is not ready yet
     private func prepareNextMedia() {
         let index = playback.index + 1
-        guard pages.indices.contains(index), preparedMedia?.index != index, let media, !UIAccessibility.isReduceMotionEnabled,
+        guard pages.indices.contains(index), preparedMedia?.index != index, let media,
+              !turnsByTime || !UIAccessibility.isReduceMotionEnabled,
               !isOpening, !playback.pauseReasons.contains(.hidden) else { return }
         preparedMedia?.view.removeFromSuperview()
         let next = StoryMediaView(page: pages[index])
@@ -874,7 +874,7 @@ public final class StoriesViewController: UIViewController, UIGestureRecognizerD
         animator.startAnimation(afterDelay: isVisible ? COPY_IN_DELAY : 0)
     }
 
-    private var hasBackButton: Bool { turnsByButtonsOnly && playback.index > 0 }
+    private var hasBackButton: Bool { !turnsByTime && playback.index > 0 }
 
     /// Shows or hides the back button before the action, which makes room for it
     private func updateBackButton(animated: Bool) {
@@ -1004,13 +1004,10 @@ public final class StoriesViewController: UIViewController, UIGestureRecognizerD
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        // The second of two quick taps on what the stories open from must not turn the first page
+        guard turnsByTime || flight == nil else { return }
         let isLeading = gesture.location(in: view).x < view.bounds.midX
         navigate(forward: isLeading == (view.effectiveUserInterfaceLayoutDirection == .rightToLeft))
-    }
-
-    @objc private func scenePanned(_ gesture: UIPanGestureRecognizer) {
-        if gesture.state == .began { pannedMedia = media }
-        pannedMedia?.panScene(gesture)
     }
 
     @objc private func held(_ gesture: UILongPressGestureRecognizer) {
@@ -1150,8 +1147,7 @@ public final class StoriesViewController: UIViewController, UIGestureRecognizerD
             let translation = pan.translation(in: view.superview)
             let velocity = pan.velocity(in: view.superview)
             let direction = translation == .zero ? velocity : translation
-            let isDismissal = direction.y > abs(direction.x)
-            return pan === scenePan ? !isDismissal && media?.takesPans == true : isDismissal
+            return direction.y > abs(direction.x)
         }
         return true
     }
@@ -1160,7 +1156,11 @@ public final class StoriesViewController: UIViewController, UIGestureRecognizerD
         guard let touched = touch.view else { return true }
         // Only a scene's own controls take touches inside the media
         if touched.isDescendant(of: mediaContainer) { return false }
-        if [nextButton, backButton, closeButton].contains(where: touched.isDescendant) { return false }
+        let buttons = [nextButton, backButton, closeButton]
+        if buttons.contains(where: touched.isDescendant) { return false }
+        if !turnsByTime, buttons.contains(where: {
+            $0.bounds.insetBy(dx: -BUTTON_MISS_DISTANCE, dy: -BUTTON_MISS_DISTANCE).contains(touch.location(in: $0))
+        }) { return false }
         if touched.isDescendant(of: copyScrollView), copyScrollView.contentSize.height > copyScrollView.bounds.height + 1 {
             return gestureRecognizer is UILongPressGestureRecognizer || gestureRecognizer is UISwipeGestureRecognizer
         }

@@ -1,30 +1,28 @@
-import type { GlassFrame } from './frame';
-import type { Vec2, Vec3 } from './math';
-
 import {
-  createRotation, invertRotation, multiplyRotations, rotate, subtract3,
+  invertRotation, multiplyRotations, rotate, smoothstep, subtract3,
 } from './math';
-import { GlassPose } from './pose';
+import { createPose, GlassPose } from './pose';
 
-/** The middle of an artwork, which it tips around toward the viewer and away */
-const TIP_CENTER: Vec3 = [0, 40, 0];
+/** In degrees */
+const TURN_ANGLE = 8;
+/** How long it takes to turn to one side, to the other one and back */
+const TURN_PERIOD = 6;
+/** For how long the turns grow to the whole angle */
+const TURN_GROWTH = 2;
 
-/**
- * Adds a scene to the frame, turned as far as the user has turned it. Aside, it goes around the way up of the `ground`
- * it stands on, so that a tree or a candle stays upright there.
- */
-export function addTurned(frame: GlassFrame, scene: GlassFrame, [aside, down]: Vec2, ground: GlassPose) {
-  if (!aside && !down) {
-    frame.addScene(scene);
-    return;
-  }
-
-  const spin = createTurnAround(ground.position, multiplyRotations(
-    multiplyRotations(ground.rotation, createRotation(aside, [0, 1, 0])), invertRotation(ground.rotation),
-  ));
-  frame.addScene(scene, createTurnAround(TIP_CENTER, createRotation(down, [1, 0, 0])).place(spin));
+/** How far an artwork that turns slowly to and fro is turned `time` seconds after its page has opened, in degrees */
+export function getTurn(time: number) {
+  return TURN_ANGLE * smoothstep(0, TURN_GROWTH, time) * Math.sin(2 * Math.PI * time / TURN_PERIOD);
 }
 
-function createTurnAround(center: Vec3, rotation: GlassPose['rotation']) {
-  return new GlassPose(subtract3(center, rotate(rotation, center)), rotation, 1);
+/**
+ * Turns a scene by `turn` degrees around the way up of the `ground` it stands on, so that a tree or a candle stays
+ * upright there
+ */
+export function createTurnPose(ground: GlassPose, turn: number) {
+  const rotation = multiplyRotations(
+    multiplyRotations(ground.rotation, createPose([0, 0, 0], { yaw: turn }).rotation), invertRotation(ground.rotation),
+  );
+
+  return new GlassPose(subtract3(ground.position, rotate(rotation, ground.position)), rotation, 1);
 }

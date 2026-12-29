@@ -8,7 +8,7 @@ struct GlassStage {
     float4 screen;    // xy: the drawable's size; zw: the origin on it, y down
     float4 camera;    // x: the eye's distance; z: the opacity of everything but the sky
     float4 sky;       // x: the height of the light behind the artwork over the origin
-    float4 copy;      // x: the top of the page's text on the screen, y down, or 0 without one
+    float4 copy;      // x: the top of the page's text on the screen, y down, or 0 without one; y: how large the text is
     float4 heaven[4]; // rgb: the sky's colors from the top of the screen to the bottom
     float4 halo;      // rgb: the light behind the artwork
     float4 lamps[8];  // Pairs. xyz: where a lamp is, w: how far it reaches; rgb: its color, a: its strength
@@ -937,7 +937,7 @@ fragment float4 glassLightFragment(GlassLightOut in [[stage_in]], constant Glass
     // Lights melt above the page's text, where they would read as dots of it,
     // and flakes with arms already do above its large number
     float room = in.shape.x > 4.5 ? 120.0 : 6.0;
-    float fade = stage.copy.x > 0.0 ? saturate((stage.copy.x - room - in.screenY) / 70.0) : 1.0;
+    float fade = stage.copy.x > 0.0 ? saturate(((stage.copy.x - in.screenY) / stage.copy.y - room) / 70.0) : 1.0;
     float opacity = in.color.a * stage.camera.z * fade;
     // The bloom adds its light, and the shape covers what is behind it
     return float4((color * amount + color * bloom * (1.0 - amount)) * opacity, amount * opacity);

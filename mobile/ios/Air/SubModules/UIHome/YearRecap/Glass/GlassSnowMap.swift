@@ -60,7 +60,7 @@ struct GlassSnowMap {
     }
 
     /// The snow, `thickness` thick from `rounding` inside its border on, and with a round border
-    @MainActor func mesh(thickness: Float, rounding: Float, device: MTLDevice) -> GlassMesh? {
+    func mesh(thickness: Float, rounding: Float, device: MTLDevice) -> GlassMesh? {
         // The square of a quarter circle has an even slope at the border and none at the top
         let squares = smoothed(insides.map { inside in
             let share = min(1, inside / rounding)

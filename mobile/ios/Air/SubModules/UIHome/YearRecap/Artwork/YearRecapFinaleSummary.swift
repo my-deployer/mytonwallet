@@ -45,7 +45,7 @@ private let ROWS_START: TimeInterval = 0.28
 private let ROW_DELAY: TimeInterval = 0.1
 
 /// What the wallet did in rows on a panel, with a heading over it
-@MainActor final class YearRecapFinaleSummary {
+final class YearRecapFinaleSummary: Sendable {
     struct Row {
         let mark: CGImage?
         /// The color of the tile under the mark

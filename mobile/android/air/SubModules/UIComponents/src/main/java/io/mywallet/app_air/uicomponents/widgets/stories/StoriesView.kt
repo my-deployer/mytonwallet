@@ -78,9 +78,10 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * With [turnsByButtonsOnly], neither time nor taps and swipes to the side turn the pages, but only
- * their buttons, the back button that stands before them and the actions of a screen reader. The
- * last page stays until the stories are closed, and a finger turns the page's picture instead.
+ * Unless [turnsByTime], the pages wait for the person, who turns them with taps on the sides, their
+ * buttons, the back button that every page but the first has before its own, and the actions of a
+ * screen reader. The last page then stays until the person closes the stories. Such stories take no
+ * other gestures: no drag closes them, no swipe turns them and no hold pauses them.
  *
  * [actionGap] is between a page's copy and its button, in dp. [sceneBoard] is the size in dp the
  * pictures are drawn at, for pictures that fit it into the free band themselves, right down to the
@@ -92,7 +93,7 @@ class StoriesView(
     private val pages: List<StoryPage>,
     private val backgroundView: View? = null,
     backgroundColors: IntArray = DEFAULT_BACKGROUND_COLORS,
-    private val turnsByButtonsOnly: Boolean = false,
+    private val turnsByTime: Boolean = true,
     private val actionGap: Int = COPY_BUTTON_GAP,
     private val sceneBoard: SizeF? = null,
     private val onCompletion: (() -> Unit)? = null
@@ -115,7 +116,7 @@ class StoriesView(
     // The current page's body as its picture changed it
     private var bodyOverride: String? = null
 
-    private val playback = StoryPlaybackState(pages, turnsByTime = !turnsByButtonsOnly)
+    private val playback = StoryPlaybackState(pages, turnsByTime)
     private var pageView: StoryPageView? = null
     private var preparedPageView: Pair<Int, StoryPageView>? = null
     private var pageAnimator: Animator? = null
@@ -325,7 +326,7 @@ class StoriesView(
         buttonHeight = BUTTON_HEIGHT.dp
         customTint = NEXT_BUTTON_COLOR
         customTextColor = NEXT_BUTTON_TEXT_COLOR
-        shouldCrossfadeText = turnsByButtonsOnly
+        shouldCrossfadeText = !turnsByTime
         visibility = INVISIBLE
         setOnClickListener { pressNext() }
     }
@@ -695,19 +696,19 @@ class StoriesView(
                 addUpdateListener {
                     val progress = it.animatedValue as Float
                     next.sweepOffset = from + (to - from) * progress
-                    previous.alpha = 1 - progress
+                    if (next.scene?.sharesBackground != true) previous.alpha = 1 - progress
                 }
                 doOnEnd {
                     next.sweepOffset = null
-                    pageContainer.removeView(previous)
+                    removePagesUnder(next)
                     pageAnimator = null
                     if (playback.index == index) prepareNextPage()
                 }
                 start()
             }
         } else {
-            previous?.let(pageContainer::removeView)
-            if (isContinuing) prepareNextPage()
+            removePagesUnder(next)
+            if (isContinuing || !turnsByTime) prepareNextPage()
         }
         changeCopy(shouldAnimate)
         progressView.update(playback.index, playback.progress)
@@ -721,16 +722,29 @@ class StoriesView(
         }
     }
 
+    /** The pages that gave way to [page] stay until its picture covers them. */
+    private fun removePagesUnder(page: StoryPageView) {
+        val remove = {
+            for (index in pageContainer.indexOfChild(page) - 1 downTo 0) {
+                val view = pageContainer.getChildAt(index)
+                if (view !== preparedPageView?.second) pageContainer.removeView(view)
+            }
+        }
+        page.scene?.doOnCovering(remove) ?: remove()
+    }
+
     private fun prepareNextPage() {
         val index = playback.index + 1
         val page = pages.getOrNull(index) ?: return
         if (preparedPageView?.first == index || pageView == null || !hasOpened ||
-            !WGlobalStorage.getAreAnimationsActive()
+            (turnsByTime && !WGlobalStorage.getAreAnimationsActive())
         ) {
             return
         }
         preparedPageView?.second?.let(pageContainer::removeView)
         val next = makePageView(page).apply { alpha = 0f }
+        // Without motion the page shows at once, so it has to look finished already
+        if (!turnsByTime && !isSceneMoving) next.scene?.setTime(null)
         pageContainer.addView(next, 0, LayoutParams(MATCH_PARENT, MATCH_PARENT))
         preparedPageView = index to next
     }
@@ -922,7 +936,7 @@ class StoriesView(
         nextButton.contentDescription = page.buttonTitle
     }
 
-    private val hasBackButton: Boolean get() = turnsByButtonsOnly && playback.index > 0
+    private val hasBackButton: Boolean get() = !turnsByTime && playback.index > 0
 
     /** Shows or hides the back button before the page's button, which makes room for it. */
     private fun updateBackButton(animated: Boolean) {
@@ -1049,11 +1063,6 @@ class StoriesView(
     private var isTapCandidate = false
     private var isHolding = false
     private var isDragging = false
-
-    // The picture a finger turns, and where it took hold of it
-    private var pannedScene: StorySceneView? = null
-    private var panX = 0f
-    private var panY = 0f
     private var velocityTracker: VelocityTracker? = null
     private val touchSlop = ViewConfiguration.get(window).scaledTouchSlop
     private val holdRunnable = Runnable {
@@ -1095,21 +1104,20 @@ class StoriesView(
 
                     else -> TouchArea.STAGE
                 }
-                isTapCandidate = touchArea == TouchArea.STAGE && !turnsByButtonsOnly
-                if (touchArea != TouchArea.CONTROL && !turnsByButtonsOnly) {
+                isTapCandidate = touchArea == TouchArea.STAGE &&
+                    (turnsByTime || !isNearButton(event))
+                if (touchArea != TouchArea.CONTROL && turnsByTime) {
                     postDelayed(holdRunnable, HOLD_DELAY)
                 }
             }
+
+            MotionEvent.ACTION_POINTER_DOWN -> if (!turnsByTime) isTapCandidate = false
 
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.x - downX
                 val dy = event.y - downY
                 if (isDragging) {
                     setDrag(dx, max(0f, dy))
-                    return true
-                }
-                pannedScene?.let {
-                    it.pan(event.x - panX, event.y - panY)
                     return true
                 }
                 if (touchArea != TouchArea.CONTROL) {
@@ -1119,14 +1127,10 @@ class StoriesView(
                         removeCallbacks(holdRunnable)
                     }
                     if (abs(dx) > touchSlop || abs(dy) > touchSlop) isTapCandidate = false
-                    if (touchArea == TouchArea.STAGE && dy > touchSlop && dy > abs(dx)) {
-                        beginDrag(event)
-                        return true
-                    }
-                    if (turnsByButtonsOnly && touchArea == TouchArea.STAGE && isSceneMoving &&
-                        dy <= abs(dx) && hypot(dx, dy) > touchSlop
+                    if (turnsByTime && touchArea == TouchArea.STAGE && dy > touchSlop &&
+                        dy > abs(dx)
                     ) {
-                        beginPan(event)
+                        beginDrag(event)
                         return true
                     }
                     if (touchArea == TouchArea.COPY && abs(dy) > touchSlop && abs(dy) > abs(dx)) {
@@ -1134,9 +1138,6 @@ class StoriesView(
                     }
                 }
             }
-
-            // The finger that holds the picture is up, and another one takes its place
-            MotionEvent.ACTION_POINTER_UP -> if (event.actionIndex == 0) endPan(0f, 0f)
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(holdRunnable)
@@ -1151,9 +1152,8 @@ class StoriesView(
                     endDrag(max(0f, event.y - downY), velocityX, velocityY, isUp)
                     return true
                 }
-                endPan(if (isUp) velocityX else 0f, if (isUp) velocityY else 0f)
                 super.dispatchTouchEvent(event)
-                if (isUp && touchArea != TouchArea.CONTROL && !isHolding && !turnsByButtonsOnly) {
+                if (isUp && touchArea != TouchArea.CONTROL && !isHolding) {
                     handleRelease(event, velocityX)
                 }
                 isHolding = false
@@ -1166,27 +1166,11 @@ class StoriesView(
         return true
     }
 
-    private fun beginPan(event: MotionEvent) {
-        val scene = pageView?.scene ?: return
-        pannedScene = scene
-        panX = event.x
-        panY = event.y
-        scene.startPan()
-    }
-
-    private fun endPan(velocityX: Float, velocityY: Float) {
-        val scene = pannedScene ?: return
-        pannedScene = null
-        // The rest of the touch turns nothing
-        touchArea = TouchArea.CONTROL
-        scene.endPan(velocityX, velocityY)
-    }
-
     private fun handleRelease(event: MotionEvent, velocityX: Float) {
         val dx = event.x - downX
         val dy = event.y - downY
         val isRTL = layoutDirection == LAYOUT_DIRECTION_RTL
-        if (abs(dx) > abs(dy) &&
+        if (turnsByTime && abs(dx) > abs(dy) &&
             (
                 abs(dx) > SWIPE_DISTANCE.dp ||
                     (abs(dx) > touchSlop && abs(velocityX) > SWIPE_VELOCITY.dp)
@@ -1195,18 +1179,28 @@ class StoriesView(
             navigate(forward = (dx < 0) != isRTL)
             return
         }
-        if (!isTapCandidate) return
+        val isLongPress = event.eventTime - event.downTime > ViewConfiguration.getLongPressTimeout()
+        if (!isTapCandidate || (!turnsByTime && isLongPress)) return
         val isLeading = event.x < cardFrame.centerX()
         navigate(forward = isLeading == isRTL)
     }
 
-    private fun View.contains(event: MotionEvent): Boolean {
+    /** Whether a touch that missed a button by a little was still meant for it. */
+    private fun isNearButton(event: MotionEvent): Boolean {
+        val reach = BUTTON_MISS_DISTANCE.dp
+        return closeButton.contains(event, reach) ||
+            (isNextButtonVisible && nextButton.contains(event, reach)) ||
+            (hasBackButton && backButton.contains(event, reach))
+    }
+
+    /** Whether [event] is on the view, or at most [reach] pixels away from it. */
+    private fun View.contains(event: MotionEvent, reach: Int = 0): Boolean {
         if (!isShown) return false
         val location = IntArray(2).also(::getLocationInWindow)
         val origin = IntArray(2).also(this@StoriesView::getLocationInWindow)
         val x = event.x + origin[0] - location[0]
         val y = event.y + origin[1] - location[1]
-        return x >= 0 && y >= 0 && x < width && y < height
+        return x >= -reach && y >= -reach && x < width + reach && y < height + reach
     }
 
     private fun isSceneControl(event: MotionEvent): Boolean {
@@ -1418,7 +1412,6 @@ class StoriesView(
         transitionAnimator = null
         running?.cancel()
         isDragging = false
-        endPan(0f, 0f)
         removeCallbacks(holdRunnable)
         actionScreen?.let { window.dismissNav(it, animated = false) }
         // A close that turns the open back keeps the story playing
@@ -2167,6 +2160,9 @@ class StoriesView(
         private const val BUTTON_ICON_GAP = 7
         private const val BACK_BUTTON_GAP = 8
         private const val BACK_BUTTON_DURATION = 280L
+
+        // How far beside a button a tap was still meant for it
+        private const val BUTTON_MISS_DISTANCE = 12
 
         // A press this many ms after a page turned at most opens no screen
         private const val ACTION_DELAY = 400L

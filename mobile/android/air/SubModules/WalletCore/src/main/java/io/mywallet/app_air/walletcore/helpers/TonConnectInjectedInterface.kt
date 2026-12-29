@@ -44,11 +44,13 @@ class TonConnectInjectedInterface(
     }
 
     private var liveAccountId = accountId
+    private var isClosed = false
 
     // Every frame gets the `_mywalletAirBridge` object; only main-frame messages from http(s) origins
     // are handled.
     private val messageListener =
         WebViewCompat.WebMessageListener { _, message, sourceOrigin, isMainFrame, _ ->
+            if (isClosed) return@WebMessageListener
             val context = resolveDappMessageContext(
                 isMainFrame,
                 sourceOrigin.scheme,
@@ -69,11 +71,12 @@ class TonConnectInjectedInterface(
         )
     }
 
-    fun uninstall() {
-        WebViewCompat.removeWebMessageListener(
-            webView,
-            TonConnectHelper.TON_CONNECT_WALLET_JS_BRIDGE_INTERFACE
-        )
+    /**
+     * Refuses the messages that still come before the web view is destroyed. The listener itself stays, as with
+     * `removeWebMessageListener` a page's first message, sent before the removal, crashes the app inside the web view.
+     */
+    fun close() {
+        isClosed = true
     }
 
     private fun sendInvokeError(

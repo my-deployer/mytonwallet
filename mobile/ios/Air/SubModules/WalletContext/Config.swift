@@ -80,6 +80,9 @@ public let CARD_IMAGES_FALLBACK_BASE_URL = "https://static.mytonwallet.org"
 public var CARD_IMAGES_BASE_URL: String { IS_GRAMWALLET ? CARD_IMAGES_FALLBACK_BASE_URL : "https://card-images.mywallet.io" }
 
 public var APP_WEBSITE_URL: String { IS_GRAMWALLET ? "https://gramwallet.io" : "https://mywallet.io" }
+public var APP_ICON_URL: String {
+    IS_GRAMWALLET ? "https://static.gramwallet.io/gramwallet/icon-288.png" : "https://static.mywallet.io/mywallet/icon-288.png"
+}
 public let APP_BLOG_URL = "https://mywallet.io/en/blog/"
 public var APP_TERMS_OF_USE_URL: String { IS_GRAMWALLET ? "https://gramwallet.io/terms-of-use/" : "https://mywallet.io/terms-of-use/" }
 public var APP_PRIVACY_POLICY_URL: String { IS_GRAMWALLET ? "https://gramwallet.io/privacy-policy/" : "https://mywallet.io/privacy-policy/" }

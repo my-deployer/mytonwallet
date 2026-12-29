@@ -113,19 +113,19 @@ internal class YearRecapFinaleArtwork(
         val coinHeight = mix(COIN_HEIGHT, line + GAP + smallest * coinLift, rise)
 
         val frame = GlassFrame()
-        frame.addBackdrop(moment, board.screen)
-        frame.glowHeight = coinHeight + GLOW_LIFT
+        // The title and the summary rise to where the stars are, which would stand beside them as still specks
+        frame.addBackdrop(moment, board, starOpacity = 1 - rise)
         frame.add(
             GlassLight(
                 GlassLight.Kind.GLOW,
-                Vec3(0f, frame.glowHeight, -100f),
+                Vec3(0f, coinHeight + GLOW_LIFT, -100f),
                 GLOW_SIZE,
                 ICE,
                 opacity = 0.3f * moment.progress(0.2, 1.6)
             )
         )
         FIREWORKS.addTo(frame, moment)
-        frame.addSnowfall(moment, board.screen)
+        frame.addSnowfall(moment, board)
         coin.addTo(frame, moment, coinHeight, coinSize, top = board.screen.maxY)
         frame.addLargeText(title, titleLine, moment, scale)
         summary.addTo(frame, GlassMoment(moment.time - SUMMARY_START), end)

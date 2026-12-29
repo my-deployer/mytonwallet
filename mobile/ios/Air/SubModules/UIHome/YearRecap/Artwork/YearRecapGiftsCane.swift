@@ -17,10 +17,10 @@ private let FLIGHT = 0.4
 /// It flies in from over the screen: how much farther to the right and nearer to the viewer it is there, and how far over it
 private let WAY = (right: Float(70), near: Float(90), margin: Float(60))
 /// The snow it pushes up, half of which is under the surface
-@MainActor private let HEAP = GlassSnowbank(depth: 3, swells: [(SIMD2(1, 2), SIMD2(18, 13), 6.5)])
+private let HEAP = GlassSnowbank(depth: 3, swells: [(SIMD2(1, 2), SIMD2(18, 13), 6.5)])
 
 /// A candy cane that flies in and sticks in the snow beside the boxes
-@MainActor struct CandyCane {
+struct CandyCane {
     private let cane: GlassMesh
     private let stripe: GlassMesh
     private let heap: GlassMesh

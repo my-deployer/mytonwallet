@@ -58,7 +58,7 @@ private let FIREWORKS = Fireworks(bursts: [
     private let summary: YearRecapFinaleSummary
     private let layout: Layout
 
-    init(renderer: GlassRenderer, title: String, coin: YearRecapFinaleCoin, summary: YearRecapFinaleSummary, layout: Layout) {
+    nonisolated init(renderer: GlassRenderer, title: String, coin: YearRecapFinaleCoin, summary: YearRecapFinaleSummary, layout: Layout) {
         self.title = renderer.typesetter.largeText(title, width: TEXT_WIDTH)
         self.coin = coin
         self.summary = summary
@@ -82,12 +82,12 @@ private let FIREWORKS = Fireworks(bursts: [
         let titleLine = mix(board.numberLine, line, t: rise), coinHeight = mix(COIN_HEIGHT, line + GAP + smallest * coinLift, t: rise)
 
         var frame = GlassFrame()
-        frame.addBackdrop(at: moment, on: board.screen)
-        frame.glowHeight = coinHeight + GLOW_LIFT
-        frame.add(GlassLight(.glow, at: SIMD3(0, frame.glowHeight, -100), size: GLOW_SIZE, color: .iceSpark,
+        // The title and the summary rise to where the stars are, which would stand beside them as still specks
+        frame.addBackdrop(at: moment, on: board, starOpacity: 1 - rise)
+        frame.add(GlassLight(.glow, at: SIMD3(0, coinHeight + GLOW_LIFT, -100), size: GLOW_SIZE, color: .iceSpark,
                              opacity: 0.3 * moment.progress(from: 0.2, duration: 1.6)))
         FIREWORKS.add(to: &frame, at: moment)
-        frame.addSnowfall(at: moment, on: board.screen)
+        frame.addSnowfall(at: moment, on: board)
         coin.add(to: &frame, at: moment, height: coinHeight, scale: coinSize, top: Float(board.screen.maxY))
         frame.addLargeText(title, on: titleLine, at: moment, scale: scale)
         summary.add(to: &frame, at: GlassMoment(time: moment.time - SUMMARY_START), on: end)

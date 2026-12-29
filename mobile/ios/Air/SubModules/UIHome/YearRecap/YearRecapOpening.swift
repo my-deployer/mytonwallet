@@ -5,7 +5,7 @@ import UIKit
 import WalletContext
 import WalletCore
 
-/// In seconds. How often an open recap is looked at to tell that its stories have closed.
+/// In seconds. How often an open recap is looked at to tell the screen under it that its stories have closed.
 private let CLOSING_CHECK_PERIOD: TimeInterval = 0.5
 /// In seconds. How often a recap a push asked for is looked at to tell whether its stories can open by now.
 private let PUSH_CHECK_PERIOD: TimeInterval = 0.5
@@ -32,11 +32,11 @@ extension AccountContext {
         let stories = YearRecapStories.present(entry.recap, baseCurrency: entry.baseCurrency, from: source)
         // A screen that UIKit has taken has the screen it stands over at once, before its transition
         guard stories.presentingViewController != nil else { return false }
-        YearRecapStore.shared.show(accountId)
+        YearRecapStore.shared.didOpen(stories, of: accountId)
         Task { @MainActor in
             // The stories have no word for their closing, so their place among the shown screens is looked at
             repeat { try? await Task.sleep(for: .seconds(CLOSING_CHECK_PERIOD)) } while stories.presentingViewController != nil
-            YearRecapStore.shared.close(accountId)
+            YearRecapStore.shared.didClose(stories)
         }
         return true
     }

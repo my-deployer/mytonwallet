@@ -19,7 +19,7 @@ public enum DecimalAmountFormatPrecision: String, Codable, Sendable {
     }
 }
 
-public struct DecimalAmountFormatStyle<Kind: DecimalBackingType>: FormatStyle {
+public struct DecimalAmountFormatStyle<Kind: DecimalBackingType>: FormatStyle, Sendable {
     
     public typealias FormatInput = DecimalAmount<Kind>
     public typealias FormatOutput = String

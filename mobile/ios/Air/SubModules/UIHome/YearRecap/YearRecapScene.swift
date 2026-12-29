@@ -9,26 +9,27 @@ import WalletContext
         guard let device = MTLCreateSystemDefaultDevice(), let library = try? device.makeDefaultLibrary(bundle: .module) else { return nil }
         return GlassRenderer(library: library, fonts: Self.fonts)
     }()
+    private let skyClock = YearRecapSkyClock()
 
     /// `value` is what the artwork shows, for VoiceOver
-    func scene(_ makeArtwork: @MainActor (GlassRenderer) -> (any GlassArtwork)?, value: String,
+    func scene(_ makeArtwork: @escaping @Sendable (GlassRenderer) -> (any GlassArtwork)?, value: String,
                layout: YearRecapSceneView.Layout = .init(share: 1, lift: 0)) -> YearRecapSceneView {
-        YearRecapSceneView(renderer: renderer, artwork: renderer.flatMap(makeArtwork), value: value, layout: layout)
+        YearRecapSceneView(renderer: renderer, skyClock: skyClock, makeArtwork: makeArtwork, value: value, layout: layout)
     }
 
     /// The app's logo in white on a blue disc, `side` pixels wide
-    static func logo(side: CGFloat) -> CGImage? { IS_GRAMWALLET ? gramLogo : picture(of: .airBundle("LogoCoin"), height: side) }
+    nonisolated static func logo(side: CGFloat) -> CGImage? { IS_GRAMWALLET ? gramLogo : picture(of: .airBundle("LogoCoin"), height: side) }
 
     /// The logo of the GRAM token
-    static var gramLogo: CGImage? { picture(of: .airBundle("PerpsStoryGram"), height: 512) }
+    nonisolated static var gramLogo: CGImage? { picture(of: .airBundle("PerpsStoryGram"), height: 512) }
 
     /// The white diamond of that logo
-    static var gramMark: CGImage? { picture(of: .airBundle("GramMark")) }
+    nonisolated static var gramMark: CGImage? { picture(of: .airBundle("GramMark")) }
 
-    static var starsMark: CGImage? { picture(of: .airBundle("TelegramStarsMark")) }
+    nonisolated static var starsMark: CGImage? { picture(of: .airBundle("TelegramStarsMark")) }
 
     /// The paper plane of Telegram
-    static var telegramMark: CGImage? { picture(of: .airBundle("TelegramMark")) }
+    nonisolated static var telegramMark: CGImage? { picture(of: .airBundle("TelegramMark")) }
 
     private static var fonts: GlassFonts {
         func font(_ weight: UIFont.Weight) -> CTFont { YearRecapFont.font(ofSize: 64, weight: weight) as CTFont }
@@ -44,7 +45,7 @@ import WalletContext
     }
 
     /// `image` for figures to be raised from or to show as it is, `height` pixels tall
-    static func picture(of image: UIImage, height: CGFloat = 256) -> CGImage? {
+    nonisolated static func picture(of image: UIImage, height: CGFloat = 256) -> CGImage? {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.preferredRange = .standard
@@ -56,6 +57,24 @@ import WalletContext
 /// The longest step of a page's time that is felt. A page that starts over or shows its last frame at once jumps further.
 private let LONGEST_STEP: TimeInterval = 0.25
 
+/// The time in the sky that all the pages share, so that the snow falls on as one page gives way to another
+@MainActor private final class YearRecapSkyClock {
+    private(set) var time: TimeInterval = 0
+    private var lastStep: TimeInterval = 0
+    private weak var page: YearRecapSceneView?
+    private weak var previousPage: YearRecapSceneView?
+
+    /// Moves the time on by one more frame of `page`, unless the stories were held before it
+    func step(on page: YearRecapSceneView) {
+        let now = CACurrentMediaTime()
+        if now - lastStep < LONGEST_STEP { time += now - lastStep }
+        lastStep = now
+        if page !== self.page { (previousPage, self.page) = (self.page, page) }
+        // It still shows through until the sweep to the page is over
+        previousPage?.showSky()
+    }
+}
+
 /// A page of the recap: its artwork on the sky all the pages share
 final class YearRecapSceneView: UIView, StoryScene, MTKViewDelegate {
     /// How large everything but the number and the titles is, and how many points higher than in the middle of its room
@@ -65,12 +84,19 @@ final class YearRecapSceneView: UIView, StoryScene, MTKViewDelegate {
     }
 
     private let renderer: GlassRenderer?
-    private let artwork: (any GlassArtwork)?
+    private let makeArtwork: @Sendable (GlassRenderer) -> (any GlassArtwork)?
+    private var making: Task<Void, Never>?
+    private var isMakingInterrupted = false
+    private var artwork: (any GlassArtwork)?
     private let layout: Layout
-    private let taps: [GlassTap]
+    private var taps: [GlassTap] = []
     private let canvas: MTKView
     private var time: TimeInterval = 0
-    private var swing = GlassSwing()
+    private let skyClock: YearRecapSkyClock
+    private var skyTime: TimeInterval = 0
+    /// Once the artwork has been made, or could not be
+    private(set) var isReady = false
+    let sharesBackground = true
 
     var contentArea: CGRect = .zero {
         didSet { canvas.setNeedsDisplay() }
@@ -81,11 +107,12 @@ final class YearRecapSceneView: UIView, StoryScene, MTKViewDelegate {
         didSet { canvas.setNeedsDisplay() }
     }
 
-    init(renderer: GlassRenderer?, artwork: (any GlassArtwork)?, value: String, layout: Layout) {
+    fileprivate init(renderer: GlassRenderer?, skyClock: YearRecapSkyClock, makeArtwork: @escaping @Sendable (GlassRenderer) -> (any GlassArtwork)?,
+                     value: String, layout: Layout) {
         self.renderer = renderer
-        self.artwork = artwork
+        self.makeArtwork = makeArtwork
+        self.skyClock = skyClock
         self.layout = layout
-        taps = (artwork?.taps ?? []).sorted { $0.time < $1.time }
         canvas = MTKView(frame: .zero, device: renderer?.device)
         super.init(frame: .zero)
         isUserInteractionEnabled = false
@@ -93,45 +120,74 @@ final class YearRecapSceneView: UIView, StoryScene, MTKViewDelegate {
         accessibilityLabel = value
         // Shows where the device has no Metal to draw with
         backgroundColor = UIColor(hex: "#1F55CC")
-        canvas.isHidden = artwork == nil
+        canvas.isHidden = renderer == nil
         canvas.colorPixelFormat = GlassRenderer.pixelFormat
         // The stories set the time and with it the moment to draw at
         canvas.isPaused = true
         canvas.enableSetNeedsDisplay = true
         canvas.delegate = self
         addSubview(canvas)
-        // An app in the background draws nothing
-        NotificationCenter.default.addObserver(self, selector: #selector(redraw), name: UIApplication.didBecomeActiveNotification, object: nil)
-        guard let artwork else { return }
-        Task { [weak self] in
-            await artwork.load()
+        NotificationCenter.default.addObserver(self, selector: #selector(appDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+        make()
+    }
+
+    private func make() {
+        guard let renderer else { isReady = true; return }
+        making?.cancel()
+        making = Task { [weak self, makeArtwork] in
+            // On the main thread it would stop the page shown now for a few frames
+            let artwork = await Task.detached(priority: .userInitiated) { makeArtwork(renderer) }.value
+            guard !Task.isCancelled else { return }
+            self?.show(artwork)
+            await artwork?.load()
+            guard !Task.isCancelled else { return }
             self?.redraw()
+            self?.making = nil
         }
+    }
+
+    /// The GPU refuses what an app in the background asks it for, so the artwork made meanwhile lacks parts of its textures
+    @objc private func appDidEnterBackground() {
+        if making != nil { isMakingInterrupted = true }
+    }
+
+    @objc private func appDidBecomeActive() {
+        if isMakingInterrupted {
+            isMakingInterrupted = false
+            make()
+        }
+        // An app in the background draws nothing
+        redraw()
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
-    @objc private func redraw() { canvas.setNeedsDisplay() }
+    private func show(_ artwork: (any GlassArtwork)?) {
+        self.artwork = artwork
+        taps = (artwork?.taps ?? []).sorted { $0.time < $1.time }
+        isReady = true
+        redraw()
+    }
+
+    private func redraw() { canvas.setNeedsDisplay() }
 
     func show(at time: TimeInterval) {
         playTaps(until: time)
-        guard time != self.time else { return }
-        swing.advance(by: time - self.time)
-        self.time = time
-        canvas.setNeedsDisplay()
+        // A page prepared ahead is not on the screen yet, and one that waits for its artwork stays at its start under the falling snow
+        if window != nil, time != self.time || time == 0 && !isReady { skyClock.step(on: self) }
+        if time != self.time {
+            self.time = time
+            canvas.setNeedsDisplay()
+        }
+        showSky()
     }
 
-    /// Turns the artwork under the finger
-    func panned(_ gesture: UIPanGestureRecognizer) {
-        switch gesture.state {
-        case .began:
-            gesture.setTranslation(.zero, in: self)
-            swing.grab()
-        case .changed: swing.drag(by: gesture.translation(in: self))
-        case .ended: swing.letGo(at: gesture.velocity(in: self))
-        case .cancelled: swing.letGo(at: .zero)
-        default: break
-        }
+    /// Brings the sky up to the time that all the pages share
+    fileprivate func showSky() {
+        guard window != nil, skyTime != skyClock.time else { return }
+        skyTime = skyClock.time
+        canvas.setNeedsDisplay()
     }
 
     private func playTaps(until end: TimeInterval) {
@@ -154,9 +210,9 @@ final class YearRecapSceneView: UIView, StoryScene, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { view.setNeedsDisplay() }
 
     func draw(in view: MTKView) {
-        guard let renderer, let artwork, !contentArea.isEmpty, let drawable = view.currentDrawable else { return }
+        guard let renderer, !contentArea.isEmpty, let drawable = view.currentDrawable else { return }
         let board = GlassBoard(in: contentArea, on: bounds.size, hasCopy: true, share: layout.share, lift: layout.lift)
-        let frame = artwork.frame(at: GlassMoment(time: time, turn: swing.turn), on: board)
+        let moment = GlassMoment(turningAt: time, skyTime: skyClock.time), frame = artwork?.frame(at: moment, on: board) ?? .sky(at: moment, on: board)
         renderer.draw(frame, on: board.stage(contentAlpha: contentAlpha), into: drawable.texture) { $0.present(drawable) }
     }
 }

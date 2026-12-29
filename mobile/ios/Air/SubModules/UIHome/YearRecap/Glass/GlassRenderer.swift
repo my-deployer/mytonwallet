@@ -37,8 +37,6 @@ struct GlassFrame {
     }
 
     var items: [Item] = []
-    /// How far above the origin the light behind the artwork stands
-    var glowHeight: Float = 0
     /// Up to four of them light the bodies
     var lamps: [GlassLamp] = []
 
@@ -297,8 +295,12 @@ struct GlassLine {
         /// The screen's size and the middle of the artwork's area on it, y down
         var size: CGSize
         var origin: CGPoint
+        /// How far above the origin the light behind the artwork stands
+        var haloHeight: CGFloat
         /// Where the page's text starts on the screen, or nil without one
         var copyTop: CGFloat?
+        /// Points of the board in a point of the text, which is as large on every page
+        var copyScale: Float
         /// How much of everything but the sky shows
         var contentAlpha: CGFloat = 1
     }
@@ -473,8 +475,8 @@ struct GlassLine {
         return grains
     }
 
-    /// `image` as a picture to lay on a coin
-    func picture(_ image: CGImage) -> MTLTexture? {
+    /// `image` as a picture to lay on a coin. Nothing writes it once it is made, so any thread can hold it.
+    nonisolated func picture(_ image: CGImage) -> MTLTexture? {
         try? MTKTextureLoader(device: device).newTexture(cgImage: image, options: [.SRGB: false, .generateMipmaps: true])
     }
 
@@ -540,8 +542,8 @@ struct GlassLine {
         return StageUniforms(
             screen: SIMD4(Float(stage.size.width), Float(stage.size.height), Float(stage.origin.x), Float(stage.origin.y)),
             camera: SIMD4(EYE_DISTANCE, 0, Float(stage.contentAlpha), 0),
-            sky: SIMD4(frame.glowHeight, 0, 0, 0),
-            copy: SIMD4(Float(stage.copyTop ?? 0), 0, 0, 0),
+            sky: SIMD4(Float(stage.haloHeight), 0, 0, 0),
+            copy: SIMD4(Float(stage.copyTop ?? 0), stage.copyScale, 0, 0),
             heaven: (SIMD4(SKY.top, 1), SIMD4(SKY.upper, 1), SIMD4(SKY.lower, 1), SIMD4(SKY.bottom, 1)), halo: SIMD4(SKY.light, 1),
             lamps: (lamp(0), lamp(1), lamp(2), lamp(3), lamp(4), lamp(5), lamp(6), lamp(7)), cast: Self.castMatrix
         )

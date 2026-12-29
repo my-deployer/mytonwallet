@@ -88,6 +88,13 @@ val ALL_STAKING_POOLS = setOf(
 
 const val MFA_BOT_URL = "https://t.me/tgmfabot/auth"
 
+val APP_ICON_URL
+    get() = if (ApplicationContextHolder.isGramWallet) {
+        "https://static.gramwallet.io/gramwallet/icon-288.png"
+    } else {
+        "https://static.mywallet.io/mywallet/icon-288.png"
+    }
+
 fun buildMfaStartParam(id: String): String {
     val appPrefix = if (ApplicationContextHolder.isGramWallet) "g" else "m"
     return "${appPrefix}_$id"

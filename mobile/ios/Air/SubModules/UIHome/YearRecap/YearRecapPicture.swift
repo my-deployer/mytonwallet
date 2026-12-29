@@ -31,7 +31,7 @@ private let PICTURE_TIME: TimeInterval = 5
     /// What the picture shows, for VoiceOver
     let name: String
     let footer: Footer
-    let makeArtwork: @MainActor (GlassRenderer) -> (any GlassArtwork)?
+    let makeArtwork: @Sendable (GlassRenderer) -> (any GlassArtwork)?
 
     /// 1080 × 1920 pixels
     func render(with renderer: GlassRenderer) async -> UIImage? {

@@ -9,7 +9,7 @@ private let DROP_MARGIN: Float = 40
 /// The middle of the snow, which the viewer looks at from a little above
 private let GROUND = GlassPose(SIMD3(0, -101, 0), pitch: 11)
 /// The large star stands on the two swells in the back, and the small ones lie on the four in front of them
-@MainActor private let BANK = GlassSnowbank(swells: [
+private let BANK = GlassSnowbank(swells: [
     (SIMD2(-58, -22), SIMD2(104, 50), 16), (SIMD2(74, -20), SIMD2(88, 48), 26),
     (SIMD2(-100, 32), SIMD2(70, 53), 23), (SIMD2(0, 52), SIMD2(53, 43), 20.5), (SIMD2(84, 43), SIMD2(49, 43), 22), (SIMD2(135, 6), SIMD2(43, 44), 18),
 ])
@@ -94,7 +94,7 @@ private let SHOWER_DEPTH: Float = -110
     private let number: GlassCounter
 
     /// `title` is over the number and the mark `unit` before it, and `format` makes the text of `count` and of the numbers it counts up through
-    init?(renderer: GlassRenderer, title: String, count: Int, unit: CGImage?, format: @escaping (Int) -> String) {
+    nonisolated init?(renderer: GlassRenderer, title: String, count: Int, unit: CGImage?, format: @escaping @Sendable (Int) -> String) {
         let device = renderer.device, outline = starOutline(), planeOutline = starOutline(withoutTips: TIPS_BEHIND_PLANE)
         guard let star = GlassMesh.plate(outline, bevel: MESH_BEVEL * MESH_RADIUS, thickness: MESH_THICKNESS * MESH_RADIUS, device: device),
               let plane = GlassMesh.plate(planeOutline, bevel: MESH_BEVEL * MESH_RADIUS,
@@ -118,15 +118,15 @@ private let SHOWER_DEPTH: Float = -110
 
     func frame(at moment: GlassMoment, on board: GlassBoard) -> GlassFrame {
         var frame = GlassFrame()
-        frame.addBackdrop(at: moment, on: board.screen)
+        frame.addBackdrop(at: moment, on: board)
         let top = Float(board.screen.maxY) + DROP_MARGIN
         addShower(from: top, at: moment, to: &frame)
-        frame.addTurnable(on: GROUND, at: moment) { frame in
+        frame.addTurning(on: GROUND, at: moment) { frame in
             frame.add(GlassBody(mesh: bank, pose: GROUND.placing(GlassPose(scale: moment.spring(from: 0))), tint: .snow, surface: .snow))
             addStar(from: top, at: moment, to: &frame)
             for index in PILE.indices { addPiled(index, from: top, at: moment, to: &frame) }
         }
-        frame.addSnowfall(at: moment, on: board.screen)
+        frame.addSnowfall(at: moment, on: board)
         number.add(to: &frame, at: moment, on: board)
         return frame
     }
@@ -134,8 +134,8 @@ private let SHOWER_DEPTH: Float = -110
     private func addStar(from top: Float, at moment: GlassMoment, to frame: inout GlassFrame) {
         let fall = min(1, max(0, moment.time / STAR_FALL)), elapsed = moment.time - STAR_FALL
         let foot = GROUND.placing(GlassPose(STAR_FOOT + SIMD3(0, (top + STAR_RADIUS) * Float(1 - fall * fall), 0),
-                                            roll: STAR_ROLL + 6 * settling(elapsed, period: 1.1, damping: 3.2) + 0.8 * moment.sway(5.6)))
-        let pose = foot.placing(GlassPose(SIMD3(0, STAR_HEIGHT, 0), yaw: STAR_YAW + 5 * moment.sway(6.8), scale: STAR_RADIUS / MESH_RADIUS))
+                                            roll: STAR_ROLL + 6 * settling(elapsed, period: 1.1, damping: 3.2)))
+        let pose = foot.placing(GlassPose(SIMD3(0, STAR_HEIGHT, 0), yaw: STAR_YAW, scale: STAR_RADIUS / MESH_RADIUS))
         let light = moment.progress(from: STAR_FALL, duration: 0.8)
         frame.add(GlassLight(.glow, at: foot.point(SIMD3(0, STAR_HEIGHT, -90)), size: 3.1 * STAR_RADIUS * light, color: HALO,
                              opacity: 0.30 + 0.04 * moment.sway(3.8)))

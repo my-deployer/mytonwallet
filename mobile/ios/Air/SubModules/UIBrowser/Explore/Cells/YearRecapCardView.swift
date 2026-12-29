@@ -6,6 +6,8 @@ import WalletContext
 
 /// The year is drawn on its picture, so a year without a picture has no card
 private let PICTURE_BY_YEAR = [2026: "YearRecap2026"]
+/// Darkens the picture under the text in the picture's own blue
+private let SHADE = Color(UIColor(hex: "#0F35D6")).opacity(0.9)
 private let SHADOW = ViewShadowStyle.medium
 
 struct ExploreYearRecap: Equatable {
@@ -31,14 +33,19 @@ struct ExploreYearRecapCardView: View {
             VStack {
                 Spacer()
                 HStack(spacing: 0) {
-                    ExploreFeaturedCardText(title: L10n.yearRecapBannerTitle(year: String(recap.year)), text: lang("$year_recap_banner_text"))
+                    if let iconURL = URL(string: APP_ICON_URL) {
+                        ExploreFeaturedCardIcon(url: iconURL).accessibilityHidden(true)
+                    }
+                    ZStack(alignment: .leading) {
+                        // As high as the two lines most sites have, so that the logos of the cards stand on one line
+                        ExploreFeaturedCardText(title: " ", text: " \n ").hidden()
+                        ExploreFeaturedCardText(title: L10n.yearRecapBannerTitle(year: String(recap.year)), text: lang("$year_recap_banner_text"))
+                    }
                     Spacer()
                 }
-                // As high as beside a site's icon, so that the texts of the cards stand on one line
-                .frame(minHeight: ExploreFeaturedCard.iconSide)
                 .padding(ExploreFeaturedCard.footerInsets)
-                // The pictures of the sites come with this shade in them
-                .background { LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom) }
+                // The pictures of the sites come with a shade in them
+                .background { LinearGradient(colors: [SHADE.opacity(0), SHADE], startPoint: .top, endPoint: .bottom) }
             }
             .background { Image.airBundle(recap.picture).resizable().aspectRatio(contentMode: .fill) }
             // Has no pressed look, as the stories fly with a picture of the card taken right at the tap

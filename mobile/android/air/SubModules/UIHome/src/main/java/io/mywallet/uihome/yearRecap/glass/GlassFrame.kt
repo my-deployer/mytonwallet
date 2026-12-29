@@ -16,9 +16,6 @@ internal class GlassFrame {
     /** Up to four of them light the bodies. */
     val lamps = ArrayList<GlassLamp>()
 
-    /** How far above the origin the light behind the artwork stands. */
-    var glowHeight = 0f
-
     fun add(item: GlassItem) {
         items.add(item)
     }

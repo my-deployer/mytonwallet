@@ -55,12 +55,12 @@ struct Fireworks {
         }
     }
 
-    @MainActor func add(to frame: inout GlassFrame, at moment: GlassMoment) {
+    func add(to frame: inout GlassFrame, at moment: GlassMoment) {
         for index in bursts.indices { addBurst(index, at: moment, to: &frame) }
     }
 
     /// Sends a rocket up and opens it into a ball of sparks that slow down, droop and go out
-    @MainActor private func addBurst(_ index: Int, at moment: GlassMoment, to frame: inout GlassFrame) {
+    private func addBurst(_ index: Int, at moment: GlassMoment, to frame: inout GlassFrame) {
         let burst = bursts[index], middle = SIMD3(burst.x, burst.y, -90), elapsed = moment.time - burst.start + TimeInterval(ROCKET_FLIGHT)
         guard elapsed > 0 else { return }
         let time = Float(elapsed.truncatingRemainder(dividingBy: period)) - ROCKET_FLIGHT

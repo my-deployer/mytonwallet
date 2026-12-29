@@ -1,7 +1,7 @@
 
 import WalletContext
 
-public enum AdaptivePreset<Backing: DecimalBackingType>: Codable {
+public enum AdaptivePreset<Backing: DecimalBackingType>: Codable, Sendable {
     /// Default token display.
     case defaultAdaptive
     /// Compact token display. Used for swaps.

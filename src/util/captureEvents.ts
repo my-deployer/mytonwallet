@@ -77,7 +77,7 @@ export const IOS_SCREEN_EDGE_THRESHOLD = 20;
 export const SWIPE_DIRECTION_THRESHOLD = 10;
 export const SWIPE_DIRECTION_TOLERANCE = 1.5;
 /** `onRelease` ends only a drag that has come this far aside or up and down */
-export const MOVE_THRESHOLD = 15;
+const MOVE_THRESHOLD = 15;
 
 const SWIPE_THRESHOLD_DEFAULT = 20;
 const RELEASE_WHEEL_ZOOM_DELAY = 150;
@@ -257,6 +257,13 @@ export function captureEvents(element: HTMLElement, options: CaptureOptions) {
   }
 
   function onMove(e: MouseEvent | RealTouchEvent) {
+    // A context menu takes the release of the mouse button, and the mouse goes on without it. Where nothing follows a
+    // drag, the next click would be lost as the end of one.
+    if (!options.onDrag && !options.onSwipe && 'buttons' in e && !e.buttons) {
+      onRelease();
+      return;
+    }
+
     if (captureEvent) {
       if (e.type === 'touchmove' && ('touches' in e)) {
         if (e.pageX === undefined) {

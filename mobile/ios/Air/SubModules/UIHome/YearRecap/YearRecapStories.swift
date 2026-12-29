@@ -29,7 +29,7 @@ private let HIDDEN_AMOUNT = "***"
 /// The year of a wallet as stories: a cover, a page for each thing the wallet did and a greeting. A page the wallet has
 /// nothing for is left out.
 @MainActor enum YearRecapStories {
-    private typealias Artwork = @MainActor (GlassRenderer) -> (any GlassArtwork)?
+    private typealias Artwork = @Sendable (GlassRenderer) -> (any GlassArtwork)?
 
     /// A row of the summary on the last page
     private struct SummaryRow {
@@ -53,7 +53,7 @@ private let HIDDEN_AMOUNT = "***"
     }
 
     static func makeController(pages: [StoryPage]) -> StoriesViewController {
-        StoriesViewController(pages: pages, turnsByButtonsOnly: true, actionGap: ACTION_GAP, sceneBoard: GLASS_BOARD)
+        StoriesViewController(pages: pages, turnsByTime: false, actionGap: ACTION_GAP, sceneBoard: GLASS_BOARD)
     }
 
     /// While `areAmountsHidden`, as the balance on Home is, the pages and their pictures to share show a mask for every amount of the
@@ -83,14 +83,14 @@ private let HIDDEN_AMOUNT = "***"
         }
 
         if recap.swapCount > 0 {
-            let tokens = recap.topSwapTokenIds.compactMap { knownTokens[$0] }.prefix(SWAP_TOKEN_LIMIT)
+            let tokens = recap.topSwapTokenIds.compactMap { knownTokens[$0] }.prefix(SWAP_TOKEN_LIMIT).map { token in
+                YearRecapSwapsArtwork.Token(initials: IconView.tokenInitials(for: token)) { await logo(of: token) }
+            }
             let value = count(recap.swapCount, in: recap)
             let caption = lang("$year_recap_swaps")
             add("swaps", title: recap.swapsTitle, value: "\(caption): \(value)") {
                 YearRecapSwapsArtwork(renderer: $0, title: caption, count: recap.swapCount,
-                                      format: { $0 == recap.swapCount ? value : number($0) }, tokens: tokens.map { token in
-                    .init(initials: IconView.tokenInitials(for: token)) { await logo(of: token) }
-                })
+                                      format: { $0 == recap.swapCount ? value : number($0) }, tokens: tokens)
             }
             summary.append(.init(icon: .airBundle("ActionButtonTrade"), badge: .orange, title: caption, value: value))
         }
@@ -108,9 +108,9 @@ private let HIDDEN_AMOUNT = "***"
         }
 
         if let chain = recap.favoriteChain, chain.isSupported {
-            let caption = lang("$year_recap_favorite_chain"), name = chain.title
+            let caption = lang("$year_recap_favorite_chain"), name = chain.title, logo = chain.image
             add("chain", title: lang("$year_recap_favorite_chain_title"), value: "\(caption): \(name)") { renderer in
-                YearRecapStudio.picture(of: chain.image, height: CHAIN_LOGO_SIDE)
+                YearRecapStudio.picture(of: logo, height: CHAIN_LOGO_SIDE)
                     .flatMap { YearRecapChainArtwork(renderer: renderer, title: caption, name: name, logo: $0) }
             }
         }
@@ -118,7 +118,7 @@ private let HIDDEN_AMOUNT = "***"
         if let profit = recap.stakingProfit?.value, profit > 0, profit.isFinite {
             let token = knownTokens[TONCOIN_TOKEN_ID] ?? .TONCOIN
             let income = stakingIncome(profit, in: token)
-            let format = areAmountsHidden ? { _ in HIDDEN_AMOUNT } : income.format
+            let format = areAmountsHidden ? hiddenAmount : income.format
             let caption = lang("$year_recap_staking_income")
             let spoken = areAmountsHidden ? HIDDEN_AMOUNT : income.spoken
             add("staking", title: recap.stakingTitle, value: "\(caption): \(spoken)") {
@@ -155,7 +155,7 @@ private let HIDDEN_AMOUNT = "***"
             let balance = BaseCurrencyAmount.fromDouble(peak.value, baseCurrency)
             let style = DecimalAmountFormatStyle<MBaseCurrency>(preset: .baseCurrencyEquivalent)
             let amount = areAmountsHidden ? HIDDEN_AMOUNT : style.format(balance)
-            let format = areAmountsHidden ? { _ in HIDDEN_AMOUNT } : counter(to: balance, style: style)
+            let format = areAmountsHidden ? hiddenAmount : counter(to: balance, style: style)
             let caption = lang("$year_recap_peak_portfolio")
             add("peak", title: L10n.yearRecapPeakTitle(date: day(of: peak)), value: "\(caption): \(amount)") {
                 YearRecapPeakArtwork(renderer: $0, points: points, title: caption, amount: peak.value, format: format,
@@ -166,7 +166,7 @@ private let HIDDEN_AMOUNT = "***"
 
         let farewell = L10n.yearRecapFinaleHeading(year: String(recap.year + 1)), summaryHeading = L10n.yearRecapSummaryHeading(year: year)
         func finale(_ layout: YearRecapFinaleArtwork.Layout) -> Artwork {
-            { renderer in
+            { [summary] renderer in
                 let rows = summary.map {
                     YearRecapFinaleSummary.Row(mark: YearRecapStudio.picture(of: $0.icon), badge: $0.badge, title: $0.title,
                                                value: $0.value, unit: $0.unit.flatMap { YearRecapStudio.picture(of: $0) }, unitHeight: $0.unitHeight)
@@ -212,7 +212,7 @@ private let HIDDEN_AMOUNT = "***"
 
     /// Writes an income and the numbers on the way to it, to the hundredths at most, and what VoiceOver reads of it. One below
     /// a hundredth does not count up, as the numbers on the way would all be zeros.
-    static func stakingIncome(_ profit: Double, in token: ApiToken) -> (format: (Double) -> String, spoken: String) {
+    static func stakingIncome(_ profit: Double, in token: ApiToken) -> (format: @Sendable (Double) -> String, spoken: String) {
         let least = 0.01, isBelowLeast = profit < least
         // `fromDouble` cuts the end of a double off, which would round 12.435 down
         let digits = String(format: "%.\(token.decimals)f", isBelowLeast ? least : profit)
@@ -226,23 +226,25 @@ private let HIDDEN_AMOUNT = "***"
                 shown.formatted(.none, maxDecimals: decimals, precision: precision))
     }
 
+    @Sendable nonisolated private static func hiddenAmount(_: Double) -> String { HIDDEN_AMOUNT }
+
     /// Writes the numbers on the way to `amount`, all with as many decimals as it has
     private static func counter<Kind: DecimalBackingType>(to amount: DecimalAmount<Kind>,
-                                                          style: DecimalAmountFormatStyle<Kind>) -> (Double) -> String {
+                                                          style: DecimalAmountFormatStyle<Kind>) -> @Sendable (Double) -> String {
         let last = style.format(amount), decimals = last.split(separator: ".").dropFirst().first?.prefix { $0.isNumber }.count ?? 0
         var running = style
         running.adaptivePreset = nil
         running.minDecimals = decimals
         running.maxDecimals = decimals
-        return { value in
+        return { [running] value in
             let current = DecimalAmount.fromDouble(value, amount.type)
             return current == amount ? last : running.format(current)
         }
     }
 
-    private static func number(_ value: Int) -> String { formatBigIntText(BigInt(value), tokenDecimals: 0) }
+    nonisolated private static func number(_ value: Int) -> String { formatBigIntText(BigInt(value), tokenDecimals: 0) }
 
-    private static func count(_ count: Int, in recap: ApiYearRecap) -> String {
+    nonisolated private static func count(_ count: Int, in recap: ApiYearRecap) -> String {
         recap.isPartial == true ? number(count) + "+" : number(count)
     }
 

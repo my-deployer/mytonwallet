@@ -22,7 +22,7 @@ import io.mywallet.uihome.yearRecap.glass.Vec2
 import io.mywallet.uihome.yearRecap.glass.Vec3
 import io.mywallet.uihome.yearRecap.glass.addBackdrop
 import io.mywallet.uihome.yearRecap.glass.addSnowfall
-import io.mywallet.uihome.yearRecap.glass.addTurnable
+import io.mywallet.uihome.yearRecap.glass.addTurning
 import io.mywallet.uihome.yearRecap.glass.clamp
 import io.mywallet.uihome.yearRecap.glass.distance
 import io.mywallet.uihome.yearRecap.glass.dot
@@ -270,16 +270,16 @@ internal class YearRecapStarsArtwork(
 
     override fun makeFrame(moment: GlassMoment, board: GlassBoard): GlassFrame {
         val frame = GlassFrame()
-        frame.addBackdrop(moment, board.screen)
+        frame.addBackdrop(moment, board)
         val top = board.screen.maxY + DROP_MARGIN
         addShower(frame, top, moment)
-        frame.addTurnable(GROUND, moment) { turnable ->
+        frame.addTurning(GROUND, moment) { scene ->
             val bankPose = GROUND.placing(GlassPose(scale = moment.spring(0.0)))
-            turnable.add(GlassBody(bank, bankPose, GlassTint.SNOW, GlassSurface.SNOW))
-            addStar(turnable, top, moment)
-            for (index in PILE.indices) addPiled(turnable, index, top, moment)
+            scene.add(GlassBody(bank, bankPose, GlassTint.SNOW, GlassSurface.SNOW))
+            addStar(scene, top, moment)
+            for (index in PILE.indices) addPiled(scene, index, top, moment)
         }
-        frame.addSnowfall(moment, board.screen)
+        frame.addSnowfall(moment, board)
         number.addTo(frame, moment, board)
         return frame
     }
@@ -290,15 +290,13 @@ internal class YearRecapStarsArtwork(
         val foot = GROUND.placing(
             GlassPose(
                 STAR_FOOT + Vec3(0f, (top + STAR_RADIUS) * (1 - fall * fall).toFloat(), 0f),
-                roll =
-                    STAR_ROLL + 6 * settle(elapsed, period = 1.1, damping = 3.2) +
-                        0.8f * moment.sway(5.6)
+                roll = STAR_ROLL + 6 * settle(elapsed, period = 1.1, damping = 3.2)
             )
         )
         val pose = foot.placing(
             GlassPose(
                 Vec3(0f, STAR_HEIGHT, 0f),
-                yaw = STAR_YAW + 5 * moment.sway(6.8),
+                yaw = STAR_YAW,
                 scale = STAR_RADIUS / MESH_RADIUS
             )
         )

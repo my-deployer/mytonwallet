@@ -24,9 +24,11 @@ final class StoryMediaView: UIView {
     private(set) var isPlaybackRequested = false
 
     var hasScene: Bool { scene != nil }
+    var sharesBackground: Bool { scene?.sharesBackground == true }
 
     var isWaitingForFirstFrame: Bool {
-        videoURL != nil && !hasFailed && !isReducedMotion && !videoLayer.isReadyForDisplay
+        if let scene { return !scene.isReady }
+        return videoURL != nil && !hasFailed && !isReducedMotion && !videoLayer.isReadyForDisplay
     }
 
     /// Called with true as the person starts holding one of the scene's own controls, and with false as they let go
@@ -100,12 +102,6 @@ final class StoryMediaView: UIView {
         CATransaction.commit()
         UIView.performWithoutAnimation { scene?.frame = bounds }
     }
-
-    /// Whether a finger dragged across the page moves its artwork
-    var takesPans: Bool { scene != nil && !showsFinalFrame }
-
-    /// Passes a finger dragged across the page on to the scene
-    func panScene(_ gesture: UIPanGestureRecognizer) { scene?.panned(gesture) }
 
     /// The scene's part that a source's part of the same name turns into
     func storyPart(_ name: StoryPartName) -> UIView? {

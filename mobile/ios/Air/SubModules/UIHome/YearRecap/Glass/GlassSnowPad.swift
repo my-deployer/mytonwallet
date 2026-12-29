@@ -108,7 +108,7 @@ struct GlassSnowPad {
 
     /// Many pads in one mesh, their sections of so many `sides`. `slope` takes the number of a pad, a place in it and the height over
     /// the slope.
-    @MainActor static func mesh(of pads: [GlassSnowPad], sides: Int, on slope: (Int, SIMD3<Float>) -> SIMD3<Float>,
+    static func mesh(of pads: [GlassSnowPad], sides: Int, on slope: (Int, SIMD3<Float>) -> SIMD3<Float>,
                                 device: MTLDevice) -> GlassMesh? {
         let count = UInt32(sides)
         var data: [Float] = [], triangles: [UInt32] = []

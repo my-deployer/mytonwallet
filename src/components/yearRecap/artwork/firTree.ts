@@ -5,7 +5,6 @@ import type { GlassMesh } from '../glass/mesh';
 import type { GlassTint } from '../glass/surfaces';
 import type { GlassTypesetter } from '../glass/typesetter';
 
-import { pause } from '../../../util/schedulers';
 import {
   add3, addScaled3, createRotationBetween, dot3, getLength3, invertRotation, mix, mix2, mix3, normalize3, rotate,
   scale3, smoothstep, subtract3,
@@ -14,13 +13,14 @@ import { createCylinder, createSculpture, smoothCurve } from '../glass/mesh';
 import { createNeedles } from '../glass/needles';
 import { COIN_FACE, createCoin } from '../glass/plates';
 import { createPose, GlassPose } from '../glass/pose';
+import { giveWay, mapInSlices } from '../glass/slices';
 import { SURFACES, TINTS } from '../glass/surfaces';
 import { createTrunk } from '../glass/trunk';
 
 interface TierLook {
   radius: number;
   boughCount: number;
-  /** How far it is turned to the right at `REST_TIME`, in radians. It sways around that from then on. */
+  /** How far it is turned to the right once it has opened, in radians */
   rest: number;
   /** So many coins hang evenly from the tips of its boughs, the first one from the front */
   coinCount: number;
@@ -43,13 +43,13 @@ interface HungCoin {
  */
 const TIERS: TierLook[] = [
   {
-    radius: 113, boughCount: 12, rest: 0.10, coinCount: 0, coinScale: 1,
+    radius: 113, boughCount: 12, rest: -0.1, coinCount: 0, coinScale: 1,
   }, {
-    radius: 93, boughCount: 12, rest: 0.5 - Math.PI / 4, coinCount: 4, coinScale: 1,
+    radius: 93, boughCount: 12, rest: 0.3 - Math.PI / 4, coinCount: 4, coinScale: 1,
   }, {
-    radius: 72, boughCount: 8, rest: 0.5, coinCount: 4, coinScale: 0.92,
+    radius: 72, boughCount: 8, rest: 0.3, coinCount: 4, coinScale: 0.92,
   }, {
-    radius: 50, boughCount: 8, rest: 0.5 - Math.PI / 4, coinCount: 4, coinScale: 0.76,
+    radius: 50, boughCount: 8, rest: 0.3 - Math.PI / 4, coinCount: 4, coinScale: 0.76,
   },
 ];
 /** Half of a tier's section in its radii, from the middle of the bottom around the hem to the top */
@@ -94,8 +94,6 @@ const WHITE: Vec3 = [1, 1, 1];
 const GARLAND_START = 0.5;
 const GARLAND_DURATION = 0.4;
 
-/** In radians a second */
-const TREE_SPEED = 0.2;
 const TRUNK_RADIUS = 15;
 /** From the lowest hem down to the ground */
 export const TRUNK_LENGTH = 89;
@@ -127,12 +125,12 @@ const DEGREES = 180 / Math.PI;
  * A Christmas tree with garlands, hung with coins. `logo` is a token's round logo on the coins with the colors of their
  * rim; without one they are golden and bear a percent sign.
  */
-export function createFirTree(typesetter: GlassTypesetter, logo?: { picture: GlassPicture; rim: GlassTint }) {
-  const tiers = TIERS.map(({ boughCount, rest }) => {
+export async function createFirTree(typesetter: GlassTypesetter, logo?: { picture: GlassPicture; rim: GlassTint }) {
+  const tiers = await mapInSlices(TIERS, async ({ boughCount, rest }) => {
     const string = createGarland(rest, boughCount);
 
     return {
-      boughs: createSculpture(
+      boughs: await createSculpture(
         BODY_SECTION, (point, angle) => bendBough(point, angle, boughCount), boughCount * BOUGH_SEGMENTS,
       ),
       string,
@@ -140,7 +138,8 @@ export function createFirTree(typesetter: GlassTypesetter, logo?: { picture: Gla
     };
   });
   const needles: GlassMesh[] = [];
-  const trunk = createTrunk(TRUNK_RADIUS, TRUNK_LENGTH);
+  const trunk = await createTrunk(TRUNK_RADIUS, TRUNK_LENGTH);
+  await giveWay();
   const cylinder = createCylinder(0.3);
   const coin = createCoin({ isSmall: true });
   const percent = typesetter.setNumber('%', PERCENT_SIZE);
@@ -209,8 +208,7 @@ export function createFirTree(typesetter: GlassTypesetter, logo?: { picture: Gla
     /** Grows the needles, which are too many to do it at once */
     async load() {
       for (let tier = 0; tier < TIERS.length; tier++) {
-        await pause(0);
-        needles[tier] = createTierNeedles(tier);
+        needles[tier] = await createTierNeedles(tier);
       }
     },
 
@@ -231,8 +229,7 @@ export function createFirTree(typesetter: GlassTypesetter, logo?: { picture: Gla
       }, index) => {
         const start = TIER_START + TIER_INTERVAL * index;
         const growth = moment.spring(start);
-        const turn = rest + TREE_SPEED * moment.getDrift()
-          - TIER_TURN * (1 - moment.getProgress(start, TIER_TURN_DURATION));
+        const turn = rest - TIER_TURN * (1 - moment.getProgress(start, TIER_TURN_DURATION));
         const pose = tree.place(createPose([0, height, 0], { yaw: turn * DEGREES, scale: radius * growth }));
         const coins = Array.from({ length: coinCount }, (_, place) => ({
           angle: 2 * Math.PI * place / coinCount,
@@ -322,13 +319,12 @@ function getIsCoinHidden({
   return (Math.abs(depth) < 4 && distance < radius) || (depth > 0 && distance < 0.95 * radius);
 }
 
-/** The coins that hang from the tier `index` at `STILL_TIME`, as they are around the tier `other` */
+/** The coins that hang from the tier `index` once it has opened, as they are around the tier `other` */
 function createHungCoins(index: number, other: number) {
   const {
     radius: tierRadius, rest, coinCount, coinScale,
   } = TIERS[index];
-  const turn = rest - TREE_SPEED;
-  const view = invertRotation(createPose([0, 0, 0], { yaw: turn * DEGREES, pitch: TREE_PITCH }).rotation);
+  const view = invertRotation(createPose([0, 0, 0], { yaw: rest * DEGREES, pitch: TREE_PITCH }).rotation);
   const toOther = createPose([0, index === other ? 0 : TIERS[other].radius * TIER_STEP, 0], {
     yaw: (rest - TIERS[other].rest) * DEGREES,
   });
@@ -337,7 +333,7 @@ function createHungCoins(index: number, other: number) {
     const angle = 2 * Math.PI * place / coinCount;
     const radius = COIN_RADIUS * coinScale;
     const outward: Vec3 = [Math.sin(angle), 0, Math.cos(angle)];
-    const down = rotate(view, getHangingWay(Math.sin(angle + turn), Math.cos(angle + turn)));
+    const down = rotate(view, getHangingWay(Math.sin(angle + rest), Math.cos(angle + rest)));
     const hook = scale3(add3(scale3(outward, 0.95), [0, -0.18, 0]), tierRadius);
 
     return {

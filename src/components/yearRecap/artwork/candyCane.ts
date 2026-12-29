@@ -44,10 +44,10 @@ const PATH: Vec3[] = [
 ];
 
 /** A candy cane that flies in and sticks in the snow beside the boxes */
-export function createCandyCane() {
+export async function createCandyCane() {
   const cane = createTube(PATH, RADIUS);
   const stripe = createStripe(PATH, { radius: RADIUS, ...STRIPE });
-  const heap = createSnowbank(HEAP, 64);
+  const heap = await createSnowbank(HEAP, 64);
 
   /** The cane over the `ground`, `elapsed` seconds after it has started to fall from `top` on the screen */
   function place(ground: GlassPose, top: number, elapsed: number): GlassBody[] {

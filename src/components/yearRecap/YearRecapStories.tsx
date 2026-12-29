@@ -10,7 +10,6 @@ import type { GlassFonts } from './glass/typesetter';
 import buildClassName from '../../util/buildClassName';
 import { getCanShareFiles } from '../../util/share';
 import useStoryPlayer from '../common/stories/useStoryPlayer';
-import { ArtworkTurn } from './helpers/artworkTurn';
 import { PICTURE_TYPE } from './helpers/drawRecapPicture';
 import { buildRecapPages } from './helpers/pages';
 import { RecapStudio } from './helpers/studio';
@@ -64,7 +63,6 @@ function YearRecapStories({
   const pages = useMemo(() => {
     return buildRecapPages(entry, getGlobal().tokenInfo.byTokenId, lang, isSensitiveDataHidden);
   }, [entry, lang, isSensitiveDataHidden]);
-  const turn = useMemo(() => new ArtworkTurn(), []);
   const pageOpenedAtRef = useRef(0);
 
   const handlePageChange = useLastCallback(() => {
@@ -79,8 +77,6 @@ function YearRecapStories({
     copyState: undefined,
     sourceRef,
     onPageChange: handlePageChange,
-    onPageDrag: (offset, time) => turn.drag(offset, time),
-    onPageDragEnd: (time) => turn.release(time),
     onClose,
   });
   const {
@@ -180,7 +176,6 @@ function YearRecapStories({
           pageKey={pageKey}
           isPaused={isPaused}
           isMotionDisabled={isMotionDisabled}
-          turn={turn}
           noFade={hasStartedOver}
           cardRef={cardRef}
           labelId={resultsId}
