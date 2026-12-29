@@ -52,8 +52,11 @@ class StakingOperation private constructor(
                 val draft = WalletCore.call(
                     ApiMethod.Staking.CheckUnstakeDraft(accountId, amount, state)
                 )
-                check(draft.error == null && draft.tokenAmount.signum() > 0)
-                draft.tokenAmount
+                // A nominators pool pays out the whole position, so its draft names no token amount
+                val unstakeAmount =
+                    if (state is StakingState.Nominators) state.balance else draft.tokenAmount
+                check(draft.error == null && unstakeAmount != null && unstakeAmount.signum() > 0)
+                unstakeAmount
             }
             return StakingOperation(accountId, isStake, amount, submitAmount, state, realFee)
         }

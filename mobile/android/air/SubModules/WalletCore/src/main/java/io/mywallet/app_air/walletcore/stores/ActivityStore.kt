@@ -1868,6 +1868,16 @@ object ActivityStore : IStore, WalletCore.EventObserver {
             }
             notifiedIds.addAll(pendingAndNewActivities.map { it.id })
 
+            // Told only here, once the rows are linked to the local rows they replace: a sheet opened on an unlinked row
+            // would never learn that its transfer was confirmed
+            if (eventType == WalletEvent.ReceivedNewActivities.EventType.UPDATE &&
+                !pendingActivities.isNullOrEmpty()
+            ) {
+                WalletCore.notifyEvent(
+                    WalletEvent.ReceivedPendingActivities(accountId, pendingActivities)
+                )
+            }
+
             // Broadcast event to observers (not for pagination - handled by ActivityLoader)
             if (eventType != WalletEvent.ReceivedNewActivities.EventType.PAGINATE) {
                 val updatedActivities = selectUpdatedVisibleActivities(

@@ -148,7 +148,7 @@ public struct HomePromotionStack: View {
                                 .zIndex(Double(banners.count - index))
                                 .allowsHitTesting(index == 0)
                                 .accessibilityHidden(index != 0)
-                                .transition(reduceMotion ? .opacity : transition)
+                                .transition(reduceMotion ? .opacity.animation(.easeOut(duration: 0.2)) : transition)
                             }
                         }
                     }

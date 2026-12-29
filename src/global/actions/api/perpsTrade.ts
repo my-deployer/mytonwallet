@@ -1,6 +1,7 @@
 import { onFullyIdle } from '../../../lib/teact/heavyAnimation';
 
 import type {
+  ApiBalanceByTokenId,
   ApiPerpsAccountPosition,
   ApiPerpsDraftRequest,
   ApiPerpsMarketAsset,
@@ -15,6 +16,7 @@ import { IS_PERPS_SUPPORTED } from '../../../config';
 import { Big } from '../../../lib/big.js';
 import { requestMeasure } from '../../../lib/fasterdom/fasterdom';
 import { areDeepEqual } from '../../../util/areDeepEqual';
+import { fromDecimal, toDecimal } from '../../../util/decimals';
 import generateUniqueId from '../../../util/generateUniqueId';
 import { getTranslation } from '../../../util/langProvider';
 import { callApi, callApiWithThrow } from '../../../api';
@@ -24,6 +26,7 @@ import {
 import {
   didNetworkFeeIncrease,
   getPerpsConfirmedWorstPrice,
+  getPerpsPaymentFee,
   isPerpsFeeWithinLimit,
   isSameReviewedPosition,
   PERPS_QUOTE_LIFETIME,
@@ -769,10 +772,40 @@ function confirmPerpsTrade(
     return;
   }
 
+  const balances = selectCurrentAccountState(global)?.balances?.byTokenId;
+  // Right after a switch of the account its balances can still be loading, and what the wallet lacks is not known yet
+  if (trade.quote.route && !balances) {
+    actions.preparePerpsTrade({ isReviewChange: true });
+    return;
+  }
+
+  const shortfall = balances && getRouteShortfall(global, trade.quote, balances);
+  if (shortfall) {
+    setGlobal(updatePerpsTrade(global, { error: 'PerpsInsufficientDeposit', errorDetails: shortfall }));
+    return;
+  }
+
   setGlobal(updatePerpsTrade(global, {
     step: 'password', reviewNotice: undefined, previousReviewSize: undefined, previousReviewFeeLimit: undefined,
     error: undefined,
   }));
+}
+
+/**
+ * What the wallet lacks for the swap of a routed order. The SDK does not check it, and the form cannot when the token
+ * went to a route only in the review.
+ */
+function getRouteShortfall(global: GlobalState, quote: ApiPerpsQuote, balances: ApiBalanceByTokenId) {
+  const { route } = quote;
+  if (!route) return undefined;
+
+  const balance = balances[route.tokenId] ?? 0n;
+  if (balance < fromDecimal(route.amountIn, route.decimals)) {
+    return { symbol: route.symbol, availableBalance: toDecimal(balance, route.decimals) };
+  }
+
+  const fee = getPerpsPaymentFee(quote, balances, global.tokenInfo.byTokenId);
+  return fee?.isInsufficient ? { symbol: fee.symbol, feeTokenId: fee.tokenId } : undefined;
 }
 
 async function refreshConfirmedOpen(

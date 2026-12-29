@@ -136,6 +136,55 @@ struct AccountStoreActivationTests {
         #expect(restarted.getChainInfo(chain: .ton)?.ledgerIndex == nil)
     }
 
+    @Test
+    func `the other key flag survives a relaunch and updates without it until false clears it`() async throws {
+        let db = try makeDatabase()
+        let account = MAccount(
+            id: "other-key-mainnet", title: "Other key", type: .mnemonic,
+            byChain: [.tron: AccountChain(address: "TUQf7abcd1234efgh5678ijkl9012mnop3")]
+        )
+        try await db.write { try account.insert($0) }
+        func update(_ fields: String) throws -> ApiUpdate.UpdateAccount {
+            try JSONDecoder().decode(ApiUpdate.UpdateAccount.self, from: Data(
+                "{\"type\":\"updateAccount\",\"accountId\":\"other-key-mainnet\",\"chain\":\"tron\",\(fields)}".utf8
+            ))
+        }
+        let store = _AccountStore(db: db)
+        _ = try await store.accountForActivation(accountId: account.id)
+        await store.handleUpdateAccount(update: try update("\"isMultisig\":false,\"canOthersSpend\":true"))
+        #expect(store.accountsById[account.id]?.keyWarning == .otherKey(.tron))
+        await store.handleUpdateAccount(update: try update("\"isMultisig\":true"))
+
+        let reopened = _AccountStore(db: db)
+        let cached = try await reopened.accountForActivation(accountId: account.id)
+        #expect(cached.getChainInfo(chain: .tron)?.isMultisig == true)
+        #expect(cached.getChainInfo(chain: .tron)?.canOthersSpend == true)
+
+        await reopened.handleUpdateAccount(update: try update("\"isMultisig\":false,\"canOthersSpend\":false"))
+        let restarted = try await _AccountStore(db: db).accountForActivation(accountId: account.id)
+        #expect(restarted.getChainInfo(chain: .tron)?.canOthersSpend == false)
+        #expect(restarted.keyWarning == nil)
+    }
+
+    @Test
+    func `the multisig warning wins over the other key warning and view wallets never show the latter`() {
+        func warning(type: AccountType, isMultisig: Bool, canOthersSpend: Bool) -> AccountKeyWarning? {
+            var tron = AccountChain(address: "tron-address")
+            tron.canOthersSpend = canOthersSpend
+            return MAccount(id: "key-warning-mainnet", title: nil, type: type, byChain: [
+                .ton: AccountChain(address: "ton-address", isMultisig: isMultisig),
+                .tron: tron,
+            ]).keyWarning
+        }
+
+        #expect(warning(type: .mnemonic, isMultisig: false, canOthersSpend: false) == nil)
+        #expect(warning(type: .mnemonic, isMultisig: false, canOthersSpend: true) == .otherKey(.tron))
+        #expect(warning(type: .hardware, isMultisig: false, canOthersSpend: true) == .otherKey(.tron))
+        #expect(warning(type: .mnemonic, isMultisig: true, canOthersSpend: true) == .multisig)
+        #expect(warning(type: .view, isMultisig: false, canOthersSpend: true) == nil)
+        #expect(warning(type: .view, isMultisig: true, canOthersSpend: true) == .multisig)
+    }
+
     @Test(arguments: [ApiMfaRecoveryState.Phase.inProgress, .removed])
     func recoveryReadUpdatesHomeCapabilitiesAndSecurityState(phase: ApiMfaRecoveryState.Phase) async throws {
         let db = try makeDatabase()

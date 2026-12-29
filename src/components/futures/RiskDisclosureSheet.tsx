@@ -1,14 +1,17 @@
-import React, { memo, useEffect, useState } from '../../lib/teact/teact';
+import React, { memo } from '../../lib/teact/teact';
+
+import { APP_TERMS_OF_USE_URL } from '../../config';
+import { ANIMATED_STICKERS_PATHS } from '../ui/helpers/animatedAssets';
 
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 
-import ConsentSheet, {
-  ConsentDisclosure, ConsentDisclosureParagraph, ConsentFeature, ConsentFeatures,
-} from '../common/ConsentSheet';
-import Checkbox from '../ui/Checkbox';
+import ConsentSheet from '../common/ConsentSheet';
+import AnimatedIconWithPreview from '../ui/AnimatedIconWithPreview';
 
 import styles from './RiskDisclosureSheet.module.scss';
+
+const ICON_SIZE = 88;
 
 interface OwnProps {
   isOpen: boolean;
@@ -18,46 +21,36 @@ interface OwnProps {
 
 function RiskDisclosureSheet({ isOpen, onConfirm, onClose }: OwnProps) {
   const lang = useLang();
-  const [hasUnderstoodRisks, setHasUnderstoodRisks] = useState(false);
-  const [hasConfirmedEligibility, setHasConfirmedEligibility] = useState(false);
-  const canContinue = hasUnderstoodRisks && hasConfirmedEligibility;
-
-  useEffect(() => {
-    if (isOpen) {
-      setHasUnderstoodRisks(false);
-      setHasConfirmedEligibility(false);
-    }
-  }, [isOpen]);
 
   const handleConfirm = useLastCallback(() => {
-    if (isOpen && canContinue) onConfirm();
+    if (isOpen) onConfirm();
   });
 
   return (
     <ConsentSheet
       isOpen={isOpen}
-      title={lang('Futures')}
+      title={lang('PerpsRiskDisclosure')}
       dialogClassName={styles.dialog}
-      buttonText={lang('Continue')}
-      isButtonDisabled={!canContinue}
+      footnote={lang('$perps_risk_disclosure_consent', {
+        terms: (
+          <a href={APP_TERMS_OF_USE_URL} target="_blank" rel="noopener noreferrer">
+            {lang('$perps_risk_disclosure_terms')}
+          </a>
+        ),
+      })}
+      buttonText={lang('Agree and Continue')}
       onConfirm={handleConfirm}
       onClose={onClose}
     >
-      <ConsentFeatures>
-        <ConsentFeature icon="futures">{lang('$perps_consent_feature_leverage')}</ConsentFeature>
-        <ConsentFeature icon="exclamation">{lang('$perps_consent_feature_liquidation')}</ConsentFeature>
-        <ConsentFeature icon="globe">{lang('$perps_consent_feature_availability')}</ConsentFeature>
-      </ConsentFeatures>
-      <ConsentDisclosure>
-        <ConsentDisclosureParagraph>{lang('PerpsRiskDisclosureDescription')}</ConsentDisclosureParagraph>
-      </ConsentDisclosure>
-      <div className={styles.acknowledgments}>
-        <Checkbox className={styles.checkbox} checked={hasUnderstoodRisks} onChange={setHasUnderstoodRisks}>
-          {lang('PerpsRiskDisclosureUnderstand')}
-        </Checkbox>
-        <Checkbox className={styles.checkbox} checked={hasConfirmedEligibility} onChange={setHasConfirmedEligibility}>
-          {lang('PerpsRiskDisclosureUSPerson')}
-        </Checkbox>
+      <div className={styles.warning}>
+        <AnimatedIconWithPreview
+          size={ICON_SIZE}
+          play={isOpen}
+          tgsUrl={ANIMATED_STICKERS_PATHS.warning}
+          previewUrl={ANIMATED_STICKERS_PATHS.warningPreview}
+          nonInteractive
+        />
+        <p className={styles.description}>{lang('PerpsRiskDisclosureDescription')}</p>
       </div>
     </ConsentSheet>
   );

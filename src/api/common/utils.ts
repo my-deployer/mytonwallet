@@ -1,3 +1,5 @@
+import { Address } from '@ton/core/dist/address/Address';
+
 import { STAKING_POOLS } from '../../config';
 
 export function sha256(bytes: Uint8Array) {
@@ -25,6 +27,14 @@ export function base64ToString(base64: string) {
   return Buffer.from(base64, 'base64').toString('utf-8');
 }
 
+/** Compares endings, because `STAKING_POOLS` may hold the last characters of an address instead of the whole one */
 export function isKnownStakingPool(address: string) {
-  return STAKING_POOLS.some((poolPart) => address.endsWith(poolPart));
+  let normalizedAddress: string;
+  try {
+    normalizedAddress = Address.parse(address).toString({ urlSafe: true, bounceable: true, testOnly: false });
+  } catch {
+    return false;
+  }
+
+  return STAKING_POOLS.some((poolPart) => normalizedAddress.endsWith(poolPart));
 }

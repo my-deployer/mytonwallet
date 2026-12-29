@@ -129,6 +129,8 @@ class PasscodeKeyboardView(
 
         for (i in 0 until childCount) {
             val child = getChildAt(i)
+            // Goes before the measure: a text size set in `onLayout` is drawn in the old label bounds until the next layout
+            (child as? PasscodeNumberView)?.updateConstraintsForSize(buttonSize)
             child.measure(buttonWidth.exactly, buttonSize.exactly)
         }
 
@@ -147,10 +149,7 @@ class PasscodeKeyboardView(
             val top = paddingTop + by * buttonSize + GAP.dp * by
 
             child.layout(left, top, left + buttonWidth, top + buttonSize)
-            (child as? PasscodeNumberView)?.apply {
-                updateConstraintsForSize(buttonSize)
-                updateBackground()
-            }
+            (child as? PasscodeNumberView)?.updateBackground()
         }
     }
 

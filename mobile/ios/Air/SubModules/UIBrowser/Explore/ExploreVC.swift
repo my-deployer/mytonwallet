@@ -1,6 +1,8 @@
 import Combine
+import SwiftNavigation
 import SwiftUI
 import UIComponents
+import UIHome
 import UIInAppBrowser
 import WalletContext
 import WalletCore
@@ -24,6 +26,10 @@ public final class ExploreVC: WViewController {
     private var trimmedSearchString: String = ""
     private var isSearchActive: Bool = false
     private var isVisible = false
+
+    @AccountContext(source: .current) private var account: MAccount
+    private var yearRecapYear: Int?
+    private var isActive = false
 
     private var searchCoordinator: ExploreSearchCoordinator?
     private var currentSearchResult: ComposedSearchResult?
@@ -61,15 +67,24 @@ public final class ExploreVC: WViewController {
 
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        observedViewState.setActive(true)
+        isActive = true
+        updateRowActivity()
         exploreVM.setActive(true)
     }
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isVisible = false
-        observedViewState.setActive(false)
+        isActive = false
+        updateRowActivity()
         exploreVM.setActive(false)
+    }
+
+    /// The featured row holds still under the stories, which stand over this screen without hiding it
+    private func updateRowActivity() {
+        // Read before the short circuit so that `observe` follows it while the screen is not active too
+        let isShowingYearRecap = $account.isShowingYearRecap
+        observedViewState.setActive(isActive && !isShowingYearRecap)
     }
 
     private func initialSetup() {
@@ -90,6 +105,7 @@ public final class ExploreVC: WViewController {
     private func bind() {
         setupSearchCoordinator()
         bindViewOutput()
+        observeYearRecap()
 
         BrowserHistoryStore.shared.onLoaded
             .sink(withUnretained: self) { uSelf, _ in uSelf.updateViewState(forceSearch: true) }
@@ -116,6 +132,20 @@ public final class ExploreVC: WViewController {
             }.store(in: &cancelBag)
     }
 
+    private func observeYearRecap() {
+        observe { [weak self] in
+            guard let self else { return }
+            let context = $account
+            let year = context.yearRecapStoriesYear
+            // Home asks for the recap too, but Explore can open before it
+            Task { await context.settleYearRecap() }
+            guard yearRecapYear != year else { return }
+            yearRecapYear = year
+            updateViewState()
+        }
+        observe { [weak self] in self?.updateRowActivity() }
+    }
+
     private func bindViewOutput() {
         cancelBag.formUnion([
             viewOutput.retryDidTap.sink { [exploreVM] in exploreVM.refresh() },
@@ -129,6 +159,10 @@ public final class ExploreVC: WViewController {
 
             viewOutput.connectedDappSettingsDidTap.sink {
                 AppActions.showConnectedDapps(push: true)
+            },
+
+            viewOutput.yearRecapDidTap.sink(withUnretained: self) { uSelf, source in
+                uSelf.$account.openYearRecap(from: source)
             },
 
             viewOutput.trendingDappDidTap
@@ -177,6 +211,7 @@ public final class ExploreVC: WViewController {
         currentSearchResult = nil
         
         let sections = Self.makeBrowsingSections(
+            yearRecapYear: yearRecapYear,
             connectedDapps: Array(exploreVM.connectedDapps.values.apply(Array.init)),
             featuredTitle: exploreVM.featuredTitle,
             exploreSites: exploreVM.exploreSites.values.apply(Array.init),

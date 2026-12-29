@@ -6,6 +6,7 @@ import TeactDOM from '../../lib/teact/teact-dom';
 
 import type { ApiLiquidStakingState } from '../../api/types';
 import type { AmountInputStateOutput } from '../ui/hooks/useAmountInputState';
+import { ApiTransactionDraftError } from '../../api/types';
 
 import { TONCOIN } from '../../config';
 import { INITIAL_STATE } from '../../global/initialState';
@@ -48,7 +49,10 @@ jest.mock('../ui/Button', () => ({ __esModule: true, default: () => undefined })
 jest.mock('../ui/Fee', () => ({ __esModule: true, default: () => undefined }));
 jest.mock('../ui/Modal', () => ({ __esModule: true, default: () => undefined }));
 jest.mock('../ui/ModalFooter', () => ({ __esModule: true, default: () => undefined }));
-jest.mock('../ui/Transition', () => ({ __esModule: true, default: () => undefined }));
+jest.mock('../ui/Transition', () => ({
+  __esModule: true,
+  default: ({ children }: { children: unknown }) => children,
+}));
 jest.mock('./StakingDetails', () => ({ __esModule: true, default: () => undefined }));
 
 const RESTAKE_AMOUNT = fromDecimal('10', TONCOIN.decimals);
@@ -136,7 +140,17 @@ describe('StakingInitial restake amount', () => {
     expect(getInput().value).toBe('7');
   });
 
-  async function renderForm(balance: bigint, restakeAmount?: bigint) {
+  it('explains a refused stake draft in words', async () => {
+    await renderForm(FUNDED_BALANCE, undefined, ApiTransactionDraftError.InvalidToAddress);
+
+    const { renderBottomRight } = jest.mocked(AmountInput).mock.calls.at(-1)![0];
+    const messageRoot = document.createElement('div');
+    TeactDOM.render(renderBottomRight!('') as React.JSX.Element, messageRoot);
+
+    expect(messageRoot.textContent).toBe('Invalid address');
+  });
+
+  async function renderForm(balance: bigint, restakeAmount?: bigint, apiError?: string) {
     const props = {
       isViewMode: false,
       baseCurrency: 'USD' as const,
@@ -153,6 +167,7 @@ describe('StakingInitial restake amount', () => {
         totalValue: '0',
       }],
       restakeAmount,
+      apiError,
       isStakingBannerLoading: false,
     };
 

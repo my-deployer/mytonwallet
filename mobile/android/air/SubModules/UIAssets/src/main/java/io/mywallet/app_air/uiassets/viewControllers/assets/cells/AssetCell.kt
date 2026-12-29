@@ -343,7 +343,7 @@ class AssetCell(
         this.isClickable = !isReadOnly
         this.isLongClickable = !isReadOnly
         background = if (isReadOnly) null else ripple
-        imageView.setNftImage(nft.thumbnail)
+        imageView.setNftImage(nft.thumbnail, fallbackUrl = nft.image)
         val isInSelectionMode = interactionMode == AssetsVM.InteractionMode.SELECTION
         val shouldShowSaleBadge = nft.isOnSale && !isInSelectionMode
         val shouldShowSaleInfo = nft.isOnSale && isInSelectionMode

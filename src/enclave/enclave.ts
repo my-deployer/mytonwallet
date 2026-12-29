@@ -141,7 +141,7 @@ export async function migrateAuth(
       auths.delete(replacedAuth.type);
       await destroyRemovedAuth(replacedAuth, replacedRecords);
     } else if (shouldReplace) {
-      currentAuth.clearSession();
+      currentAuth.clearSessions();
     }
 
     return setup.session;
@@ -357,7 +357,7 @@ async function storeAuth(
       ...(replacedAuth ? buildRemovalEntries(replacedAuth) : []),
     ]);
   } catch (err) {
-    auth.clearSession();
+    auth.clearSessions();
     throw err;
   }
 
@@ -380,7 +380,7 @@ async function retrieveMasterKeyAb(auth: AnyAuth, kek: CryptoKey) {
   }
 
   const masterKeyAb = await decrypt(encryptedMasterKey, kek, true);
-  if (auth.type === 'passcode') await auth.recordOpensMasterKey();
+  if (auth.type === 'passcode') await auth.recordOpensMasterKey(kek);
 
   return masterKeyAb;
 }

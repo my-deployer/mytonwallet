@@ -18,6 +18,8 @@ public struct PerpsMarketDisplayData {
     public var isHistoryRestored = false
     public var isStale = false
     public var description: String
+    /// The English text that the description translates
+    public var originalDescription: String?
     public var descriptionStatus: AssetDescriptionStatus = .loaded
     public var fundingRate: String?
     public var maxLeverage: String?
@@ -58,7 +60,8 @@ public struct PerpsMarketDisplayData {
     }
 
     var infoSummary: AssetInfoSummary {
-        .init(description: description.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty, fields: [
+        .init(description: description.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+              originalDescription: originalDescription?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty, fields: [
             .init(id: "fundingRate", title: lang("Funding Rate"), info: lang("$perps_funding_rate_hint"), value: fundingRate ?? "—"),
             .init(id: "maxLeverage", title: lang("Max Leverage"), info: lang("$perps_max_leverage_hint"), value: maxLeverage ?? "—"),
             .init(id: "volume24h", title: lang("24h Volume"), info: lang("$perps_volume_24h_hint"), value: volume24h ?? "—"),

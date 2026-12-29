@@ -972,17 +972,11 @@ object WalletCore {
 
             is ApiUpdate.ApiUpdateNewActivities -> {
                 if (AccountStore.activeAccountId != update.accountId) return
-                val pendingActivities = update.pendingActivities
-                pendingActivities?.takeIf { it.isNotEmpty() }?.let {
-                    ensureMainThread {
-                        notifyEvent(WalletEvent.ReceivedPendingActivities(update.accountId, it))
-                    }
-                }
                 ActivityStore.newActivities(
                     context = bridge?.context ?: ApplicationContextHolder.applicationContext,
                     accountId = update.accountId,
                     newActivities = update.activities.orEmpty(),
-                    pendingActivities = pendingActivities,
+                    pendingActivities = update.pendingActivities,
                     chain = update.chain
                 )
             }

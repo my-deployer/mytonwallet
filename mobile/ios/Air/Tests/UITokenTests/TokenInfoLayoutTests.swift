@@ -105,6 +105,26 @@ struct TokenInfoLayoutTests {
     }
 
     @Test
+    func `a market's translated description can be switched to its original and back`() async throws {
+        let summary = AssetInfoSummary(
+            description: "The translation.",
+            originalDescription: "The first line of the original.\nThe second line of the original.",
+            fields: []
+        )
+        try await withMarketInfo(.summary(summary)) { cell, model, window in
+            let translatedHeight = try #require(cell.height)
+            model.showOriginalDescription()
+            try await Task.sleep(for: Self.descriptionSwapDuration)
+            window.layoutIfNeeded()
+            #expect(abs((cell.height ?? 0) - (translatedHeight + 22)) < 1)
+            model.showTranslatedDescription()
+            try await Task.sleep(for: Self.descriptionSwapDuration)
+            window.layoutIfNeeded()
+            #expect(abs((cell.height ?? 0) - translatedHeight) < 1)
+        }
+    }
+
+    @Test
     func `a market's rules turn over in place between the translation and the original`() async throws {
         let translated = AssetInfoSummary(
             description: "The translation.",

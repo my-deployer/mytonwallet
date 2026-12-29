@@ -12,6 +12,7 @@ import { parseAccountId } from '../../../util/account';
 import { areDeepEqual } from '../../../util/areDeepEqual';
 import isEmptyObject from '../../../util/isEmptyObject';
 import { logDebugError } from '../../../util/logs';
+import { setCancellableTimeout } from '../../../util/schedulers';
 import { buildTokenId } from '../../../util/tokenId';
 import { getTokenIds } from './util/tokens';
 import { fetchStoredWallet } from '../../common/accounts';
@@ -24,11 +25,12 @@ import { FIRST_TRANSACTIONS_LIMIT, MINUTE, SEC } from '../../constants';
 import { isBackendTransportEnabled } from '../../transport/config';
 import { getTokenActivitySlice, mergeActivities } from './activities';
 import { NETWORK_CONFIG } from './constants';
-import { getTrc20Balance, getWalletBalance, isTronAccountMultisig } from './wallet';
+import { fetchTronSigners, getTrc20Balance, getWalletBalance } from './wallet';
 
 import { getBackendTransportSdk } from '../../transport/BackendTransportSdk';
 
 const DOUBLE_CHECK_ACTIVITY_PAUSE = 3 * SEC;
+const SIGNERS_RETRY_DELAY = 15 * SEC;
 
 const activeTronWalletTiming = {
   ...activeWalletTiming,
@@ -48,12 +50,13 @@ export function setupActivePolling(
   if (isBackendTransportEnabled()) {
     const { tron } = getBackendTransportSdk(parseAccountId(accountId).network);
 
-    return tron.onEvent(accountId, 'account', ({ isMultisig }) => {
+    return tron.onEvent(accountId, 'account', ({ isMultisig, canSignAlone, canOthersSpend }) => {
       onUpdate({
         type: 'updateAccount',
         accountId,
         chain: 'tron',
-        isMultisig,
+        isMultisig: canSignAlone === undefined ? isMultisig : !canSignAlone,
+        canOthersSpend,
       });
     });
   }
@@ -72,7 +75,7 @@ export function setupActivePolling(
     onUpdate,
     onUpdatingStatusChange.bind(undefined, 'activities'),
   );
-  const multisigPolling = setupMultisigPolling(
+  const signersPolling = setupSignersPolling(
     accountId,
     address,
     onUpdate,
@@ -90,7 +93,7 @@ export function setupActivePolling(
       const [hasBalanceChanged, hadActivities] = await Promise.all([
         balancePolling.update(),
         activityPolling.update(),
-        multisigPolling.update(),
+        signersPolling.update(),
       ]);
       // If the balance has changed, but no new activity has arrived, it means that the socket was triggered before the API
       // had time to index the transaction (for example, when activating new wallets). Try again after a short delay.
@@ -104,7 +107,7 @@ export function setupActivePolling(
       if (hasBalanceChanged) {
         await Promise.all([
           activityPolling.update(),
-          multisigPolling.update(),
+          signersPolling.update(),
         ]);
       }
     }
@@ -123,6 +126,7 @@ export function setupActivePolling(
   return () => {
     walletPolling.destroy();
     activityDoubleCheck.cancel();
+    signersPolling.destroy();
   };
 }
 
@@ -176,37 +180,56 @@ function setupBalancePolling(
   return { update };
 }
 
-function setupMultisigPolling(
+function setupSignersPolling(
   accountId: string,
   address: string,
   onUpdate: OnApiUpdate,
 ) {
   const { network } = parseAccountId(accountId);
-  let isMultisig: boolean | undefined;
+  let signers: Awaited<ReturnType<typeof fetchTronSigners>> | undefined;
+  let cancelRetry: NoneToVoidFunction | undefined;
+  let isDestroyed = false;
+  let lastReadId = 0;
 
   async function update() {
+    cancelRetry?.();
+    const readId = ++lastReadId;
+    // A retry can overlap an update, and a slower older read must not replace the result of a newer one
+    const isOutdated = () => isDestroyed || readId !== lastReadId;
+
     try {
-      const multisigStatus = await isTronAccountMultisig(network, address);
-      const hasChanged = isMultisig !== multisigStatus;
-      isMultisig = multisigStatus;
+      const newSigners = await fetchTronSigners(network, address);
+      if (isOutdated()) return false;
+
+      const hasChanged = !areDeepEqual(signers, newSigners);
+      signers = newSigners;
 
       if (hasChanged) {
         onUpdate({
           type: 'updateAccount',
           accountId,
           chain: 'tron',
-          isMultisig: multisigStatus,
+          ...newSigners,
         });
       }
 
       return hasChanged;
     } catch (err) {
-      logDebugError('setupMultisigPolling update', err);
+      logDebugError('setupSignersPolling update', err);
+      if (!isOutdated()) {
+        cancelRetry = setCancellableTimeout(SIGNERS_RETRY_DELAY, update);
+      }
       return false;
     }
   }
 
-  return { update };
+  return {
+    update,
+    destroy() {
+      isDestroyed = true;
+      cancelRetry?.();
+    },
+  };
 }
 
 function setupActivityPolling(

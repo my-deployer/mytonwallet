@@ -11,7 +11,9 @@ import { getGlobal, setGlobal, withGlobal } from '../../../global';
 
 import type { ApiPerpsMarketAsset, ApiPerpsQuote } from '../../../api/types';
 
-import { ARBITRUM_USDC_MAINNET, TON_USDT_MAINNET } from '../../../config';
+import {
+  APP_TERMS_OF_USE_URL, ARBITRUM_USDC_MAINNET, FUTURES_TERMS_VERSION, TON_USDT_MAINNET,
+} from '../../../config';
 import { INITIAL_STATE } from '../../../global/initialState';
 import { updatePerpsMarket, updatePerpsSnapshot, updatePerpsTrade } from '../../../global/reducers/perps';
 import Deferred from '../../../util/Deferred';
@@ -88,35 +90,27 @@ describe('Futures review', () => {
     expect(callApiWithThrow).not.toHaveBeenCalled();
   });
 
-  it('requires both acknowledgments before saving consent and authorizing the trade', async () => {
+  it.each([undefined, { futures: FUTURES_TERMS_VERSION - 1 }])('asks for consent over %j', async (accepted) => {
+    const global = getGlobal();
+    setGlobal({ ...global, settings: { ...global.settings, acceptedTermsVersions: accepted } });
     TeactDOM.render(<Review />, root);
     await flushUi();
 
     getButton('Confirm', root).click();
     await flushUi();
 
-    const continueButton = getButton('Continue', portals);
-    expect(continueButton.disabled).toBe(true);
-    const checkboxes = portals.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
-    expect(checkboxes).toHaveLength(2);
+    expect(portals.querySelector(`a[href="${APP_TERMS_OF_USE_URL}"]`)).not.toBeNull();
+    expect(getGlobal().settings.acceptedTermsVersions).toEqual(accepted);
     expect(getGlobal().perps.trade?.step).toBe('review');
 
-    checkboxes[0].click();
+    // The second tap of a double tap on Confirm
+    getButton('Agree and Continue', portals).click();
     await flushUi();
-    expect(continueButton.disabled).toBe(true);
+    expect(getGlobal().settings.acceptedTermsVersions).toEqual(accepted);
 
-    checkboxes[1].click();
-    await flushUi();
-    expect(continueButton.disabled).toBe(false);
-    checkboxes[0].click();
-    await flushUi();
-    expect(continueButton.disabled).toBe(true);
-    checkboxes[0].click();
-    await flushUi();
-    continueButton.click();
-    await flushUi();
+    await agree(portals);
 
-    expect(getGlobal().settings.acceptedTermsVersions).toEqual({ futures: 1 });
+    expect(getGlobal().settings.acceptedTermsVersions).toEqual({ futures: FUTURES_TERMS_VERSION });
     expect(getGlobal().perps.trade?.step).toBe('password');
   });
 
@@ -132,12 +126,7 @@ describe('Futures review', () => {
     expect(callApiWithThrow).not.toHaveBeenCalled();
     expect(getGlobal().perps.trade?.step).toBe('review');
 
-    const checkboxes = portals.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
-    checkboxes[0].click();
-    checkboxes[1].click();
-    await flushUi();
-    getButton('Continue', portals).click();
-    await flushUi();
+    await agree(portals);
 
     expect(callApiWithThrow).toHaveBeenCalledTimes(1);
     expect(getGlobal().perps.trade).toMatchObject({ step: 'review', isPreparing: true });
@@ -152,14 +141,12 @@ describe('Futures review', () => {
     expect(getGlobal().perps.trade?.step).toBe('password');
   });
 
-  it.each(['close button', 'Escape'])('discards consent through %s and resets the reopened sheet', async (method) => {
+  it.each(['close button', 'Escape'])('saves no consent through %s and asks again', async (method) => {
     TeactDOM.render(<Review />, root);
     await flushUi();
     getButton('Confirm', root).click();
     await flushUi();
-    portals.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach((checkbox) => checkbox.click());
-    await flushUi();
-    expect(getButton('Continue', portals).disabled).toBe(false);
+    expect(getButton('Agree and Continue', portals)).toBeDefined();
 
     if (method === 'Escape') {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -170,13 +157,12 @@ describe('Futures review', () => {
 
     expect(getGlobal().settings.acceptedTermsVersions).toBeUndefined();
     expect(getGlobal().perps.trade?.step).toBe('review');
-    expect(portals.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(getButton('Agree and Continue', portals)).toBeUndefined();
 
     getButton('Confirm', root).click();
     await flushUi();
-    const checkboxes = Array.from(portals.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
-    expect(checkboxes.map((checkbox) => checkbox.checked)).toEqual([false, false]);
-    expect(getButton('Continue', portals).disabled).toBe(true);
+    expect(getButton('Agree and Continue', portals)).toBeDefined();
+    expect(getGlobal().perps.trade?.step).toBe('review');
   });
 
   it('asks to confirm again when the quote changes while the risks are open', async () => {
@@ -187,12 +173,9 @@ describe('Futures review', () => {
     setGlobal(updatePerpsTrade(getGlobal(), { quote: { ...buildQuote(), id: 'latest-quote', markPrice: '101' } }));
     await flushUi();
 
-    portals.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach((checkbox) => checkbox.click());
-    await flushUi();
-    getButton('Continue', portals).click();
-    await flushUi();
+    await agree(portals);
 
-    expect(getGlobal().settings.acceptedTermsVersions).toEqual({ futures: 1 });
+    expect(getGlobal().settings.acceptedTermsVersions).toEqual({ futures: FUTURES_TERMS_VERSION });
     expect(getGlobal().perps.trade).toMatchObject({ step: 'review', quote: { id: 'latest-quote' } });
 
     getButton('Confirm', root).click();
@@ -270,7 +253,10 @@ describe('Futures review', () => {
     const global = getGlobal();
     setGlobal(updatePerpsTrade({
       ...global,
-      settings: { ...global.settings, acceptedTermsVersions: kind === 'open' ? { futures: 1 } : undefined },
+      settings: {
+        ...global.settings,
+        acceptedTermsVersions: kind === 'open' ? { futures: FUTURES_TERMS_VERSION } : undefined,
+      },
     }, { quote: { ...buildQuote(), kind } }));
     TeactDOM.render(<Review />, root);
     await flushUi();
@@ -279,7 +265,7 @@ describe('Futures review', () => {
     await flushUi();
 
     expect(getGlobal().perps.trade?.step).toBe('password');
-    expect(portals.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(getButton('Agree and Continue', portals)).toBeUndefined();
   });
 
   it('converts an amount whose fees take all of it to no coins, which the field takes once in coins', async () => {
@@ -408,7 +394,7 @@ describe('Futures review amounts', () => {
       spendBudget: '20',
       notional: '27',
       estimatedCollateral: '13.5',
-      estimatedFees: { trading: '0.02', total: '0.22' },
+      estimatedFees: { trading: '4.10359', total: '4.30359' },
       originNetworkFee: { amount: '0.16', symbol: 'GRAM' },
       funding: 'nearIntents',
       swapDeposit: {
@@ -430,7 +416,7 @@ describe('Futures review amounts', () => {
     expect(getRowValue(root, 'You Pay')).toBe('1\u202f000 DUST');
     expect(getRowValue(root, 'Swap')).toBe('20 GRAM');
     expect(getRowValue(root, 'Kept for Network Fee')).toBe('0.5 GRAM');
-    expect(getRowValue(root, 'Fees')).toBe('0.22 USDC + 0.46 GRAM');
+    expect(getRowValue(root, 'Fees')).toBe('4.3 USDC + 0.46 GRAM');
     expect(getRowValue(root, 'Position Size')).toBe('$25 – $27');
     expect(root.textContent).toContain('DUST is swapped to GRAM first, and then the position opens. If the price of '
       + 'BTC moves by more than 5% by then, or the position would get less than shown here, the order is not sent '
@@ -558,6 +544,23 @@ describe('Futures review amounts', () => {
     expect(root.textContent).not.toContain('≈');
   });
 
+  it('shows the network fee of an increase paid through a swap', async () => {
+    setAmountsReview({
+      ...buildQuote(),
+      kind: 'increase',
+      funding: 'nearIntents',
+      originNetworkFee: { amount: '0.16', symbol: 'GRAM' },
+      swapDeposit: {
+        tokenId: 'ton:native', symbol: 'GRAM', decimals: 9, blockchain: 'ton', amountIn: '19.5', amountOut: '14.3',
+      },
+    });
+    TeactDOM.render(<Review asset={ASSET} />, root);
+    await flushUi();
+
+    expect(getRowValue(root, 'You Pay')).toBe('19.5 GRAM');
+    expect(getRowValue(root, 'Network Fee')).toBe('0.16 GRAM');
+  });
+
   it('shows an amount that rounds to the same value once, without an arrow', async () => {
     setAmountsReview({
       ...buildQuote(),
@@ -665,6 +668,12 @@ function getSlippageButton(container: HTMLElement) {
     .find((span) => span.firstChild?.textContent === 'Max. Slippage');
 
   return label!.nextElementSibling!.querySelector('button')!;
+}
+
+async function agree(portals: HTMLDivElement) {
+  await jest.advanceTimersByTimeAsync(500);
+  getButton('Agree and Continue', portals).click();
+  await flushUi();
 }
 
 async function flushUi() {

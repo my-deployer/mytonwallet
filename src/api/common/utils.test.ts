@@ -1,3 +1,5 @@
+import { Address } from '@ton/core';
+
 // The production backend load-balances `nominatorsPool.address` between these pools (the active
 // entries of STAKING_POOLS in the backend config). `fetchBackendStakingState` throws on any address
 // missing from the frontend STAKING_POOLS whitelist, which silently kills staking polling, so a
@@ -43,5 +45,33 @@ describe('isKnownStakingPool', () => {
     const isKnownStakingPool = requireIsKnownStakingPool();
 
     expect(isKnownStakingPool('Ef8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA')).toBe(false);
+  });
+
+  it.each(ACTIVE_BACKEND_NOMINATORS_POOLS)('accepts the pool %s in every address format', (pool) => {
+    delete process.env.STAKING_POOLS;
+    const isKnownStakingPool = requireIsKnownStakingPool();
+    const address = Address.parse(pool);
+
+    expect(isKnownStakingPool(address.toRawString())).toBe(true);
+    expect(isKnownStakingPool(address.toString({ bounceable: false }))).toBe(true);
+    expect(isKnownStakingPool(address.toString({ urlSafe: false }))).toBe(true);
+  });
+
+  it('accepts a pool that STAKING_POOLS env names by its last 24 characters', () => {
+    const pool = 'EQAREREREREREREREREREREREREREREREREREREREREREeYT';
+    process.env.STAKING_POOLS = `${pool.slice(-24)} ${ACTIVE_BACKEND_NOMINATORS_POOLS[0].slice(-24)}`;
+    const isKnownStakingPool = requireIsKnownStakingPool();
+
+    expect(isKnownStakingPool(pool)).toBe(true);
+    expect(isKnownStakingPool(ACTIVE_BACKEND_NOMINATORS_POOLS[0])).toBe(true);
+  });
+
+  it('rejects a string that names another address before the ending of a known pool', () => {
+    delete process.env.STAKING_POOLS;
+    const isKnownStakingPool = requireIsKnownStakingPool();
+    const pool = ACTIVE_BACKEND_NOMINATORS_POOLS[0];
+
+    expect(isKnownStakingPool(`0:${'1'.repeat(64)}:${pool}`)).toBe(false);
+    expect(isKnownStakingPool(`not-an-address-${pool}`)).toBe(false);
   });
 });

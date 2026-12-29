@@ -331,6 +331,10 @@ export function loadCache(initialState: GlobalState): GlobalState {
     }
   }
 
+  for (const { yearRecap } of Object.values(merged.byAccountId ?? {})) {
+    if (yearRecap) yearRecap.isFromLastLaunch = true;
+  }
+
   // The token screen is restored from the cache while the transfer form is not
   return clearCurrentTransfer(merged);
 }

@@ -86,8 +86,32 @@
   padding: 0.75rem 1rem calc(1rem + var(--safe-area-bottom));
 }
 
+.footnote {
+  max-width: 32rem;
+  margin: 1rem auto 0;
+
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  color: var(--color-gray-1);
+  text-align: center;
+  text-wrap: balance;
+
+  a {
+    color: var(--color-accent);
+  }
+}
+
+// Inside the scrolled content, which has its own side and bottom padding
+.footnote + .footer {
+  padding: 1.5rem 0 var(--safe-area-bottom);
+}
+
 .button {
   width: 100%;
   max-width: 32rem !important;
   margin: 0 auto;
+}
+
+.waiting {
+  pointer-events: none;
 }

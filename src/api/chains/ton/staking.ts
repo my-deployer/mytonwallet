@@ -71,7 +71,7 @@ import { getBackendTransportSdk } from '../../transport/BackendTransportSdk';
 const ETHENA_LOCK_READ_WINDOW = 10 * MINUTE;
 
 export async function checkStakeDraft(accountId: string, amount: bigint, state: ApiStakingState) {
-  if (isUnexpectedJettonStakingPool(state)) {
+  if (isUnexpectedStakingPool(state)) {
     return { error: ApiTransactionDraftError.InvalidToAddress };
   }
 
@@ -154,7 +154,7 @@ export async function checkUnstakeDraft(
   amount: bigint, // The amount that the user sees
   state: ApiStakingState,
 ) {
-  if (isUnexpectedJettonStakingPool(state)) {
+  if (isUnexpectedStakingPool(state)) {
     return { error: ApiTransactionDraftError.InvalidToAddress };
   }
 
@@ -251,7 +251,7 @@ export async function submitStake(
   amount: bigint,
   state: ApiStakingState,
 ) {
-  if (isUnexpectedJettonStakingPool(state)) {
+  if (isUnexpectedStakingPool(state)) {
     return { error: ApiTransactionDraftError.InvalidToAddress };
   }
 
@@ -335,7 +335,7 @@ export async function submitUnstake(
   amount: bigint, // Token amount (not the amount that the user sees)
   state: ApiStakingState,
 ) {
-  if (isUnexpectedJettonStakingPool(state)) {
+  if (isUnexpectedStakingPool(state)) {
     return { error: ApiTransactionDraftError.InvalidToAddress };
   }
 
@@ -666,8 +666,12 @@ export function isKnownJettonStakingPool(pool: string, token: string) {
   ));
 }
 
-/** Checks the pool and the jetton that a stake sends, which is resolved from the state's token tokenId */
-function isUnexpectedJettonStakingPool(state: ApiStakingState) {
+/** For a jetton pool, also checks the jetton that a stake sends, which is resolved from the state's token tokenId */
+function isUnexpectedStakingPool(state: ApiStakingState) {
+  if (state.type === 'nominators') {
+    return !isKnownStakingPool(state.pool);
+  }
+
   if (state.type !== 'jetton') {
     return false;
   }
@@ -823,7 +827,7 @@ export async function submitTokenStakingClaim(
   enclaveToken: string | undefined,
   state: ApiJettonStakingState,
 ) {
-  if (isUnexpectedJettonStakingPool(state)) {
+  if (isUnexpectedStakingPool(state)) {
     return { error: ApiTransactionDraftError.InvalidToAddress };
   }
 

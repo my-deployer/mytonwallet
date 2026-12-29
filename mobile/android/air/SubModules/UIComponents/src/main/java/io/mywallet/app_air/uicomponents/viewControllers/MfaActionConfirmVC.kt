@@ -532,10 +532,7 @@ class MfaActionConfirmVC(
 
     private fun buildUserAvatar(): View {
         val mfa = AccountStore.activeAccount?.byChain?.get(TON_CHAIN)?.mfa
-        val user: AccountMfa.User = mfa?.user ?: return View(context).apply {
-            id = View.generateViewId()
-            setBackgroundColor(WColor.SecondaryBackground.color, AVATAR_SIZE.dp / 2f)
-        }
+        val user = mfa?.user ?: AccountMfa.User.unknown()
         val telegram = TelegramAvatarView(context, user).apply { id = View.generateViewId() }
         val image = WCustomImageView(context).apply {
             id = View.generateViewId()

@@ -8,6 +8,7 @@ import android.text.method.DigitsKeyListener
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import androidx.core.view.isInvisible
 import androidx.core.widget.doOnTextChanged
 import io.mywallet.app_air.icons.R
 import io.mywallet.app_air.uicomponents.extensions.dp
@@ -22,6 +23,7 @@ import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.WTokenMaxButton
 import io.mywallet.app_air.uicomponents.widgets.WTokenSymbolIconView
 import io.mywallet.app_air.uicomponents.widgets.WView
+import io.mywallet.app_air.uicomponents.widgets.hideKeyboard
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
@@ -167,7 +169,27 @@ class StakeInputView(
     fun getEquivalentLabel() = equivalentAmountLabel
 
     fun setMaxBalance(balance: String) {
+        maxBalance = balance
         maxBalanceButton.setAmount(balance)
+        if (isAmountLocked) maxBalanceButton.isEnabled = false
+    }
+
+    private var maxBalance: String? = null
+    private var isAmountLocked = false
+
+    // A locked field holds the amount the screen sets: no keyboard, Max or switch to the base currency
+    fun setAmountLocked(isLocked: Boolean) {
+        if (isAmountLocked == isLocked) return
+        isAmountLocked = isLocked
+        if (isLocked) amountEditText.hideKeyboard()
+        amountEditText.isEnabled = !isLocked
+        amountEditText.isFocusable = !isLocked
+        amountEditText.isFocusableInTouchMode = !isLocked
+        amountEditText.isCursorVisible = !isLocked
+        maxBalanceButton.isEnabled = !isLocked && !maxBalance.isNullOrEmpty()
+        equivalentAmountLabel.isEnabled = !isLocked
+        switchCurrencyIcon.isEnabled = !isLocked
+        switchCurrencyIcon.isInvisible = isLocked
     }
 
     private var currentAsset: MToken? = null

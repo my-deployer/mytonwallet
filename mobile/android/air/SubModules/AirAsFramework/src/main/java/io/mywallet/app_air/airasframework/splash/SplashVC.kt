@@ -256,6 +256,8 @@ class SplashVC(context: Context) :
 
     fun onWindowDestroy() {
         isWindowDestroyed = true
+        // A link that comes after this waits for the next window
+        if (sharedInstance === this) sharedInstance = null
         mainHandler.removeCallbacksAndMessages(null)
         linkScope.cancel()
         pendingActivationRetry = null

@@ -1,7 +1,7 @@
 import './initial';
 
 import type { ApiBaseCurrency, ApiNft } from '../../../api/types';
-import type { ApiUpdate } from '../../../api/types/updates';
+import type { ApiUpdate, ApiUpdateAccount } from '../../../api/types/updates';
 import type { GlobalState } from '../../types';
 import { AppState } from '../../types';
 
@@ -820,6 +820,20 @@ describe('updateAccount api update', () => {
     const [updatedGlobal] = (setGlobal as jest.Mock).mock.calls.at(-1)!;
     expect((updatedGlobal as GlobalState).accounts!.byId[ACCOUNT_ID].byChain.ton)
       .toEqual({ address: 'UQ1', version: 'W5' });
+  });
+
+  it('keeps the flag about other keys through updates without it until an update clears it', () => {
+    let global = makeGlobal(ACCOUNT_ID);
+    const update = (fields: Partial<ApiUpdateAccount>) => {
+      getApiUpdateHandler()(global, {}, { type: 'updateAccount', accountId: ACCOUNT_ID, chain: 'tron', ...fields });
+      global = (setGlobal as jest.Mock).mock.calls.at(-1)![0];
+      return global.accounts!.byId[ACCOUNT_ID].byChain.tron;
+    };
+
+    expect(update({ address: 'T1', canOthersSpend: true })).toEqual({ address: 'T1', canOthersSpend: true });
+    expect(update({ isMultisig: true })?.canOthersSpend).toBe(true);
+    expect(update({ canOthersSpend: false })?.canOthersSpend).toBeUndefined();
+    expect(update({ canOthersSpend: true })?.canOthersSpend).toBe(true);
   });
 });
 

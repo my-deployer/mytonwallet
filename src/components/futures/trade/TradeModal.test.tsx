@@ -138,15 +138,71 @@ describe('Futures payment by a token that pays through a route', () => {
       amount: '20', depositFrom: expect.objectContaining({ tokenId: DUST }),
     }));
     // The thousands are set apart by a narrow no-break space
-    expect(getPaymentRow(portals)).toBe('1\u202f000 DUST + 0.3 GRAM');
-    expect(getButton('Review').disabled).toBe(false);
+    expect(getPaymentRow(portals)).toBe('1\u202f000 DUST');
+    // It costs less than $0.50
+    expect(getNetworkFee(portals)).toBeUndefined();
+    expect(getButton('Continue').disabled).toBe(false);
+  });
+
+  it.each<[string, () => void]>([
+    ['the amount is cleared', () => getActions().setPerpsTradeAmount({ amount: '' })],
+    ['another token pays', () => getActions().setPerpsTradeFundingSource({ depositTokenId: GRAM })],
+  ])('keeps a network fee of $0.50 or more in view while the next estimate loads, until %s', async (_, drop) => {
+    setForm({ [DUST]: 2000_000000000n, [GRAM]: 1_000000000n });
+    setTokenPrice(GRAM, 2);
+    TeactDOM.render(<TradeModal />, root);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(getPaymentRow(portals)).toBe('1\u202f000 DUST');
+    expect(getNetworkFee(portals)).toBe('Fee ~ 0.3 GRAM');
+
+    jest.mocked(callApiWithThrow).mockImplementation((() => new Promise(() => undefined)) as typeof callApiWithThrow);
+    getActions().setPerpsTradeAmount({ amount: '30' });
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(getGlobal().perps.trade).toMatchObject({ amount: '30', isPreviewLoading: true });
+    expect(getNetworkFee(portals)).toBe('Fee ~ 0.3 GRAM');
+
+    drop();
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(getNetworkFee(portals)).toBeUndefined();
+  });
+
+  it('drops the network fee of an increase as soon as the amount becomes smaller than the current one', async () => {
+    setForm({ [DUST]: 2000_000000000n, [GRAM]: 1_000000000n }, 'edit');
+    setTokenPrice(GRAM, 2);
+    TeactDOM.render(<TradeModal />, root);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(getNetworkFee(portals)).toBe('Fee ~ 0.3 GRAM');
+
+    jest.mocked(callApiWithThrow).mockImplementation((() => new Promise(() => undefined)) as typeof callApiWithThrow);
+    getActions().setPerpsTradeAmount({ amount: '130' });
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(getNetworkFee(portals)).toBe('Fee ~ 0.3 GRAM');
+
+    getActions().setPerpsTradeAmount({ amount: '80' });
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(getNetworkFee(portals)).toBeUndefined();
+  });
+
+  it('keeps the arrows of the payment row while Review loads, though the row no longer opens the picker', async () => {
+    setForm({ [DUST]: 2000_000000000n, [GRAM]: 1_000000000n });
+    TeactDOM.render(<TradeModal />, root);
+    await jest.advanceTimersByTimeAsync(1000);
+    const getArrows = () => findPaymentLabel(portals).parentElement!.querySelector('.icon-expand');
+    expect(getArrows()).not.toBeNull();
+    expect(findPaymentLabel(portals).closest('button')).not.toBeNull();
+
+    const global = getGlobal();
+    setGlobal({ ...global, perps: { ...global.perps, trade: { ...global.perps.trade!, isPreparing: true } } });
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(getArrows()).not.toBeNull();
+    expect(findPaymentLabel(portals).closest('button')).toBeNull();
   });
 
   it.each([
     // The exchange takes the token itself, and a route swaps it first
     ['16.615724495', false, '16.62 GRAM'],
-    ['27.655095', true, '27.66 DUST + 0.3 GRAM'],
-    ['0.012345678', true, '0.012 DUST + 0.3 GRAM'],
+    ['27.655095', true, '27.66 DUST'],
+    ['0.012345678', true, '0.012 DUST'],
   ])('reads a payment of %s short, whether a route swaps it: %s', async (amountIn, hasRoute, expected) => {
     const { route, swapDeposit, ...preview } = ROUTED_PREVIEW;
     jest.mocked(callApiWithThrow).mockResolvedValue({
@@ -207,8 +263,9 @@ describe('Futures payment by a token that pays through a route', () => {
     TeactDOM.render(<TradeModal />, root);
     await jest.advanceTimersByTimeAsync(1000);
 
-    expect(getPaymentRow(portals)).toBe('1\u202f000 DUST + 0.3 GRAM');
-    expect(getButton('Review').disabled).toBe(true);
+    expect(getPaymentRow(portals)).toBe('1\u202f000 DUST');
+    expect(getNetworkFee(portals)).toBe('Fee ~ 0.3 GRAM');
+    expect(getButton('Continue').disabled).toBe(true);
   });
 
   it('pays for an increase as well: the token for the dollars it adds, and the network fee of its swap', async () => {
@@ -224,20 +281,22 @@ describe('Futures payment by a token that pays through a route', () => {
         tokenId: DUST, symbol: 'DUST', decimals: 9, priceUsd: 0.02, blockchain: 'ton', contract: 'EQDUST',
       },
     }));
-    expect(getPaymentRow(portals)).toBe('1\u202f000 DUST + 0.3 GRAM');
-    expect(getButton('Review').disabled).toBe(false);
+    expect(getPaymentRow(portals)).toBe('1\u202f000 DUST');
+    expect(getNetworkFee(portals)).toBeUndefined();
+    expect(getButton('Continue').disabled).toBe(false);
   });
 
   it.each([
-    ['the network fee of the swap', { [DUST]: 2000_000000000n, [GRAM]: 200_000000n }],
-    ['the token the increase spends', { [DUST]: 500_000000000n, [GRAM]: 1_000000000n }],
-  ])('stops an increase before Review when the wallet cannot pay %s', async (_, balances) => {
+    ['the network fee of the swap', { [DUST]: 2000_000000000n, [GRAM]: 200_000000n }, 'Fee ~ 0.3 GRAM'],
+    ['the token the increase spends', { [DUST]: 500_000000000n, [GRAM]: 1_000000000n }, undefined],
+  ])('stops an increase before Review when the wallet cannot pay %s', async (_, balances, shownFee) => {
     setForm(balances, 'edit');
     TeactDOM.render(<TradeModal />, root);
     await jest.advanceTimersByTimeAsync(1000);
 
-    expect(getPaymentRow(portals)).toBe('1\u202f000 DUST + 0.3 GRAM');
-    expect(getButton('Review').disabled).toBe(true);
+    expect(getPaymentRow(portals)).toBe('1\u202f000 DUST');
+    expect(getNetworkFee(portals)).toBe(shownFee);
+    expect(getButton('Continue').disabled).toBe(true);
   });
 
   it('quotes the swap of an increase again every 30 seconds, and not with each change of the fill price', async () => {
@@ -346,13 +405,29 @@ describe('Futures payment with the USDC of the Arbitrum wallet', () => {
     expect(callApiWithThrow).toHaveBeenCalledWith('perpsPreviewOpen', ACCOUNT_ID, expect.objectContaining({
       amount: '12',
     }));
-    expect(getPaymentRow(portals)).toBe('11.97 USDC + 0.03 USDC');
+    expect(getPaymentRow(portals)).toBe('11.97 USDC');
+    // It costs less than $0.50
+    expect(getNetworkFee(portals)).toBeUndefined();
 
     portals.querySelector<HTMLElement>('[aria-label="Details"]')!.click();
     await jest.advanceTimersByTimeAsync(1000);
     const networkFeeTitle = Array.from(document.querySelectorAll('span'))
       .find(({ childNodes }) => childNodes[0]?.textContent === 'Network Fee')!;
     expect(networkFeeTitle.nextElementSibling!.textContent).toBe('0.03 USDC');
+  });
+
+  it('reads the paymaster\'s network fee of $0.50 or more to the cent on its own line', async () => {
+    jest.mocked(callApiWithThrow).mockResolvedValue({
+      ...USDC_PREVIEW, estimatedNetworkFeeUsdc: '0.734216', networkFeeLimit: { amount: '741559', isUsdc: true },
+    } as never);
+    setForm({ [ARBITRUM_USDC]: 20_000000n });
+    setGlobal(updatePerpsTrade(getGlobal(), {
+      amount: '12', depositTokenId: undefined, hasSelectedFundingSource: undefined,
+    }));
+    TeactDOM.render(<TradeModal />, root);
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(getNetworkFee(portals)).toBe('Fee ~ 0.73 USDC');
   });
 });
 
@@ -694,9 +769,9 @@ describe('The edit form of a position', () => {
     expect(hasLoadingReview()).toBe(true);
   });
 
-  /** The button of Review draws its loading dots after its text */
+  /** Continue draws its loading dots after its text */
   function hasLoadingReview() {
-    return Boolean(findButton('Review')!.querySelector('div > span'));
+    return Boolean(findButton('Continue')!.querySelector('div > span'));
   }
 
   function buildRemovalOverLimit(collateral: string) {
@@ -773,12 +848,16 @@ function findPaymentLabel(container: HTMLElement) {
     .find(({ textContent }) => textContent === 'You Pay' || textContent === 'You Pay or Receive')!;
 }
 
-/** The amount, the token and the fee beside them, if any, as the "You Pay" row shows them */
+/** The amount and the token, as the "You Pay" row shows them */
 function getPaymentRow(container: HTMLElement) {
-  const [figures] = Array.from(findPaymentLabel(container).nextElementSibling!.children);
-  const [payment, fee] = Array.from(figures.children);
+  const [amount, symbol] = Array.from(findPaymentLabel(container).nextElementSibling!.children);
 
-  return [...Array.from(payment.children), ...(fee ? [fee] : [])].map((part) => part.textContent).join(' ');
+  return `${amount.textContent} ${symbol.textContent}`;
+}
+
+function getNetworkFee(container: HTMLElement) {
+  return Array.from(container.querySelectorAll('div'))
+    .find(({ textContent }) => textContent?.startsWith('Fee ~'))?.textContent;
 }
 
 function findEditTab(container: HTMLElement, title: string) {
@@ -825,5 +904,14 @@ function setForm(balances: Record<string, bigint>, kind: 'open' | 'edit' | 'none
           : { amount: '20', leverage: 2 }),
       },
     },
+  });
+}
+
+function setTokenPrice(tokenId: string, priceUsd: number) {
+  const global = getGlobal();
+  const { byTokenId } = global.tokenInfo;
+  setGlobal({
+    ...global,
+    tokenInfo: { ...global.tokenInfo, byTokenId: { ...byTokenId, [tokenId]: { ...byTokenId[tokenId], priceUsd } } },
   });
 }

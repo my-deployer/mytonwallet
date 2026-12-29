@@ -133,12 +133,12 @@ class SwapAssetInputView(
     private var currentAsset: IApiToken? = null
 
     fun setAsset(asset: IApiToken?) {
+        assetView.setAsset(asset, showChain = true)
         if (currentAsset?.tokenId == asset?.tokenId) {
             return
         }
 
         currentAsset = asset
-        assetView.setAsset(asset, showChain = true)
         asset?.let {
             amountEditText.amountTextWatcher.decimals = it.decimals
             amountEditText.amountTextWatcher.afterTextChanged(amountEditText.text)

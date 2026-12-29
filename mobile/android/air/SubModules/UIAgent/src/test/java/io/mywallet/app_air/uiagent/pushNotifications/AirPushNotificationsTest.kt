@@ -126,7 +126,7 @@ class AirPushNotificationsTest {
             notifications.setGroup(ids.first(), WalletNotificationGroup.StakingRewards, false)
         }
         assertTrue(rewardsOff.getBoolean("replaceAll"))
-        assertFalse(rewardsOff.getBoolean("isMarketingEnabled"))
+        assertTrue(rewardsOff.getBoolean("isMarketingEnabled"))
         val prefs = rewardsOff.getJSONObject("preferencesByAccountId")
         assertFalse(prefs.getJSONObject(ids.first()).getBoolean("stakingRewards"))
         assertTrue(prefs.getJSONObject(ids.first()).getBoolean("stakingActivity"))
@@ -138,9 +138,9 @@ class AirPushNotificationsTest {
         val paused = subscriptionAfter { notifications.setWalletNotifications(false, accounts) }
         assertTrue(paused.getBoolean("replaceAll"))
         assertEquals(0, paused.getJSONArray("accountIds").length())
-        val offers = subscriptionAfter { notifications.setOffers(true) }
-        assertTrue(offers.getBoolean("isMarketingEnabled"))
-        assertEquals(0, offers.getJSONArray("accountIds").length())
+        val offersOff = subscriptionAfter { notifications.setOffers(false) }
+        assertFalse(offersOff.getBoolean("isMarketingEnabled"))
+        assertEquals(0, offersOff.getJSONArray("accountIds").length())
 
         val resumed = subscriptionAfter { notifications.setWalletNotifications(true, accounts) }
         val restored = resumed.getJSONObject("preferencesByAccountId")
@@ -159,7 +159,7 @@ class AirPushNotificationsTest {
         }
         assertTrue(second.getBoolean("stakingRewards"))
         assertTrue(second.getBoolean("domainExpiry"))
-        assertTrue(resumed.getBoolean("isMarketingEnabled"))
+        assertFalse(resumed.getBoolean("isMarketingEnabled"))
     }
 
     @Test

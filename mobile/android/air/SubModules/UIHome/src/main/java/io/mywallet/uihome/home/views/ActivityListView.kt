@@ -1076,8 +1076,7 @@ class ActivityListView<T>(
         val view = tabletActionsView ?: TabletHeaderActionsView(
             context,
             TabletHeaderActionsView.headerTabs(context, true),
-            onClick = onClick@{ identifier ->
-                if (skeletonVisible) return@onClick
+            onClick = { identifier ->
                 delegate?.onHeaderAction(HeaderActionsView.Identifier.valueOf(identifier.name))
             }
         ).also { tabletActionsView = it }
@@ -1410,6 +1409,8 @@ class ActivityListView<T>(
             val account = AccountStore.accountById(showingAccountId) ?: return false
             return account.isMultisig && !account.isViewOnly
         }
+    private val otherKeyWarningChain: String?
+        get() = AccountStore.accountById(showingAccountId)?.otherKeyWarningChain
     private val multisigWarningView by lazy { MultisigWalletWarningView(context) }
     private val multisigWarningCell: WCell by lazy {
         WCell(
@@ -2080,7 +2081,13 @@ class ActivityListView<T>(
 
                     PROMOTIONS_SECTION -> if (showsInfoBanners) 1 else 0
 
-                    MULTISIG_WARNING_SECTION -> if (showMultisigWarning) 1 else 0
+                    MULTISIG_WARNING_SECTION -> if (showMultisigWarning ||
+                        otherKeyWarningChain != null
+                    ) {
+                        1
+                    } else {
+                        0
+                    }
 
                     OPERATIONS_SECTION -> 1
 
@@ -2420,7 +2427,10 @@ class ActivityListView<T>(
                     }
 
                     MULTISIG_WARNING_SECTION -> {
-                        multisigWarningView.visibility = if (showMultisigWarning) VISIBLE else GONE
+                        val chain = otherKeyWarningChain
+                        multisigWarningView.visibility =
+                            if (showMultisigWarning || chain != null) VISIBLE else GONE
+                        multisigWarningView.otherKeyWarningChain = chain
                         multisigWarningView.updateTheme()
                     }
 

@@ -75,7 +75,6 @@ public final class TradePaymentControl: TradePressButton {
     private lazy var amountPresence = TradePresenceView(shine)
     private let symbol = BlurReplaceView()
     private var symbolLabel = UILabel()
-    private let feeLabel = UILabel()
     private let badgeLabel = UILabel()
     private lazy var badge = TradePresenceView(badgeLabel)
     private let chevron = UIImageView(image: UIImage(named: "TokenTradeDropdown", in: AirBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate))
@@ -91,15 +90,12 @@ public final class TradePaymentControl: TradePressButton {
         content.backgroundColor = .air.pickerBackground
         content.layer.cornerRadius = 26
         content.layer.cornerCurve = .continuous
-        [icon, methodTitleLabel, amountPresence, symbol, badge, feeLabel, chevron].forEach { content.addSubview($0) }
+        [icon, methodTitleLabel, amountPresence, symbol, badge, chevron].forEach { content.addSubview($0) }
         methodTitleLabel.text = lang(isBuying ? "You Pay" : "You Receive")
         methodTitleLabel.font = WTypography.uiFont(.bodyEmphasized)
         methodTitleLabel.textColor = .label
         methodTitleLabel.adjustsFontSizeToFitWidth = true
         methodTitleLabel.minimumScaleFactor = 0.7
-        feeLabel.font = WTypography.uiFont(.badge)
-        feeLabel.adjustsFontSizeToFitWidth = true
-        feeLabel.minimumScaleFactor = 0.7
         badgeLabel.font = WTypography.uiFont(.badge)
         badgeLabel.textAlignment = .center
         badgeLabel.textColor = .air.secondaryLabel
@@ -137,7 +133,7 @@ public final class TradePaymentControl: TradePressButton {
     }
 
     public func update(token: ApiToken?, currency: MBaseCurrency?, amountText: String?, symbolText: String,
-                feeText: String? = nil, isFeeInsufficient: Bool = false, isStale: Bool, animated: Bool) {
+                isStale: Bool, animated: Bool) {
         let identity = currency?.rawValue ?? token?.tokenId ?? ""
         if iconIdentity != identity {
             iconIdentity = identity
@@ -169,9 +165,7 @@ public final class TradePaymentControl: TradePressButton {
         showsBadge = label != nil
         if let label { badgeLabel.text = label }
         badge.setContentVisible(showsBadge, animated: animated)
-        feeLabel.text = feeText
-        feeLabel.textColor = isFeeInsufficient ? .air.error : .air.secondaryLabel
-        accessibilityLabel = [methodTitleLabel.text, amountText, symbolText, showsBadge ? badgeLabel.text : nil, feeText].compactMap { $0 }.joined(separator: ", ")
+        accessibilityLabel = [methodTitleLabel.text, amountText, symbolText, showsBadge ? badgeLabel.text : nil].compactMap { $0 }.joined(separator: ", ")
         setNeedsLayout()
     }
 
@@ -189,22 +183,18 @@ public final class TradePaymentControl: TradePressButton {
         var right = bounds.width - 14
         place(chevron, CGRect(x: right - 10, y: 15, width: 10, height: 22))
         if selectable { right -= 14 }
-        let lineHeight: CGFloat = feeLabel.text == nil ? 52 : 36
-        let feeRight = right
         if showsBadge {
             let width = ceil(badgeLabel.intrinsicContentSize.width) + 6
-            place(badge, CGRect(x: right - width, y: (lineHeight - 14) / 2, width: width, height: 14))
+            place(badge, CGRect(x: right - width, y: 19, width: width, height: 14))
             right -= width + 4
         }
         let symbolWidth = min(ceil(symbolLabel.intrinsicContentSize.width), max(0, right - 126))
-        place(symbol, CGRect(x: right - symbolWidth, y: 0, width: symbolWidth, height: lineHeight))
+        place(symbol, CGRect(x: right - symbolWidth, y: 0, width: symbolWidth, height: 52))
         right -= symbolWidth + 4
         let titleWidth = min(ceil(methodTitleLabel.intrinsicContentSize.width), max(0, right - 50))
         place(methodTitleLabel, CGRect(x: 50, y: 0, width: titleWidth, height: 52))
         let amountWidth = min(amount.intrinsicContentSize.width, max(0, right - 54 - titleWidth))
-        if showsAmount { place(amountPresence, CGRect(x: right - amountWidth, y: 0, width: amountWidth, height: lineHeight)) }
-        let feeWidth = min(ceil(feeLabel.intrinsicContentSize.width), max(0, feeRight - 54 - titleWidth))
-        place(feeLabel, CGRect(x: feeRight - feeWidth, y: 28, width: feeWidth, height: 18))
+        if showsAmount { place(amountPresence, CGRect(x: right - amountWidth, y: 0, width: amountWidth, height: 52)) }
     }
 }
 

@@ -1,4 +1,4 @@
-import type { ApiTokenWithPrice } from '../../api/types';
+import type { ApiSwapActivity, ApiTokenWithPrice } from '../../api/types';
 import type { GlobalState } from '../types';
 
 import {
@@ -142,6 +142,61 @@ describe('selectAccountTokens', () => {
 
     expect(eth.change24h).toBe(0.02);
     expect(eth.percentChange24h).toBe(1.996);
+  });
+});
+
+describe('selectAccountTokens in a wallet that holds nothing', () => {
+  function buildEmptyWalletWithSwap(status: ApiSwapActivity['status'], id = '2925::backend-swap') {
+    const isLocal = id.endsWith(':local');
+    const swap = {
+      kind: 'swap',
+      id,
+      timestamp: 0,
+      status,
+      from: TONCOIN.tokenId,
+      fromAmount: '0.1',
+      fromAddress: 'ton-address',
+      to: ETH_USDT_MAINNET.tokenId,
+      toAmount: '0.077',
+      networkFee: '0',
+      swapFee: '0',
+      hashes: [],
+      transactionIds: {},
+    } as ApiSwapActivity;
+    const global = buildGlobal();
+
+    return {
+      ...global,
+      byAccountId: {
+        [ACCOUNT_ID]: {
+          balances: { byTokenId: { [TONCOIN.tokenId]: 0n } },
+          activities: {
+            byId: { [swap.id]: swap },
+            idsMain: [swap.id],
+            localActivityIds: isLocal ? [swap.id] : undefined,
+          },
+        },
+      },
+    } as GlobalState;
+  }
+
+  function getIsToncoinListed(global: GlobalState) {
+    return !selectAccountTokens(global, ACCOUNT_ID)!.find((token) => token.tokenId === TONCOIN.tokenId)!.isDisabled;
+  }
+
+  it.each(['pending', 'failed', 'expired'] as const)(
+    'lists the default tokens while its only activity is a swap that is %s',
+    (status) => {
+      expect(getIsToncoinListed(buildEmptyWalletWithSwap(status))).toBe(true);
+    },
+  );
+
+  it('lists the default tokens while its only activity is a local row, even a completed one', () => {
+    expect(getIsToncoinListed(buildEmptyWalletWithSwap('completed', '2925:local'))).toBe(true);
+  });
+
+  it('hides a default token with no balance once a swap has completed', () => {
+    expect(getIsToncoinListed(buildEmptyWalletWithSwap('completed'))).toBe(false);
   });
 });
 

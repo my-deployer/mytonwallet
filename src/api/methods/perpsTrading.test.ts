@@ -54,6 +54,7 @@ import {
   executePerpsOpenPositionFromBalance,
   executePerpsWithdrawMargin,
   findPerpsNativeDepositAsset,
+  hasPerpsDepositMovedToRoute,
   isPerpsRouteDeposit,
   perpsBuildWithdrawal,
   perpsCheckActivityStatus,
@@ -100,6 +101,7 @@ import {
   reservePerpsRouteOrder,
 } from './perpsTrading';
 
+jest.mock('../../config', () => ({ ...jest.requireActual('../../config') }));
 jest.mock('../chains', () => {
   const chains = {
     arbitrum: {
@@ -187,6 +189,7 @@ jest.mock('./perps', () => ({
   executePerpsOpenPositionFromBalance: jest.fn(),
   fetchPerpsFeeDiscountWallet: jest.requireActual('./perps').fetchPerpsFeeDiscountWallet,
   resolvePerpsSwapSource: jest.fn(),
+  hasPerpsDepositMovedToRoute: jest.fn(),
   isPerpsRouteDeposit: jest.fn(),
   findPerpsNativeDepositAsset: jest.fn(),
   getPerpsWallet: jest.requireActual('./perps').getPerpsWallet,
@@ -920,7 +923,7 @@ describe('opening from a total spending budget', () => {
           breakdown: gasless
             ? { feesUsdc: '0.85974', remaining: '1.34002' }
             : { feesUsdc: '0.83574', nativeFee: { amount: '0.000012', symbol: 'ETH' }, remaining: '1.36426' },
-          networkFee: { requiredBalance: gasless ? '50000000' : '12120000000000', canHideIfCovered: !gasless },
+          networkFee: { requiredBalance: gasless ? '50000000' : '12120000000000', canHideIfCovered: true },
         });
       }
       expect(perpsQuoteOpenBudget).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -1349,6 +1352,7 @@ describe('opening from a total spending budget', () => {
     afterEach(() => {
       transfer.mockRestore();
       jest.mocked(isPerpsRouteDeposit).mockReset();
+      jest.mocked(hasPerpsDepositMovedToRoute).mockReset();
       jest.mocked(findPerpsNativeDepositAsset).mockReset();
       jest.mocked(futuresRouteOrderEstimate).mockReset();
     });
@@ -1554,6 +1558,82 @@ describe('opening from a total spending budget', () => {
       });
     });
 
+    describe('whose own deposit is refused while the list still has it', () => {
+      const { tokenId, decimals } = TON_USDT_MAINNET;
+      const usdt = { tokenId, symbol: 'USDT', blockchain: 'ton', decimals, priceUsd: 1 };
+      const open = { ...order, depositFrom: usdt };
+      const refusal = { message: 'PerpsRouteUnavailable', symbol: 'USD₮', network: 'TON' };
+
+      beforeEach(() => {
+        jest.mocked(isPerpsRouteDeposit).mockResolvedValue(false);
+        jest.mocked(hasPerpsDepositMovedToRoute).mockResolvedValue(true);
+        jest.mocked(resolvePerpsSwapSource).mockResolvedValue('nearIntents');
+        jest.mocked(chains.ton.getWalletAssets).mockResolvedValue({
+          'ton:native': 1_000000000n, [tokenId]: 50_000000n,
+        });
+        const quoteCoin = jest.mocked(perpsQuoteOpenBudget).getMockImplementation()!;
+        jest.mocked(perpsQuoteOpenBudget).mockImplementation((request) => (
+          request.from === tokenId ? Promise.resolve({ error: 'PerpsRouteUnavailable' }) : quoteCoin(request)
+        ));
+      });
+
+      test.each([
+        ['the opening form', () => perpsPreviewOpen(account, open)],
+        ['an order preview', () => perpsPreviewOrder(account, open)],
+        ['the review', () => perpsPrepareOrder(account, open)],
+      ])('%s quotes it through a route at once when the backend moved it there', async (_, ask) => {
+        await expect(ask()).resolves.toMatchObject({ route: { tokenId, amountIn: '20' } });
+        expect(hasPerpsDepositMovedToRoute).toHaveBeenCalledTimes(1);
+      });
+
+      test('an increase whose token came without a price takes it from the wallet', async () => {
+        jest.mocked(getTokenById).mockReturnValue({ priceUsd: 0.5 } as any);
+        jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
+        jest.mocked(perpsEstimatePosition).mockImplementation(({ from }) => Promise.resolve(from === tokenId
+          ? { error: 'PerpsRouteUnavailable' } : {
+            size: '0.00143', orderValue: '143', marginRequired: '14.3', estimatedFees: fees,
+            swapDeposit: {
+              source: 'nearIntents', amountIn: '19.5', amountOut: '14.6', minAmountOut: '14.3',
+              originAsset: 'nep141:ton', destinationAsset: 'usdc',
+            },
+          }));
+
+        const increase = { ...draft, editing: true, amount: '120', depositFrom: { ...usdt, priceUsd: undefined } };
+        await perpsGetLeverageEstimate(account, increase);
+        // The form keeps its draft, while the SDK has the token as a route by now
+        jest.mocked(isPerpsRouteDeposit).mockResolvedValue(true);
+        await perpsGetLeverageEstimate(account, increase);
+
+        expect(hasPerpsDepositMovedToRoute).toHaveBeenCalledTimes(1);
+        expect(futuresRouteOrderEstimate).toHaveBeenCalledTimes(2);
+        expect(futuresRouteOrderEstimate).toHaveBeenLastCalledWith(account, expect.objectContaining({
+          from: tokenId, fromAmount: '40',
+        }));
+      });
+
+      test('the refusal stays when the token has no route', async () => {
+        jest.mocked(hasPerpsDepositMovedToRoute).mockResolvedValue(false);
+
+        await expect(perpsPreviewOpen(account, open)).rejects.toMatchObject(refusal);
+        expect(futuresRouteOrderEstimate).not.toHaveBeenCalled();
+      });
+
+      test('a route that is refused as well is not asked for again', async () => {
+        jest.mocked(futuresRouteOrderEstimate).mockResolvedValue({ error: 'Pair not found' });
+
+        await expect(perpsPreviewOpen(account, open)).rejects.toMatchObject(refusal);
+        expect(hasPerpsDepositMovedToRoute).toHaveBeenCalledTimes(1);
+        expect(futuresRouteOrderEstimate).toHaveBeenCalledTimes(1);
+      });
+
+      test('another error of the deposit does not read the list again', async () => {
+        jest.mocked(perpsQuoteOpenBudget).mockResolvedValue({ error: 'PerpsOrderTooSmall' });
+
+        await expect(perpsPreviewOpen(account, open)).rejects.toThrow('PerpsOrderTooSmall');
+        expect(hasPerpsDepositMovedToRoute).not.toHaveBeenCalled();
+      });
+    });
+
     test('such a token pays for an open or an increase, and for no other change of a position', async () => {
       const edit = { ...draft, editing: true, depositFrom: order.depositFrom };
       for (const change of [{ close: true }, { leverageOnly: true }]) {
@@ -1723,6 +1803,12 @@ describe('the origin amount of a Near Intents order', () => {
     });
   }
 
+  function mockTransferFee(fee: bigint) {
+    jest.mocked(chains.ton.checkTransactionDraft).mockClear().mockResolvedValue({
+      explainedFee: explainApiTransferFee({ tokenId: 'ton:native', fee }),
+    });
+  }
+
   test('the order keeps to the picked slippage', async () => {
     jest.mocked(chains.ton.getWalletAssets).mockResolvedValue({ 'ton:native': 10_000_000_000n });
     quoteOrigin('5');
@@ -1750,7 +1836,8 @@ describe('the origin amount of a Near Intents order', () => {
     const increase = { ...draft, editing: true, amount: '120',
       depositFrom: { ...tonDraft.depositFrom, deferQuoteUntilReview: true } };
     jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
-    jest.mocked(chains.ton.getWalletAssets).mockResolvedValue({ 'ton:native': 5_000_000_000n });
+    jest.mocked(chains.ton.getWalletAssets).mockResolvedValue({ 'ton:native': 5_020_200_000n });
+    mockTransferFee(20_000_000n);
     const estimate = { size: '0.002', orderValue: '200', marginRequired: '20' };
     jest.mocked(perpsEstimatePosition).mockResolvedValueOnce(estimate);
     const preview = await perpsPreviewOrder(account, increase);
@@ -1758,6 +1845,7 @@ describe('the origin amount of a Near Intents order', () => {
     // The token is quoted only on Review, so the preview names no transfer and no order to build
     expect(preview.swapDeposit).toBeUndefined();
     expect(preview.increaseFromSwap).toBeUndefined();
+    expect(chains.ton.checkTransactionDraft).not.toHaveBeenCalled();
     expect(perpsEstimatePosition).toHaveBeenCalledWith(expect.objectContaining({
       fundingSource: 'balance', depositAmount: '20',
     }));
@@ -1774,7 +1862,35 @@ describe('the origin amount of a Near Intents order', () => {
     }));
     expect(quote).toMatchObject({
       swapDeposit: { amountIn: '5', amountOut: '20' }, increaseFromSwap: { swapQuoteId: 'live-2' },
+      originNetworkFee: { amount: '0.02', symbol: 'GRAM' }, networkFeeLimit: { amount: '20200000', isUsdc: false },
     });
+    expect(chains.ton.checkTransactionDraft).toHaveBeenCalledWith(expect.objectContaining({
+      amount: 5_000_000_000n, isAmountExact: true,
+    }));
+  });
+
+  test.each([
+    ['a unit short of the fee reserve', 5_120_199_999n, 20_000_000n, 20_000_000n, '5.1202'],
+    ['with no room for the 2FA refill in the fee', 5_150_000_000n, undefined, 100_000_000n, '5.201'],
+    ['whose fee cannot be priced above the balance', 4_000_000_000n, undefined, undefined, '5.1'],
+  ])('an increase tells what it needs in a wallet %s', async (_, balance, fee, leastUnitFee, requiredBalance) => {
+    jest.mocked(perpsGetPositions).mockResolvedValue(state([position]) as any);
+    jest.mocked(chains.ton.getWalletAssets).mockResolvedValue({ 'ton:native': balance });
+    jest.mocked(chains.ton.checkTransactionDraft).mockImplementation(({ amount }) => {
+      const nativeFee = amount === 1n ? leastUnitFee : fee;
+      return Promise.resolve(nativeFee === undefined ? { error: ApiTransactionError.InsufficientBalance }
+        : { explainedFee: explainApiTransferFee({ tokenId: 'ton:native', fee: nativeFee }) });
+    });
+    jest.mocked(perpsEstimatePosition).mockResolvedValueOnce({
+      size: '0.002', orderValue: '200', marginRequired: '20',
+      swapDeposit: {
+        source: 'nearIntents', amountIn: '5', amountOut: '20', originAsset: 'nep141:ton', destinationAsset: 'usdc',
+      },
+    });
+
+    await expect(perpsPrepareOrder(account, {
+      ...draft, editing: true, amount: '120', depositFrom: tonDraft.depositFrom,
+    })).rejects.toMatchObject({ message: 'PerpsInsufficientDeposit', requiredBalance, symbol: 'TON' });
   });
 
   test('an increase names the payment token no provider quotes', async () => {
@@ -2492,6 +2608,30 @@ test('asks the backend for an asset detail in the given language and from the gi
     setIsBackendTransportEnabled(false);
     post.mockRestore();
   }
+});
+
+test('gives a translated description with its English original on Air, or alone when the original fails', async () => {
+  const readDetail = (langCode: 'ru' | 'en') => perpsGetAssetDetail(account, asset.id, undefined, langCode);
+  const makeDetail = (description: string) => ({ asset: { ...asset, description }, address: WALLET, activities: [] });
+  let english: () => Promise<unknown> = () => Promise.reject(new Error('Unavailable'));
+  jest.mocked(perpsGetAsset).mockImplementation((({ langCode }: { langCode?: string }) => (
+    langCode ? Promise.resolve(makeDetail('Translation')) : english()
+  )) as never);
+
+  await readDetail('ru');
+  expect(perpsGetAsset).toHaveBeenCalledTimes(1);
+
+  const airApp = jest.replaceProperty(jest.requireMock('../../config'), 'IS_AIR_APP', true);
+  const failed = await readDetail('ru');
+  expect(failed.asset.description).toBe('Translation');
+  expect(failed.asset.originalDescription).toBeUndefined();
+
+  english = () => Promise.resolve(makeDetail('Original'));
+  expect((await readDetail('ru')).asset).toMatchObject({
+    description: 'Translation', originalDescription: 'Original',
+  });
+  expect((await readDetail('en')).asset.originalDescription).toBeUndefined();
+  airApp.restore();
 });
 
 test('a journal-only page counts as history and never creates a fill or leaks into another market', async () => {
@@ -4781,6 +4921,9 @@ describe('long operations', () => {
           destinationAsset: 'usdc',
         },
       });
+      jest.mocked(chains.ton.checkTransactionDraft).mockResolvedValue({
+        explainedFee: explainApiTransferFee({ tokenId: 'ton:native', fee: 20_000_000n }),
+      });
       // The step prepares the increase for exactly the 5 TON the swap left, which credit no less than 20 USDC
       const quote = await perpsPrepareOrder(account, {
         ...draft, editing: true, amount: '10', depositFrom: { ...swapDeposit, exactAmount: '5' },
@@ -4790,6 +4933,7 @@ describe('long operations', () => {
       const built: unknown[] = [];
       jest.mocked(executePerpsIncreaseFromSwap).mockImplementationOnce(async (_a, _t, request, _o, hooks) => {
         built.push({ ...request });
+        expect(hooks.networkFeeLimit).toBeUndefined();
         await hooks.beforeSigning?.();
         hooks.onSubmitting?.();
         hooks.onDeposit?.('0xdeposit');

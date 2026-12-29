@@ -73,6 +73,7 @@
     <item name="notifications_futures" type="id" />
     <item name="notifications_domain_expiry" type="id" />
     <item name="notifications_wallet_option" type="id" />
+    <item name="notifications_marketing" type="id" />
     <item name="notifications_play_sounds" type="id" />
 
     <!-- Debug Menu screen -->

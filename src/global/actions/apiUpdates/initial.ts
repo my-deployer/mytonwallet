@@ -357,7 +357,7 @@ addActionHandler('apiUpdate', (global, actions, update) => {
 
     case 'updateAccount': {
       const {
-        accountId, chain, accountType, domain, address, isMultisig, derivation, version,
+        accountId, chain, accountType, domain, address, isMultisig, canOthersSpend, derivation, version,
         mfa, mfaRecovery, extensionState,
       } = update;
       const account = selectAccount(global, accountId);
@@ -390,6 +390,7 @@ addActionHandler('apiUpdate', (global, actions, update) => {
               address,
               ...(domain ? { domain } : {}),
               ...(isMultisig ? { isMultisig: true } : {}),
+              ...(canOthersSpend ? { canOthersSpend: true } : {}),
               ...(derivation ? { derivation } : {}),
               ...(version ? { version } : {}),
             },
@@ -408,6 +409,9 @@ addActionHandler('apiUpdate', (global, actions, update) => {
       }
       if (isMultisig !== undefined) {
         chainUpdate.isMultisig = isMultisig || undefined;
+      }
+      if (canOthersSpend !== undefined) {
+        chainUpdate.canOthersSpend = canOthersSpend || undefined;
       }
       if (derivation !== undefined) {
         chainUpdate.derivation = derivation;

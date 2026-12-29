@@ -8,7 +8,6 @@ import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.IApiToken
 import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateRequest
 import io.mywallet.app_air.walletcore.moshi.MApiSwapRouteEstimateRequest
-import io.mywallet.app_air.walletcore.moshi.MDieselStatus
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -67,9 +66,8 @@ data class SwapEstimateRequest private constructor(
             nativeTokenToSend.decimals
         )
         val isEnoughNative = nativeBalance >= totalNativeAmount
-        shouldTryDiesel =
-            !isEnoughNative && !tokenToSend.isBlockchainNative &&
-            prevEst?.dex?.dieselStatus != MDieselStatus.NOT_AVAILABLE
+        // The status of the previous quote does not count: it is also `not-available` when that quote asked for no diesel
+        shouldTryDiesel = !isEnoughNative && !tokenToSend.isBlockchainNative
     }
 
     val estimateRequestDex: MApiSwapEstimateRequest

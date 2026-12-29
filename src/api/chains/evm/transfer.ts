@@ -178,6 +178,7 @@ export async function checkTransactionDraft(
     const nativeTokenId = getChainConfig(chain).nativeToken.tokenId;
     const fullFee = getEvmDraftFullFee({
       amount,
+      isAmountExact: options.isAmountExact,
       nativeBalance,
       fee,
       tokenAddress,
@@ -928,16 +929,19 @@ function getNativeProbeAmount({ amount, nativeBalance, payload }: {
 
 function getEvmDraftFullFee({
   amount,
+  isAmountExact,
   nativeBalance,
   fee,
   tokenAddress,
 }: {
   amount: bigint | undefined;
+  isAmountExact?: boolean;
   nativeBalance: bigint;
   fee: bigint;
   tokenAddress?: string;
 }): bigint {
-  if (tokenAddress || amount === undefined) {
+  // Only a Max transfer needs the extra reserve, since its amount is what the fee leaves of the balance
+  if (tokenAddress || amount === undefined || isAmountExact) {
     return fee;
   }
 

@@ -1538,7 +1538,7 @@ struct PerpsSDKAdapterTests {
         #expect(order.conversion == "0.01712 ETH")
         #expect(order.networkFee == "0.018725 GRAM")
         #expect(review.budgetBreakdown?.margin == "47.89 USDC")
-        #expect(review.budgetBreakdown?.fees == "0.035 USDC + 0.018725 GRAM")
+        #expect(review.budgetBreakdown?.fees == "0.04 USDC + 0.018725 GRAM")
         #expect(review.budgetBreakdown?.remaining == "1.07 USDC")
         #expect(review.networkFee == nil)
         #expect(review.remainingCollateral == nil)
@@ -1645,6 +1645,16 @@ struct PerpsSDKAdapterTests {
         #expect(data.paymentAmount == nil)
         #expect(data.editingPosition?.change == nil)
         #expect(data.isAmountRejected)
+    }
+
+    @Test func increaseReviewShowsTheNetworkFeeOfItsSwapDeposit() throws {
+        var quote = try quote()
+        quote.kind = "increase"
+        quote.funding = .nearIntents
+        quote.originNetworkFee = try decode(#"{"amount":"0.02","symbol":"GRAM"}"#)
+        #expect(PerpsSDKAdapter.review(quote, asset: try asset()).networkFee == "0.02 GRAM")
+        quote.originNetworkFee = nil
+        #expect(PerpsSDKAdapter.review(quote, asset: try asset()).networkFee == nil)
     }
 
     @Test func marginReviewSeparatesBalancePaymentFromInvestedAndEquity() throws {

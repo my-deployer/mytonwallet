@@ -32,6 +32,7 @@ const YEAR_RECAP: ApiYearRecap = {
   giftCount: 0,
   balanceHistory: [],
 };
+const CAPSULE_FEATURES = ['yearRecapCapsule'];
 const EARN = buildBanner('restake', { title: 'Earn', onClickAction: 'openEarn' });
 
 describe('HomeBanners', () => {
@@ -102,8 +103,28 @@ describe('HomeBanners', () => {
       expect(getGlobal().currentBrowserOptions).toBeUndefined();
     });
 
-    it('leaves a capsule over the next banner once closed, and the capsule opens the stories', async () => {
+    it('gives its place to the next banner once closed, with no capsule unless the backend turns it on', async () => {
       await renderBanners([NEWS], { yearRecap: YEAR_RECAP });
+
+      root.querySelector<HTMLElement>('[aria-label="Close"]')!.click();
+      await jest.advanceTimersByTimeAsync(100);
+      expect(root.textContent).toContain('Swaps, transfers, staking and more.');
+      expect(root.textContent).not.toContain('Read');
+
+      await jest.advanceTimersByTimeAsync(400);
+      expect(root.textContent).not.toContain('Your 2026 in Review');
+      expect(root.textContent).toContain('Read');
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID].dismissedHomeBannerIds).toEqual(['year-recap-banner-2026']);
+    });
+
+    it('starts with no capsule on a wallet whose banner was closed before unless the backend turns it on', async () => {
+      await renderBanners([], { yearRecap: YEAR_RECAP, dismissedHomeBannerIds: ['year-recap-banner-2026'] });
+
+      expect(root.textContent).toBe('');
+    });
+
+    it('leaves a capsule over the next banner once closed, and the capsule opens the stories', async () => {
+      await renderBanners([NEWS], { yearRecap: YEAR_RECAP, enabledFeatures: CAPSULE_FEATURES });
 
       root.querySelector<HTMLElement>('[aria-label="Close"]')!.click();
       await jest.advanceTimersByTimeAsync(500);
@@ -123,7 +144,9 @@ describe('HomeBanners', () => {
     it('hands the stories over from the card to the capsule as the card closes', async () => {
       const bannerRef = { current: undefined } as ElementRef<HTMLDivElement>;
       const capsuleRef = { current: undefined } as ElementRef<HTMLDivElement>;
-      await renderBanners([], { yearRecap: YEAR_RECAP, bannerRef, capsuleRef });
+      await renderBanners([], {
+        yearRecap: YEAR_RECAP, enabledFeatures: CAPSULE_FEATURES, bannerRef, capsuleRef,
+      });
       expect(bannerRef.current!.textContent).toContain('Swaps, transfers, staking and more.');
       expect(capsuleRef.current).toBeUndefined();
 
@@ -143,7 +166,9 @@ describe('HomeBanners', () => {
     ])('lets go of the $from of a wallet for the $to of the next one', async ({ to, first, second }) => {
       const bannerRef = { current: undefined } as ElementRef<HTMLDivElement>;
       const capsuleRef = { current: undefined } as ElementRef<HTMLDivElement>;
-      await renderBanners([], { yearRecap: YEAR_RECAP, dismissedHomeBannerIds: first, bannerRef, capsuleRef });
+      await renderBanners([], {
+        yearRecap: YEAR_RECAP, enabledFeatures: CAPSULE_FEATURES, dismissedHomeBannerIds: first, bannerRef, capsuleRef,
+      });
 
       const global = getGlobal();
       setGlobal({
@@ -161,21 +186,30 @@ describe('HomeBanners', () => {
     });
 
     it('starts with the capsule on a wallet whose banner was closed before', async () => {
-      await renderBanners([], { yearRecap: YEAR_RECAP, dismissedHomeBannerIds: ['year-recap-banner-2026'] });
+      await renderBanners([], {
+        yearRecap: YEAR_RECAP,
+        enabledFeatures: CAPSULE_FEATURES,
+        dismissedHomeBannerIds: ['year-recap-banner-2026'],
+      });
 
       expect(root.textContent).toBe('Your 2026 in Review');
       expect(root.querySelector('[aria-label="Close"]')).toBeNull();
     });
 
     it('shows no capsule on a wallet without its year', async () => {
-      await renderBanners([], { dismissedHomeBannerIds: ['year-recap-banner-2026'] });
+      await renderBanners([], {
+        enabledFeatures: CAPSULE_FEATURES, dismissedHomeBannerIds: ['year-recap-banner-2026'],
+      });
 
       expect(root.textContent).toBe('');
     });
 
     it('takes no tap on the capsule while its stories load', async () => {
       await renderBanners([], {
-        yearRecap: YEAR_RECAP, isYearRecapOpening: true, dismissedHomeBannerIds: ['year-recap-banner-2026'],
+        yearRecap: YEAR_RECAP,
+        enabledFeatures: CAPSULE_FEATURES,
+        isYearRecapOpening: true,
+        dismissedHomeBannerIds: ['year-recap-banner-2026'],
       });
 
       await clickBanner();
@@ -216,10 +250,11 @@ describe('HomeBanners', () => {
   });
 
   async function renderBanners(home: ApiInfoBannerPromotion[], {
-    isNftBuyingDisabled = false, yearRecap, isYearRecapOpening = false, dismissedHomeBannerIds,
+    isNftBuyingDisabled = false, enabledFeatures, yearRecap, isYearRecapOpening = false, dismissedHomeBannerIds,
     bannerRef = { current: undefined }, capsuleRef = { current: undefined },
   }: {
     isNftBuyingDisabled?: boolean;
+    enabledFeatures?: string[];
     yearRecap?: ApiYearRecap;
     isYearRecapOpening?: boolean;
     dismissedHomeBannerIds?: string[];
@@ -230,7 +265,7 @@ describe('HomeBanners', () => {
       ...INITIAL_STATE,
       currentAccountId: ACCOUNT_ID,
       settings: { ...INITIAL_STATE.settings, byAccountId: { [ACCOUNT_ID]: { dismissedHomeBannerIds } } },
-      restrictions: { ...INITIAL_STATE.restrictions, isNftBuyingDisabled },
+      restrictions: { ...INITIAL_STATE.restrictions, isNftBuyingDisabled, enabledFeatures },
       accounts: { byId: { [ACCOUNT_ID]: { type: 'mnemonic', byChain: { ton: { address: 'EQ-account' } } } } },
       byAccountId: { [ACCOUNT_ID]: {
         config: { cardsInfo: { gold: { all: 20, notMinted: 4, price: 1 } } as ApiCardsInfo },

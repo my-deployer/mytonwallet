@@ -12,6 +12,8 @@ public struct AccountChain: Equatable, Hashable, Sendable, Codable {
     public var address: String
     public var domain: String?
     public var isMultisig: Bool?
+    /// Whether keys other than the wallet's own can move its funds without it
+    public var canOthersSpend: Bool? = nil
     public var derivation: ApiDerivation?
     public var extensionState: ApiTonExtensionState? = nil
     public var mfa: AccountMfa?

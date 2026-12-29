@@ -27,4 +27,6 @@ dependencies {
     implementation(project("$airSubModulePath:vkryl:core"))
     implementation(project("$airSubModulePath:vkryl:android"))
     implementation(project("$airSubModulePath:UIPasscode"))
+    testImplementation(libs.org.json)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

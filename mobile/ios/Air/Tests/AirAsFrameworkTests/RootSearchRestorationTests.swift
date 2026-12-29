@@ -893,6 +893,14 @@ final class RootSearchRestorationTests: XCTestCase {
         XCTAssertEqual(bar.expansion, 0)
         XCTAssertEqual(circle.transform, .identity)
 
+        // Clearing the draft interrupts the expansion only when the bar is in a window with animations enabled
+        let window = UIWindow(frame: host.agentBarHostView.bounds)
+        window.rootViewController = UIViewController()
+        window.rootViewController?.view.addSubview(host.agentBarHostView)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        UIView.setAnimationsEnabled(true)
+
         bar.composerView.setDraftText("Раз, два, три", focus: false)
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertTrue(bar.hasQuestion)
@@ -900,10 +908,11 @@ final class RootSearchRestorationTests: XCTestCase {
         XCTAssertLessThan(circle.transform.tx, -(toolbar.frame.minX + AgentListBottomBar.height), "The circle is away")
 
         bar.composerView.setDraftText(" \n", focus: false)
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(500))
         XCTAssertFalse(bar.hasQuestion, "Blank text holds no question")
         XCTAssertEqual(bar.expansion, 0)
         XCTAssertEqual(circle.transform, .identity)
+        withExtendedLifetime(controller) {}
     }
 
     /// Asking the Agent from search switches to the Agent tab and pushes the new chat at once: the bar's fold is still

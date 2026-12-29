@@ -460,6 +460,8 @@ sealed class ApiUpdate {
         /** `false` means that the account has no domain; `undefined` means that the domain has not changed */
         val domain: AccountDomainUpdate?,
         val isMultisig: Boolean?,
+        /** Whether keys other than the wallet's own can move its funds; absent means it has not changed */
+        val canOthersSpend: Boolean? = null,
         val derivation: ApiDerivation?,
         /** `false` means the MFA was removed; absent means it has not changed */
         val mfa: MfaUpdate?,

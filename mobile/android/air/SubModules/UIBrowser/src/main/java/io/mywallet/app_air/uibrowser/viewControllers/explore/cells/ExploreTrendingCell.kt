@@ -13,6 +13,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import io.mywallet.app_air.uibrowser.viewControllers.explore.ExploreFeaturedItem
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
 import io.mywallet.app_air.uicomponents.helpers.PopupHelpers
@@ -22,6 +23,7 @@ import io.mywallet.app_air.uicomponents.widgets.WRecyclerView
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
+import io.mywallet.app_air.uicomponents.widgets.stories.StoriesPresentationSource
 import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
@@ -32,7 +34,8 @@ import io.mywallet.app_air.walletcore.models.MExploreSite
 class ExploreTrendingCell(
     context: Context,
     private val cellWidth: Int,
-    private val onSiteTap: (site: MExploreSite) -> Unit
+    private val onSiteTap: (site: MExploreSite) -> Unit,
+    private val onCardTap: (source: StoriesPresentationSource) -> Unit
 ) : WCell(context, LayoutParams(MATCH_PARENT, WRAP_CONTENT)),
     WThemedView {
 
@@ -88,26 +91,30 @@ class ExploreTrendingCell(
     }
 
     private val trendingAdapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-        var sites: List<MExploreSite> = emptyList()
+        var items: List<ExploreFeaturedItem> = emptyList()
             private set
 
-        fun setSites(newSites: List<MExploreSite>) {
-            sites = newSites
+        fun setItems(newItems: List<ExploreFeaturedItem>) {
+            items = newItems
+            // A holder keeps the item it was made for, and a mere reload would reuse the shown ones by their position
+            recyclerView.adapter = null
             recyclerView.recycledViewPool.clear()
-            @Suppress("NotifyDataSetChanged")
-            notifyDataSetChanged()
+            recyclerView.adapter = this
         }
 
         override fun getItemViewType(position: Int) = position
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder =
             object : RecyclerView.ViewHolder(
-                ExploreTrendingItemCell(context, cellWidth, sites[viewType], onSiteTap)
+                ExploreTrendingItemCell(context, cellWidth, items[viewType], onSiteTap) { source ->
+                    returnToStart()
+                    onCardTap(source)
+                }
             ) {}
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) = Unit
 
-        override fun getItemCount() = sites.size
+        override fun getItemCount() = items.size
     }
 
     private val autoScrollRunnable = object : Runnable {
@@ -151,18 +158,29 @@ class ExploreTrendingCell(
         setConstraints { allEdges(containerView) }
     }
 
-    fun configure(sites: List<MExploreSite>?) {
+    fun configure(items: List<ExploreFeaturedItem>) {
         updateTheme()
-        if (sites == trendingAdapter.sites) return
+        if (items == trendingAdapter.items) return
 
         stopAutoScroll()
 
-        itemCount = sites?.size ?: 0
+        itemCount = items.size
         currentIndex = 0
 
-        trendingAdapter.setSites(sites ?: emptyList())
+        trendingAdapter.setItems(items)
         recyclerView.scrollToPosition(0)
 
+        startAutoScroll()
+    }
+
+    // A tap can catch the card half gone, while the stories open from it and close into it whole
+    private fun returnToStart() {
+        springSnap.cancel()
+        val isRtl = recyclerView.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        recyclerView.scrollBy(if (isRtl) recyclerView.width else -recyclerView.width, 0)
+        currentIndex = 0
+        // The touch stopped the timer, and a tap never settles a scroll that would start it again
+        isUserScrolling = false
         startAutoScroll()
     }
 

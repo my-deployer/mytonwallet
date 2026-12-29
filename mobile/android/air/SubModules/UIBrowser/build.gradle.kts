@@ -4,11 +4,13 @@ plugins {
 
 android {
     namespace = "io.mywallet.app_air.uibrowser"
+    testOptions.unitTests.isReturnDefaultValues = true
 }
 
 val airSubModulePath = project.property("airSubModulePath")
 
 dependencies {
+    testImplementation(libs.org.json)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)

@@ -211,6 +211,11 @@ addActionHandler('submitStakingInitial', async (global, actions, payload) => {
     if (result) {
       if ('error' in result) {
         global = updateCurrentStaking(global, { error: result.error });
+        // The unstake form itself explains only the amount errors
+        if (result.error !== ApiTransactionDraftError.InsufficientBalance
+          && result.error !== ApiTransactionDraftError.InvalidAmount) {
+          actions.showError({ error: result.error });
+        }
       } else {
         if (selectIsHardwareAccount(global)) {
           global = resetHardware(global, 'ton');

@@ -15,6 +15,7 @@ import useHeightChange from '../../../../hooks/useHeightChange';
 import BackupWarning from './BackupWarning';
 import DeprecatedWebsiteWarning from './DeprecatedWebsiteWarning';
 import MfaRecoveryWarning from './MfaRecoveryWarning';
+import OtherKeyWarning from './OtherKeyWarning';
 import RenewDomainWarning from './RenewDomainWarning';
 import ReserveKeyWarning from './ReserveKeyWarning';
 import ScamWalletWarning from './ScamWalletWarning';
@@ -55,6 +56,7 @@ function Warnings({
         <>
           <RenewDomainWarning />
           <ScamWalletWarning />
+          <OtherKeyWarning />
           <MfaRecoveryWarning />
           <BackupWarning isRequired={isBackupRequired} onOpenBackupWallet={onOpenBackupWallet} />
         </>

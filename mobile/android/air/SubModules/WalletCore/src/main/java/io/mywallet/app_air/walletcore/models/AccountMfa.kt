@@ -1,6 +1,7 @@
 package io.mywallet.app_air.walletcore.models
 
 import com.squareup.moshi.JsonClass
+import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import org.json.JSONObject
 
 @JsonClass(generateAdapter = true)
@@ -21,6 +22,9 @@ data class AccountMfa(val address: String, val user: User? = null) {
             }
 
         companion object {
+            /** Stands in for an account the SDK does not know, as in a wallet imported on a new device */
+            fun unknown(): User = User(name = LocaleController.getString("Telegram Account"))
+
             fun fromJson(json: JSONObject): User = User(
                 id = json.optString("id").takeIf { it.isNotEmpty() },
                 name = json.optString("name"),

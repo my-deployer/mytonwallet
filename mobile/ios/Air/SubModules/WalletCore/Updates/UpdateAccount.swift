@@ -14,6 +14,7 @@ import WalletCoreTypes
 ///** `false` means that the account has no domain; `undefined` means that the domain has not changed */
 //domain?: string | false;
 //isMultisig?: boolean;
+//canOthersSpend?: boolean;
 //derivation?: ApiDerivation;
 //ledgerIndex?: number;
 
@@ -27,6 +28,7 @@ extension ApiUpdate {
         public var address: String?
         public var domain: Domain
         public var isMultisig: Bool?
+        public var canOthersSpend: Bool?
         public var extensionState: ApiTonExtensionState?
         public var derivation: ApiDerivation?
         public var ledgerIndex: Int?
@@ -76,6 +78,7 @@ extension ApiUpdate {
             case address
             case domain
             case isMultisig
+            case canOthersSpend
             case extensionState
             case derivation
             case ledgerIndex
@@ -104,6 +107,7 @@ extension ApiUpdate {
             self.address = try container.decodeIfPresent(String.self, forKey: .address)
             self.domain = try container.decodeIfPresent(Domain.self, forKey: .domain) ?? .unchanged
             self.isMultisig = try container.decodeIfPresent(Bool.self, forKey: .isMultisig)
+            self.canOthersSpend = try container.decodeIfPresent(Bool.self, forKey: .canOthersSpend)
             self.extensionState = try container.decodeIfPresent(ApiTonExtensionState.self, forKey: .extensionState)
             self.derivation = try container.decodeIfPresent(ApiDerivation.self, forKey: .derivation)
             self.ledgerIndex = try container.decodeIfPresent(Int.self, forKey: .ledgerIndex)

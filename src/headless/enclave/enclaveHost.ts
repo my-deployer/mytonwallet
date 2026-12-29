@@ -12,7 +12,7 @@ export const ENCLAVE_UNREADABLE_MESSAGE = 'The encrypted wallet file of this pro
   + 'a backup. The recovery phrase, if backed up, also restores the wallet.';
 
 let boundFilePath: string | undefined;
-// The Enclave keeps one session per auth type, so a second unlock would cancel the first one's token
+// A second unlock would leave the first one's token only minutes to live
 let tokenOperationQueue = Promise.resolve();
 
 /**
@@ -61,8 +61,8 @@ export async function provisionEnclave(walletSecret: string) {
 
 /**
  * Runs an operation with a token that allows `usageCount` secret reads, and ends the session afterwards, so reads
- * the operation did not take are not left available. Operations run one at a time: the Enclave keeps a single session,
- * so a concurrent unlock would invalidate the token of the operation in progress.
+ * the operation did not take are not left available. Operations run one at a time: the Enclave ends a session minutes
+ * after a newer one replaces it, so a concurrent unlock could cut short the operation in progress.
  */
 export function withEnclaveToken<T>(
   walletSecret: string,

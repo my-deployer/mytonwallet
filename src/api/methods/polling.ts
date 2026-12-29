@@ -141,6 +141,16 @@ const MINT_START_RETRY_MAX_DELAY = MINUTE;
 /** Lets the balances of the several polled wallets arrive before the details of their new tokens are requested */
 const TOKEN_DETAILS_THROTTLE = 3 * SEC;
 
+/**
+ * The accounts of a network are polled one batch of as many at a time, in the order the accounts were created. The
+ * backend transport subscribes as many accounts per connection (its `MAX_ACCOUNTS`) and refuses the accounts past them.
+ */
+const POLLED_ACCOUNTS_BATCH_SIZE = 300;
+/** An account of another batch stays active for as long before its batch is polled in place of the current one */
+const BATCH_POLLING_DELAY = 3 * SEC;
+
+type AccountEntry = [accountId: string, account: ApiAccountAny];
+
 let onUpdate: OnApiUpdate;
 let stopCommonBackendPolling: NoneToVoidFunction | undefined;
 let activeCurrencyRatesPolling: ReturnType<typeof setupCurrencyRatesPolling> | undefined;
@@ -865,7 +875,7 @@ export async function restartPollingAccount(accountId: string, account: ApiAccou
     return;
   }
 
-  await inactiveAccountPolling?.removeAccount(accountId);
+  await inactiveAccountPolling?.stopAccount(accountId);
   addPollingAccount(accountId, account);
 }
 
@@ -1365,6 +1375,8 @@ function createUpdatingStatusManager() {
 /**
  * Manages polling for the inactive accounts.
  * The goal is polling the accounts from the network of the current active account, but not the active account itself.
+ * Only the accounts of the polled batches are polled. An account of another batch keeps what the app has stored of it
+ * until the user opens an account of its batch.
  *
  * @todo: Deduplicate polling the same addresses, if multiple accounts have it
  */
@@ -1372,6 +1384,13 @@ function createInactiveAccountsPollingManager() {
   const mutations = createTaskQueue(1);
   const stopByAccount: Record<string, NoneToVoidFunction> = {};
   let activeAccountId: string | undefined;
+  /** The batch whose accounts are polled: the one of the active account, once that account has stayed active */
+  let polledBatch: number | undefined;
+  /**
+   * The wait of the active account, one of another batch than the polled one, for its batch to be polled. Unset once
+   * the wait is over or an account change cancels it.
+   */
+  let batchPollingTimeout: ReturnType<typeof setTimeout> | undefined;
 
   async function setActiveAccount(accountId: string | undefined) {
     if (accountId === activeAccountId) {
@@ -1388,31 +1407,57 @@ function createInactiveAccountsPollingManager() {
       return;
     }
 
-    const previousActiveAccountId = activeAccountId;
     activeAccountId = accountId;
+    cancelBatchPolling();
 
     // Stop polling the now active account
-    stopByAccount[activeAccountId]?.();
-    delete stopByAccount[activeAccountId];
+    stopAccount(activeAccountId);
 
-    // Start polling the previous active account
-    const previousActiveAccount = await fetchMaybeStoredAccount(previousActiveAccountId);
-    if (previousActiveAccount) { // The previously active account may get removed at this moment
-      startAccountPolling(previousActiveAccountId, previousActiveAccount);
+    const networkAccounts = await fetchNetworkAccounts(parseAccountId(accountId).network);
+    if (getAccountBatch(networkAccounts, accountId) !== polledBatch) {
+      const timeout = setTimeout(() => {
+        void mutations.run(() => pollAccountBatch(accountId, timeout));
+      }, BATCH_POLLING_DELAY);
+      batchPollingTimeout = timeout;
     }
+
+    // Starts polling the previous active account, unless it was removed or the user left its batch
+    syncPollings(networkAccounts);
   }
 
-  function addAccount(accountId: string, account: ApiAccountAny) {
-    const isActiveAccount = accountId === activeAccountId;
-    const isCurrentNetwork = activeAccountId
-      && parseAccountId(accountId).network === parseAccountId(activeAccountId).network;
+  async function addAccount(accountId: string, account: ApiAccountAny) {
+    if (!activeAccountId || accountId === activeAccountId) return;
 
-    if (!isActiveAccount && isCurrentNetwork) {
-      startAccountPolling(accountId, account);
-    }
+    const { network } = parseAccountId(activeAccountId);
+    if (parseAccountId(accountId).network !== network) return;
+
+    syncPollings(await fetchNetworkAccounts(network, { [accountId]: account }));
   }
 
-  function removeAccount(accountId: string) {
+  /**
+   * Runs once the account is removed from the storage. The accounts created after it move a place up. So an account of
+   * the next batch gets into the polled one, and the active account, when it was the first of its batch, gets into the
+   * batch before.
+   */
+  async function removeAccount(accountId: string) {
+    stopAccount(accountId);
+
+    if (!activeAccountId) return;
+
+    const { network } = parseAccountId(activeAccountId);
+    if (parseAccountId(accountId).network !== network) return;
+
+    const networkAccounts = await fetchNetworkAccounts(network);
+    const activeBatch = getAccountBatch(networkAccounts, activeAccountId);
+    // The removed account is the active one, and the app opens another account next
+    if (activeBatch < 0) return;
+
+    // An account opened less than `BATCH_POLLING_DELAY` ago still waits for its batch to be polled
+    if (!batchPollingTimeout) polledBatch = activeBatch;
+    syncPollings(networkAccounts);
+  }
+
+  function stopAccount(accountId: string) {
     stopByAccount[accountId]?.();
     delete stopByAccount[accountId];
   }
@@ -1434,12 +1479,54 @@ function createInactiveAccountsPollingManager() {
     const { network } = parseAccountId(activeAccountId);
     // The other network is no longer polled, so its held tokens would linger in the details payload forever
     forgetOtherNetworksHeldTokens(network);
-    const accounts = await fetchStoredAccounts();
-    const otherAccountIds = Object.keys(accounts).filter((accountId) => (
-      accountId !== activeAccountId
-      && parseAccountId(accountId).network === network
+    const networkAccounts = await fetchNetworkAccounts(network);
+    polledBatch = getAccountBatch(networkAccounts, activeAccountId);
+    syncPollings(networkAccounts);
+  }
+
+  /**
+   * Runs once the account has stayed active for `BATCH_POLLING_DELAY`. An account change cancels the wait, also one
+   * that came after the delay, while this task waited for its turn among the others.
+   */
+  async function pollAccountBatch(accountId: string, timeout: ReturnType<typeof setTimeout>) {
+    if (timeout !== batchPollingTimeout) return;
+    batchPollingTimeout = undefined;
+
+    const networkAccounts = await fetchNetworkAccounts(parseAccountId(accountId).network);
+    const batch = getAccountBatch(networkAccounts, accountId);
+    // The account was removed while it waited, and the app opens another account next
+    if (batch < 0) return;
+
+    polledBatch = batch;
+    syncPollings(networkAccounts);
+  }
+
+  /** Makes the polled accounts those of the polled batch, apart from the active one */
+  function syncPollings(networkAccounts: AccountEntry[]) {
+    const polledAccounts = networkAccounts.filter(([accountId], index) => (
+      accountId !== activeAccountId && Math.floor(index / POLLED_ACCOUNTS_BATCH_SIZE) === polledBatch
     ));
-    otherAccountIds.map((accountId) => startAccountPolling(accountId, accounts[accountId]));
+    const polledAccountIds = new Set(polledAccounts.map(([accountId]) => accountId));
+
+    // The pollings of the batch that gives its place up stop before those of the batch that takes it start, so the
+    // backend transport never holds the subscriptions of both
+    for (const accountId of Object.keys(stopByAccount)) {
+      if (!polledAccountIds.has(accountId)) stopAccount(accountId);
+    }
+
+    // The held tokens of an account outside the polled batch would linger in the details payload. Such an account is
+    // one whose polling has just stopped, or one that was active and the user left for an account of another batch.
+    for (const [accountId] of networkAccounts) {
+      if (accountId !== activeAccountId && !polledAccountIds.has(accountId)) forgetHeldTokens(accountId);
+    }
+
+    // An active account of another batch takes the place of the account the user left for it: with that account polled
+    // too, a full batch would be one account more than the backend transport subscribes
+    if (getAccountBatch(networkAccounts, activeAccountId) !== polledBatch) return;
+
+    for (const [accountId, account] of polledAccounts) {
+      startAccountPolling(accountId, account);
+    }
   }
 
   function startAccountPolling(accountId: string, account: ApiAccountAny) {
@@ -1470,16 +1557,39 @@ function createInactiveAccountsPollingManager() {
       stopAccountPolling();
       delete stopByAccount[accountId];
     }
+    cancelBatchPolling();
+    polledBatch = undefined;
     activeAccountId = undefined;
+  }
+
+  function cancelBatchPolling() {
+    clearTimeout(batchPollingTimeout);
+    batchPollingTimeout = undefined;
   }
 
   return {
     setActiveAccount: mutations.wrap(setActiveAccount),
     addAccount: mutations.wrap(addAccount),
     removeAccount: mutations.wrap(removeAccount),
+    stopAccount: mutations.wrap(stopAccount),
     removeNetworkAccounts: mutations.wrap(removeNetworkAccounts),
     removeAllAccounts: mutations.wrap(removeAllAccounts),
   };
+}
+
+/** The accounts of the network in the order they were created, which is the order of their batches */
+async function fetchNetworkAccounts(network: ApiNetwork, addedAccounts?: Record<string, ApiAccountAny>) {
+  const accounts: Record<string, ApiAccountAny> = { ...await fetchStoredAccounts(), ...addedAccounts };
+
+  return Object.entries(accounts)
+    .filter(([accountId]) => parseAccountId(accountId).network === network)
+    .sort(([accountId1], [accountId2]) => parseAccountId(accountId1).id - parseAccountId(accountId2).id);
+}
+
+/** An account the network does not have gets -1, the batch of no account */
+function getAccountBatch(networkAccounts: AccountEntry[], accountId: string | undefined) {
+  const index = networkAccounts.findIndex(([networkAccountId]) => networkAccountId === accountId);
+  return Math.floor(index / POLLED_ACCOUNTS_BATCH_SIZE);
 }
 
 /** Moves the newest activity timestamps of the active account on, by the rule the app keeps its own by */

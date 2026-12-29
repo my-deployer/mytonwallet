@@ -1368,6 +1368,7 @@ class FuturesPositionVC(context: Context, val coin: String) :
             is FuturesPositionInfoCell -> cell.configure(
                 positionVM.asset,
                 positionVM.description,
+                positionVM.originalDescription,
                 isCollapsible = !isMarketMode
             )
 

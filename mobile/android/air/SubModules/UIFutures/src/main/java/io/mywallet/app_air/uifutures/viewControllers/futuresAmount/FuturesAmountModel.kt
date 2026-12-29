@@ -97,6 +97,10 @@ interface FuturesAmountModel {
     val paymentFee: FuturesPaymentFee?
         get() = null
 
+    /** A swap provider quotes the payment, as it does for each token but USDC */
+    val isPaidBySwap: Boolean
+        get() = selectedDeposit != null
+
     /** The token has to be swapped first, so each quote also quotes a swap. */
     val isPaidThroughRoute: Boolean
         get() = selectedDeposit?.isRoute == true

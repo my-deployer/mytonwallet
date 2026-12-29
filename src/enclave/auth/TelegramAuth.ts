@@ -36,7 +36,7 @@ export default class TelegramAuth extends BaseAuth {
   }
 
   async destroy() {
-    this.clearSession();
+    this.clearSessions();
     if (isClearingToken) return;
 
     isClearingToken = true;

@@ -138,8 +138,20 @@
     background-color: var(--color-red);
   }
 
+  .action {
+    color: var(--color-red);
+    background-color: #F35B5B1F;
+
+    &:focus-visible {
+      outline-color: var(--color-red);
+    }
+  }
+
   @supports (background-color: color-mix(in srgb, var(--color-red) 12%, transparent)) {
-    background-color: color-mix(in srgb, var(--color-red) 12%, transparent);
+    &,
+    .action {
+      background-color: color-mix(in srgb, var(--color-red) 12%, transparent);
+    }
   }
 }
 

@@ -7,6 +7,12 @@ import WalletCore
 
 /// Presentation only: the adapter owns quotes, amounts and liquidation estimates.
 final class PerpsOrderView: NativeTradeEntryView {
+    /// What pays for the order, as the form has it before the quote answers
+    private struct FeeSource: Equatable {
+        let funding: ApiPerpsFundingSource
+        let depositTokenId: String?
+    }
+
     private let state: PerpsOrderState
     private let controls: NativeTradeInputControls
     private let leverage = TradePressButton(frame: .zero)
@@ -17,6 +23,9 @@ final class PerpsOrderView: NativeTradeEntryView {
     private lazy var leveragePresence = TradePresenceView(leverage)
     private lazy var liquidationPresence = TradePresenceView(liquidation)
     private lazy var positionSizePresence = TradePresenceView(positionSize)
+    private let networkFee = UILabel()
+    private lazy var networkFeePresence = TradePresenceView(networkFee)
+    private var networkFeeSource: FeeSource?
     private let feeNotice = NativeTradeNoticeView(frame: .zero)
     private lazy var feePresence = TradePresenceView(feeNotice)
     private let unavailableNotice = NativeTradeNoticeView(frame: .zero)
@@ -45,7 +54,7 @@ final class PerpsOrderView: NativeTradeEntryView {
         self.controls = controls
         super.init(method: TradePaymentControl(isBuying: true), controls: controls, keypadAccessibilityPrefix: "futures_order")
         scrollView.accessibilityIdentifier = "futures_order_content"
-        [leveragePresence, liquidationPresence, positionSizePresence,
+        [leveragePresence, liquidationPresence, positionSizePresence, networkFeePresence,
          currentPresence, unavailablePresence, feePresence].forEach { amountCard.addSubview($0) }
         amountField.accessibilityIdentifier = "futures_order_amount"
         amountField.clearAccessibilityIdentifier = "futures_order_clear"
@@ -66,7 +75,7 @@ final class PerpsOrderView: NativeTradeEntryView {
         leverage.content.addSubview(leverageChevron)
         leverage.accessibilityIdentifier = "futures_order_leverage"
         leverage.addAction(UIAction { _ in selectLeverage() }, for: .touchUpInside)
-        for label in [liquidation, positionSize] {
+        for label in [liquidation, positionSize, networkFee] {
             // Digits of one width keep the text still as an edit's values update
             label.font = WTypography.uiFont(.supportingEmphasized, content: isEditing ? .technical : .default)
             label.textColor = .air.secondaryLabel
@@ -76,6 +85,7 @@ final class PerpsOrderView: NativeTradeEntryView {
         if isEditing { configurePercentButton() }
         liquidation.accessibilityIdentifier = "futures_order_liquidation_price"
         positionSize.accessibilityIdentifier = "futures_order_position_size"
+        networkFee.accessibilityIdentifier = "futures_order_network_fee"
         feeNotice.onAction = { [weak state] in
             if let token = state?.feeBuyToken { state?.request(.buyDepositToken(token)) }
         }
@@ -192,7 +202,6 @@ final class PerpsOrderView: NativeTradeEntryView {
         method.setTitle(title, color: data.editingPosition != nil && data.editingPosition?.change == nil ? .air.secondaryLabel : .label,
             selectable: state.canSelectFunding, animated: animated)
         method.update(token: data.paymentToken, currency: nil, amountText: data.paymentAmount, symbolText: data.paymentToken.symbol,
-            feeText: data.showsPaymentFee ? data.networkFee.map { "+ " + $0 } : nil, isFeeInsufficient: data.isFeeInsufficient,
             isStale: state.showsLoading, animated: animated)
         if data.isFeeInsufficient, let fee = data.paymentFee {
             feeNotice.update(.init(title: "", message: L10n.dappInsufficientNetworkFeeWarning(token: fee.symbol),
@@ -212,6 +221,7 @@ final class PerpsOrderView: NativeTradeEntryView {
         setMetric(lang("Liquidation"), value: data.editingPosition?.liquidationPrice, on: liquidation, animated: animated)
         setMetric(lang(isEditing ? "Position" : "Position Size"), value: data.positionSize, on: positionSize, animated: animated)
         positionSizePresence.setContentVisible(!showsFundingRequirement && (data.positionSize != nil || data.editingPosition != nil), animated: animated)
+        updateNetworkFee(animated: animated)
         current.accessibilityValue = data.editingPosition?.currentAmount
         let currentText = NSMutableAttributedString(string: lang("Current:") + " ", attributes: [.foregroundColor: UIColor.air.secondaryLabel])
         currentText.append(NSAttributedString(string: (data.editingPosition?.currentAmount ?? "").leftToRightIsolated, attributes: [.foregroundColor: AirTintColor]))
@@ -236,10 +246,27 @@ final class PerpsOrderView: NativeTradeEntryView {
             showsUnavailableNotice = false
         }
         unavailablePresence.setContentVisible(showsUnavailableNotice, animated: animated)
-        controls.update(configuration: .init(title: .text(data.fundingRequirement?.buttonTitle ?? lang("Review")),
+        controls.update(configuration: .init(title: .text(data.fundingRequirement?.buttonTitle ?? lang("Continue")),
             isEnabled: state.canReview, showLoading: state.isLoadingQuote),
             tintColor: AirTintColor, showsContinue: !state.showsOnlyFractions, fractionsEnabled: data.canUseFractions, animated: animated)
         percent.isEnabled = data.canUseFractions
+    }
+
+    /// The line stays while the next estimate of the same payment loads, so the form does not jump. A smaller amount is not
+    /// paid for.
+    private func updateNetworkFee(animated: Bool) {
+        let data = state.data
+        let fee = data.showsPaymentFee && !showsFundingRequirement ? data.networkFee : nil
+        if let fee {
+            networkFee.textColor = data.isFeeInsufficient ? .air.error : .air.secondaryLabel
+            Self.setText(NSAttributedString(string: lang("Fee") + " ~ " + fee.leftToRightIsolated), on: networkFee, animated: animated)
+        }
+        let source = FeeSource(funding: data.input.funding, depositTokenId: data.input.deposit?.tokenId)
+        let isPaidFor = data.editingPosition == nil || state.increase != nil
+        let keepsFee = state.showsLoading && !showsFundingRequirement && networkFeePresence.showsContent
+            && isPaidFor && networkFeeSource == source
+        networkFeeSource = source
+        networkFeePresence.setContentVisible(fee != nil || keepsFee, animated: animated)
     }
 
     /// An edit keeps the last value, dimmed, while the next one loads, so the line does not empty and refill
@@ -269,7 +296,8 @@ final class PerpsOrderView: NativeTradeEntryView {
         let leadingWidth = leveragePresence.showsContent ? leverageLabel.intrinsicContentSize.width + 30 : liquidation.intrinsicContentSize.width
         let trailingWidth = positionSizePresence.showsContent ? positionSize.intrinsicContentSize.width : 0
         let stacked = !isEditing && leadingWidth + trailingWidth + 8 > width - 48
-        let metricsHeight: CGFloat = showsFundingRequirement ? 0 : stacked ? 64 : 32
+        let metricsRowsHeight: CGFloat = showsFundingRequirement ? 0 : stacked ? 64 : 32
+        let metricsHeight = metricsRowsHeight + (networkFeePresence.showsContent ? Self.networkFeeHeight : 0)
         let noticeInset: CGFloat = showsFundingRequirement ? 16 : 24
         let noticeWidth = max(1, width - 2 * noticeInset)
         let noticeHeight = showsUnavailableNotice
@@ -301,6 +329,11 @@ final class PerpsOrderView: NativeTradeEntryView {
             placeInCard(positionSizePresence, CGRect(x: stacked ? 24 : width - 24 - trailingWidth,
                 y: layout.footerTop + (stacked ? 32 : 0), width: min(width - 48, trailingWidth), height: 32))
         }
+        if networkFeePresence.showsContent {
+            let feeWidth = min(width - 48, ceil(networkFee.intrinsicContentSize.width))
+            placeInCard(networkFeePresence, CGRect(x: stacked ? 24 : width - 24 - feeWidth, y: layout.footerTop + metricsRowsHeight,
+                                                   width: feeWidth, height: Self.networkFeeHeight))
+        }
         let noticeTop = layout.footerTop + (metricsHeight > 0 ? metricsHeight + noticeGap : 0)
         if showsUnavailableNotice {
             placeInCard(unavailablePresence, CGRect(x: noticeInset, y: noticeTop, width: noticeWidth, height: noticeHeight))
@@ -329,6 +362,7 @@ final class PerpsOrderView: NativeTradeEntryView {
     }
 
     private static let percentSize = CGSize(width: 48, height: 36)
+    private static let networkFeeHeight: CGFloat = 24
 
     /// The gap `NativeTradeLayout` leaves between footer rows
     private static let layoutFooterGap: CGFloat = 8

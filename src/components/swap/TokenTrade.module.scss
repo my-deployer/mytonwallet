@@ -476,30 +476,6 @@
   color: var(--color-gray-2);
 }
 
-.counterFigures {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  min-width: 0;
-}
-
-.counterPayment {
-  display: flex;
-  gap: 0.25rem;
-  align-items: center;
-  max-width: 100%;
-}
-
-.counterFee {
-  font-size: 0.75rem;
-  line-height: 1rem;
-  white-space: nowrap;
-}
-
-.counterFeeError {
-  color: var(--color-red);
-}
-
 .counterAmount {
   overflow: hidden;
   color: var(--color-black);

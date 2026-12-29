@@ -240,7 +240,7 @@ function TradeReview({
     // An increase paid through a route shows the least size the position gets, which the order is held to
     const leastIncreasedSize = leastNotional && isRoutedIncrease
       ? `≥ ${formatPerpsMoneyRounded(leastNotional, currency)}` : undefined;
-    const routeFee = isRoutedIncrease ? getPerpsOpenBudgetBreakdown(reviewed).nativeFee : undefined;
+    const increaseFee = reviewed.kind === 'increase' ? getPerpsOpenBudgetBreakdown(reviewed).nativeFee : undefined;
     const routeSizeHint = route && swapDeposit
       ? `\n\n${lang('$futures_route_size_hint', { to: swapDeposit.symbol }) as string}` : '';
 
@@ -283,11 +283,11 @@ function TradeReview({
               : formatPayment(reviewed, lang('PerpsBalance'), isPreview)}
           />
           {route && swapDeposit && renderRouteSwap(route, swapDeposit.symbol)}
-          {/* The swap and the deposit of an increase paid through a route pay their network fees in the native coin */}
-          {routeFee && (
+          {/* An increase paid through a route adds the network fee of its swap to that of its deposit */}
+          {increaseFee && (
             <DetailRow
               label={lang('Network Fee')}
-              value={formatPerpsTokenEstimate(routeFee.symbol, routeFee.amount)}
+              value={formatPerpsTokenEstimate(increaseFee.symbol, increaseFee.amount)}
             />
           )}
           {isLiveOpen && renderOpenBudget(reviewed)}
@@ -339,7 +339,7 @@ function TradeReview({
         <DetailRow
           label={lang('Fees')}
           hint={lang(isPerpsSwapFunding(reviewed.funding) ? 'PerpsOpenSwapFeesHint' : '$perps_fees_hint')}
-          value={feesUsdc === undefined ? MISSING_VALUE : `${formatPerpsUsdc(feesUsdc)}${nativeFeeText}`}
+          value={feesUsdc === undefined ? MISSING_VALUE : `${formatPerpsUsdcRounded(feesUsdc)}${nativeFeeText}`}
         />
         <DetailRow
           label={lang('PerpsFreeRemainder')}

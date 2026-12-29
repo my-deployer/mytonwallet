@@ -788,6 +788,23 @@ struct PerpsReadCacheTests {
         #expect(await first.value)
     }
 
+    // The catalogue carries the translated description of a featured market, but never its original
+    @Test(arguments: ["Перевод", nil]) func aTranslatedDescriptionComesWithItsOriginal(inCatalogue: String?) async throws {
+        var catalogue = try market()
+        catalogue.assets[0].description = inCatalogue
+        var detail = catalogue.assets[0]
+        detail.description = "Перевод"
+        detail.originalDescription = "Original"
+        var client = client()
+        client.marketSnapshot = { [catalogue] in catalogue }
+        client.assetDetail = { [detail] _, _, _ in .init(asset: detail, history: .init(fills: [])) }
+        let value = store(client: client)
+        await value.receiveAssetsUpdate(.init(langCode: nil, fetchedAt: catalogue.assetsFetchedAt))
+        await value.refreshAsset(accountId: "a", assetId: detail.id)
+        #expect(value.asset(id: detail.id)?.description == "Перевод")
+        #expect(value.asset(id: detail.id)?.originalDescription == "Original")
+    }
+
     @Test func clearingDuringAnAssetOnlyFetchInvalidatesItsGeneration() async throws {
         let asset = try #require(try market().assets.first)
         var response: CheckedContinuation<ApiPerpsAssetDetail, Error>?

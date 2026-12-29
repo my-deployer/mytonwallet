@@ -43,6 +43,8 @@ class MAccount(
         val address: String,
         val domain: String? = null,
         val isMultisig: Boolean? = null,
+        /** Whether keys other than the wallet's own can move its funds without it */
+        val canOthersSpend: Boolean? = null,
         val derivation: ApiDerivation? = null,
         val mfa: AccountMfa? = null,
         val extensionState: TonExtensionState? = null,
@@ -57,6 +59,7 @@ class MAccount(
                     put("address", address)
                     put("domain", domain)
                     put("isMultisig", isMultisig)
+                    put("canOthersSpend", canOthersSpend)
                     extensionState?.let { put("extensionState", it.jsonObject) }
                     derivation?.let { put("derivation", it.toJSONObject()) }
                     mfa?.let { put("mfa", it.jsonObject) }
@@ -132,6 +135,8 @@ class MAccount(
                     domain = chainData.optString("domain").takeIf { it.isNotEmpty() },
                     isMultisig = chainData.optBoolean("isMultisig")
                         .takeIf { chainData.has("isMultisig") },
+                    canOthersSpend = chainData.optBoolean("canOthersSpend")
+                        .takeIf { chainData.has("canOthersSpend") },
                     derivation = chainData.optJSONObject("derivation")?.let {
                         ApiDerivation.fromJSONObject(it)
                     },
@@ -213,6 +218,13 @@ class MAccount(
     val isMultisig: Boolean
         get() {
             return byChain.values.any { it.isMultisig == true }
+        }
+
+    /** The chain to warn about another key on; the multisig warning takes precedence over it */
+    val otherKeyWarningChain: String?
+        get() {
+            if (isMultisig || isViewOnly) return null
+            return byChain.entries.firstOrNull { it.value.canOthersSpend == true }?.key
         }
 
     val isMainnet: Boolean

@@ -45,14 +45,9 @@ private let HIDDEN_AMOUNT = "***"
     /// Returns the screen of the stories, by which their closing is told
     @discardableResult
     static func present(_ recap: ApiYearRecap, baseCurrency: MBaseCurrency, tokens: [String: ApiToken] = TokenStore.tokens,
-                        areAmountsHidden: Bool = SensitiveData.isHidden, from anchor: YearRecapStoriesAnchor?) -> UIViewController {
+                        areAmountsHidden: Bool = SensitiveData.isHidden, from source: StoriesPresentationSource?) -> UIViewController {
         let controller = makeController(pages: pages(recap, baseCurrency: baseCurrency, tokens: tokens, areAmountsHidden: areAmountsHidden))
-        controller.presentationSource = anchor?.view.map { view in
-            let source = StoriesPresentationSource(view: view)
-            source.keepsViewVisible = true
-            source.isPlace = true
-            return source
-        }
+        controller.presentationSource = source
         topViewController()?.present(controller, animated: true)
         return controller
     }
@@ -262,10 +257,22 @@ private let HIDDEN_AMOUNT = "***"
 }
 
 /// The banner's place on the screen, which the stories grow out of and close back into
-@MainActor @Perceptible final class YearRecapStoriesAnchor {
+@MainActor @Perceptible public final class YearRecapStoriesAnchor {
     @PerceptionIgnored fileprivate(set) weak var view: UIView?
+    @PerceptionIgnored private let cornerRadius: CGFloat
     /// While a picture of the banner stands in its place
-    fileprivate(set) var isBannerHidden = false
+    public fileprivate(set) var isBannerHidden = false
+
+    public init(cornerRadius: CGFloat = 26) { self.cornerRadius = cornerRadius }
+
+    public var source: StoriesPresentationSource? {
+        view.map { view in
+            let source = StoriesPresentationSource(view: view, cornerRadius: cornerRadius)
+            source.keepsViewVisible = true
+            source.isPlace = true
+            return source
+        }
+    }
 }
 
 private final class YearRecapStoriesPlaceView: UIView {
@@ -276,10 +283,12 @@ private final class YearRecapStoriesPlaceView: UIView {
     }
 }
 
-struct YearRecapStoriesAnchorView: UIViewRepresentable {
+public struct YearRecapStoriesAnchorView: UIViewRepresentable {
     let anchor: YearRecapStoriesAnchor
 
-    func makeUIView(context: Context) -> UIView {
+    public init(anchor: YearRecapStoriesAnchor) { self.anchor = anchor }
+
+    public func makeUIView(context: Context) -> UIView {
         let view = YearRecapStoriesPlaceView()
         view.onHide = { [weak anchor] in anchor?.isBannerHidden = $0 }
         view.isUserInteractionEnabled = false
@@ -288,5 +297,5 @@ struct YearRecapStoriesAnchorView: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: UIView, context: Context) { anchor.view = view }
+    public func updateUIView(_ view: UIView, context: Context) { anchor.view = view }
 }

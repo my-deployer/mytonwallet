@@ -4,6 +4,7 @@ import TeactDOM from '../../../../lib/teact/teact-dom';
 
 import type { Account } from '../../../../global/types';
 import type { Signal } from '../../../../util/signals';
+import { ContentTab } from '../../../../global/types';
 
 import {
   dispatchMouse, dispatchTouch, scrollViewport, swipeViewport,
@@ -20,6 +21,10 @@ let mockAccountIds = ACCOUNT_IDS;
 let mockAccountId = 'first';
 let mockShownAccountId: string | undefined;
 let isMotionDisabled = false;
+let isPortraitHomeShown = true;
+let hasRisingPromoMascot = false;
+// When a case sets it, the carousel's `withGlobal` maps the screen and the promotion from it in place of the two above
+let mockGlobalState: AnyLiteral | undefined;
 // Most cases check the carousel of full-width cards, which landscape keeps for a single card
 let mockIsPortrait = true;
 const mockSettingsByAccountId = Object.fromEntries(
@@ -31,6 +36,8 @@ const mockRenderCard = jest.fn();
 const mockFitCardBalance = jest.fn();
 const mockHandleYieldClick = jest.fn();
 
+type MapStateToProps = (global: AnyLiteral) => AnyLiteral;
+
 jest.mock('../../../../global', () => ({
   setGlobal: jest.fn(),
   getGlobal: () => ({
@@ -39,9 +46,17 @@ jest.mock('../../../../global', () => ({
     settings: { byAccountId: mockSettingsByAccountId },
   }),
   getActions: () => ({ showCardAccount: mockShowCardAccount, switchToCardAccount: mockSwitchToCardAccount }),
-  withGlobal: () => (component: unknown) => component,
+  withGlobal: (mapStateToProps: MapStateToProps) => (Component: (props: AnyLiteral) => TeactNode) => {
+    const { default: TeactReact } = jest.requireActual('../../../../lib/teact/teact');
+
+    return (props: AnyLiteral) => TeactReact.createElement(Component, {
+      ...props,
+      ...mockMapScreenProps(mapStateToProps),
+    });
+  },
 }));
 jest.mock('../../../../global/selectors', () => ({
+  ...jest.requireActual('../../../../global/selectors'),
   selectCurrentAccountId: (global: { currentAccountId: string }) => global.currentAccountId,
   selectShownCardAccountId: (global: { currentAccountId: string; shownCardAccountId?: string }) => (
     global.shownCardAccountId ?? global.currentAccountId
@@ -88,6 +103,9 @@ beforeEach(() => {
   mockAccountId = 'first';
   mockShownAccountId = undefined;
   isMotionDisabled = false;
+  isPortraitHomeShown = true;
+  hasRisingPromoMascot = false;
+  mockGlobalState = undefined;
   mockIsPortrait = true;
   mockRenderCard.mockReset();
   mockFitCardBalance.mockReset();
@@ -122,7 +140,30 @@ function getCarouselProps() {
     selectedId: mockShownAccountId ?? mockAccountId,
     accounts: mockAccountIds.map((id) => [id, { title: id }] as [string, Account]),
     isMotionDisabled,
+    isPortraitHomeShown,
+    hasRisingPromoMascot,
     onYieldClick: mockHandleYieldClick,
+  };
+}
+
+function mockMapScreenProps(mapStateToProps: MapStateToProps) {
+  if (!mockGlobalState) return {};
+
+  const stateProps = mapStateToProps(mockGlobalState);
+
+  return {
+    isPortraitHomeShown: stateProps.isPortraitHomeShown,
+    hasRisingPromoMascot: stateProps.hasRisingPromoMascot,
+  };
+}
+
+// The first account's state in the global state, with the other accounts the carousel shows
+function buildGlobalState(accountState: AnyLiteral) {
+  return {
+    currentAccountId: 'first',
+    accounts: { byId: Object.fromEntries(ACCOUNT_IDS.map((id) => [id, { title: id, byChain: {} }])) },
+    byAccountId: { first: accountState },
+    settings: { byAccountId: mockSettingsByAccountId, orderedAccountIds: ACCOUNT_IDS },
   };
 }
 
@@ -134,6 +175,16 @@ async function renderCarousel() {
   renderCarouselWithGlobal();
   await jest.advanceTimersByTimeAsync(50);
   viewport = root.querySelector('[dir="ltr"]')!;
+}
+
+// The portrait wallet scrolls in the slide of the app, as `getScrollableContainer` finds it
+function renderInWalletScroll() {
+  root.classList.add('app-slide-content');
+  return renderCarousel();
+}
+
+function getIsToolbarClear() {
+  return document.documentElement.classList.contains('with-clear-home-toolbar');
 }
 
 function mockGetCarouselCardWidth() {
@@ -503,6 +554,85 @@ it('aligns back after an external account switch under a stationary finger settl
   await jest.advanceTimersByTimeAsync(100);
 
   expect(viewport.scrollLeft).toBe(0);
+});
+
+it('clears the toolbar over the top of the wallet, into which the promotion mascot rises', async () => {
+  hasRisingPromoMascot = true;
+  await renderInWalletScroll();
+
+  expect(getIsToolbarClear()).toBe(true);
+});
+
+it('gives the toolbar its background back while the wallet scrolls under it, and clears it at the top', async () => {
+  hasRisingPromoMascot = true;
+  await renderInWalletScroll();
+
+  root.scrollTop = 40;
+  root.dispatchEvent(new Event('scroll'));
+  await jest.advanceTimersByTimeAsync(50);
+
+  expect(getIsToolbarClear()).toBe(false);
+
+  root.scrollTop = 0;
+  root.dispatchEvent(new Event('scroll'));
+  await jest.advanceTimersByTimeAsync(50);
+
+  expect(getIsToolbarClear()).toBe(true);
+});
+
+it('keeps the toolbar background without a promotion mascot that rises above the card', async () => {
+  await renderInWalletScroll();
+
+  expect(getIsToolbarClear()).toBe(false);
+});
+
+it('keeps the toolbar background over another screen, under which Home stays mounted', async () => {
+  hasRisingPromoMascot = true;
+  isPortraitHomeShown = false;
+  await renderInWalletScroll();
+
+  expect(getIsToolbarClear()).toBe(false);
+});
+
+const TOKEN_SCREEN_STATE = {
+  activeContentTab: ContentTab.Activity,
+  activityReturnContentTab: ContentTab.Overview,
+  currentTokenId: 'ton:native',
+};
+
+it.each([
+  ['a token', TOKEN_SCREEN_STATE],
+  ['a full list', { activeContentTab: ContentTab.Assets }],
+])('keeps the toolbar background on the return from %s to Home left scrolled, as the promotion came meanwhile', async (
+  _, screenState,
+) => {
+  const config = { activePromotion: { cardOverlay: { mascotIcon: { top: 23 } } } };
+  mockGlobalState = buildGlobalState({ activeContentTab: ContentTab.Overview });
+  await renderInWalletScroll();
+  root.scrollTop = 40;
+  root.dispatchEvent(new Event('scroll'));
+
+  // The screen shows instead of Home, which reads as scrolled to its top while hidden, and the promotion arrives
+  root.scrollTop = 0;
+  mockGlobalState = buildGlobalState({ ...screenState, config });
+  renderCarouselWithGlobal();
+  await jest.advanceTimersByTimeAsync(50);
+
+  // The browser can restore the offset of the screen that shows again without a scroll event
+  root.scrollTop = 40;
+  mockGlobalState = buildGlobalState({ activeContentTab: ContentTab.Overview, config });
+  renderCarouselWithGlobal();
+  await jest.advanceTimersByTimeAsync(50);
+
+  expect(getIsToolbarClear()).toBe(false);
+});
+
+it('keeps the toolbar background in landscape, which has no toolbar over the card', async () => {
+  hasRisingPromoMascot = true;
+  mockIsPortrait = false;
+  await renderInWalletScroll();
+
+  expect(getIsToolbarClear()).toBe(false);
 });
 
 describe('cover flow in landscape', () => {

@@ -24,8 +24,8 @@ import androidx.transition.ChangeBounds
 import androidx.transition.Fade
 import androidx.transition.TransitionManager
 import androidx.transition.TransitionSet
-import io.mywallet.app_air.icons.R as IconsR
 import io.mywallet.app_air.uicomponents.AnimationConstants
+import io.mywallet.app_air.uicomponents.R as UIComponentsR
 import io.mywallet.app_air.uicomponents.base.WNavigationBar
 import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WViewController
@@ -89,6 +89,7 @@ import io.mywallet.app_air.uifutures.viewControllers.statusRow.StatusRow
 import io.mywallet.app_air.uifutures.viewControllers.statusRow.StatusRowView
 import io.mywallet.app_air.uipasscode.ProtectedActionAuth
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeViewState
+import io.mywallet.app_air.uisend.send.ProviderTermsConsent
 import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
@@ -686,7 +687,9 @@ class FuturesModifyReviewVC(
             // The swap and the deposit of an increase paid through a route pay their network fees in the native coin
             val networkFee = quote.openPayment?.networkFee?.let {
                 it.amount.toFuturesTokenEstimate(it.symbol)
-            } ?: quote.routeNetworkFee()
+            } ?: quote.routeNetworkFee() ?: quote.originNetworkFee?.let {
+                it.amount.toFuturesTokenEstimate(it.symbol)
+            }
             addSection(
                 card(
                     listOfNotNull(reviewPaymentRow()) + routeRows() +
@@ -1147,14 +1150,12 @@ class FuturesModifyReviewVC(
                 StatementsConsentVC(
                     context,
                     title = LocaleController.getString("PerpsRiskDisclosure"),
-                    description = StatementsConsentVC.Description(
-                        LocaleController.getString("PerpsRiskDisclosureDescription"),
-                        iconRes = IconsR.drawable.ic_warning_triangle_28
+                    description = LocaleController.getString("PerpsRiskDisclosureDescription"),
+                    agreement = LocaleController.getSpannableStringWithKeyValues(
+                        "\$perps_risk_disclosure_consent",
+                        listOf("%terms%" to ProviderTermsConsent.walletTermsLink(context))
                     ),
-                    statements = listOf(
-                        LocaleController.getString("PerpsRiskDisclosureUnderstand"),
-                        LocaleController.getString("PerpsRiskDisclosureUSPerson")
-                    ),
+                    animation = UIComponentsR.raw.animation_warning,
                     onAccept = WGlobalStorage::acceptFuturesRiskDisclosure,
                     onAccepted = ::confirm
                 ),

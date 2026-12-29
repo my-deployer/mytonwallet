@@ -4,6 +4,7 @@ import WalletCoreTypes
 /// Names the backend turns on in `enabledFeatures`; a feature it does not name stays hidden.
 public enum BackendFeature: String, CaseIterable, Sendable {
     case ledgerChains
+    case yearRecapCapsule
 }
 
 public extension ApiChain {

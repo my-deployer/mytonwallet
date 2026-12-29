@@ -943,6 +943,7 @@ export interface AccountChain {
   address: string;
   domain?: string;
   isMultisig?: true;
+  canOthersSpend?: true;
   extensionState?: ApiTonExtensionState;
   derivation?: ApiDerivation;
   /** Is set only in hardware accounts */
@@ -1042,6 +1043,8 @@ export interface YearRecapEntry {
   baseCurrency: ApiBaseCurrency;
   /** Whose year it is, as an account id can come back for another wallet */
   addressByChain: Partial<Record<ApiChain, string>>;
+  /** It shows at once after a restart, and the backend, which may have counted it anew or withdrawn it, is asked again */
+  isFromLastLaunch?: true;
 }
 
 export interface AccountState {

@@ -12,6 +12,7 @@ extension ExploreVC {
         let connectedDappDidTap = PassthroughSubject<String, Never>()
         let connectedDappSettingsDidTap = PassthroughSubject<Void, Never>()
 
+        let yearRecapDidTap = PassthroughSubject<StoriesPresentationSource?, Never>()
         let trendingDappDidTap = PassthroughSubject<ApiSite, Never>()
         let dappFromFolderDidTap = PassthroughSubject<ApiSite, Never>()
 
@@ -40,7 +41,7 @@ extension ExploreVC {
         case lockdownModeWarning
         case sectionHeader(title: String, isFirstHeader: Bool)
         case connectedDapps(dapps: [ApiDapp], layoutVariant: LayoutSizeVariant)
-        case trendingDapps(sites: [ApiSite])
+        case trendingDapps(cards: [FeaturedCard])
         case dappFolders(folders: [ExploreScreenDappFolderVM])
 
         var id: String {
@@ -51,6 +52,18 @@ extension ExploreVC {
             case .connectedDapps: "connectedDapps_UniqueSingleGroup"
             case .trendingDapps: "trendingDapps_UniqueSingleGroup"
             case .dappFolders: "dappFolders_UniqueSingleGroup"
+            }
+        }
+    }
+
+    enum FeaturedCard: Equatable, Identifiable {
+        case yearRecap(ExploreYearRecap)
+        case site(ApiSite)
+
+        var id: String {
+            switch self {
+            case .yearRecap: "yearRecap"
+            case let .site(site): site.url
             }
         }
     }
@@ -105,7 +118,8 @@ extension ExploreVC {
         }
     }
 
-    static func makeBrowsingSections(connectedDapps: [ApiDapp],
+    static func makeBrowsingSections(yearRecapYear: Int? = nil,
+                                     connectedDapps: [ApiDapp],
                                      featuredTitle: String?,
                                      exploreSites: [ApiSite],
                                      siteCategories: [ApiSiteCategory],
@@ -118,18 +132,23 @@ extension ExploreVC {
         if isLockdownModeEnabled {
             sections.append(SectionItem(identity: .lockdownModeWarning, items: [.lockdownModeWarning]))
         }
+        let yearRecap = ExploreYearRecap(year: yearRecapYear)
         appendContentItems(to: &sections,
+                           yearRecap: yearRecap,
                            connectedDapps: connectedDapps,
                            featuredTitle: featuredTitle,
                            exploreSites: exploreSites,
                            siteCategories: siteCategories)
-        if !sections.contains(where: { $0.identity == .trending || $0.identity == .popularDapps }) {
+        let hasSites = exploreSites.contains { $0.isFeatured == true } || sections.contains { $0.identity == .popularDapps }
+        // The recap alone tells nothing of a catalogue that still loads or has failed
+        if !hasSites, yearRecap == nil || loadingState != .loaded {
             sections.append(SectionItem(identity: .loadingStatus, items: [.loadingStatus(loadingState)]))
         }
         return sections
     }
 
     private static func appendContentItems(to sections: inout [SectionItem],
+                                           yearRecap: ExploreYearRecap?,
                                            connectedDapps: [ApiDapp],
                                            featuredTitle: String?,
                                            exploreSites: [ApiSite],
@@ -146,8 +165,9 @@ extension ExploreVC {
         }
 
         // Trending Section
-        let trending = exploreSites.filter { $0.isFeatured == true }
-        if !trending.isEmpty {
+        let featuredCards = [yearRecap.map(FeaturedCard.yearRecap)].compactMap { $0 }
+            + exploreSites.filter { $0.isFeatured == true }.map(FeaturedCard.site)
+        if !featuredCards.isEmpty {
             let titleText: String = if let featuredTitle = featuredTitle, !featuredTitle.isEmpty {
                 lang(featuredTitle)
             } else {
@@ -155,7 +175,7 @@ extension ExploreVC {
             }
             sections.append(SectionItem(identity: .trending, items: [
                 .sectionHeader(title: titleText, isFirstHeader: isFirstHeader),
-                .trendingDapps(sites: trending),
+                .trendingDapps(cards: featuredCards),
             ]))
         }
 
@@ -437,11 +457,11 @@ extension ExploreVC {
             case let .connectedDapps(dapps, layoutVariant):
                 connectedDappsView(dapps: dapps, layoutVariant: layoutVariant)
 
-            case let .trendingDapps(sites):
+            case let .trendingDapps(cards):
                 if #available(iOS 17.0, *) {
-                    trendingDappsView(sites: sites)
+                    trendingDappsView(cards: cards)
                 } else {
-                    trendingDappsView_below_iOS17(sites: sites, screenGeometryProxy: screenGeometryProxy)
+                    trendingDappsView_below_iOS17(cards: cards, screenGeometryProxy: screenGeometryProxy)
                 }
 
             case let .dappFolders(folderVMs):
@@ -561,9 +581,9 @@ extension ExploreVC {
         }
 
         @available(iOS 17.0, *)
-        private func trendingDappsView(sites: [ApiSite]) -> some View {
+        private func trendingDappsView(cards: [FeaturedCard]) -> some View {
             AutoScrollingTrendingView(
-                sites: sites,
+                cards: cards,
                 isActive: viewState.isActive,
                 spacing: trendingDappsInterItemHSpacing,
                 viewOutput: viewOutput,
@@ -571,12 +591,11 @@ extension ExploreVC {
             )
         }
 
-        private func trendingDappsView_below_iOS17(sites: [ApiSite], screenGeometryProxy: GeometryProxy) -> some View {
+        private func trendingDappsView_below_iOS17(cards: [FeaturedCard], screenGeometryProxy: GeometryProxy) -> some View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: trendingDappsInterItemHSpacing) {
-                    ForEach(sites, id: \.url) { site in
-                        trendingDappView_below_iOS17(site: site, screenGeometryProxy: screenGeometryProxy)
-                            .accessibilityIdentifier("explore_trending_item")
+                    ForEach(cards) { card in
+                        trendingDappView_below_iOS17(card: card, screenGeometryProxy: screenGeometryProxy)
                     }
                 }
             }
@@ -585,14 +604,12 @@ extension ExploreVC {
             .backportScrollClipDisabled()
         }
 
-        private func trendingDappView_below_iOS17(site: ApiSite, screenGeometryProxy: GeometryProxy) -> some View {
+        private func trendingDappView_below_iOS17(card: FeaturedCard, screenGeometryProxy: GeometryProxy) -> some View {
             let safeAreaWidth = screenGeometryProxy.size.width
             let hScrollWidth = safeAreaWidth - contentMargins.leading - contentMargins.trailing
 
-            return ExploreScreenFeaturedDappView(site: site, onTap: {
-                viewOutput.trendingDappDidTap.send(site)
-            })
-            .frame(idealWidth: trendingDappViewWidth(basedOn: hScrollWidth))
+            return FeaturedCardView(card: card, viewOutput: viewOutput)
+                .frame(idealWidth: trendingDappViewWidth(basedOn: hScrollWidth))
         }
 
         private func trendingDappViewWidth(basedOn hScrollWidth: CGFloat) -> CGFloat {
@@ -604,11 +621,34 @@ extension ExploreVC {
     }
 }
 
+// MARK: - Featured Card
+
+private struct FeaturedCardView: View {
+    let card: ExploreVC.FeaturedCard
+    let viewOutput: ExploreVC.ViewOutput
+    var onYearRecapTap: () -> Void = {}
+
+    var body: some View {
+        switch card {
+        case let .yearRecap(recap):
+            ExploreYearRecapCardView(recap: recap, onTap: { source in
+                onYearRecapTap()
+                viewOutput.yearRecapDidTap.send(source)
+            })
+        case let .site(site):
+            ExploreScreenFeaturedDappView(site: site, onTap: {
+                viewOutput.trendingDappDidTap.send(site)
+            })
+            .accessibilityIdentifier("explore_trending_item")
+        }
+    }
+}
+
 // MARK: - Auto-Scrolling Trending View
 
 @available(iOS 17.0, *)
 private struct AutoScrollingTrendingView: View {
-    let sites: [ApiSite]
+    let cards: [ExploreVC.FeaturedCard]
     let isActive: Bool
     let spacing: Double
     let viewOutput: ExploreVC.ViewOutput
@@ -623,18 +663,18 @@ private struct AutoScrollingTrendingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var canAutoScroll: Bool {
-        isActive && scenePhase == .active && !reduceMotion && AppStorageHelper.animations && sites.count > 1
+        isActive && scenePhase == .active && !reduceMotion && AppStorageHelper.animations && cards.count > 1
     }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: spacing) {
-                    ForEach(Array(sites.enumerated()), id: \.element.url) { index, site in
-                        ExploreScreenFeaturedDappView(site: site, onTap: {
-                            viewOutput.trendingDappDidTap.send(site)
+                    ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
+                        FeaturedCardView(card: card, viewOutput: viewOutput, onYearRecapTap: {
+                            // Turns back a scroll that is still running, so that the stories close into the card in its place
+                            scroll(to: index, proxy: proxy)
                         })
-                        .accessibilityIdentifier("explore_trending_item")
                         .aspectRatio(2, contentMode: .fill)
                         .containerRelativeFrame(.horizontal) { hScrollWidth, _ in
                             itemWidth(hScrollWidth)
@@ -654,10 +694,11 @@ private struct AutoScrollingTrendingView: View {
             .onAppear {
                 startAutoScroll(delay: Self.autoScrollInterval, proxy: proxy)
             }
-            .onChange(of: isActive) { _ in startAutoScroll(delay: Self.autoScrollInterval, proxy: proxy) }
-            .onChange(of: scenePhase) { _ in startAutoScroll(delay: Self.autoScrollInterval, proxy: proxy) }
-            .onChange(of: reduceMotion) { _ in startAutoScroll(delay: Self.autoScrollInterval, proxy: proxy) }
-            .onChange(of: sites.count) { _ in startAutoScroll(delay: Self.autoScrollInterval, proxy: proxy) }
+            // The form of `onChange` whose closure sees the new values, as the one with a single argument is given the old ones
+            .onChange(of: isActive) { startAutoScroll(delay: Self.autoScrollInterval, proxy: proxy) }
+            .onChange(of: scenePhase) { startAutoScroll(delay: Self.autoScrollInterval, proxy: proxy) }
+            .onChange(of: reduceMotion) { startAutoScroll(delay: Self.autoScrollInterval, proxy: proxy) }
+            .onChange(of: cards.count) { startAutoScroll(delay: Self.autoScrollInterval, proxy: proxy) }
             .onDisappear {
                 cancelAutoScroll()
             }
@@ -670,12 +711,16 @@ private struct AutoScrollingTrendingView: View {
         autoScrollTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: delay)
             while !Task.isCancelled && canAutoScroll {
-                currentIndex = (currentIndex + 1) % sites.count
-                withAnimation(.spring(duration: 0.5)) {
-                    proxy.scrollTo(currentIndex, anchor: .leading)
-                }
+                scroll(to: (currentIndex + 1) % cards.count, proxy: proxy)
                 try? await Task.sleep(nanoseconds: Self.autoScrollInterval)
             }
+        }
+    }
+
+    private func scroll(to index: Int, proxy: ScrollViewProxy) {
+        currentIndex = index
+        withAnimation(.spring(duration: 0.5)) {
+            proxy.scrollTo(index, anchor: .leading)
         }
     }
 

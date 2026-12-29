@@ -60,6 +60,13 @@
   visibility: hidden;
 }
 
+// At the top of the wallet the screen behind has the toolbar's color, so the toolbar leaves out its background, and what
+// rises into it from the screen, such as the mascot of a card promotion, shows whole
+:global(html.with-clear-home-toolbar) .portrait {
+  background-color: transparent;
+  backdrop-filter: none;
+}
+
 // The Agent and Explore screens have the first background color, so in the light theme the toolbar takes it too
 .onFirstBackground {
   :global(html:not(.theme-dark)) & {

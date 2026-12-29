@@ -111,6 +111,15 @@ function useAutoScroll({
 
   useInterval(handleAutoScroll, shouldAutoScroll ? interval : undefined, true);
 
+  // With its listeners off, the hook hears neither the pointer leave nor the manual scroll end, and would stay paused for good
+  useEffect(() => {
+    if (!isDisabled) return;
+
+    unmarkIsHovered();
+    unmarkIsManuallyScrolling();
+    resetAutoScrollingFlag();
+  }, [isDisabled, resetAutoScrollingFlag, unmarkIsHovered, unmarkIsManuallyScrolling]);
+
   // Disable auto-scroll on hover
   useEffect(() => {
     const container = containerRef.current;

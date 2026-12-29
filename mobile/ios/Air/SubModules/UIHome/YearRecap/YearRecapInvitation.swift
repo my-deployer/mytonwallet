@@ -26,42 +26,75 @@ private var today: Date {
     #endif
 }
 
-/// The id of the banner that invites to the stories. Once the user closes the banner, the wallet keeps the id with the banners it has
-/// closed, and has no year to look back on from then on.
+/// The wallet keeps the id with the banners the user has closed in it
 private func yearRecapBannerId(_ year: Int) -> String { "year-recap-banner-\(year)" }
+
+private func yearRecapTitle(of recap: ApiYearRecap) -> String { L10n.yearRecapBannerTitle(year: String(recap.year)) }
 
 func yearRecapBanner(for recap: ApiYearRecap) -> ApiPromotion {
     ApiPromotion(
         id: yearRecapBannerId(recap.year),
         infoBanner: .init(
-            title: L10n.yearRecapBannerTitle(year: String(recap.year)),
+            title: yearRecapTitle(of: recap),
             description: lang("$year_recap_banner_text"),
             actionButton: .init(title: lang("$year_recap_banner_button"), onClickAction: .yearRecap)
         )
     )
 }
 
+extension ApiYearRecap {
+    /// A wallet without swaps and transfers this year has no stories to open, and none has once the season is over, when there is
+    /// no `year` to look back on
+    func hasStories(in year: Int?) -> Bool {
+        self.year == year && swapCount + sentCount + receivedCount > 0
+    }
+}
+
+/// What Home shows of a recap: the banner, or the capsule that stays in its place once the user closes it, if the backend turns it on
+enum YearRecapInvitation {
+    case banner, capsule
+
+    init?(to recap: ApiYearRecap?, year: Int?, closedBannerIds: Set<String>, isCapsuleEnabled: Bool) {
+        guard let recap, recap.hasStories(in: year) else { return nil }
+        if !closedBannerIds.contains(yearRecapBannerId(recap.year)) {
+            self = .banner
+        } else if isCapsuleEnabled {
+            self = .capsule
+        } else {
+            return nil
+        }
+    }
+}
+
 extension AccountContext {
-    /// The year this wallet may ask for a recap of now. A wallet whose user has closed the recap's banner asks no more: the id of the
-    /// banner is kept with the banners the wallet has closed.
-    @MainActor var yearRecapYear: Int? {
-        guard let year = YearRecapStore.shared.year, account.network == .mainnet,
-              !settings.dismissedHomeBannerIds.contains(yearRecapBannerId(year)) else { return nil }
-        return year
+    /// The year this wallet may ask for a recap of now
+    @MainActor var yearRecapYear: Int? { account.network == .mainnet ? YearRecapStore.shared.year : nil }
+
+    @MainActor private var yearRecapInvitation: YearRecapInvitation? {
+        YearRecapInvitation(to: YearRecapStore.shared.entry(of: account)?.recap, year: yearRecapYear,
+                            closedBannerIds: settings.dismissedHomeBannerIds, isCapsuleEnabled: YearRecapStore.shared.isCapsuleEnabled)
     }
 
-    /// The recap of an account that its banner invites to: a wallet without swaps and transfers this year is not invited, and one whose
-    /// user has closed the banner has no year to look back on any more. A wallet that has seen its stories keeps its recap for another
-    /// look.
+    /// The recap whose stories the wallet can open, whether Home still invites to it or not. It stays for another look once the wallet
+    /// has seen them.
     @MainActor var yearRecap: YearRecapStore.Entry? {
-        guard yearRecapYear != nil, let entry = YearRecapStore.shared.entry(of: account),
-              entry.recap.swapCount + entry.recap.sentCount + entry.recap.receivedCount > 0 else { return nil }
-        return entry
+        YearRecapStore.shared.entry(of: account).flatMap { $0.recap.hasStories(in: yearRecapYear) ? $0 : nil }
     }
 
-    @MainActor public var shouldInviteToYearRecap: Bool { yearRecap != nil }
+    /// The year of the stories that the wallet can open now
+    @MainActor public var yearRecapStoriesYear: Int? { yearRecap?.recap.year }
 
-    @MainActor var yearRecapInvitation: ApiPromotion? { yearRecap.map { yearRecapBanner(for: $0.recap) } }
+    @MainActor public var isShowingYearRecap: Bool { YearRecapStore.shared.isShowing(accountId) }
+
+    @MainActor public var shouldInviteToYearRecap: Bool { yearRecapInvitation != nil }
+
+    @MainActor var yearRecapPromotion: ApiPromotion? {
+        yearRecapInvitation == .banner ? yearRecap.map { yearRecapBanner(for: $0.recap) } : nil
+    }
+
+    @MainActor var yearRecapCapsuleTitle: String? {
+        yearRecapInvitation == .capsule ? yearRecap.map { yearRecapTitle(of: $0.recap) } : nil
+    }
 
     /// Asks for the recap ahead of the banner, so that the stories open at once
     @MainActor public func settleYearRecap() async {

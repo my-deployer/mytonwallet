@@ -78,6 +78,7 @@ async function loadYearRecap(accountId: string) {
 
     if (answer?.status === 'disabled') {
       closedAddressesByAccountId.set(accountId, addressByChain);
+      setGlobal(updateAccountState(getGlobal(), accountId, { yearRecap: undefined }));
       return;
     }
     if (answer?.status === 'pending') {

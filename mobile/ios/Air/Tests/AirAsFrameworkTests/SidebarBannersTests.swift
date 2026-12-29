@@ -145,6 +145,43 @@ final class SidebarBannersTests: XCTestCase {
             }
             try await settle(window)
             XCTAssertEqual(collection.numberOfSections, 2)
+
+            try await db.write { db in
+                var account = try XCTUnwrap(MAccount.fetchOne(db, key: "regular-mainnet"))
+                account.byChain["tron"]?.canOthersSpend = true
+                try account.update(db)
+            }
+            try await settle(window)
+            XCTAssertEqual(collection.numberOfSections, 3)
+            let warningPath = IndexPath(item: 0, section: 0)
+            XCTAssertGreaterThan(try XCTUnwrap(collection.layoutAttributesForItem(at: warningPath)).frame.height, 44)
+            let otherKeyCell = try XCTUnwrap(collection.cellForItem(at: warningPath))
+
+            // The multisig warning replaces the one about another key
+            try await db.write { db in
+                var account = try XCTUnwrap(MAccount.fetchOne(db, key: "regular-mainnet"))
+                account.byChain["tron"]?.isMultisig = true
+                try account.update(db)
+            }
+            try await settle(window)
+            XCTAssertEqual(collection.numberOfSections, 3)
+            XCTAssertFalse(try XCTUnwrap(collection.cellForItem(at: warningPath)) === otherKeyCell)
+
+            // A view wallet shows only the multisig warning
+            try await db.write { db in
+                var account = try XCTUnwrap(MAccount.fetchOne(db, key: "regular-mainnet"))
+                account.type = .view
+                try account.update(db)
+            }
+            try await settle(window)
+            XCTAssertEqual(collection.numberOfSections, 3)
+            try await db.write { db in
+                var account = try XCTUnwrap(MAccount.fetchOne(db, key: "regular-mainnet"))
+                account.byChain["tron"]?.isMultisig = false
+                try account.update(db)
+            }
+            try await settle(window)
+            XCTAssertEqual(collection.numberOfSections, 2)
         }
     }
 

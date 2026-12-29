@@ -14,6 +14,7 @@ import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.base.WWindow
 import io.mywallet.app_air.uicomponents.commonViews.CheckboxItemView
 import io.mywallet.app_air.uicomponents.extensions.dp
+import io.mywallet.app_air.uicomponents.helpers.spans.WClickableSpan
 import io.mywallet.app_air.uicomponents.widgets.WLabel
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.dialog.WDialog
@@ -27,6 +28,9 @@ import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletcontext.globalStorage.ProviderTerms
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.helpers.SpanHelpers
+import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.WalletEvent
+import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
 
 /** The documents of a third-party provider that performs an operation for the user */
 data class ProviderDocuments(
@@ -191,6 +195,23 @@ object ProviderTermsConsent {
     /** The provider's documents and the wallet's extended terms as one text with links, for a consent of its own */
     fun legalDescription(context: Context, documents: ProviderDocuments): CharSequence =
         TextUtils.concat(buildLegalMessage(documents), " ", buildConsentText(context))
+
+    /** The wallet's own terms as a link to the in-app browser, for a consent of its own */
+    fun walletTermsLink(context: Context): CharSequence = SpanHelpers.buildSpannable(
+        LocaleController.getString("\$perps_risk_disclosure_terms"),
+        WClickableSpan(context.getString(BaseR.string.app_terms_of_use_url)) { url ->
+            WalletCore.notifyEvent(
+                WalletEvent.OpenUrlWithConfig(
+                    InAppBrowserConfig(
+                        url,
+                        injectDappConnect = false,
+                        injectDarkModeStyles = true,
+                        title = LocaleController.getString("Terms of Use")
+                    )
+                )
+            )
+        }
+    )
 
     // Keeps the terms of every provider at hand once the consent stops showing
     fun openThirdPartyProviders(context: Context) {

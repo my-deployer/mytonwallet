@@ -12,7 +12,10 @@ import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.DappsStore
 import java.lang.ref.WeakReference
 
-class ExploreVM(delegate: Delegate) : WalletCore.EventObserver {
+class ExploreVM(
+    delegate: Delegate,
+    private val featuredCardProvider: ExploreFeaturedCardProvider? = null
+) : WalletCore.EventObserver {
     interface Delegate {
         fun updateEmptyView()
         fun sitesUpdated()
@@ -30,13 +33,18 @@ class ExploreVM(delegate: Delegate) : WalletCore.EventObserver {
     private var allExploreCategories: List<MExploreCategory>? = null
 
     internal var showingExploreCategories: List<MExploreCategory>? = null
-    internal var showingTrendingSites = listOf<MExploreSite>()
+    private var showingTrendingSites = listOf<MExploreSite>()
+    private var featuredCard: ExploreFeaturedCard? = null
+    internal val featuredItems: List<ExploreFeaturedItem>
+        get() = listOfNotNull(featuredCard?.let(ExploreFeaturedItem::Card)) +
+            showingTrendingSites.map(ExploreFeaturedItem::Site)
 
     fun delegateIsReady() {
         WalletCore.registerObserver(this)
         if (!WalletCore.isConnected()) {
             waitingForNetwork = true
         }
+        featuredCardProvider?.start()
         refresh()
     }
 
@@ -58,7 +66,7 @@ class ExploreVM(delegate: Delegate) : WalletCore.EventObserver {
         }
     }
 
-    private fun updateSites(categories: List<MExploreCategory>?, sites: List<MExploreSite>?) {
+    internal fun updateSites(categories: List<MExploreCategory>?, sites: List<MExploreSite>?) {
         this.allSites = sites
         allExploreCategories = categories
         filterAndShowSites()
@@ -70,6 +78,15 @@ class ExploreVM(delegate: Delegate) : WalletCore.EventObserver {
         }
         showingTrendingSites =
             allSites?.filter { it.isFeatured && it.canBeShown } ?: emptyList()
+        featuredCard = featuredCardProvider?.getCard()
+        delegate.get()?.updateEmptyView()
+        delegate.get()?.sitesUpdated()
+    }
+
+    private fun updateFeaturedCard() {
+        val card = featuredCardProvider?.getCard()
+        if (card == featuredCard) return
+        featuredCard = card
         delegate.get()?.updateEmptyView()
         delegate.get()?.sitesUpdated()
     }
@@ -94,6 +111,8 @@ class ExploreVM(delegate: Delegate) : WalletCore.EventObserver {
             WalletEvent.ConfigReceived -> filterAndShowSites()
 
             is WalletEvent.AccountChangedInApp -> delegate.get()?.accountChanged()
+
+            is WalletEvent.AccountChanged, is WalletEvent.ByChainUpdated -> updateFeaturedCard()
 
             else -> Unit
         }

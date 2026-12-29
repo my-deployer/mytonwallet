@@ -22,14 +22,14 @@ public enum YearRecapPushRoute {
 }
 
 extension AccountContext {
-    /// Opens the stories after a tap on their banner or on the push. Returns whether they are on the screen: UIKit does not take them in
-    /// the middle of another transition.
+    /// Opens the stories after a tap on their banner, its capsule, the card in Explore or the push. Returns whether they are on the screen: UIKit does not take
+    /// them in the middle of another transition.
     @discardableResult
-    @MainActor func openYearRecap(from anchor: YearRecapStoriesAnchor?) -> Bool {
+    @MainActor public func openYearRecap(from source: StoriesPresentationSource?) -> Bool {
         guard let entry = yearRecap else { return false }
         let accountId = accountId
         guard !YearRecapStore.shared.isShowing(accountId) else { return true }
-        let stories = YearRecapStories.present(entry.recap, baseCurrency: entry.baseCurrency, from: anchor)
+        let stories = YearRecapStories.present(entry.recap, baseCurrency: entry.baseCurrency, from: source)
         // A screen that UIKit has taken has the screen it stands over at once, before its transition
         guard stories.presentingViewController != nil else { return false }
         YearRecapStore.shared.show(accountId)
@@ -42,7 +42,7 @@ extension AccountContext {
     }
 
     /// A tap on the push about the recap of the current wallet: asks for it at once and opens its stories over the screen in front,
-    /// which stays as it is under them, a filled form included. A wallet whose banner the user has closed gets none.
+    /// which stays as it is under them, a filled form included. A closed banner does not stop it.
     @MainActor public func openYearRecapFromPush() async {
         YearRecapStore.shared.hurry(accountId)
         Task { await settleYearRecap() }

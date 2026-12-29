@@ -36,8 +36,9 @@ import {
   selectCexSwapRefreshContextActivities,
   selectFuturesReconciliationActivities,
 } from '../../helpers/cexSwapRefresh';
-import { installCard, processCardMintingActivity, resolveCardMintFromHistory } from '../../helpers/mintCard';
-import { isLaterNftTransfer } from '../../helpers/nfts';
+import {
+  getDeliveredCard, installCard, processCardMintingActivity, resolveCardMintFromHistory,
+} from '../../helpers/mintCard';
 import { addActionHandler, getActions, getGlobal, setGlobal } from '../../index';
 import {
   addInitialAccountActivities,
@@ -133,7 +134,7 @@ addActionHandler('apiUpdate', async (global, actions, update) => {
         // brings nothing new: the account had no history to add it to.
         const newActivities = held?.idsMain
           ? confirmedActivities.filter((activity) => !getIsActivityPending(activity)
-            && isNewActivity(activity, held.byId[activity.id]))
+            && (!held.byId[activity.id] || getIsActivityPending(held.byId[activity.id])))
           : [];
 
         updatePoisoningCacheOfAccount(global, accountId, activities);
@@ -407,14 +408,6 @@ function notifyAboutNewActivities(global: GlobalState, accountId: string, newAct
   }
 }
 
-function isNewActivity(activity: ApiActivity, previous: ApiActivity | undefined) {
-  if (!previous || getIsActivityPending(previous)) return true;
-
-  // TON can send a confirmed transfer in pendingActivities. It is visible in history before it changes NFT ownership.
-  return previous.status === 'confirmed' && activity.status === 'completed'
-    && activity.kind === 'transaction' && activity.nft?.chain === 'ton';
-}
-
 /**
  * Applies what new activities change besides the histories: the ownership of their NFTs, the whitelist of a bought NFT
  * and the card minting they end. Returns the card to install once the global is set.
@@ -434,17 +427,13 @@ function applyNftEffectsOfNewActivities(
   // Ownership changes are applied from oldest to newest, so an NFT received and then sent within
   // one batch ends up not owned.
   //
-  // The stream repeats finalized activities, for example after an account switch. Those have been
+  // The stream repeats already confirmed activities, for example after an account switch. Those have been
   // applied already, and applying an old transfer again would remove an NFT that has come back since.
   for (const activity of sortActivities(activities, true)) {
     if (activity.kind !== 'transaction' || !activity.nft || activity.status === 'failed') continue;
 
-    if (!isNewActivity(activity, heldById?.[activity.id])) continue;
-    // On reconnect a later transfer may have finalized before this one.
-    if (heldById?.[activity.id]?.status === 'confirmed'
-      && Object.values(heldById).some((other) => other.status === 'completed' && isLaterNftTransfer(other, activity))) {
-      continue;
-    }
+    const knownActivity = heldById?.[activity.id];
+    if (knownActivity && !getIsActivityPending(knownActivity)) continue;
 
     // Renewing a domain or changing its records leaves the domain with the wallet
     if (DNS_TRANSACTION_TYPES.has(activity.type)) continue;
@@ -494,11 +483,13 @@ function applyNftEffectsOfNewActivities(
   //
   // A card sent later in the same batch is no longer among the account NFTs, so the next candidate
   // is installed instead.
-  const mintedCard = cardMinting.delivery?.nft;
-  const cardToInstall = [mintedCard, ...receivedCards]
-    .find((card) => card && selectAccountNftByAddress(global, accountId, card.address));
+  const mintedCard = cardMinting.delivery && getDeliveredCard(global, accountId, cardMinting.delivery);
+  const isMinted = Boolean(mintedCard) && !selectAccountNftByAddress(global, accountId, mintedCard.address)?.isOnSale;
+  const cardToInstall = isMinted
+    ? mintedCard
+    : receivedCards.find((card) => selectAccountNftByAddress(global, accountId, card.address));
 
-  return { global, cardToInstall, isMinted: Boolean(cardToInstall) && cardToInstall === mintedCard };
+  return { global, cardToInstall, isMinted };
 }
 
 async function preloadTopTokenHistory(accountId: string, chain: ApiChain) {

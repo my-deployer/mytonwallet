@@ -93,7 +93,9 @@ data class MApiCheckStakeDraftResult(
     val isMemoRequired: Boolean?,
     val error: MApiAnyDisplayError?,
     val diesel: MTransferDiesel?,
-    val tokenAmount: BigInteger
+    // Only an unstake draft of a liquid, MY or USDe position carries it: a stake names no token amount, and a nominators
+    // unstake names no amount at all
+    val tokenAmount: BigInteger?
 )
 
 @JsonClass(generateAdapter = true)

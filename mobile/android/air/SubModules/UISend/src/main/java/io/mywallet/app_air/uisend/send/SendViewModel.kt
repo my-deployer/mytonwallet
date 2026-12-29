@@ -908,6 +908,8 @@ class SendViewModel :
             TransferPreparation
 
         data object MissingResolvedAddress : TransferPreparation
+
+        data object MissingTokenAddress : TransferPreparation
     }
 
     fun prepareTransfer(data: DraftResult.Result, enclaveToken: String): TransferPreparation =
@@ -1074,6 +1076,9 @@ class SendViewModel :
             val diesel = data.diesel
             val resolvedAddress = data.resolvedAddress
                 ?: return TransferPreparation.MissingResolvedAddress
+            if (!request.token.isBlockchainNative && request.token.tokenAddress.isNullOrBlank()) {
+                return TransferPreparation.MissingTokenAddress
+            }
             val fee = data.explainedFee?.fullFee?.nativeSum ?: data.fee
             val amount = request.amount.amountInteger
             // The SDK prices a UTXO send of the whole balance again at submission, which can change what the recipient

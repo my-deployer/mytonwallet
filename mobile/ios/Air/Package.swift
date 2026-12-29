@@ -563,12 +563,14 @@ let package = Package(
             dependencies: [
                 .product(name: "Kingfisher", package: "kingfisher"),
                 "UIComponents",
+                "UIHome",
                 "UIInAppBrowser",
                 "WalletContext",
                 "WalletCore",
                 .product(name: "GRDB", package: "grdb.swift"),
                 .product(name: "OrderedCollections", package: "swift-collections"),
                 .product(name: "Perception", package: "swift-perception"),
+                .product(name: "SwiftNavigation", package: "swift-navigation"),
                 "WReachability",
                 "UIDapp",
             ]
@@ -852,6 +854,7 @@ let package = Package(
         airTestTarget(
             "UIHomeTests",
             dependencies: [
+                .product(name: "GRDB", package: "grdb.swift"),
                 .product(name: "IssueReportingTestSupport", package: "xctest-dynamic-overlay"),
                 "UIHome",
                 "UIComponents",

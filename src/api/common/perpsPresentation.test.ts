@@ -1,7 +1,7 @@
 import type { ApiPerpsListedAsset, ApiPerpsPosition } from '../types/perps';
 import type { ApiPerpsQuote } from '../types/perpsTrading';
 
-import { TONCOIN } from '../../config';
+import { ARBITRUM_USDC_MAINNET, TONCOIN } from '../../config';
 import { Big } from '../../lib/big.js';
 import depositFixture from '../../../tests/fixtures/perpsDeposit.json';
 import {
@@ -112,6 +112,15 @@ test('shows a small native fee only when the full reserve is missing, and always
   });
   expect(getPerpsPaymentFee(quote, balance, { [token.tokenId]: { ...token, priceUsd: 5 } }))
     .toMatchObject({ amount: '0.1', isInsufficient: false });
+});
+
+test('hides a small fee in USDC as one in the native coin', () => {
+  const getFee = (estimatedNetworkFeeUsdc: string) => getPerpsPaymentFee({
+    paymentAmount: '11.969683', estimatedNetworkFeeUsdc, spendBudget: '12',
+  } as ApiPerpsQuote, { [ARBITRUM_USDC_MAINNET.tokenId]: 20_000000n }, {});
+
+  expect(getFee('0.030016')).toBeUndefined();
+  expect(getFee('0.5')).toMatchObject({ amount: '0.5', symbol: 'USDC', isInsufficient: false });
 });
 
 test('separates gas from a payment in the same token and checks the balance left after the transfer', () => {
@@ -1049,6 +1058,9 @@ describe('the confirmation of an expired open', () => {
     ['a short with a worse price', short, { referencePrice: '99000', worstPrice: '94050' }, '95000'],
     ['a cheaper payment', reviewed,
       { swapDeposit: { tokenId: 'toncoin', amountIn: '9.9', amountOut: '19.95' } }, '105000'],
+    ['a route that promises no less',
+      { ...reviewed, route: { amountIn: '20', minimum: { depositAmount: '19' } } } as ApiPerpsQuote,
+      { route: { amountIn: '20', minimum: { depositAmount: '19.00' } } }, '105000'],
     ['a lower service fee', reviewed, { builderFee: 0 }, '105000'],
     ['a lower network fee', reviewed, { networkFeeLimit: { amount: '99', isUsdc: false } }, '105000'],
     ['the same size written differently', reviewed, { orderSize: '0.00030' }, '105000'],
@@ -1080,6 +1092,15 @@ describe('the confirmation of an expired open', () => {
       { swapDeposit: { tokenId: 'toncoin', amountIn: '10.1', amountOut: '20' } }],
     ['a worse price of a routed order', { ...reviewed, route: { amountIn: '20' } } as ApiPerpsQuote,
       { referencePrice: '101000', worstPrice: '106050' }],
+    ['a route that promises a cent less',
+      { ...reviewed, route: { amountIn: '20', minimum: { depositAmount: '19' } } } as ApiPerpsQuote,
+      { route: { amountIn: '20', minimum: { depositAmount: '18.99' } } }],
+    ['a route that promises the same deposit and a smaller position',
+      { ...reviewed, route: { amountIn: '20', minimum: { depositAmount: '19', orderSize: '2' } } } as ApiPerpsQuote,
+      { route: { amountIn: '20', minimum: { depositAmount: '19', orderSize: '1' } } }],
+    ['a route that promises nothing any more',
+      { ...reviewed, route: { amountIn: '20', minimum: { depositAmount: '19' } } } as ApiPerpsQuote,
+      { route: { amountIn: '20' } }],
     ['another payment token', reviewed, { swapDeposit: { tokenId: 'tron', amountIn: '10', amountOut: '20' } }],
     ['another funding route', reviewed, { funding: 'nearIntents' }],
     ['another budget', reviewed, { spendBudget: '21' }],

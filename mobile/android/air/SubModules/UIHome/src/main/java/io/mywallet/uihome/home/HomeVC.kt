@@ -119,6 +119,16 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
 
         private val TOP_TABS_BLUR_OFFSET =
             PhoneTabsVC.TOP_TABS_TOP_MARGIN + PhoneTabsVC.TOP_TABS_BOTTOM_EDGE + 4
+
+        private val ACCOUNT_ACTIONS = setOf(
+            HeaderActionsView.Identifier.BUY,
+            HeaderActionsView.Identifier.RECEIVE,
+            HeaderActionsView.Identifier.SEND,
+            HeaderActionsView.Identifier.MULTISEND,
+            HeaderActionsView.Identifier.SELL,
+            HeaderActionsView.Identifier.EARN,
+            HeaderActionsView.Identifier.SWAP
+        )
     }
 
     @Suppress("PropertyName")
@@ -730,32 +740,28 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
         }
     }
 
-    private fun createActionsView(wide: Boolean): IHeaderActionsView {
-        return if (wide) {
-            TabletHeaderActionsView(
-                context,
-                TabletHeaderActionsView.headerTabs(context, true),
-                onClick = {
-                    if (currentActivityListView.skeletonVisible) return@TabletHeaderActionsView
-                    onClick(HeaderActionsView.Identifier.valueOf(it.name))
-                }
-            ).apply {
-                onHorizontalScroll = { updateTopBlurHorizontalPadding() }
+    private fun createActionsView(wide: Boolean): IHeaderActionsView = if (wide) {
+        TabletHeaderActionsView(
+            context,
+            TabletHeaderActionsView.headerTabs(context, true),
+            onClick = {
+                onClick(HeaderActionsView.Identifier.valueOf(it.name))
             }
-        } else {
-            HeaderActionsView(
-                context,
-                HeaderActionsView.cardTabs(context, cardItems),
-                onClick = {
-                    if (currentActivityListView.skeletonVisible) return@HeaderActionsView
-                    onClick(it)
-                }
-            ).apply {
-                layoutItemCount = MToolbarConfiguration.MAX_CARD_ITEM_COUNT
-                shouldWidenFewerItems = true
-                setPadding(0, 0, 0, 16.dp)
-                onItemHold = ::liftCardAction
+        ).apply {
+            onHorizontalScroll = { updateTopBlurHorizontalPadding() }
+        }
+    } else {
+        HeaderActionsView(
+            context,
+            HeaderActionsView.cardTabs(context, cardItems),
+            onClick = {
+                onClick(it)
             }
+        ).apply {
+            layoutItemCount = MToolbarConfiguration.MAX_CARD_ITEM_COUNT
+            shouldWidenFewerItems = true
+            setPadding(0, 0, 0, 16.dp)
+            onItemHold = ::liftCardAction
         }
     }
 
@@ -784,8 +790,34 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
         onClick(identifier)
     }
 
+    private var deferredAccountAction: Pair<HeaderActionsView.Identifier, String>? = null
+
+    // A swipe shows the next wallet before it becomes active, and these screens read the active
+    // one, so a tap waits until the shown wallet is active and then checks it is still shown.
+    private fun deferUntilShownAccountActive(identifier: HeaderActionsView.Identifier): Boolean {
+        if (identifier !in ACCOUNT_ACTIONS) return false
+        val shownAccountId = (headerView.centerAccount ?: homeVM.showingAccount)?.accountId
+            ?: return true
+        if (WalletCore.nextAccountId == null && AccountStore.activeAccountId == shownAccountId) {
+            deferredAccountAction = null
+            return false
+        }
+        deferredAccountAction = identifier to shownAccountId
+        return true
+    }
+
+    private fun runDeferredAccountAction() {
+        val (identifier, accountId) = deferredAccountAction ?: return
+        if (WalletCore.nextAccountId != null) return
+        deferredAccountAction = null
+        if (isDisappeared || AccountStore.activeAccountId != accountId) return
+        if ((headerView.centerAccount ?: homeVM.showingAccount)?.accountId != accountId) return
+        onClick(identifier)
+    }
+
     private fun onClick(identifier: HeaderActionsView.Identifier) {
         val window = window ?: return
+        if (deferUntilShownAccountActive(identifier)) return
         when (identifier) {
             HeaderActionsView.Identifier.BACK -> {
                 navigationController?.pop()
@@ -879,11 +911,12 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
             }
 
             HeaderActionsView.Identifier.EARN -> {
-                val canShowEarn =
-                    homeVM.isGeneralDataAvailable || AccountStore.activeAccount?.isNew == true
-                if (!canShowEarn) return
-
-                val activeStakingTokenId = AccountStore.stakingData?.activeStakingTokenId()
+                // The stake form fixes its fee and minimum when it opens, so until the staking data
+                // loads Earn opens on the overview, which offers staking once the data is there.
+                val activeStakingTokenId = when (val stakingData = AccountStore.stakingData) {
+                    null -> TONCOIN_TOKEN_ID
+                    else -> stakingData.activeStakingTokenId()
+                }
                 val navVC = WNavigationController(
                     window,
                     WNavigationController.PresentationConfig.PreferredFullScreen
@@ -2020,6 +2053,12 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
             swipeFadeInPercent = 1f
             moveHeaderViewToParent()
         }
+    }
+
+    override fun accountActivated() = runDeferredAccountAction()
+
+    override fun accountChangeAborted() {
+        deferredAccountAction = null
     }
 
     override fun removeScreenFromStack() {

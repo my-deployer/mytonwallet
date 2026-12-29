@@ -76,6 +76,7 @@ import iconWalletDark from '../../../assets/lottie/wallet_dark.tgs';
 import iconWalletLight from '../../../assets/lottie/wallet_light.tgs';
 import iconWalletSolidDark from '../../../assets/lottie/wallet_solid_dark.tgs';
 import iconWalletSolidLight from '../../../assets/lottie/wallet_solid_light.tgs';
+import warning from '../../../assets/lottie/warning.tgs';
 import iconAddPreviewDark from '../../../assets/lottiePreview/add_dark.png';
 import iconAddPreviewLight from '../../../assets/lottiePreview/add_light.png';
 import iconAdjustPreviewDark from '../../../assets/lottiePreview/adjust_dark.png';
@@ -154,6 +155,7 @@ import iconWalletPreviewDark from '../../../assets/lottiePreview/wallet_dark.png
 import iconWalletPreviewLight from '../../../assets/lottiePreview/wallet_light.png';
 import iconWalletSolidPreviewDark from '../../../assets/lottiePreview/wallet_solid_dark.png';
 import iconWalletSolidPreviewLight from '../../../assets/lottiePreview/wallet_solid_light.png';
+import warningPreview from '../../../assets/lottiePreview/warning.svg';
 
 export const ANIMATED_STICKERS_PATHS = {
   hello,
@@ -168,6 +170,7 @@ export const ANIMATED_STICKERS_PATHS = {
   run,
   yeee,
   guard,
+  warning,
   helloPreview,
   snitchPreview,
   billPreview,
@@ -180,6 +183,7 @@ export const ANIMATED_STICKERS_PATHS = {
   runPreview,
   yeeePreview,
   guardPreview,
+  warningPreview,
   light: {
     iconAdd: iconAddLight,
     iconAdjust: iconAdjustLight,

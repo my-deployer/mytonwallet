@@ -98,7 +98,7 @@ class FuturesEditPositionVC(
                 val assetId = model.position.asset?.id ?: return
                 val isOutdated = PerpsStore.snapshotFor(displayedAccount.accountId)?.openPositions
                     ?.firstOrNull { it.assetId == assetId }
-                    ?.let(model::refreshPosition) == true
+                    ?.let { model.refreshPosition(it, keepsRefusal) } == true
                 // The Futures balance comes with the positions
                 followBalances()
                 updatePriceSubtitle()
@@ -164,6 +164,7 @@ class FuturesEditPositionVC(
         estimate {
             val result = previewFuturesQuote(displayedAccount.accountId, draft)
             model.setEstimate(draft, result, revision)
+            result
         }
     }
 

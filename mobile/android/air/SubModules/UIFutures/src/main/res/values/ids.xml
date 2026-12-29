@@ -35,6 +35,7 @@
     <item name="futures_order_delete" type="id" />
     <item name="futures_order_amount" type="id" />
     <item name="futures_order_payment" type="id" />
+    <item name="futures_order_network_fee" type="id" />
     <item name="futures_order_percent" type="id" />
     <item name="futures_order_review" type="id" />
     <item name="futures_order_unavailable" type="id" />

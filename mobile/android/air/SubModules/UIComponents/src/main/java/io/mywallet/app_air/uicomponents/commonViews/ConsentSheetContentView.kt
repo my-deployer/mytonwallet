@@ -38,9 +38,25 @@ open class ConsentSheetContentView(context: Context) : LinearLayout(context) {
         )
     }
 
-    protected fun setBody(body: View) {
+    /**
+     * With a [topOverlap] the body starts above this view, so the parent must not clip it.
+     * [scrollsButton] keeps the button under the end of the body, so a tap can't come before the text it agrees to.
+     */
+    protected fun setBody(body: View, topOverlap: Int = 0, scrollsButton: Boolean = false) {
+        scrollView.updateLayoutParams<LayoutParams> { topMargin = -topOverlap }
+        val content = if (scrollsButton) {
+            val buttonParams = actionButton.layoutParams
+            removeView(actionButton)
+            LinearLayout(context).apply {
+                orientation = VERTICAL
+                addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                addView(actionButton, buttonParams)
+            }
+        } else {
+            body
+        }
         scrollView.addView(
-            body,
+            content,
             ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         )
     }

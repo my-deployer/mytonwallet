@@ -70,14 +70,23 @@ internal suspend fun loadDepositAssets(accountId: String): List<MApiPerpsDeposit
     null
 }
 
-/** The token as the catalogue has it now, as a route is quoted for what the dollars buy at its price */
+/**
+ * The token as the catalogue has it now, as a route is quoted for what the dollars buy at its price. A token moves to a
+ * route when its own deposit is refused, and back.
+ */
 internal fun MApiPerpsDepositAsset.withRoutePriceOf(
     catalogue: List<MApiPerpsDepositAsset>
-): MApiPerpsDepositAsset = if (isRoute) {
-    catalogue.firstOrNull { it.isRoute && it.tokenId == tokenId } ?: this
-} else {
-    this
-}
+): MApiPerpsDepositAsset =
+    catalogue.firstOrNull { it.tokenId == tokenId && (isRoute || it.isRoute) } ?: this
+
+/**
+ * The token as [quote] takes it. The SDK goes to a route when the token's own deposit is refused, before the form has the
+ * catalogue that says so.
+ */
+internal fun MApiPerpsDepositAsset.asPaidIn(quote: MApiPerpsQuote?): MApiPerpsDepositAsset =
+    if (!isRoute && quote?.route?.tokenId == tokenId) copy(sources = listOf(ROUTE_SOURCE)) else this
+
+private const val ROUTE_SOURCE = "route"
 
 /** The price of a route's token, which each refresh of the quote reads first */
 internal class FuturesRoutePrice {

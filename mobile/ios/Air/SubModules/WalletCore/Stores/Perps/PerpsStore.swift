@@ -39,6 +39,7 @@ private let OTHER_POSITIONS_MAX_AGE: TimeInterval = 5 * 60
     public private(set) var historyCursors: [String: String] = [:]
     /// Descriptions read with asset details; the catalogue carries them only for featured assets.
     private var descriptions: [String: String] = [:]
+    private var originalDescriptions: [String: String] = [:]
     /// Pages read for one market, keyed by account and asset; Wallet and Futures Activity show only account pages.
     private var assetFills: [String: [ApiPerpsFill]] = [:]
     private var historyFetchedAt: [String: Date] = [:]
@@ -162,6 +163,7 @@ private let OTHER_POSITIONS_MAX_AGE: TimeInterval = 5 * 60
             let isPushed = market != nil
             if !isPushed { setMarket(stored.market) }
             descriptions.merge(stored.descriptions) { current, _ in current }
+            originalDescriptions.merge(stored.originalDescriptions ?? [:]) { current, _ in current }
             if isPushed { saveMarket() }
         }
         guard self.accountsGeneration == accountsGeneration else { return }
@@ -228,9 +230,10 @@ private let OTHER_POSITIONS_MAX_AGE: TimeInterval = 5 * 60
     }
 
     private func withDescription(_ asset: ApiPerpsAsset) -> ApiPerpsAsset {
-        guard asset.description == nil, let description = descriptions[asset.id] else { return asset }
+        guard let description = asset.description ?? descriptions[asset.id] else { return asset }
         var asset = asset
         asset.description = description
+        if let original = originalDescriptions[asset.id], original != description { asset.originalDescription = original }
         return asset
     }
 
@@ -298,7 +301,8 @@ private let OTHER_POSITIONS_MAX_AGE: TimeInterval = 5 * 60
 
     private func saveMarket() {
         cache?.market.save(market.map {
-            PerpsCachedMarket(langCode: LocalizationSupport.shared.langCode, market: $0, descriptions: descriptions)
+            PerpsCachedMarket(langCode: LocalizationSupport.shared.langCode, market: $0, descriptions: descriptions,
+                              originalDescriptions: originalDescriptions)
         })
     }
 
@@ -586,8 +590,12 @@ private let OTHER_POSITIONS_MAX_AGE: TimeInterval = 5 * 60
             }
             let detail = try await client.assetDetail(accountId, assetId, cursor)
             guard generations[accountId] == generation, !deletedAccounts.contains(accountId), detail.asset.id == assetId else { return false }
-            if let description = detail.asset.description, descriptions[assetId] != description {
+            let description = detail.asset.description ?? descriptions[assetId]
+            // Only the newest page reads the original, and a page that lacks it says nothing of the one known
+            let original = detail.asset.originalDescription ?? originalDescriptions[assetId]
+            if descriptions[assetId] != description || originalDescriptions[assetId] != original {
                 descriptions[assetId] = description
+                originalDescriptions[assetId] = original
                 saveMarket()
             }
             mergeMargins(detail.history, accountId: accountId, key: key)
@@ -772,6 +780,7 @@ private let OTHER_POSITIONS_MAX_AGE: TimeInterval = 5 * 60
         liveContexts = [:]
         setMarket(nil)
         descriptions.removeAll()
+        originalDescriptions.removeAll()
         charts.removeAll()
         saveAccounts()
         saveMarket()

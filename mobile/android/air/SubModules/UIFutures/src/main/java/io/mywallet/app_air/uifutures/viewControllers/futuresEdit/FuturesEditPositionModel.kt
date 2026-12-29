@@ -68,7 +68,7 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
     private var quotedCollateral = position.collateral.toBigDecimal()
 
     /** Returns whether the quotes asked before no longer fit, so another has to be asked at once */
-    fun refreshPosition(current: MApiPerpsNativePosition): Boolean {
+    fun refreshPosition(current: MApiPerpsNativePosition, keepsRefusal: Boolean = false): Boolean {
         val changed = position.side != current.side || position.size != current.size ||
             position.leverage != current.leverage ||
             position.raw.entryPx != current.raw.entryPx
@@ -86,8 +86,8 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
         if (isOutdated || baselineChanged) {
             // The same target can reverse the transfer after a margin change on another device
             if (isChanged && (isMargin || !changed)) hasStaleMargin = true
-            // A routed quote that still fits stays until its own refresh
-            if (isOutdated || !isPaidThroughRoute) {
+            // A routed quote or a refusal that still fits stays until its own refresh
+            if (isOutdated || (!isPaidThroughRoute && !keepsRefusal)) {
                 estimate = null
                 estimateDraft = null
             }
@@ -95,7 +95,7 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
         position = current
         if (shouldReset) {
             resetToCurrent()
-        } else if (!isPaidThroughRoute) {
+        } else if (!isPaidThroughRoute && !keepsRefusal) {
             revalueCoins()
         }
         return isOutdated
@@ -373,10 +373,16 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
             }
         }
 
+    override val isPaidBySwap: Boolean
+        get() = payingDeposit != null
+
     override val isPaidThroughRoute: Boolean
         get() = payingDeposit?.isRoute == true
 
-    /** An increase paid through a route pays the network fee of its swap beside the token */
+    /**
+     * An increase paid through a route pays the network fee of its swap beside the token. A fee below $0.50 that the wallet
+     * covers stays out of the form, as the SDK marks it for a new position.
+     */
     override val paymentFee: FuturesPaymentFee?
         get() {
             val quote = currentEstimate?.takeIf { isIncrease } ?: return null
@@ -384,11 +390,15 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
             val fee = quote.route?.networkFee(chain) ?: return null
             val token = MBlockchain.valueOfOrNull(chain)
                 ?.let { TokenStore.getToken(it.nativeTokenId) } ?: return null
+            val amount = fee.toBigDecimalOrNull() ?: return null
             val balance = BalanceStore.getBalances(accountId)
                 ?.let { BigDecimal(it[token.tokenId] ?: BigInteger.ZERO, token.decimals) }
             val isInsufficient =
                 currentResult?.errorDetails?.optString("feeTokenId") == token.tokenId ||
-                    (balance != null && balance < (fee.toBigDecimalOrNull() ?: return null))
+                    (balance != null && balance < amount)
+            val priceUsd = token.priceUsd.takeIf { it.isFinite() && it > 0 }
+            val isSmall = priceUsd != null && amount * priceUsd.toBigDecimal() < SMALL_FEE_USD
+            if (balance != null && !isInsufficient && isSmall) return null
             return FuturesPaymentFee(
                 fee.toFuturesTokenEstimate(token.symbol),
                 token.symbol,
@@ -462,6 +472,7 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
         catalogue = assets
         selectedDeposit = selectedDeposit?.withRoutePriceOf(assets)
         routeOfSizeTab = routeOfSizeTab?.withRoutePriceOf(assets)
+        if (isMargin && selectedDeposit?.isRoute == true) replaceRouteForTab()
         hasReadCatalogue = true
         preselectFunding()
     }
@@ -689,8 +700,13 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
         estimate: FuturesQuoteResult,
         revision: Int = positionRevision
     ) {
-        if (draft != this.draft || revision != positionRevision) return
-        estimateDraft = draft
+        val isCurrent = draft == this.draft && revision == positionRevision
+        selectedDeposit = selectedDeposit?.asPaidIn(estimate.quote)
+        // Else the source picked by itself would go back to the token as the old catalogue has it
+        catalogue = catalogue.map { it.asPaidIn(estimate.quote) }
+        if (!isCurrent) return
+        // The draft of a routed token also has its price
+        estimateDraft = this.draft
         this.estimate = if (isMargin && estimate.quote != null &&
             !estimate.quote.matchesMarginTarget(accountId, position, target, draft)
         ) {
@@ -738,5 +754,6 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
         const val USD_DECIMALS = 2
         const val COIN_DECIMALS = 8
         val QUOTED_COLLATERAL_STEP = BigDecimal("0.01")
+        val SMALL_FEE_USD = BigDecimal("0.5")
     }
 }

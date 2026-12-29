@@ -261,7 +261,7 @@ export const APP_PRIVACY_POLICY_URL = IS_GRAMWALLET
 // Increasing it asks every user to accept the third-party provider terms again
 export const THIRD_PARTY_PROVIDERS_TERMS_VERSION = 1;
 // Increasing it asks every user to accept the Futures risks again before the next opening, increase or leverage change
-export const FUTURES_TERMS_VERSION = 1;
+export const FUTURES_TERMS_VERSION = 2;
 export const APP_THIRD_PARTY_PROVIDERS_URL = IS_GRAMWALLET
   ? 'https://gramwallet.io/third-party-providers/'
   : 'https://mywallet.io/third-party-providers/';
@@ -1264,7 +1264,7 @@ export const MFA_RECOVERY_FINISH_MARGIN_SEC = 60;
 export const MFA_RECOVERY_GAS_THRESHOLD = 20000000n;
 
 /** A feature the backend turns on by its name in `enabledFeatures`; one it does not name stays hidden */
-export type BackendFeature = 'mobileStoreLinks';
+export type BackendFeature = 'mobileStoreLinks' | 'yearRecapCapsule';
 
 export function getIsFuturesEnabled(enabledFeatures?: string[]) {
   return IS_PERPS_SUPPORTED && (enabledFeatures?.includes('futures') ?? false);

@@ -356,7 +356,12 @@ private class AppActionsImpl: AppActionsProtocol {
             if #available(iOS 18, *), sourceViewProvider() != nil {
                 navigation.preferredTransition = .zoom { _ in sourceViewProvider() }
             }
-            topVC.present(navigation, animated: true)
+            topVC.present(navigation, animated: true) {
+                // UIKit still counts the zoom as running in this call and would drop the completion of a dismissal
+                DispatchQueue.main.async {
+                    qrScanVC.presentationDidFinish()
+                }
+            }
         }
     }
     

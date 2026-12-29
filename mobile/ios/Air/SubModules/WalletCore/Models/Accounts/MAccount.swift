@@ -61,7 +61,24 @@ public struct MAccount: Equatable, Hashable, Sendable, Codable, Identifiable, Fe
     }
 }
 
+public enum AccountKeyWarning: Equatable, Hashable, Sendable {
+    /// The wallet's own key cannot move the funds alone
+    case multisig
+    /// Other keys can move the funds on this chain without the wallet's own
+    case otherKey(ApiChain)
+}
+
 extension MAccount {
+    public var keyWarning: AccountKeyWarning? {
+        if byChain.values.contains(where: { $0.isMultisig == true }) {
+            return .multisig
+        }
+        guard !isView, let (chain, _) = orderedChains.first(where: { $0.1.canOthersSpend == true }) else {
+            return nil
+        }
+        return .otherKey(chain)
+    }
+
     public func getChainInfo(chain: ApiChain?) -> AccountChain? {
         guard let chain else { return nil }
         return byChain[chain.rawValue]

@@ -249,6 +249,53 @@ describe('jetton staking pool guard', () => {
   });
 });
 
+describe('nominators staking pool guard', () => {
+  const KNOWN_POOL = DEFAULT_NOMINATORS_STAKING_STATE.pool;
+  const STAKED_STATE: ApiNominatorsStakingState = {
+    ...DEFAULT_NOMINATORS_STAKING_STATE,
+    balance: 10_000_000_000_000n,
+  };
+
+  beforeEach(() => {
+    jest.mocked(fetchStoredWallet).mockResolvedValue({
+      address: WALLET_ADDRESS,
+    } as Awaited<ReturnType<typeof fetchStoredWallet>>);
+    jest.mocked(checkTransactionDraft).mockResolvedValue({});
+    jest.mocked(submitGasfullTransfer).mockResolvedValue({ txId: 'tx-id', localActivityParams: {} });
+  });
+
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it.each([UNKNOWN_POOL, `0:${'1'.repeat(64)}:${KNOWN_POOL}`])('refuses the pool %s', async (pool) => {
+    const state = { ...STAKED_STATE, pool };
+    const error = { error: ApiTransactionDraftError.InvalidToAddress };
+    const amount = 10_000_000_000_000n;
+
+    expect(await checkStakeDraft(ACCOUNT_ID, amount, state)).toEqual(error);
+    expect(await checkUnstakeDraft(ACCOUNT_ID, amount, state)).toEqual(error);
+    expect(await submitStake(ACCOUNT_ID, ENCLAVE_TOKEN, amount, state)).toEqual(error);
+    expect(await submitUnstake(ACCOUNT_ID, ENCLAVE_TOKEN, amount, state)).toEqual(error);
+    expect(checkTransactionDraft).not.toHaveBeenCalled();
+    expect(submitGasfullTransfer).not.toHaveBeenCalled();
+  });
+
+  it('stakes to a known pool and unstakes from it', async () => {
+    const amount = 10_000_000_000_000n;
+
+    await checkStakeDraft(ACCOUNT_ID, amount, STAKED_STATE);
+    await checkUnstakeDraft(ACCOUNT_ID, amount, STAKED_STATE);
+    await submitStake(ACCOUNT_ID, ENCLAVE_TOKEN, amount, STAKED_STATE);
+    await submitUnstake(ACCOUNT_ID, ENCLAVE_TOKEN, amount, STAKED_STATE);
+
+    const drafts = jest.mocked(checkTransactionDraft).mock.calls.map(([{ toAddress }]) => toAddress);
+    const transfers = jest.mocked(submitGasfullTransfer).mock.calls.map(([{ toAddress }]) => toAddress);
+    expect(drafts).toEqual([KNOWN_POOL, KNOWN_POOL]);
+    expect(transfers).toEqual([KNOWN_POOL, KNOWN_POOL]);
+  });
+});
+
 describe('unstake draft', () => {
   const PARTLY_REQUESTED_STATE: ApiLiquidStakingState = {
     ...DEFAULT_STAKING_STATE,
