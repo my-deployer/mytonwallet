@@ -422,9 +422,11 @@ Minimum Received: ขั้นต่ำที่ได้รับ
 Slippage: ค่าความคลาดเคลื่อน
 $swap_from_to: แลก %from% %icon% %to%
 The exchange rate is below market value!: อัตราการแลกเปลี่ยนที่ %value% ต่ำกว่ามูลค่าตลาด!
+The exchange rate is above market value!: อัตราการแลกเปลี่ยนที่ %value% สูงกว่ามูลค่าตลาด!
 Invalid Pair: ไม่สามารถสับเปลี่ยนได้
 Unsupported Pair: คู่ที่ไม่รองรับ
 We do not recommend to perform an exchange, try to specify a lower amount.: เราไม่แนะนำให้ทำการแลกเปลี่ยน, โปรดระบุจำนวนที่ต่ำกว่านี้.
+The price of one of the tokens may be wrong. Make sure that both tokens are genuine.: ราคาของโทเคนตัวใดตัวหนึ่งอาจไม่ถูกต้อง โปรดตรวจสอบว่าโทเคนทั้งสองเป็นของแท้
 $swap_minimum_received_tooltip1: นี่คือจำนวนโทเค็นใหม่ที่ตำ่สุดที่คุณจะได้รับจากการแลกเปลี่ยนนี้ โดยพิจารณาจากสภาวะตลาดในปัจจุบัน การยอมรับความคลาดเคลื่อนของราคา และผลกระทบด้านราคาที่อาจเกิดขึ้น.
 $swap_minimum_received_tooltip2: ซึ่งเป็นจำนวนขั้นต่ำที่คาดไว้, แต่อาจจะเงื่อนไขเปลี่ยนแปลงไปในขณะที่กำลังประมวลผลระหว่างสับเปลี่ยน จำนวนมูลค่าที่ได้รับอาจจะลดลง.
 $swap_price_impact_tooltip1: นี่แสดงให้เห็นว่าการแลกเปลี่ยนของคุณอาจเปลี่ยนแปลงราคาโทเค็นได้มากเพียงใด.
@@ -2923,6 +2925,7 @@ Open Saved Wallets: เปิดกระเป๋าเงินที่บั
 $agent_snow_start: "ให้หิมะตก"
 $agent_snow_stop: "หยุดหิมะ"
 $swap_safety_check_failed: "ระบบระงับการแลกเปลี่ยนนี้เพื่อความปลอดภัย ไม่มีการส่งเงินออกไป"
+$domain_other_chain_address_warning: "%domain% ไม่มีที่อยู่บน %chain% จึงใช้ที่อยู่บน %address_chain% แทน โปรดตรวจสอบว่าผู้รับเข้าถึงที่อยู่นี้บนเครือข่ายนี้ได้"
 $year_recap_banner_title: "สรุปปี %year% ของคุณ"
 $year_recap_banner_text: "การแลกเปลี่ยน การโอน การสเต็ก และอื่น ๆ"
 $year_recap_banner_button: "ดูเลย"
@@ -2986,3 +2989,6 @@ $wallet_selection_unavailable: "ไม่สามารถระบุได้
 "$perps_risk_disclosure_consent": "เมื่อดำเนินการต่อ คุณยอมรับความเสี่ยงเหล่านี้ ยอมรับ%terms%ของเรา และยืนยันว่าคุณไม่ใช่บุคคลสหรัฐฯ และไม่ได้อยู่ในสหรัฐอเมริกาหรือภูมิภาคอื่นที่ถูกจำกัด"
 "$perps_risk_disclosure_terms": "ข้อกำหนดการใช้งาน"
 Agree and Continue: ยอมรับและดำเนินการต่อ
+Step %number%: ขั้นตอนที่ %number%
+Starts after step %number%: เริ่มหลังจากขั้นตอนที่ %number%
+$swap_route_step_note: "จำนวนที่แน่นอน ค่าธรรมเนียม และลิงก์ธุรกรรมจะปรากฏเมื่อขั้นตอนเริ่มขึ้น"

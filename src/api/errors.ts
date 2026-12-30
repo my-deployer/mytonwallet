@@ -82,9 +82,13 @@ export function getPreSendError(err: unknown): ApiAnyDisplayError {
   return err instanceof ApiBaseError && err.displayError ? err.displayError : ApiCommonError.Unexpected;
 }
 
-export function handleServerError(err: any) {
-  if (err instanceof ApiServerError) {
-    return { error: err.displayError! };
+/**
+ * Turns a failure of a server into the error to show, and rethrows anything else. A refusal of the circuit breaker is
+ * such a failure too, although it is deliberately not an `ApiServerError`.
+ */
+export function handleServerError(err: any): { error: ApiAnyDisplayError } {
+  if (err instanceof ApiBaseError && err.displayError === ApiCommonError.ServerError) {
+    return { error: err.displayError };
   }
   throw err;
 }

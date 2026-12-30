@@ -69,6 +69,7 @@ export interface ApiSubscribeNotificationsProps {
   accountIds: string[];
   accountTitles: Record<string, string>;
   preferencesByAccountId?: Record<string, ApiNotificationPreferences>;
+  permissionStatus?: 'granted' | 'denied';
   /** Applies to the entire device. Only supplied on a full replacement. */
   isMarketingEnabled?: boolean;
   replaceAll?: boolean;

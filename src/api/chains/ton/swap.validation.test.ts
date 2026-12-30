@@ -417,6 +417,20 @@ describe('validateDexSwapTransfers Uranus memepad buys', () => {
     )).rejects.toThrow('Uranus memepad buy slippage is invalid');
   });
 
+  it('accepts a slippage under the least the settings offer, as a hop of a route may have left', async () => {
+    await expect(validateDexSwapTransfers(
+      'mainnet',
+      USER_ADDRESS,
+      buildRequest({ slippage: 0.05, toMinAmount: '0.9995' }),
+      withFee(buildTransfer({ payload: buildUranusBuyPayload({ minimalAmountOut: 999_500_000n }) })),
+      ACCOUNT,
+    )).resolves.not.toThrow();
+
+    await expect(validateDexSwapTransfers(
+      'mainnet', USER_ADDRESS, buildRequest({ slippage: 0 }), withFee(), ACCOUNT,
+    )).rejects.toThrow('Uranus memepad buy slippage is invalid');
+  });
+
   it('rejects trailing payload data', async () => {
     await expect(validateDexSwapTransfers(
       'mainnet',

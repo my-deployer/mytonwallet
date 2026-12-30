@@ -36,7 +36,7 @@ let readUiRestoreState: (() => UiRestoreState) | undefined;
 let initialization: { hasMigrationUpdate: boolean } | undefined;
 
 type UiRestoreState = {
-  preferences?: Pick<ApiInitArgs, 'langCode' | 'baseCurrency'>;
+  preferences?: Pick<ApiInitArgs, 'langCode' | 'baseCurrency' | 'isAppFocused'>;
   current?: ApiAccountInitialization;
   isLegacyCoreMigrationCompleted?: boolean;
 };

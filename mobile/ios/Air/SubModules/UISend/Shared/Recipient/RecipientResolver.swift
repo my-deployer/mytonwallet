@@ -64,18 +64,25 @@ struct RecipientResolverClient: Sendable {
 
 extension RecipientResolverClient {
     static let live = RecipientResolverClient { request in
-        var candidates: [ApiChain: RecipientCandidate] = [:]
-        for chain in request.chains {
-            let result = try await Api.getAddressInfo(
-                chain: chain,
-                network: request.network,
-                address: request.input
-            )
-            try Task.checkCancellation()
-            candidates[chain] = RecipientCandidate(
-                result: result
-            )
+        // An ENS domain resolves over the network in every EVM chain, so the chains do not wait for each other
+        try await withThrowingTaskGroup(
+            of: (ApiChain, RecipientCandidate).self
+        ) { group in
+            for chain in request.chains {
+                group.addTask {
+                    let result = try await Api.getAddressInfo(
+                        chain: chain,
+                        network: request.network,
+                        address: request.input
+                    )
+                    return (chain, RecipientCandidate(result: result))
+                }
+            }
+            var candidates: [ApiChain: RecipientCandidate] = [:]
+            for try await (chain, candidate) in group {
+                candidates[chain] = candidate
+            }
+            return candidates
         }
-        return candidates
     }
 }

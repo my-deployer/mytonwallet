@@ -19,6 +19,7 @@ import io.mywallet.app_air.walletcore.MINT_CARD_REFUND_COMMENT
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.addons.CoreAddon
 import io.mywallet.app_air.walletcore.balanceDecimalsCount
+import io.mywallet.app_air.walletcore.helpers.ActivityHelpers
 import io.mywallet.app_air.walletcore.helpers.ExplorerHelpers
 import io.mywallet.app_air.walletcore.helpers.PoisoningCacheHelper
 import io.mywallet.app_air.walletcore.helpers.shouldHideNftActivity
@@ -842,7 +843,13 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
 
     override fun isSame(comparing: WEquatable<*>): Boolean {
         val comparingActivity = comparing as? MApiTransaction ?: return false
-        return kind == comparingActivity.kind && getStableId() == comparingActivity.getStableId()
+        if (kind != comparingActivity.kind || getStableId() != comparingActivity.getStableId()) {
+            return false
+        }
+        // Bitcoin and Bitcoin Cash share the transactions older than their fork, so their IDs match too
+        return this !is Transaction ||
+            ActivityHelpers.getActivityChain(this) ==
+            ActivityHelpers.getActivityChain(comparingActivity)
     }
 
     override fun isChanged(comparing: WEquatable<*>): Boolean {

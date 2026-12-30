@@ -2,6 +2,7 @@ import WalletCore
 
 struct SwapPresentationContext {
     let swapType: SwapType
+    let isFromMultisigWallet: Bool
     let isValidPair: Bool
     let hasEnteredAmount: Bool
     let isEstimating: Bool
@@ -18,6 +19,9 @@ struct SwapPresentationContext {
     }
 
     func buttonState(context: SwapPresentationContext, state: SwapEstimateModel) -> SwapButtonState {
+        guard !context.isFromMultisigWallet else {
+            return .blocked(.multisig)
+        }
         guard context.isValidPair else {
             return .invalidPair
         }
@@ -74,6 +78,9 @@ struct SwapPresentationContext {
     }
 
     func buttonState(context: SwapPresentationContext, state: SwapEstimateModel) -> SwapButtonState {
+        guard !context.isFromMultisigWallet else {
+            return .blocked(.multisig)
+        }
         guard context.isValidPair else {
             return .invalidPair
         }

@@ -15,7 +15,7 @@ import ContextMenuKit
 
 let headerHeight: CGFloat = 360
 
-public class ReceiveVC: WViewController {
+public class ReceiveVC: WViewController, WalletCoreData.EventsObserver {
     
     private let selectedChain: ApiChain?
     private let buyingToken: String?
@@ -150,8 +150,14 @@ public class ReceiveVC: WViewController {
             updateChainSelector()
             showPendingLedgerChainIfAdded()
         }
+        WalletCoreData.add(eventObserver: self)
 
         updateTheme()
+    }
+
+    public func walletCore(event: WalletCoreData.Event) {
+        // The config decides which chains a Ledger account can add
+        if case .configChanged = event { updateChainSelector() }
     }
     
     public override func viewWillAppear(_ animated: Bool) {
@@ -333,6 +339,7 @@ public class ReceiveVC: WViewController {
     }
 
     private func addLedgerChain(_ chain: ApiChain) {
+        guard addableLedgerChains.contains(chain) else { return }
         let accountId = account.id
         let connectVC = AppActions.makeAddLedgerChainViewController(accountId: accountId, chain: chain) { [weak self] in
             guard let self else { return }

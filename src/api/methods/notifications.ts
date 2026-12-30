@@ -30,6 +30,7 @@ export const subscribeNotifications = notificationQueue.wrap(async (props: ApiSu
     const result = await callBackendPost<{
       ok: true;
       addressKeys: Record<string, ApiNotificationsAccountValue>;
+      isInstallationSaved?: boolean;
       appliedAddresses?: AddressPair[];
       rejectedAddresses?: AddressPair[];
     }>(
@@ -40,6 +41,8 @@ export const subscribeNotifications = notificationQueue.wrap(async (props: ApiSu
     const includesPair = (list: AddressPair[] | undefined, { address, chain }: ApiNotificationAddress) => list?.some(
       (item) => item.address === address && item.chain === chain,
     ) ?? false;
+    const isDeviceChoiceConfirmed = request.isMarketingEnabled === undefined || result.isInstallationSaved === true;
+
     return {
       ok: result.ok,
       accountIds: Object.keys(byAccountId).filter((id) => (
@@ -49,7 +52,7 @@ export const subscribeNotifications = notificationQueue.wrap(async (props: ApiSu
       )),
       ...(hasPreferences && {
         // A service address won't be accepted on retry. Only a missing receipt needs another attempt.
-        arePreferencesApplied: addresses.every((item) => (
+        arePreferencesApplied: isDeviceChoiceConfirmed && addresses.every((item) => (
           includesPair(result.appliedAddresses, item) || includesPair(result.rejectedAddresses, item)
         )),
       }),

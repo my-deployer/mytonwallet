@@ -416,9 +416,11 @@ Minimum Received: Minimum Received
 Slippage: Slippage
 $swap_from_to: Swap %from% %icon% %to%
 The exchange rate is below market value!: The exchange rate is %value% below market value!
+The exchange rate is above market value!: The exchange rate is %value% above market value!
 Invalid Pair: Swap Unavailable
 Unsupported Pair: Unsupported Pair
 We do not recommend to perform an exchange, try to specify a lower amount.: We do not recommend to perform an exchange, try to specify a lower amount.
+The price of one of the tokens may be wrong. Make sure that both tokens are genuine.: The price of one of the tokens may be wrong. Make sure that both tokens are genuine.
 $swap_minimum_received_tooltip1: This is the least amount of new tokens you'll get from this swap, considering current market conditions, slippage tolerance, and potential price impact.
 $swap_minimum_received_tooltip2: It's an expected minimum, but if the conditions change a lot while your swap is being processed, the final amount could be less.
 $swap_price_impact_tooltip1: This shows how much your trade might change the token's price.
@@ -2940,6 +2942,7 @@ Open Saved Wallets: Open Saved Wallets
 $agent_snow_start: "Let it snow"
 $agent_snow_stop: "Stop the snow"
 $swap_safety_check_failed: "A safety check blocked this swap. Nothing was sent."
+$domain_other_chain_address_warning: "%domain% has no address on %chain%, so its %address_chain% address is used. Make sure the recipient can access it on this network."
 $year_recap_banner_title: "Your %year% in Review"
 $year_recap_banner_text: "Swaps, transfers, staking and more."
 $year_recap_banner_button: "Watch"
@@ -3003,3 +3006,6 @@ $wallet_selection_unavailable: "Couldn’t read which wallet was selected. Try a
 "$perps_risk_disclosure_consent": "By continuing, you accept these risks, agree to our %terms%, and confirm that you are not a U.S. person and are not located in the United States or another restricted region."
 "$perps_risk_disclosure_terms": "Terms\u00A0of\u00A0Use"
 Agree and Continue: Agree and Continue
+Step %number%: Step %number%
+Starts after step %number%: Starts after step %number%
+$swap_route_step_note: "Exact amounts, the fee and transaction links will appear once the step starts."

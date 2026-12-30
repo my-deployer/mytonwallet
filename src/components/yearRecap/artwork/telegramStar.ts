@@ -9,6 +9,14 @@ import { createPlate } from '../glass/plates';
 import { giveWay, mapInSlices } from '../glass/slices';
 import { createSnowcap } from '../glass/snowcap';
 
+interface TelegramStarOptions {
+  /** The snow on its edges, in shares of its size, and how steep a side it stays on, from 0 to 1 */
+  snowThickness: number;
+  snowSteepness: number;
+  /** The sprinkles are a mesh for each of so many colors. None touches another or an edge. */
+  colorCount: number;
+}
+
 interface Corner {
   place: Vec2;
   radius: number;
@@ -63,7 +71,7 @@ const SPRINKLE_TRIES = 1200;
  * A golden star in the shape of the sign of Telegram Stars facing the viewer: the star and the paper plane that stands
  * out of it
  */
-export async function createTelegramStar() {
+export async function createTelegramStar({ snowThickness, snowSteepness, colorCount }: TelegramStarOptions) {
   const outline = createStarOutline();
   const plane = createStarOutline(TIPS_BEHIND_PLANE);
   const bodies = await mapInSlices([
@@ -71,25 +79,16 @@ export async function createTelegramStar() {
   ], ({ border, thickness }) => (
     createPlate(scaleOutline(border), { bevel: BEVEL * STAR_MESH_RADIUS, thickness: thickness * STAR_MESH_RADIUS })
   ));
+  await giveWay();
+  const snow = createSnowcap(scaleOutline(outline), {
+    depth: THICKNESS * STAR_MESH_RADIUS, thickness: snowThickness * STAR_MESH_RADIUS, steepness: snowSteepness,
+  });
+  const sprinkles = await mapInSlices(await placeSprinkles(outline[0], plane[0], colorCount), (lines) => createSticks(
+    lines.map(([from, , to]) => [placeOnFace(from, plane[0]), placeOnFace(to, plane[0])]),
+    SPRINKLE_RADIUS * STAR_MESH_RADIUS,
+  ));
 
-  return {
-    bodies,
-
-    /**
-     * Snow on the star's edges, so many shares of its size thick, that stays on sides up to `steepness`, from 0 to 1
-     */
-    createSnow: (thickness: number, steepness: number) => createSnowcap(scaleOutline(outline), {
-      depth: THICKNESS * STAR_MESH_RADIUS, thickness: thickness * STAR_MESH_RADIUS, steepness,
-    }),
-
-    /** Sprinkles in so many colors, a mesh for each. None touches another or an edge. */
-    createSprinkles: async (colorCount: number) => (
-      mapInSlices(await placeSprinkles(outline[0], plane[0], colorCount), (sprinkles) => createSticks(
-        sprinkles.map(([from, , to]) => [placeOnFace(from, plane[0]), placeOnFace(to, plane[0])]),
-        SPRINKLE_RADIUS * STAR_MESH_RADIUS,
-      ))
-    ),
-  };
+  return { bodies, snow, sprinkles };
 }
 
 /** The outline of the sign around the origin. Where it has no tip, it goes straight from notch to notch. */

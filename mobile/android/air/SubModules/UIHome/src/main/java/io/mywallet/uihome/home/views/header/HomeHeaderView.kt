@@ -133,6 +133,7 @@ open class HomeHeaderView(
         private const val EXPAND_PROGRESS_THRESHOLD = 0.84f
 
         private val BALANCE_CHANGE_TOP_TABS_OFFSET = 2.dp
+        private val BALANCE_CHANGE_HEIGHT = 28.dp
 
         internal val BALANCE_DECIMALS_TOP_TABS_OFFSET = 4.5f.dp
 
@@ -1182,8 +1183,8 @@ open class HomeHeaderView(
                     animateConfig.animated && mode == Mode.Expanded
             )
         )
+        updateZeroProgress(animated = animated && prevBalance != null)
         prevBalance = snapshot?.amount
-        layoutBalance()
     }
 
     private fun updateSideCardBalanceViews(animated: Boolean) {
@@ -1557,6 +1558,37 @@ open class HomeHeaderView(
 
     private var lastOverflowScale = 1f
 
+    // In the collapsed header a lone zero moves down into the empty row of the daily change: 1 is moved, 0 is in place.
+    // The label and the card share this value, so that their balances overlap while the card opens or closes.
+    private var zeroProgress = 0f
+    private var zeroTarget = 0f
+    private var zeroAnimator: ValueAnimator? = null
+
+    private fun updateZeroProgress(animated: Boolean) {
+        // The tablet header has the wallet name in that row
+        val target = if (collapsedBalanceStyle != null && cardView.showsOnlyZero) 1f else 0f
+        val shouldAnimate = animated && WGlobalStorage.getAreAnimationsActive()
+        if (!shouldAnimate || target != zeroTarget) {
+            zeroTarget = target
+            zeroAnimator?.cancel()
+            zeroAnimator = null
+            if (shouldAnimate) {
+                zeroAnimator = ValueAnimator.ofFloat(zeroProgress, target).apply {
+                    duration = AnimationConstants.QUICK_ANIMATION
+                    interpolator = CubicBezierInterpolator.EASE_OUT_QUINT
+                    addUpdateListener {
+                        zeroProgress = it.animatedValue as Float
+                        layoutBalance()
+                    }
+                    start()
+                }
+            } else {
+                zeroProgress = target
+            }
+        }
+        layoutBalance()
+    }
+
     private fun layoutBalance() {
         val expandedBalanceY = (width - 32.dp) * CARD_RATIO * 0.41f - 28.dp
         val expandProgress = this.expandProgress
@@ -1594,7 +1626,9 @@ open class HomeHeaderView(
                         0f
                     }
                     ) + additionalBalanceOffset
-        balanceLabel.y = balanceY
+        val zeroOffset = (BALANCE_CHANGE_TOP_TABS_OFFSET + BALANCE_CHANGE_HEIGHT) *
+            (1 - expandProgress) * zeroProgress
+        balanceLabel.y = balanceY + zeroOffset
         updateCollapsedBalanceVisibility()
         balanceViewMaskWrapper.isAnimationAllowed =
             expandProgress <= 0.98f && balanceExpandProgress > 0f
@@ -1621,6 +1655,7 @@ open class HomeHeaderView(
             cardViews.forEach {
                 it.updatePositions(
                     balanceY - cardView.y,
+                    zeroOffset,
                     expandProgress,
                     collapsedBalanceStyle,
                     collapsedStyleProgress
@@ -1629,6 +1664,7 @@ open class HomeHeaderView(
         } else {
             cardView.updatePositions(
                 balanceY - cardView.y,
+                zeroOffset,
                 expandProgress,
                 collapsedBalanceStyle,
                 collapsedStyleProgress
@@ -1642,7 +1678,7 @@ open class HomeHeaderView(
         walletNameView.scaleY = walletNameView.scaleX
 
         walletNameView.y =
-            balanceLabel.y + balanceLabel.height - 12.dp + (12f * balanceExpandProgress).dp +
+            balanceY + balanceLabel.height - 12.dp + (12f * balanceExpandProgress).dp +
             (if (collapsedBalanceStyle != null) BALANCE_CHANGE_TOP_TABS_OFFSET else 0)
         updateWalletNameMargin(balanceExpandProgress)
 
@@ -1658,7 +1694,7 @@ open class HomeHeaderView(
         balanceSkeletonView.pivotY = balanceView.balanceBaseline + balanceView.offset2 * 2
         balanceSkeletonView.scaleX = balanceView.scale1
         balanceSkeletonView.scaleY = balanceView.scale1
-        balanceSkeletonView.y = balanceLabel.y
+        balanceSkeletonView.y = balanceY
         walletNameSkeletonView.pivotX = walletNameSkeletonView.width.toFloat() / 2
         walletNameSkeletonView.pivotY = walletNameSkeletonView.height.toFloat() / 2
         walletNameSkeletonView.y = walletNameView.y
@@ -1680,6 +1716,7 @@ open class HomeHeaderView(
         horizontalVelocity?.recycle()
         horizontalVelocity = null
         activeValueAnimator?.cancel()
+        zeroAnimator?.cancel()
         springAnimation?.cancel()
         skeletonView.onDestroy()
         walletNameLabelSelectionHandler.removeCallbacks(walletNameLabelSelectionTask)

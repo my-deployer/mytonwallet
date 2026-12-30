@@ -81,6 +81,8 @@ internal class SearchVM(private val catalogueSites: () -> List<MExploreSite>) :
     private class Request(
         val text: String,
         val origin: SearchSectionKind?,
+        /** Those of the previous text until the Agent answers for this one, so its best match does not blink */
+        var chats: List<AgentThreadSearchResult>,
         parent: Job,
         var onResult: (SearchResult) -> Unit
     ) {
@@ -94,7 +96,9 @@ internal class SearchVM(private val catalogueSites: () -> List<MExploreSite>) :
 
         /** Null until the first matches on the device are ready */
         var localHits: List<UniversalSearchHit>? = null
-        var chats: List<AgentThreadSearchResult> = emptyList()
+
+        /** Whether [chats] are the Agent's answer for this text */
+        var hasFoundChats = false
         var isLoadingChats = false
         var suggestedChats: List<AgentHint> = emptyList()
         var isSupportSuggested = false
@@ -144,7 +148,13 @@ internal class SearchVM(private val catalogueSites: () -> List<MExploreSite>) :
         }
         previous?.scope?.cancel()
         addonSearch?.isActive = true
-        val next = Request(text, origin, scope.coroutineContext.job, onResult)
+        val next = Request(
+            text,
+            origin,
+            previous?.chats.orEmpty(),
+            scope.coroutineContext.job,
+            onResult
+        )
         request = next
         next.scope.launch {
             if (next.text.isEmpty()) {
@@ -201,7 +211,7 @@ internal class SearchVM(private val catalogueSites: () -> List<MExploreSite>) :
             request.intent is SearchIntent.Address
         request.findsWords = asksSources && UniversalSearchQuery(request.text).hasSearchableWords
         addonSearch?.search(if (request.findsWords) request.text else "")
-        if (request.findsWords) searchChats(request)
+        if (request.findsWords) searchChats(request) else request.chats = emptyList()
         if (request.intent is SearchIntent.Address) startChecks(request)
     }
 
@@ -271,6 +281,7 @@ internal class SearchVM(private val catalogueSites: () -> List<MExploreSite>) :
         request.publishJob?.cancel()
         request.publishJob = request.scope.launch {
             val chats = request.chats
+            val hasFoundChats = request.hasFoundChats
             val suggestedChats = request.suggestedChats
             val checks = request.checks
             val intent = checks?.let { SearchIntent.Address(it.isPending) } ?: requestIntent
@@ -307,12 +318,19 @@ internal class SearchVM(private val catalogueSites: () -> List<MExploreSite>) :
                 } else {
                     (localHits + answerHits).sortedBy { it.rank }
                 }
+                // The Agent also finds chats by their messages, but those of the previous text have to match this one
+                val shownChats = if (hasFoundChats) {
+                    chatDocuments
+                } else {
+                    val matchedKeys = answerHits.mapTo(HashSet()) { it.document.key }
+                    chatDocuments.filter { it.key in matchedKeys }
+                }
                 val layout = SearchLayoutBuilder.build(
                     query,
                     intent,
                     hits,
                     orderedRows = mapOf(
-                        SearchSectionKind.CHATS to chatDocuments.map(SearchLayoutBuilder::row),
+                        SearchSectionKind.CHATS to shownChats.map(SearchLayoutBuilder::row),
                         SearchSectionKind.ADDON to addonMatches
                     ),
                     request.origin,
@@ -400,14 +418,21 @@ internal class SearchVM(private val catalogueSites: () -> List<MExploreSite>) :
             } catch (_: JSWebViewBridge.ApiError) {
                 false
             }
-            if (!hasConsent) return@launch
-            request.isLoadingChats = request.chats.isEmpty()
+            if (!hasConsent) {
+                request.chats = emptyList()
+                publish(request)
+                return@launch
+            }
+            request.isLoadingChats = !request.hasFoundChats || request.chats.isEmpty()
             publish(request)
             val chats = askAgent {
                 withTimeoutOrNull(REQUEST_TIMEOUT) { AgentSearchSuggestions.search(request.text) }
             }
             request.isLoadingChats = false
-            if (chats != null) request.chats = chats
+            if (chats != null) {
+                request.chats = chats
+                request.hasFoundChats = true
+            }
             publish(request)
         }
     }

@@ -21,9 +21,8 @@ import {
 import buildClassName from '../../util/buildClassName';
 import { getSupportedChains } from '../../util/chain';
 import { readClipboardContent } from '../../util/clipboard';
-import { isTonChainDns } from '../../util/dns';
 import { getLocalAddressName } from '../../util/getLocalAddressName';
-import { isTonsiteAddress, isValidAddressOrDomain } from '../../util/isValidAddress';
+import { isTonsiteAddress, isValidAddressOrDomain, isValidDomain } from '../../util/isValidAddress';
 import { shortenAddress } from '../../util/shortenAddress';
 import { getHostnameFromUrl } from '../../util/url';
 import {
@@ -356,7 +355,8 @@ function AddressInput({
     }
 
     let addressToCheck = cleanTonsiteAddress(value);
-    if (isTonChainDns(value) && value !== value.toLowerCase()) {
+    const isDomain = getSupportedChains().some((c) => isValidDomain(value, c));
+    if (isDomain && value !== value.toLowerCase()) {
       addressToCheck = value.toLowerCase().trim();
       onInput(addressToCheck);
     } else if (value !== value.trim()) {

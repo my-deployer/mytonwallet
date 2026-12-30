@@ -1,14 +1,14 @@
 import React, {
-  memo, useLayoutEffect, useMemo, useRef,
+  memo, useLayoutEffect, useRef,
 } from '../../lib/teact/teact';
 
-import type { ApiBaseCurrency, ApiCurrencyRates, ApiNft } from '../../api/types';
-import type { Account, UserToken } from '../../global/types';
+import type { ApiBaseCurrency, ApiNft } from '../../api/types';
+import type { Account } from '../../global/types';
+import type { FullBalance } from '../../util/calculateFullBalance';
 
 import { IS_GRAMWALLET } from '../../config';
 import buildClassName from '../../util/buildClassName';
-import { calculateFullBalance } from '../../util/calculateFullBalance';
-import { getIsCurrencySymbolAtStart, getShortCurrencySymbol } from '../../util/formatNumber';
+import { getShortCurrencySymbol, splitCurrencySymbol } from '../../util/formatNumber';
 import { IS_IOS, IS_SAFARI } from '../../util/windowEnvironment';
 
 import useCardArtwork from '../../hooks/useCardArtwork';
@@ -28,9 +28,8 @@ import styles from './WalletCardPreview.module.scss';
 
 interface OwnProps {
   account?: Account;
-  tokens?: UserToken[];
+  balance?: FullBalance;
   baseCurrency?: ApiBaseCurrency;
-  currencyRates?: ApiCurrencyRates;
   previewCardNft?: ApiNft;
   isDark?: boolean;
   isAnimationDisabled?: boolean;
@@ -40,9 +39,8 @@ interface OwnProps {
 
 function WalletCardPreview({
   account,
-  tokens,
+  balance,
   baseCurrency = 'USD',
-  currencyRates,
   previewCardNft,
   isDark,
   isAnimationDisabled,
@@ -52,7 +50,6 @@ function WalletCardPreview({
   const amountRef = useRef<HTMLDivElement>();
   const { cardRef, controller, handleMotionFrame } = useCardController();
   const shortBaseSymbol = getShortCurrencySymbol(baseCurrency);
-  const isSymbolAtStart = getIsCurrencySymbolAtStart(shortBaseSymbol);
   const { nft: shownCardNft, imageUrl: cardImageUrl } = useCardArtwork(previewCardNft, IS_GRAMWALLET);
   const { classNames: customCardClassName, withTextGradient } = useCardCustomization(shownCardNft);
 
@@ -61,14 +58,10 @@ function WalletCardPreview({
   const { updateFontScale } = useFontScalePreview(amountRef, '--font-size-scale-preview');
   const screenWidthDep = isPortrait ? screenWidth : 0;
 
-  const values = useMemo(() => {
-    if (!tokens || !currencyRates) return undefined;
-    return calculateFullBalance(tokens, undefined, currencyRates[baseCurrency]);
-  }, [tokens, currencyRates, baseCurrency]);
-
   const accountTitle = account?.title || 'My Wallet';
 
-  const { primaryValue, primaryWholePart, primaryFractionPart } = values || {};
+  const { primaryValue, primaryWholePart, primaryFractionPart } = balance || {};
+  const { prefix, wholePart, suffix } = splitCurrencySymbol(primaryWholePart ?? '', shortBaseSymbol);
 
   useLayoutEffect(() => {
     if (primaryValue !== undefined) {
@@ -84,15 +77,15 @@ function WalletCardPreview({
         <div className={styles.walletName}>{accountTitle}</div>
         <div ref={amountRef} className={buildClassName(styles.primaryValue, 'rounded-font')}>
           <span className={buildClassName(styles.currencySwitcher, withTextGradient && 'gradientText')}>
-            {isSymbolAtStart && <span className={styles.currencySymbol}>{shortBaseSymbol}</span>}
-            <AnimatedCounter isDisabled={noAnimationCounter} text={primaryWholePart ?? ''} />
+            {prefix && <span className={styles.currencySymbol}>{prefix}</span>}
+            <AnimatedCounter isDisabled={noAnimationCounter} text={wholePart} />
             {primaryFractionPart && (
               <span className={styles.primaryFractionPart}>
                 <AnimatedCounter isDisabled={noAnimationCounter} text={`.${primaryFractionPart}`} />
               </span>
             )}
-            {!isSymbolAtStart && (
-              <span className={styles.primaryFractionPart}>&nbsp;{shortBaseSymbol}</span>
+            {suffix && (
+              <span className={styles.primaryFractionPart}>&nbsp;{suffix}</span>
             )}
           </span>
         </div>
@@ -120,7 +113,7 @@ function WalletCardPreview({
       )}
 
       <div className={buildClassName(styles.containerInner, customCardClassName)}>
-        {values ? renderBalance() : (
+        {balance ? renderBalance() : (
           <div className={styles.walletName}>{accountTitle}</div>
         )}
       </div>

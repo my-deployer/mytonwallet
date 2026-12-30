@@ -2,6 +2,8 @@ import type { ApiToken } from '../../../api/types';
 
 import { IS_GRAMWALLET, TONCOIN } from '../../../config';
 import { logDebugError } from '../../../util/logs';
+import { createReadableCanvas } from '../glass/canvas';
+import { giveWay } from '../glass/slices';
 
 import gramLogoUrl from '../../../assets/futures/stories/gram.svg';
 import appLogoUrl from '../../../assets/logoMinimalistic.svg';
@@ -35,11 +37,11 @@ export async function loadPicture(url: string, height = MARK_HEIGHT) {
   image.crossOrigin = 'anonymous';
   image.src = url;
   await image.decode();
+  await giveWay();
 
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(height * image.naturalWidth / image.naturalHeight);
-  canvas.height = height;
-  const context = canvas.getContext('2d')!;
+  const { canvas, context } = createReadableCanvas(
+    Math.round(height * image.naturalWidth / image.naturalHeight), height,
+  );
   context.imageSmoothingQuality = 'high';
   context.drawImage(image, 0, 0, canvas.width, height);
 

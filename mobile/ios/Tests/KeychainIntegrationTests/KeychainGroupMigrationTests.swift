@@ -934,11 +934,13 @@ final class KeychainGroupMigrationTests: XCTestCase {
         XCTAssertEqual(try recordData("unrelated", in: destination), Data("spared".utf8))
     }
 
-    func testResettingWalletsKeepsOnlyWhatTheNextAgentIdentityTakesThePushTokenOverBy() async throws {
+    func testResettingWalletsKeepsOnlyClientIdAndSupportPushTokens() async throws {
         let session = try await manager.setupAuth(authType: .passcode, passcode: "1234", shortSessionLifetimeMs: EnclaveManager.defaultShortSessionLifetimeMs)
         try await manager.importSecret(id: "wallet", secret: "enclave test secret", token: session.token)
         let realProvider = CapacitorKeychainStorageProvider()
         let pushToken = #"{"platform":"ios","token":"device-token"}"#
+        let clientId = #""0123456789abcdef0123:""#
+        try realProvider.store(key: "clientId", value: clientId)
         try realProvider.store(key: "agentV2SupportPushToken", value: pushToken)
         try realProvider.store(key: "agentV2SupportPushRegisteredToken", value: #""device-token""#)
         for key in ["accounts", "agentV2DeviceIdentity", "agentV2SupportPushConfirmedToken"] {
@@ -951,8 +953,9 @@ final class KeychainGroupMigrationTests: XCTestCase {
         try KeychainHelper.resetWallets()
 
         let remaining = try realStores.flatMap { try WalletKeychainClient.live.items(in: $0) }
-        XCTAssertEqual(remaining.count, 2)
-        XCTAssertEqual(Set(try realProvider.listKeys()), ["agentV2SupportPushToken", "agentV2SupportPushRegisteredToken"])
+        XCTAssertEqual(remaining.count, 3)
+        XCTAssertEqual(Set(try realProvider.listKeys()), ["clientId", "agentV2SupportPushToken", "agentV2SupportPushRegisteredToken"])
+        XCTAssertEqual(try realProvider.load(key: "clientId"), clientId)
         XCTAssertEqual(try realProvider.load(key: "agentV2SupportPushToken"), pushToken)
         XCTAssertEqual(try realProvider.load(key: "agentV2SupportPushRegisteredToken"), #""device-token""#)
     }

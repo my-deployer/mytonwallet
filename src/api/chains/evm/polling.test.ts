@@ -166,6 +166,16 @@ function startActivePolling<C extends EVMChain>(...args: Parameters<typeof setup
 }
 
 describe('EVM polling', () => {
+  it('removes the domain the transport brought before it was turned off', () => {
+    const account = { type: 'view', byChain: { base: { address: ADDRESS, index: 0 } } } as ApiAccountWithChain<'base'>;
+    const onUpdate = jest.fn();
+    startActivePolling('base', 'domain-mainnet', account, onUpdate, jest.fn(), {});
+
+    expect(onUpdate.mock.calls).toEqual([
+      [{ type: 'updateAccount', accountId: 'domain-mainnet', chain: 'base', domain: false }],
+    ]);
+  });
+
   it('refreshes the requested wallet and stops listening when its stream is removed', () => {
     const account = { type: 'view', byChain: { bnb: { address: ADDRESS, index: 0 } } } as ApiAccountWithChain<'bnb'>;
     const stop = startActivePolling('bnb', 'perps-refresh-mainnet', account, jest.fn(), jest.fn(), {});

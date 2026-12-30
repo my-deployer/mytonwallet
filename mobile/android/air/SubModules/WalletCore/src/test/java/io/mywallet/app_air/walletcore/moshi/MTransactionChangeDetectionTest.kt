@@ -1,5 +1,6 @@
 package io.mywallet.app_air.walletcore.moshi
 
+import io.mywallet.app_air.walletcore.BITCOINCASH_TOKEN_ID
 import io.mywallet.app_air.walletcore.BITCOIN_TOKEN_ID
 import java.math.BigInteger
 import org.junit.Assert.assertFalse
@@ -61,6 +62,14 @@ class MTransactionChangeDetectionTest {
 
         assertTrue(next.isChanged(previous))
         assertFalse(previous.copy(nft = nft.copy()).isChanged(previous))
+    }
+
+    @Test
+    fun bitcoinCashTransactionWithSameIdIsAnotherTransaction() {
+        val bitcoin = btcTransaction(confirmations = 1, maxConfirmations = 2)
+
+        assertFalse(bitcoin.isSame(bitcoin.copy(tokenId = BITCOINCASH_TOKEN_ID)))
+        assertTrue(bitcoin.isSame(bitcoin.copy(confirmations = 2)))
     }
 
     private fun btcTransaction(

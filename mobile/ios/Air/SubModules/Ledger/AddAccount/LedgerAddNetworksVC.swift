@@ -9,7 +9,7 @@ import Perception
  Offers the other chains of Ledger to the accounts just imported from the device. A Ledger app holds one chain, so each
  chain is added on its own, after the user opens its app, and the user picks the chain's wallet for each account.
  */
-final class LedgerAddNetworksVC: WViewController {
+final class LedgerAddNetworksVC: WViewController, WalletCoreData.EventsObserver {
     override var maxContentWidth: CGFloat? { 560 }
 
     private let model: LedgerAddNetworksModel
@@ -31,9 +31,16 @@ final class LedgerAddNetworksVC: WViewController {
         model.onAdd = { [weak self] row in self?.addChain(row) }
         _ = addHostingController(LedgerAddNetworksView(model: model), constraints: .fill)
         view.backgroundColor = .air.sheetBackground
+        WalletCoreData.add(eventObserver: self)
+    }
+
+    func walletCore(event: WalletCoreData.Event) {
+        if case .configChanged = event { model.updateAvailableChains() }
     }
 
     private func addChain(_ row: LedgerAddNetworksModel.Row) {
+        model.updateAvailableChains()
+        guard model.rows.contains(where: { $0.id == row.id }) else { return }
         let addChainModel = LedgerAddAccountModel(mode: .addChain(accountId: row.accountId, chain: row.chain))
         let connectVC = LedgerAddAccountVC(model: addChainModel)
         connectVC.onDone = { [weak self] _ in
@@ -59,7 +66,10 @@ final class LedgerAddNetworksModel {
     }
 
     let importedChain: ApiChain
-    private(set) var rows: [Row]
+    /// The chains the backend lets the user add now, and those already added
+    var rows: [Row] { allRows.filter { $0.isAdded || availableChains.contains($0.chain) } }
+    private var allRows: [Row]
+    private var availableChains = ApiChain.availableLedgerChains
     @PerceptionIgnored
     let onContinue: @MainActor () -> Void
     @PerceptionIgnored
@@ -68,7 +78,7 @@ final class LedgerAddNetworksModel {
     init(importedChain: ApiChain, accountIds: [String], onContinue: @escaping @MainActor () -> Void) {
         self.importedChain = importedChain
         self.onContinue = onContinue
-        rows = ApiChain.availableLedgerChains.filter { $0 != importedChain }.flatMap { chain in
+        allRows = ApiChain.ledgerChains.filter { $0 != importedChain }.flatMap { chain in
             accountIds.map { accountId in
                 let account = AccountStore.get(accountId: accountId)
                 return Row(
@@ -82,8 +92,12 @@ final class LedgerAddNetworksModel {
     }
 
     func markAdded(_ row: Row) {
-        guard let index = rows.firstIndex(where: { $0.id == row.id }) else { return }
-        rows[index].isAdded = true
+        guard let index = allRows.firstIndex(where: { $0.id == row.id }) else { return }
+        allRows[index].isAdded = true
+    }
+
+    func updateAvailableChains() {
+        availableChains = ApiChain.availableLedgerChains
     }
 }
 

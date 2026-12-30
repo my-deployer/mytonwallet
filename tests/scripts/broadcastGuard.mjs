@@ -17,6 +17,7 @@ import { checkDappAnswer, renderDappPage } from './dappPage.mjs';
 import {
   buildEvmChainKey, getPassEvmPolicy, readEvmAddress, readEvmSpend,
 } from './evmPass.mjs';
+import { TEST_PAGE_END } from './testPageEnd.mjs';
 import { renderLinkPage } from './linkPage.mjs';
 import {
   acceptWebSocket, createTransportFixtureRewriter, getIsTransportUpgrade, isValidTransportFixture, relayTransportSocket,
@@ -28,6 +29,8 @@ import {
 
 const HOST = '127.0.0.1';
 const CONTROL_PORT = 8790;
+// Moves every port of a guard started from the command line, for a second guard on one machine
+const PORT_OFFSET = Number(process.env.BROADCAST_GUARD_PORT_OFFSET || 0);
 const ZERO_DIGEST = `0x${'0'.repeat(64)}`;
 // The app also reports sessions and install attribution to this backend, so a test run must never reach production
 const DEFAULT_BACKEND_URL = 'https://api-beta.mytonwallet.org';
@@ -91,16 +94,17 @@ const BACKEND_POST_READS = new RegExp('^/(?:' + [
   'perps/(?:activities|enrichActivities|assets?|asset/chart|positions|position/open|(?:[\\w-]+/)*(?:build|estimate))',
   'prices/[\\w:-]+(?:/[\\w:-]+)*',
   'staking/[\\w:-]+(?:/[\\w:-]+)*',
-  'swap/(?:assets|pairs|estimate|route/estimate|buildTransaction|cex/validate-address|history/[\\w:-]+(?:/[\\w:-]+)*|layerzero/[\\w:-]+/[\\w:-]+/refresh)',
+  'swap/(?:assets|pairs|estimate(?:/start)?|route/estimate|buildTransaction|cex/validate-address|history/[\\w:-]+(?:/[\\w:-]+)*|layerzero/[\\w:-]+/[\\w:-]+/refresh)',
   'v2/perps/position/estimate',
 ].join('|') + ')$');
-// Of those reads, the ones the backend keeps as real users' data: install attribution, push subscriptions and NFT
-// reports. `shouldRefuseBackendWrites` refuses them too, so a run against production adds none of them
-const BACKEND_KEPT_POSTS = /^\/(?:attribution\/[\w-]+|notifications\/[\w/-]+|nfts\/report)$/;
+// Of those reads, the ones the backend keeps as real users' data: install attribution, push subscriptions, NFT
+// reports and openings of Trade. `shouldRefuseBackendWrites` refuses them too, so a run against production adds none
+const BACKEND_KEPT_POSTS = /^\/(?:attribution\/[\w-]+|notifications\/[\w/-]+|nfts\/report|swap\/estimate\/start)$/;
 // The backend opens a real order at the exchange for the build of a CEX swap, so only the build of a DEX quote is a read
 const SWAP_BUILD_PATH = /^\/swap\/buildTransaction$/;
-// The app asks for the recap by itself and repeats a refused request, so it is refused without a record
-const YEAR_RECAP_PATH = /^\/year-recap\/\d+$/;
+// The app asks for the recap and reports its wallets by itself and repeats a refused request, so these are refused
+// without a record
+const UNPROMPTED_POSTS = /^\/(?:year-recap\/\d+|analytics\/wallet-events)$/;
 // The Hyperliquid socket also takes signed `post` actions, which place orders, so only these pass
 const HYPERLIQUID_SOCKET_METHODS = new Set(['subscribe', 'unsubscribe', 'ping']);
 const HYPERLIQUID_SOCKET_PATH = /^\/ws\/?(?:\?|$)/;
@@ -167,7 +171,7 @@ const REPLACED_CORS_HEADERS = new Set(['access-control-allow-origin', 'access-co
 const EMULATION_PATH = '/api/emulate/v1/emulateTrace';
 const BACKEND_CONFIG_PATH = /^\/utils\/get-config$/i;
 // Features the backend turns on by name; their cases run whether or not it has done so
-const CLIENT_FEATURES = ['ledgerChains', 'mobileStoreLinks'];
+const CLIENT_FEATURES = ['dappShortcuts', 'ledgerChains', 'mobileStoreLinks'];
 // The backend closes swaps by region through these flags; Android reads `isLimited`, iOS the pair.
 // An iOS build that is sent `restrictedFeatures` reads that list instead of both flags.
 const openFeatures = (config) => ({
@@ -196,8 +200,8 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href && process.argv.incl
   console.log(getEnvLines(DEFAULT_UPSTREAMS).join('\n'));
 } else if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const guard = await startBroadcastGuard({
-    upstreams: DEFAULT_UPSTREAMS,
-    controlPort: CONTROL_PORT,
+    upstreams: DEFAULT_UPSTREAMS.map((upstream) => ({ ...upstream, port: upstream.port + PORT_OFFSET })),
+    controlPort: CONTROL_PORT + PORT_OFFSET,
     logPath: process.env.BROADCAST_GUARD_LOG,
     transportLogPath: process.env.BROADCAST_GUARD_TRANSPORT_LOG,
     tonEmulatorUrl: DEFAULT_UPSTREAMS[0].target,
@@ -471,7 +475,7 @@ export async function startBroadcastGuard({
       const getSocketFixtures = () => fixtures.filter((fixture) => fixture.scope === undefined || fixture.scope === scope);
       const logSocket = logTransport.openSocket({ url: req.url, scope });
       const rewriter = createTransportFixtureRewriter(getSocketFixtures, () => {
-        transport.subscribedAtByScope.set(scope, Date.now());
+        transport.subscribedAtByScope.set(scope, performance.now());
       });
       const closeSocket = relayTransportSocket(req, socket, head, {
         target: upstream.target,
@@ -506,7 +510,7 @@ export async function startBroadcastGuard({
       await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
       throw new Error(`Base fixture ${name}: ${loaded.error ?? 'an invalid fixture'}`);
     }
-    fixtures.push(...loaded.added.map((fixture) => ({ ...fixture, matched: 0, isBase: true, addedAt: Date.now() })));
+    fixtures.push(...loaded.added.map((fixture) => ({ ...fixture, matched: 0, isBase: true, addedAt: performance.now() })));
   }
   const control = await listen(controlPort, (req, res) => {
     handleControlRequest(req, res, broadcasts, proxiedCounts, {
@@ -723,7 +727,7 @@ async function handleProxyRequest(upstream, req, res, {
       const details = blocked
         ? { isGasless: true, isBlocked: true, path: url.pathname }
         : { isBlocked: true, method: req.method, path: url.pathname };
-      if (fixture || !YEAR_RECAP_PATH.test(sendPath)) {
+      if (fixture || !UNPROMPTED_POSTS.test(sendPath)) {
         record({
           chain: blocked ? blocked.chain : upstream.chain,
           hash: undefined,
@@ -1120,8 +1124,10 @@ function renderBroadcastsPage(broadcasts, proxiedCounts) {
   return `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Broadcast guard</title>
 <style>body{font:14px system-ui;margin:16px}td,th{border-bottom:1px solid #ddd;padding:6px;text-align:left;vertical-align:top}
 small{color:#555;font-family:monospace}</style>
+<body hidden>
 <h2>Intercepted broadcasts</h2><p>Nothing here reached the chain. Proxied requests: ${escapeHtml(JSON.stringify(proxiedCounts))}</p>
-<table><tr><th>Time</th><th>Chain</th><th>Transfers</th><th>Emulation (signature checked)</th></tr>${rows}</table>`;
+<table><tr><th>Time</th><th>Chain</th><th>Transfers</th><th>Emulation (signature checked)</th></tr>${rows}</table>
+${TEST_PAGE_END}`;
 }
 
 function describeEmulation(emulation) {
@@ -1464,7 +1470,7 @@ async function handleControlRequest(req, res, broadcasts, proxiedCounts, {
 
   if (url.pathname === '/link-page') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    res.end(renderLinkPage(url.searchParams.get('href') ?? '', url.searchParams.get('open')));
+    res.end(renderLinkPage(url.searchParams.get('href') ?? '', url.searchParams.get('open'), url.searchParams.get('title')));
     return;
   }
 
@@ -2019,7 +2025,7 @@ async function handleFixturesRequest(
     if (req.method === 'PUT') removeCaseFixtures(fixtures, reserveKeyRecords, scope);
     added.forEach(({ body }) => fillHyperliquidConnectionId(body));
     // Each one counts from zero, whatever count it was sent with
-    fixtures.push(...added.map((fixture) => ({ ...fixture, scope, matched: 0, addedAt: Date.now() })));
+    fixtures.push(...added.map((fixture) => ({ ...fixture, scope, matched: 0, addedAt: performance.now() })));
   }
 
   // Cases check that each of their own fixtures answered, which a base one may not have done yet. An app that has

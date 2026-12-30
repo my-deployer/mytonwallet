@@ -536,6 +536,7 @@ function transformTransfer(address: string, tx: SolanaParsedTransaction, comment
     toAddress: transfer.toUserAccount ?? '',
     amount: BigInt(transfer.rawTokenAmount),
     tokenId: buildTokenId('solana', transfer.mint),
+    type: transfer.toUserAccount || transfer.toTokenAccount ? undefined : 'burn',
   });
 }
 

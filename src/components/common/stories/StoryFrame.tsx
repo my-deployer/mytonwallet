@@ -28,8 +28,8 @@ function StoryFrame<T>({
   player, labelId, children, renderCopy, controls,
 }: OwnProps<T>) {
   const {
-    isOpen, shouldRender, index, pageKey, pageCount, pageDuration, isPaused, copyState, leavingCopies, isCopyEntering,
-    rootRef, cardRef, backdropRef, tapHandlers, handleCopyLeft, handleProgressEnd, onClose,
+    isOpen, shouldRender, isReady, index, pageKey, pageCount, pageDuration, isPaused, copyState, leavingCopies,
+    isCopyEntering, rootRef, cardRef, backdropRef, tapHandlers, handleCopyLeft, handleProgressEnd, onClose,
   } = player;
   const lang = useLang();
 
@@ -82,7 +82,7 @@ function StoryFrame<T>({
 
   return (
     <Portal>
-      <div ref={rootRef} className={buildClassName(styles.root, !isOpen && styles.closing)}>
+      <div ref={rootRef} className={buildClassName(styles.root, !isReady && styles.waiting, !isOpen && styles.closing)}>
         <div ref={backdropRef} className={styles.backdrop} onClick={onClose} />
         <div
           ref={cardRef}

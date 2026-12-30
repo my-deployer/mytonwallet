@@ -51,6 +51,17 @@ struct WalletCoreAddressQuerySourceTests {
     }
 
     @Test
+    func `an ENS domain is checked on Ethereum alone`() async throws {
+        let network = Network(wallets: { _ in .init(resolvedAddress: Self.evmAddress) }, token: { _ in nil })
+        let source = makeSource(network: network, chains: [.ton, .ethereum, .base, .solana])
+        let document = try #require(await collect(source, "Vitalik.ETH").last?.snapshot.documents.first)
+
+        #expect(await network.walletRequests == ["vitalik.eth"])
+        #expect(document.attributeValue(for: WalletCoreSearchAttributeKey.compatibleChains) == "ethereum")
+        #expect(document.attributeValue(for: WalletCoreSearchAttributeKey.domain) == "vitalik.eth")
+    }
+
+    @Test
     func `an address is checked on chains the current wallet lacks`() async throws {
         let source = makeSource(network: Network(wallets: { .init(resolvedAddress: $0) }), chains: [.ton, .ethereum], tokenChains: [.ton])
 

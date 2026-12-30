@@ -20,14 +20,6 @@ struct TokenHeaderChangeTests {
         #expect(formatted.accessibilityLabel == lang("Daily P&L") + ": " + expectedPercent)
     }
 
-    @Test
-    func `exact zero has no sign or monetary change`() {
-        let formatted = formatTokenHeaderChange(BaseCurrencyAmount(0, .USD), percent: 0)
-
-        #expect(formatted.text == "0.0%")
-        #expect(formatted.accessibilityLabel == lang("Daily P&L") + ": 0.0%")
-    }
-
     @Test(arguments: [
         (MBaseCurrency.USD, 1, "$0.000001"),
         (.BTC, 1, "0.00000001 BTC"),
@@ -47,6 +39,23 @@ struct TokenHeaderChangeTests {
         #expect(formatted.accessibilityLabel == lang("Daily P&L") + ": \(signedAmount), \(signedPercent)")
     }
 
+    // $4 791.44 down 0.002% is $0.096 down, and 0.0999% of it is $4.79
+    @Test(arguments: [(-0.096, -0.00002), (0.096, 0.00002), (-4.79, -0.000999), (4.79, 0.000999), (0, 0)])
+    func `daily change under 0.1% shows the value alone`(changeAndPercent: (Double, Double)) throws {
+        let (change, percent) = changeAndPercent
+        let rendered = try renderEquivalent(change: .fromDouble(change, .USD), percent: percent)
+
+        #expect(rendered == (try renderEquivalent(change: nil, percent: nil)))
+    }
+
+    @Test(arguments: [(-4.79, -0.001), (4.79, 0.001)])
+    func `daily change of 0.1% shows as a rise or a drop`(changeAndPercent: (Double, Double)) throws {
+        let (change, percent) = changeAndPercent
+        let rendered = try renderEquivalent(change: .fromDouble(change, .USD), percent: percent)
+
+        #expect(rendered != (try renderEquivalent(change: nil, percent: nil)))
+    }
+
     @Test(arguments: [ColorScheme.light, .dark])
     func `render zero and nonzero daily changes`(colorScheme: ColorScheme) throws {
         _ = WalletResourcesBundle.bundle.load()
@@ -64,6 +73,20 @@ struct TokenHeaderChangeTests {
         renderer.scale = 3
         let image = try #require(renderer.uiImage?.pngData())
         Attachment.record(image, named: "token-header-change-\(colorScheme).png")
+    }
+
+    private func renderEquivalent(change: BaseCurrencyAmount?, percent: Double?) throws -> Data {
+        _ = WalletResourcesBundle.bundle.load()
+        let renderer = ImageRenderer(content: TokenHeaderEquivalentView(
+            amount: .fromDouble(4_791.44, .USD),
+            change: change,
+            percent: percent,
+            expansionProgress: 1
+        )
+        .frame(width: 300, height: 30)
+        .environment(\.colorScheme, .light))
+        renderer.scale = 2
+        return try #require(renderer.uiImage?.pngData())
     }
 
     private func renderRow(title: String, change: BaseCurrencyAmount, percent: Double) -> some View {

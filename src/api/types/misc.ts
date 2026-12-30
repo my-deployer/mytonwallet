@@ -62,6 +62,8 @@ export interface ApiInitArgs {
    * Without it the transport is off. `setIsTransportEnabled` changes it later; the backend config does not by itself.
    */
   isTransportEnabled?: boolean;
+  /** The extension worker outlives its windows, so a starting window replaces the focus state of the previous one */
+  isAppFocused?: boolean;
 }
 
 export interface ApiToken {
@@ -477,8 +479,13 @@ export interface ApiDappTransfer extends ApiTransferToSign {
   isDangerous: boolean;
   /** What makes a dangerous transfer dangerous, the heading of its warning */
   dangerTitle?: ApiDappTransferDangerTitle;
+  /** The top-up of the TON two-factor protection that the wallet adds to the request, which the dApp did not ask for */
+  isMfaRefill?: true;
   normalizedAddress: string;
-  /** The transfer address to show in the UI */
+  /**
+   * The address to show as the transfer's recipient: the recipient of a token transfer the SDK vouches for, or else
+   * `toAddress`
+   */
   displayedToAddress: string;
   networkFee: bigint;
 }

@@ -34,6 +34,7 @@ import Fee from '../ui/Fee';
 import IconWithTooltip from '../ui/IconWithTooltip';
 import InteractiveTextField from '../ui/InteractiveTextField';
 import ModalHeader from '../ui/ModalHeader';
+import WarningMessage from '../ui/WarningMessage';
 import TransferConfirmationHeader from './TransferConfirmationHeader';
 
 import modalStyles from '../ui/Modal.module.scss';
@@ -71,6 +72,7 @@ function TransferConfirm({
     amount,
     toAddress,
     resolvedAddress,
+    domainAddressChain,
     comment,
     shouldEncrypt,
     promiseId,
@@ -243,6 +245,15 @@ function TransferConfirm({
               className={styles.addressWidget}
               forceFullAddress
             />
+            {domainAddressChain && (
+              <WarningMessage className={styles.addressWidget}>
+                {lang('$domain_other_chain_address_warning', {
+                  domain: toAddressName!,
+                  chain: getChainTitle(chain),
+                  address_chain: getChainTitle(domainAddressChain),
+                })}
+              </WarningMessage>
+            )}
           </>
         )}
         {renderAmountWithFee()}

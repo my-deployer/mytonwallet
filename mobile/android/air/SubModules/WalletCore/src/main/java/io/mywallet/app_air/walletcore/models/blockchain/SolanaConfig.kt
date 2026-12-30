@@ -67,8 +67,6 @@ object SolanaConfig : MBlockchainConfig {
     override fun isValidAddress(address: String): Boolean =
         Regex("""^(?:[1-9A-HJ-NP-Za-km-z]{43,44}|1[1-9A-HJ-NP-Za-km-z]{31,41})$""").matches(address)
 
-    override fun isValidDNS(address: String): Boolean = false
-
     override fun idToTxHash(id: String?): String? = id?.substringBefore(":")
 
     override fun transactionExplorers() = listOf(MBlockchainExplorer.SOLSCAN)

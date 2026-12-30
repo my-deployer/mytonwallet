@@ -417,9 +417,11 @@ Minimum Received: الحد الأدنى المستلم
 Slippage: الانزلاق
 $swap_from_to: قم بتبديل %from% %icon% %to%
 The exchange rate is below market value!: سعر الصرف %value% أقل من القيمة السوقية!
+The exchange rate is above market value!: سعر الصرف %value% أعلى من القيمة السوقية!
 Invalid Pair: التبديل غير متاح
 Unsupported Pair: زوج غير مدعوم
 We do not recommend to perform an exchange, try to specify a lower amount.: لا ننصح بإجراء عملية تبادل، حاول تحديد مبلغ أقل.
+The price of one of the tokens may be wrong. Make sure that both tokens are genuine.: قد يكون سعر أحد التوكنين غير صحيح. تأكد من أن كلا التوكنين أصليان.
 $swap_minimum_received_tooltip1: هذا هو أقل قدر من الرموز الجديدة التي ستحصل عليها من هذه المبادلة، مع الأخذ في الاعتبار ظروف السوق الحالية، وتحمل الانزلاق، والتأثير المحتمل على السعر.
 $swap_minimum_received_tooltip2: إنه الحد الأدنى المتوقع، ولكن إذا تغيرت الظروف كثيرًا أثناء معالجة المبادلة الخاصة بك، فقد يكون المبلغ النهائي أقل.
 $swap_price_impact_tooltip1: يوضح هذا مقدار تأثير تجارتك على سعر التوكن.
@@ -2946,6 +2948,7 @@ Open Saved Wallets: افتح المحافظ المحفوظة
 $agent_snow_start: "لتتساقط الثلوج"
 $agent_snow_stop: "أوقف الثلج"
 $swap_safety_check_failed: "تم حظر المبادلة لأسباب أمنية. لم يتم إرسال أي أموال."
+$domain_other_chain_address_warning: "لا يملك %domain% عنوانًا على %chain%، لذلك يُستخدم عنوانه على %address_chain%. تأكد من أن المستلم يمكنه الوصول إليه على هذه الشبكة."
 $year_recap_banner_title: "حصادك لعام %year%"
 $year_recap_banner_text: "مبادلاتك وتحويلاتك وأرباح التخزين والمزيد."
 $year_recap_banner_button: "شاهد"
@@ -3009,3 +3012,6 @@ $wallet_selection_unavailable: "تعذّر معرفة المحفظة التي ك
 "$perps_risk_disclosure_consent": "بالمتابعة، فإنك تقبل هذه المخاطر، وتوافق على %terms% الخاصة بنا، وتؤكد أنك لست شخصًا أمريكيًا ولست موجودًا في الولايات المتحدة أو في منطقة محظورة أخرى."
 "$perps_risk_disclosure_terms": "شروط\u00A0الاستخدام"
 Agree and Continue: الموافقة والمتابعة
+Step %number%: الخطوة %number%
+Starts after step %number%: تبدأ بعد الخطوة %number%
+$swap_route_step_note: "ستظهر المبالغ الدقيقة والرسوم وروابط المعاملات عند بدء الخطوة."

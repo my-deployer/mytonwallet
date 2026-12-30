@@ -35,7 +35,7 @@ final class WalletSearchProvider: SearchProvider {
         
         // Ask API for well-known address
         var walletSection: SearchResultSection?
-        let compatibleChains = ApiChain.allCases.filter { $0.isValidAddressOrDomain(queryText) }
+        let compatibleChains = ApiChain.lookupChains(for: queryText)
         for chain in compatibleChains {
             let info = try await Api.getAddressInfo(chain: chain, network: network, address: queryText)
             try Task.checkCancellation()

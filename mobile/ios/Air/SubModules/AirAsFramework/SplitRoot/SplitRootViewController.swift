@@ -40,6 +40,10 @@ final class SplitRootViewController: UISplitViewController, VisibleContentProvid
     var currentTabId: AppTabId { selectedTab }
     override var childForStatusBarStyle: UIViewController? { currentNavigationController }
 
+    var stackTransitionCoordinator: (any UIViewControllerTransitionCoordinator)? {
+        navControllersByTabId.values.lazy.compactMap(\.stackTransitionCoordinator).first
+    }
+
     func takeNavigationStack(for id: AppTabId, keepingRoot: Bool) -> [UIViewController]? {
         guard let navigationController = navControllersByTabId[id] else { return nil }
         if navigationController.viewControllers.isEmpty,

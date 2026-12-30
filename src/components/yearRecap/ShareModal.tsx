@@ -72,9 +72,11 @@ function ShareModal({
     if (index >= picturePages.length) return;
 
     try {
-      const blob = await drawRecapPicture(picturePages[index], studio, fonts, Boolean(lang.isRtl));
+      const blob = await drawRecapPicture(
+        picturePages[index], studio, fonts, Boolean(lang.isRtl), () => lifetime.isOver,
+      );
       // The window can be gone by now, and nothing would release the address of a picture made after that
-      if (lifetime.isOver) return;
+      if (!blob || lifetime.isOver) return;
 
       const file = new File([blob], `year-recap-${year}-${index + 1}.jpg`, { type: blob.type });
       setPictures([...pictures, { file, url: URL.createObjectURL(file) }]);

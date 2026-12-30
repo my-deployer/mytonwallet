@@ -1,7 +1,7 @@
 import type { ApiBaseCurrency, ApiCurrencyRates, ApiStakingState } from '../../api/types';
 import type { AccountSettings, GlobalState } from '../types';
 
-import { TONCOIN } from '../../config';
+import { TONCOIN, WHOLE_PART_DELIMITER } from '../../config';
 import { INITIAL_STATE } from '../initialState';
 import { selectMultipleAccountsBalances } from './balances';
 
@@ -28,7 +28,12 @@ function buildByAccountId(tonByAccount: Record<string, bigint>) {
   return byAccountId as GlobalState['byAccountId'];
 }
 
-function select(accountIds: string[], byAccountId: GlobalState['byAccountId']) {
+function select(
+  accountIds: string[],
+  byAccountId: GlobalState['byAccountId'],
+  currentAccountId?: string,
+  currentAccountPerpsEquity?: string,
+) {
   return selectMultipleAccountsBalances(
     accountIds,
     byAccountId,
@@ -37,6 +42,8 @@ function select(accountIds: string[], byAccountId: GlobalState['byAccountId']) {
     STAKING_STATES,
     BASE_CURRENCY,
     CURRENCY_RATES,
+    currentAccountId,
+    currentAccountPerpsEquity,
   );
 }
 
@@ -75,5 +82,14 @@ describe('selectMultipleAccountsBalances', () => {
     expect(second.balancesByAccountId[ACCOUNT_B]).toBe(first.balancesByAccountId[ACCOUNT_B]);
     expect(second.balancesByAccountId[ACCOUNT_A]).not.toBe(first.balancesByAccountId[ACCOUNT_A]);
     expect(second.balancesByAccountId[ACCOUNT_A].value).toBe('15');
+  });
+
+  it('counts the open Futures positions in the current account\'s balance alone', () => {
+    const byAccountId = buildByAccountId({ [ACCOUNT_A]: ONE_TON, [ACCOUNT_B]: 2n * ONE_TON });
+    const { balancesByAccountId, totalBalance } = select([ACCOUNT_A, ACCOUNT_B], byAccountId, ACCOUNT_A, '1234567');
+
+    expect(balancesByAccountId[ACCOUNT_A].value).toBe('1234572');
+    expect(balancesByAccountId[ACCOUNT_B].value).toBe('10');
+    expect(totalBalance).toBe(`$1${WHOLE_PART_DELIMITER}234${WHOLE_PART_DELIMITER}582`);
   });
 });

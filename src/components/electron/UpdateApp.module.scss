@@ -1,11 +1,13 @@
+@use "../../styles/mixins";
+
 .container {
   cursor: var(--custom-cursor, pointer);
 
   position: absolute;
   inset-inline-end: 100%;
 
-  display: flex;
-  align-items: center;
+  display: grid;
+  place-items: center;
 
   min-width: 0;
   height: 1.75rem;
@@ -20,10 +22,9 @@
 
   background-color: var(--color-green-button-background);
 
-  /* stylelint-disable-next-line plugin/no-low-performance-animation-properties */
-  transition: opacity 400ms, background-color 150ms;
-
   -webkit-app-region: no-drag;
+
+  @include mixins.transition("opacity 400ms, background-color 150ms");
 
   &:hover {
     background-color: var(--color-green-button-background-hover);
@@ -70,10 +71,32 @@
 .spinner {
   --spinner-size: 0.875rem;
 
+  width: var(--spinner-size);
   margin-inline-end: 0.3125rem;
   color: var(--color-accent-button-text);
 }
 
 .text {
+  display: flex;
+  grid-area: 1 / 1;
+  align-items: center;
   white-space: nowrap;
+
+  @media (prefers-reduced-motion: no-preference) {
+    @include mixins.transition(opacity 150ms ease);
+  }
+
+  &[aria-hidden="true"] {
+    opacity: 0;
+  }
+}
+
+.spinner :global(.icon-spinner) {
+  :global(html.animation-level-0) & {
+    animation: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
 }

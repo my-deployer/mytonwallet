@@ -21,3 +21,8 @@ function roundSlippage(value: number) {
 export function isSlippageValid(value?: number): value is number {
   return value !== undefined && value >= MIN_SLIPPAGE_VALUE && value <= MAX_SLIPPAGE_VALUE;
 }
+
+/** Whether a swap may be built with it. A hop of a route may have less left than the settings offer */
+export function isBuildSlippageValid(value?: number): value is number {
+  return value !== undefined && value > 0 && value <= MAX_SLIPPAGE_VALUE;
+}

@@ -297,6 +297,9 @@ class MainWindow :
     // A config turns in-app support on or off, and with it what a shake can report
     override fun onWalletEvent(walletEvent: WalletEvent) {
         if (walletEvent == WalletEvent.ConfigReceived) ShakeDetector.refresh()
+        if (walletEvent == WalletEvent.NetworkConnected && WalletCore.isBridgeReady) {
+            AirPushNotifications.syncPreferencesIfNeeded()
+        }
     }
 
     private fun isShakeHandled(action: MShakeAction) = when (action) {
@@ -308,7 +311,10 @@ class MainWindow :
     override fun onResume() {
         AutoLockHelper.appResumed()
         super.onResume()
-        if (WGlobalStorage.isInitialized) AirPushNotifications.refreshNewsSubscription()
+        if (WGlobalStorage.isInitialized) {
+            AirPushNotifications.refreshNewsSubscription()
+            if (WalletCore.isBridgeReady) AirPushNotifications.syncPreferencesIfNeeded()
+        }
         ShakeDetector.onAppResume()
     }
 

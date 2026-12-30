@@ -12,7 +12,9 @@ import type {
 import { ApiCommonError } from '../../types';
 
 import { DEFAULT_NOMINATORS_STAKING_STATE, MYCOIN_MAINNET, MYCOIN_STAKING_POOL } from '../../../config';
+import { makeMockTransactionActivity } from '../../../../tests/mocks';
 import { fetchStoredWallet, updateStoredWallet } from '../../common/accounts';
+import { sentActivities } from '../../common/activities/activityEvents';
 import { getAccountCache } from '../../common/cache';
 import { MINUTE } from '../../constants';
 import { setIsBackendTransportEnabled } from '../../transport/config';
@@ -320,6 +322,23 @@ describe('TON polling under the backend transport', () => {
     subscription.destroy();
 
     expect(mockSocket.request.mock.calls).toEqual([['refreshWallet', { accountId: ACCOUNT_ID, chain: 'ton' }]]);
+  });
+
+  it('asks the backend to read the wallet again while a transaction sent from it stays unconfirmed', async () => {
+    const subscription = getBackendTransportSdk('mainnet').subscribe(
+      { accountId: ACCOUNT_ID, wallets: [{ chain: 'ton', address: ADDRESS }], isActive: true },
+    );
+    start();
+    sentActivities.runCallbacks(ACCOUNT_ID, [
+      makeMockTransactionActivity({ tokenId: 'ton:native', externalMsgHashNorm: 'sent', status: 'pendingTrusted' }),
+    ]);
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(mockSocket.request.mock.calls).toEqual([['refreshWallet', { accountId: ACCOUNT_ID, chain: 'ton' }]]);
+
+    stop!();
+    await jest.advanceTimersByTimeAsync(10 * MINUTE);
+    subscription.destroy();
+    expect(mockSocket.request).toHaveBeenCalledTimes(1);
   });
 
   it('shows the vestings the backend sends for the wallet', () => {

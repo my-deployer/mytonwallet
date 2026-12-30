@@ -73,7 +73,7 @@ class EVMChainSdk<T extends EVMChain> implements ChainSdk<T> {
   getDefaultDerivation = () => ({ path: EVM_DERIVATION_PATHS.default, index: 0, label: 'default' });
   getWalletFromBip39Seed = this.#bindChain(getWalletFromBip39Seed);
   getWalletFromPrivateKey = getWalletFromPrivateKey;
-  getWalletFromAddress = getWalletFromAddress;
+  getWalletFromAddress = this.#bindChain(getWalletFromAddress);
 
   getWalletBalance = this.#bindChain(getWalletBalance);
   getWalletAssets = this.#bindChain(fetchAccountBalances);

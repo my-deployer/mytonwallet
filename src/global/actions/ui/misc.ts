@@ -17,6 +17,7 @@ import {
   DEBUG,
 } from '../../../config';
 import { parseNotificationTxId } from '../../../util/activities';
+import { fetchAppBuildInfo } from '../../../util/appBuildInfo';
 import { getDoesUsePinPad } from '../../../util/biometrics';
 import {
   openDeeplinkOrUrl,
@@ -88,7 +89,6 @@ import { switchAccount } from '../api/auth';
 import { closeModal } from '../../../components/ui/Modal';
 
 const APP_VERSION_URL = 'version.txt';
-const APP_BUILD_INFO_URL = 'build.txt';
 // A chain can take seconds to report a sent transaction, so its activity is looked for during 30 seconds
 const SENT_ACTIVITY_CHECK_INTERVAL = 500;
 const SENT_ACTIVITY_CHECK_ATTEMPTS = 60;
@@ -641,8 +641,7 @@ addActionHandler('checkAppVersion', (global) => {
 addActionHandler('checkAppBuild', (global) => {
   if (global.appReloadReason === 'buildOutdated' || appBuildCheck) return;
 
-  appBuildCheck = fetch(`${APP_BUILD_INFO_URL}?${Date.now()}`)
-    .then((response) => response.text())
+  appBuildCheck = fetchAppBuildInfo()
     .then((buildInfo) => {
       const appReloadReason = getAppReloadReason(buildInfo, APP_COMMIT_HASH);
       if (!appReloadReason) return;

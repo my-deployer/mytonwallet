@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
+import androidx.core.view.children
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import io.mywallet.app_air.uicomponents.extensions.dp
@@ -45,6 +46,7 @@ class MarketMoversSectionCell(
     private val recyclerView = RecyclerView(context).apply {
         layoutManager = LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false)
         isHorizontalScrollBarEnabled = false
+        itemAnimator = null
         clipToPadding = false
         setPaddingLocalized(16.dp, if (showsHeader) 4.dp else 16.dp, 16.dp, 16.dp)
         addItemDecoration(object : RecyclerView.ItemDecoration() {
@@ -75,6 +77,14 @@ class MarketMoversSectionCell(
     }
     private val itemsAdapter = object : RecyclerView.Adapter<MarketMoverHolder>() {
         var tokens = emptyList<MarketToken>()
+        private val itemIds = HashMap<String, Long>()
+
+        init {
+            setHasStableIds(true)
+        }
+
+        override fun getItemId(position: Int): Long =
+            itemIds.getOrPut(tokens[position].id) { itemIds.size.toLong() }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): MarketMoverHolder {
             val item = MarketMoverItemView(context, onTokenTap).apply {
@@ -199,13 +209,19 @@ class MarketGridSectionCell(
     private fun rebuildGrid(availableWidth: Int) {
         val section = marketSection ?: return
         val tokens = section.tokens
-        gridView.removeAllViews()
         configuredColumnCount = calculateNoOfColumns(availableWidth, tokens.size)
         gridView.columnCount = configuredColumnCount
         val visibleTokens = tokens.take(visibleCount(section, configuredColumnCount))
         configureHeader(section)
-        visibleTokens.forEach { token ->
-            gridView.addView(MarketGridItemView(context, onTokenTap).apply { configure(token) })
+        val items = gridView.children.filterIsInstance<MarketGridItemView>().toList()
+        // A price update keeps the items, as a removed one loses the tap in progress
+        if (items.map { it.tokenId } == visibleTokens.map { it.id }) {
+            items.forEachIndexed { index, item -> item.configure(visibleTokens[index]) }
+        } else {
+            gridView.removeAllViews()
+            visibleTokens.forEach { token ->
+                gridView.addView(MarketGridItemView(context, onTokenTap).apply { configure(token) })
+            }
         }
         gridNeedsRebuild = false
     }
@@ -327,8 +343,21 @@ class MarketRowsSectionCell(
         setPadding(0, 0, 0, bottomSpacing.dp)
         marketSection = section
         headerView.configure(section.title, section.showsSeeAll)
-        rowsView.removeAllViews()
         val visibleTokens = section.visibleTokens
+        val rows = rowsView.children.filterIsInstance<MarketTokenRowView>().toList()
+        // A price update keeps the rows, as a removed one loses the tap in progress
+        if (rows.map { it.tokenId } == visibleTokens.map { it.id }) {
+            rows.forEachIndexed { index, row ->
+                row.configure(visibleTokens[index], isLastInSection = index == rows.lastIndex)
+            }
+        } else {
+            rebuildRows(visibleTokens)
+        }
+        updateTheme()
+    }
+
+    private fun rebuildRows(visibleTokens: List<MarketToken>) {
+        rowsView.removeAllViews()
         visibleTokens.forEachIndexed { index, token ->
             val isLastInSection = index == visibleTokens.lastIndex
             rowsView.addView(
@@ -349,7 +378,6 @@ class MarketRowsSectionCell(
                 )
             }
         }
-        updateTheme()
     }
 
     override fun updateTheme() {

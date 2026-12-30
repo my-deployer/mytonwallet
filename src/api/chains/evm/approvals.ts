@@ -22,6 +22,7 @@ import { getTokenById } from '../../common/tokens';
 import { normalizeAddress } from './address';
 import { fetchPrivateKeyString, getSignerFromPrivateKey } from './auth';
 import {
+  EIP7702_DELEGATION_PREFIX,
   EVM_DALEGATOR_ADDRESSES,
   EVM_MAX_TRANSFER_FEE_MULTIPLIER,
   getEvmApiUrl,
@@ -41,7 +42,6 @@ const PERMIT2_ALLOWANCE_ABI = [
 const erc20ApproveInterface = new Interface(ERC20_APPROVE_ABI);
 const permit2AllowanceInterface = new Interface(PERMIT2_ALLOWANCE_ABI);
 
-const EIP7702_DELEGATION_PREFIX = '0xef0100';
 const PERMIT2_PERMIT_TOPIC = id('Permit(address,address,address,uint160,uint48,uint48)');
 const PERMIT2_APPROVAL_TOPIC = id('Approval(address,address,address,uint160,uint48)');
 const ERC20_METADATA_ABI = [

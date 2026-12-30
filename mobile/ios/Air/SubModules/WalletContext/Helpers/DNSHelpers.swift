@@ -14,6 +14,11 @@ private struct ZonesRegex {
     static let vip = try! NSRegularExpression(pattern: #"^(?<base>([\-\da-z]+\.){0,2}([\da-z]{1,24}))\.(ton\.vip|vip\.ton|vip)$"#, options: .caseInsensitive)
     static let grm = try! NSRegularExpression(pattern: #"^(?<base>([\-\da-z]+\.){0,2}([\da-z]{1,24}))\.grm$"#, options: .caseInsensitive)
 }
+// The characters that ENS names may have. The SDK applies the exact rules (ENSIP-15).
+private let ensRegex = try! NSRegularExpression(
+    pattern: #"^(?:[-_$\da-z\x{80}-\x{10ffff}]+\.)+eth$"#,
+    options: .caseInsensitive
+)
 private let regexes = [
     ZonesRegex.ton,
     ZonesRegex.t_me,
@@ -29,5 +34,10 @@ public class DNSHelpers {
             let range = NSRange(location: 0, length: value.utf16.count)
             return regex.firstMatch(in: value, options: [], range: range) != nil
         }
+    }
+
+    public static func isEnsDomain(_ value: String) -> Bool {
+        let range = NSRange(location: 0, length: value.utf16.count)
+        return ensRegex.firstMatch(in: value, options: [], range: range) != nil
     }
 }

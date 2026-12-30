@@ -268,6 +268,16 @@ struct SwapConfirmationTests {
     }
 
     @Test(arguments: [false, true])
+    func `an edit that keeps the request confirms the buy amount of its quote`(crosschain: Bool) async throws {
+        let harness = Harness(crosschain: crosschain)
+        try await harness.publishQuote()
+        let quoted = try #require(harness.model.makeConfirmationSnapshot()).confirmation
+
+        harness.model.input.buyingAmount = quoted.buying.amount * 2
+        #expect(harness.model.makeConfirmationSnapshot()?.confirmation == quoted)
+    }
+
+    @Test(arguments: [false, true])
     func `rate limited refresh keeps only a matching quote usable`(crosschain: Bool) async throws {
         let harness = Harness(crosschain: crosschain)
         let model = harness.model
@@ -343,12 +353,13 @@ struct SwapConfirmationTests {
         try await harness.publishRoute(impact: 20)
 
         #expect(model.quotedRoute == .cex)
-        #expect(model.displayImpactWarning == 20)
-        guard case .priceImpactWarning(let impact, .confirmSwap) = model.continueRoute() else {
+        #expect(model.displayImpactWarning?.gap == 20)
+        guard case .priceImpactWarning(let warning, .confirmSwap) = model.continueRoute() else {
             Issue.record("The route goes to its confirmation without the price impact warning")
             return
         }
-        #expect(impact == 20)
+        #expect(warning.gap == 20)
+        #expect(!warning.isAboveMarket)
     }
 
     @Test
@@ -362,6 +373,34 @@ struct SwapConfirmationTests {
             Issue.record("The route does not go straight to its confirmation")
             return
         }
+    }
+
+    @Test(arguments: [false, true])
+    func `a swap that sends from a multisig wallet cannot confirm`(crosschain: Bool) async throws {
+        let harness = Harness(crosschain: crosschain, multisigChain: .ton)
+        let model = harness.model
+        #expect(model.currentButtonState == .blocked(.multisig))
+        try await harness.publishQuote()
+
+        #expect(model.currentButtonState == .blocked(.multisig))
+        expectCannotConfirm(model)
+    }
+
+    @Test
+    func `a swap into a multisig wallet confirms`() async throws {
+        let harness = Harness(crosschain: true, multisigChain: .ethereum)
+        try await harness.publishQuote()
+
+        #expect(harness.model.makeConfirmationSnapshot() != nil)
+    }
+
+    @Test
+    func `a route whose later hop sends from a multisig wallet cannot confirm`() async throws {
+        let harness = Harness(crosschain: true, tokenOut: .ETH_USDT_MAINNET, multisigChain: .ethereum)
+        try await harness.publishRoute(impact: 1)
+
+        #expect(harness.model.currentButtonState == .blocked(.multisig))
+        expectCannotConfirm(harness.model)
     }
 
     @Test
@@ -395,7 +434,7 @@ private let rateLimitError = SdkError.apiReturnedError(error: "Requests limit ex
     let balances: AccountBalances
     let model: SwapModel
 
-    init(crosschain: Bool, defaultSellingAmount: MDouble? = 1, tokenOut: ApiToken? = nil) {
+    init(crosschain: Bool, defaultSellingAmount: MDouble? = 1, tokenOut: ApiToken? = nil, multisigChain: ApiChain? = nil) {
         self.crosschain = crosschain
         let accountId = "swapconfirmation\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))-mainnet"
         let store = _BalancesStore.liveValue
@@ -412,7 +451,10 @@ private let rateLimitError = SdkError.apiReturnedError(error: "Requests limit ex
                 defaultSellingAmount: defaultSellingAmount,
                 accountContext: AccountContext(source: .constant(MAccount(
                     id: accountId, title: nil, type: .mnemonic,
-                    byChain: [.ton: AccountChain(address: "ton-address"), .ethereum: AccountChain(address: "eth-address")]
+                    byChain: [
+                        .ton: AccountChain(address: "ton-address", isMultisig: multisigChain == .ton),
+                        .ethereum: AccountChain(address: "eth-address", isMultisig: multisigChain == .ethereum),
+                    ]
                 ))),
                 estimateLoader: { [probe] request, _ in try await probe.load(request) }
             )

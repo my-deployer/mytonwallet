@@ -23,6 +23,7 @@ import type {
   PerpsOperationReceipt,
   PerpsTradeState,
 } from '../types';
+import { AppState } from '../types';
 
 import { IS_PERPS_SUPPORTED } from '../../config';
 import { Big } from '../../lib/big.js';
@@ -52,8 +53,10 @@ import {
   selectCurrentAccountState,
   selectCurrentNetwork,
   selectIsCurrentAccountViewMode,
+  selectIsWalletOverviewShown,
   selectIsWalletTabActive,
   selectNetworkAccounts,
+  selectOpenSection,
 } from './accounts';
 import { resolveReplacedActivityId } from './activities';
 import { selectDeveloperSettingsOverrides } from './settings';
@@ -162,9 +165,13 @@ export function selectHasOtherPerpsAccount(global: GlobalState) {
   return selectHasOtherPerpsAccountMemoized(selectNetworkAccounts(global), selectCurrentAccountId(global));
 }
 
-/** The Wallet screen is on top, so its Open Positions block is visible */
+/**
+ * The Wallet screen is on top with no token opened from it, so its Open Positions block is visible. A token screen
+ * covers the block in portrait, and in landscape the overview that holds it stays mounted under the token screen.
+ */
 export function selectIsPerpsWalletBlockVisible(global: GlobalState) {
-  return selectCanReadPerps(global) && selectIsWalletTabActive(global);
+  return selectCanReadPerps(global) && selectIsWalletTabActive(global)
+    && !selectCurrentAccountState(global)?.currentTokenId;
 }
 
 export function selectPerpsPositionsTitle(global: GlobalState) {
@@ -177,6 +184,48 @@ export function selectCurrentAccountPerps(global: GlobalState) {
 
 export function selectAccountPerps(global: GlobalState, accountId: string) {
   return selectAccountState(global, accountId)?.perps;
+}
+
+/**
+ * The equity of the account's open Futures positions in dollars, which its total balance counts. Only the current
+ * account's positions are read again, so the cached ones of another account count once it is current again.
+ */
+export function selectAccountPerpsEquity(global: GlobalState, accountId: string) {
+  if (selectIsFuturesDisabled(global) || accountId !== selectCurrentAccountId(global)) return undefined;
+
+  return selectAccountPerps(global, accountId)?.snapshot?.totalEquity;
+}
+
+/**
+ * The positions block of the wallet's overview reads the current account's positions. Landscape mounts the overview
+ * only while it shows, so under a list the block may not exist to read them.
+ */
+export function selectIsPerpsWalletBlockReading(global: GlobalState) {
+  return selectIsPerpsWalletBlockVisible(global) && selectIsWalletOverviewShown(global);
+}
+
+/**
+ * The current account's positions are loaded once rather than polled. A load that misses some books keeps the last
+ * positions and clears the failure of the load before it, so such a load polls too. One load is enough to notice a
+ * position opened on another device, which then starts the polling.
+ */
+export function selectShouldLoadPerpsOnce(global: GlobalState) {
+  const { snapshot, isSnapshotLoadFailed } = selectCurrentAccountPerps(global) ?? {};
+
+  return !snapshot?.positions.length && !snapshot?.unavailableDexs.length && !isSnapshotLoadFailed;
+}
+
+/**
+ * How the app reads the current account's positions that its total balance counts, where neither the positions block
+ * of the wallet's overview nor Futures reads them. A wallet being added or imported shows no balance.
+ */
+export function selectTotalBalancePerpsReading(global: GlobalState): 'poll' | 'once' | undefined {
+  if (global.appState !== AppState.Main || !selectCanReadPerps(global) || selectIsPerpsWalletBlockReading(global)
+    || selectOpenSection(global) === 'futures') {
+    return undefined;
+  }
+
+  return selectShouldLoadPerpsOnce(global) ? 'once' : 'poll';
 }
 
 const selectPerpsMarketAssetsByIdMemoized = memoize((assets: ApiPerpsMarketAsset[]) => {

@@ -76,6 +76,28 @@ describe('fetchTransactionById', () => {
     expect(fetchJsonMock.mock.calls[0][2]?.body).toBe(`{"transactions":["${SIGNATURE}"]}`);
   });
 
+  it('shows a burn of the wallet\'s tokens as a burn with no recipient', async () => {
+    serveTransaction({
+      tokenTransfers: [{
+        ...buildTokenTransfer(WALLET, SENDER, USDT_MINT, 1_000_000_000, 6),
+        toUserAccount: null, // eslint-disable-line no-null/no-null
+        toTokenAccount: null, // eslint-disable-line no-null/no-null
+      }],
+    });
+
+    const activities = await fetchTransactionById({ ...MAINNET_WALLET, txHash: SIGNATURE });
+
+    expect(activities).toMatchObject([{
+      kind: 'transaction',
+      type: 'burn',
+      isIncoming: false,
+      amount: -1_000_000_000n,
+      tokenId: `solana:${USDT_MINT}`,
+      fromAddress: WALLET,
+      toAddress: '',
+    }]);
+  });
+
   it('shows a swap with the amounts that left and reached the wallet', async () => {
     serveTransaction({
       feePayer: WALLET,

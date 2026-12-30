@@ -13,9 +13,10 @@ import { createCylinder, createSculpture, smoothCurve } from '../glass/mesh';
 import { createNeedles } from '../glass/needles';
 import { COIN_FACE, createCoin } from '../glass/plates';
 import { createPose, GlassPose } from '../glass/pose';
-import { giveWay, mapInSlices } from '../glass/slices';
+import { mapInSlices } from '../glass/slices';
 import { SURFACES, TINTS } from '../glass/surfaces';
 import { createTrunk } from '../glass/trunk';
+import { inWorkshop } from '../glass/workshop';
 
 interface TierLook {
   radius: number;
@@ -121,27 +122,40 @@ const PERCENT_SIZE = 34;
 
 const DEGREES = 180 / Math.PI;
 
+interface FirTreeParts {
+  /** Of each tier */
+  boughs: GlassMesh[];
+  trunk: GlassMesh;
+  cylinder: GlassMesh;
+  coin: GlassMesh;
+}
+
+const makeNeedles = inWorkshop('firTreeNeedles', createTierNeedles);
+
+export async function makeFirTreeParts(): Promise<FirTreeParts> {
+  return {
+    boughs: await mapInSlices(TIERS, ({ boughCount }) => createSculpture(
+      BODY_SECTION, (point, angle) => bendBough(point, angle, boughCount), boughCount * BOUGH_SEGMENTS,
+    )),
+    trunk: await createTrunk(TRUNK_RADIUS, TRUNK_LENGTH),
+    cylinder: createCylinder(0.3),
+    coin: createCoin({ isSmall: true }),
+  };
+}
+
 /**
  * A Christmas tree with garlands, hung with coins. `logo` is a token's round logo on the coins with the colors of their
  * rim; without one they are golden and bear a percent sign.
  */
-export async function createFirTree(typesetter: GlassTypesetter, logo?: { picture: GlassPicture; rim: GlassTint }) {
-  const tiers = await mapInSlices(TIERS, async ({ boughCount, rest }) => {
+export function createFirTree({
+  boughs, trunk, cylinder, coin,
+}: FirTreeParts, typesetter: GlassTypesetter, logo?: { picture: GlassPicture; rim: GlassTint }) {
+  const garlands = TIERS.map(({ boughCount, rest }) => {
     const string = createGarland(rest, boughCount);
 
-    return {
-      boughs: await createSculpture(
-        BODY_SECTION, (point, angle) => bendBough(point, angle, boughCount), boughCount * BOUGH_SEGMENTS,
-      ),
-      string,
-      bulbs: string.filter((_, index) => index % STRING_STEPS === 0),
-    };
+    return { string, bulbs: string.filter((_, index) => index % STRING_STEPS === 0) };
   });
   const needles: GlassMesh[] = [];
-  const trunk = await createTrunk(TRUNK_RADIUS, TRUNK_LENGTH);
-  await giveWay();
-  const cylinder = createCylinder(0.3);
-  const coin = createCoin({ isSmall: true });
   const percent = typesetter.setNumber('%', PERCENT_SIZE);
 
   /**
@@ -149,7 +163,7 @@ export async function createFirTree(typesetter: GlassTypesetter, logo?: { pictur
    * of them.
    */
   function addGarland(frame: GlassFrame, tier: number, pose: GlassPose, growth: number, moment: GlassMoment) {
-    const { string, bulbs } = tiers[tier];
+    const { string, bulbs } = garlands[tier];
     frame.addLine({
       points: string.map((point) => pose.transform(point)), width: STRING_WIDTH, glow: 0, opacity: STRING_OPACITY,
     });
@@ -208,7 +222,7 @@ export async function createFirTree(typesetter: GlassTypesetter, logo?: { pictur
     /** Grows the needles, which are too many to do it at once */
     async load() {
       for (let tier = 0; tier < TIERS.length; tier++) {
-        needles[tier] = await createTierNeedles(tier);
+        needles[tier] = await makeNeedles(tier);
       }
     },
 
@@ -244,7 +258,7 @@ export async function createFirTree(typesetter: GlassTypesetter, logo?: { pictur
 
         hangCoins(false);
         frame.addBodies({
-          mesh: tiers[index].boughs, pose, tint: TINTS.bough, surface: SURFACES.bough, restScale: radius,
+          mesh: boughs[index], pose, tint: TINTS.bough, surface: SURFACES.bough, restScale: radius,
         });
         if (needles[index]) {
           frame.addBodies({

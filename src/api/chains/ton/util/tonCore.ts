@@ -146,14 +146,21 @@ export async function fetchTokenWallet(
 }
 
 // The minter a jetton wallet belongs to is fixed at deployment.
-export const resolveTokenAddress = withCacheAsync(fetchTokenAddress, 'always');
+export const resolveTokenAddress = withFetchDemandCacheAsync(
+  (demand, network: ApiNetwork, tokenWalletAddress: string) => {
+    return fetchTokenAddress(network, tokenWalletAddress, undefined, demand);
+  },
+  'always',
+);
 
 /**
  * Returns the minter reported by a jetton wallet without verifying the wallet. Use it only for a wallet whose address
  * is derived from a known minter; `fetchTokenWallet` handles a wallet address from an untrusted source.
  */
-export async function fetchTokenAddress(network: ApiNetwork, tokenWalletAddress: string, signal?: AbortSignal) {
-  const tokenWallet = getTonClient(network).open(new JettonWallet(Address.parse(tokenWalletAddress)));
+export async function fetchTokenAddress(
+  network: ApiNetwork, tokenWalletAddress: string, signal?: AbortSignal, demand?: FetchDemand,
+) {
+  const tokenWallet = getTonClient(network, demand).open(new JettonWallet(Address.parse(tokenWalletAddress)));
   const data = await raceWithAbortSignal(() => tokenWallet.getWalletData(), signal);
   return toBase64Address(data.minter, true, network);
 }

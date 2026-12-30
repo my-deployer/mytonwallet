@@ -1,5 +1,7 @@
+import type { MeshCap, MeshGrid, MeshLevel } from './levels';
 import type { Vec2, Vec3 } from './math';
 
+import { joinGrids } from './levels';
 import {
   add3, addScaled3, cross3, dot3, getDistance3, getLength3, mix, mix3, normalize3, scale3, subtract3,
 } from './math';
@@ -9,8 +11,12 @@ import { giveWay, mapInSlices } from './slices';
 export interface GlassMesh {
   /** Points and outward normals one after another */
   vertices: Float32Array;
-  /** The numbers of the corners of its triangles */
+  /** The numbers of the corners of its triangles, then of those of its levels */
   indices: Uint32Array;
+  /** How many of them the whole mesh takes */
+  count: number;
+  /** The same surface through fewer and fewer points, for where it is small */
+  levels: MeshLevel[];
   /** How far the mesh reaches from its middle across the screen */
   reach: number;
   /** Its equal parts around the y axis, from the back over the left side, if some of them can be left out */
@@ -39,7 +45,10 @@ const FAR_SIDE = -0.55;
 /** Collects the points and the triangles of a mesh */
 export class MeshBuilder {
   private readonly vertices: number[] = [];
+  /** The triangles that are neither in a grid nor in a cap */
   private readonly indices: number[] = [];
+  private readonly grids: MeshGrid[] = [];
+  private readonly caps: MeshCap[] = [];
 
   get count() {
     return this.vertices.length / NUMBERS_PER_VERTEX;
@@ -57,21 +66,15 @@ export class MeshBuilder {
   }
 
   /** Rings of the same number of points, each of them closed and joined to the next one */
-  addRings(rings: Spot[][], isLoop = false) {
+  addRings(rings: Spot[][], isLoop = false, options?: Pick<MeshGrid, 'isOpen' | 'isBorder'>) {
     const start = this.count;
     const sides = rings[0].length;
     for (const ring of rings) {
       for (const { point, normal } of ring) this.addVertex(point, normal);
     }
-    for (let ring = 0; ring < (isLoop ? rings.length : rings.length - 1); ring++) {
-      const here = start + ring * sides;
-      const next = start + ((ring + 1) % rings.length) * sides;
-      for (let side = 0; side < sides; side++) {
-        const after = (side + 1) % sides;
-        this.addTriangle(here + side, here + after, next + side);
-        this.addTriangle(here + after, next + after, next + side);
-      }
-    }
+    this.grids.push({
+      start, ringCount: rings.length, sideCount: sides, isLoop, ...options,
+    });
   }
 
   /** Closes the end of a surface of rings with a flat cap */
@@ -86,16 +89,14 @@ export class MeshBuilder {
     const middle = scale3(ring.reduce<Vec3>((sum, spot) => add3(sum, spot.point), [0, 0, 0]), 1 / sides);
     const start = this.addVertex(middle, normal);
     for (const { point } of ring) this.addVertex(point, normal);
-    for (let side = 0; side < sides; side++) {
-      const a = start + 1 + side;
-      const b = start + 1 + (side + 1) % sides;
-      if (isFirst) this.addTriangle(start, b, a);
-      else this.addTriangle(start, a, b);
-    }
+    this.caps.push({ start, sideCount: sides, isFirst });
   }
 
   build(): GlassMesh {
-    return buildMesh(new Float32Array(this.vertices), new Uint32Array(this.indices));
+    const vertices = new Float32Array(this.vertices);
+    const mesh = buildMesh(vertices, new Uint32Array());
+
+    return { ...mesh, ...joinGrids(vertices, mesh.reach, this.grids, this.caps, this.indices) };
   }
 }
 
@@ -106,7 +107,7 @@ export function buildMesh(vertices: Float32Array, indices: Uint32Array, sectors?
   }
 
   return {
-    vertices, indices, reach, sectors,
+    vertices, indices, count: indices.length, levels: [], reach, sectors,
   };
 }
 
@@ -114,8 +115,8 @@ export function buildMesh(vertices: Float32Array, indices: Uint32Array, sectors?
  * What to draw of a mesh for an eye in the direction `way` from it, in its own space: all but the sectors on its far
  * side, which are fewer the higher the eye is
  */
-export function getSeenParts({ indices, sectors }: GlassMesh, way: Vec3): MeshPart[] {
-  if (!sectors) return [{ start: 0, count: indices.length }];
+export function getSeenParts({ count: whole, sectors }: GlassMesh, way: Vec3): MeshPart[] {
+  if (!sectors) return [{ start: 0, count: whole }];
 
   const parts: MeshPart[] = [];
   sectors.forEach(({ start, count }, index) => {
@@ -422,7 +423,9 @@ export function createSheet(
 }
 
 /** This mesh with every point where `shape` takes it. The normals turn with the surface and keep their lengths. */
-export function bendMesh({ vertices, indices }: GlassMesh, shape: (point: Vec3) => Vec3) {
+export function bendMesh({
+  vertices, indices, count, levels, reach,
+}: GlassMesh, shape: (point: Vec3) => Vec3) {
   const bent = new Float32Array(vertices.length);
   for (let start = 0; start < vertices.length; start += NUMBERS_PER_VERTEX) {
     const place: Vec3 = [vertices[start], vertices[start + 1], vertices[start + 2]];
@@ -437,7 +440,10 @@ export function bendMesh({ vertices, indices }: GlassMesh, shape: (point: Vec3) 
     bent.set(scale3(normalize3(turned), getLength3(normal)), start + 3);
   }
 
-  return buildMesh(bent, indices);
+  const mesh = buildMesh(bent, indices);
+  const growth = mesh.reach / reach;
+
+  return { ...mesh, count, levels: levels.map((level) => ({ ...level, shift: level.shift * growth })) };
 }
 
 /** A smooth curve through `controls`, without loops at sharp turns */

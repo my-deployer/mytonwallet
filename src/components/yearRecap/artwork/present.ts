@@ -16,6 +16,15 @@ export type Present = ReturnType<typeof createPresent>;
 
 type PlacedMesh = [GlassMesh, GlassPose];
 
+interface PresentParts {
+  box: GlassMesh;
+  lid: GlassMesh;
+  /** The strips of the ribbon over the walls of both, and along the lid's depth and width */
+  boxStrip: GlassMesh;
+  lidStrip: GlassMesh;
+  topStrips: [GlassMesh, GlassMesh];
+}
+
 /**
  * How far a lid reaches over the walls of its box and how high it is, in shares of the box's width as everything below
  */
@@ -41,18 +50,29 @@ const LOOP_SIDES = 14;
 const LOOP_HALF_WIDTH = 0.105;
 const LOOP_HALF_THICKNESS = 0.007;
 
+export function makePresentParts(size: Vec3): PresentParts {
+  const { boxSize, lidSize } = getPartSizes(size);
+
+  return {
+    box: createOpenBox(boxSize),
+    lid: createOpenBox(lidSize),
+    boxStrip: createRibbonStrip(boxSize[1]),
+    lidStrip: createRibbonStrip(lidSize[1]),
+    topStrips: [createRibbonStrip(lidSize[2]), createRibbonStrip(lidSize[0])],
+  };
+}
+
 /**
  * A closed box in foil with a ribbon, one wide in its meshes, as the print of the foil is made for that. `size` is that
  * of the box without its lid, in points.
  */
-export function createPresent(size: Vec3, foil: GlassTint) {
+export function createPresent(size: Vec3, foil: GlassTint, {
+  box, lid, boxStrip, lidStrip, topStrips,
+}: PresentParts) {
   const [width] = size;
-  const boxSize = scale3(size, 1 / width);
-  const lidSize: Vec3 = [1 + 2 * LID_REACH, LID_HEIGHT, boxSize[2] + 2 * LID_REACH];
-  const box = createOpenBox(boxSize);
-  const lid = createOpenBox(lidSize);
-  const boxRibbon = createWallRibbon(boxSize);
-  const lidRibbon = [...createWallRibbon(lidSize), ...createBottomRibbon(lidSize)];
+  const { boxSize, lidSize } = getPartSizes(size);
+  const boxRibbon = placeWallRibbon(boxStrip, boxSize);
+  const lidRibbon = [...placeWallRibbon(lidStrip, lidSize), ...placeBottomRibbon(topStrips)];
   /** How high the top of its lid is, in points */
   const height = size[1] + WALL * width;
 
@@ -125,6 +145,14 @@ export function createBow() {
   })));
 }
 
+/** The sizes of the open box and of its lid turned over, where the box is one wide */
+function getPartSizes(size: Vec3) {
+  const boxSize = scale3(size, 1 / size[0]);
+  const lidSize: Vec3 = [1 + 2 * LID_REACH, LID_HEIGHT, boxSize[2] + 2 * LID_REACH];
+
+  return { boxSize, lidSize };
+}
+
 /** A box of `size` without a top, standing on the origin */
 function createOpenBox([width, height, depth]: Vec3) {
   const rim = WALL / 2;
@@ -161,8 +189,7 @@ function createOutline(width: number, depth: number, corner: number) {
 }
 
 /** The ribbon over the walls of an open box of `size`, in the box's own space */
-function createWallRibbon([width, height, depth]: Vec3): PlacedMesh[] {
-  const strip = createRibbonStrip(height);
+function placeWallRibbon(strip: GlassMesh, [width, height, depth]: Vec3): PlacedMesh[] {
   const [x, z] = [width / 2 - WALL / 2, depth / 2 - WALL / 2];
 
   return ([[0, z], [0, -z], [x, 0], [-x, 0]] as Vec2[]).map(([right, front], index) => (
@@ -171,13 +198,13 @@ function createWallRibbon([width, height, depth]: Vec3): PlacedMesh[] {
 }
 
 /** The two strips of the ribbon under the bottom of an open box, which is the top of a lid */
-function createBottomRibbon([width, , depth]: Vec3): PlacedMesh[] {
+function placeBottomRibbon([alongDepth, alongWidth]: PresentParts['topStrips']): PlacedMesh[] {
   const place = createPose([0, WALL / 2, 0]);
 
   return [
-    [createRibbonStrip(depth), place.place(createPose([0, 0, 0], { pitch: 90 }))],
+    [alongDepth, place.place(createPose([0, 0, 0], { pitch: 90 }))],
     [
-      createRibbonStrip(width),
+      alongWidth,
       place.place(createPose([0, 0, 0], { yaw: 90 })).place(createPose([0, 0, 0], { pitch: 90 })),
     ],
   ];

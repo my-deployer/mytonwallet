@@ -92,19 +92,19 @@ it('restores once, then awaits durable resume on every reconnect', async () => {
   ))).toHaveLength(1);
 });
 
-it.each([true, false])('reconnects with current display settings (Gram Wallet: %s)', async (isGramWallet) => {
+it.each([true, false])('reconnects with current display settings and focus (Gram Wallet: %s)', async (isGramWallet) => {
   mockIsGramWallet = isGramWallet;
   const connector = loadConnector();
-  connector.initApi(jest.fn(), { langCode: 'en', baseCurrency: 'USD' }, () => ({
+  connector.initApi(jest.fn(), { langCode: 'en', baseCurrency: 'USD', isAppFocused: true }, () => ({
     current: descriptor,
-    preferences: { langCode: 'zh-Hant', baseCurrency: 'TON' },
+    preferences: { langCode: 'zh-Hant', baseCurrency: 'TON', isAppFocused: false },
   }));
   await connector.callApiWithThrow('waitDataPreload');
   mockReconnect();
   await connector.callApiWithThrow('waitDataPreload');
   expect(mockInit.mock.calls.map(([args]) => args)).toEqual([
-    { langCode: 'en', baseCurrency: 'USD' },
-    { langCode: 'zh-Hant', baseCurrency: 'TON' },
+    { langCode: 'en', baseCurrency: 'USD', isAppFocused: true },
+    { langCode: 'zh-Hant', baseCurrency: 'TON', isAppFocused: false },
   ]);
 });
 

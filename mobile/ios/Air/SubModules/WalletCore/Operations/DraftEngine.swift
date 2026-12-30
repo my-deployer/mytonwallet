@@ -86,10 +86,11 @@ public final class DraftEngine<
             && !isPaused
     }
 
-    /// The live request already has a draft and a replacement is loading.
+    /// A replacement for ``current`` is pending. Undoing an edit can restore
+    /// a match before the debounce ends or another request finishes.
     public var isRefreshing: Bool {
-        _ = stateVersion
-        return current != nil && inFlight == request
+        guard let current else { return false }
+        return observedRequest != current.request || debounceTask != nil || inFlight != nil
     }
 
     /// The live request failed and there is no draft to fall back on.

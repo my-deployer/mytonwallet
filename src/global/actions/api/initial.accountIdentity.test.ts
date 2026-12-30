@@ -23,7 +23,7 @@ beforeEach(() => {
   jest.mocked(setGlobal).mockReset();
 });
 
-it('restores every populated UI chain and the latest display settings', async () => {
+it('restores every populated UI chain, the latest display settings and the window focus', async () => {
   const global = {
     auth: {},
     currentAccountId: ACCOUNT_ID,
@@ -48,14 +48,15 @@ it('restores every populated UI chain and the latest display settings', async ()
 
   await handler(global, { apiUpdate: jest.fn() });
   const [, args, readInitialization] = jest.mocked(initApi).mock.calls[0];
-  expect(args).toMatchObject({ langCode: 'en', baseCurrency: 'USD' });
+  expect(args).toMatchObject({ langCode: 'en', baseCurrency: 'USD', isAppFocused: true });
 
   jest.mocked(getGlobal).mockReturnValue({
     ...global,
     settings: { ...global.settings, langCode: 'it', baseCurrency: 'EUR' },
   });
+  window.dispatchEvent(new Event('blur'));
   expect(readInitialization!()).toEqual({
-    preferences: { langCode: 'it', baseCurrency: 'EUR' },
+    preferences: { langCode: 'it', baseCurrency: 'EUR', isAppFocused: false },
     current: {
       accountId: ACCOUNT_ID,
       type: 'view',
@@ -64,4 +65,7 @@ it('restores every populated UI chain and the latest display settings', async ()
     },
     isLegacyCoreMigrationCompleted: undefined,
   });
+
+  window.dispatchEvent(new Event('focus'));
+  expect(readInitialization!().preferences?.isAppFocused).toBe(true);
 });

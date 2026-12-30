@@ -1,6 +1,7 @@
 package io.mywallet.app_air.uicomponents.widgets
 
 import android.view.MotionEvent
+import android.view.View
 import androidx.dynamicanimation.animation.FloatPropertyCompat
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
@@ -27,6 +28,7 @@ class SpringSnapHelper(
 
     private var springAnim: SpringAnimation? = null
     private var animatedScrollOffset = 0f
+    private var isEndingFling = false
 
     /** Invoked when the user starts dragging or touches down. */
     var onUserDrag: (() -> Unit)? = null
@@ -42,14 +44,7 @@ class SpringSnapHelper(
         }
 
         override fun setValue(view: RecyclerView, value: Float) {
-            val maxScroll =
-                (
-                    view.computeHorizontalScrollRange() -
-                        view.computeHorizontalScrollExtent()
-                    )
-                    .coerceAtLeast(0)
-
-            val clampedValue = value.coerceIn(0f, maxScroll.toFloat())
+            val clampedValue = value.coerceIn(scrollLimits(view))
 
             val dx = (clampedValue - animatedScrollOffset).toInt()
 
@@ -77,6 +72,10 @@ class SpringSnapHelper(
             springScrollTo(targetPos, velocityX.toFloat())
             return true
         }
+
+        // At an edge no item may be able to reach the center, and the list would leave the place the spring gave it
+        override fun findSnapView(layoutManager: RecyclerView.LayoutManager): View? =
+            if (isEndingFling) null else super.findSnapView(layoutManager)
     }
 
     private val touchListener = object : RecyclerView.OnItemTouchListener {
@@ -101,6 +100,7 @@ class SpringSnapHelper(
                 }
 
                 RecyclerView.SCROLL_STATE_IDLE -> {
+                    if (isEndingFling) return
                     val lm = linearLayoutManager ?: return
                     val itemCount = rv.adapter?.itemCount ?: 0
                     if (itemCount > 0) onPositionSettled?.invoke(closestPosition(lm, itemCount))
@@ -148,6 +148,11 @@ class SpringSnapHelper(
             } ?: Int.MAX_VALUE
         } ?: 0
 
+    private fun scrollLimits(rv: RecyclerView): ClosedFloatingPointRange<Float> {
+        val maxScroll = rv.computeHorizontalScrollRange() - rv.computeHorizontalScrollExtent()
+        return 0f..maxScroll.coerceAtLeast(0).toFloat()
+    }
+
     private fun targetScrollOffset(position: Int): Float {
         val rv = recyclerView ?: return 0f
         val lm = linearLayoutManager ?: return 0f
@@ -155,6 +160,13 @@ class SpringSnapHelper(
             val distance = snapHelper.calculateDistanceToFinalSnap(lm, view)?.get(0) ?: 0
             rv.computeHorizontalScrollOffset().toFloat() + distance
         } ?: 0f
+    }
+
+    // The list counts as dragged since the fling that `onFling` took over, and would intercept the next tap
+    private fun endFling(rv: RecyclerView) {
+        isEndingFling = true
+        rv.stopScroll()
+        isEndingFling = false
     }
 
     private fun springScrollTo(position: Int, velocityX: Float) {
@@ -171,6 +183,11 @@ class SpringSnapHelper(
             spring.dampingRatio = dampingRatio
             spring.stiffness = stiffness
             if (velocityX != 0f) setStartVelocity(velocityX)
+            // The center can be out of reach for an item at the edge, where the list already stands still
+            addUpdateListener { _, value, _ ->
+                val limits = scrollLimits(rv)
+                if (target !in limits && value !in limits) skipToEnd()
+            }
             addEndListener { _, canceled, _, _ ->
                 if (canceled) return@addEndListener
                 animatedScrollOffset = rv.computeHorizontalScrollOffset().toFloat()
@@ -181,6 +198,7 @@ class SpringSnapHelper(
                         animatedScrollOffset = rv.computeHorizontalScrollOffset().toFloat()
                     }
                 }
+                endFling(rv)
                 onPositionSettled?.invoke(position)
             }
             start()

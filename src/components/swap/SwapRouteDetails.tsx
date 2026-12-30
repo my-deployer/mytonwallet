@@ -7,7 +7,7 @@ import { MAX_PRICE_IMPACT_VALUE } from '../../config';
 import buildClassName from '../../util/buildClassName';
 import { formatCurrency } from '../../util/formatNumber';
 import { formatLtrPath, isolateLtr } from '../../util/stringFormat';
-import { formatPriceImpact } from '../../util/swap/priceImpact';
+import { formatPriceImpact, splitRateGap } from '../../util/swap/priceImpact';
 import { getSwapVenueName } from '../../util/swap/venue';
 import { findNativeToken, getChainByTokenId } from '../../util/tokens';
 
@@ -32,7 +32,8 @@ function SwapRouteDetails({ route, tokens }: OwnProps) {
     ?? ''
   );
   const lastHop = route.hops[route.hops.length - 1];
-  const isPriceImpactError = route.impact >= MAX_PRICE_IMPACT_VALUE;
+  const { priceImpact } = splitRateGap(route.impact, route.isRateAboveMarket);
+  const isPriceImpactError = priceImpact >= MAX_PRICE_IMPACT_VALUE;
   const path = formatLtrPath(lang, [...route.hops.map(({ from }) => getSymbol(from)), getSymbol(lastHop.to)]);
 
   function renderNativeAmounts(amounts: Partial<Record<ApiChain, string>>) {
@@ -60,7 +61,7 @@ function SwapRouteDetails({ route, tokens }: OwnProps) {
             {lang('Price Impact')}
           </span>
           <span className={buildClassName(styles.advancedValue, isPriceImpactError && styles.advancedError)}>
-            {formatPriceImpact(route.impact) ?? '—'}
+            {formatPriceImpact(priceImpact)}
           </span>
         </div>
         <div className={styles.advancedRow}>

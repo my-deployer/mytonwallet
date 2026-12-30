@@ -334,6 +334,189 @@ describe('startSwap', () => {
   });
 });
 
+describe('the early check of the pair the swap form opens with', () => {
+  const ACCOUNT_ID = '0-mainnet';
+  const OTHER_ACCOUNT_ID = '1-mainnet';
+  const PAIR = { tokenInId: BASE_USDC_MAINNET.tokenId, tokenOutId: SOLANA.tokenId };
+  const QUOTE = {
+    route: 'cex',
+    cexLabel: 'near-intents',
+    from: PAIR.tokenInId,
+    fromAmount: '10',
+    to: PAIR.tokenOutId,
+    toAmount: '0.05',
+    swapFee: '0',
+    fromMin: '1',
+    fromMax: '1000',
+  };
+
+  let answerCheck: (answer: { isAvailable?: boolean } | undefined) => Promise<void>;
+
+  beforeEach(() => {
+    (callApiWithThrow as jest.Mock).mockReset().mockResolvedValue(undefined);
+    (callApi as jest.Mock).mockReset().mockImplementation((method: string) => {
+      if (method === 'startSwapEstimate') {
+        return new Promise((resolve) => {
+          answerCheck = async (answer) => {
+            resolve(answer);
+            await schedulers.pause(0);
+          };
+        });
+      }
+      return Promise.resolve(method === 'swapEstimate' ? QUOTE : undefined);
+    });
+
+    const base = clearCurrentSwap(getGlobal());
+    const byChain = { base: { address: '0x1' }, solana: { address: 'So1' } };
+    setGlobal({
+      ...base,
+      currentAccountId: ACCOUNT_ID,
+      accounts: {
+        ...base.accounts,
+        byId: {
+          [ACCOUNT_ID]: { type: 'mnemonic', title: 'Test', byChain },
+          [OTHER_ACCOUNT_ID]: { type: 'mnemonic', title: 'Other', byChain },
+        },
+      },
+      byAccountId: {
+        [ACCOUNT_ID]: { balances: { byTokenId: { [PAIR.tokenInId]: 20_000_000n } } },
+        [OTHER_ACCOUNT_ID]: { balances: { byTokenId: {} } },
+      },
+      swapTokenInfo: {
+        ...base.swapTokenInfo,
+        byTokenId: {
+          [PAIR.tokenInId]: BASE_USDC_MAINNET, [PAIR.tokenOutId]: SOLANA, [BASE.tokenId]: BASE,
+        },
+      },
+    } as unknown as GlobalState);
+  });
+
+  it('is sent once per opening, whatever happens on the form afterwards', async () => {
+    addActionHandler('closeSettings', () => undefined);
+
+    await getPromiseActions().startSwap(PAIR);
+    await getPromiseActions().setSwapTokenOut({ tokenId: BASE.tokenId });
+    await getPromiseActions().switchSwapTokens();
+    await getPromiseActions().setSwapScreen({ state: SwapState.SelectTokenTo });
+    await getPromiseActions().setSwapScreen({ state: SwapState.Initial });
+    await getPromiseActions().setSwapAmountIn({ amount: '10' });
+    await getPromiseActions().estimateSwap();
+    await getPromiseActions().switchSwapAccount({ accountId: OTHER_ACCOUNT_ID });
+
+    expect(getGlobal().currentAccountId).toBe(OTHER_ACCOUNT_ID);
+    expect(getGlobal().currentSwap.state).toBe(SwapState.Initial);
+    expect(getChecks()).toEqual([{ from: PAIR.tokenInId, to: PAIR.tokenOutId }]);
+
+    await getPromiseActions().cancelSwap({ shouldReset: true });
+    await getPromiseActions().startSwap(PAIR);
+
+    expect(getChecks()).toHaveLength(2);
+  });
+
+  it('is sent for the Buy / Sell screen and for the default pair, and not for a screen without the form', async () => {
+    await getPromiseActions().startTokenTrade({ tokenId: SOLANA.tokenId, direction: 'buy' });
+    const { tokenInId, tokenOutId } = getGlobal().currentSwap;
+    expect(tokenOutId).toBe(SOLANA.tokenId);
+    expect(getChecks()).toEqual([{ from: tokenInId, to: tokenOutId }]);
+
+    setGlobal(clearCurrentSwap(getGlobal()));
+    await getPromiseActions().startSwap();
+    expect(getChecks()[1]).toEqual({ from: TONCOIN.tokenId, to: TON_USDT_MAINNET.tokenId });
+
+    await getPromiseActions().startSwap({ ...PAIR, state: SwapState.WaitTokens });
+    expect(getChecks()).toHaveLength(2);
+  });
+
+  it('marks the pair unavailable until an estimate answers', async () => {
+    await getPromiseActions().startSwap(PAIR);
+    await answerCheck({ isAvailable: false });
+    // The form asks for an estimate every second, also while it has no amount
+    await getPromiseActions().estimateSwap();
+    expect(getGlobal().currentSwap.pairCheck).toEqual({ ...PAIR, isUnavailable: true });
+
+    await getPromiseActions().setSwapAmountIn({ amount: '10' });
+    await getPromiseActions().estimateSwap();
+
+    expect(getGlobal().currentSwap).toMatchObject({ amountOut: '0.05', isEstimating: false });
+    expect(getGlobal().currentSwap.pairCheck).toBeUndefined();
+  });
+
+  it('does not override an estimate that answered first', async () => {
+    await getPromiseActions().startSwap({ ...PAIR, amountIn: '10' });
+    await getPromiseActions().estimateSwap();
+    await answerCheck({ isAvailable: false });
+
+    expect(getGlobal().currentSwap.amountOut).toBe('0.05');
+    expect(getGlobal().currentSwap.pairCheck).toBeUndefined();
+  });
+
+  it('ignores the answer to an earlier opening', async () => {
+    await getPromiseActions().startSwap(PAIR);
+    const answerFirstCheck = answerCheck;
+    await getPromiseActions().startSwap({ tokenInId: PAIR.tokenInId, tokenOutId: BASE.tokenId });
+    await answerFirstCheck({ isAvailable: false });
+
+    expect(getGlobal().currentSwap.pairCheck).toEqual({ tokenInId: PAIR.tokenInId, tokenOutId: BASE.tokenId });
+  });
+
+  it.each([{ isAvailable: true }, {}, undefined])('changes nothing on %j', async (answer) => {
+    await getPromiseActions().startSwap(PAIR);
+    const { currentSwap } = getGlobal();
+    await answerCheck(answer);
+
+    expect(getGlobal().currentSwap).toBe(currentSwap);
+  });
+
+  it.each([true, false])('keeps the refusal on another account, answered before the switch: %s', async (isBefore) => {
+    await getPromiseActions().startSwap(PAIR);
+    if (isBefore) await answerCheck({ isAvailable: false });
+    await getPromiseActions().switchSwapAccount({ accountId: OTHER_ACCOUNT_ID });
+    if (!isBefore) await answerCheck({ isAvailable: false });
+
+    expect(getGlobal().currentAccountId).toBe(OTHER_ACCOUNT_ID);
+    expect(getGlobal().currentSwap.pairCheck).toEqual({ ...PAIR, isUnavailable: true });
+  });
+
+  it('keeps a refusal that comes while the other account is being activated', async () => {
+    let finishActivation!: NoneToVoidFunction;
+    (callApiWithThrow as jest.Mock).mockImplementation(() => new Promise<void>((resolve) => {
+      finishActivation = resolve;
+    }));
+    await getPromiseActions().startSwap(PAIR);
+    const switching = getPromiseActions().switchSwapAccount({ accountId: OTHER_ACCOUNT_ID });
+    await answerCheck({ isAvailable: false });
+    finishActivation();
+    await switching;
+
+    expect(getGlobal().currentAccountId).toBe(OTHER_ACCOUNT_ID);
+    expect(getGlobal().currentSwap.pairCheck).toEqual({ ...PAIR, isUnavailable: true });
+  });
+
+  it('ignores a refusal that comes after an estimate, while the other account is being activated', async () => {
+    let finishActivation!: NoneToVoidFunction;
+    (callApiWithThrow as jest.Mock).mockImplementation(() => new Promise<void>((resolve) => {
+      finishActivation = resolve;
+    }));
+    await getPromiseActions().startSwap(PAIR);
+    await getPromiseActions().setSwapAmountIn({ amount: '10' });
+    const switching = getPromiseActions().switchSwapAccount({ accountId: OTHER_ACCOUNT_ID });
+    await getPromiseActions().estimateSwap();
+    expect(getGlobal().currentSwap.pairCheck).toBeUndefined();
+    await answerCheck({ isAvailable: false });
+    finishActivation();
+    await switching;
+
+    expect(getGlobal().currentAccountId).toBe(OTHER_ACCOUNT_ID);
+    expect(getGlobal().currentSwap.pairCheck).toBeUndefined();
+  });
+
+  function getChecks() {
+    return (callApi as jest.Mock).mock.calls
+      .filter(([method]) => method === 'startSwapEstimate')
+      .map(([, request]) => request);
+  }
+});
+
 describe('swap route screens', () => {
   const OPEN_ACCOUNT_ID = '0-mainnet';
   const OTHER_ACCOUNT_ID = '1-mainnet';
@@ -703,6 +886,14 @@ describe('estimateSwap', () => {
       const result = await estimateSwap(getGlobal(), () => false);
 
       expect(result).toMatchObject({ errorType: SwapErrorType.InvalidPair, swapRoute: undefined });
+    });
+
+    it('keeps a route whose hop is priced above the market apart from the price impact', async () => {
+      mockRouteApi(routeQuote);
+      expect(await estimateSwap(getGlobal(), () => false)).toMatchObject({ priceImpact: 0.3 });
+
+      mockRouteApi({ ...routeQuote, impact: 1250, isRateAboveMarket: true });
+      expect(await estimateSwap(getGlobal(), () => false)).toMatchObject({ priceImpact: 0, rateAboveMarket: 1250 });
     });
 
     it('asks a pair already quoted as a route for the route alone', async () => {
@@ -1346,6 +1537,25 @@ describe('estimateSwap', () => {
     const result = await estimateSwap(getGlobal(), () => false);
 
     expect(result).toMatchObject({ priceImpact: impact });
+    expect(result).toHaveProperty('rateAboveMarket', undefined);
+  });
+
+  it('keeps a rate above the market apart from the price impact', async () => {
+    const base = getGlobal();
+    setGlobal(updateCurrentSwap({
+      ...base,
+      swapTokenInfo: {
+        ...base.swapTokenInfo,
+        byTokenId: { [BASE.tokenId]: BASE, [BASE_USDC_MAINNET.tokenId]: BASE_USDC_MAINNET },
+      },
+    } as unknown as GlobalState, { tokenInId: BASE.tokenId, tokenOutId: BASE_USDC_MAINNET.tokenId }));
+    (callApi as jest.Mock).mockImplementation((method: string) => Promise.resolve(
+      method === 'swapEstimate' ? { ...dexEstimate, impact: 35_621_738.45, isRateAboveMarket: true } : undefined,
+    ));
+
+    const result = await estimateSwap(getGlobal(), () => false);
+
+    expect(result).toMatchObject({ priceImpact: 0, rateAboveMarket: 35_621_738.45 });
   });
 
   it('blocks the swap when the source chain cannot price the transfer', async () => {

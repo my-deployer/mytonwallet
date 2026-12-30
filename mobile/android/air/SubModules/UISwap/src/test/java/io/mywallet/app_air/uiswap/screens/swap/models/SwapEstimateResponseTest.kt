@@ -1,5 +1,6 @@
 package io.mywallet.app_air.uiswap.screens.swap.models
 
+import io.mywallet.app_air.walletbasecontext.utils.thinSpace
 import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
 import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateResponse
 import io.mywallet.app_air.walletcore.moshi.MDieselStatus
@@ -39,9 +40,42 @@ class SwapEstimateResponseTest {
         assertTrue(estimate.hasInsufficientFeeError)
     }
 
+    @Test
+    fun aPriceImpactPastTheLimitWarnsWithItsSizeInPlainDigits() {
+        // What Jupiter answers for 3 000 000 SOL into USDC
+        val estimate = estimate(fee = BigInteger.ZERO, impact = 83.01904516401225)
+
+        assertTrue(estimate.shouldShowPriceImpactWarning)
+        assertFalse(estimate.isRateAboveMarket)
+        assertEquals("83.01%", estimate.rateGapFmt)
+        assertEquals("83.01%", estimate.priceImpactFmt)
+    }
+
+    @Test
+    fun aRateAboveTheMarketWarnsWithItsSizeAndIsNoPriceImpact() {
+        // 84 383 tokens priced like USDT for 0.22 TON, as DeDust valued them
+        val estimate =
+            estimate(fee = BigInteger.ZERO, impact = 35_621_738.45, isRateAboveMarket = true)
+
+        assertTrue(estimate.shouldShowPriceImpactWarning)
+        assertTrue(estimate.isRateAboveMarket)
+        assertEquals("35${thinSpace}621${thinSpace}738.45%", estimate.rateGapFmt)
+        assertEquals("0%", estimate.priceImpactFmt)
+    }
+
+    @Test
+    fun anImpactTheVenueDoesNotMeasureShowsAsADashWithoutAWarning() {
+        val estimate = estimate(fee = BigInteger.ZERO, impact = -1.0)
+
+        assertFalse(estimate.shouldShowPriceImpactWarning)
+        assertEquals("—", estimate.priceImpactFmt)
+    }
+
     private fun estimate(
         fee: BigInteger?,
-        nativeBalance: BigInteger? = BigInteger("1000000000")
+        nativeBalance: BigInteger? = BigInteger("1000000000"),
+        impact: Double = 0.0,
+        isRateAboveMarket: Boolean? = null
     ): SwapEstimateResponse {
         val wallet = SwapWalletState(
             accountId = "account",
@@ -71,7 +105,8 @@ class SwapEstimateResponseTest {
             swapFeePercent = 0.0,
             ourFee = null,
             ourFeePercent = null,
-            impact = 0.0,
+            impact = impact,
+            isRateAboveMarket = isRateAboveMarket,
             dexLabel = null,
             dieselStatus = MDieselStatus.NOT_AVAILABLE,
             dieselFee = null,

@@ -1,7 +1,12 @@
-import type { ApiYearRecap } from '../../../api/types';
+import type { ApiTokenWithPrice, ApiYearRecap } from '../../../api/types';
+import type { GlassTypesetter } from '../glass/typesetter';
 
 import { getTranslation } from '../../../util/langProvider';
+import { createSwapsArtwork } from '../artwork/swaps';
 import { buildRecapPages } from './pages';
+
+// jsdom has no canvas to draw it on
+jest.mock('../artwork/swaps', () => ({ createSwapsArtwork: jest.fn() }));
 
 const EMPTY_RECAP: ApiYearRecap = {
   year: 2026,
@@ -30,6 +35,15 @@ const FULL_RECAP: ApiYearRecap = {
 const lang = Object.assign(getTranslation, { code: 'en' as const });
 
 describe('buildRecapPages', () => {
+  it('draws the swaps with the tokens that have loaded since the pages were built', () => {
+    let tokensById: Record<string, ApiTokenWithPrice> = {};
+    const [, swaps] = buildPages(FULL_RECAP, false, () => tokensById);
+    tokensById = { 'ton:native': { name: 'Toncoin', symbol: 'TON' } as ApiTokenWithPrice };
+    void swaps.createArtwork({} as GlassTypesetter);
+
+    expect(jest.mocked(createSwapsArtwork).mock.calls[0][1].tokens).toMatchObject([{ initials: 'TO' }]);
+  });
+
   it('shows a full year in the order of its pages, with a summary in the same order', () => {
     const pages = buildPages(FULL_RECAP);
 
@@ -151,10 +165,14 @@ describe('buildRecapPages', () => {
   });
 });
 
-function buildPages(recap: Partial<ApiYearRecap>, areAmountsHidden?: boolean) {
+function buildPages(
+  recap: Partial<ApiYearRecap>,
+  areAmountsHidden?: boolean,
+  getTokensById: () => Record<string, ApiTokenWithPrice> = () => ({}),
+) {
   return buildRecapPages({
     recap: { ...EMPTY_RECAP, ...recap }, baseCurrency: 'USD', addressByChain: {},
-  }, {}, lang, areAmountsHidden);
+  }, getTokensById, lang, areAmountsHidden);
 }
 
 /** With plain spaces in place of the ones that keep a number on one line */

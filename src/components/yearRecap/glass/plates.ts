@@ -2,6 +2,7 @@ import type { Vec2, Vec3 } from './math';
 import type { Spot } from './mesh';
 import type { Outline } from './outline';
 
+import { thinLine } from './levels';
 import {
   add2, addScaled3, copySign, cross3, getLength2, mix, mix2, normalize2, normalize3, scale2, scale3, subtract2,
   subtract3,
@@ -25,6 +26,8 @@ const FIGURE_EDGE = Array.from({ length: 17 }, (_, step): Vec2 => {
 });
 /** Between two points of a plate's border, for a figure as large as a page's digits */
 const FIGURE_STEP = 2;
+/** How far from its line a plate's border can be, in the plate's reaches */
+const BORDER_SHIFT = 1 / 3000;
 
 /** The corners of a rectangle counter-clockwise from the right upper one, each on its side of the middle */
 const QUADRANTS: Vec2[] = [[1, 1], [-1, 1], [-1, -1], [1, -1]];
@@ -73,31 +76,29 @@ export async function createPlate(outline: Outline, {
   inset = 0, bevel, thickness, step = FIGURE_STEP,
 }: PlateOptions) {
   await giveWay();
-  const borders = resampleOutline(insetOutline(outline, inset + bevel), step);
+  // Few points are enough along the straight parts
+  const spots = resampleOutline(insetOutline(outline, inset + bevel), step).map((border) => {
+    const outwards = border.map((_, index) => getOutward(border, index));
+    const reach = Math.max(...border.map(getLength2));
+
+    return thinLine(border, outwards, BORDER_SHIFT * reach)
+      .map((index): FlatSpot => ({ point: border[index], outward: outwards[index] }));
+  });
+  const borders = spots.map((border) => border.map(({ point }) => point));
   await giveWay();
   const builder = new MeshBuilder();
   const sides = FIGURE_EDGE.length;
-  for (const border of borders) {
-    const start = builder.count;
-    border.forEach((point, index) => {
-      const outward = getOutward(border, index);
-      for (const [out, front] of FIGURE_EDGE) {
-        const slopeOut = out ** (FIGURE_SQUARENESS - 1) / bevel;
-        const slopeFront = copySign(Math.abs(front) ** (FIGURE_SQUARENESS - 1), front) / thickness;
-        const place = add2(point, scale2(outward, bevel * out));
-        builder.addVertex(
-          [place[0], place[1], thickness * front],
-          normalize3([outward[0] * slopeOut, outward[1] * slopeOut, slopeFront]),
-        );
-      }
-      const next = (index + 1) % border.length;
-      for (let side = 0; side < sides - 1; side++) {
-        const a = start + index * sides + side;
-        const c = start + next * sides + side;
-        builder.addTriangle(a, a + 1, c);
-        builder.addTriangle(a + 1, c + 1, c);
-      }
-    });
+  for (const border of spots) {
+    builder.addRings(border.map(({ point, outward }) => FIGURE_EDGE.map(([out, front]): Spot => {
+      const slopeOut = out ** (FIGURE_SQUARENESS - 1) / bevel;
+      const slopeFront = copySign(Math.abs(front) ** (FIGURE_SQUARENESS - 1), front) / thickness;
+      const place = add2(point, scale2(outward, bevel * out));
+
+      return {
+        point: [place[0], place[1], thickness * front],
+        normal: normalize3([outward[0] * slopeOut, outward[1] * slopeOut, slopeFront]),
+      };
+    })), true, { isOpen: true, isBorder: true });
   }
   await giveWay();
   // The points of the borders are the first ones of the edge and, on the back, the last ones

@@ -109,10 +109,10 @@ function normalizeByChain(text: string, network: ApiNetwork): TextByChain {
 
 function parseDomain(text: string): AddressQuery | undefined {
   const domain = text.toLowerCase();
-  const chains = getSupportedChains().filter((chain) => isValidDomain(domain, chain));
+  // The chains of one naming service share its domains, so the first of them is enough to find the wallet
+  const chain = getSupportedChains().find((supportedChain) => isValidDomain(domain, supportedChain));
 
-  return chains.length ? { text, domain, textByChain: Object.fromEntries(chains.map((chain) => [chain, domain])) }
-    : undefined;
+  return chain && { text, domain, textByChain: { [chain]: domain } };
 }
 
 function getResolvedAddresses(infoByChain: AddressInfoByChain) {

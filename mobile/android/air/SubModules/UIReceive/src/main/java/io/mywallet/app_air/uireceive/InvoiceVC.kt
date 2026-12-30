@@ -262,6 +262,8 @@ class InvoiceVC(context: Context) : WViewController(context) {
                 (navigationController?.imeInsetBottom ?: 0)
             )
         )
+        // Without 30.dp of the padding, or a short window has no room above the keyboard for the comment's text
+        scrollView.bottomObscuredInset = max(contentLayout.paddingBottom - 30.dp, 0)
     }
 
     override fun onDestroy() {

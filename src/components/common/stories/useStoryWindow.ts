@@ -10,7 +10,7 @@ import { animate, timingFunctions } from '../../../util/animation';
 import { getClipCornerRadii } from '../../../util/clipCornerRadius';
 import { parseCssColor } from '../../../util/colors';
 import { clamp, lerp } from '../../../util/math';
-import { throttleWith } from '../../../util/schedulers';
+import { pause, throttleWith } from '../../../util/schedulers';
 import {
   applyStoryMorph,
   buildStoryMorph,
@@ -22,7 +22,58 @@ import {
   STORY_SNAPSHOT_ATTRIBUTE,
 } from './storyMorph';
 
+import useFlag from '../../../hooks/useFlag';
 import useLastCallback from '../../../hooks/useLastCallback';
+
+import { getIsAnyModalOpen } from '../../ui/Modal';
+
+/** Chrome does not draw what is fully transparent */
+const UNSEEN_OPACITY = 0.004;
+const UNSEEN_PROGRESS = 0.0005;
+/** In milliseconds. After that, the user would rather see the stories come in jerks than wait for them. */
+const LONGEST_REHEARSAL = 250;
+/** In milliseconds. Nobody waits for a pose taken ahead, but one that the device never finishes ends in time. */
+const LONGEST_POSE_AHEAD = 1500;
+/** In milliseconds. A device that takes longer has been getting ready, and may have more to do. */
+const LONGEST_READY_WORK = 30;
+/** In seconds, between the frames of the modelled flight */
+const REHEARSED_STEP = 1 / 30;
+/** The share of the way between the ones that are rehearsed. The browser has nothing new to get ready for in between. */
+const REHEARSED_SHARE = 0.05;
+/** How far along the way the few of them are that there is time for after a tap */
+const HURRIED_POSES = [1, 0.9, 0.5, 0.2, 0];
+/** Chrome has a shader for each of these sizes, and draws larger blurs with the same ones on a smaller picture */
+const REHEARSED_BLURS = [[0.15, 0.3], [0.5, 1], [2, 3, 4]]
+  .map((radii) => radii.map((radius) => `blur(${radius}px)`).join(' '));
+
+/** The browser keeps what it has got ready for the flight out of them */
+const rehearsedSources = new WeakSet<ElementRef<HTMLElement>>();
+
+/** Resolves once `mutate` has run in the next frame. What goes on after that is not in time to change the page itself. */
+const runInNextFrame = (mutate?: NoneToVoidFunction) => new Promise<void>((resolve) => {
+  requestMutation(() => {
+    mutate?.();
+    resolve();
+  });
+});
+
+/** Draws the story with the same device that shows the page */
+export interface StoryPainter {
+  /** Has the device get ready to draw the story, each piece of the work after `waitForRest` */
+  warmUp: (waitForRest?: StoryRehearsal['waitForRest']) => Promise<void>;
+  /** Waits until the device is done with all it has been sent, by the page as well, or until it is late */
+  finishWork: (getIsLate: () => boolean) => Promise<void>;
+}
+
+/** The rehearsal of the flight before the stories open */
+export interface StoryRehearsal {
+  /** Whether nobody sees that a frame of the page comes late */
+  getIsAtRest: () => boolean;
+  /** Resolves once the page is at rest. Returns nothing when it is already. */
+  waitForRest: () => Promise<void> | undefined;
+  /** The window has nothing left to get ready for */
+  onEnd: NoneToVoidFunction;
+}
 
 interface Rect {
   left: number;
@@ -175,6 +226,12 @@ interface WindowLook {
   isFromDrag?: boolean;
 }
 
+interface FlightFrame {
+  /** Where the corners of the window's story stand */
+  positions: Point[];
+  look: WindowLook;
+}
+
 interface Spring {
   dampingRatio: number;
   /** The period of the undamped oscillation, in seconds */
@@ -294,8 +351,8 @@ const FADE_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
 
 /**
  * The stories open and close as iOS opens and closes an app. A window comes out from under the button that opens them,
- * which keeps its own look, and grows to the full screen, showing the whole story, while the page behind blurs, dims
- * and recedes. Each corner of the window runs its own spring along the way, the ones in the direction of travel ahead,
+ * which keeps its own look, and grows to show the whole story. The page behind blurs and dims, and recedes when the
+ * story fills the screen. Each corner runs its own spring along the way, the ones in the direction of travel ahead,
  * so in flight the window is a tapered shape with the story mapped onto it in perspective.
  *
  * The close is the open played backwards: the button hides, and the window shrinks in the screen's proportions toward
@@ -314,14 +371,20 @@ const FADE_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
  * shrinks and fades.
  */
 export default function useStoryWindow({
-  isOpen, isMotionDisabled, sourceRef, sourceMorph, shouldStartOver, onStartOver,
-  onDragStart, onDragCancel, onDragClose,
+  isOpen, isMotionDisabled, sourceRef, sourceCopy, sourceMorph, painter, rehearsal, shouldStartOver, onStartOver,
+  onDragStart, onDragCancel, onDragClose, onPreempt,
 }: {
   isOpen: boolean;
   isMotionDisabled: boolean;
   sourceRef?: ElementRef<HTMLElement>;
+  /** The source as the window shows it while it opens. Without it, that is the source as it is by then. */
+  sourceCopy?: HTMLElement;
   /** The source is drawn of parts, which turn into the story's own */
   sourceMorph?: StorySourceMorph;
+  /** With it, the window first opens only once the device is ready for the flight */
+  painter?: StoryPainter;
+  /** With it and a `painter`, the window of the stories that have not opened yet gets ready for their flight unseen */
+  rehearsal?: StoryRehearsal;
   /**
    * The stories show a page they would not open on. Opened again while they close, they start over on the page they
    * open on: `onStartOver` shows it, and the window opens anew from the source once it shows.
@@ -331,6 +394,8 @@ export default function useStoryWindow({
   onDragStart: NoneToVoidFunction;
   onDragCancel: NoneToVoidFunction;
   onDragClose: NoneToVoidFunction;
+  /** A dialog has opened while the window waited for the device, so the stories are to close without having shown */
+  onPreempt: NoneToVoidFunction;
 }) {
   const rootRef = useRef<HTMLDivElement>();
   const cardRef = useRef<HTMLDivElement>();
@@ -358,6 +423,10 @@ export default function useStoryWindow({
   const dragRef = useRef<Drag>();
   // The stories have been opened again while they closed, and open once they show the page they start on
   const isStartingOverRef = useRef(false);
+  // Until then, the window waits over its source unseen
+  const [isReady, markReady] = useFlag(!painter);
+  const isUnseenRef = useRef(Boolean(painter && sourceRef));
+  const isToOpenRef = useRef(false);
   const [isRendered, setIsRendered] = useState(false);
   // A finger may drag the window only once it has opened
   const [isShown, setIsShown] = useState(false);
@@ -396,10 +465,10 @@ export default function useStoryWindow({
   });
 
   // Even a source that stays in place under the stories hides while the window flies over it, so it never shows twice
-  const hideSource = useLastCallback((stage: Stage) => {
+  const hideSource = useLastCallback((stage: Stage, opacity = 0) => {
     if (!stage.source) return;
 
-    stage.source.element.style.filter = 'opacity(0)';
+    stage.source.element.style.filter = `opacity(${opacity})`;
     stage.isSourceHidden = true;
   });
 
@@ -482,11 +551,7 @@ export default function useStoryWindow({
       backdrop.style.backdropFilter = `blur(${BEHIND_BLUR * look.progress}px)`;
     }
 
-    const behindScale = String(1 - (1 - BEHIND_SCALE) * look.progress);
-    stage.behind.forEach(({ element, origin }) => {
-      element.style.transformOrigin = origin;
-      element.style.scale = behindScale;
-    });
+    scaleBehind(stage.behind, look.progress);
 
     // The picture lies in the story's own frame, which the window's warp carries, in the middle of the window's part of
     // it, which it fills, or a wide source's as wide as it, so its content never grows far past its size. A pill's
@@ -748,12 +813,7 @@ export default function useStoryWindow({
 
   /** How many seconds the closing window takes to come into place, by its own model run ahead without drawing it */
   function measureLandingTime(stage: Stage, flight: Flight, way: FlightWay) {
-    const model: Flight = {
-      ...flight,
-      corners: flight.corners.map((corner) => ({ ...corner })),
-      center: flight.center && { ...flight.center },
-      shrink: flight.shrink && { ...flight.shrink },
-    };
+    const model = copyFlight(flight);
     let time = 0;
     while (time < MAX_LANDING_TIME) {
       time += LANDING_STEP;
@@ -763,9 +823,8 @@ export default function useStoryWindow({
     return time;
   }
 
-  /** Runs the flight's corners along its way on `spring`, each from where it is, and calls `onPlace` once in place */
-  const runFlight = useLastCallback((stage: Stage, spring: Spring, onPlace: NoneToVoidFunction) => {
-    const flight = flightRef.current!;
+  /** Gives the flight's corners their paces along its way on `spring`, each from where it is */
+  function startOnWay(stage: Stage, flight: Flight, spring: Spring) {
     const isOpening = flight.leg === 'open';
     const target = isOpening ? 1 : 0;
     const way: FlightWay = {
@@ -790,6 +849,37 @@ export default function useStoryWindow({
     flight.corners.forEach((corner, i) => {
       corner.response = spring.response * (1 - lead * dot(CORNER_DIRECTIONS[i], direction));
     });
+
+    return way;
+  }
+
+  /** The frames of the window's flight out of its source, as they would be drawn at an even pace */
+  function modelOpening(stage: Stage, flight: Flight) {
+    const model = copyFlight(flight);
+    const way = startOnWay(stage, model, OPEN_SPRING);
+    const frames: FlightFrame[] = [];
+    let nextShare = 0;
+    for (let time = 0; time < MAX_LANDING_TIME; time += REHEARSED_STEP) {
+      const step = time ? REHEARSED_STEP : 0;
+      const isInPlace = moveFlight(stage, model, way, step);
+      const positions = model.corners.map(({ position }) => position);
+      const look = buildLook(stage, model, positions, step);
+      const share = getWayShare(look);
+      if (isInPlace || share >= nextShare) {
+        frames.push({ positions, look });
+        nextShare = share + REHEARSED_SHARE;
+      }
+      if (isInPlace) break;
+    }
+
+    return frames;
+  }
+
+  /** Runs the flight's corners along its way on `spring`, and calls `onPlace` once in place */
+  const runFlight = useLastCallback((stage: Stage, spring: Spring, onPlace: NoneToVoidFunction) => {
+    const flight = flightRef.current!;
+    const isOpening = flight.leg === 'open';
+    const way = startOnWay(stage, flight, spring);
     if (!isOpening && stage.source) flight.fades = getCloseFades(measureLandingTime(stage, flight, way));
 
     stopMotion();
@@ -1058,18 +1148,22 @@ export default function useStoryWindow({
     }, requestMeasure);
   });
 
+  /** Gives the window and the source back what the motion has changed, the window hidden */
+  const hideWindow = useLastCallback(() => {
+    stopMotion();
+    if (stageRef.current) clearCard(stageRef.current);
+    restorePage();
+    if (cardRef.current) cardRef.current.style.opacity = '0';
+    if (backdropRef.current) backdropRef.current.style.opacity = '0';
+  });
+
   const open = useLastCallback(() => {
     // Still on the page, the stories are closing. From a later page they give the window and the source back at once,
     // the window hidden, and open from the source as they would from rest once their first page shows.
     if (isRendered && shouldStartOver && onStartOver && !isMotionDisabled) {
-      const stage = stageRef.current;
       stopSettle();
       stopHandOver();
-      stopMotion();
-      if (stage) clearCard(stage);
-      restorePage();
-      if (cardRef.current) cardRef.current.style.opacity = '0';
-      if (backdropRef.current) backdropRef.current.style.opacity = '0';
+      hideWindow();
       isStartingOverRef.current = true;
       onStartOver();
       return;
@@ -1082,7 +1176,11 @@ export default function useStoryWindow({
     setHasMorphLanded(false);
     stopSettle();
     stopHandOver();
+    isToOpenRef.current = true;
     requestForcedReflow(() => {
+      // The stories have closed again
+      if (!isToOpenRef.current) return undefined;
+
       const card = cardRef.current!;
       const root = rootRef.current!;
       const stage = stageRef.current ?? measureStage(card, root, sourceRef?.current, isMotionDisabled);
@@ -1091,7 +1189,7 @@ export default function useStoryWindow({
       return () => {
         stopMotion();
         if (isMotionDisabled) {
-          crossfade(true);
+          openStill();
           return;
         }
 
@@ -1125,6 +1223,8 @@ export default function useStoryWindow({
   const startOpen = useLastCallback((stage: Stage) => {
     const { card } = stage;
     stageRef.current = stage;
+    // The window may have resized while the story's parts were being laid out
+    requestMeasure(remeasure);
     // Opening again while the stories close goes on from where the window is, each corner leaving its offset from
     // the opening's way behind as it goes
     const previous = flightRef.current;
@@ -1147,24 +1247,196 @@ export default function useStoryWindow({
     flightRef.current = flight;
     const { source } = stage;
     if (source) {
-      snapshotRef.current ??= appendSnapshot(card, source, stage.isNarrow);
+      snapshotRef.current ??= appendSnapshot(card, source, stage.isNarrow, sourceCopy);
       if (stage.isNarrow) {
         flight.colorFill = wrapInColorFill(card, snapshotRef.current, source, previous?.colorFill);
       }
     }
     if (previous?.colorFill !== flight.colorFill) previous?.colorFill?.remove();
-    hideSource(stage);
+    if (!isUnseenRef.current) takeOff(stage, flight);
+    else if (isToOpenRef.current) void rehearse(stage, flight, painter!);
+    else void rehearseAhead(stage, flight, painter!, rehearsal!);
+  });
 
+  function markSeen() {
+    isUnseenRef.current = false;
+    markReady();
+  }
+
+  function openStill() {
+    markSeen();
+    if (cardRef.current) cardRef.current.style.opacity = '';
+    if (backdropRef.current) Object.assign(backdropRef.current.style, { opacity: '', backdropFilter: '' });
+    crossfade(true);
+  }
+
+  const takeOff = useLastCallback((stage: Stage, flight: Flight) => {
+    markSeen();
+    hideSource(stage);
     const positions = flight.corners.map((corner) => corner.position);
     applyWindow(stage, positions, buildLook(stage, flight, positions));
     runFlight(stage, OPEN_SPRING, finishOpen);
   });
 
+  /** Tells whether the device has had much to do for the latest pose, which it gets after its frame */
+  async function finishPose(companion: StoryPainter, getIsLate: () => boolean) {
+    await runInNextFrame();
+    const sentAt = performance.now();
+    await companion.finishWork(getIsLate);
+    const hasMore = performance.now() - sentAt > LONGEST_READY_WORK && !getIsLate();
+    await runInNextFrame();
+
+    return hasMore;
+  }
+
+  /**
+   * Has the window take the poses of its flight, too faint to see over the source, until the browser has got ready all
+   * they are drawn with. The first time, that takes many frames, which the flight would lose.
+   */
+  const rehearse = useLastCallback(async (stage: Stage, flight: Flight, companion: StoryPainter) => {
+    stopMotion();
+    const motionId = motionIdRef.current;
+    const deadline = performance.now() + LONGEST_REHEARSAL;
+    const getIsLate = () => performance.now() >= deadline;
+    const warmingUp = companion.warmUp();
+
+    async function takePoses(poses: FlightFrame[], shouldFinishEach?: boolean) {
+      for (const pose of poses) {
+        if (motionId !== motionIdRef.current || getIsLate()) return;
+
+        await runInNextFrame(() => {
+          if (motionId === motionIdRef.current) applyPose(stage, pose);
+        });
+        // The browser may still be drawing the pose's parts, which gives the device more to do
+        while (shouldFinishEach && await finishPose(companion, getIsLate));
+      }
+    }
+
+    const isRehearsed = rehearsedSources.has(sourceRef!);
+    // The window is on the page already, and would show for a frame if it waited for the next one
+    const frames = modelOpening(stage, flight);
+    const poses = (isRehearsed ? HURRIED_POSES.slice(-1) : HURRIED_POSES).map((share) => (
+      frames.find(({ look }) => getWayShare(look) >= share) ?? frames[frames.length - 1]
+    ));
+    applyPose(stage, poses[0]);
+    if (!isRehearsed) {
+      await takePoses(poses.slice(1));
+      // A busy device takes only the latest of the poses that have come meanwhile
+      if (await finishPose(companion, getIsLate)) await takePoses(poses, true);
+    }
+    await Promise.race([warmingUp, pause(Math.max(0, deadline - performance.now()))]);
+    requestMutation(() => {
+      if (motionId !== motionIdRef.current) return;
+
+      rehearsedSources.add(sourceRef!);
+      // The page may have changed meanwhile, so all is measured anew without the pose, which takes no frame of its own
+      restoreBehind(stage.behind);
+      showSource(stage);
+      requestForcedReflow(() => {
+        if (motionId !== motionIdRef.current) return undefined;
+
+        const nextStage = measureStage(stage.card, rootRef.current!, sourceRef!.current, false);
+
+        return () => endRehearsal(stage, flight, nextStage);
+      });
+    });
+  });
+
+  /**
+   * Does the same before the user opens the stories, a frame of the flight at a time and only while the page is at rest.
+   * While it is not, as when the user scrolls it, nothing of the window is left to draw.
+   */
+  const rehearseAhead = useLastCallback(async (
+    stage: Stage, flight: Flight, companion: StoryPainter, { getIsAtRest, waitForRest, onEnd }: StoryRehearsal,
+  ) => {
+    stopMotion();
+    const motionId = motionIdRef.current;
+    const getIsCurrent = () => motionId === motionIdRef.current;
+
+    const hide = () => {
+      if (!getIsCurrent()) return;
+
+      stage.card.style.opacity = '0';
+      if (backdropRef.current) Object.assign(backdropRef.current.style, { opacity: '0', backdropFilter: '' });
+      restoreBehind(stage.behind);
+      showSource(stage);
+    };
+
+    hide();
+    await companion.warmUp(waitForRest);
+    // Chrome picks the size to draw a part at by the sizes it had before, so they come in the order of the flight
+    const frames = modelOpening(stage, flight);
+    const steps = [
+      ...REHEARSED_BLURS.map((blurs) => [frames[0], blurs] as const),
+      ...frames.map((frame) => [frame, ''] as const),
+    ];
+    for (const [frame, blurs] of steps) {
+      const resting = waitForRest();
+      if (resting) await runInNextFrame(hide);
+      await resting;
+      if (!getIsCurrent()) return;
+
+      const deadline = performance.now() + LONGEST_POSE_AHEAD;
+      const getIsLate = () => !getIsCurrent() || !getIsAtRest() || performance.now() >= deadline;
+      await runInNextFrame(() => {
+        if (getIsCurrent()) applyPose(stage, frame, blurs);
+      });
+      while (await finishPose(companion, getIsLate));
+    }
+    await runInNextFrame(hide);
+    if (!getIsCurrent()) return;
+
+    rehearsedSources.add(sourceRef!);
+    onEnd();
+  });
+
+  const endRehearsal = useLastCallback((stage: Stage, flight: Flight, nextStage: Stage) => {
+    // The window would come out under a dialog that has opened meanwhile
+    if (getIsAnyModalOpen()) {
+      onPreempt();
+      return;
+    }
+
+    if (!isMotionDisabled && getIsInPlace(stage, nextStage)) {
+      // The flight starts with what the browser has drawn for the last pose, in the colors that the page has by now
+      stage.source = nextStage.source;
+      if (flight.colorFill && stage.source) Object.assign(flight.colorFill.style, getShownBackground(stage.source));
+      takeOff(stage, flight);
+      return;
+    }
+
+    hideWindow();
+    if (isMotionDisabled) {
+      openStill();
+      return;
+    }
+
+    isUnseenRef.current = false;
+    startOpen(nextStage);
+  });
+
+  function applyPose(stage: Stage, { positions, look }: FlightFrame, blurs = REHEARSED_BLURS.join(' ')) {
+    // The page behind stays as it is
+    applyWindow(stage, positions, { ...look, progress: UNSEEN_PROGRESS, opacity: UNSEEN_OPACITY });
+    const backdrop = backdropRef.current;
+    if (backdrop) {
+      backdrop.style.opacity = String(UNSEEN_OPACITY);
+      backdrop.style.backdropFilter = blurs;
+    }
+    hideSource(stage, 1 - UNSEEN_OPACITY);
+  }
+
   const close = useLastCallback(() => {
     const stage = stageRef.current;
     const drag = dragRef.current;
     dragRef.current = undefined;
+    isToOpenRef.current = false;
     setIsShown(false);
+    if (isUnseenRef.current) {
+      hideWindow();
+      setIsRendered(false);
+      return;
+    }
     if (isMotionDisabled || !stage) {
       crossfade(false);
       return;
@@ -1304,6 +1576,34 @@ export default function useStoryWindow({
     }
   }, [isOpen, open, close]);
 
+  const startRehearsal = useLastCallback(() => {
+    if (isToOpenRef.current || isRendered) return;
+
+    requestForcedReflow(() => {
+      if (isToOpenRef.current || !cardRef.current) return undefined;
+
+      const stage = measureStage(cardRef.current, rootRef.current!, sourceRef!.current, false);
+
+      return () => {
+        if (!isToOpenRef.current && cardRef.current) startOpen(stage);
+      };
+    });
+  });
+
+  // The stories that open in the same render go on with what the browser has drawn
+  const stopRehearsal = useLastCallback(() => {
+    if (!isOpen && !isRendered) hideWindow();
+  });
+
+  const shouldRehearse = Boolean(rehearsal && painter && sourceRef) && !isMotionDisabled;
+  useLayoutEffect(() => {
+    if (!shouldRehearse) return undefined;
+
+    startRehearsal();
+
+    return stopRehearsal;
+  }, [shouldRehearse, startRehearsal, stopRehearsal]);
+
   // The stories opened again while closing show the page they start on now, and the window opens from the source
   useLayoutEffect(() => {
     if (shouldStartOver || !isStartingOverRef.current) return;
@@ -1345,7 +1645,6 @@ export default function useStoryWindow({
     stage.screen = geometry.screen;
     stage.behind.forEach((layer, i) => {
       layer.origin = behindOrigins[i];
-      layer.element.style.transformOrigin = layer.origin;
     });
     if (stage.source && !source) {
       // A source that the new layout takes off the screen shows again, and the window closes as if it had none
@@ -1357,22 +1656,44 @@ export default function useStoryWindow({
     Object.assign(stage, getSourceShape(stage.cardRect, stage.source));
   });
 
-  useEffect(() => {
-    if (!isShown) return undefined;
+  // The page follows the layout at once, but a window in flight keeps the path it started on
+  const remeasure = useLastCallback(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
 
-    const handleResize = throttleWith(requestMeasure, () => {
-      const stage = stageRef.current;
-      if (!stage) return;
+    const { innerWidth, innerHeight } = window;
+    const hasResized = stage.screen.width !== innerWidth || stage.screen.height !== innerHeight;
+    const geometry = hasResized && !flightRef.current ? measureGeometry(stage) : undefined;
+    const cardWidth = hasResized ? geometry?.cardRect.width ?? stage.card.offsetWidth : stage.cardRect.width;
+    const shouldScalePage = !isMotionDisabled && cardWidth === innerWidth;
+    if (!geometry && shouldScalePage === Boolean(stage.behind.length)) return;
 
-      const geometry = measureGeometry(stage);
-      requestMutation(() => {
-        if (stageRef.current === stage) updateGeometry(stage, geometry);
-      });
+    const newBehind = shouldScalePage && !stage.behind.length ? measureBehind(rootRef.current!) : undefined;
+    requestMutation(() => {
+      if (stageRef.current !== stage) return;
+      if (geometry && !flightRef.current) updateGeometry(stage, geometry);
+
+      if (newBehind) {
+        stage.behind = newBehind;
+      } else if (!shouldScalePage && stage.behind.length) {
+        restoreBehind(stage.behind);
+        stage.behind = [];
+      }
+      if (!flightRef.current) scaleBehind(stage.behind, 1);
     });
+  });
 
+  useEffect(() => {
+    if (!isRendered) return undefined;
+
+    // Catch up with a resize before the listener was in place, and with one during the opening once the window lands
+    remeasure();
+    if (isMotionDisabled) return undefined;
+
+    const handleResize = throttleWith(requestMeasure, remeasure);
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [isShown, updateGeometry]);
+  }, [isRendered, isMotionDisabled, isShown, remeasure]);
 
   const handleDrag = useLastCallback((
     e: Event,
@@ -1456,12 +1777,13 @@ export default function useStoryWindow({
   });
 
   return {
-    shouldRender: isOpen || isRendered,
+    shouldRender: isOpen || isRendered || shouldRehearse,
     /** The window has come to its place */
     isShown,
+    isReady,
     // The story plays from the first frame of the window's flight, as an app shows its live content while it opens,
     // unless the source's parts turn into it, which it goes on from once they have landed
-    canPlay: !sourceMorph || isShown || hasMorphLanded,
+    canPlay: isReady && (!sourceMorph || isShown || hasMorphLanded),
     rootRef,
     cardRef,
     backdropRef,
@@ -1493,6 +1815,19 @@ function getWindowRadius({
   const flightRadius = cardRadius + (FLIGHT_ROUNDING - cardRadius) * rounding;
 
   return Math.min(width / 2, height / 2, flightRadius);
+}
+
+function getWayShare({ wayProgress, progress }: WindowLook) {
+  return wayProgress ?? progress;
+}
+
+function copyFlight(flight: Flight): Flight {
+  return {
+    ...flight,
+    corners: flight.corners.map((corner) => ({ ...corner })),
+    center: flight.center && { ...flight.center },
+    shrink: flight.shrink && { ...flight.shrink },
+  };
 }
 
 /** How much larger than the source's width the story at `corners` is, from 0 at that width to 1 on the full screen */
@@ -1793,10 +2128,23 @@ function normalize(vector: Point): Point {
   return length ? { x: vector.x / length, y: vector.y / length } : ZERO;
 }
 
+function scaleBehind(behind: BehindLayer[], progress: number) {
+  if (!behind.length) return;
+
+  const scale = String(1 - (1 - BEHIND_SCALE) * progress);
+  behind.forEach(({ element, origin }) => {
+    element.style.transformOrigin = origin;
+    element.style.scale = scale;
+    // Without a layer of its own, the browser paints the whole page anew for every scale
+    element.style.willChange = 'transform';
+  });
+}
+
 function restoreBehind(behind: BehindLayer[]) {
   behind.forEach(({ element, inlineOrigin, inlineScale }) => {
     element.style.transformOrigin = inlineOrigin;
     element.style.scale = inlineScale;
+    element.style.willChange = '';
   });
 }
 
@@ -1805,6 +2153,9 @@ function measureStage(
 ): Stage {
   const cardRect = getLayoutRect(card);
   const source = isStatic ? undefined : measureSource(sourceElement);
+  const screen = measureScreen();
+  // Scaling a long feed under a desktop card makes Chromium redraw its tiles at every step and can leave blank frames
+  const shouldScalePage = !isStatic && cardRect.width === screen.width;
 
   return {
     card,
@@ -1812,8 +2163,8 @@ function measureStage(
     cardRadius: parseFloat(getComputedStyle(card).borderTopLeftRadius) || 0,
     ...getSourceShape(cardRect, source),
     source,
-    behind: isStatic ? [] : measureBehind(root),
-    screen: measureScreen(),
+    behind: shouldScalePage ? measureBehind(root) : [],
+    screen,
   };
 }
 
@@ -1836,6 +2187,19 @@ function measureGeometry(stage: Stage): StageGeometry {
     source: source && measureSource(source.element, getPageRect),
     behindOrigins: behindRects.map(getBehindOrigin),
   };
+}
+
+/** Whether the window and its source, if any, are in both stages in the same places */
+function getIsInPlace(stage: Stage, nextStage: Stage) {
+  const { cardRect, source } = nextStage;
+
+  return getIsSameRect(cardRect, stage.cardRect)
+    && source?.element === stage.source?.element
+    && (!source || getIsSameRect(source.rect, stage.source!.rect));
+}
+
+function getIsSameRect(a: Rect, b: Rect) {
+  return (['left', 'top', 'width', 'height'] as const).every((side) => Math.abs(a[side] - b[side]) < 1);
 }
 
 /** A rect on the screen inside a receding layer, where it stands with the layer at its own size */
@@ -1955,10 +2319,10 @@ function getLayoutRect(element: HTMLElement): Rect {
   };
 }
 
-/** A copy of the source on what lies under it, at the source's size, on top of the story in its frame */
+/** A copy of the source, or of its other `look`, on what lies under it, at its size, on top of the story in its frame */
 function appendSnapshot(card: HTMLElement, {
   element, rect, radius, backdropColor, inline,
-}: Source, isNarrow: boolean) {
+}: Source, isNarrow: boolean, look = element) {
   const snapshot = document.createElement('div');
   snapshot.setAttribute('aria-hidden', 'true');
   snapshot.setAttribute(STORY_SNAPSHOT_ATTRIBUTE, '');
@@ -1978,7 +2342,7 @@ function appendSnapshot(card: HTMLElement, {
   });
 
   // The copy shows the source as it is on its own, whatever the stories have done to it
-  const copy = element.cloneNode(true) as HTMLElement;
+  const copy = look.cloneNode(true) as HTMLElement;
   Object.assign(copy.style, {
     width: '100%',
     height: '100%',

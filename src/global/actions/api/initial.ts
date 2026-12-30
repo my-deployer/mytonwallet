@@ -1,6 +1,7 @@
 import type { GlobalState } from '../../types';
 
 import { DEFAULT_PRICE_CURRENCY, IS_AIR_APP, IS_EXPLORER, IS_EXTENSION, IS_GRAMWALLET } from '../../../config';
+import { getIsInBackground } from '../../../util/backgroundMode';
 import { captureBrowserWebFunnel, setupWebFunnelRetry } from '../../../util/captureWebFunnel';
 import { getApiStorageConfig } from '../../../util/electronWalletStorage';
 import { reportIndexedDbLoss } from '../../../util/indexedDbLoss';
@@ -49,6 +50,8 @@ addActionHandler('initApi', async (global, actions) => {
     langCode: global.settings.langCode,
     baseCurrency: global.settings.baseCurrency,
     isTransportEnabled: selectIsTransportEnabled(global),
+    // `App` reports a lost focus once it renders
+    isAppFocused: true,
     referrer: params.get('r') ?? undefined,
     ...getLaunchAttribution(params, global),
     accountIds,
@@ -59,7 +62,11 @@ addActionHandler('initApi', async (global, actions) => {
     const accountId = selectCurrentAccountId(currentGlobal);
     const account = accountId ? selectAccount(currentGlobal, accountId) : undefined;
     return {
-      preferences: { langCode: currentGlobal.settings.langCode, baseCurrency: currentGlobal.settings.baseCurrency },
+      preferences: {
+        langCode: currentGlobal.settings.langCode,
+        baseCurrency: currentGlobal.settings.baseCurrency,
+        isAppFocused: !getIsInBackground(),
+      },
       current: accountId && account ? {
         accountId,
         type: account.type,

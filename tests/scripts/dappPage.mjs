@@ -5,6 +5,8 @@ import { Address, beginCell, Cell, contractAddress, loadStateInit } from '@ton/c
 import { verifyMessage } from 'ethers';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 
+import { TEST_PAGE_END } from './testPageEnd.mjs';
+
 // The app loads the manifest through its backend, so it can't come from the guard
 const MANIFEST_URL = 'https://multisend.mywallet.io/mytonwallet-multisend-tonconnect-manifest.json';
 const TONCONNECT_PROTOCOL_VERSION = 2;
@@ -35,6 +37,7 @@ export function renderDappPage(query) {
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>dApp page</title>
 <style>body{font:20px system-ui;margin:24px}button{display:block;width:100%;margin-bottom:24px;padding:32px 16px;font:28px system-ui}pre{white-space:pre-wrap;word-break:break-all}</style>
+<body hidden>
 ${renderButtons(page)}
 <pre id="answer"></pre>
 <pre id="check"></pre>
@@ -42,7 +45,8 @@ ${renderButtons(page)}
 const request = ${escapeScript(JSON.stringify(buildTransferRequest(query)))};
 const page = ${escapeScript(JSON.stringify(page))};
 (${runDappPage.toString()})(request, page);
-</script>`;
+</script>
+${TEST_PAGE_END}`;
 }
 
 /**

@@ -89,11 +89,16 @@ public final class LedgerAddAccountModel: Sendable {
         if case .addChain = mode { true } else { false }
     }
 
-    /// The chains the user picks from before connecting, in an import alone
+    /// The chains the user picks from before connecting, in an import alone. A chain picked before the backend turned it
+    /// off stays, with the way back to the others.
     var selectableChains: [ApiChain] {
         guard case .addAccount = mode else { return [] }
-        let chains = ApiChain.availableLedgerChains
-        return chains.count > 1 ? chains : []
+        return availableChains.contains { $0 != chain } ? availableChains : []
+    }
+    private var availableChains = ApiChain.availableLedgerChains
+
+    func updateAvailableChains() {
+        availableChains = ApiChain.availableLedgerChains
     }
 
     public init(mode: Mode) {
@@ -110,6 +115,7 @@ public final class LedgerAddAccountModel: Sendable {
 
     /// Connects again for the wallets of another chain, whose app the device must then have open
     func selectChain(_ newChain: ApiChain) {
+        updateAvailableChains()
         guard newChain != chain, selectableChains.contains(newChain) else { return }
         chain = newChain
         flow.chain = newChain

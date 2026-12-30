@@ -300,3 +300,17 @@ it('does not attribute another wallet’s transfers to the connected wallet', as
 
   expect(result).toBeUndefined();
 });
+
+it.each([WALLET, getAddress(WALLET)])('marks a call to the own account %s as unknown next to a visible reward', async (
+  walletAddress,
+) => {
+  jest.mocked(fetchJson).mockResolvedValue({ result: simulation([change({ from: ROUTER, to: WALLET })]) });
+  const rawTx = Transaction.from({
+    chainId: 1, to: getAddress(WALLET), data: '0x34fcd5be', gasLimit: 200_000n, gasPrice: 1_000_000_000n,
+  }).unsignedSerialized;
+
+  const { transfers, emulation } = await parseTransactionForPreview('ethereum', rawTx, walletAddress, 'mainnet');
+
+  expect(emulation).toBeUndefined();
+  expect(transfers).toEqual([expect.objectContaining({ rawPayload: rawTx, isUnknown: true })]);
+});

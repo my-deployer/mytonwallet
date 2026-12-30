@@ -134,6 +134,25 @@ export function getIsCurrencySymbolAtStart(currency: string) {
   return SHORT_SYMBOL_POSITIONS.get(currency) === 'start';
 }
 
+/**
+ * The symbol of a currency around the whole part that `formatNumber` gives. A symbol written before the amount takes
+ * the minus of a negative amount before it, as `formatCurrency` writes it: -$78, not $-78.
+ */
+export function splitCurrencySymbol(wholePart: string, symbol: string): {
+  prefix?: string;
+  wholePart: string;
+  suffix?: string;
+} {
+  if (!getIsCurrencySymbolAtStart(symbol)) return { wholePart, suffix: symbol };
+
+  const isNegative = wholePart.startsWith('-');
+
+  return {
+    prefix: isNegative ? `-${symbol}` : symbol,
+    wholePart: isNegative ? wholePart.slice(1) : wholePart,
+  };
+}
+
 export function getShortCurrencySymbol(currency?: ApiBaseCurrency) {
   if (!currency) currency = DEFAULT_PRICE_CURRENCY;
   return CURRENCIES[currency].shortSymbol ?? currency;

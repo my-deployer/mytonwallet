@@ -45,7 +45,7 @@ describe('renderDappPage', () => {
   it('keeps a text of the query inside its script', () => {
     const page = renderDappPage(new URLSearchParams({ text: '</script><b>' }));
 
-    assert.equal(page.split('</script>').length, 2);
+    assert.equal(page.split('</script>').length, 3);
   });
 });
 

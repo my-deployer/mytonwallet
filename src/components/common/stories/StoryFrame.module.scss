@@ -15,6 +15,11 @@
   pointer-events: none;
 }
 
+// The window waits unseen for its device, so a tap goes neither to it nor to the page behind
+.waiting > * {
+  pointer-events: none;
+}
+
 // Dims the page behind, which the opening also blurs
 .backdrop {
   position: absolute;

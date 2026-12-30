@@ -21,6 +21,10 @@
  * breaker-open should propagate as a transient infrastructure error, not be
  * silently downgraded to "server returned an error".
  *
+ * It still carries the display error of a server failure, so a flow that shows
+ * its failure to the user (see `handleServerError`) says the server is
+ * unavailable instead of throwing this message at the screen.
+ *
  * # Wiring contract (read before adding the first caller)
  *
  * acquire() is per logical call, NOT per retry attempt. The retry budget
@@ -89,6 +93,8 @@
  * Peer artifact: src/util/fetch.ts (the sole intended production caller).
  */
 
+import { ApiCommonError } from '../api/types';
+
 import { ApiBaseError } from '../api/errors';
 
 const DEFAULT_FAILURE_THRESHOLD = 5;
@@ -115,7 +121,7 @@ export interface CircuitBreakerOptions {
 
 export class CircuitOpenError extends ApiBaseError {
   constructor(public readonly bucket: string) {
-    super(`Circuit breaker open for ${bucket}`);
+    super(`Circuit breaker open for ${bucket}`, ApiCommonError.ServerError);
   }
 }
 

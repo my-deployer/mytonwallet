@@ -1,6 +1,7 @@
 import type { ApiActivity } from '../../../api/types';
+import type { AccountState } from '../../types';
 
-import { getActivityContinuationTimestamp, getIsHiddenNftActivity } from '../../../util/activities';
+import { getActivityContinuationTimestamp, getIsHiddenNftActivity, parseTxId } from '../../../util/activities';
 import { mergeSortedActivities } from '../../../util/activities/order';
 import { getIsTransactionWithPoisoning } from '../../../util/poisoningHash';
 import { pause, throttle, waitFor } from '../../../util/schedulers';
@@ -170,7 +171,7 @@ async function loadActivityDetails(accountId: string, id: string, isRetry: boole
   const activity = accountState?.activities?.byId[id];
 
   // A retry serves the user who still looks at the activity
-  if (!activity?.shouldLoadDetails || (isRetry && accountState?.currentActivityId !== id)) {
+  if (!activity?.shouldLoadDetails || (isRetry && !getIsActivityOpen(accountState!, id))) {
     return undefined;
   }
 
@@ -186,20 +187,41 @@ async function loadActivityDetails(accountId: string, id: string, isRetry: boole
 
   let global = getGlobal();
   const current = selectAccountState(global, accountId)?.activities?.byId[id];
-  // The exchange may have moved a CEX swap on during the request, so only what the request loaded is taken
-  const loaded = current?.kind === 'swap' && current.cex && newActivity.kind === 'swap'
-    ? {
-      ...current,
-      networkFee: newActivity.networkFee,
-      extra: { ...current.extra, isGasless: newActivity.extra?.isGasless },
-      shouldLoadDetails: undefined,
-    }
-    : newActivity;
+  let loaded = newActivity;
+  if (current?.kind === 'swap' && newActivity.kind === 'swap') {
+    // The exchange may have moved a CEX swap on during the request, so only what the request loaded is taken. The route
+    // of any swap may have gone on as well, or stopped, which shows the hops it hid.
+    loaded = current.cex
+      ? {
+        ...current,
+        networkFee: newActivity.networkFee,
+        extra: { ...current.extra, isGasless: newActivity.extra?.isGasless },
+        shouldLoadDetails: undefined,
+      }
+      : {
+        ...newActivity,
+        route: current.route,
+        routeSwapId: current.routeSwapId,
+        shouldHide: current.shouldHide,
+      };
+  }
 
   global = updateActivity(global, accountId, loaded);
   setGlobal(global);
 
   return true;
+}
+
+/** Whether the user looks at the activity: at its own details, or at those of the route it is a hop of */
+function getIsActivityOpen({ currentActivityId, activities }: AccountState, id: string) {
+  if (currentActivityId === id) return true;
+
+  const openActivity = currentActivityId ? activities?.byId[currentActivityId] : undefined;
+  // The details stay at the hop also once its route stops under them
+  const route = openActivity?.kind === 'swap' ? openActivity.route : undefined;
+  const { hash } = parseTxId(id);
+
+  return Boolean(route?.hops.some(({ swapId }) => swapId === hash));
 }
 
 function waitInitialActivityLoading(accountId: string) {

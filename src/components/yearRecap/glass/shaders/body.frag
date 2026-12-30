@@ -287,7 +287,11 @@ vec4 glassBody() {
     if (body.glow.w > 9.5) {
         // A pane has one color all over
         vec2 point = stage.screen.zw + vec2(v_point.x, -v_point.y) * stage.camera.x / (stage.camera.x - v_point.z);
-        return vec4(mix(glassSky(point), body.light.rgb, body.edge.w), 1.0) * stage.camera.z;
+        return vec4(mix(glassSky(point), body.light.rgb, body.edge.w), 1.0)
+#ifndef SOLID
+            * stage.camera.z
+#endif
+            ;
     }
     if (body.glow.w > 8.5) {
         return glassClear(body.light.rgb, body.dark.rgb, normalize(v_normal), v) * body.edge.w * stage.camera.z;
@@ -333,10 +337,17 @@ vec4 glassBody() {
         }
     }
     color = mix(color, body.light.rgb, body.glow.x);
+#ifdef SOLID
+    return vec4(saturate(color), 1.0);
+#endif
     float opacity = body.edge.w * stage.camera.z * mix(body.fade.w, 1.0, smoothstep(0.0, 1.0, dot(v_model.xy, body.fade.xy) + body.fade.z));
     return vec4(saturate(color) * opacity, opacity);
 }
 
 void main() {
     o_color = glassBody();
+#ifdef SOLID
+    // Nothing shows through the body, so in place of the opacity goes its number
+    o_color.a = body.glow.y;
+#endif
 }

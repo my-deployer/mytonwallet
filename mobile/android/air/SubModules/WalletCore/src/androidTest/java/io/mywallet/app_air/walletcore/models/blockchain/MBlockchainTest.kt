@@ -69,10 +69,18 @@ class MBlockchainTest {
         assertEquals(MBlockchain.base, MBlockchain.chainForAddress(EVM_ADDRESS, MBlockchain.base))
     }
 
+    @Test
+    fun chainForAddressFindsTheChainOfADomain() {
+        assertEquals(MBlockchain.ethereum, MBlockchain.chainForAddress(ENS_DOMAIN, MBlockchain.ton))
+        assertEquals(MBlockchain.base, MBlockchain.chainForAddress(ENS_DOMAIN, MBlockchain.base))
+        assertEquals(MBlockchain.ton, MBlockchain.chainForAddress("wallet.ton", MBlockchain.base))
+    }
+
     private companion object {
         const val TRON_ADDRESS = "TVQ1BBt6WEQ1gcbkLNaJAWumuQrfDo1MgW"
         const val DOGECOIN_ADDRESS = "DH5yaieqoZN36fDVciNyRueRGvGLR3mr7L"
         const val BITCOIN_LEGACY_ADDRESS = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"
         const val EVM_ADDRESS = "0x742d35Cc6634C0532925a3b844Bc454e4438f44e"
+        const val ENS_DOMAIN = "vitalik.eth"
     }
 }

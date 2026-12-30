@@ -297,10 +297,15 @@ class ActivityMainContentView(context: Context) :
                 configureFutures(transaction, accountId)
             }
         }
-        bottomLeftLabel.isGone = transaction.isEmulation
-        if (transaction.isEmulation) {
-            topLeftLabel.setPadding(0, 10.dp, 0, 0)
-        }
+        // Other previews are described by their title alone, as on iOS
+        val hasSubtitle = !transaction.isEmulation ||
+            (
+                transaction is MApiTransaction.Transaction &&
+                    transaction.type == null &&
+                    bottomLeftLabel.text.isNotEmpty()
+                )
+        bottomLeftLabel.isGone = !hasSubtitle
+        topLeftLabel.setPadding(0, if (hasSubtitle) 0 else 10.dp, 0, 0)
     }
 
     override fun updateTheme() {
@@ -689,6 +694,8 @@ class ActivityMainContentView(context: Context) :
         val token = transaction.token
         val timeStr = formatSubtitleTime(transaction.dt)
         val builder = SpannableStringBuilder()
+        // Where a preview ends, before the separator and the time
+        var previewEnd = 0
         val operationStatus = operationStatus
         if (operationStatus != null) {
             builder.append(
@@ -701,9 +708,9 @@ class ActivityMainContentView(context: Context) :
                 )
             ).append(" · ")
         } else if (transaction.status == ApiTransactionStatus.FAILED) {
-            builder.append(
-                LocaleController.getString("Failed")
-            ).append(" · ")
+            builder.append(LocaleController.getString("Failed"))
+            previewEnd = builder.length
+            builder.append(" · ")
         }
         if (transaction.shouldShowTransactionAddress) {
             builder.append(
@@ -726,6 +733,7 @@ class ActivityMainContentView(context: Context) :
             val addressStart = builder.length
             val addressToShow = transaction.addressToShow()
             builder.append(addressToShow?.first)
+            previewEnd = builder.length
             builder.append(if (LocaleController.isRTL) " \u200F· " else " · ")
             builder.setSpan(
                 WTypefaceSpan(WFont.Medium.typeface),
@@ -765,7 +773,11 @@ class ActivityMainContentView(context: Context) :
                 )
             }
         }
-        builder.append(timeStr)
+        if (transaction.isEmulation) {
+            builder.delete(previewEnd, builder.length)
+        } else {
+            builder.append(timeStr)
+        }
         builder.setSpan(
             ForegroundColorSpan(WColor.PrimaryLightText.color),
             0,

@@ -18,8 +18,9 @@ import { giveWay } from '../glass/slices';
 import { createHeap, createSnowbank } from '../glass/snowbank';
 import { SURFACES, TINTS } from '../glass/surfaces';
 import { createTurnPose } from '../glass/turntable';
-import { createHanger } from './hanger';
-import { createSmallFir } from './smallFir';
+import { inWorkshop } from '../glass/workshop';
+import { createHanger, makeHangerParts } from './hanger';
+import { createSmallFir, makeSmallFirParts } from './smallFir';
 
 interface ChainOptions {
   /** Over the name of the network */
@@ -115,6 +116,19 @@ const COIN_REACH = 100;
 const SPLASH_COUNT = 44;
 const SPLASH_DURATION = 0.75;
 
+const makeParts = inWorkshop('chain', async () => ({
+  bank: await createSnowbank(BANK),
+  base: createRevolution(smoothCurve(BASE_PROFILE, 6)),
+  band: createRevolution(smoothCurve(BAND_PROFILE, 5)),
+  ball: createBallWall(),
+  floor: await createSnowbank(FLOOR_SNOW, 180),
+  coin: createCoin(),
+  coinSnow: await createHeap(COIN_SNOW),
+  fir: await makeSmallFirParts(),
+  bauble: createBall(),
+  hanger: await makeHangerParts(),
+}));
+
 /**
  * The network a person has used the most: its coin in a snow globe, which falls into the snow and whirls up the snow
  * inside
@@ -122,19 +136,13 @@ const SPLASH_DURATION = 0.75;
 export async function createChainArtwork(
   typesetter: GlassTypesetter, { title, name, logo }: ChainOptions,
 ): Promise<GlassArtwork> {
-  const bank = await createSnowbank(BANK);
-  const base = createRevolution(smoothCurve(BASE_PROFILE, 6));
-  const band = createRevolution(smoothCurve(BAND_PROFILE, 5));
-  await giveWay();
-  const ball = createBallWall();
-  const floor = await createSnowbank(FLOOR_SNOW, 180);
-  const coin = createCoin();
-  const coinSnow = await createHeap(COIN_SNOW);
-  const fir = await createSmallFir();
-  const bauble = createBall();
-  const hanger = await createHanger();
-  await giveWay();
+  const {
+    bank, base, band, ball, floor, coin, coinSnow, bauble, fir: firParts, hanger: hangerParts,
+  } = await makeParts();
+  const fir = createSmallFir(firParts);
+  const hanger = createHanger(hangerParts);
   const rim = getEdgeTint(logo) ?? TINTS.blue;
+  await giveWay();
   const label = new GlassCounter(typesetter, { title, value: 0, format: () => name });
 
   /** The baubles in the snow, which hop as the globe lands beside them */

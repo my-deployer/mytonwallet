@@ -11,6 +11,7 @@ import type {
   ApiSwapEstimateVariant,
   ApiSwapHistoryItem,
   ApiSwapRouteQuote,
+  ApiSwapRouteSummary,
   ApiTransferPayload,
 } from '../../../api/types';
 import type { AccountState, DieselStatus, GlobalState } from '../../types';
@@ -44,12 +45,13 @@ import {
 } from '../../../util/fee/swapFee';
 import generateUniqueId from '../../../util/generateUniqueId';
 import { vibrateOnError } from '../../../util/haptics';
-import { mapValues, pick } from '../../../util/iteratees';
+import { mapValues, pick, unique } from '../../../util/iteratees';
 import { logDebugError } from '../../../util/logs';
 import { getDefaultRampCurrency } from '../../../util/rampCurrencies';
 import { pause } from '../../../util/schedulers';
 import { canAutoSubmitCexDeposit, shouldBlockUnsupportedNearIntentsMemo } from '../../../util/swap/cexDeposit';
 import { isSwapPairInAccountScope } from '../../../util/swap/isSwapPairValid';
+import { splitRateGap } from '../../../util/swap/priceImpact';
 import { findNativeToken, getChainByTokenId, getIsNativeToken, getNativeToken } from '../../../util/tokens';
 import { callApi, callApiWithThrow } from '../../../api';
 import { resolveSwapDefaults } from '../../../api/common/swapDefaults';
@@ -78,6 +80,8 @@ import {
   applyActivitiesPatch,
   clearCurrentSwap,
   clearIsPinAccepted,
+  replaceCurrentActivityId,
+  replaceCurrentSwapId,
   updateCurrentSwap,
   updateLastSwapPair,
   updateMintCards,
@@ -97,6 +101,7 @@ import {
   selectCurrentSwapTokenOut,
   selectIsGaslessPreferred,
   selectIsTransportEnabled,
+  selectSwapByBackendId,
   selectSwapRoute,
   selectSwapType,
   selectToken,
@@ -200,6 +205,7 @@ function buildSwapEstimates(estimate: ApiSwapDexEstimateResponse): ApiSwapEstima
       'toAmount',
       'toMinAmount',
       'impact',
+      'isRateAboveMarket',
       'dexLabel',
       'networkFee',
       'realNetworkFee',
@@ -291,6 +297,10 @@ addActionHandler('startSwap', (global, actions, payload) => {
   }
 
   setGlobal(global);
+
+  if (requiredState === SwapState.Initial) {
+    void checkOpenedSwapPair();
+  }
 });
 
 addActionHandler('startTokenTrade', (global, actions, { tokenId, direction, buyUsdc }) => {
@@ -320,7 +330,35 @@ addActionHandler('startTokenTrade', (global, actions, { tokenId, direction, buyU
     global = updateTradeAmount(global, { amount: buyUsdc });
   }
   setGlobal(global);
+
+  void checkOpenedSwapPair();
 });
+
+// Outlives the form, which an account switch clears and fills again, so an answer that comes in between is kept
+let openedPairCheck: GlobalState['currentSwap']['pairCheck'];
+
+async function checkOpenedSwapPair() {
+  let global = getGlobal();
+  // The form fills an empty pair with the same defaults once it renders
+  const {
+    tokenInId = DEFAULT_SWAP_FIRST_TOKEN_ID,
+    tokenOutId = DEFAULT_SWAP_SECOND_TOKEN_ID,
+  } = global.currentSwap;
+  const pairCheck = { tokenInId, tokenOutId };
+  openedPairCheck = pairCheck;
+  setGlobal(updateCurrentSwap(global, { pairCheck }, true));
+
+  const answer = await callApi('startSwapEstimate', { from: tokenInId, to: tokenOutId });
+
+  if (answer?.isAvailable !== false || openedPairCheck !== pairCheck) return;
+
+  openedPairCheck = { ...pairCheck, isUnavailable: true };
+
+  global = getGlobal();
+  if (global.currentSwap.pairCheck !== pairCheck) return;
+
+  setGlobal(updateCurrentSwap(global, { pairCheck: openedPairCheck }, true));
+}
 
 addActionHandler('startTokenSwap', (global, actions, { tokenId }) => {
   const lastPair = selectCurrentAccountState(global)?.lastSwapPairsByTokenId?.[tokenId];
@@ -364,6 +402,7 @@ addActionHandler('switchSwapAccount', async (global, actions, { accountId }) => 
     tradeDirection,
     tradeCardCurrency,
     isTradeAmountInToken,
+    pairCheck,
   } = global.currentSwap;
 
   const switchId = await switchAccount(global, accountId);
@@ -384,6 +423,7 @@ addActionHandler('switchSwapAccount', async (global, actions, { accountId }) => 
     tradeDirection,
     tradeCardCurrency,
     isTradeAmountInToken,
+    pairCheck: pairCheck && openedPairCheck,
   }));
 });
 
@@ -973,8 +1013,13 @@ addActionHandler('estimateSwap', async () => {
       return getSwapEstimateResetParams(global);
     }
 
-    return estimateSwap(global, shouldStop);
+    const result = await estimateSwap(global, shouldStop);
+
+    return typeof result === 'object' ? { ...result, pairCheck: undefined } : result;
   });
+
+  // The estimate has answered for the pair, so a later answer to the opening does not count
+  if (!getGlobal().currentSwap.pairCheck) openedPairCheck = undefined;
 });
 
 export async function estimateSwap(global: GlobalState, shouldStop: () => boolean): Promise<SwapEstimateResult> {
@@ -1153,7 +1198,7 @@ export async function estimateSwap(global: GlobalState, shouldStop: () => boolea
         maxAmountFromBackend: currentEstimate.fromAmount,
       } : undefined),
       amountOutMin: currentEstimate.toMinAmount,
-      priceImpact: currentEstimate.impact,
+      ...splitRateGap(currentEstimate.impact, currentEstimate.isRateAboveMarket),
       dexRouterLabel: dexEstimate.dexRouterLabel || undefined,
       needsBatch: dexEstimate.needsBatch,
       errorType,
@@ -1318,30 +1363,81 @@ addActionHandler('updatePendingSwaps', async (global, actions, payload) => {
     // The transport pushes swap rows. A standalone Futures deposit is tracked on its outgoing transfer.
     const hasTransport = selectIsTransportEnabled(global);
     const pendingSwaps = hasTransport ? [] : selectPendingBackendSwapActivities(global, accountId);
+    // The history of an account without a TON wallet has only the swaps the backend finds by its other addresses
+    const chain = selectAccount(global, accountId)?.byChain.ton ? 'ton' as const : undefined;
     const items = hasTransport || !activities ? [] : getPolledBackendSwapIds(activities, pendingSwaps)
-      .map((id) => ({ id, chain: 'ton' as const }));
+      .map((id) => ({ id, chain }));
     const context = getPendingSwapsContext(activities, items.length > 0, pendingSwaps, payload?.contextActivities);
     if (!items.length && !context.some(getPendingBalanceDeposit)) return;
 
-    const result = await callApi(
-      'fetchSwaps',
-      accountId,
-      items,
-      context,
-      { forceProviderRefresh: payload?.forceProviderRefresh },
-    );
-    const patch = result?.patch;
-    if (!patch || (!patch.upsert.length && !patch.removeIds.length)) return;
-
-    global = getGlobal();
-    if (selectCurrentAccountId(global) !== accountId) return;
-
-    // The SDK patch is authoritative for both stored rows and their explicit visibility.
-    global = applyActivitiesPatch(global, accountId, patch);
-
-    setGlobal(global);
+    await refreshSwaps(accountId, items, context, payload?.forceProviderRefresh);
   });
 });
+
+/**
+ * Reads the swaps of a route's hops the store does not hold, into the store. The rows of the hops stay hidden while the
+ * route shows as one swap, and only its details look at them.
+ */
+addActionHandler('fetchSwapRouteHops', async (global, actions, { id }) => {
+  const accountId = selectCurrentAccountId(global);
+  if (!accountId) return;
+
+  await runActivityUpdateInOrder(accountId, async () => {
+    global = getGlobal();
+    const { activities } = selectAccountState(global, accountId) ?? {};
+    const activity = activities?.byId[id];
+    if (activity?.kind !== 'swap' || !activity.route) return;
+
+    await refreshUnheldRouteHops(global, accountId, [activity.route]);
+  });
+});
+
+/** Reads the swaps the routes name and the store does not hold */
+async function refreshUnheldRouteHops(global: GlobalState, accountId: string, routes: ApiSwapRouteSummary[]) {
+  const { activities } = selectAccountState(global, accountId) ?? {};
+  if (!activities) return;
+
+  const chain = selectAccount(global, accountId)?.byChain.ton ? 'ton' as const : undefined;
+  const swapIds = unique(routes.flatMap(({ hops }) => hops.flatMap(({ swapId }) => swapId ?? [])));
+  const items = swapIds.flatMap((id) => (selectSwapByBackendId(activities, id) ? [] : [{ id, chain }]));
+  if (!items.length) return;
+
+  await refreshSwaps(accountId, items, selectCexSwapRefreshContextActivities(activities, []), undefined, true);
+}
+
+/**
+ * Reads the swaps as the backend has them now and applies what is new, in the queue of the activity updates. A route
+ * that comes stopped may name a hop made since the last read. Its swap shows as a row of its own from then on, and no
+ * later read asks for it, as the route is followed no more, so it is read at once (`isOfRouteHops` is that read).
+ */
+async function refreshSwaps(
+  accountId: string,
+  items: { id: string; chain?: ApiChain }[],
+  context: ApiActivity[],
+  forceProviderRefresh?: boolean,
+  isOfRouteHops?: boolean,
+) {
+  const result = await callApi('fetchSwaps', accountId, items, context, { forceProviderRefresh });
+  const patch = result?.patch;
+  if (!patch || (!patch.upsert.length && !patch.removeIds.length)) return;
+
+  let global = getGlobal();
+  if (selectCurrentAccountId(global) !== accountId) return;
+
+  // The SDK patch is authoritative for both stored rows and their explicit visibility.
+  global = applyActivitiesPatch(global, accountId, patch);
+  global = replaceCurrentSwapId(global, patch.replacedIds);
+  global = replaceCurrentActivityId(global, accountId, patch.replacedIds);
+
+  setGlobal(global);
+
+  if (isOfRouteHops) return;
+
+  const stoppedRoutes = patch.upsert.flatMap((activity) => (
+    activity.kind === 'swap' && activity.route?.state === 'stopped' ? [activity.route] : []
+  ));
+  if (stoppedRoutes.length) await refreshUnheldRouteHops(global, accountId, stoppedRoutes);
+}
 
 /** The rows `fetchSwaps` reads: those of the polled swaps, or with no swap to poll, the Futures deposits */
 function getPendingSwapsContext(
@@ -1460,7 +1556,7 @@ async function estimateSwapRoute(
     amountOut: routeQuote.toAmount,
     quotedAmountOut: routeQuote.toAmount,
     amountOutMin: routeQuote.toMinAmount,
-    priceImpact: routeQuote.impact,
+    ...splitRateGap(routeQuote.impact, routeQuote.isRateAboveMarket),
     route: firstHop.route,
     dieselStatus: 'not-available',
     networkFee,

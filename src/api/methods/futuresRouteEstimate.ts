@@ -13,6 +13,9 @@ import {
   getAddresses, getLesserAmount, HOP_ROUTES, isRouteConnected, PAIR_NOT_FOUND, withFirstHopSendPath, withHopTotals,
 } from './swapRoutes';
 
+/** The most a swap deposit may credit under its quote, in percent, which the backend sets and no request changes */
+const DEPOSIT_SLIPPAGE = 1;
+
 /**
  * Quotes the swap of a token no swap deposit takes to the native coin of its chain, and what an order would spend of
  * it. The app asks only for a wallet that signs without the user, since the order is signed once the swap delivered.
@@ -53,9 +56,18 @@ export async function futuresRouteOrderEstimate(
 
   const reserve = quote.hops[0].gasReserve ?? 0;
   const spendAmount = getLesserAmount(quote.spendAmount, Big(quote.toAmount).minus(reserve).toFixed());
-  const spendMinAmount = getLesserAmount(quote.spendMinAmount, Big(quote.toMinAmount).minus(reserve).toFixed());
   // The gas reserve may take all the swap delivers, which leaves the order nothing to spend
-  if (!Big(spendMinAmount).gt(0)) return { error: PAIR_NOT_FOUND };
+  if (!Big(spendAmount).gt(0)) return { error: PAIR_NOT_FOUND };
 
-  return { ...quote, spendAmount, spendMinAmount };
+  // The deposit always takes its part of the slippage the two share, so the swap gets the rest
+  const spendMinAmount = Big(spendAmount).times(100 - request.slippage).div(100 - DEPOSIT_SLIPPAGE)
+    .round(native.decimals, Big.roundUp);
+  if (spendMinAmount.gte(spendAmount)) return { error: PAIR_NOT_FOUND };
+
+  return {
+    ...quote,
+    toMinAmount: spendMinAmount.plus(reserve).toFixed(),
+    spendAmount,
+    spendMinAmount: spendMinAmount.toFixed(),
+  };
 }

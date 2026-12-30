@@ -21,7 +21,11 @@ struct TokenSendReviewView: View {
                         ?? model.addressViewModel,
                     isScam:
                         confirmed?.isScamRecipient
-                        ?? model.isScamRecipient
+                        ?? model.isScamRecipient,
+                    chain: (confirmed?.token ?? model.token).chain,
+                    domainAddressChain: confirmed == nil
+                        ? model.domainAddressChain
+                        : confirmed?.domainAddressChain
                 )
                 if let confirmed {
                     TokenSendAmountReviewSection(confirmed: confirmed)

@@ -446,7 +446,10 @@ fun WalletCore.resetAccounts(callback: (Boolean?, MBridgeError?) -> Unit) {
     AccountStore.updateActiveAccount(null)
     fun wipeNativeState() {
         // The splash screen also clears empty wallet storage on first launch.
-        AirPushNotifications.clearAccounts(shouldResetNews = accountIdsBeforeReset.isNotEmpty())
+        AirPushNotifications.clearAccounts(
+            shouldResetNews = accountIdsBeforeReset.isNotEmpty(),
+            shouldResetOffers = accountIds.isNotEmpty()
+        )
         WalletCore.stores.forEach { it.wipeData() }
         WSdkStorage.clearStorage()
         WalletCore.enclaveReset()

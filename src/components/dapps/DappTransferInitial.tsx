@@ -285,7 +285,7 @@ function DappTransferInitial({
   }
 
   function renderTransactionRow(transaction: SortedDappTransfer) {
-    const { payload } = transaction;
+    const { payload, displayedToAddress } = transaction;
     const payloadRecipientAddress = getPayloadRecipientAddress(transaction);
 
     const amountText: string[] = [];
@@ -321,9 +321,9 @@ function DappTransferInitial({
         {' '}
         <span className={buildClassName(styles.transactionRowAddress, transaction.isScam && styles.scam)}>
           {lang('$transaction_to', {
-            address: shortenAddress(transaction.toAddress),
+            address: shortenAddress(displayedToAddress),
           })}
-          {payloadRecipientAddress && (
+          {payloadRecipientAddress && payloadRecipientAddress !== displayedToAddress && (
             <> · {lang('Recipient')}: {shortenAddress(payloadRecipientAddress)}</>
           )}
         </span>

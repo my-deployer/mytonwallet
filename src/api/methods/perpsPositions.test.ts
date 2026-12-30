@@ -1,5 +1,6 @@
 import type { ApiAccountAny, ApiPerpsPosition } from '../types';
 
+import Deferred from '../../util/Deferred';
 import { setIsAppFocused } from '../../util/focusAwareDelay';
 import { fetchStoredChainAccount } from '../common/accounts';
 import { callBackendGet } from '../common/backend';
@@ -8,7 +9,7 @@ import { subscribeHyperliquid } from '../common/hyperliquidSocket';
 import { getPerpsTradingAssets, refreshPerpsAssets } from '../common/perpsAssets';
 import { MINUTE, SEC } from '../constants';
 import { getEnvironment } from '../environment';
-import { readPerpsPositions as perpsGetPositions } from './perps';
+import { perpsGetAssets, readPerpsPositions as perpsGetPositions } from './perps';
 import {
   initPerpsPositions,
   perpsRefreshPositions,
@@ -16,7 +17,7 @@ import {
   setupPerpsPositionsPolling,
   watchPerpsAccount,
 } from './perpsPositions';
-import { destroyPerpsTrading, perpsGetSnapshot } from './perpsTrading';
+import { destroyPerpsTrading, perpsGetSnapshot, perpsWatchPrices } from './perpsTrading';
 
 jest.mock('idb-keyval', () => ({ ...jest.requireActual('idb-keyval'), set: jest.fn() }));
 jest.mock('../common/backend', () => ({ callBackendGet: jest.fn() }));
@@ -77,6 +78,26 @@ function respondWith(...positions: ApiPerpsPosition[]) {
   } as any);
 }
 
+function makeBook(...positions: ApiPerpsPosition[]) {
+  const summary = { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' };
+  return {
+    marginSummary: summary, crossMarginSummary: summary, crossMaintenanceMarginUsed: '0', withdrawable: '0',
+    assetPositions: positions.map((value) => ({ type: 'oneWay', position: value })), time: 10,
+  };
+}
+
+function serveBooks(readBook: (dex: unknown) => MaybePromise<ReturnType<typeof makeBook>>) {
+  jest.mocked(perpsGetPositions).mockImplementation(jest.requireActual('./perps').readPerpsPositions);
+  jest.mocked(postHyperliquidInfo).mockImplementation(({ type, dex }) => {
+    if (type === 'clearinghouseState') return Promise.resolve(readBook(dex));
+    if (type === 'spotClearinghouseState') return Promise.resolve({ balances: [] });
+    if (type === 'userAbstraction') return Promise.resolve('default');
+    if (type === 'meta') return Promise.resolve({ collateralToken: 0 });
+    if (type === 'preTransferCheck') return Promise.resolve({ fee: '0' });
+    throw new Error(`Unexpected request: ${String(type)}`);
+  });
+}
+
 function publishedUpdates() {
   return onUpdate.mock.calls.map(([update]) => update).filter((update) => update.type === 'updatePerpsPositions');
 }
@@ -128,6 +149,67 @@ test('a read is published only when something but its read time changed', async 
   await perpsRefreshPositions(accountId);
   expect(publishedUpdates()).toHaveLength(2);
   expect(publishedUpdates()[1]).toMatchObject({ accountId, totalPnl: '12' });
+});
+
+test('a catalogue without Hyperliquid cannot clear a position on a secondary book', async () => {
+  const market = {
+    ...asset, id: 'hyperliquid:xyz:TSLA', dex: 'xyz', name: 'xyz:TSLA', symbol: 'TSLA', wireAssetIndex: 110000,
+  };
+  const markets = { hyperliquid: [asset, market] };
+
+  function replaceCatalogue(assetsByChain: Partial<typeof markets>) {
+    jest.mocked(callBackendGet).mockResolvedValueOnce({
+      assetsByChain, sections: [], limitsByChain: { hyperliquid: {} },
+    });
+    return perpsGetAssets('ru', { force: true });
+  }
+
+  let native = makeBook();
+  let secondary = makeBook({ ...position('10'), coin: market.name });
+  const open = { positions: [{ assetId: market.id }], totalEquity: '55', unavailableDexs: [] };
+  const recovered = { ...open, totalEquity: '57' };
+  serveBooks((dex) => (dex === 'xyz' ? secondary : native));
+
+  await replaceCatalogue(markets);
+  const watch = setupPerpsPositionsPolling(accountId, account)!;
+  try {
+    await jest.advanceTimersByTimeAsync(0);
+    expect(publishedUpdates()).toMatchObject([open]);
+    jest.mocked(subscribeHyperliquid).mockReturnValue(jest.fn());
+    await perpsWatchPrices(true);
+    const listener = jest.mocked(subscribeHyperliquid).mock.calls[0][1];
+    const pushBooks = () => listener.onMessage({
+      channel: 'allDexsClearinghouseState',
+      data: { user: ADDRESS, clearinghouseStates: [['', native], ['xyz', secondary]] },
+    });
+
+    await replaceCatalogue({});
+    await expect(perpsRefreshPositions(accountId)).rejects.toThrow('PerpsIncompleteData');
+    pushBooks();
+    listener.onMessage({ channel: 'spotState', data: { user: ADDRESS, spotState: { balances: [] } } });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(publishedUpdates()).toMatchObject([open]);
+
+    await replaceCatalogue(markets);
+    secondary = makeBook({ ...position('12'), coin: market.name, marginUsed: '57' });
+    pushBooks();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(publishedUpdates()).toMatchObject([open, { ...recovered, streamExpiresAt: expect.any(Number) }]);
+  } finally {
+    await perpsWatchPrices(false);
+    watch.stop();
+  }
+
+  await expect(perpsRefreshPositions(accountId)).resolves.toMatchObject(recovered);
+  secondary = makeBook();
+  await expect(perpsRefreshPositions(accountId)).resolves.toMatchObject({
+    positions: [], totalEquity: '0', unavailableDexs: [],
+  });
+  expect(publishedUpdates().at(-1)).toMatchObject({ positions: [], unavailableDexs: [] });
+
+  await replaceCatalogue({ hyperliquid: [] });
+  native = makeBook(position('10'));
+  await expect(perpsRefreshPositions(accountId)).resolves.toMatchObject({ positions: [], unavailableDexs: [''] });
 });
 
 test('positions are listed by their value, largest first', async () => {
@@ -212,22 +294,70 @@ test('polling publishes the first read after activation, then reads at the focus
   polling.stop();
 });
 
+test('the next poll after a failed direct refresh republishes unchanged positions once', async () => {
+  let isOffline = false;
+  serveBooks(() => (isOffline ? Promise.reject(new Error('offline')) : makeBook(position('10'))));
+  const open = { accountId, positions: [{ assetId: asset.id }], totalEquity: '55', unavailableDexs: [] };
+  const polling = setupPerpsPositionsPolling(accountId, account)!;
+  try {
+    await jest.advanceTimersByTimeAsync(0);
+    expect(publishedUpdates()).toMatchObject([open]);
+
+    isOffline = true;
+    await expect(perpsRefreshPositions(accountId)).rejects.toThrow('offline');
+    expect(publishedUpdates()).toHaveLength(1);
+
+    isOffline = false;
+    await jest.advanceTimersByTimeAsync(20 * SEC);
+    expect(publishedUpdates()).toMatchObject([open, { ...open, timestamp: Date.now() }]);
+    await jest.advanceTimersByTimeAsync(20 * SEC);
+    expect(publishedUpdates()).toHaveLength(2);
+  } finally {
+    polling.stop();
+  }
+});
+
+test('a late direct failure cannot repeat a newer positions update', async () => {
+  let pnl = '10';
+  serveBooks(() => makeBook(position(pnl)));
+  const polling = setupPerpsPositionsPolling(accountId, account)!;
+  try {
+    await jest.advanceTimersByTimeAsync(0);
+    const pending = new Deferred<never>();
+    jest.mocked(fetchStoredChainAccount).mockReturnValueOnce(pending.promise);
+    const direct = perpsRefreshPositions(accountId);
+    pnl = '12';
+    await jest.advanceTimersByTimeAsync(20 * SEC);
+    expect(publishedUpdates()).toMatchObject([{ totalPnl: '10' }, { totalPnl: '12' }]);
+
+    pending.reject(new Error('unavailable'));
+    await expect(direct).rejects.toThrow('unavailable');
+    await jest.advanceTimersByTimeAsync(20 * SEC);
+    expect(publishedUpdates()).toHaveLength(2);
+  } finally {
+    polling.stop();
+  }
+});
+
 test('a minute of failed reads reports positions unavailable once, and the next read publishes again', async () => {
+  let isOffline = false;
+  serveBooks(() => (isOffline ? Promise.reject(new Error('offline')) : makeBook(position('10'))));
   const unavailable = () => onUpdate.mock.calls.map(([update]) => update)
     .filter((update) => update.type === 'updatePerpsPositionsUnavailable');
   const polling = setupPerpsPositionsPolling(accountId, account)!;
   await jest.advanceTimersByTimeAsync(0);
   expect(publishedUpdates()).toHaveLength(1);
 
-  jest.mocked(perpsGetPositions).mockRejectedValue(new Error('offline'));
+  isOffline = true;
   await jest.advanceTimersByTimeAsync(40 * SEC);
   expect(unavailable()).toHaveLength(0);
+  await expect(perpsRefreshPositions(accountId)).rejects.toThrow('offline');
   await jest.advanceTimersByTimeAsync(40 * SEC);
   expect(unavailable()).toEqual([{ type: 'updatePerpsPositionsUnavailable', accountId }]);
   await jest.advanceTimersByTimeAsync(60 * SEC);
   expect(unavailable()).toHaveLength(1);
 
-  respondWith(position('10'));
+  isOffline = false;
   await jest.advanceTimersByTimeAsync(20 * SEC);
   expect(publishedUpdates()).toHaveLength(2);
   polling.stop();

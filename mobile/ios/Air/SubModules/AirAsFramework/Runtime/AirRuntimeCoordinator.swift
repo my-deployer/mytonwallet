@@ -94,6 +94,9 @@ final class AirRuntimeCoordinator: NSObject {
         startupImportError = await AppWalletsExport.runStartupImportIfConfigured()
         #endif
         
+        #if HOME_FRAME_PROBE
+        await AccountStore.loadViewFixture()
+        #endif
         AgentNewsNotificationSettings.shared.start()
         await RootStateCoordinator.shared.prepareActiveRoot()
         startupCoordinator.walletCoreBootstrapDidFinish()

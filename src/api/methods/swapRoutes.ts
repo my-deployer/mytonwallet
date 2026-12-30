@@ -25,6 +25,7 @@ import type {
   ApiTransferPayload,
   EVMChain,
 } from '../types';
+import type { SwapRouteFields } from './swap';
 import { ApiCommonError, ApiSwapError, ApiTransactionError, EvmSmartAccountError } from '../types';
 
 import { DEFAULT_TIMEOUT, SWAP_API_VERSION } from '../../config';
@@ -50,13 +51,14 @@ import {
   reportLongOperationStepAbandoned, reportLongOperationStepFailed, startLongOperation, updateLongOperationLocal,
 } from '../common/longOperations';
 import { canAccountTakeRoutes } from '../common/routeAccounts';
-import { getSwapItemTokenId } from '../common/swap';
+import { ARE_SWAP_ROUTES_SHOWN, getSwapItemTokenId, PRICE_MOVED_BUILD_ERROR } from '../common/swap';
 import { getTokenById } from '../common/tokens';
 import { MINUTE, SEC } from '../constants';
 import { ApiServerError } from '../errors';
 import { getBackendAuthToken } from './other';
 import {
-  prepareDexSendPath, swapBuildTransfer, swapCexCreateTransaction, swapCexSubmit, swapEstimate, swapSubmit,
+  prepareDexSendPath, swapBuildTransfer, swapCexCreateTransaction, swapCexFailUnpaid, swapCexSubmit, swapEstimate,
+  swapSubmit,
 } from './swap';
 import { checkTransactionDraft } from './transfer';
 
@@ -75,6 +77,7 @@ interface RouteHopData {
   fromAmount?: string;
   route?: 'dex' | 'cex';
   label?: string;
+  swapId?: string;
   toAmount?: string;
 }
 
@@ -139,6 +142,8 @@ interface ConfirmedHop {
   fromAmount: string;
   /** The least the confirmed quote of the hop delivers */
   toMinAmount: string;
+  /** The least the hop may deliver (`getHopFloors`). Absent in a route confirmed with a slippage for each hop */
+  floor?: string;
   fromDecimals?: number;
   toDecimals?: number;
   /** Whether the hop was confirmed on a DEX or through an exchange */
@@ -180,6 +185,11 @@ type StepReport = 'reported' | 'unknown' | 'failed';
 
 const KIND: Operation['kind'] = 'swapRoute';
 const HOP_STEPS: readonly ApiSwapRouteStep[] = ['hop1', 'hop2', 'hop3'];
+const MAX_HOP_QUOTES = 4;
+// What an exchange may deliver under its order unless told less, in percent
+const EXCHANGE_SLIPPAGE = 1;
+// The finest a venue takes, in percent
+const MIN_HOP_SLIPPAGE = 0.01;
 // The estimate's refusal of a pair no provider serves
 export const PAIR_NOT_FOUND = 'Pair not found';
 // A build answers these once another attempt took the hop or the route moved on, which its next view shows
@@ -229,8 +239,6 @@ const AUTH_ERROR_PATTERNS = [
   // LayerZero's signing account, before anything is signed
   'Unable to unlock VT signing account',
 ];
-// A provider's refusal of a build whose new quote fell under the minimum asked, as Jupiter, Uniswap and Omniston word it
-const PRICE_MOVED_BUILD_ERROR = /quote moved below the requested minimum output$/;
 // A send refused before it reached the chain
 const UNSENT_SUBMIT_ERRORS = new Set<string>([
   ApiCommonError.InvalidPassword, ApiTransactionError.InsufficientBalance, ApiSwapError.SafetyCheckFailed,
@@ -368,30 +376,45 @@ export async function withFirstHopSendPath<T extends ApiSwapRouteQuote>(accountI
 }
 
 /**
- * Holds the totals of a route to what `takeHop` accepts of each hop in turn, so the backend's own can only lower them.
- * Nothing for a route that may deliver nothing
+ * Counts one slippage off the quoted output, whatever minimum the backend answers. Nothing for a route whose hops cannot
+ * keep it, as when a gas reserve takes what a hop delivers
  */
 export function withHopTotals<T extends ApiSwapRouteQuote>(quote: T): T | undefined {
-  let least = Big(quote.fromAmount);
-  for (const [index, { to, estimate, gasReserve }] of quote.hops.entries()) {
-    if (!Big(estimate.fromAmount).gt(0) || Big(gasReserve ?? 0).lt(0)) return undefined;
+  const { hops, slippage } = quote;
+  if (hops.some(({ estimate, gasReserve }) => !Big(estimate.fromAmount).gt(0) || !Big(estimate.toAmount).gt(0)
+    || !Big(getQuotedToMin(estimate)).gt(0) || Big(gasReserve ?? 0).lt(0))) return undefined;
 
-    // The first hop spends what was asked for, and a later one is counted for no more than it was quoted for, as its
-    // minimum would otherwise be scaled up
-    const spent = index > 0 && least.gt(estimate.fromAmount) ? estimate.fromAmount : least.toFixed();
-    least = Big(getHopBound(
-      { fromAmount: estimate.fromAmount, toMinAmount: getQuotedToMin(estimate) }, spent, quote.slippage,
-      getTokenById(to)?.decimals ?? MAX_TOKEN_DECIMALS,
-    ));
-    if (index < quote.hops.length - 1) least = least.minus(gasReserve ?? 0);
-    if (!least.gt(0)) return undefined;
+  const { to, estimate } = hops[hops.length - 1];
+  const toAmount = getLesserAmount(quote.toAmount, estimate.toAmount);
+  const toMinAmount = keepSlippage(toAmount, slippage).round(getDecimals(to), Big.roundDown);
+  if (!toMinAmount.gt(0)) return undefined;
+
+  const total = { ...quote, toAmount, toMinAmount: toMinAmount.toFixed() };
+  return getHopFloors(total).some((floor, index) => Big(floor).gt(hops[index].estimate.toAmount)) ? undefined : total;
+}
+
+/**
+ * What each hop has to deliver for the hops after it, at their quoted rates and gas reserves, to reach `toMinAmount`.
+ * Never under the hop's own quote less the slippage, as an inflated rate of a later hop would lower what it needs
+ */
+function getHopFloors({ hops, toMinAmount, slippage }: ApiSwapRouteQuote) {
+  const floors = [Big(toMinAmount).toFixed()];
+  for (let index = hops.length - 1; index > 0; index--) {
+    const { fromAmount, toAmount } = hops[index].estimate;
+    const { to, estimate, gasReserve } = hops[index - 1];
+    const needed = Big(floors[0]).times(fromAmount).div(toAmount).plus(gasReserve ?? 0);
+    const own = keepSlippage(estimate.toAmount, slippage);
+    floors.unshift((needed.gt(own) ? needed : own).round(getDecimals(to), Big.roundUp).toFixed());
   }
+  return floors;
+}
 
-  return {
-    ...quote,
-    toAmount: getLesserAmount(quote.toAmount, quote.hops[quote.hops.length - 1].estimate.toAmount),
-    toMinAmount: getLesserAmount(quote.toMinAmount, least.toFixed()),
-  };
+function keepSlippage(amount: string, slippage: number) {
+  return Big(amount).times(Big(100).minus(slippage)).div(100);
+}
+
+function getDecimals(tokenId: string) {
+  return getTokenById(tokenId)?.decimals ?? MAX_TOKEN_DECIMALS;
 }
 
 export function getLesserAmount(a: string, b: string) {
@@ -438,6 +461,7 @@ export async function swapRouteStart(
 export function buildRouteLocal(quote: ApiSwapRouteQuote): SwapRouteLocal {
   const first = quote.hops[0];
   const last = quote.hops[quote.hops.length - 1];
+  const floors = getHopFloors(quote);
 
   return {
     route: {
@@ -450,11 +474,12 @@ export function buildRouteLocal(quote: ApiSwapRouteQuote): SwapRouteLocal {
     hops: quote.hops.map(({ from, to }) => ({ from: toRouteToken(from), to: toRouteToken(to) })),
     confirmed: {
       slippage: quote.slippage,
-      hops: quote.hops.map(({ from, to, estimate }) => ({
+      hops: quote.hops.map(({ from, to, estimate }, index) => ({
         from,
         to,
         fromAmount: estimate.fromAmount,
         toMinAmount: getQuotedToMin(estimate),
+        floor: floors[index],
         fromDecimals: getTokenById(from)?.decimals,
         toDecimals: getTokenById(to)?.decimals,
         route: estimate.route,
@@ -571,9 +596,8 @@ function isBackendRefusal(err: unknown) {
 }
 
 /**
- * The least a hop may deliver for `fromAmount`: the minimum of the hop's confirmed quote scaled to that input, with one
- * slippage more of room for the price moving between the quote and the hop. The backend holds the hop's build and its
- * delivery to the same bound.
+ * The least the backend lets a hop deliver for `fromAmount`: the minimum of its confirmed quote for that input, less one
+ * more slippage. It is above the floor of a hop only where much more arrived than was quoted.
  */
 export function getHopBound(
   quote: { fromAmount: string; toMinAmount: string }, fromAmount: string, slippage: number, decimals: number,
@@ -614,8 +638,9 @@ function takeStep(step: string, entry: Entry, attempt: LongOperationStepAttempt)
  * that started signing is the backend's to follow.
  */
 async function takeHop(
-  index: number, { id, accountId, local, view }: Entry, { enclaveToken, isLastTry, signal }: LongOperationStepAttempt,
+  index: number, entry: Entry, { enclaveToken, isLastTry, signal }: LongOperationStepAttempt,
 ): Promise<LongOperationStepOutcome> {
+  const { id, accountId, local, view } = entry;
   const step = HOP_STEPS[index];
   const attempt = local.attempts?.[step];
   if (attempt?.failure) return attempt.failure.reportedAt ? undefined : reportHopFailure(id, step, attempt.failure);
@@ -637,7 +662,7 @@ async function takeHop(
     if (!attempt.abandonedAt && isAttemptFresh) {
       // Another instance may be about to sign its claim, and one without the authorization waits for it to go stale
       if (!isOwnAttempt || !enclaveToken) return 'retry';
-      return sendKeptHop(index, id, accountId, enclaveToken, local, attempt, hop, signal, isLastTry);
+      return sendKeptHop(index, entry, enclaveToken, attempt, hop, signal, isLastTry);
     }
     if (!attempt.abandonReportedAt) {
       const outcome = await abandonHop(id, step, attempt.attemptId);
@@ -652,7 +677,7 @@ async function takeHop(
   if (!hop.fromAmount || !enclaveToken) return undefined;
   if (!replaces && attempt?.attemptId && isAttemptFresh) {
     if (!isOwnAttempt) return 'retry';
-    return sendKeptHop(index, id, accountId, enclaveToken, local, attempt, hop, signal, isLastTry);
+    return sendKeptHop(index, entry, enclaveToken, attempt, hop, signal, isLastTry);
   }
 
   // The view decides when a hop goes and what it has to swap, and the confirmed quote what the hop may be
@@ -685,11 +710,21 @@ async function takeHop(
     return failHop(id, step, 'hop_not_sent', 'The wallet has no address on a chain of the route.', replaces);
   }
 
+  const floor = confirmedHop?.floor;
+  const bound = getHopLeast(index, local, getHopBound(quoted, fromAmount, slippage, toDecimals));
+
   let estimate: ApiSwapEstimateResponse;
+  let hopSlippage = slippage;
   try {
-    estimate = await swapEstimate(accountId, {
+    const request = {
       from: hop.from, to: hop.to, fromAmount, slippage, fromAddress, toAddress, shouldTryDiesel: false,
-    });
+    };
+    if (floor === undefined) {
+      estimate = await swapEstimate(accountId, request);
+    } else {
+      const expected = Big(hop.quotedToAmount).times(fromAmount).div(hop.quotedFromAmount);
+      ({ estimate, slippage: hopSlippage } = await quoteHopWithin(accountId, request, bound, expected));
+    }
   } catch (err) {
     logDebugError('swapRoute:quote', err);
     return isLastTry ? failHop(id, step, 'no_quote', describeReason(err), replaces) : 'retry';
@@ -705,9 +740,6 @@ async function takeHop(
       : 'retry';
   }
 
-  let bound = getHopBound(quoted, fromAmount, slippage, toDecimals);
-  // A last hop that swaps less than its share may not deliver under the minimum the route was confirmed with
-  if (index === local.hops.length - 1 && Big(bound).lt(local.route.toMinAmount)) bound = local.route.toMinAmount;
   // An estimate for another pair or a larger input than asked would build a hop the user did not confirm
   if (!isHopAsset(estimate.from, hop.from, hop.fromChain) || !isHopAsset(estimate.to, hop.to, hop.toChain)
     || Big(estimate.fromAmount).gt(fromAmount)) {
@@ -739,7 +771,7 @@ async function takeHop(
         toAmount: estimate.toAmount,
         toMinAmount: estimate.toMinAmount,
         swapMode: 'exact_in',
-        slippage,
+        slippage: hopSlippage,
         fromAddress,
         toAddress,
         historyAddress,
@@ -761,6 +793,12 @@ async function takeHop(
         fromAmount: estimate.fromAmount,
         toAmount: estimate.toAmount,
         swapMode: 'exact_in',
+        // Half of what is left at most, as the exchange prices the hop again for its order
+        ...(floor !== undefined && {
+          slippage: Math.min(
+            EXCHANGE_SLIPPAGE, Number(getRoom(Big(estimate.toAmount), bound).div(2).round(2, Big.roundDown)),
+          ),
+        }),
         swapFee: estimate.swapFee,
         cexLabel: confirmedHop?.route === 'cex' && !isSameCexLabel(estimate.cexLabel, confirmedHop.cexLabel)
           ? (confirmedHop.cexLabel || 'changelly') as ApiSwapCexLabel
@@ -782,7 +820,52 @@ async function takeHop(
   ownAttempts.set(attemptId, signal);
   if (signal.aborted) return undefined;
 
-  return sendHop(index, id, accountId, enclaveToken, local, toClaim(id, step, next), build, hop, signal, isLastTry);
+  return sendHop(index, entry, enclaveToken, toClaim(id, step, next), build, hop, signal, isLastTry);
+}
+
+/** The least a hop may deliver: what it was confirmed to, and `bound`, under which the backend refuses it */
+function getHopLeast(index: number, local: SwapRouteLocal, bound: string) {
+  const floor = local.confirmed?.hops[index]?.floor;
+  const least = floor !== undefined && Big(floor).gt(bound) ? floor : bound;
+  // A last hop that swaps less than its share may not deliver under the minimum the route was confirmed with
+  return index === local.hops.length - 1 && Big(least).lt(local.route.toMinAmount) ? local.route.toMinAmount : least;
+}
+
+/**
+ * Quotes a hop with the most slippage at which the venue still promises `least`. A bridge may take the slippage on each
+ * of its legs, so it is lowered until the promise holds. A quote that cannot hold it is answered as it came.
+ */
+async function quoteHopWithin(
+  accountId: string, request: Parameters<typeof swapEstimate>[1] & { slippage: number }, least: string, expected: Big,
+) {
+  const most = request.slippage;
+  // The rate may have come back since a hop before took all the slippage, which only a new quote tells
+  let slippage = toSlippage(getRoom(expected, least), most) || most;
+  for (let count = 1; ; count++) {
+    const estimate = await swapEstimate(accountId, { ...request, slippage });
+    if ('error' in estimate || estimate.route !== 'dex' || count === MAX_HOP_QUOTES
+      || Big(estimate.toMinAmount).gte(least) || Big(estimate.toAmount).lte(least)) {
+      return { estimate, slippage };
+    }
+    const room = getRoom(Big(estimate.toAmount), least);
+    const taken = getRoom(Big(estimate.toAmount), estimate.toMinAmount);
+    // What still takes too much after the slippage was scaled down is a fee that does not scale with it
+    const next = toSlippage(count === 1 ? room.div(taken).times(slippage) : room.minus(taken).plus(slippage), most)
+      || MIN_HOP_SLIPPAGE;
+    if (next >= slippage) return { estimate, slippage };
+    slippage = next;
+  }
+}
+
+/** How far `amount` may fall to `least`, in percent */
+function getRoom(amount: Big, least: string) {
+  return Big(100).minus(Big(least).times(100).div(amount));
+}
+
+/** The slippage to ask for within `room`, up to `most`: the venue prices the hop again for the build, so some is left */
+function toSlippage(room: Big, most: number) {
+  const margin = Math.min(most / 50, Number(room) / 5);
+  return Math.max(0, Math.min(most, Number(room.minus(margin).round(2, Big.roundDown))));
 }
 
 /**
@@ -895,9 +978,10 @@ function failUnfundedHop(id: string, step: string, arrived: string | undefined, 
  * spent the coin meanwhile, is left until it is stale, when the hop is given up and built anew for what is there.
  */
 async function sendKeptHop(
-  index: number, id: string, accountId: string, enclaveToken: string, local: RouteLocal, attempt: HopAttempt,
-  hop: RouteHopData, signal: AbortSignal, isLastTry: boolean,
+  index: number, entry: Entry, enclaveToken: string, attempt: HopAttempt, hop: RouteHopData, signal: AbortSignal,
+  isLastTry: boolean,
 ): Promise<LongOperationStepOutcome> {
+  const { id, accountId, local } = entry;
   const step = HOP_STEPS[index];
   const build = attempt.build!;
   if (index > 0) {
@@ -905,30 +989,77 @@ async function sendKeptHop(
     if (!Number(arrived)) return isLastTry ? failUnfundedHop(id, step, arrived, attempt.attemptId) : 'retry';
     if (Big(build.request.fromAmount).gt(arrived!)) return 'retry';
   }
-  return sendHop(
-    index, id, accountId, enclaveToken, local, toClaim(id, step, attempt), build, hop, signal, isLastTry,
-  );
+  return sendHop(index, entry, enclaveToken, toClaim(id, step, attempt), build, hop, signal, isLastTry);
 }
 
 /** Builds the hop, which claims it at the backend, then signs and sends it */
 async function sendHop(
-  index: number, id: string, accountId: string, enclaveToken: string, local: SwapRouteLocal,
-  claim: ApiSwapRouteHopClaim, build: HopBuild, hop: RouteHopData, signal: AbortSignal, isLastTry: boolean,
+  index: number, entry: Entry, enclaveToken: string, claim: ApiSwapRouteHopClaim, build: HopBuild, hop: RouteHopData,
+  signal: AbortSignal, isLastTry: boolean,
 ): Promise<LongOperationStepOutcome> {
+  const { id, accountId, local } = entry;
   const step = HOP_STEPS[index];
+  const buildRouteFields = (swapId: string) => buildSwapRouteFields(entry, step, build, swapId);
   const canSign = () => (
     index > 0
       ? hasHopArrived(accountId, local, index, build.request.fromAmount)
       : isChainReachable(accountId, hop.fromChain as ApiChain)
   );
-  return build.route === 'dex'
-    ? sendDexHop(id, step, accountId, enclaveToken, claim, build.request, canSign, signal, isLastTry)
-    : sendCexHop(id, step, accountId, enclaveToken, claim, build.request, hop, canSign, signal, isLastTry);
+  if (build.route === 'dex') {
+    return sendDexHop(
+      id, step, accountId, enclaveToken, claim, build.request, buildRouteFields, canSign, signal, isLastTry,
+    );
+  }
+
+  const confirmedHop = local.confirmed?.hops[index];
+  const least = confirmedHop?.floor !== undefined
+    ? getHopLeast(index, local, getHopBound(
+      confirmedHop, build.request.fromAmount, local.confirmed!.slippage, confirmedHop.toDecimals ?? hop.toDecimals,
+    ))
+    : undefined;
+  return sendCexHop(
+    id, step, accountId, enclaveToken, claim, build.request, buildRouteFields, hop, least, canSign, signal, isLastTry,
+  );
+}
+
+/**
+ * What the history row of a hop's swap says of the route until the backend's own row comes: the history shows the route
+ * as one swap from the first signature on, and no hop beside it. A hop of another kind of operation is a plain swap.
+ */
+function buildSwapRouteFields(
+  { id, kind, local, view }: Entry, step: ApiSwapRouteStep, build: HopBuild, swapId: string,
+): SwapRouteFields {
+  const hops = (view?.data as RouteData | undefined)?.hops;
+  if (!ARE_SWAP_ROUTES_SHOWN || kind !== KIND || !hops) return {};
+  if (step !== HOP_STEPS[0]) return { routeSwapId: hops[0].swapId };
+
+  const { request } = build;
+  return {
+    route: {
+      operationId: id,
+      revision: 0,
+      state: 'running',
+      toAmount: local.route.toAmount,
+      hops: hops.map(({ from, to, quotedFromAmount, quotedToAmount }, index) => (index === 0 ? {
+        from,
+        to,
+        state: 'running',
+        fromAmount: request.fromAmount,
+        toAmount: request.toAmount ?? quotedToAmount,
+        route: build.route,
+        label: build.route === 'dex' ? build.request.dexRouterLabel : build.request.cexLabel,
+        swapId,
+      } : {
+        from, to, state: 'waiting', fromAmount: quotedFromAmount, toAmount: quotedToAmount,
+      })),
+    },
+  };
 }
 
 async function sendDexHop(
   id: string, step: ApiSwapRouteStep, accountId: string, enclaveToken: string, claim: ApiSwapRouteHopClaim,
-  request: ApiSwapBuildTransactionRequest, canSign: () => Promise<boolean>, signal: AbortSignal, isLastTry: boolean,
+  request: ApiSwapBuildTransactionRequest, buildRouteFields: (swapId: string) => SwapRouteFields,
+  canSign: () => Promise<boolean>, signal: AbortSignal, isLastTry: boolean,
 ): Promise<LongOperationStepOutcome> {
   let built: Awaited<ReturnType<typeof swapBuildTransfer>>;
   try {
@@ -958,6 +1089,7 @@ async function sendDexHop(
     ourFee: request.ourFee,
     hashes: [],
     transactionIds: {},
+    ...buildRouteFields(built.id),
   };
 
   let result: Awaited<ReturnType<typeof swapSubmit>>;
@@ -999,8 +1131,8 @@ async function readDepositToken(chain: ApiChain, tokenId: string) {
 
 async function sendCexHop(
   id: string, step: ApiSwapRouteStep, accountId: string, enclaveToken: string, claim: ApiSwapRouteHopClaim,
-  request: ApiSwapCexBuildRequest, hop: RouteHopData, canSign: () => Promise<boolean>, signal: AbortSignal,
-  isLastTry: boolean,
+  request: ApiSwapCexBuildRequest, buildRouteFields: (swapId: string) => SwapRouteFields, hop: RouteHopData,
+  least: string | undefined, canSign: () => Promise<boolean>, signal: AbortSignal, isLastTry: boolean,
 ): Promise<LongOperationStepOutcome> {
   const chain = getChainByTokenId(hop.from);
   let token: { decimals: number; contract?: string };
@@ -1016,7 +1148,7 @@ async function sendCexHop(
 
   let created: Awaited<ReturnType<typeof swapCexCreateTransaction>>;
   try {
-    created = await swapCexCreateTransaction(accountId, enclaveToken, request, claim);
+    created = await swapCexCreateTransaction(accountId, enclaveToken, request, claim, buildRouteFields);
   } catch (err) {
     return handleBuildFailure(id, step, claim.attemptId, err, isLastTry);
   }
@@ -1024,16 +1156,25 @@ async function sendCexHop(
   const { swap } = created;
   const memo = swap.cex?.payinExtraId;
   // From here the exchange's order exists, and nothing was sent to it yet
-  if (!swap.cex) {
-    return failHop(id, step, 'hop_not_sent', 'The exchange answered with an unexpected order.', claim.attemptId);
-  }
+  const refuseOrder = async (code: string, message: string) => {
+    // The order goes first, as nothing returns to it once the hop has failed
+    await swapCexFailUnpaid(accountId, enclaveToken, swap.id, message);
+    return failHop(id, step, code, message, claim.attemptId);
+  };
+  if (!swap.cex) return refuseOrder('hop_not_sent', 'The exchange answered with an unexpected order.');
   if (shouldBlockUnsupportedNearIntentsMemo(swap.cexLabel, chain, memo) || !canAutoSubmitCexDeposit(chain, memo)) {
-    return failHop(id, step, 'hop_not_sent', 'The deposit needs a memo this chain cannot carry.', claim.attemptId);
+    return refuseOrder('hop_not_sent', 'The deposit needs a memo this chain cannot carry.');
   }
-  // An order for other assets than the hop's, a larger amount or another payout would send what the user did not confirm
+  // An order of another exchange, for other assets, a larger amount or another payout is not what the user confirmed
   if (!isHopAsset(swap.from, hop.from, hop.fromChain) || !isHopAsset(swap.to, hop.to, hop.toChain)
-    || Big(swap.fromAmount).gt(request.fromAmount) || !isSameAddress(swap.cex.payoutAddress, request.toAddress)) {
-    return failHop(id, step, 'hop_not_sent', 'The exchange order does not match the hop.', claim.attemptId);
+    || Big(swap.fromAmount).gt(request.fromAmount) || !isSameAddress(swap.cex.payoutAddress, request.toAddress)
+    || !isSameCexLabel(swap.cexLabel, request.cexLabel)) {
+    return refuseOrder('hop_not_sent', 'The exchange order does not match the hop.');
+  }
+  // The exchange prices the hop again for its order, and may deliver less than it names by the slippage it was given
+  if (least !== undefined && (!(Number(swap.toAmount) > 0)
+    || keepSlippage(swap.toAmount, request.slippage ?? EXCHANGE_SLIPPAGE).lt(least))) {
+    return refuseOrder('price_moved', 'The price moved past the slippage.');
   }
 
   await pause(CEX_DEPOSIT_ADDRESS_WAIT);

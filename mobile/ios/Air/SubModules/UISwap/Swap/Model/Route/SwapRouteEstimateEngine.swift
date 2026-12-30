@@ -99,7 +99,10 @@ enum SwapRouteEstimate {
                 // The confirmation shows the deposit's fee among the route's fees by chain
                 let chain = input.selling.token.chain
                 let routeQuote = priced.networkFee.map {
-                    quote.addingNetworkFee($0, chain: chain.rawValue, decimals: chain.nativeToken.decimals)
+                    quote.addingNetworkFee(
+                        $0, nativeReserve: priced.nativeReserve ?? 0, chain: chain.rawValue,
+                        decimals: chain.nativeToken.decimals
+                    )
                 } ?? quote
                 return SwapEstimateResult(
                     changedFrom: changedFrom, response: .cex(priced), estimateIssue: nil, routeQuote: routeQuote,

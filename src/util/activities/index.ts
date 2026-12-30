@@ -16,10 +16,17 @@ import { ALL_STAKING_POOLS, BURN_ADDRESS } from '../../config';
 import { unique } from '../iteratees';
 import { getIsTransactionWithPoisoning } from '../poisoningHash';
 import { getSwapType } from '../swap/getSwapType';
+import { getRouteTokenIds, getShownRoute, getSwapDisplay } from '../swap/route';
 import { getChainByTokenId } from '../tokens';
-import { getIsActivityPending, getIsActivityPendingForUser, getIsBackendPerpsId, getIsBackendSwapId } from './status';
+import {
+  getIsActivityPending, getIsActivityPendingForUser, getIsBackendPerpsId, getIsBackendSwapId, getIsSwapFailed,
+  getIsSwapPendingForUser,
+} from './status';
 
-export { getIsActivityPending, getIsActivityPendingForUser, getIsBackendPerpsId, getIsBackendSwapId };
+export {
+  getIsActivityPending, getIsActivityPendingForUser, getIsBackendPerpsId, getIsBackendSwapId, getIsSwapFailed,
+  getIsSwapPendingForUser,
+};
 
 type UnusualTxType = 'backend-swap' | 'backend-perps' | 'local' | 'additional';
 
@@ -64,10 +71,6 @@ export const PERPS_TRANSACTION_TYPES = new Set<ApiTransactionType | undefined>([
 export const DNS_TRANSACTION_TYPES = new Set<ApiTransactionType | undefined>([
   'dnsChangeAddress', 'dnsChangeSite', 'dnsChangeStorage', 'dnsChangeSubdomains', 'dnsDelete', 'dnsRenew',
 ]);
-
-const SWAP_CEX_PENDING_STATUSES = new Set(['new', 'waiting', 'confirming', 'exchanging', 'sending', 'hold']);
-const SWAP_CEX_ERROR_STATUSES = new Set(['failed', 'expired', 'refunded', 'overdue']);
-const SWAP_ONCHAIN_ERROR_STATUSES = new Set(['expired', 'failed']);
 
 export function parseTxId(txId: string): {
   hash: string;
@@ -170,7 +173,9 @@ export function getActivityTokenIds(activity: ApiActivity): string[] {
       return [activity.tokenId];
     }
     case 'swap': {
-      return getIsPerpsDepositSwap(activity) ? [activity.from] : unique([activity.from, activity.to]);
+      if (getIsPerpsDepositSwap(activity)) return [activity.from];
+      const route = getShownRoute(activity);
+      return unique([activity.from, activity.to, ...route ? getRouteTokenIds(route) : []]);
     }
     case 'perps': {
       // An order whose withdrawal never reached the wallet is no part of the token's history
@@ -228,13 +233,15 @@ export function getIsActivitySuitableForFetchingTimestamp(activity: ApiActivity 
  * holds nothing else - a wallet whose whole slice is swaps merged from our backend - the choice is
  * between an approximate cursor and no cursor at all. No cursor means the caller re-requests the
  * first page forever, so the oldest activity is used instead: it can only overlap what is already
- * held, and overlap is deduplicated while a missing cursor is not recoverable.
+ * held, and overlap is deduplicated while a missing cursor is not recoverable. The row that shows a swap route
+ * is used only when the page holds nothing else, as it may stand long before the page.
  */
 export function getActivityContinuationTimestamp<T>(
   items: readonly T[],
   getActivity: (item: T) => ApiActivity | undefined,
 ) {
   let oldest: ApiActivity | undefined;
+  let oldestRoute: ApiActivity | undefined;
 
   // Walk from the oldest end so the first suitable activity found is the one to continue from.
   // The scan reads through `getActivity` rather than over a materialized array, because the
@@ -247,10 +254,15 @@ export function getActivityContinuationTimestamp<T>(
       return activity.timestamp;
     }
 
-    oldest ??= activity;
+    // The row of a route comes with any of its later hops, from long before the page, so it is the last to continue from
+    if (activity.kind === 'swap' && getShownRoute(activity)) {
+      oldestRoute ??= activity;
+    } else {
+      oldest ??= activity;
+    }
   }
 
-  return oldest?.timestamp;
+  return (oldest ?? oldestRoute)?.timestamp;
 }
 
 export function getTransactionTitle(
@@ -391,19 +403,13 @@ export function getPendingBalanceDeposit(activity: ApiActivity) {
     ? deposit : undefined;
 }
 
-export function getIsSwapPendingForUser(activity: ApiSwapActivity) {
-  return getIsActivityPendingForUser(activity) || SWAP_CEX_PENDING_STATUSES.has(activity.cex?.status ?? '');
-}
-
-export function getIsSwapFailed({ status, cex }: ApiSwapActivity) {
-  return SWAP_ONCHAIN_ERROR_STATUSES.has(status) || SWAP_CEX_ERROR_STATUSES.has(cex?.status ?? '');
-}
-
 export function getSwapTitle(activity: ApiSwapActivity, translate: LangFn, isFuture = false) {
-  if (activity.lifi?.outcome === 'partial') return translate('Action Partially Completed');
-  if (activity.cex?.status === 'hold' || getIsSwapFailed(activity) || isFuture) return translate('$swap_action');
+  if (activity.lifi?.outcome === 'partial' && !getShownRoute(activity)) return translate('Action Partially Completed');
 
-  return translate(getIsSwapPendingForUser(activity) ? 'Swapping' : 'Swapped');
+  const { isPending, isOnHold, isFailed } = getSwapDisplay(activity);
+  if (isOnHold || isFailed || isFuture) return translate('$swap_action');
+
+  return translate(isPending ? 'Swapping' : 'Swapped');
 }
 
 /**

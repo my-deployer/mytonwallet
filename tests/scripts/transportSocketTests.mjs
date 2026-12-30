@@ -336,15 +336,16 @@ describe('broadcastGuard transport fixtures', () => {
   it('shows the app the snapshot, the pages and the events the fixtures of its wallet set, and no push over them', async () => {
     const app = await openSubscribedApp(WALLET);
 
-    const [snapshot, staking] = [JSON.parse(app.snapshot.slice(3))[0], await app.next()];
+    const snapshot = JSON.parse(app.snapshot.slice(3))[0];
     assert.deepEqual(snapshot.initData.balancesByChain, TRANSPORT_FIXTURES[0].body.balancesByChain);
-    // The balance the backend pushes after the snapshot would replace the fixture's, so it is held back
-    assert.equal(staking, `42${JSON.stringify(['ton:staking', { ...TRANSPORT_FIXTURES[2].body, accountId: '0-mainnet' }])}`);
+    assert.deepEqual(readPushedBalances(await app.next()), { 'ton:native': { $bigint: '7000000000' } });
+    assert.equal(await app.next(), `42${JSON.stringify(['ton:staking', { ...TRANSPORT_FIXTURES[2].body, accountId: '0-mainnet' }])}`);
     app.send('422["rpc",{"method":"fetchActivitySlice","params":{"accountId":"0-mainnet","limit":50}}]');
     assert.equal(await app.next(), '432[{"ok":true,"result":{"activities":[{"id":"fixture-row"}],"hasMore":false}}]');
     app.close();
 
-    assert.deepEqual((await listFixtures()).map(({ matched }) => matched), [1, 1, 1]);
+    // The first fixture set the snapshot and the push
+    assert.deepEqual((await listFixtures()).map(({ matched }) => matched), [2, 1, 1]);
   });
 
   it('keeps the native coin the backend gives when a snapshot fixture names only the tokens of a chain', async () => {
@@ -376,6 +377,101 @@ describe('broadcastGuard transport fixtures', () => {
     });
     app.close();
   });
+
+  it('brings the tokens of a chain the backend reads late, beside the native coin a snapshot fixture names', async () => {
+    await setFixtures([{
+      chain: 'transport',
+      subscribe: true,
+      body: { balancesByChain: { ton: { balances: { 'ton:native': { $bigint: '9' } } } } },
+    }]);
+    const app = await openSubscribedApp(
+      WALLET,
+      { 'ton:EQReal': { $bigint: '4' } },
+      undefined,
+      { balancesByChain: {}, nftsByChain: { ton: { nfts: [], hasMore: false } }, failedChains: ['ton'] },
+    );
+
+    const { initData } = JSON.parse(app.snapshot.slice(3))[0];
+    assert.deepEqual(initData.balancesByChain.ton.balances, { 'ton:native': { $bigint: '9' } });
+    assert.deepEqual(initData.failedChains, ['ton']);
+    assert.deepEqual(readPushedBalances(await app.next()), {
+      'ton:EQReal': { $bigint: '4' },
+      'ton:native': { $bigint: '9' },
+    });
+    app.close();
+  });
+
+  it('answers a chain the backend failed to read when a snapshot fixture names all its balances', async () => {
+    const balances = { 'ton:native': { $bigint: '9' }, 'ton:EQToken': { $bigint: '3' } };
+    await setFixtures([{
+      chain: 'transport', subscribe: true, body: { balancesByChain: { ton: { balances, tokens: {} } } },
+    }]);
+    const app = await openSubscribedApp(
+      WALLET,
+      { 'ton:EQReal': { $bigint: '4' } },
+      undefined,
+      { balancesByChain: {}, nftsByChain: { ton: { nfts: [], hasMore: false } }, failedChains: ['ton'] },
+    );
+
+    const { initData } = JSON.parse(app.snapshot.slice(3))[0];
+    assert.deepEqual(initData.balancesByChain.ton.balances, balances);
+    assert.deepEqual(initData.failedChains, []);
+    assert.match(await app.next(), /^42\["ton:staking"/);
+    app.close();
+  });
+
+  it('keeps the tokens a push brought when the backend reads the chain late once more', async () => {
+    await setFixtures([{
+      chain: 'transport',
+      subscribe: true,
+      body: { balancesByChain: { ton: { balances: { 'ton:native': { $bigint: '9' } } } } },
+    }]);
+    const lateScope = {
+      accountId: '0-mainnet',
+      wallets: [{ chain: 'ton', address: WALLET }],
+      isActive: true,
+      backendTokens: { 'ton:EQReal': { $bigint: '4' } },
+      backendSnapshot: { balancesByChain: {}, failedChains: ['ton'] },
+    };
+    const app = await openSubscribedApp(WALLET, lateScope.backendTokens, undefined, lateScope.backendSnapshot);
+    readPushedBalances(await app.next());
+    await app.next();
+    app.send(`422${JSON.stringify(['subscribe', lateScope])}`);
+
+    // The app keeps the balances of a chain a snapshot does not name
+    const { initData } = JSON.parse((await app.next()).slice(3))[0];
+    assert.deepEqual(initData.balancesByChain, {});
+    assert.deepEqual(initData.failedChains, ['ton']);
+    // The first snapshot and each push, but not the snapshot the fixture set nothing of
+    readPushedBalances(await app.next());
+    assert.deepEqual((await listFixtures()).map(({ matched }) => matched), [3]);
+    await app.next();
+
+    // Another wallet under the same account id has no balances to keep
+    const otherScope = { ...lateScope, wallets: [{ chain: 'ton', address: OTHER_WALLET }] };
+    app.send(`423${JSON.stringify(['subscribe', otherScope])}`);
+    const { initData: otherInitData } = JSON.parse((await app.next()).slice(3))[0];
+    assert.deepEqual(otherInitData.balancesByChain.ton.balances, { 'ton:native': { $bigint: '9' } });
+    app.close();
+  });
+
+  const wholeTon = { ton: { balances: { 'ton:native': { $bigint: '9' }, 'ton:EQToken': { $bigint: '3' } } } };
+  const nftPage = { nfts: [], hasMore: false };
+  for (const [part, body, backendSnapshot, failedChains] of [
+    ['the activities', { balancesByChain: wholeTon, nftsByChain: { ton: nftPage } },
+      { nftsByChain: { ton: nftPage }, failedActivityChains: ['ton'] }, ['ton']],
+    ['the balances', { nftsByChain: { ton: nftPage } }, { balancesByChain: {} }, ['ton']],
+    ['the NFTs', { activities: { activities: [], hasMore: false } }, { failedActivityChains: ['ton'] }, ['ton']],
+    ['nothing', { balancesByChain: wholeTon, nftsByChain: { ton: nftPage } }, { balancesByChain: {} }, []],
+  ]) {
+    it(`tells the app of a failed chain when the fixtures leave ${part} of it unanswered`, async () => {
+      await setFixtures([{ chain: 'transport', subscribe: true, body }]);
+      const app = await openSubscribedApp(WALLET, undefined, undefined, { failedChains: ['ton'], ...backendSnapshot });
+
+      assert.deepEqual(JSON.parse(app.snapshot.slice(3))[0].initData.failedChains, failedChains);
+      app.close();
+    });
+  }
 
   it('shows the app of another wallet what the backend sends', async () => {
     const app = await openSubscribedApp(OTHER_WALLET);
@@ -606,6 +702,12 @@ describe('broadcastGuard transport fixtures', () => {
     return JSON.parse(app.snapshot.slice(3))[0].initData.balancesByChain.ton.balances;
   }
 
+  function readPushedBalances(text) {
+    const [name, { balances }] = JSON.parse(text.slice(2));
+    assert.equal(name, 'balances');
+    return balances;
+  }
+
   async function openConnectedApp(fixtureScope) {
     const app = await openAppSocket(
       guard.ports[0], '/transport/?EIO=4&transport=websocket', fixtureScope && `broadcast_guard_scope=${fixtureScope}`,
@@ -616,10 +718,14 @@ describe('broadcastGuard transport fixtures', () => {
     return app;
   }
 
-  async function openSubscribedApp(address, backendTokens, fixtureScope) {
+  async function openSubscribedApp(address, backendTokens, fixtureScope, backendSnapshot) {
     const app = await openConnectedApp(fixtureScope);
     const scope = {
-      accountId: '0-mainnet', wallets: [{ chain: 'ton', address }], ...(backendTokens && { backendTokens }),
+      accountId: '0-mainnet',
+      wallets: [{ chain: 'ton', address }],
+      isActive: true,
+      ...(backendTokens && { backendTokens }),
+      ...(backendSnapshot && { backendSnapshot }),
     };
     app.send(`421["subscribe",${JSON.stringify(scope)}]`);
     return { ...app, snapshot: await app.next() };
@@ -649,7 +755,9 @@ describe('broadcastGuard transport log', () => {
 
   it('logs the texts of a socket between its opening and closing, without heartbeats, and what fixtures changed',
     { timeout: 10_000 }, async () => {
-      const fixtureBalances = { ton: { balances: { 'ton:native': { $bigint: '7' } } } };
+      const fixtureBalances = {
+        ton: { balances: { 'ton:native': { $bigint: '7' }, 'ton:EQToken': { $bigint: '3' } } },
+      };
       const response = await fetch(`http://127.0.0.1:${guard.controlPort}/fixtures`, {
         method: 'PUT',
         body: JSON.stringify([{ chain: 'transport', subscribe: true, body: { balancesByChain: fixtureBalances } }]),
@@ -707,6 +815,7 @@ describe('broadcastGuard transport log', () => {
 /**
  * A backend that speaks enough socket.io for the relay: it opens the session and connects the app, answers a subscribe
  * with a snapshot of one TON balance and then pushes a balance and a staking state, and answers an RPC with a balance.
+ * A subscribe names in `backendTokens` the tokens of the wallet, and in `backendSnapshot` the fields to answer it with.
  * It leaves a subscribe of `UNANSWERED_ACCOUNT` unanswered and answers one of `NO_SNAPSHOT_ACCOUNT` without a
  * snapshot.
  */
@@ -743,10 +852,14 @@ function startFakeBackend(onHandshake) {
             balancesByChain: { ton: { balances: { 'ton:native': { $bigint: '1' }, ...payload.backendTokens } } },
             nftsByChain: {},
             activities: { activities: [], hasMore: false },
+            ...payload.backendSnapshot,
           },
         }])}`);
         backendSocket.sendText(`42${JSON.stringify(['balances', {
-          type: 'updateBalances', accountId, chain: 'ton', balances: { 'ton:native': { $bigint: '2' } },
+          type: 'updateBalances',
+          accountId,
+          chain: 'ton',
+          balances: { 'ton:native': { $bigint: '2' }, ...payload.backendTokens },
         }])}`);
         backendSocket.sendText(`42${JSON.stringify(['ton:staking', {
           accountId, states: [], totalProfit: { $bigint: '0' }, shouldUseNominators: false,

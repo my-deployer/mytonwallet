@@ -114,7 +114,7 @@ it('sends the Android channel, rotation and schedule, and keys the opt-out only 
   ]);
 });
 
-it('sends preferences per address and confirms them only for the matching networks', () => withStorage({
+it('requires both the device choice and a receipt for each address on its network', () => withStorage({
   getItem: jest.fn(), setItem: jest.fn(), removeItem: jest.fn(), clear: jest.fn(),
 } satisfies Storage, async () => {
   jest.mocked(fetchStoredAccounts).mockResolvedValue({
@@ -133,12 +133,21 @@ it('sends preferences per address and confirms them only for the matching networ
   };
   const legacy = { ok: true, addressKeys: { a: {}, b: {}, c: {} } };
   const addresses = [{ address: 'a', chain: 'ton' }, { address: 'b', chain: 'bitcoin' }];
+  const trading = { address: 'c', chain: 'hyperliquid' };
+  const accepted = { ...legacy, appliedAddresses: [...addresses, trading] };
   jest.mocked(callBackendPost).mockReset()
     .mockResolvedValueOnce(legacy)
-    .mockResolvedValueOnce({ ...legacy, appliedAddresses: [...addresses, { address: 'c', chain: 'arbitrum' }] })
-    .mockResolvedValueOnce({ ...legacy, appliedAddresses: [...addresses, { address: 'c', chain: 'hyperliquid' }] })
     .mockResolvedValueOnce({
-      ...legacy, appliedAddresses: addresses, rejectedAddresses: [{ address: 'c', chain: 'hyperliquid' }],
+      ...legacy, isInstallationSaved: true, appliedAddresses: [...addresses, { address: 'c', chain: 'arbitrum' }],
+    })
+    .mockResolvedValueOnce(accepted)
+    .mockResolvedValueOnce({ ...accepted, isInstallationSaved: true })
+    .mockResolvedValueOnce({
+      ...legacy, isInstallationSaved: true, appliedAddresses: addresses, rejectedAddresses: [trading],
+    })
+    .mockResolvedValueOnce({
+      ok: true, addressKeys: {}, isInstallationSaved: false,
+      appliedAddresses: [], rejectedAddresses: accepted.appliedAddresses,
     });
   await expect(subscribeNotifications(props)).resolves.toEqual({
     ok: true, accountIds: ['0-mainnet', '1-mainnet'], arePreferencesApplied: false,
@@ -157,15 +166,42 @@ it('sends preferences per address and confirms them only for the matching networ
   await expect(subscribeNotifications(props)).resolves.toEqual({
     ok: true, accountIds: ['0-mainnet'], arePreferencesApplied: false,
   });
+  // A new wallet can be added before the server acknowledges an offline opt-out.
+  await expect(subscribeNotifications(props)).resolves.toEqual({
+    ok: true, accountIds: ['0-mainnet', '1-mainnet'], arePreferencesApplied: false,
+  });
   await expect(subscribeNotifications(props)).resolves.toEqual({
     ok: true, accountIds: ['0-mainnet', '1-mainnet'], arePreferencesApplied: true,
   });
   await expect(subscribeNotifications(props)).resolves.toEqual({
     ok: true, accountIds: ['0-mainnet'], arePreferencesApplied: true,
   });
+  await expect(subscribeNotifications({ ...props, isMarketingEnabled: true })).resolves.toEqual({
+    ok: true, accountIds: [], arePreferencesApplied: false,
+  });
   await expect(subscribeNotifications({ ...props, accountIds: ['missing'] }))
     .rejects.toThrow('Notification wallet unavailable');
-  expect(callBackendPost).toHaveBeenCalledTimes(4);
+  expect(callBackendPost).toHaveBeenCalledTimes(6);
+}));
+
+it('keeps an empty selection pending until the server confirms the device choice', () => withStorage({
+  getItem: jest.fn(), setItem: jest.fn(), removeItem: jest.fn(), clear: jest.fn(),
+} satisfies Storage, async () => {
+  const props: MethodArgs<'subscribeNotifications'>[0] = {
+    userToken: 'device', platform: 'android', langCode: 'en', replaceAll: true,
+    accountIds: [], accountTitles: {}, isMarketingEnabled: false, permissionStatus: 'denied',
+  };
+  const response = { ok: true, addressKeys: {}, appliedAddresses: [], rejectedAddresses: [] };
+  jest.mocked(callBackendPost).mockReset()
+    .mockResolvedValueOnce(response)
+    .mockResolvedValueOnce({ ...response, isInstallationSaved: true });
+
+  await expect(subscribeNotifications(props)).resolves.toMatchObject({ arePreferencesApplied: false });
+  await expect(subscribeNotifications(props)).resolves.toMatchObject({ arePreferencesApplied: true });
+  expect(callBackendPost).toHaveBeenLastCalledWith('/notifications/subscribe', {
+    userToken: 'device', platform: 'android', langCode: 'en', replaceAll: true,
+    addresses: [], isMarketingEnabled: false, permissionStatus: 'denied',
+  }, { shouldRetry: true });
 }));
 
 it('resolves account IDs to supported addresses in the SDK for subscription and removal', () => withStorage({

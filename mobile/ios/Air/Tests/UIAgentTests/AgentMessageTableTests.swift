@@ -329,6 +329,35 @@ final class AgentMessageTableLayoutTests: XCTestCase {
         }
     }
 
+    func testNarrowTableLeavesTheTextAroundItTheFullWidth() throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let introduction = "Your visible coin and token holdings total $4 673.71, split across networks as follows:"
+        let conclusion = "This covers visible coins and tokens only, not staking or vesting, so it is not the full balance."
+        let source = "\(introduction)\n\n| Network | Value |\n| --- | ---: |\n| TON | $3 742.36 |\n\n\(conclusion)"
+        for wasStreaming in [false, true] {
+            let cell = AgentMessageCell(frame: CGRect(x: 0, y: 0, width: 402, height: 80))
+            var message = AgentMessage(role: .assistant, text: source, isStreaming: wasStreaming)
+            message.answerBlocks = AgentMessageBlockParser.parse(source)
+            cell.configure(with: message, onURLTap: { _ in })
+            cell.layoutIfNeeded()
+            message.isStreaming = false
+            cell.configure(with: message, onURLTap: { _ in })
+            for width: CGFloat in [402, 320, 874, 402] {
+                let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
+                attributes.size = CGSize(width: width, height: 80)
+                cell.frame.size = cell.preferredLayoutAttributesFitting(attributes).size
+                cell.layoutIfNeeded()
+                let textWidth = min(width, AgentContentLayout.maxContentWidth) - 2 * AgentMessageCellMetrics.horizontalInset
+                for text in [introduction, conclusion] {
+                    let textView = try XCTUnwrap(getTextView(showing: text, in: cell))
+                    let naturalWidth = textView.attributedText.size().width
+                    XCTAssertGreaterThan(textView.bounds.width, min(naturalWidth, textWidth * 0.8), "\(width) \(wasStreaming)")
+                    XCTAssertLessThanOrEqual(textView.bounds.width, textWidth + 0.5, "\(width) \(wasStreaming)")
+                }
+            }
+        }
+    }
+
     func testStreamingAnswerShowsItsTableRowsAboveTheTextStillArriving() throws {
         _ = WalletResourcesBundle.bundle.load()
         let cell = AgentMessageCell(frame: CGRect(x: 0, y: 0, width: 402, height: 80))

@@ -1377,6 +1377,9 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
         let animated = activityPreviewViewModel != nil && AppStorageHelper.animations && !UIAccessibility.isReduceMotionEnabled
         isCommittingAccount = true
         walletAssetsVC?.prepareAccountTransition(animated: animated)
+        #if DEBUG || HOME_FRAME_PROBE
+        HomeFrameProbe.shared.event("assets.prepared")
+        #endif
         UIView.performWithoutAnimation {
             if tokensSectionDataProvider.accountId != accountId {
                 // Scrolling may request offscreen rows from the still-displayed account
@@ -1387,6 +1390,10 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
             }
             if activatesAccount {
                 AccountStore.activateAccountInteractively(accountId: accountId)
+                // Let the Home sections observe the selected wallet before building its replacement snapshot.
+                if AccountStore.currentAccountId == accountId {
+                    homeVM.$account.accountId = accountId
+                }
                 AccountThemeObserver.shared.apply(animated: false)
             }
             activityPreviewViewModel?.delegate = nil
@@ -1408,6 +1415,18 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
             walletAssetsVC?.switchAccountTo(accountId, preparedTabs: presentation.assetTabs)
             updateNavigationItem()
         }
+        if activatesAccount {
+            // Keep the commit open for the queued position and operation observers. Their rows belong in this diff.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.accountPresentationRevision == revision else { return }
+                self.applyAccountContent(accountId, revision: revision, animated: animated)
+            }
+        } else {
+            applyAccountContent(accountId, revision: revision, animated: animated)
+        }
+    }
+
+    private func applyAccountContent(_ accountId: String, revision: Int, animated: Bool) {
         applyContentReplacementSnapshot(makeSnapshot(), animatingDifferences: animated, alongside: { [weak self] in
             guard let self, self.accountPresentationRevision == revision else { return }
             self.walletAssetsVC?.animateAccountTransition()

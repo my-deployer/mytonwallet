@@ -5,39 +5,47 @@ import '../../global/actions/ui/dapps';
 import '../../global/actions/ui/misc';
 
 import type { ElementRef } from '../../lib/teact/teact';
-import React from '../../lib/teact/teact';
+import React, { useEffect as mockUseEffect } from '../../lib/teact/teact';
 import TeactDOM from '../../lib/teact/teact-dom';
 import { getGlobal, setGlobal } from '../../global';
 
 import type { ApiSite, ApiYearRecap } from '../../api/types';
 
 import { INITIAL_STATE } from '../../global/initialState';
+import { pause } from '../../util/schedulers';
 import { callApi } from '../../api';
 
 import Explore from './Explore';
 
+jest.mock('../../config', () => ({ ...jest.requireActual('../../config'), APP_COMMIT_HASH: 'running' }));
 jest.mock('../../api', () => ({
   callApi: jest.fn(),
 }));
-jest.mock('./Explore.module.scss', () => ({ featuredItem: 'featuredItem' }));
+jest.mock('./Explore.module.scss', () => ({ featuredItem: 'featuredItem', loadingDots: 'loadingDots' }));
 
+const mockPause = pause;
+let mockLoadTime = 0;
 let mockCloseStories: NoneToVoidFunction | undefined;
 let mockSource: HTMLElement | undefined;
 jest.mock('../yearRecap/YearRecapStories', () => ({
   __esModule: true,
-  default: ({ isOpen, sourceRef, onClose }: {
+  default: ({
+    isOpen, sourceRef, onShow, onClose,
+  }: {
     isOpen: boolean;
     sourceRef: ElementRef<HTMLElement>;
+    onShow: NoneToVoidFunction;
     onClose: NoneToVoidFunction;
   }) => {
     mockCloseStories = onClose;
     mockSource = sourceRef.current;
+    mockUseEffect(() => onShow(), [isOpen, onShow]);
 
     return isOpen ? 'the stories' : 'the stories close';
   },
 }));
 jest.mock('../yearRecap/helpers/fonts', () => ({
-  loadRecapFonts: () => Promise.resolve({}),
+  loadRecapFonts: () => mockPause(mockLoadTime).then(() => ({})),
 }));
 
 const ACCOUNT_ID = '0-mainnet';
@@ -55,6 +63,7 @@ describe('Explore with the year recap', () => {
     jest.mocked(callApi).mockReset();
     scrollTo.mockReset();
     mockSource = undefined;
+    mockLoadTime = 0;
     Element.prototype.scrollTo = scrollTo;
     root = document.createElement('div');
     document.body.appendChild(root);
@@ -107,6 +116,22 @@ describe('Explore with the year recap', () => {
     expect(getCards().map((card) => card.textContent)).toEqual(['FirstAbout First']);
   });
 
+  it('gets the stories ready while the card is on the screen, before anyone opens them', async () => {
+    // jsdom has neither, and loads no pictures
+    Object.assign(document, { elementFromPoint: () => getCards()[0], getAnimations: () => [] });
+    jest.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+    global.fetch = jest.fn(() => Promise.resolve({ text: () => Promise.resolve('commit=running\n') } as Response));
+    await renderExplore([SITE_1]);
+    expect(root.textContent).not.toContain('the stories');
+
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(root.textContent).toContain('the stories close');
+
+    TeactDOM.render(<Explore isActive={false} />, root);
+    await jest.advanceTimersByTimeAsync(100);
+    expect(root.textContent).not.toContain('the stories');
+  });
+
   it('opens the stories out of the card by a click', async () => {
     await renderExplore([SITE_1], { dismissedHomeBannerIds: ['year-recap-banner-2026'] });
     expect(root.textContent).not.toContain('the stories');
@@ -116,6 +141,25 @@ describe('Explore with the year recap', () => {
 
     expect(root.textContent).toContain('the stories');
     expect(mockSource).toBe(getCards()[0]);
+  });
+
+  it('shows on the card that the stories take long to open, until they do', async () => {
+    mockLoadTime = 600;
+    await renderExplore([SITE_1]);
+    getCards()[0].click();
+    await jest.advanceTimersByTimeAsync(200);
+    expect(getCards()[0].getAttribute('aria-busy')).toBe('true');
+    expect(root.querySelector('.loadingDots')).toBeNull();
+
+    await jest.advanceTimersByTimeAsync(200);
+    // The icon under them has not loaded, as it never does here
+    const icon = getCards()[0].querySelector('.loadingDots')!.parentElement!;
+    expect(icon.closest('.opacity-transition:not(.open)')).toBeNull();
+
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(root.textContent).toContain('the stories');
+    expect(root.querySelector('.loadingDots')).toBeNull();
+    expect(getCards()[0].getAttribute('aria-busy')).toBeNull();
   });
 
   it.each(['Enter', 'Space'])('opens the stories by %s', async (code) => {

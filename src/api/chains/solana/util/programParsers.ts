@@ -26,6 +26,14 @@ import { getTokenById } from '../../../common/tokens';
 import { ATA_RENT_LAMPORTS, NETWORK_CONFIG, SOLANA_PROGRAM_IDS, WSOL_MINT } from '../constants';
 import { updateTokensMetadataByAddress } from './metadata';
 
+type SimulatedBalances = NonNullable<TransactionForAccounts<void>['meta']>
+  & Partial<Pick<SolanaTransactionEmulationResult, 'loadedAddresses'>>;
+
+/** Net change of every asset by address */
+type BalanceChanges = Map<string, Map<string, bigint>>;
+
+type Counterparty = { asset: string; address: string; amount: bigint };
+
 export function parseSimpleTransfer(address: string, tx: SolanaTransaction) {
   const { transaction, meta } = tx!;
 
@@ -110,7 +118,7 @@ export function parseTxComment(tx: SolanaTransaction | SolanaParsedTransaction) 
 
 export async function parseTokenOperation(
   network: ApiNetwork,
-  tx: NonNullable<TransactionForAccounts<void>['meta']>,
+  tx: SimulatedBalances,
   userAddress: string,
   staticAccountKeys: readonly Address[],
   userPaidRentByAccountIndex: ReadonlyMap<number, bigint> = new Map(),
@@ -226,18 +234,28 @@ export async function parseTokenOperation(
   }
 
   if (isSentOnly || isReceivedOnly) {
-    // Wrapped SOL moving the same way as the net SOL change is its own row; more of it than that change means part
-    // turned to or from native SOL inside the transaction, and one net SOL row is shown instead
+    const accountKeys = getAccountKeys(staticAccountKeys, tx.loadedAddresses);
+    const balanceChanges = getBalanceChanges(tx, accountKeys);
+    if (!balanceChanges) return undefined;
+
+    // Wrapped SOL moving the same way as the net SOL change is its own row; more of it than that change, or than others
+    // gain, means part turned to or from native SOL inside the transaction, and one net SOL row is shown instead
     const shown = isSentOnly ? sent : received;
     const wrapped = isSentOnly ? -wrappedSolDiff : wrappedSolDiff;
     const shownSol = shown.get(SOLANA.tokenId) ?? 0n;
-    if (wrapped > 0n && wrapped <= shownSol) {
+    const isWrappedKept = isReceivedOnly || sumAmounts(getGains(balanceChanges, WSOL_MINT)) === wrapped;
+    if (wrapped > 0n && wrapped <= shownSol && isWrappedKept) {
       if (wrapped === shownSol) {
         shown.delete(SOLANA.tokenId);
       } else {
         shown.set(SOLANA.tokenId, shownSol - wrapped);
       }
       shown.set(WSOL_MINT, wrapped);
+    } else {
+      balanceChanges.get(WSOL_MINT)?.forEach((change, address) => {
+        addBalanceChange(balanceChanges, SOLANA.tokenId, address, change);
+      });
+      balanceChanges.delete(WSOL_MINT);
     }
 
     // Rent that the user's own ATA instruction pays for an account receiving a shown token goes to the fee,
@@ -250,6 +268,7 @@ export async function parseTokenOperation(
         const accountRent = userPaidRentByAccountIndex.get(post.accountIndex);
         if (!accountRent || rentedMints.has(post.mint)) return sum;
         rentedMints.add(post.mint);
+        addBalanceChange(balanceChanges, SOLANA.tokenId, accountKeys[post.accountIndex], -accountRent);
         return sum + accountRent;
       }, 0n);
     const rentPaid = rent < sentSol ? rent : sentSol;
@@ -260,31 +279,27 @@ export async function parseTokenOperation(
       sent.set(SOLANA.tokenId, sentSol - rentPaid);
     }
 
-    // if no from/to address - consider to be mint or burn(?) - use transaction initiator as fallback
-    const fromAddress = isSentOnly
-      ? userAddress
-      : tx.postTokenBalances.find((e) => e.owner !== userAddress)?.owner || staticAccountKeys[0];
-    const toAddress = !isSentOnly
-      ? userAddress
-      : tx.postTokenBalances.find((e) => e.owner !== userAddress)?.owner || staticAccountKeys[0];
+    const counterparties = isSentOnly
+      ? getRecipients(balanceChanges, sent)
+      : getSenders(balanceChanges, received, staticAccountKeys[0]);
+    if (!counterparties) return undefined;
 
-    // The fallback above can resolve to the user, so the direction comes from the balance change
+    // The initiator can stand in for the sender and be the user, so the direction comes from the balance change
     const isIncoming = !isSentOnly;
 
     return {
       assets,
       isSwap: false,
       networkFee: BigInt(tx.fee) + rentPaid,
-      transfers: [...(isSentOnly ? sent : received)]
-        .map(([asset, amount]) => ({
-          amount,
-          fromAddress,
-          toAddress,
-          tokenId: asset === SOLANA.tokenId ? SOLANA.tokenId : buildTokenId(SOLANA.chain, asset),
-          isIncoming,
-          normalizedAddress: isIncoming ? fromAddress : toAddress,
-          fee: tx.fee,
-        })),
+      transfers: counterparties.map(({ asset, address, amount }) => ({
+        amount,
+        fromAddress: isIncoming ? address : userAddress,
+        toAddress: isIncoming ? userAddress : address,
+        tokenId: asset === SOLANA.tokenId ? SOLANA.tokenId : buildTokenId(SOLANA.chain, asset),
+        isIncoming,
+        normalizedAddress: address,
+        fee: tx.fee,
+      })),
     };
   }
 
@@ -335,6 +350,99 @@ export async function parseTokenOperation(
       swapFee: '0',
     },
   };
+}
+
+/** Lookup table accounts are indexed after the static ones: the writable, then the read-only */
+function getAccountKeys(
+  staticAccounts: readonly Address[],
+  loadedAddresses?: SolanaTransactionEmulationResult['loadedAddresses'],
+) {
+  const { writable = [], readonly = [] } = loadedAddresses ?? {};
+  return [...staticAccounts, ...writable, ...readonly] as Address[];
+}
+
+/**
+ * Tokens count for the owner of their account. Lamports count for the account that holds them, as the owner of a token
+ * account may have no right to close it. Lamports that back wrapped SOL count only as wrapped SOL.
+ * Returns `undefined` if the RPC does not tell whose balance changes.
+ */
+function getBalanceChanges(tx: SimulatedBalances, accountKeys: readonly Address[]) {
+  const changes: BalanceChanges = new Map();
+
+  for (const [index, post] of tx.postBalances.entries()) {
+    // The fee is shown separately, so it is added back for the fee payer, which is account 0
+    const feePaid = index === 0 ? BigInt(tx.fee) : 0n;
+    const change = BigInt(post - tx.preBalances[index]) + feePaid;
+    if (!change) continue;
+    if (!accountKeys[index]) return undefined;
+    addBalanceChange(changes, SOLANA.tokenId, accountKeys[index], change);
+  }
+
+  for (const [balances, sign] of [[tx.preTokenBalances, -1n], [tx.postTokenBalances, 1n]] as const) {
+    for (const { accountIndex, mint, owner, uiTokenAmount } of balances ?? []) {
+      const change = sign * BigInt(uiTokenAmount.amount);
+      if (!change) continue;
+      if (!owner) return undefined;
+      addBalanceChange(changes, mint, owner, change);
+      if (mint === WSOL_MINT) addBalanceChange(changes, SOLANA.tokenId, accountKeys[accountIndex], -change);
+    }
+  }
+
+  return changes;
+}
+
+function addBalanceChange(changes: BalanceChanges, asset: string, address: string, change: bigint) {
+  const byAddress = changes.get(asset) ?? new Map<string, bigint>();
+  byAddress.set(address, (byAddress.get(address) ?? 0n) + change);
+  changes.set(asset, byAddress);
+}
+
+/**
+ * Splits what the user sends by recipient, the largest part first. Returns `undefined` if other addresses do not gain
+ * all of it, as with a burn, or gain more than that and the preview would not name them.
+ */
+function getRecipients(balanceChanges: BalanceChanges, sent: ReadonlyMap<string, bigint>) {
+  const recipients: Counterparty[] = [];
+
+  for (const [asset, amount] of sent) {
+    const gains = getGains(balanceChanges, asset);
+    const excess = sumAmounts(gains) - amount;
+    // The refunded rent of a token account the user closes lowers what the user spends, not what the recipients gain
+    if (excess < 0n || excess > (asset === SOLANA.tokenId ? ATA_RENT_LAMPORTS : 0n)) return undefined;
+    recipients.push(...gains.sort((a, b) => Number(b.amount - a.amount)));
+  }
+
+  for (const asset of balanceChanges.keys()) {
+    if (sent.has(asset)) continue;
+
+    const gains = getGains(balanceChanges, asset);
+    // Another account may pay the rent of an account the transaction opens
+    if (asset === SOLANA.tokenId && sumAmounts(gains) <= ATA_RENT_LAMPORTS) continue;
+
+    // The only recipient may gain more, such as the receipt a deposit mints to its pool
+    const isNamed = gains.every(({ address }) => recipients.every((recipient) => recipient.address === address));
+    if (!isNamed) return undefined;
+  }
+
+  return recipients;
+}
+
+function getSenders(balanceChanges: BalanceChanges, received: ReadonlyMap<string, bigint>, initiator: string) {
+  return [...received].map(([asset, amount]): Counterparty => {
+    const [address] = [...balanceChanges.get(asset) ?? []]
+      .reduce((largest, current) => (current[1] < largest[1] ? current : largest), [initiator, 0n]);
+    return { asset, address, amount };
+  });
+}
+
+function getGains(balanceChanges: BalanceChanges, asset: string): Counterparty[] {
+  return [...balanceChanges.get(asset) ?? []]
+    .filter(([, change]) => change > 0n)
+    .map(([address, amount]) => ({ asset, address, amount }));
+}
+
+function sumAmounts(counterparties: readonly Counterparty[]) {
+  return counterparties.reduce((sum, { amount }) => sum + amount, 0n);
 }
 
 const ATA_CREATE = 0;
@@ -861,11 +969,9 @@ export async function hasHiddenAccountChanges(
   transaction: string,
   network: ApiNetwork,
 ) {
-  // Instructions index the accounts of lookup tables after the static ones: the writable, then the read-only
-  const { writable = [], readonly = [] } = emulation?.loadedAddresses ?? {};
   const resolvedTx = {
     ...rawTx,
-    staticAccounts: [...rawTx.staticAccounts, ...writable, ...readonly] as Address[],
+    staticAccounts: getAccountKeys(rawTx.staticAccounts, emulation?.loadedAddresses),
   };
 
   return hasHiddenSystemAccountChanges(resolvedTx, emulation?.innerInstructions, userAddress)

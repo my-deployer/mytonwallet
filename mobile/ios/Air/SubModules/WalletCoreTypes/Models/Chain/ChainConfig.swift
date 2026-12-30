@@ -12,6 +12,12 @@ public struct ChainConfig: Sendable {
         case path
     }
 
+    /// The naming services whose domains resolve to wallet addresses: TON DNS and Ethereum Name Service
+    public enum DomainService: Sendable {
+        case tonDns
+        case ens
+    }
+
     public struct ExplorerLink: Sendable {
         public var url: String
         public var param: String?
@@ -71,8 +77,8 @@ public struct ChainConfig: Sendable {
     public var title: String
     /// The standard of the chain, e.g. `ethereum` for EVM chains
     public var chainStandard: ApiChain? = nil
-    /// Whether the chain supports domain names that resolve to regular addresses
-    public var isDnsSupported: Bool
+    /// The naming service whose domains resolve to addresses of the chain. Unset if the chain has no domains.
+    public var domainService: DomainService? = nil
     /// Whether My Wallet supports purchasing crypto in that blockchain with a bank card in Russia
     public var canBuyWithCardInRussia: Bool
     /// Whether on-ramp providers support this chain
@@ -419,7 +425,7 @@ private func makeEvmChainConfig(
     return ChainConfig(
         title: title,
         chainStandard: .ethereum,
-        isDnsSupported: false,
+        domainService: .ens,
         canBuyWithCardInRussia: false,
         isOnRampSupported: isOnRampSupported,
         isOffRampSupported: isOffRampSupported,
@@ -507,7 +513,6 @@ private func makeUtxoChainConfig(
 
     return ChainConfig(
         title: title,
-        isDnsSupported: false,
         canBuyWithCardInRussia: false,
         isOnRampSupported: isOnRampSupported,
         isOffRampSupported: isOffRampSupported,
@@ -546,7 +551,7 @@ private func makeUtxoChainConfig(
 private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
     .ton: ChainConfig(
         title: "TON",
-        isDnsSupported: true,
+        domainService: .tonDns,
         canBuyWithCardInRussia: true,
         isOnchainSwapSupported: true,
         canSwapByBuyAmount: true,
@@ -679,7 +684,6 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
     ),
     .tron: ChainConfig(
         title: "TRON",
-        isDnsSupported: false,
         canBuyWithCardInRussia: false,
         isTransferPayloadSupported: false,
         isEncryptedCommentSupported: false,
@@ -728,7 +732,6 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
     ),
     .solana: ChainConfig(
         title: "Solana",
-        isDnsSupported: false,
         canBuyWithCardInRussia: false,
         isOnchainSwapSupported: true,
         canSwapByBuyAmount: false,
@@ -860,7 +863,7 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
     .ethereum: ChainConfig(
         title: "Ethereum",
         chainStandard: .ethereum,
-        isDnsSupported: false,
+        domainService: .ens,
         canBuyWithCardInRussia: false,
         isOnchainSwapSupported: true,
         canSwapByBuyAmount: true,
@@ -936,7 +939,7 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
     .base: ChainConfig(
         title: "Base",
         chainStandard: .ethereum,
-        isDnsSupported: false,
+        domainService: .ens,
         canBuyWithCardInRussia: false,
         isOnchainSwapSupported: true,
         canSwapByBuyAmount: true,
@@ -1247,7 +1250,6 @@ private func makeOtherChainConfig(for chain: ApiChain) -> ChainConfig {
     )
     return ChainConfig(
         title: title,
-        isDnsSupported: false,
         canBuyWithCardInRussia: false,
         isTransferPayloadSupported: false,
         isEncryptedCommentSupported: false,

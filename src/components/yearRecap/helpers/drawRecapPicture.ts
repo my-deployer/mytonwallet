@@ -45,10 +45,11 @@ const LOAD_TIMEOUT = 5000;
 
 /**
  * A page of the recap as a picture to share: its artwork, its caption and the app's name, without the player around
- * them
+ * them. Drawing holds up everything else, so there is none once `getIsCancelled` says that nobody waits for it.
  */
 export async function drawRecapPicture(
   { pictureCaption, createPictureArtwork }: RecapPage, studio: RecapStudio, fonts: GlassFonts, isRtl: boolean,
+  getIsCancelled: () => boolean,
 ) {
   const artwork = await studio.getArtwork(createPictureArtwork);
   const [logo] = await Promise.all([
@@ -56,6 +57,7 @@ export async function drawRecapPicture(
     document.fonts.load(NAME_FONT, APP_NAME),
     Promise.race([studio.getLoadedArtwork(createPictureArtwork), pause(LOAD_TIMEOUT)]),
   ]);
+  if (getIsCancelled()) return undefined;
 
   const canvas = document.createElement('canvas');
   canvas.width = SIZE.width * PIXEL_RATIO;

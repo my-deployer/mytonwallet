@@ -318,8 +318,8 @@ export function startCardSurface({
   const resizeObserver = new ResizeObserver(updateGeometry);
   resizeObserver.observe(canvas);
 
-  const intersectionObserver = new IntersectionObserver(([entry]) => {
-    isVisible = entry.isIntersecting;
+  const intersectionObserver = new IntersectionObserver((entries) => {
+    isVisible = entries[entries.length - 1].isIntersecting;
     updateActivation();
     start();
   });

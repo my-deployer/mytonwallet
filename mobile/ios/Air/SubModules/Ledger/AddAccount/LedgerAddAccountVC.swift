@@ -1,11 +1,12 @@
 
 import UIComponents
 import WalletContext
+import WalletCore
 import UIKit
 import SwiftUI
 
 
-public final class LedgerAddAccountVC: WViewController {
+public final class LedgerAddAccountVC: WViewController, WalletCoreData.EventsObserver {
 
     public override var maxContentWidth: CGFloat? { 560 }
     public override var prefersViewCenteredContent: Bool { true }
@@ -35,6 +36,11 @@ public final class LedgerAddAccountVC: WViewController {
     public override func viewDidLoad() {
         super.viewDidLoad()
         setupViews()
+        WalletCoreData.add(eventObserver: self)
+    }
+
+    public func walletCore(event: WalletCoreData.Event) {
+        if case .configChanged = event { model.updateAvailableChains() }
     }
 
     private func setupViews() {

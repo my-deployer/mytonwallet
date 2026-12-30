@@ -63,6 +63,31 @@ describe('Transition', () => {
     expect(outgoingSlide.inert).toBe(false);
   });
 
+  it('hides a next slide added while the slides animate', async () => {
+    async function renderStep(activeKey: number, nextKey?: number) {
+      TeactDOM.render(
+        <Transition name="pushSlide" activeKey={activeKey} nextKey={nextKey}>
+          {(isActive: boolean) => <div>{isActive ? 'Active' : 'Inactive'}</div>}
+        </Transition>,
+        root,
+      );
+      await pause(RENDER_DELAY_MS);
+    }
+
+    function getHiddenSlides() {
+      const slides = Array.from(root.querySelector('.Transition')!.children);
+      return slides.map((slide) => slide.classList.contains('Transition_slide-inactive'));
+    }
+
+    await renderStep(1);
+    await renderStep(2);
+    await renderStep(2, 3);
+    expect(getHiddenSlides()).toEqual([false, false, true]);
+
+    await pause(ANIMATION_END_FALLBACK_MS + RENDER_DELAY_MS);
+    expect(getHiddenSlides()).toEqual([true, false, true]);
+  });
+
   it('keeps a slide inert after the animation when the slide makes itself inert', async () => {
     async function renderScreens(activeKey: number) {
       TeactDOM.render(

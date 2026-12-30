@@ -1,6 +1,7 @@
 import type { ApiSwapActivity, ApiToken, ApiTransactionActivity } from '../../api/types';
 
 import { clearPoisoningCache, updatePoisoningCacheFromActivities } from '../../util/poisoningHash';
+import { makeRouteRow } from '../../../tests/helpers/swapRouteFixtures';
 import { formatActivity } from './activities';
 
 const OWN_ADDRESS = 'UQBMYs40Mu-BiSSZEiUqcDI1cKws-GrDui94Ti1Jc0dhhZy2';
@@ -140,6 +141,14 @@ describe('activity output', () => {
       from: { tokenId: 'ton:native', chain: 'ton', symbol: 'GRAM', amount: '10' },
       to: { tokenId: USDT_TOKEN_ID, chain: 'ton', isListed: false, amount: '31.5' },
       txHashes: ['h1'],
+    });
+  });
+
+  it('should describe a swap route as one swap that is not over until the route is', () => {
+    expect(formatActivity(makeRouteRow(), CONTEXT)).toMatchObject({
+      status: 'pendingTrusted',
+      from: { tokenId: 'ton:dust', amount: '1000' },
+      to: { tokenId: 'solana:pump', chain: 'solana', amount: '353.8' },
     });
   });
 

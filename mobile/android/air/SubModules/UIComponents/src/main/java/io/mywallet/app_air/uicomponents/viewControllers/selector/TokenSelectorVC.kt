@@ -218,11 +218,15 @@ class TokenSelectorVC(
     override val shouldDisplayBottomBar = true
 
     private val rvAdapter =
-        WRecyclerViewAdapter(WeakReference(this), arrayOf(TOKEN_SELECTOR_CELL, HEADER_CELL))
+        WRecyclerViewAdapter(WeakReference(this), arrayOf(TOKEN_SELECTOR_CELL, HEADER_CELL)).apply {
+            // Without stable ids a reload removes the row under the finger, and the tap is lost
+            setHasStableIds(true)
+        }
 
     private val recyclerView: WRecyclerView by lazy {
         val rv = WRecyclerView(this)
         rv.adapter = rvAdapter
+        rv.itemAnimator = null
         val layoutManager = LinearLayoutManager(context)
         layoutManager.isSmoothScrollbarEnabled = true
         rv.layoutManager = layoutManager
@@ -518,6 +522,21 @@ class TokenSelectorVC(
         } else {
             TOKEN_SELECTOR_CELL
         }
+
+    override fun recyclerViewCellItemId(rv: RecyclerView, indexPath: IndexPath): String? {
+        val sectionData = sections[indexPath.section] ?: return null
+        val externalRow = indexPath.row - sectionData.headerRows
+        if (externalRow < 0) return "header:${indexPath.section}"
+
+        val fiatRow = externalRow - sectionData.externalBalances.size
+        if (fiatRow < 0) return "external:$externalRow"
+
+        val fiatOption = sectionData.fiatOptions.getOrNull(fiatRow)
+        if (fiatOption != null) return "fiat:${fiatOption.currency.currencyCode}"
+
+        return sectionData.tokens.getOrNull(fiatRow - sectionData.fiatOptions.size)
+            ?.let { "token:${it.token}" }
+    }
 
     override fun recyclerViewCellView(rv: RecyclerView, cellType: WCell.Type): WCell =
         when (cellType) {

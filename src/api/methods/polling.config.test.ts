@@ -1196,6 +1196,7 @@ describe('backend config polling', () => {
             { toAmount: 'bad' }, { status: 'pending' }, { isCanceled: true }, { shouldHide: true },
             { fromAddress: other }, { to: 'ethereum:native' }, { perpsDeposit: { activityId: '1' } },
             { layerzero: { quoteId: '3', status: 'FAILED' } },
+            { route: { operationId: '1', revision: 1, state: 'completed', toAmount: '1', hops: [] } },
             { lifi: { outcome: 'partial', quotedTo: token, quotedToAmount: '1' } },
             { cex: { status: 'finished', payinAddress: 'provider', payoutAddress: other, transactionId: '3' } },
           ];

@@ -15,6 +15,76 @@ struct AccountStoreNotificationTests {
         #expect(settings.pausedAccounts == nil)
     }
 
+    @Test func permissionChangesSyncOnceAndKeepTheWalletSelection() throws {
+        var settings = GlobalPushNotifications(isAvailable: true, userToken: nil, platform: .ios, enabledAccounts: ["a"])
+        #expect(!settings.needsSync(isPermitted: false))
+        settings.userToken = "device"
+        #expect(settings.needsSync(isPermitted: true))
+        let granted = ApiSubscribeNotificationsResult(ok: true, accountIds: ["a"], arePreferencesApplied: true)
+        let saved = settings.applyReceipt(granted, accountIds: ["a"], isPermitted: true)
+        #expect(saved)
+        #expect(!settings.needsSync(isPermitted: true))
+        #expect(settings.needsSync(isPermitted: false))
+
+        let denied = ApiSubscribeNotificationsResult(ok: true, accountIds: [], arePreferencesApplied: true)
+        let cleared = settings.applyReceipt(denied, accountIds: [], isPermitted: false)
+        #expect(cleared)
+        let restored = try JSONDecoder().decode(GlobalPushNotifications.self, from: JSONEncoder().encode(settings))
+        #expect(restored.enabledAccounts == ["a"])
+        #expect(!restored.needsSync(isPermitted: false))
+        #expect(restored.needsSync(isPermitted: true))
+    }
+
+    @Test func aNewWalletReceiptCannotClearAnUnconfirmedOptOut() throws {
+        var settings = GlobalPushNotifications(isAvailable: true, userToken: "device", platform: .ios, enabledAccounts: ["a"])
+        settings.isMarketingEnabled = true
+        settings.removeAllAccounts()
+        settings.select(["b"])
+        let partial = ApiSubscribeNotificationsResult(ok: true, accountIds: ["b"], arePreferencesApplied: false)
+        let accepted = settings.applyReceipt(partial, accountIds: ["b"], isPermitted: true)
+        #expect(!accepted)
+
+        var restored = try JSONDecoder().decode(GlobalPushNotifications.self, from: JSONEncoder().encode(settings))
+        #expect(restored.isClearingPending == true)
+        #expect(restored.isMarketingEnabled == false)
+        let complete = ApiSubscribeNotificationsResult(ok: true, accountIds: ["b"], arePreferencesApplied: true)
+        let saved = restored.applyReceipt(complete, accountIds: ["b"], isPermitted: true)
+        #expect(saved)
+        #expect(!restored.needsSync(isPermitted: true))
+        #expect(restored.isMarketingEnabled == false)
+        #expect(restored.enabledAccounts == ["b"])
+    }
+
+    @Test func resettingBeforeRegistrationKeepsOffersOffWithoutRequestingAToken() {
+        var settings = GlobalPushNotifications(isAvailable: nil, userToken: nil, platform: .ios, enabledAccounts: [])
+        settings.removeAllAccounts()
+        #expect(settings.isMarketingEnabled == false)
+        #expect(!settings.needsSync(isPermitted: true))
+    }
+
+    @Test(arguments: [true, false])
+    func removingTheLastSavedWalletWithATemporaryPreviewClearsOffersEvenWhenPaused(hasToken: Bool) {
+        let wallet = MAccount(id: "a", title: nil, type: .mnemonic, byChain: [.bitcoin: AccountChain(address: "a")])
+        let preview = MAccount(
+            id: "preview", title: nil, type: .view, byChain: [.ton: AccountChain(address: "b")], isTemporary: true
+        )
+        let accounts = [wallet.id: wallet, preview.id: preview]
+        var settings = GlobalPushNotifications(
+            isAvailable: true, userToken: hasToken ? "device" : nil, platform: .ios, enabledAccounts: [wallet.id]
+        )
+        settings.isMarketingEnabled = true
+        settings.select([])
+
+        var closingPreview = settings
+        closingPreview.removeAccount(preview.id, accountsById: accounts)
+        #expect(closingPreview == settings)
+
+        settings.removeAccount(wallet.id, accountsById: accounts)
+        #expect(settings.isMarketingEnabled == false)
+        #expect(settings.isClearingPending == hasToken)
+        #expect(settings.pausedAccounts == nil)
+    }
+
     @Test func walletChoicesSurvivePausingAndRelaunchButNotAccountReuse() throws {
         let db = try DatabaseQueue()
         try makeMigrator().migrate(db)
@@ -43,11 +113,19 @@ struct AccountStoreNotificationTests {
         #expect(restored.isEnabled(.stakingActivity, for: "b"))
         #expect(!restored.isEnabled(.liquidationWarnings, for: "b"))
         #expect(restored.isEnabled(.liquidations, for: "b"))
-        restored.removeAccount("a")
+        restored.removeAccount("a", accountsById: [
+            "a": MAccount(id: "a", title: nil, type: .mnemonic, byChain: [.ton: AccountChain(address: "a")]),
+            "b": MAccount(id: "b", title: nil, type: .view, byChain: [.ton: AccountChain(address: "b")]),
+            "c": MAccount(id: "c", title: nil, type: .view, byChain: [.ton: AccountChain(address: "c")], isTemporary: true),
+        ])
         #expect(restored.enabledAccounts == ["b"])
+        #expect(restored.isClearingPending == true)
+        #expect(restored.isMarketingEnabled == true)
         #expect(restored.isEnabled(.stakingActivity, for: "a"))
         restored.removeAllAccounts()
         #expect(restored.enabledAccounts.isEmpty)
+        #expect(restored.isMarketingEnabled == false)
+        #expect(restored.userToken == "second")
         #expect(restored.isClearingPending == true)
         #expect(restored.isEnabled(.liquidationWarnings, for: "b"))
     }
@@ -63,12 +141,14 @@ struct AccountStoreNotificationTests {
         )
         props.preferencesByAccountId = settings.preferences(for: settings.enabledAccounts)
         props.isMarketingEnabled = false
+        props.permissionStatus = "granted"
         let body = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(props)) as? [String: Any])
         let preferences = try #require(body["preferencesByAccountId"] as? [String: [String: Bool]])
         #expect(preferences["a"]?["stakingActivity"] == false)
         #expect(preferences["a"]?["stakingRewards"] == true)
         #expect(preferences["b"] == nil)
         #expect(body["isMarketingEnabled"] as? Bool == false)
+        #expect(body["permissionStatus"] as? String == "granted")
         let result = try JSONDecoder().decode(ApiSubscribeNotificationsResult.self, from: Data(#"{"ok":true,"accountIds":["a"]}"#.utf8))
         #expect(result.arePreferencesApplied == nil)
     }

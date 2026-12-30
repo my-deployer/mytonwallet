@@ -21,6 +21,7 @@ import { createHeap } from '../glass/snowbank';
 import { createStarSnow } from '../glass/snowcap';
 import { SURFACES, TINTS } from '../glass/surfaces';
 import { createTurnPose } from '../glass/turntable';
+import { inWorkshop } from '../glass/workshop';
 
 interface SwapToken {
   /** Stand for the token until its logo has loaded */
@@ -110,6 +111,16 @@ const TAIL_SHARE = 0.55;
 const TAIL_ROOM = 13;
 const HEAD_ROOM = 13;
 
+const makeParts = inWorkshop('swaps', async (placeCount: number, arrowStart: number, arrowEnd: number) => ({
+  heaps: await mapInSlices(HEAPS.slice(0, placeCount), createHeap),
+  coin: createCoin(),
+  star: createStar(),
+  starSnow: createStarSnow(STAR_SNOW),
+  arrow: createArrow({
+    radius: ARROW_DISTANCE, start: arrowStart, end: arrowEnd, ...ARROW_SHAPE,
+  }),
+}));
+
 /** The tokens swapped most often changing places along the arrows between them, over the number of swaps */
 export async function createSwapsArtwork(typesetter: GlassTypesetter, {
   title, count, format, tokens,
@@ -117,20 +128,13 @@ export async function createSwapsArtwork(typesetter: GlassTypesetter, {
   const placeCount = Math.max(LEAST_PLACE_COUNT, tokens.length);
   const { radius, distance } = TOKEN_SIZES[placeCount - LEAST_PLACE_COUNT];
   const restAngle = REST_ANGLES[placeCount - LEAST_PLACE_COUNT];
-  const heaps = await mapInSlices(HEAPS.slice(0, placeCount), createHeap);
-  await giveWay();
-  const coin = createCoin();
-  // Takes the place of a missing token
-  const star = createStar();
-  await giveWay();
-  const starSnow = createStarSnow(STAR_SNOW);
-
   const halfWay = Math.PI / placeCount;
   const tail = halfWay - getRimAngle(radius + TAIL_ROOM, distance);
   const tip = getRimAngle(radius + HEAD_ROOM, distance) - halfWay;
-  const arrow = createArrow({
-    radius: ARROW_DISTANCE, start: tail, end: tip, ...ARROW_SHAPE,
-  });
+  // The star takes the place of a missing token
+  const {
+    heaps, coin, star, starSnow, arrow,
+  } = await makeParts(placeCount, tail, tip);
   const arrowFade = {
     start: getRingPoint(tail, ARROW_DISTANCE),
     end: getRingPoint(mix(tail, tip, TAIL_SHARE), ARROW_DISTANCE),

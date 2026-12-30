@@ -29,7 +29,8 @@ const TOKENS = [
   },
   { assetId: 'nep141:arb.omft.near', blockchain: 'arb', symbol: 'ETH' },
 ];
-const DEADLINE = Date.parse(statusFixture.quoteResponse.quote.deadline);
+// 1Click starts refunds at the deadline of the request, three days before the address of the fixture goes inactive
+const DEADLINE = Date.parse(statusFixture.quoteResponse.quoteRequest.deadline);
 
 type Status = typeof statusFixture & { quoteResponse: { quote: { depositMemo?: string } } };
 
@@ -40,7 +41,7 @@ function toUrl(url: Parameters<typeof fetch>[0]) {
   return new URL(url instanceof URL ? url.href : url as string);
 }
 
-function statusUrl() {
+function getStatusUrl() {
   return fetchMock.mock.calls.map(([url]) => toUrl(url)).find(({ pathname }) => pathname === '/v0/status')!;
 }
 
@@ -57,7 +58,7 @@ function answer(change?: (status: Status) => void, httpStatus = 200) {
 }
 
 beforeEach(() => {
-  jest.useFakeTimers().setSystemTime(new Date('2026-12-03T14:40:00Z'));
+  jest.useFakeTimers().setSystemTime(new Date('2026-12-03T12:40:00Z'));
 
   fetchMock = jest.fn();
   global.fetch = fetchMock;
@@ -73,7 +74,7 @@ test('accepts the address of an unpaid quote that credits the wallet and refunds
 
   await expect(assertNearIntentsDepositIntegrity(deposit, expected)).resolves.toBe(DEADLINE);
 
-  const url = statusUrl();
+  const url = getStatusUrl();
   expect(url.origin + url.pathname).toBe('https://1click.chaindefuser.com/v0/status');
   expect(Object.fromEntries(url.searchParams)).toEqual({ depositAddress: deposit.depositAddress });
 });
@@ -123,13 +124,34 @@ test.each<[string, (status: Status) => void]>([
   ['is of another address', (status) => { status.quoteResponse.quote.depositAddress = OTHER; }],
   ['asks for a memo the build did not name', (status) => { status.quoteResponse.quote.depositMemo = '42'; }],
   ['was paid already', (status) => { status.status = 'SUCCESS'; }],
-  ['has passed its deadline', (status) => { status.quoteResponse.quote.deadline = '2026-12-03T14:39:59Z'; }],
+  ['has reached the start of refunds', (status) => {
+    status.quoteResponse.quoteRequest.deadline = '2026-12-03T12:39:59Z';
+  }],
+  ['names no start of refunds', (status) => {
+    delete (status.quoteResponse.quoteRequest as { deadline?: string }).deadline;
+  }],
+  ['has passed its deadline', (status) => { status.quoteResponse.quote.deadline = '2026-12-03T12:39:59Z'; }],
+  ['has an address that went inactive', (status) => {
+    status.quoteResponse.quote.timeWhenInactive = '2026-12-03T12:39:59Z';
+  }],
+  ['names an inactivity time that does not parse', (status) => {
+    status.quoteResponse.quote.timeWhenInactive = 'soon';
+  }],
   ['is a dry one', (status) => { status.quoteResponse.quoteRequest.dry = true; }],
   ['is missing', (status) => { delete (status as Partial<Status>).quoteResponse; }],
 ])('refuses an address whose quote %s', async (_, change) => {
   answer(change);
 
   await expect(assertNearIntentsDepositIntegrity(deposit, expected)).rejects.toThrow('PerpsReviewChanged');
+});
+
+test('returns the time the address goes inactive when it comes before the deadline', async () => {
+  answer((status) => {
+    status.quoteResponse.quote.timeWhenInactive = '2026-12-03T12:45:00Z';
+  });
+
+  await expect(assertNearIntentsDepositIntegrity(deposit, expected))
+    .resolves.toBe(Date.parse('2026-12-03T12:45:00Z'));
 });
 
 test('refuses an address 1Click does not know', async () => {
@@ -145,7 +167,7 @@ test('asks for a quote by its memo and accepts it when the memo is the same', as
 
   await expect(assertNearIntentsDepositIntegrity({ ...deposit, depositMemo: '42' }, expected))
     .resolves.toBe(DEADLINE);
-  expect(statusUrl().searchParams.get('depositMemo')).toBe('42');
+  expect(getStatusUrl().searchParams.get('depositMemo')).toBe('42');
 });
 
 test('does not pass an address it could not check', async () => {

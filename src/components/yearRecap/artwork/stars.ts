@@ -17,6 +17,7 @@ import { giveWay } from '../glass/slices';
 import { createSnowbank, getSnowHeight } from '../glass/snowbank';
 import { createEvenTint, SURFACES, TINTS } from '../glass/surfaces';
 import { createTurnPose } from '../glass/turntable';
+import { inWorkshop } from '../glass/workshop';
 import { createTelegramStar, STAR_MESH_RADIUS } from './telegramStar';
 
 interface StarsOptions {
@@ -104,6 +105,13 @@ const SHOWER_START = 1.3;
 const SHOWER_PERIOD = 6.5;
 const SHOWER_DEPTH = -110;
 
+const makeParts = inWorkshop('stars', async () => ({
+  star: await createTelegramStar({
+    snowThickness: STAR_SNOW / STAR_RADIUS, snowSteepness: STAR_SNOW_STEEPNESS, colorCount: SPRINKLE_TINTS.length,
+  }),
+  bank: await createSnowbank(BANK),
+}));
+
 /**
  * The number of Telegram Stars under a large golden star with sprinkles, which has fallen into the snow with smaller
  * ones around it
@@ -111,19 +119,15 @@ const SHOWER_DEPTH = -110;
 export async function createStarsArtwork(typesetter: GlassTypesetter, {
   title, count, unit, format,
 }: StarsOptions): Promise<GlassArtwork> {
-  const star = await createTelegramStar();
-  await giveWay();
-  const snow = star.createSnow(STAR_SNOW / STAR_RADIUS, STAR_SNOW_STEEPNESS);
-  const sprinkles = await star.createSprinkles(SPRINKLE_TINTS.length);
-  const bank = await createSnowbank(BANK);
-  await giveWay();
+  const { star: { bodies, snow, sprinkles }, bank } = await makeParts();
   const pileHeights = PILE.map(({ place, lift }) => (getSnowHeight(BANK, place) ?? 0) + lift);
+  await giveWay();
   const number = new GlassCounter(typesetter, {
     title, value: count, unit, format: (value) => format(Math.round(value)),
   });
 
   function placeStar(pose: GlassPose) {
-    return star.bodies.map((mesh): GlassBody => ({
+    return bodies.map((mesh): GlassBody => ({
       mesh, pose, tint: GOLD, surface: SURFACES.enamel,
     }));
   }

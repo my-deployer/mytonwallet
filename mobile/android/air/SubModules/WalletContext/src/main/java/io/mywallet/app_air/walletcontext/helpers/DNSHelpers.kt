@@ -58,6 +58,12 @@ class DNSHelpers {
             )
         )
 
+        // The characters that ENS names may have. The SDK applies the exact rules (ENSIP-15).
+        private val ENS_DOMAIN_REGEX = Regex(
+            """^(?:[-_$\da-z\x{80}-\x{10ffff}]+\.)+eth$""",
+            RegexOption.IGNORE_CASE
+        )
+
         private fun getDnsDomainZone(domain: String): DnsMatch? {
             for (zone in TON_DNS_ZONES) {
                 val suffixes = zone.suffixes
@@ -75,6 +81,8 @@ class DNSHelpers {
         }
 
         fun isDnsDomain(value: String): Boolean = getDnsDomainZone(value) != null
+
+        fun isEnsDomain(value: String): Boolean = ENS_DOMAIN_REGEX.matches(value)
 
         fun telegramAvatarUrl(domain: String?): String? {
             if (!ApplicationContextHolder.isGramWallet) return null

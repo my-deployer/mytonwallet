@@ -1,5 +1,6 @@
 import './activities';
 import './initial';
+import './operations';
 import '../api/cards';
 import '../api/reserveKey';
 import '../ui/cards';
@@ -31,6 +32,7 @@ import {
   fixtures,
   socketMessage,
 } from '../../../../tests/helpers/swapReconcilerFixtures';
+import { makeRouteHopRow, makeRouteRow, makeSwapRoute } from '../../../../tests/helpers/swapRouteFixtures';
 import { callApi } from '../../../api';
 import { setupUtxoBackendActivityTracking } from '../../../api/chains/utxo/polling';
 import { projectSwapActivities, reconcileActivityUpdate } from '../../../api/common/activities/swapReconciler';
@@ -1268,6 +1270,21 @@ describe('apiUpdate transport account snapshot', () => {
     const named = (callApi as jest.Mock).mock.calls
       .find(([method]) => method === 'refreshHeldActivities')?.[2] as ApiActivity[];
     expect(named.map(({ id }) => id).sort()).toEqual([heldSwap.id, heldOperation.id].sort());
+  });
+
+  it('names the rows of a route that may have stopped meanwhile, though their own swaps are over', async () => {
+    const route = makeRouteRow();
+    const hop = makeRouteHopRow({ status: 'completed', cex: undefined });
+    const completedRoute = makeRouteRow({ id: '201::backend-swap', route: makeSwapRoute({ state: 'completed' }) });
+    const completedHop = { ...hop, id: '202::backend-swap', routeSwapId: '201' };
+    setGlobal(buildGlobal([route, hop, completedRoute, completedHop]));
+    mockReconcileBridge();
+
+    await applySnapshot([settledTransfer]);
+
+    const named = (callApi as jest.Mock).mock.calls
+      .find(([method]) => method === 'refreshHeldActivities')?.[2] as ApiActivity[];
+    expect(named.map(({ id }) => id)).toEqual([route.id, hop.id]);
   });
 
   it('names the local swap and perps rows too, which only the backend rows they stand for replace', async () => {
@@ -2806,5 +2823,104 @@ describe('Outgoing NFT activity', () => {
       id: 'nft-auction-cancel-hash', type: 'nftAuctionCancel', isIncoming: false, nft: NFT,
     })]);
     expect(selectStoredNft()).toMatchObject({ isOnSale: false });
+  });
+});
+
+describe('apiUpdate of a later hop of a swap route', () => {
+  const hop = makeRouteHopRow({
+    id: '103::local', cex: undefined, cexLabel: undefined, hashes: [], externalMsgHashNorm: 'hop-3-message-hash',
+    extra: { reconciliation: {
+      operationId: 'swap:103', sourceActionIds: ['103::local'], hiddenSourceActionIds: [], reason: 'local-intent',
+    } },
+  });
+  const action: ApiSwapActivity = {
+    ...hop, id: 'trace:1', status: 'pending', routeSwapId: undefined, shouldHide: undefined, extra: undefined,
+  };
+
+  beforeEach(() => {
+    // The SDK projection itself runs, so the tests cover what the store sends it as held
+    (callApi as jest.Mock).mockImplementation((method, accountId, previous, confirmed, pending, options) => {
+      if (method !== 'reconcileActivityUpdate') return Promise.resolve(undefined);
+      const { confirmedActivities, pendingActivities, ...patch } = reconcileActivityUpdate(
+        previous, confirmed, pending, options?.contextActivities,
+      );
+      return Promise.resolve({ confirmedActivities, pendingActivities, patch: { accountId, ...patch } });
+    });
+  });
+
+  const getShownIds = () => {
+    const { byId, idsMain } = getAccountActivities();
+    return idsMain!.filter((id) => !byId[id].shouldHide).sort();
+  };
+
+  it('hides the action of the chain under the hop before the backend knows its hash', async () => {
+    const route = makeRouteRow();
+    setGlobal(buildGlobal([route]));
+
+    await (getActions().apiUpdate({
+      type: 'newLocalActivities', accountId: ACCOUNT_ID, activities: [hop],
+    }) as unknown as Promise<void>);
+    await (getActions().apiUpdate({
+      type: 'newActivities', accountId: ACCOUNT_ID, chain: 'ton', activities: [], pendingActivities: [action],
+    }) as unknown as Promise<void>);
+
+    expect(getShownIds()).toEqual([route.id]);
+    expect(getAccountActivities().byId[action.id]).toMatchObject({ shouldHide: true });
+  });
+
+  it.each<[string, ApiUpdate]>([
+    ['an update', {
+      type: 'newActivities', accountId: ACCOUNT_ID, chain: 'ton', activities: [{ ...action, status: 'completed' }],
+    }],
+    ['the snapshot after a reconnection', {
+      type: 'initialAccountActivities', accountId: ACCOUNT_ID, activities: [{ ...action, status: 'completed' }],
+      hasMore: false, chains: ['ton'],
+    } as unknown as ApiUpdate],
+  ])('shows the hop when %s tells it was sent only after the route stopped', async (_name, update) => {
+    const route = makeRouteRow();
+    setGlobal(buildGlobal([route]));
+
+    for (const step of [
+      { type: 'newLocalActivities', accountId: ACCOUNT_ID, activities: [hop] },
+      { type: 'updateOperations', accountId: ACCOUNT_ID, operations: [
+        { id: 'route-1', kind: 'swapRoute', state: 'needsAttention' },
+      ] },
+      update,
+    ] as unknown as ApiUpdate[]) {
+      await (getActions().apiUpdate(step) as unknown as Promise<void>);
+    }
+
+    expect(getShownIds()).toContain(hop.id);
+  });
+});
+
+describe('apiUpdate of a swap route whose first swap was not sent', () => {
+  const local = makeRouteRow({
+    id: '101::local', status: 'pendingTrusted', hashes: [], route: makeSwapRoute({ revision: 0 }),
+    extra: { reconciliation: {
+      operationId: 'swap:101', sourceActionIds: ['101::local'], hiddenSourceActionIds: [], reason: 'local-intent',
+    } },
+  });
+  const failed: ApiUpdate = {
+    type: 'newLocalActivities', accountId: ACCOUNT_ID, activities: [{ ...local, status: 'failed' }],
+  };
+  const stopped = {
+    type: 'updateOperations',
+    accountId: ACCOUNT_ID,
+    operations: [{ id: 'route-1', kind: 'swapRoute', state: 'failed' }],
+  } as unknown as ApiUpdate;
+
+  it.each([
+    ['the operation stops after the swap failed', [failed, stopped]],
+    ['the failure of the swap is reconciled after the operation stopped', [stopped, failed]],
+  ])('shows the failed swap alone when %s', async (_name, updates) => {
+    setGlobal(buildGlobal([local]));
+    (callApi as jest.Mock).mockResolvedValue(undefined);
+
+    for (const update of updates) {
+      await (getActions().apiUpdate(update) as unknown as Promise<void>);
+    }
+
+    expect(getAccountActivities().byId[local.id]).toMatchObject({ status: 'failed', route: { state: 'stopped' } });
   });
 });

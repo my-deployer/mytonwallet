@@ -169,6 +169,17 @@ function Transition({
 
     if (!hasActiveKeyChanged) {
       if (isAnimatingRef.current) {
+        // The end of the animation updates only the slides it began with, so a slide added since is hidden here
+        if (!isSlideOptimized) {
+          childElements.forEach((childElement) => {
+            const { classList } = childElement;
+            const isAnimated = classList.contains(CLASSES.from) || classList.contains(CLASSES.to);
+            if (childElement !== childNodes[activeIndex] && !isAnimated) {
+              addExtraClass(childElement, CLASSES.inactive);
+            }
+          });
+        }
+
         return;
       }
 

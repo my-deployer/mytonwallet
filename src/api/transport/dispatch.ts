@@ -53,13 +53,29 @@ export async function fetchActivitySliceViaDataSource(
   // A socket request cannot be cancelled, so the caller stops waiting for it instead
   const { signal, ...params } = options;
   const sdk = getBackendTransportSdk(network);
-  const slice = await readPastEmptyActivityPages(
-    await raceWithAbortSignal(sdk.fetchActivitySlice(params), signal),
-    params.toTimestamp,
-    (toTimestamp) => raceWithAbortSignal(sdk.fetchActivitySlice({ ...params, toTimestamp }), signal),
+  const readPage = (toTimestamp: number) => (
+    raceWithAbortSignal(sdk.fetchActivitySlice({ ...params, toTimestamp }), signal)
   );
+  let slice = await readPastEmptyActivityPages(
+    await raceWithAbortSignal(sdk.fetchActivitySlice(params), signal), params.toTimestamp, readPage,
+  );
+  let page = applyActivitySidecars(slice, params.tokenId);
+
+  // An app that does not know swap routes is given no row a route alone puts on the page. A page of nothing else would
+  // read as the end of the history, so the read goes on from its oldest row, which no later hop brought from elsewhere:
+  // the swap of that hop would be on the page too.
+  let end = params.toTimestamp ?? Infinity;
+  while (!page.activities.length && slice.activities.length && slice.hasMore) {
+    const oldest = Math.min(...slice.activities.map(({ timestamp }) => timestamp));
+    if (oldest >= end) break;
+
+    end = oldest;
+    slice = await readPastEmptyActivityPages(await readPage(end), end, readPage);
+    page = applyActivitySidecars(slice, params.tokenId);
+  }
+
   await ingestOffCatalogTokens(slice.tokens, onUpdate);
-  return applyActivitySidecars(slice);
+  return page;
 }
 
 export async function fetchActivityDetailsViaDataSource(

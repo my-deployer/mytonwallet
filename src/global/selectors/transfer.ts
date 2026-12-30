@@ -3,7 +3,12 @@ import type { Account, GlobalState } from '../types';
 
 import { CHAIN_ORDER, getChainConfig, getTrustedUsdtTokenIds } from '../../util/chain';
 import { getMaxTransferAmount } from '../../util/fee/transferFee';
-import { getPreferredChainForAddress, isValidAddressOrDomain } from '../../util/isValidAddress';
+import {
+  canBecomeAddressOrDomain,
+  getPreferredChainForAddress,
+  isValidAddress,
+  isValidAddressOrDomain,
+} from '../../util/isValidAddress';
 import { orderByPattern } from '../../util/iteratees';
 import memoize from '../../util/memoize';
 import {
@@ -71,12 +76,15 @@ export function selectTokenMatchingCurrentTransferAddressSlow(global: GlobalStat
   for (const isCheckingPrefix of [false, true]) {
     // While the user is typing, keep the selected chain as long as the text can still become its address.
     // Otherwise the token jumps to another chain mid-typing: the start of an `0x…` address also fits the TON format.
-    if (isCheckingPrefix && isCurrentChainAvailable && isValidAddressOrDomain(toAddress, currentChain, true)) {
+    if (isCheckingPrefix && isCurrentChainAvailable && canBecomeAddressOrDomain(toAddress, currentChain)) {
       return currentTokenId;
     }
 
     for (const chain of orderedChains) {
-      if (isValidAddressOrDomain(toAddress, chain, isCheckingPrefix)) {
+      const isMatching = isCheckingPrefix
+        ? isValidAddress(toAddress, chain, true)
+        : isValidAddressOrDomain(toAddress, chain);
+      if (isMatching) {
         const matchingChain = isCurrentChainAvailable
           ? getPreferredChainForAddress(toAddress, chain, currentChain)
           : chain;

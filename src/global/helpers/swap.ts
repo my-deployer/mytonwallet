@@ -76,6 +76,7 @@ export function getSwapEstimateResetParams(global: GlobalState) {
     quotedAmountOut: undefined,
     amountOutMin: '0',
     priceImpact: 0,
+    rateAboveMarket: undefined,
     errorType: undefined,
     limits: undefined,
     dieselStatus: undefined,

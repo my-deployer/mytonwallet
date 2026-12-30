@@ -16,6 +16,7 @@ import type { AgentV2WalletSessionSnapshot } from './walletSession';
 import { getActivityChains, getHasFuturesWalletLeg, STAKING_TRANSACTION_TYPES } from '../../util/activities';
 import { getSupportedChains } from '../../util/chain';
 import { toDecimal } from '../../util/decimals';
+import { getShownRoute, getSwapDisplay } from '../../util/swap/route';
 import { findNativeToken, getChainByTokenId } from '../../util/tokens';
 import { maskIdentifier, safeHumanDisplay, sanitizeText } from '../../util/untrustedText';
 import { matchesSelector, resolveAsset } from './walletQueryAssets';
@@ -177,10 +178,11 @@ function projectTransaction(
   const counterparty = activity.kind === 'transaction'
     ? transactionCounterparty(dependencies, snapshot, account, activity, direction)
     : undefined;
-  const swapDetails = activity.kind === 'swap' ? {
-    from: transactionAmount(dependencies, account, activity.from, activity.fromAmount),
-    to: transactionAmount(dependencies, account, activity.to, activity.toAmount),
-  } : undefined;
+  const swap = activity.kind === 'swap' ? getSwapDisplay(activity) : undefined;
+  const swapDetails = swap && {
+    from: transactionAmount(dependencies, account, swap.from, swap.fromAmount),
+    to: transactionAmount(dependencies, account, swap.to, swap.toAmount),
+  };
   const stakingDetails = activity.kind === 'transaction' && STAKING_TRANSACTION_TYPES.has(activity.type)
     ? {
       action: activity.type === 'stake' ? 'stake' as const
@@ -215,7 +217,7 @@ function projectTransaction(
     displayHash: maskIdentifier(primaryHash),
     transactionType,
     direction,
-    status: activity.status,
+    status: swap?.status ?? activity.status,
     timestamp: new Date(activity.timestamp).toISOString(),
     ...(primaryAmount ? primaryAmount : {}),
     ...(fee ? { fee } : {}),
@@ -225,7 +227,7 @@ function projectTransaction(
     ...(nftDetails ? { nftDetails } : {}),
     ...(contractDetails ? { contractDetails } : {}),
     ...(stakingDetails ? { stakingDetails } : {}),
-    ...(activity.status === 'failed' ? { failureReason: 'Transaction failed' } : {}),
+    ...((swap?.status ?? activity.status) === 'failed' ? { failureReason: 'Transaction failed' } : {}),
     ...(activity.isScam ? { riskVerdict: 'spam' as const } : {}),
   };
 }
@@ -299,7 +301,8 @@ function transactionFee(
       decimals: feeAsset.decimals,
     };
   }
-  if (activity.kind === 'perps') return undefined;
+  // Each hop of a route pays its own fee, and the row knows only that of the first
+  if (activity.kind === 'perps' || getShownRoute(activity)) return undefined;
   if (!activity.networkFee || !isCanonicalDecimal(activity.networkFee) || isZeroDecimal(activity.networkFee)) {
     return undefined;
   }
@@ -352,15 +355,16 @@ function buildSafeDescription(
   direction: AgentWalletDataTransactionRowV3['direction'],
 ) {
   if (activity.kind === 'swap') {
-    const fromAsset = resolveAsset(dependencies, account, activity.from);
-    const toAsset = resolveAsset(dependencies, account, activity.to);
+    const swap = getSwapDisplay(activity);
+    const fromAsset = resolveAsset(dependencies, account, swap.from);
+    const toAsset = resolveAsset(dependencies, account, swap.to);
     const from = fromAsset
       ? safeWalletQueryAssetSymbol(fromAsset)
-      : safeHumanDisplay(activity.from, 'Asset', 32);
+      : safeHumanDisplay(swap.from, 'Asset', 32);
     const to = toAsset
       ? safeWalletQueryAssetSymbol(toAsset)
-      : safeHumanDisplay(activity.to, 'Asset', 32);
-    return sanitizeText(`Swap ${activity.fromAmount} ${from} for ${activity.toAmount} ${to}`, 512);
+      : safeHumanDisplay(swap.to, 'Asset', 32);
+    return sanitizeText(`Swap ${swap.fromAmount} ${from} for ${swap.toAmount} ${to}`, 512);
   }
   if (activity.kind === 'perps') {
     return activity.direction === 'deposit' ? 'Futures deposit' : 'Futures withdrawal';

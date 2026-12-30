@@ -243,11 +243,13 @@ class LinkToWalletVC(context: Context, val nft: ApiNft, private val isUnlinking:
             toEndPx(linkButton, 16.dp + systemBarEndInset)
         }
         addressInputView.insetsUpdated()
+        keepAboveKeyboard(linkedWalletView)
     }
 
     override fun keyboardAnimationFrameRendered() {
         super.keyboardAnimationFrameRendered()
         addressInputView.insetsUpdated()
+        keepAboveKeyboard(linkedWalletView)
     }
 
     override fun updateTheme() {

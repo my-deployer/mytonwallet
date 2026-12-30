@@ -20,7 +20,7 @@ import {
 } from '@solana/kit';
 import nacl from 'tweetnacl';
 
-import { ApiTransactionDraftError } from '../../types';
+import { ApiTransactionDraftError, ApiTransactionError } from '../../types';
 
 import { SOLANA_GASLESS_PAYER_ADDRESS, SOLANA_USDC_MAINNET } from '../../../config';
 import { getSolanaClient } from './util/client';
@@ -31,7 +31,7 @@ import { hasPendingProviderPayment } from '../../common/providerPayment';
 import { getTokenByAddress, getTokensCache } from '../../common/tokens';
 import { storage } from '../../storages';
 import { fetchPrivateKeyString } from './auth';
-import { ATA_RENT_LAMPORTS, SOLANA_PROGRAM_IDS } from './constants';
+import { SOLANA_PROGRAM_IDS } from './constants';
 import { emulateTransaction } from './emulation';
 import { checkTransactionDraft, submitGasfullTransfer, submitGaslessTransfer } from './transfer';
 import { getTokenBalance, getWalletBalance } from './wallet';
@@ -58,12 +58,20 @@ const PRIVATE_KEY = Buffer.from(SEED).toString('hex');
 const WALLET = getAddressDecoder().decode(nacl.sign.keyPair.fromSeed(SEED).publicKey);
 const RECIPIENT = getAddressDecoder().decode(new Uint8Array(32).fill(2));
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const RECIPIENT_USDC_ACCOUNT = '8Ae4vjYTZ5Z8mq2GJMUXpU2LDKMsqDaA7Tg7sZ85Gz9T' as Address;
+const PYUSD = '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo' as Address;
+const RECIPIENT_PYUSD_ACCOUNT = 'F5Ut6AbZuf3rEYFtuUBLRnhE6Tjq4vG4En9qrFvyFrHa' as Address;
 const USDT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
 const DIESEL_FEE = 200_000n;
 const SIGNATURE_FEE = 5_000n;
 const ATA_PROGRAM = SOLANA_PROGRAM_IDS.ata[0];
 const TOKEN_PROGRAM = SOLANA_PROGRAM_IDS.token[0];
 
+/** What the network takes for a token account, lower than the constant in the code */
+const RENT = 754_475n;
+
+const fetchRent = jest.fn();
+const fetchAccount = jest.fn();
 const sendTransaction = jest.fn((_transaction: string) => ({ send: () => Promise.resolve('signature') }));
 
 // Solana derives token account addresses with Web Crypto, which it allows only in a secure context
@@ -79,7 +87,11 @@ beforeEach(() => {
     }),
     sendTransaction,
     getMultipleAccounts: () => ({ send: () => Promise.resolve({ value: [] }) }),
+    getMinimumBalanceForRentExemption: (size: bigint) => ({ send: () => fetchRent(size) }),
+    getAccountInfo: (address: string) => ({ send: () => fetchAccount(address) }),
   });
+  fetchRent.mockResolvedValue(RENT);
+  fetchAccount.mockResolvedValue({ value: undefined });
   (fetchStoredChainAccount as jest.Mock).mockResolvedValue({
     type: 'mnemonic',
     byChain: { solana: { address: WALLET } },
@@ -143,6 +155,64 @@ describe('checkTransactionDraft with no SOL', () => {
   });
 });
 
+describe('checkTransactionDraft fee', () => {
+  const WALLET_BALANCE = 1_100_000n;
+
+  function mockSimulation(spent: bigint | undefined, { isAccountOpened = true } = {}) {
+    jest.mocked(emulateTransaction).mockResolvedValue({
+      err: undefined,
+      fee: Number(SIGNATURE_FEE),
+      ...(spent !== undefined && {
+        preBalances: [Number(WALLET_BALANCE)], postBalances: [Number(WALLET_BALANCE - spent)],
+      }),
+      preTokenBalances: [{ accountIndex: 1 }],
+      postTokenBalances: [{ accountIndex: 1 }, ...(isAccountOpened ? [{ accountIndex: 2 }] : [])],
+    } as never);
+  }
+
+  beforeEach(() => {
+    jest.mocked(fetchStoredWallet).mockResolvedValue({ address: WALLET, index: 0 });
+    jest.mocked(getWalletBalance).mockResolvedValue(WALLET_BALANCE);
+    jest.mocked(getTokenBalance).mockResolvedValue(50_000_000n);
+    jest.mocked(getTokenByAddress).mockReturnValue({ tokenId: `solana:${USDC}` } as never);
+  });
+
+  it.each([
+    ['the rent the network takes for a new account', SIGNATURE_FEE + RENT, true, 759_475n],
+    ['only the network fee when the account exists', SIGNATURE_FEE, false, 5_000n],
+    ['the network fee when a closed account returns more', SIGNATURE_FEE - RENT, false, 5_000n],
+  ])('quotes %s for a token', async (_case, spent, isAccountOpened, expectedFee) => {
+    mockSimulation(spent, { isAccountOpened });
+
+    const draft = await checkTransactionDraft({
+      accountId: ACCOUNT_ID, toAddress: RECIPIENT, tokenAddress: USDC, amount: 1_000_000n,
+    });
+
+    expect(draft.error).toBeUndefined();
+    expect(draft.explainedFee?.fullFee?.nativeSum).toBe(expectedFee);
+  });
+
+  it('leaves the SOL a transfer sends out of the fee', async () => {
+    mockSimulation(100_000n + SIGNATURE_FEE, { isAccountOpened: false });
+
+    const draft = await checkTransactionDraft({ accountId: ACCOUNT_ID, toAddress: RECIPIENT, amount: 100_000n });
+
+    expect(draft.error).toBeUndefined();
+    expect(draft.explainedFee?.fullFee?.nativeSum).toBe(5_000n);
+  });
+
+  it('counts the highest rent when the simulation has no balances', async () => {
+    mockSimulation(undefined);
+
+    const draft = await checkTransactionDraft({
+      accountId: ACCOUNT_ID, toAddress: RECIPIENT, tokenAddress: USDC, amount: 1_000_000n,
+    });
+
+    expect(draft.error).toBe(ApiTransactionDraftError.InsufficientBalance);
+    expect(draft.explainedFee?.fullFee?.nativeSum).toBe(2_044_280n);
+  });
+});
+
 describe('submitGasfullTransfer', () => {
   it('should leave out creating the recipient\'s token account when `maxFee` does not cover its rent', async () => {
     await sendUsdc(SIGNATURE_FEE * 125n / 100n);
@@ -190,12 +260,86 @@ describe('submitGasfullTransfer', () => {
   });
 
   it.each([
-    ['covers its rent', (SIGNATURE_FEE + ATA_RENT_LAMPORTS) * 125n / 100n],
+    ['equals the fee quoted with its rent', SIGNATURE_FEE + RENT],
     ['is not given', undefined],
   ])('should create the recipient\'s missing token account when `maxFee` %s', async (_case, maxFee) => {
     await sendUsdc(maxFee);
 
     expect(getSentPrograms()).toEqual([ATA_PROGRAM, TOKEN_PROGRAM]);
+  });
+
+  it.each([
+    ['cover', 400_000n, 359_475n],
+    ['exceed', 1_000_000n, SIGNATURE_FEE],
+  ])('should create the recipient\'s token account when SOL sent to its address and `maxFee` %s the rent', async (
+    _case, lamports, maxFee,
+  ) => {
+    fetchAccount.mockResolvedValue({ value: { owner: SOLANA_PROGRAM_IDS.system[0], lamports } });
+
+    await sendUsdc(maxFee);
+
+    expect(fetchRent).toHaveBeenCalledWith(165n);
+    expect(fetchAccount).toHaveBeenCalledWith(RECIPIENT_USDC_ACCOUNT);
+    expect(getSentPrograms()).toEqual([ATA_PROGRAM, TOKEN_PROGRAM]);
+  });
+
+  it('should leave out creating the token account when its prefunding and `maxFee` are below the rent', async () => {
+    fetchAccount.mockResolvedValue({ value: { owner: SOLANA_PROGRAM_IDS.system[0], lamports: 400_000n } });
+
+    await sendUsdc(359_474n);
+
+    expect(getSentPrograms()).toEqual([TOKEN_PROGRAM]);
+  });
+
+  it('should leave out creating the token account that exists when `maxFee` does not cover its rent', async () => {
+    fetchAccount.mockResolvedValue({ value: { owner: TOKEN_PROGRAM, lamports: RENT } });
+
+    await sendUsdc(SIGNATURE_FEE);
+
+    expect(getSentPrograms()).toEqual([TOKEN_PROGRAM]);
+  });
+
+  it.each([
+    ['rent', fetchRent],
+    ['account', fetchAccount],
+  ])('should send nothing when `maxFee` is set and the recipient\'s %s cannot be fetched', async (_case, lookup) => {
+    lookup.mockRejectedValue(new Error('No connection'));
+
+    const result = await submitGasfullTransfer({
+      accountId: ACCOUNT_ID, enclaveToken: 'token', toAddress: RECIPIENT, amount: 1_000_000n, tokenAddress: USDC,
+      maxFee: SIGNATURE_FEE + RENT,
+    });
+
+    expect(result).toEqual({ error: ApiTransactionError.FeeTooHigh });
+    expect(sendTransaction).not.toHaveBeenCalled();
+  });
+
+  it('should count SOL sent to the address of a Token-2022 account', async () => {
+    const tokens = getTokensCache().byTokenId;
+    const tokenId = `solana:${PYUSD}`;
+    tokens[tokenId] = {
+      ...SOLANA_USDC_MAINNET, tokenId, tokenAddress: PYUSD, type: 'token_2022', priceUsd: 1, percentChange24h: 0,
+    };
+    fetchAccount.mockResolvedValue({ value: { owner: SOLANA_PROGRAM_IDS.system[0], lamports: 400_000n } });
+
+    try {
+      await sendToken(PYUSD, 359_475n);
+
+      expect(fetchAccount).toHaveBeenCalledWith(RECIPIENT_PYUSD_ACCOUNT);
+      expect(getSentPrograms()).toEqual([ATA_PROGRAM, SOLANA_PROGRAM_IDS.token[1]]);
+    } finally {
+      delete tokens[tokenId];
+    }
+  });
+
+  it('should send SOL with `maxFee` when the rent cannot be fetched', async () => {
+    fetchRent.mockRejectedValue(new Error('No connection'));
+
+    const result = await submitGasfullTransfer({
+      accountId: ACCOUNT_ID, enclaveToken: 'token', toAddress: RECIPIENT, amount: 100_000n, maxFee: SIGNATURE_FEE,
+    });
+
+    expect(result).toMatchObject({ txId: 'signature' });
   });
 });
 
@@ -206,7 +350,6 @@ describe('submitGaslessTransfer', () => {
   const RELAYER_USDC_ACCOUNT = makeAddress(5);
   const WALLET_OTHER_ACCOUNT = makeAddress(6);
   const LOOKUP_TABLE = makeAddress(8);
-  const PYUSD = '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo' as Address;
   const TOKEN_2022_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' as Address;
   const SYSTEM_PROGRAM = '11111111111111111111111111111111' as Address;
   const MEMO_PROGRAM = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr' as Address;
@@ -217,9 +360,7 @@ describe('submitGaslessTransfer', () => {
   ]);
   // The associated token accounts of the wallet and the recipient, derived outside the wallet's code
   const WALLET_USDC_ACCOUNT = '7woc3ajaGMMXczFYjxon4aQoHH3j126fMUR9c58eHRsK' as Address;
-  const RECIPIENT_USDC_ACCOUNT = '8Ae4vjYTZ5Z8mq2GJMUXpU2LDKMsqDaA7Tg7sZ85Gz9T' as Address;
   const WALLET_PYUSD_ACCOUNT = 'BiFmZc7zT2gJQkx8WMJEBURYRFngqo7sHZu6m4zrhhYv' as Address;
-  const RECIPIENT_PYUSD_ACCOUNT = 'F5Ut6AbZuf3rEYFtuUBLRnhE6Tjq4vG4En9qrFvyFrHa' as Address;
 
   const openRecipientAccount = openTokenAccount();
   const transfer = transferToken(WALLET_USDC_ACCOUNT, RECIPIENT_USDC_ACCOUNT, 1_000_000n);
@@ -419,13 +560,17 @@ describe('submitGaslessTransfer', () => {
   }
 });
 
-async function sendUsdc(maxFee: bigint | undefined) {
+function sendUsdc(maxFee: bigint | undefined) {
+  return sendToken(USDC, maxFee);
+}
+
+async function sendToken(tokenAddress: string, maxFee: bigint | undefined) {
   const result = await submitGasfullTransfer({
     accountId: ACCOUNT_ID,
     enclaveToken: 'token',
     toAddress: RECIPIENT,
     amount: 1_000_000n,
-    tokenAddress: USDC,
+    tokenAddress,
     fee: maxFee,
     maxFee,
   });

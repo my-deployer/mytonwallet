@@ -6,11 +6,12 @@ import type { GlassProgram, GlassProgramName } from './programs';
 import type { GlassShape } from './typesetter';
 
 import { EYE_DISTANCE, getLightNumber } from './frame';
+import { findLevel } from './levels';
 import {
   cross3, dot2, invertRotation, normalize3, rotate, scale3, subtract2, subtract3,
 } from './math';
 import { getSeenParts } from './mesh';
-import { BLOCK_BINDINGS, createPrograms } from './programs';
+import { BLOCK_BINDINGS, compilePrograms } from './programs';
 import { createRelief } from './relief';
 import { GRAINS, SURFACES } from './surfaces';
 
@@ -38,6 +39,11 @@ interface Target {
 
 interface PictureTarget extends Target {
   texture: WebGLTexture;
+}
+
+/** The colors of the solid bodies, one for each pixel, and their depths */
+interface SolidTarget extends PictureTarget {
+  depths: WebGLTexture;
 }
 
 /** An item with the places of its numbers in the buffer of uniforms */
@@ -71,6 +77,11 @@ const GRAIN_ANISOTROPY = 4;
 const SHADE_STEP = 4;
 const SHADE_BLUR = 1.3;
 const PICTURE_SAMPLES = 4;
+/**
+ * How far from its place a surface can be drawn: in pixels to the viewer, in points for the wide blur of the shade and
+ * for the sun, whose map has a pixel for a point
+ */
+const TOLERANCES = { viewer: 0.5, shade: 4, sun: 0.6 };
 
 const CONTEXT_ATTRIBUTES: WebGLContextAttributes = {
   alpha: false, antialias: true, powerPreference: 'high-performance',
@@ -95,11 +106,15 @@ const PICTURE_UNIT = 0;
 const GRAINS_UNIT = 1;
 const SUN_DEPTH_UNIT = 2;
 const SUN_MAP_UNIT = 3;
+const COLORS_UNIT = 4;
+const DEPTHS_UNIT = 5;
 
 /** Draws the recap's matte bodies and their shadows with WebGL 2 */
 export class GlassRenderer {
   private readonly gl: WebGL2RenderingContext;
-  private readonly programs: Record<GlassProgramName, GlassProgram>;
+  private programs!: Record<GlassProgramName, GlassProgram>;
+  /** Until the programs are ready */
+  private compilation?: ReturnType<typeof compilePrograms>;
   private readonly meshes = new WeakMap<GlassMesh, WebGLVertexArrayObject>();
   private readonly textures = new WeakMap<object, WebGLTexture>();
   private readonly reliefs = new WeakMap<GlassShape, WebGLTexture>();
@@ -111,6 +126,7 @@ export class GlassRenderer {
   private readonly lineBuffer: WebGLBuffer;
   /** The device draws without a GPU, too slowly for an animation */
   readonly isSlow: boolean;
+  private readonly anisotropy?: EXT_texture_filter_anisotropic;
   private readonly stageBuffer: WebGLBuffer;
   private readonly slotBuffer: WebGLBuffer;
   private readonly sunMap: Target;
@@ -118,6 +134,9 @@ export class GlassRenderer {
   private slotNumbers = new Float32Array(SLOT_LENGTH * 64);
   /** The silhouettes of the bodies, and the same number of pixels to blur them with */
   private shades?: [PictureTarget, PictureTarget];
+  private solids?: SolidTarget;
+  /** How many pixels of the canvas a point of the board takes */
+  private pixelRatio = 1;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const quickContext = canvas.getContext('webgl2', { ...CONTEXT_ATTRIBUTES, failIfMajorPerformanceCaveat: true });
@@ -126,7 +145,9 @@ export class GlassRenderer {
 
     this.gl = gl;
     this.isSlow = !quickContext;
-    this.programs = createPrograms(gl);
+    // Before the programs, as the answer comes after all that has been sent to the driver
+    this.anisotropy = gl.getExtension('EXT_texture_filter_anisotropic') ?? undefined;
+    this.compilation = compilePrograms(gl);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.frontFace(gl.CCW);
     gl.cullFace(gl.BACK);
@@ -142,8 +163,32 @@ export class GlassRenderer {
     this.lineArray = this.createArray(this.lineBuffer, [4, 1]);
     this.emptyPicture = this.createTexture(new ImageData(1, 1));
     this.sunMap = this.createSunMap();
+    // A driver that does not tell when it is done is better waited for before the window starts to fly
+    if (!this.compilation.getIsReady) this.prepare();
+  }
+
+  /** Whether it can draw without waiting for the driver, which compiles the programs for longer than a frame */
+  getIsReady() {
+    return !this.compilation?.getIsReady || this.compilation.getIsReady();
+  }
+
+  /** Makes the first frame possible. Fails if the device does not take the programs. */
+  prepare() {
+    if (!this.compilation) return;
+
+    this.programs = this.compilation.finish();
+    this.compilation = undefined;
     this.createGrains();
     this.connectTextures();
+  }
+
+  /** Marks the end of the work sent to the device so far, by the page as well, and tells whether it has come to it */
+  markWork() {
+    const { gl } = this;
+    const mark = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+
+    return () => !mark || gl.getSyncParameter(mark, gl.SYNC_STATUS) !== gl.UNSIGNALED;
   }
 
   get isLost() {
@@ -153,6 +198,13 @@ export class GlassRenderer {
   /** Frees what the GPU holds. Nothing can be drawn after that. */
   destroy() {
     this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+
+  /** Frees all that has the size of the canvas, until the next frame has it made anew */
+  releaseCanvas() {
+    this.canvas.width = this.canvas.height = 1;
+    this.releaseShades();
+    this.releaseSolids();
   }
 
   /** Draws `frame` on the canvas */
@@ -203,7 +255,9 @@ export class GlassRenderer {
 
   private drawInto(target: Target, frame: GlassFrame, stage: Stage) {
     const { gl } = this;
+    this.prepare();
     this.setStage(frame, stage);
+    this.pixelRatio = target.width / stage.width;
     const items = this.placeItems(frame);
     const bodies = items.flatMap((item) => (item.kind === 'body' ? [item] : []));
 
@@ -212,6 +266,7 @@ export class GlassRenderer {
     this.blur(shade, shadeCopy, SHADE_BLUR / shade.width, 0);
     this.blur(shadeCopy, shade, 0, SHADE_BLUR / shade.height);
     this.drawSunMap(bodies);
+    this.drawSolids(this.getSolids(target), bodies);
 
     this.setTarget(target);
     gl.enable(gl.DEPTH_TEST);
@@ -254,7 +309,7 @@ export class GlassRenderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(this.programs.shade.program);
     for (const { body, slot } of bodies) {
-      if (!body.surface.isClear) this.drawMesh(body, slot);
+      if (!body.surface.isClear) this.drawMesh(body, slot, 'shade');
     }
     gl.disable(gl.CULL_FACE);
   }
@@ -279,9 +334,37 @@ export class GlassRenderer {
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.useProgram(this.programs.sunMap.program);
     for (const { body, slot } of bodies) {
-      if (!body.light && !body.noShadow) this.drawMesh(body, slot, true);
+      if (!body.light && !body.noShadow) this.drawMesh(body, slot, 'sun');
     }
     gl.disable(gl.CULL_FACE);
+  }
+
+  /**
+   * The colors of the solid bodies as they are seen, without smooth edges. Where the edges are smoothed, the browsers on
+   * Apple's devices work out the color of every surface in a pixel, also of the hidden ones.
+   */
+  private drawSolids(target: SolidTarget, bodies: { body: GlassBody; slot: number }[]) {
+    const { gl } = this;
+    this.setTarget(target);
+    gl.disable(gl.BLEND);
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    gl.depthMask(true);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(this.programs.solid.program);
+    // The nearest first, so that the others are hidden before their colors are worked out
+    for (let index = bodies.length - 1; index >= 0; index--) {
+      const { body, slot } = bodies[index];
+      if (!getIsSolid(body)) continue;
+      this.setPicture(body.picture ? this.getTexture(body.picture) : this.emptyPicture);
+      this.drawMesh(body, slot);
+    }
+    gl.disable(gl.CULL_FACE);
+    ([[COLORS_UNIT, target.texture], [DEPTHS_UNIT, target.depths]] as const).forEach(([unit, texture]) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+    });
   }
 
   // Items
@@ -298,6 +381,15 @@ export class GlassRenderer {
   private drawBody(body: GlassBody, slot: number, isFading: boolean) {
     const { gl } = this;
     const { isClear } = body.surface;
+    if (getIsSolid(body)) {
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+      gl.enable(gl.CULL_FACE);
+      gl.useProgram(this.programs.reuse.program);
+      this.drawMesh(body, slot);
+      gl.disable(gl.CULL_FACE);
+      return;
+    }
     gl.depthMask(!isClear);
     if (isFading || isClear || (body.opacity ?? 1) < 1 || body.fade) gl.enable(gl.BLEND);
     else gl.disable(gl.BLEND);
@@ -373,13 +465,20 @@ export class GlassRenderer {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, points.length * 2);
   }
 
-  /** Leaves out what is on the body's far side from the viewer, unless it `isWhole` */
-  private drawMesh({ mesh, pose }: GlassBody, slot: number, isWhole = false) {
+  /**
+   * Leaves out what is on the body's far side from the viewer, unless it is drawn as the sun sees it, and takes no more
+   * triangles than show
+   */
+  private drawMesh({ mesh, pose }: GlassBody, slot: number, view: 'viewer' | 'shade' | 'sun' = 'viewer') {
     const { gl } = this;
     this.setSlot(BLOCK_BINDINGS.Body, slot, BODY_LENGTH);
     gl.bindVertexArray(this.getMeshArray(mesh));
-    const parts = isWhole
-      ? [{ start: 0, count: mesh.indices.length }]
+    const pixels = pose.scale * (view === 'viewer'
+      ? this.pixelRatio * EYE_DISTANCE / (EYE_DISTANCE - pose.position[2])
+      : 1);
+    const level = findLevel(mesh.levels, TOLERANCES[view] / pixels);
+    const parts = level ? [level] : view === 'sun'
+      ? [{ start: 0, count: mesh.count }]
       : getSeenParts(mesh, rotate(invertRotation(pose.rotation), [0, 0, 1]));
     for (const { start, count } of parts) {
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, start * mesh.indices.BYTES_PER_ELEMENT);
@@ -586,18 +685,47 @@ export class GlassRenderer {
 
   /** The two pictures of the shade, kept for the next frame of the same size */
   private getShades(stage: Stage) {
-    const { gl } = this;
     const width = Math.max(1, Math.floor(stage.width / SHADE_STEP));
     const height = Math.max(1, Math.floor(stage.height / SHADE_STEP));
     if (this.shades?.[0].width !== width || this.shades[0].height !== height) {
-      this.shades?.forEach(({ framebuffer, texture }) => {
-        gl.deleteFramebuffer(framebuffer);
-        gl.deleteTexture(texture);
-      });
+      this.releaseShades();
       this.shades = [this.createPictureTarget(width, height), this.createPictureTarget(width, height)];
     }
 
     return this.shades;
+  }
+
+  private releaseShades() {
+    this.shades?.forEach(({ framebuffer, texture }) => {
+      this.gl.deleteFramebuffer(framebuffer);
+      this.gl.deleteTexture(texture);
+    });
+    this.shades = undefined;
+  }
+
+  private releaseSolids() {
+    if (!this.solids) return;
+
+    this.gl.deleteFramebuffer(this.solids.framebuffer);
+    [this.solids.texture, this.solids.depths].forEach((texture) => this.gl.deleteTexture(texture));
+    this.solids = undefined;
+  }
+
+  private getSolids({ width, height }: Target) {
+    const { gl } = this;
+    if (this.solids?.width !== width || this.solids.height !== height) {
+      this.releaseSolids();
+      const target = this.createPictureTarget(width, height);
+      const depths = gl.createTexture();
+      this.setPicture(depths);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, width, height);
+      this.setFilters(gl.TEXTURE_2D, gl.NEAREST, gl.CLAMP_TO_EDGE);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depths, 0);
+      this.solids = { ...target, depths };
+    }
+
+    return this.solids;
   }
 
   /** The same map is sampled in two ways: its depths as they are, and compared with one */
@@ -649,9 +777,8 @@ export class GlassRenderer {
     gl.deleteFramebuffer(framebuffer);
     gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
     this.setFilters(gl.TEXTURE_2D_ARRAY, gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT);
-    const anisotropy = gl.getExtension('EXT_texture_filter_anisotropic');
-    if (anisotropy) {
-      gl.texParameterf(gl.TEXTURE_2D_ARRAY, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, GRAIN_ANISOTROPY);
+    if (this.anisotropy) {
+      gl.texParameterf(gl.TEXTURE_2D_ARRAY, this.anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, GRAIN_ANISOTROPY);
     }
   }
 
@@ -664,6 +791,8 @@ export class GlassRenderer {
       u_grains: GRAINS_UNIT,
       u_sunDepth: SUN_DEPTH_UNIT,
       u_sunMap: SUN_MAP_UNIT,
+      u_colors: COLORS_UNIT,
+      u_depths: DEPTHS_UNIT,
     };
     Object.values(this.programs).forEach(({ program, getLocation }) => {
       gl.useProgram(program);
@@ -703,6 +832,11 @@ const RAISED_LAYERS = [
   [2, 0, FIGURE_RELIEF],
 ];
 
+/** Hides all that is behind it, whether it is there as a whole or fades with the whole artwork */
+function getIsSolid({ surface, opacity = 1, fade }: GlassBody) {
+  return opacity >= 1 && !fade && !surface.isClear && surface !== SURFACES.needles;
+}
+
 function writeBody(target: Float32Array, offset: number, {
   mesh, pose, tint, surface, stretch = [0, 0, 0], opacity = 1, light = 0, restScale = pose.scale, picture, fade,
 }: GlassBody) {
@@ -713,7 +847,7 @@ function writeBody(target: Float32Array, offset: number, {
   target.set([...tint.dark, reach], offset + 24);
   target.set([...tint.edge, opacity], offset + 28);
   target.set([...pose.position, picture ? 1 : 0], offset + 32);
-  target.set([light, 0, surface.sheen, surface.finish], offset + 36);
+  target.set([light, (offset / SLOT_LENGTH % 255 + 1) / 255, surface.sheen, surface.finish], offset + 36);
   target.set([surface.grain, restScale / pose.scale / surface.tile, surface.relief, surface.tone], offset + 40);
   target.set([surface.softness, surface.folds, surface.wrap, surface.drift], offset + 44);
   if (fade) {

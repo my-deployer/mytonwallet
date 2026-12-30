@@ -47,14 +47,9 @@ class BottomActionAreaController(
     private val currentSystemOffset: Int
         get() = systemOffset ?: targetSystemOffset
 
-    // Above the keyboard in a short window, such as a phone in landscape, the area would cover the focused field, so
-    // there it stays under the keyboard
     private val areaOffset: Int
-        get() = if (viewController.navigationController?.isShortWindow == true) {
-            systemBarsBottom
-        } else {
-            currentSystemOffset
-        }
+        get() = viewController.navigationController?.actionButtonInsetBottom(currentSystemOffset)
+            ?: currentSystemOffset
 
     val cornerViewDiff: Int
         get() = getCornerViewHeight(true) - getCornerViewHeight(false)

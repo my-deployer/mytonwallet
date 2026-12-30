@@ -1,4 +1,4 @@
-import type { ApiActivity } from '../../api/types';
+import type { ApiActivity, ApiSwapActivity } from '../../api/types';
 
 /**
  * Both `pendingTrusted` and `pending` mean the activity is awaiting confirmation by the blockchain.
@@ -6,6 +6,9 @@ import type { ApiActivity } from '../../api/types';
  * - `pending` - awaiting confirmation from an external/unauthenticated source.
  */
 const PENDING_STATUSES = new Set(['pending', 'pendingTrusted']);
+const SWAP_CEX_PENDING_STATUSES = new Set(['new', 'waiting', 'confirming', 'exchanging', 'sending', 'hold']);
+const SWAP_CEX_ERROR_STATUSES = new Set(['failed', 'expired', 'refunded', 'overdue']);
+const SWAP_ONCHAIN_ERROR_STATUSES = new Set(['expired', 'failed']);
 
 export function getIsBackendSwapId(id: string) {
   return id.endsWith(':backend-swap');
@@ -29,4 +32,13 @@ export function getIsActivityPending(activity: ApiActivity) {
  */
 export function getIsActivityPendingForUser(activity: ApiActivity) {
   return PENDING_STATUSES.has(activity.status) || activity.extra?.perpsDeposit?.status === 'pending';
+}
+
+/** How the swap of the row itself stands. A row that shows a whole route reads as `getSwapDisplay` tells instead. */
+export function getIsSwapPendingForUser(activity: ApiSwapActivity) {
+  return getIsActivityPendingForUser(activity) || SWAP_CEX_PENDING_STATUSES.has(activity.cex?.status ?? '');
+}
+
+export function getIsSwapFailed({ status, cex }: ApiSwapActivity) {
+  return SWAP_ONCHAIN_ERROR_STATUSES.has(status) || SWAP_CEX_ERROR_STATUSES.has(cex?.status ?? '');
 }

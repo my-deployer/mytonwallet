@@ -16,6 +16,7 @@ import { GlassBoard, GlassMoment } from './glass/artwork';
 import { getTurn } from './glass/turntable';
 import { STILL_TIME } from './constants';
 
+import useFlag from '../../hooks/useFlag';
 import useForceUpdate from '../../hooks/useForceUpdate';
 import useLastCallback from '../../hooks/useLastCallback';
 
@@ -27,6 +28,8 @@ interface OwnProps {
   index: number;
   /** Grows with every shown page, which starts anew */
   pageKey: number;
+  /** The window stands in its place, neither opening nor closing */
+  isShown: boolean;
   isPaused: boolean;
   isMotionDisabled: boolean;
   /** The page takes the place of the shown one at once */
@@ -37,9 +40,14 @@ interface OwnProps {
   labelId: string;
   /** Sets the font of the texts */
   style: string;
+  /** For a scene that gets ready unseen: whether nobody sees that a frame of the page comes late */
+  getIsAtRest?: () => boolean;
+  /** The device may have become able or unable to draw */
+  onDeviceChange: NoneToVoidFunction;
 }
 
 interface PlayedPage {
+  pageKey: number;
   artwork: GlassArtwork;
   fit: RecapPage['fit'];
   /** The seconds that it has played */
@@ -57,6 +65,8 @@ interface Playback {
   skyTime: number;
   /** When the seconds were last counted */
   tickedAt: number;
+  /** The page that was drawn last, unless what it was drawn with is gone */
+  drawnPageKey?: number;
   /** The opacity of the artwork on the canvas */
   drawnAlpha: number;
   /** The window, and the room for the artwork in it */
@@ -73,6 +83,8 @@ interface Playback {
 
 /** How long the next pages wait for a silent host of a token's logo, in milliseconds */
 const LOAD_TIMEOUT = 3000;
+/** In milliseconds. A page whose picture takes longer has its results written out until then. */
+const LONGEST_BLANK = 500;
 /** As long as the pages' own fade in the other stories */
 const FADE_DURATION = 125;
 /** The snow does not leap over the time in which the browser drew no frames, in seconds */
@@ -94,7 +106,8 @@ const CONTENT_OPACITY_PROPERTY = '--story-content-opacity';
  * The artwork of the current page, drawn over the whole window with its middle above the room of the pages' captions
  */
 function RecapScene({
-  studio, pages, index, pageKey, isPaused, isMotionDisabled, noFade, cardRef, labelId, style,
+  studio, pages, index, pageKey, isShown, isPaused, isMotionDisabled, noFade, cardRef, labelId, style,
+  getIsAtRest, onDeviceChange,
 }: OwnProps) {
   const rootRef = useRef<HTMLDivElement>();
   const canvasHostRef = useRef<HTMLDivElement>();
@@ -112,12 +125,13 @@ function RecapScene({
   });
   const [failedPageId, setFailedPageId] = useState<RecapPage['id']>();
   const updateAfterContextChange = useForceUpdate();
+  const [isLate, markLate, unmarkLate] = useFlag();
 
   const page = pages[index];
   const isStill = isMotionDisabled || studio.isSlow;
   const isSummary = page.results.length > LARGE_RESULT_LIMIT;
   // Without a picture, the page has its results written on the background
-  const isPlain = !studio.canDraw || failedPageId === page.id;
+  const isPlain = !studio.canDraw || failedPageId === page.id || isLate;
 
   const invalidate = useLastCallback(() => {
     playbackRef.current.isDirty = true;
@@ -132,7 +146,9 @@ function RecapScene({
     studio.getArtwork(page.createArtwork).then((artwork) => {
       if (isLeft) return;
 
-      playback.next = { artwork, fit: page.fit, time: 0 };
+      playback.next = {
+        pageKey, artwork, fit: page.fit, time: 0,
+      };
       void studio.getLoadedArtwork(page.createArtwork).then(invalidate);
     }).catch((err: unknown) => {
       logDebugError('RecapScene', err);
@@ -144,11 +160,23 @@ function RecapScene({
     };
   }, [invalidate, page, pageKey, studio]);
 
-  // The artworks of the following pages are made one after another right away, so that a quick tap waits for none
+  useEffect(() => {
+    if (!isShown || isLate) return undefined;
+
+    const timeout = window.setTimeout(() => {
+      if (playbackRef.current.drawnPageKey !== pageKey) markLate();
+    }, LONGEST_BLANK);
+
+    return () => window.clearTimeout(timeout);
+  }, [isLate, isShown, markLate, pageKey]);
+
+  // The artworks of the following pages are made one after another as soon as the window has come to its place, so that
+  // a quick tap waits for none. The window itself would fly in jerks beside this work.
   useEffect(() => {
     let isLeft = false;
     const playback = playbackRef.current;
     playback.isPreparing = true;
+    if (!isShown) return undefined;
 
     void (async () => {
       for (const { createArtwork } of pages.slice(index)) {
@@ -174,7 +202,7 @@ function RecapScene({
     return () => {
       isLeft = true;
     };
-  }, [index, pages, studio]);
+  }, [index, isShown, pages, studio]);
 
   function draw({ artwork, fit, time }: PlayedPage, alpha: number) {
     const { area, size, skyTime } = playbackRef.current;
@@ -182,7 +210,8 @@ function RecapScene({
       area: area!, size, hasCopy: true, fit,
     });
     const moment = isStill ? new GlassMoment(STILL_TIME, skyTime) : new GlassMoment(time, skyTime, getTurn(time));
-    studio.draw(artwork, moment, board, alpha);
+
+    return studio.draw(artwork, moment, board, alpha);
   }
 
   // The canvas shows only one page at a time, so the leaving one fades out over it as a copy. It is drawn on to the end
@@ -196,7 +225,7 @@ function RecapScene({
     }
     draw(page, alpha);
     // The canvas keeps its pixels only until the browser shows them
-    lastFrame.getContext('2d')!.drawImage(canvas, 0, 0);
+    lastFrame.getContext('2d')?.drawImage(canvas, 0, 0);
   }
 
   const lowerSlowPixelRatio = useLastCallback((frameDuration: number) => {
@@ -228,9 +257,12 @@ function RecapScene({
     const playback = playbackRef.current;
     const now = performance.now();
     const frameDuration = now - playback.tickedAt;
-    if (frameDuration < LEAST_FRAME_DURATION || !playback.area || !studio.canDraw) return;
+    if (frameDuration < LEAST_FRAME_DURATION || !playback.area) return;
 
+    // The page does not play while the device cannot draw it
     playback.tickedAt = now;
+    if (getIsAtRest?.() === false || !studio.getIsReady()) return;
+
     const isMoving = !isPaused && !isStill;
     if (isMoving) {
       const step = frameDuration / 1000;
@@ -240,7 +272,7 @@ function RecapScene({
       lowerSlowPixelRatio(frameDuration);
     }
     if (playback.next) {
-      playback.leaving = playback.shown && !noFade && !isMotionDisabled ? {
+      playback.leaving = playback.shown && !noFade && !isMotionDisabled && !isPlain ? {
         page: playback.shown,
         fade: lastFrameRef.current!.animate([{ opacity: 1 }, { opacity: 0 }], FADE_DURATION),
       } : undefined;
@@ -252,12 +284,18 @@ function RecapScene({
     }
     if (!playback.shown) return;
 
+    // Numbers do not count up again to results that have been seen, written out or still
+    if (isPlain || isStill) playback.shown.time = Math.max(playback.shown.time, STILL_TIME);
     resizeCanvas();
     const alpha = Number(cardRef.current?.style.getPropertyValue(CONTENT_OPACITY_PROPERTY) || 1);
     if (!isMoving && !playback.isDirty && alpha === playback.drawnAlpha) return;
 
     if (playback.leaving) drawLeavingPage(playback.leaving.page, alpha);
-    draw(playback.shown, alpha);
+    if (!draw(playback.shown, alpha)) return;
+
+    // The page can be marked as late just before this frame, too late for this render to know
+    if (playback.drawnPageKey !== pageKey && playback.shown.pageKey === pageKey) unmarkLate();
+    playback.drawnPageKey = playback.shown.pageKey;
     playback.drawnAlpha = alpha;
     playback.isDirty = false;
     // An empty canvas is black
@@ -267,7 +305,7 @@ function RecapScene({
     }
   });
 
-  useEffect(invalidate, [invalidate, isStill]);
+  useEffect(invalidate, [invalidate, isPlain, isStill]);
 
   useEffect(() => {
     let isActive = true;
@@ -280,19 +318,23 @@ function RecapScene({
     return () => {
       isActive = false;
       studio.canvas.remove();
+      studio.releaseCanvas();
     };
   }, [studio, tick]);
 
   useEffect(() => {
     studio.onContextChange = () => {
+      playbackRef.current.drawnPageKey = undefined;
+      markLate();
       invalidate();
       updateAfterContextChange();
+      onDeviceChange();
     };
 
     return () => {
       studio.onContextChange = undefined;
     };
-  }, [invalidate, studio, updateAfterContextChange]);
+  }, [invalidate, markLate, onDeviceChange, studio, updateAfterContextChange]);
 
   useEffect(() => {
     const [root, area] = [rootRef.current!, areaRef.current!];
@@ -316,7 +358,7 @@ function RecapScene({
   return (
     <div ref={rootRef} className={styles.scene} style={style}>
       <div ref={canvasHostRef} className={buildClassName(styles.canvasHost, isPlain && styles.hidden)} />
-      <canvas ref={lastFrameRef} className={styles.lastFrame} />
+      <canvas ref={lastFrameRef} className={buildClassName(styles.lastFrame, isPlain && styles.hidden)} />
       <div ref={areaRef} className={styles.area}>
         <div
           id={labelId}

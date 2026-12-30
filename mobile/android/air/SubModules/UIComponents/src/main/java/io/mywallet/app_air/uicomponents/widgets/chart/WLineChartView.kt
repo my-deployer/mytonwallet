@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.view.MotionEvent
+import android.view.View
 import com.github.mikephil.charting.charts.LineChart
 import com.github.mikephil.charting.components.XAxis
 import com.github.mikephil.charting.components.YAxis
@@ -70,6 +71,12 @@ class WLineChartView(context: Context, labeled: Boolean) :
             field = value
             invalidate()
         }
+
+    /**
+     * The view the bubble of an activity mark can cover. It holds the chart as its last child and does not clip it.
+     * Without it the bubble stays inside the chart.
+     */
+    var card: View? = null
 
     private val annotationRenderer = WLineChartAnnotationRenderer(this)
 

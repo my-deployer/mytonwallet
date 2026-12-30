@@ -88,6 +88,62 @@ describe('calculateFullBalance 24-hour change', () => {
   });
 });
 
+describe('calculateFullBalance with open Futures positions', () => {
+  it('counts the positions\' equity in the balance and leaves the change to the tokens', () => {
+    const info = { byTokenId: { [TONCOIN.tokenId]: { ...TONCOIN, priceUsd: 11, percentChange24h: 10 } } };
+    const tokens = selectAccountTokensMemoizedFor(ACCOUNT_ID)(
+      { [TONCOIN.tokenId]: 2n * ONE_TON }, info, {}, false, 'USD', CURRENCY_RATES, true,
+    );
+    const actual = calculateFullBalance(tokens, [], RATE, '100');
+
+    // ($22 of TON + $100 of positions) * 0.9
+    expect(actual.primaryValue).toBe('109.8');
+    expect(actual.primaryValueUsd).toBe('122');
+    // TON gained $2 since yesterday: $1.8 of the $108 a day ago
+    expect(actual.changeValue).toBe(1.8);
+    expect(actual.changePercent).toBe(1.67);
+    expect(actual.changePrefix).toBe('up');
+  });
+
+  it('gives no percent when positions at a loss leave the value of a day ago below zero', () => {
+    const info = { byTokenId: { [TONCOIN.tokenId]: { ...TONCOIN, priceUsd: 11, percentChange24h: 10 } } };
+    const tokens = selectAccountTokensMemoizedFor(ACCOUNT_ID)(
+      { [TONCOIN.tokenId]: 2n * ONE_TON }, info, {}, false, 'USD', CURRENCY_RATES, true,
+    );
+    // $22 of TON, $2 up since yesterday, and positions $100 under water: $20 a day ago less $100
+    const actual = calculateFullBalance(tokens, [], '1', '-100');
+
+    expect(actual.primaryValue).toBe('-78');
+    expect(actual.changeValue).toBe(2);
+    expect(actual.changePrefix).toBe('up');
+    expect(actual.changePercent).toBeUndefined();
+  });
+
+  it('gives no percent when positions at a loss leave the value of a day ago at exactly zero', () => {
+    const info = {
+      byTokenId: { [TONCOIN.tokenId]: { ...TONCOIN, priceUsd: 11.000011, percentChange24h: 10 } },
+    };
+    const tokens = selectAccountTokensMemoizedFor(ACCOUNT_ID)(
+      { [TONCOIN.tokenId]: ONE_TON }, info, {}, false, 'USD', CURRENCY_RATES, true,
+    );
+    // $11.000011 of TON, $10.00001 a day ago, and positions $10.00001 under water: $0 a day ago, $1.000001 now
+    const actual = calculateFullBalance(tokens, [], '1', '-10.00001');
+
+    expect(actual.primaryValue).toBe('1.000001');
+    expect(actual.changeValue).toBe(1);
+    expect(actual.changePrefix).toBe('up');
+    expect(actual.changePercent).toBeUndefined();
+  });
+
+  it('shows the positions\' equity as the balance of a wallet without tokens', () => {
+    const actual = calculateFullBalance([], [], '1', '1234567');
+
+    expect(actual.primaryValue).toBe('1234567');
+    expect(actual.changeValue).toBe(0);
+    expect(actual.changePrefix).toBeUndefined();
+  });
+});
+
 describe('calculateTotalBalanceValue', () => {
   it('matches `calculateFullBalance` over the account token list', () => {
     const tokens = selectAccountTokensMemoizedFor(ACCOUNT_ID)(

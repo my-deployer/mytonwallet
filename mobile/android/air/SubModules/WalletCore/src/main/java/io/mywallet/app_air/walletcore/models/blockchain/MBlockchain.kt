@@ -317,9 +317,12 @@ enum class MBlockchain(
             listOf(evmChains, listOf(bitcoin, bitcoincash))
         }
 
+        /** The chain to use for an address or a domain */
         fun chainForAddress(address: String, preferred: MBlockchain? = null): MBlockchain? {
-            val match = addressMatchChains.firstOrNull { it.isValidAddress(address) } ?: return null
-            val isPreferredKept = preferred?.isValidAddress(address) == true &&
+            fun MBlockchain.isMatching() = isValidAddress(address) || isValidDNS(address)
+
+            val match = addressMatchChains.firstOrNull { it.isMatching() } ?: return null
+            val isPreferredKept = preferred?.isMatching() == true &&
                 sharedAddressFormats.any { match in it && preferred in it }
             return if (isPreferredKept) preferred else match
         }
@@ -355,6 +358,9 @@ enum class MBlockchain(
 
         fun isValidAddressOnAnyChain(address: String): Boolean =
             supportedChains.any { it.isValidAddress(address) }
+
+        fun isValidDNSOnAnyChain(address: String): Boolean =
+            supportedChains.any { it.isValidDNS(address) }
 
         fun isEvmChain(chain: String): Boolean = entries.any {
             it.name == chain && it.isSupported && it.config?.chainStandard == "ethereum"

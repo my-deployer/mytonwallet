@@ -503,6 +503,12 @@ private class AppActionsImpl: AppActionsProtocol {
         Task {
             do {
                 let account = try await AccountStore.activateAccount(accountId: accountId)
+                // The backend names a swap by its own ID, which no chain knows
+                if txId.hasPrefix("swap:"),
+                   let swap = try? await ActivityStore.fetchBackendSwap(accountId: account.id, swapId: txId, chain: chain) {
+                    AppActions.showActivityDetails(accountId: account.id, activity: .swap(swap), context: .external)
+                    return
+                }
                 let normalizedTxId = normalizeNotificationTxId(txId)
                 let walletAddress = account.getAddress(chain: chain) ?? ""
                 let activities = try await Api.fetchTransactionById(
@@ -1221,10 +1227,6 @@ private class AppActionsImpl: AppActionsProtocol {
         showToken(accountSource: .current, token: token, isInModal: false)
     }
     
-    static func preloadUpgradeCard() {
-        MintCardVC.preloadMedia()
-    }
-
     static func showUpgradeCard(accountContext: AccountContext) {
         log.info("showUpgradeCard")
         guard !ConfigStore.shared.shouldRestrictBuyNfts else { return }

@@ -1,5 +1,6 @@
 import type { ApiInitArgs, OnApiUpdate } from '../types';
 
+import { setIsAppFocused } from '../../util/focusAwareDelay';
 import { logDebugError } from '../../util/logs';
 import { initWindowConnector } from '../../util/windowProvider/connector';
 import { getApiAddon } from '../addons';
@@ -25,6 +26,7 @@ export default async function init(onUpdate: OnApiUpdate, args: ApiInitArgs) {
 
   configureStorage(args.storage);
   connectUpdater(onUpdate);
+  if (args.isAppFocused !== undefined) setIsAppFocused(args.isAppFocused);
 
   const environment = setEnvironment(args);
   initWindowConnector();

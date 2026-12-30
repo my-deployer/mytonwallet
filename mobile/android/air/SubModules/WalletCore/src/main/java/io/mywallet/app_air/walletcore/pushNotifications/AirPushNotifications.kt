@@ -215,6 +215,7 @@ object AirPushNotifications {
     /** The SDK holds the wake target in memory only, so every bridge gets it once it is ready */
     fun onBridgeReady() {
         registerOperationWakeTarget()
+        syncPreferencesIfNeeded()
     }
 
     // Where the backend wakes the app when a step of an operation it started stalls. Called on the main thread, as
@@ -287,9 +288,17 @@ object AirPushNotifications {
         refreshSubscriptions()
     }
 
+    @Synchronized
     fun setOffers(enabled: Boolean) {
-        WGlobalStorage.notificationOffersEnabled = enabled
+        saveOffers(enabled)
         refreshSubscriptions()
+    }
+
+    private fun saveOffers(enabled: Boolean) {
+        // A later choice replaces the pending one only when the server confirms it.
+        val isPending = WGlobalStorage.isNotificationResetPending ||
+            (!enabled && WGlobalStorage.getPushNotificationsToken() != null)
+        WGlobalStorage.setNotificationOffers(enabled, isPending)
     }
 
     fun retry() {
@@ -323,13 +332,32 @@ object AirPushNotifications {
         WGlobalStorage.setPushNotificationAccounts(selected.map { it.accountId })
     }
 
-    private fun resubscribeAll(subscribePreviousAccountsIfEmpty: Boolean, added: MAccount? = null) {
+    private fun readPermission(): Boolean? = WalletCore.bridge?.context?.let {
+        NotificationManagerCompat.from(it).areNotificationsEnabled()
+    }
+
+    fun syncPreferencesIfNeeded(checkPermission: () -> Boolean? = ::readPermission) {
+        resubscribeAll(subscribePreviousAccountsIfEmpty = false, checkPermission = checkPermission)
+    }
+
+    private fun resubscribeAll(
+        subscribePreviousAccountsIfEmpty: Boolean,
+        added: MAccount? = null,
+        checkPermission: (() -> Boolean?)? = null
+    ) {
         notificationScope.launch {
             withQueue {
                 val token = WGlobalStorage.getPushNotificationsToken() ?: return@withQueue
                 try {
+                    val permission = (checkPermission ?: ::readPermission)()
+                    if (checkPermission != null && !WGlobalStorage.isNotificationResetPending) {
+                        val confirmed = WGlobalStorage.confirmedNotificationPermission
+                        if (permission == null) return@withQueue
+                        if (permission == confirmed && !walletSyncFailed) return@withQueue
+                    }
+
                     if (subscribePreviousAccountsIfEmpty) selectDefaultsIfNeeded()
-                    walletSyncFailed = !sendSelection(token, added)
+                    walletSyncFailed = !sendSelection(token, added, permission)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
@@ -342,12 +370,28 @@ object AirPushNotifications {
 
     // Read the latest choices inside the token queue. A reply for a previous selection cannot
     // restore an account the user has since cleared, removed or reset.
-    private suspend fun sendSelection(token: String, added: MAccount?): Boolean {
+    private suspend fun sendSelection(
+        token: String,
+        added: MAccount?,
+        permission: Boolean? = readPermission()
+    ): Boolean {
         val selected = enabledIds
-        val accounts = selected.map { id ->
-            added?.takeIf { it.accountId == id } ?: storedAccount(id) ?: return false
-        }.filter(::supportsAccount)
+        val offers = WGlobalStorage.notificationOffersEnabled
+        val accounts = if (permission == false) {
+            emptyList()
+        } else {
+            selected.map { id ->
+                added?.takeIf { it.accountId == id } ?: storedAccount(id) ?: return false
+            }.filter(::supportsAccount)
+        }
         val ids = accounts.map { it.accountId }
+
+        // The server might apply the change even if the reply is lost.
+        val confirmed = WGlobalStorage.confirmedNotificationPermission
+        if (confirmed != null && permission != confirmed) {
+            WGlobalStorage.confirmedNotificationPermission = null
+        }
+
         val response = WalletCore.call(
             ApiMethod.Notifications.SubscribeNotifications(
                 ApiMethod.Notifications.SubscribeNotifications.Props(
@@ -356,7 +400,8 @@ object AirPushNotifications {
                     langCode = WGlobalStorage.getLangCode(),
                     accountTitles = accounts.associate { it.accountId to it.name },
                     preferencesByAccountId = ids.associateWith(::walletNotificationPreferences),
-                    isMarketingEnabled = WGlobalStorage.notificationOffersEnabled
+                    isMarketingEnabled = offers,
+                    permissionStatus = permission?.let { if (it) "granted" else "denied" }
                 )
             )
         )
@@ -368,10 +413,20 @@ object AirPushNotifications {
         val accepted = response.optJSONArray("accountIds") ?: return false
         val acceptedIds = List(accepted.length()) { accepted.getString(it) }.toSet()
         synchronized(this) {
-            if (selected == enabledIds && token == WGlobalStorage.getPushNotificationsToken()) {
-                WGlobalStorage.setPushNotificationAccounts(
-                    ids.filter { it in acceptedIds && WGlobalStorage.getAccount(it) != null }
-                )
+            if (selected == enabledIds && token == WGlobalStorage.getPushNotificationsToken() &&
+                offers == WGlobalStorage.notificationOffersEnabled
+            ) {
+                if (WGlobalStorage.isNotificationResetPending) {
+                    WGlobalStorage.setNotificationOffers(offers, isResetPending = false)
+                }
+                if (permission != null && permission != confirmed) {
+                    WGlobalStorage.confirmedNotificationPermission = permission
+                }
+                if (permission != false) {
+                    WGlobalStorage.setPushNotificationAccounts(
+                        ids.filter { it in acceptedIds && WGlobalStorage.getAccount(it) != null }
+                    )
+                }
             }
         }
         return true
@@ -422,9 +477,14 @@ object AirPushNotifications {
         }
     }
 
-    fun clearAccounts(shouldResetNews: Boolean = false) {
+    @Synchronized
+    fun clearAccounts(shouldResetNews: Boolean = false, shouldResetOffers: Boolean = false) {
         WGlobalStorage.setPushNotificationAccounts(emptyList())
         WGlobalStorage.pausedNotificationAccounts = emptyList()
+        if (shouldResetOffers) {
+            saveOffers(false)
+            syncPreferencesIfNeeded()
+        }
         if (shouldResetNews) {
             notificationScope.launch {
                 AgentNewsNotificationSettings.shared.reset()

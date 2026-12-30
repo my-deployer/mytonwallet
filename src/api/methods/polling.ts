@@ -54,6 +54,7 @@ import {
   fetchStoredAccounts,
   getCurrentAccountId,
 } from '../common/accounts';
+import { receivedActivities } from '../common/activities/activityEvents';
 import { tryUpdateKnownAddresses } from '../common/addresses';
 import { callBackendGet, callBackendPost } from '../common/backend';
 import {
@@ -118,6 +119,7 @@ import { resolveDataPreloadPromise } from './preload';
 import { followDepositReceipts } from './transfer';
 
 const CURRENCY_RATES_INTERVAL = { focused: MINUTE, notFocused: 5 * MINUTE };
+const PRICES_INTERVAL = { focused: MINUTE, notFocused: 5 * MINUTE };
 const CURRENCY_RATES_FALLBACK_DELAY = 5 * SEC;
 const LONG_BACKEND_INTERVAL = MINUTE;
 const RARE_BACKEND_INTERVAL = 5 * MINUTE;
@@ -196,7 +198,7 @@ export function initPolling(_onUpdate: OnApiUpdate) {
       return;
     }
 
-    noteNewestActivities(update);
+    noteActivities(update);
     _onUpdate(update);
   };
 
@@ -299,10 +301,11 @@ function setupCommonBackendPolling(
 
   const stopFns = [
     currencyRatesPolling.stop,
+    // Retries a failed first load whatever the focus: the known addresses tell which recipients require a memo
     pollingLoop({
       period: LONG_BACKEND_INTERVAL,
       skipInitialPoll: true,
-      async poll() {
+      poll() {
         if (knownAddressesResponse.text === undefined && !knownAddressesResponse.isLoading) {
           knownAddressesPolling.poll();
         }
@@ -317,6 +320,12 @@ function setupCommonBackendPolling(
         ))) {
           stakingCommonPolling?.poll();
         }
+      },
+    }).stop,
+    pollingLoop({
+      period: PRICES_INTERVAL,
+      skipInitialPoll: true,
+      async poll() {
         await Promise.all([
           tryUpdateTokens(currencyRatesPolling.update),
           canPollPerpsAssets() && tryUpdatePerpsAssets(),
@@ -1592,8 +1601,11 @@ function getAccountBatch(networkAccounts: AccountEntry[], accountId: string | un
   return Math.floor(index / POLLED_ACCOUNTS_BATCH_SIZE);
 }
 
-/** Moves the newest activity timestamps of the active account on, by the rule the app keeps its own by */
-function noteNewestActivities(update: ApiUpdate) {
+/**
+ * Tells of the activities an update brings, and moves the newest activity timestamps of the active account on, by the
+ * rule the app keeps its own by
+ */
+function noteActivities(update: ApiUpdate) {
   let activities: readonly ApiActivity[];
   switch (update.type) {
     case 'newActivities':
@@ -1606,6 +1618,7 @@ function noteNewestActivities(update: ApiUpdate) {
     default:
       return;
   }
+  receivedActivities.runCallbacks(update.accountId, activities);
   if (update.accountId !== activePollingAccountId) return;
 
   for (const activity of activities) {

@@ -82,6 +82,26 @@ describe('startTransfer', () => {
   });
 });
 
+describe('setTransferToAddress', () => {
+  const RESOLVED = { toAddress: 'alice.eth', toAddressName: 'alice.eth', resolvedAddress: '0x1' };
+
+  function enter(toAddress: string) {
+    return getHandler('setTransferToAddress')({
+      currentTransfer: { tokenId: 'ethereum:native', amount: 1n, ...RESOLVED },
+    } as unknown as GlobalState, {}, { toAddress }).currentTransfer;
+  }
+
+  it('forgets what the previous address resolved to, so the form does not show it for the new one', () => {
+    expect(enter('bob.eth')).toMatchObject({
+      toAddress: 'bob.eth', toAddressName: undefined, resolvedAddress: undefined,
+    });
+  });
+
+  it('keeps it while the address stays the same', () => {
+    expect(enter('alice.eth')).toMatchObject(RESOLVED);
+  });
+});
+
 describe('submitTransferConfirm', () => {
   it('closes a revoked return before asking for the passcode', () => {
     const actions = { showError: jest.fn() };

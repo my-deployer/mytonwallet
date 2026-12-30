@@ -1,0 +1,23 @@
+.hero {
+  flex-shrink: 0;
+
+  @media (max-height: 34rem) {
+    display: none;
+  }
+}
+
+.description {
+  margin: 0 0 2.5rem;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.open {
+  display: flex;
+  align-items: center;
+
+  min-height: 3rem;
+  margin-top: 0.75rem;
+
+  font-weight: 700;
+}

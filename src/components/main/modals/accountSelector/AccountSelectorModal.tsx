@@ -11,6 +11,7 @@ import { SettingsState } from '../../../../global/types';
 import { SHOULD_RENDER_TEST_IDS } from '../../../../config';
 import {
   selectAccount,
+  selectAccountPerpsEquity,
   selectCurrentAccountId,
   selectEnclaveToken,
   selectHasPassword,
@@ -68,6 +69,7 @@ interface AccountSelectorOpenProps {
   byAccountId: GlobalState['byAccountId'];
   tokenInfo: GlobalState['tokenInfo'];
   stakingDefault: ApiStakingState;
+  currentAccountPerpsEquity?: string;
   settingsByAccountId: Record<string, AccountSettings>;
   activeTab?: number;
   viewModeInitial?: 'cards' | 'list';
@@ -105,6 +107,7 @@ function AccountSelectorModal({
   byAccountId,
   tokenInfo,
   stakingDefault,
+  currentAccountPerpsEquity,
   settingsByAccountId,
   activeTab = DEFAULT_TAB,
   viewModeInitial,
@@ -182,6 +185,8 @@ function AccountSelectorModal({
     baseCurrency,
     currencyRates,
     stakingDefault,
+    currentAccountId,
+    currentAccountPerpsEquity,
   });
   const orderedAccountIds = useMemo(
     () => filteredAccounts.map(([accountId]) => accountId),
@@ -718,6 +723,7 @@ export default memo(withGlobal(
       byAccountId,
       tokenInfo,
       stakingDefault,
+      currentAccountPerpsEquity: selectAccountPerpsEquity(global, currentAccountId),
       settingsByAccountId,
       baseCurrency,
       currencyRates,

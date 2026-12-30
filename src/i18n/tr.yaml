@@ -422,9 +422,11 @@ Minimum Received: Minimum alınan
 Slippage: Kayma toleransı
 $swap_from_to: "%from% %icon% %to% değiştirin"
 The exchange rate is below market value!: Takas oranı piyasa değerinin %value% altındadır!
+The exchange rate is above market value!: Takas oranı piyasa değerinin %value% üzerindedir!
 Invalid Pair: Takas kullanılamıyor
 Unsupported Pair: Desteklenmeyen çift
 We do not recommend to perform an exchange, try to specify a lower amount.: Takas yapmanızı tavsiye etmiyoruz, daha düşük bir tutar belirtmeye çalışın.
+The price of one of the tokens may be wrong. Make sure that both tokens are genuine.: Tokenlerden birinin fiyatı yanlış olabilir. Her iki tokenin de gerçek olduğundan emin olun.
 $swap_minimum_received_tooltip1: Mevcut piyasa koşulları, kayma toleransı ve potansiyel fiyat etkisi göz önüne alındığında, bu takastan elde edeceğiniz en az yeni token miktarı budur.
 $swap_minimum_received_tooltip2: Bu beklenen minimum tutardır, ancak takasınız işleme konurken koşullar çok değişirse, nihai tutar daha az olabilir.
 $swap_price_impact_tooltip1: Bu, işleminizin token fiyatını ne kadar değiştirebileceğini gösterir.
@@ -2931,6 +2933,7 @@ Open Saved Wallets: Kayıtlı Cüzdanları Aç
 $agent_snow_start: "Kar yağsın"
 $agent_snow_stop: "Karı durdur"
 $swap_safety_check_failed: "Bu takas güvenlik nedeniyle engellendi. Hiçbir varlık gönderilmedi."
+$domain_other_chain_address_warning: "%domain% alan adının %chain% ağında adresi yok, bu nedenle %address_chain% adresi kullanılıyor. Alıcının bu ağda bu adrese erişebildiğinden emin olun."
 $year_recap_banner_title: "%year% Yılınızın Özeti"
 $year_recap_banner_text: "Takaslar, transferler, staking ve daha fazlası."
 $year_recap_banner_button: "İzle"
@@ -2994,3 +2997,6 @@ $wallet_selection_unavailable: "Hangi cüzdanın seçili olduğu belirlenemedi. 
 "$perps_risk_disclosure_consent": "Devam ederek bu riskleri ve %terms% kabul etmiş, ABD'li kişi olmadığınızı ve Amerika Birleşik Devletleri'nde veya kısıtlanmış başka bir bölgede bulunmadığınızı onaylamış olursunuz."
 "$perps_risk_disclosure_terms": "Kullanım\u00A0Şartlarımızı"
 Agree and Continue: Kabul Et ve Devam Et
+Step %number%: Adım %number%
+Starts after step %number%: "%number%. adımdan sonra başlar"
+$swap_route_step_note: "Kesin tutarlar, ücret ve işlem bağlantıları adım başladığında görünecek."

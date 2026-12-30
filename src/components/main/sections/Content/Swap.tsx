@@ -8,14 +8,13 @@ import type { Color as PendingIndicatorColor } from './ActivityStatusIcon';
 
 import { UNKNOWN_TOKEN, WHOLE_PART_DELIMITER } from '../../../../config';
 import { resolveSwapAsset } from '../../../../global/helpers';
-import {
-  getIsSwapFailed, getIsSwapPendingForUser, getShouldSkipSwapWaitingStatus, getSwapTitle,
-} from '../../../../util/activities';
+import { getShouldSkipSwapWaitingStatus, getSwapTitle } from '../../../../util/activities';
 import { getAssetAmountFractionDigits } from '../../../../util/assetPrecision';
 import buildClassName from '../../../../util/buildClassName';
 import { formatTime, formatTimeOrShortDay } from '../../../../util/dateFormat';
 import { formatCurrencyExtended } from '../../../../util/formatNumber';
 import { getLifiReceivedToken } from '../../../../util/swap/lifiHistory';
+import { getShownRoute, getSwapDisplay } from '../../../../util/swap/route';
 
 import useLang from '../../../../hooks/useLang';
 
@@ -61,14 +60,17 @@ function Swap({
 }: OwnProps) {
   const lang = useLang();
 
+  const { id, timestamp, status } = activity;
   const {
-    id,
-    timestamp,
-    status,
     from,
     to,
-    cex,
-  } = activity;
+    isPending,
+    isOnHold: isHold,
+    isFailed: isError,
+    ...amounts
+  } = getSwapDisplay(activity);
+  // What the provider says is about the swap of the row alone, which on a route is its first hop
+  const { cex, lifi }: Partial<ApiSwapActivity> = getShownRoute(activity) ? {} : activity;
 
   // TODO: Mark non-swap tokens as unknown in tx list or tx  preview
   const fromToken = useMemo(() => {
@@ -93,11 +95,9 @@ function Swap({
     return getLifiReceivedToken(activity, prioritySwapToken);
   }, [activity, to, swapTokensByTokenId, tokensByTokenId]);
 
-  const fromAmount = Number(activity.fromAmount);
-  const toAmount = Number(activity.toAmount);
-  const isPending = getIsSwapPendingForUser(activity);
-  const isError = getIsSwapFailed(activity);
-  const isHold = cex?.status === 'hold';
+  const fromAmount = Number(amounts.fromAmount);
+  const toAmount = Number(amounts.toAmount);
+
   function renderIcon() {
     let statusClass: string | undefined = styles.colorSwap;
     let pendingIndicatorColor: PendingIndicatorColor = 'Green';
@@ -203,15 +203,15 @@ function Swap({
     let state = '';
     const cexStatus = cex?.status;
 
-    if (activity.lifi?.outcome === 'refunded') {
+    if (lifi?.outcome === 'refunded') {
       state = lang('Refunded');
-    } else if (activity.lifi?.outcome === 'partial') {
+    } else if (lifi?.outcome === 'partial') {
       state = lang('Action Partially Completed');
     } else if (cexStatus === 'expired' || cexStatus === 'overdue') {
       state = lang('Expired');
     } else if (cexStatus === 'refunded') {
       state = lang('Refunded');
-    } else if (cexStatus === 'hold') {
+    } else if (isHold) {
       state = lang('On Hold');
     } else if (cexStatus === 'failed' || isError) {
       state = lang('Failed');

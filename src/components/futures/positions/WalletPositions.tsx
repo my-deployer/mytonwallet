@@ -6,10 +6,11 @@ import type { ApiPerpsAccountPosition, ApiPerpsMarketAsset } from '../../../api/
 import {
   selectCurrentAccountId,
   selectCurrentAccountPerps,
-  selectCurrentAccountState,
+  selectIsPerpsWalletBlockReading,
   selectIsPerpsWalletBlockVisible,
   selectPerpsMarketAssetsById,
   selectPerpsPositionsTitle,
+  selectShouldLoadPerpsOnce,
 } from '../../../global/selectors';
 import { POSITIONS_PREVIEW_LIMIT, POSITIONS_SECTION_ID } from '../helpers/buildPerpsSections';
 
@@ -27,21 +28,22 @@ interface StateProps {
   titleKey: string;
   accountId?: string;
   isVisible: boolean;
+  isReading: boolean;
   positions?: ApiPerpsAccountPosition[];
   assetsById?: Record<string, ApiPerpsMarketAsset>;
-  isSnapshotLoadFailed?: true;
+  shouldLoadOnce: boolean;
 }
 
 function WalletPositions({
-  accountId, isVisible, positions, assetsById, isSnapshotLoadFailed, titleKey,
+  accountId, isVisible, isReading, positions, assetsById, shouldLoadOnce, titleKey,
 }: StateProps) {
   const { openFuturesSection } = getActions();
 
   const lang = useLang();
   const positionsCount = useCataloguePositions(positions, assetsById)?.length;
 
-  // A failed load keeps polling, so a position opened on another device still shows up
-  usePerpsSnapshotPolling(isVisible, !positionsCount && !isSnapshotLoadFailed, accountId);
+  // Under a list, which covers the block, `TotalBalancePerpsReader` reads the positions instead
+  usePerpsSnapshotPolling(isReading, shouldLoadOnce, accountId);
 
   const handleShowAllClick = useLastCallback(() => {
     openFuturesSection({ sectionId: POSITIONS_SECTION_ID });
@@ -69,10 +71,10 @@ export default memo(withGlobal((global): StateProps => {
   return {
     titleKey: selectPerpsPositionsTitle(global),
     accountId: selectCurrentAccountId(global),
-    // In portrait a token opened from the wallet covers it
-    isVisible: selectIsPerpsWalletBlockVisible(global) && !selectCurrentAccountState(global)?.currentTokenId,
+    isVisible: selectIsPerpsWalletBlockVisible(global),
+    isReading: selectIsPerpsWalletBlockReading(global),
     positions: accountPerps?.snapshot?.positions,
     assetsById: selectPerpsMarketAssetsById(global),
-    isSnapshotLoadFailed: accountPerps?.isSnapshotLoadFailed,
+    shouldLoadOnce: selectShouldLoadPerpsOnce(global),
   };
 })(WalletPositions));

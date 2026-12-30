@@ -22,7 +22,7 @@ export type ConfirmationRecipient =
   | { type: 'wallet'; name: string; accountId?: string; imageUrl?: string };
 
 /**
- * Lists what a dApp request sends, one asset per message.
+ * Lists what a dApp request sends, one asset per message the dApp asked for.
  *
  * A request with hidden transfers, or with a message whose payload could not be parsed, gets no assets at all.
  * Showing only the parsed messages would misrepresent what the request does. A dangerous request gets none either,
@@ -37,7 +37,16 @@ export function getDappTransferAssets(
     return [];
   }
 
-  return transactions.map((transaction) => getDappTransferAsset(transaction, tokensByTokenId));
+  return getDappRequestedTransfers(transactions)
+    .map((transaction) => getDappTransferAsset(transaction, tokensByTokenId));
+}
+
+/**
+ * The messages the dApp asked to send. The top-up of the two-factor protection that the wallet adds is the wallet's
+ * cost of sending them, like a fee, and is listed only among the request's rows.
+ */
+export function getDappRequestedTransfers(transactions: ApiDappTransfer[]) {
+  return transactions.filter(({ isMfaRefill }) => !isMfaRefill);
 }
 
 /**

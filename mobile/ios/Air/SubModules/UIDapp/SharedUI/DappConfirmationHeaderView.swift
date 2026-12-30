@@ -14,6 +14,9 @@ struct DappConfirmationHeaderView: ConfirmationContent {
 
     enum Asset {
         case token(TokenAmount)
+        /// A token the wallet has no metadata for. Its amount stays unstated, as the placeholder's decimals would
+        /// misstate it.
+        case unknownToken(ApiToken)
         case nft(ApiNftTransferPayload)
     }
 
@@ -90,19 +93,34 @@ struct DappConfirmationHeaderView: ConfirmationContent {
     var assets: [Asset] {
         guard case .send(let request) = action, request.shouldHideTransfers != true else { return [] }
         guard !request.transactions.contains(where: { $0.isUnknown || $0.isDangerous }) else { return [] }
-        return request.transactions.map { transaction in
+        return request.requestedTransactions.map { transaction in
             if let payload = transaction.nftTransferPayload {
                 return .nft(payload)
             }
-            return .token(TokenAmount(transaction.effectiveAmount, transaction.getToken(chain: request.operationChain)))
+            return tokenAsset(transaction, chain: request.operationChain)
         }
     }
 
+    private func tokenAsset(_ transaction: ApiDappTransfer, chain: ApiChain) -> Asset {
+        let token = transaction.getToken(chain: chain)
+        // A STON.fi swap from Toncoin sends it as pTON, which the wallet never holds: it shows as the Toncoin it spends
+        if token.tokenId == STON_PTON_TOKEN_ID {
+            return .token(TokenAmount(transaction.effectiveAmount, TokenStore.getNativeToken(chain: .ton)))
+        }
+        // The subscript tracks the store, so the amount shows once the token's metadata arrives. The amount takes the
+        // token this lookup found, as the store may gain the metadata after `token` was read as a placeholder
+        guard let storedToken = TokenStore[token.tokenId] ?? TokenStore.getToken(tokenId: token.tokenId) else {
+            return .unknownToken(token)
+        }
+        return .token(TokenAmount(transaction.effectiveAmount, storedToken))
+    }
+
     var swapPayload: ApiDedustNativeSwapPayload? {
-        guard case .send(let request) = action,
-              request.shouldHideTransfers != true, request.transactions.count == 1,
-              !request.combinedInfo.isUnknown, !request.combinedInfo.isDangerous, !request.combinedInfo.isScam,
-              case .dedustNativeSwap(let payload) = request.transactions[0].payload else { return nil }
+        guard case .send(let request) = action, request.shouldHideTransfers != true,
+              !request.combinedInfo.isUnknown, !request.combinedInfo.isDangerous, !request.combinedInfo.isScam
+        else { return nil }
+        let transactions = request.requestedTransactions
+        guard transactions.count == 1, case .dedustNativeSwap(let payload) = transactions[0].payload else { return nil }
         return payload
     }
 
@@ -111,6 +129,7 @@ struct DappConfirmationHeaderView: ConfirmationContent {
         assets.map { asset -> ConfirmationAsset in
             switch asset {
             case .token(let amount): return .token(amount.token)
+            case .unknownToken(let token): return .token(token)
             case .nft(let payload): return .nft(payload.nft)
             }
         }
@@ -124,12 +143,18 @@ struct DappConfirmationHeaderView: ConfirmationContent {
             switch asset {
             case .token(let amount):
                 ConfirmationAmountTitle(TokenAmount(-abs(amount.amount), amount.token), shouldShowMinus: true)
+            case .unknownToken:
+                countTitle
             case .nft(let payload):
                 ConfirmationTitle(nftName: nftName(payload))
             }
         } else {
-            ConfirmationTitle(summaryTitle, emphasized: assets.isEmpty ? nil : String(assets.count))
+            countTitle
         }
+    }
+
+    private var countTitle: some View {
+        ConfirmationTitle(summaryTitle, emphasized: assets.isEmpty ? nil : String(assets.count))
     }
 
     private var summaryTitle: String {
@@ -153,6 +178,7 @@ struct DappConfirmationHeaderView: ConfirmationContent {
         if assets.count == 1, let asset = assets.first {
             switch asset {
             case .token(let amount): return amount.formatted(.defaultAdaptive, roundHalfUp: false)
+            case .unknownToken: break
             case .nft(let payload): return nftName(payload)
             }
         }
@@ -204,8 +230,16 @@ struct DappConfirmationHeaderView: ConfirmationContent {
             if swapPayload != nil {
                 "\(lang("Swap")) ·"
             } else {
-                request.transactions.count <= 1 ? nil : lang("to")
+                request.requestedTransactions.count <= 1 ? nil : lang("to")
             }
         }
+    }
+}
+
+private extension ApiUpdate.DappSendTransactions {
+    /// The transfers the dApp asked for. The top-up of the two-factor protection that the wallet adds is the wallet's
+    /// cost of sending them, like a fee, and shows only among the request's rows.
+    var requestedTransactions: [ApiDappTransfer] {
+        transactions.filter { !$0.isMfaRefill }
     }
 }

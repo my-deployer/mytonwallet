@@ -77,6 +77,9 @@ export function getZerionChainByApiChain(chain: EVMChain): string {
 
 export const EVM_MAX_NUMBER = 2n ** 256n - 1n;
 
+/** The code of a regular wallet that delegates to a contract (EIP-7702) starts with it */
+export const EIP7702_DELEGATION_PREFIX = '0xef0100';
+
 export const EVM_RPC_URLS: Record<ApiNetwork, (chain: EVMChain) => string> = {
   mainnet: (chain: EVMChain) => `${EVM_MAINNET_RPC_URL}/${chain}`,
   testnet: (chain: EVMChain) => `${EVM_TESTNET_RPC_URL}/${chain}`,

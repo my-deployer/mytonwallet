@@ -345,13 +345,14 @@ class TokenChartCell(
     private val progressTaskManager = TaskManager()
 
     private val containerView = WView(context).apply {
+        // The bubble beside an activity mark goes past the bottom of the chart, and its shadow past the top
+        clipChildren = false
         addView(iconView, LayoutParams(ICON_SIZE_DP.dp, ICON_SIZE_DP.dp))
         addView(titleLabel)
         addView(priceLabel)
         addView(priceChangeLabel)
         addView(arrowIcon, LayoutParams(24.dp, 24.dp))
         addView(collapsedChartView, LayoutParams(119.dp, 24.dp))
-        addView(expandedChartView, LayoutParams(0, 0))
         addView(collapsedChartImageView, LayoutParams(0, 0))
         addView(expandedChartImageView, LayoutParams(0, 0))
         addView(progressView)
@@ -363,6 +364,9 @@ class TokenChartCell(
                 constrainedWidth = true
             }
         )
+        // Above the periods, which the bubble can cover
+        addView(expandedChartView, LayoutParams(0, 0))
+        expandedChartView.card = this
         setConstraints {
             toTop(iconView, 12f)
             toStart(iconView, 12f)

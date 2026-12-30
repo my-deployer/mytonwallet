@@ -262,6 +262,7 @@ class AssetsVC(
         }
 
     var currentHeight: Int? = null
+    private var heightAnimator: ValueAnimator? = null
     private var emptyDataViewHeight = 0
     var completeModeExpiringDomainsBannerHeight = WDomainExpirationBannerView.HEIGHT_DP.dp
     private val thumbBannerContainerHeight: Int by lazy {
@@ -1425,6 +1426,7 @@ class AssetsVC(
         }
         rvAdapter.reloadData()
         assetsVM.configure(accountId)
+        heightAnimator?.cancel()
         currentHeight = finalHeight
     }
 
@@ -1923,10 +1925,12 @@ class AssetsVC(
     }
 
     private fun animateHeight() {
+        // Before the check: an animation still under way would run on to an outdated height
+        heightAnimator?.cancel()
         if (currentHeight == finalHeight) return
         val startHeight = currentHeight
         if (startHeight != null && shouldAnimateHeight?.invoke() != false) {
-            ValueAnimator.ofInt(startHeight, finalHeight).apply {
+            heightAnimator = ValueAnimator.ofInt(startHeight, finalHeight).apply {
                 duration = AnimationConstants.VERY_QUICK_ANIMATION
                 interpolator = CubicBezierInterpolator.EASE_BOTH
 
@@ -1988,6 +1992,7 @@ class AssetsVC(
             }
             updateShowAllPosition()
             if (view.width > 0) {
+                heightAnimator?.cancel()
                 currentHeight = finalHeight
                 onHeightChanged?.invoke()
             }
@@ -2003,6 +2008,7 @@ class AssetsVC(
 
     override fun onDestroy() {
         super.onDestroy()
+        heightAnimator?.cancel()
         assetsVM.onDestroy()
         recyclerView.onDestroy()
         itemTouchHelper.attachToRecyclerView(null)

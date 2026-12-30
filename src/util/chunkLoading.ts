@@ -16,11 +16,14 @@ const CHUNK_RETRY_DELAY = 5 * SECOND;
 
 // Vite dispatches `vite:preloadError` only for imports on the main thread, so the API connector reports
 // the failed chunks of the worker with this event
-const API_CHUNK_LOAD_ERROR_EVENT = 'mywallet:apiChunkLoadError';
+const CHUNK_LOAD_ERROR_EVENT = 'mywallet:chunkLoadError';
 
 type VitePreloadErrorEvent = Event & { payload?: unknown };
 
-export function isChunkLoadError(err: unknown) {
+/** The failures of the chunks that nobody has asked for yet */
+const mutedErrors = new WeakSet<Error>();
+
+export function isChunkLoadError(err: unknown): err is Error {
   return err instanceof Error && CHUNK_LOAD_ERROR_REGEX.test(err.message);
 }
 
@@ -48,25 +51,40 @@ export function createChunkLoader<T>(load: () => Promise<T>) {
 
 /**
  * Rejection handler for code that waits for a lazy chunk. A failed load is only logged, because the reload prompt
- * covers it. Any other error, such as one thrown by the module itself, is rethrown to reach `handleError`.
+ * covers it, a muted one's from now on. Any other error, such as one thrown by the module itself, is rethrown to reach
+ * `handleError`.
  */
 export function handleChunkLoadError(label: string) {
   return (err: unknown) => {
     if (!isChunkLoadError(err)) throw err;
 
     logDebugError(label, err);
+    if (mutedErrors.has(err)) dispatchChunkLoadError();
   };
 }
 
+/** Keeps the failure of a chunk loaded ahead from bringing up the reload prompt before the user asks for the chunk */
+export function muteChunkLoadError(err: unknown) {
+  if (isChunkLoadError(err)) mutedErrors.add(err);
+}
+
 export function reportApiChunkLoadError(err: unknown) {
-  if (isChunkLoadError(err)) {
-    window.dispatchEvent(new Event(API_CHUNK_LOAD_ERROR_EVENT));
-  }
+  if (isChunkLoadError(err)) dispatchChunkLoadError();
+}
+
+function dispatchChunkLoadError() {
+  window.dispatchEvent(new Event(CHUNK_LOAD_ERROR_EVENT));
 }
 
 export function addChunkLoadErrorListener(callback: NoneToVoidFunction) {
   window.addEventListener('vite:preloadError', (e: VitePreloadErrorEvent) => {
-    if (isChunkLoadError(e.payload)) callback();
+    const err = e.payload;
+    if (!isChunkLoadError(err)) return;
+
+    // Whoever loads the chunk gets the error, and can mute it, right after the event
+    setTimeout(() => {
+      if (!mutedErrors.has(err)) callback();
+    });
   });
-  window.addEventListener(API_CHUNK_LOAD_ERROR_EVENT, callback);
+  window.addEventListener(CHUNK_LOAD_ERROR_EVENT, callback);
 }

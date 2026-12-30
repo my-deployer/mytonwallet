@@ -8,6 +8,7 @@ import { DappProtocolType } from '../../types';
 
 import { STON_PTON_TOKEN_ID } from '../../../../config';
 import { FetchDemand } from '../../../../util/fetchDemand';
+import { updateTokensFromBackend } from '../../../common/tokens';
 import { SEND_TRANSACTION_ERROR_CODES } from './errors';
 import { createTonConnectAdapter } from './index';
 
@@ -25,6 +26,7 @@ const mockGetWalletStateInit = jest.fn();
 const mockToRawAddress = jest.fn();
 const mockParsePayloadBase64 = jest.fn();
 const mockGetTokenById = jest.fn();
+const mockCallBackendGet = jest.fn();
 let mockTokensPreload = Promise.resolve();
 
 jest.mock('../../../../config', () => ({
@@ -42,6 +44,17 @@ jest.mock('../../../common/tokens', () => ({
       return mockTokensPreload;
     },
   },
+}));
+
+jest.mock('../../../common/backend', () => ({
+  ...jest.requireActual('../../../common/backend'),
+  callBackendGet: (...args: unknown[]) => mockCallBackendGet(...args),
+  callBackendPost: jest.fn(() => Promise.resolve([])),
+}));
+
+jest.mock('../../../db', () => ({
+  ...jest.requireActual('../../../db'),
+  tokenRepository: { bulkPut: jest.fn(() => Promise.resolve()) },
 }));
 
 jest.mock('../../../../util/fetch', () => ({
@@ -105,6 +118,7 @@ jest.mock('../../../chains/ton/util/metadata', () => ({
 }));
 
 jest.mock('../../../chains/ton/util/tonCore', () => ({
+  areAddressesEqual: jest.requireActual('../../../chains/ton/util/tonCore').areAddressesEqual,
   getIsRawAddress: jest.fn(),
   getWalletPublicKey: jest.fn(),
   toBase64Address: jest.fn((address: string) => address),
@@ -605,7 +619,7 @@ describe('TonConnectAdapter.sendTransaction', () => {
     expect((await consent).transactions[0].payload).toMatchObject({ tokenId: STON_PTON_TOKEN_ID });
   });
 
-  it('shows one full refill before multi-recipient consent without counting it as network fee', async () => {
+  it('marks the one full refill before multi-recipient consent without counting it as network fee', async () => {
     const firstAddress = new Address(0, Buffer.alloc(32, 1)).toString();
     const secondAddress = new Address(0, Buffer.alloc(32, 2)).toString();
     const refillAddress = new Address(0, Buffer.alloc(32, 3)).toString();
@@ -630,11 +644,13 @@ describe('TonConnectAdapter.sendTransaction', () => {
       id: 'refill-request', chain: 'ton', payload: { messages },
     });
     const update = await consent;
-    expect(update.transactions.map(({ toAddress, amount, networkFee }) => ({ toAddress, amount, networkFee })))
+    expect(update.transactions.map(({
+      toAddress, amount, networkFee, isMfaRefill,
+    }) => ({ toAddress, amount, networkFee, isMfaRefill })))
       .toEqual([
-        { toAddress: firstAddress, amount: 10n, networkFee: 2n },
-        { toAddress: secondAddress, amount: 20n, networkFee: 2n },
-        { toAddress: refillAddress, amount: 103_000_002n, networkFee: 3n },
+        { toAddress: firstAddress, amount: 10n, networkFee: 2n, isMfaRefill: undefined },
+        { toAddress: secondAddress, amount: 20n, networkFee: 2n, isMfaRefill: undefined },
+        { toAddress: refillAddress, amount: 103_000_002n, networkFee: 3n, isMfaRefill: true },
       ]);
     expect(messages).toHaveLength(2);
   });
@@ -686,6 +702,68 @@ describe('TonConnectAdapter.sendTransaction', () => {
         demand: expect.any(FetchDemand),
       },
     );
+  });
+
+  describe('with the backend token catalogue', () => {
+    const catalogTokenAddress = 'EQA-rPSACIW8hJL1IXaYAZUQva_Fb4i81pF1U2XwbbyTTo8Y';
+    const catalogToken = {
+      tokenId: `ton:${catalogTokenAddress}`,
+      chain: 'ton',
+      tokenAddress: catalogTokenAddress,
+      name: 'Token',
+      symbol: 'TKN',
+      decimals: 6,
+    };
+    let catalogVersion = 0;
+
+    beforeAll(() => {
+      jest.requireActual<typeof import('../../../common/tokens')>('../../../common/tokens').tokensPreload.resolve();
+    });
+
+    /** Loads the catalogues one after another, as the polls of the backend do */
+    async function loadCatalogs(catalogs: readonly (readonly typeof catalogToken[])[]) {
+      for (const assets of catalogs) {
+        const version = `v${++catalogVersion}`;
+        mockCallBackendGet.mockImplementation((path: string) => Promise.resolve(
+          path === '/assets/prices' ? { catalogVersion: version, prices: {} } : { version, assets },
+        ));
+        await updateTokensFromBackend(jest.fn());
+      }
+    }
+
+    it.each([
+      [
+        'the recipient of a catalogue token that returns the excess to the wallet',
+        [[catalogToken]], true, payloadRecipientAddress,
+      ],
+      ['the contract of a catalogue token that returns the excess elsewhere', [[catalogToken]], false, contractAddress],
+      // The cache still marks the token as the backend's
+      ['the contract of a token the last catalogue dropped', [[catalogToken], []], true, contractAddress],
+    ] as const)('shows as the receiver %s', async (_title, catalogs, isExcessReturned, displayedToAddress) => {
+      await loadCatalogs(catalogs);
+      const owner = new Address(0, Buffer.alloc(32, 4));
+      mockFetchStoredChainAccount.mockResolvedValue({
+        type: 'mnemonic',
+        byChain: { ton: { address: owner.toString({ bounceable: false }), publicKey: '00'.repeat(32), version: 'W5' } },
+      });
+      mockGetTokenById.mockReturnValue({ tokenId: catalogToken.tokenId, decimals: 6, isFromBackend: true });
+      mockParsePayloadBase64.mockResolvedValue({
+        type: 'tokens:transfer',
+        queryId: 1n,
+        amount: 2n,
+        destination: payloadRecipientAddress,
+        // The payload names the owner in another form than the account does
+        responseDestination: isExcessReturned ? owner.toRawString() : new Address(0, Buffer.alloc(32, 5)).toString(),
+        forwardAmount: 0n,
+        tokenId: catalogToken.tokenId,
+        tokenAddress: catalogTokenAddress,
+      });
+      const { onUpdate, consent } = waitForConsent();
+
+      void sendTokenTransaction(onUpdate);
+
+      expect((await consent).transactions[0]).toMatchObject({ toAddress: contractAddress, displayedToAddress });
+    });
   });
 
   it('makes the provider requests of a transaction request, broadcast included, for one urgent demand', async () => {

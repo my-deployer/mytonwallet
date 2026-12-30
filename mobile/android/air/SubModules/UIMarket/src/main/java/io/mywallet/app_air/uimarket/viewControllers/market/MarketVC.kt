@@ -71,7 +71,10 @@ class MarketVC(context: Context) :
     private val rvAdapter = WRecyclerViewAdapter(
         WeakReference(this),
         arrayOf(MOVERS_CELL, GRID_CELL, ROWS_CELL)
-    )
+    ).apply {
+        // Without stable ids a price update removes the section under the finger, and the tap is lost
+        setHasStableIds(true)
+    }
 
     private val scrollListener = object : RecyclerView.OnScrollListener() {
         override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
@@ -327,6 +330,9 @@ class MarketVC(context: Context) :
             MApiMarketSectionLayout.ROWS, null -> ROWS_CELL
         }
     }
+
+    override fun recyclerViewCellItemId(rv: RecyclerView, indexPath: IndexPath): String? =
+        marketVM.sections.getOrNull(indexPath.row)?.section?.id
 
     override fun recyclerViewCellView(rv: RecyclerView, cellType: WCell.Type): WCell =
         when (cellType) {

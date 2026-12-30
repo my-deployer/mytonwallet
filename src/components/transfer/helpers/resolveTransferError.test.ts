@@ -4,6 +4,7 @@ import { resolveTransferError } from './resolveTransferError';
 
 const NO_ERRORS = {
   isMultisig: false,
+  isAddressValid: true,
   hasAddressFormatError: false,
   isAmountGreaterThanBalance: false,
   hasInsufficientFeeError: false,
@@ -18,6 +19,7 @@ describe('resolveTransferError', () => {
     expect(resolveTransferError({
       ...NO_ERRORS,
       isMultisig: true,
+      isAddressValid: false,
       hasAddressFormatError: true,
       isAmountGreaterThanBalance: true,
     })).toBe('multisig');
@@ -26,6 +28,7 @@ describe('resolveTransferError', () => {
   it('shows the address error even when the amount exceeds the balance', () => {
     expect(resolveTransferError({
       ...NO_ERRORS,
+      isAddressValid: false,
       hasAddressFormatError: true,
       isAmountGreaterThanBalance: true,
     })).toBe('invalidAddress');
@@ -44,9 +47,23 @@ describe('resolveTransferError', () => {
   it('prefers the address format error to the draft check result', () => {
     expect(resolveTransferError({
       ...NO_ERRORS,
+      isAddressValid: false,
       hasAddressFormatError: true,
       toAddressError: ApiCommonError.DomainNotResolved,
     })).toBe('invalidAddress');
+  });
+
+  it('drops the format error of the previous chain once the form is on the chain of the address', () => {
+    expect(resolveTransferError({ ...NO_ERRORS, hasAddressFormatError: true })).toBeUndefined();
+    expect(resolveTransferError({
+      ...NO_ERRORS,
+      hasAddressFormatError: true,
+      toAddressError: ApiCommonError.DomainNotResolved,
+    })).toBe('domainNotFound');
+  });
+
+  it('does not mark an address that the field has not reported yet', () => {
+    expect(resolveTransferError({ ...NO_ERRORS, isAddressValid: false })).toBeUndefined();
   });
 
   it('shows the balance shortage before the fee shortage', () => {

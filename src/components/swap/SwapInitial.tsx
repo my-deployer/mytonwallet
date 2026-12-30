@@ -17,6 +17,7 @@ import {
   selectCurrentAccountId,
   selectCurrentCexProviderName,
   selectIsGaslessPreferred,
+  selectIsSwapFromMultisigWallet,
   selectSwapTokens,
   selectSwapType,
 } from '../../global/selectors';
@@ -26,6 +27,7 @@ import { stopEvent } from '../../util/domEvents';
 import getTestId from '../../util/getTestId';
 import { vibrate } from '../../util/haptics';
 import { isSwapReverseProhibited } from '../../util/swap/isSwapReverseProhibited';
+import { getRateWarning } from '../../util/swap/priceImpact';
 import { ANIMATED_STICKERS_PATHS } from '../ui/helpers/animatedAssets';
 
 import useDebouncedCallback from '../../hooks/useDebouncedCallback';
@@ -58,6 +60,7 @@ interface StateProps {
   tokens?: UserSwapToken[];
   swapType: SwapType;
   isGaslessPreferred: boolean;
+  isFromMultisigWallet: boolean;
   isSensitiveDataHidden?: true;
   isComplete?: boolean;
   areProviderTermsAccepted?: boolean;
@@ -76,6 +79,7 @@ function SwapInitial({
     errorType,
     isEstimating,
     priceImpact = 0,
+    rateAboveMarket,
     inputSource,
     limits,
     isLoading,
@@ -90,6 +94,7 @@ function SwapInitial({
   isComplete,
   swapType,
   isGaslessPreferred,
+  isFromMultisigWallet,
   isSensitiveDataHidden,
   areProviderTermsAccepted,
   cexProviderName,
@@ -131,9 +136,10 @@ function SwapInitial({
     isAmountGreaterThanBalance,
     hasInsufficientFeeError,
     hasFeeError,
-    isPriceImpactError,
+    isPairUnavailable,
+    hasRateWarning,
     isPriceImpactHidden,
-  } = useSwapFormState(currentSwap, tokens, swapType, isGaslessPreferred);
+  } = useSwapFormState(currentSwap, tokens, swapType, isGaslessPreferred, isFromMultisigWallet);
 
   const handleIntermediateHintClick = useLastCallback((tokenId: string) => {
     setSwapTokenOut({ tokenId });
@@ -292,9 +298,11 @@ function SwapInitial({
   }
 
   function renderPriceImpactWarning() {
-    if (!priceImpact || !isPriceImpactError || isPriceImpactHidden) {
+    if (!hasRateWarning || isPriceImpactHidden) {
       return undefined;
     }
+
+    const { title, message } = getRateWarning(lang, priceImpact, rateAboveMarket);
 
     return (
       <div className={styles.priceImpact} onClick={openSettingsModal}>
@@ -309,12 +317,10 @@ function SwapInitial({
         />
         <div className={styles.priceImpactContent}>
           <span className={styles.priceImpactTitle}>
-            {lang('The exchange rate is below market value!', { value: `${priceImpact}%` })}
+            {title}
             <i className={buildClassName(styles.priceImpactArrow, 'icon-chevron-right')} aria-hidden />
           </span>
-          <span className={styles.priceImpactDescription}>
-            {lang('We do not recommend to perform an exchange, try to specify a lower amount.')}
-          </span>
+          <span className={styles.priceImpactDescription}>{message}</span>
         </div>
       </div>
     );
@@ -410,16 +416,19 @@ function SwapInitial({
             amountIn={amountIn}
             amountOut={amountOut}
             swapType={swapType}
-            isEstimating={isEstimating}
+            isEstimating={isEstimating && !isFromMultisigWallet}
             isNotEnoughNative={!isEnoughNative}
             isAmountGreaterThanBalance={isAmountGreaterThanBalance}
             hasInsufficientFeeError={hasInsufficientFeeError}
             dieselStatus={dieselStatus}
             isSending={isLoading}
-            isPriceImpactError={isPriceImpactError}
+            isPriceImpactError={hasRateWarning}
             canSubmit={canSubmit}
             errorType={errorType}
             limits={limits}
+            errorText={isFromMultisigWallet
+              ? lang('Multisig Sending Disabled')
+              : isPairUnavailable ? lang('Unsupported Pair') : undefined}
           />
         </div>
       </form>
@@ -456,6 +465,7 @@ export default memo(
         tokens: selectSwapTokens(global),
         swapType: selectSwapType(global),
         isGaslessPreferred: selectIsGaslessPreferred(global),
+        isFromMultisigWallet: selectIsSwapFromMultisigWallet(global),
         isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
         isComplete: global.currentSwap.state === SwapState.Complete,
         areProviderTermsAccepted: selectAreProviderTermsAccepted(global),

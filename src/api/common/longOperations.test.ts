@@ -182,6 +182,12 @@ async function readOnce() {
   await jest.advanceTimersByTimeAsync(3000);
 }
 
+/** One REST read of the follower at the same interval while the app is not in front, where one more timer starts it */
+async function readOnceNotFocused() {
+  await readOnce();
+  await flush();
+}
+
 beforeEach(() => {
   jest.useFakeTimers({ now: NOW, doNotFake: ['queueMicrotask'] });
   jest.clearAllMocks();
@@ -1063,9 +1069,12 @@ describe('wake', () => {
 });
 
 describe('following', () => {
-  it('reads over REST every 3 seconds while the app is in front and every minute while it is not', async () => {
-    await start();
+  it('reads an operation that waits for the user over REST every 3 seconds while the app is in front and every minute'
+    + ' while it is not', async () => {
+    const { id } = await start();
+    moveOn(id, STEPS_AT_CONFIRM);
     await readOnce();
+    expect(getLastReported(id)!.state).toBe('needsAuthorization');
     const reads = getRequests('/operations/read').length;
     await readOnce();
     expect(getRequests('/operations/read')).toHaveLength(reads + 1);
@@ -1076,6 +1085,36 @@ describe('following', () => {
     await jest.advanceTimersByTimeAsync(30000);
     expect(getRequests('/operations/read')).toHaveLength(reads + 2);
   });
+
+  it('reads an operation that goes on without the user every 3 seconds while the app is not in front too, and tells'
+    + ' its end', async () => {
+    const { id } = await start();
+    await readOnce();
+    setIsAppFocused(false);
+    const reads = getRequests('/operations/read').length;
+    await readOnceNotFocused();
+    expect(getRequests('/operations/read')).toHaveLength(reads + 1);
+
+    moveOn(id, { send: 'done', arrival: 'done', confirm: 'done', settlement: 'done' }, 'completed');
+    await readOnceNotFocused();
+    expect(getLastReported(id)!.state).toBe('completed');
+  });
+
+  it('goes back to reading every minute while the app is not in front once the operation waits for the user',
+    async () => {
+      const { id } = await start();
+      await readOnce();
+      setIsAppFocused(false);
+      moveOn(id, STEPS_AT_CONFIRM);
+      await readOnceNotFocused();
+      expect(getLastReported(id)!.state).toBe('needsAuthorization');
+
+      const reads = getRequests('/operations/read').length;
+      await jest.advanceTimersByTimeAsync(30000);
+      expect(getRequests('/operations/read')).toHaveLength(reads);
+      await jest.advanceTimersByTimeAsync(30000);
+      expect(getRequests('/operations/read')).toHaveLength(reads + 1);
+    });
 
   it('watches open operations over the transport instead, and applies what it pushes', async () => {
     jest.mocked(isBackendTransportEnabled).mockReturnValue(true);

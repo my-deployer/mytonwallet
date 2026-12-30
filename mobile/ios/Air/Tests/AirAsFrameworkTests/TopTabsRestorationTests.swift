@@ -296,7 +296,7 @@ final class TopTabsRestorationTests: XCTestCase {
         assertMenu(shows: reversedIds)
     }
 
-    func testFuturesRootReplacesItsAccountScopedContentWhenWalletChanges() async throws {
+    static func makeTabAccounts() async throws -> (_AccountStore, MAccount, MAccount) {
         let db = try DatabaseQueue()
         try makeMigrator().migrate(db)
         let first = MAccount(id: "870011-mainnet", title: "First", type: .view,
@@ -310,6 +310,11 @@ final class TopTabsRestorationTests: XCTestCase {
         let store = _AccountStore(db: db)
         _ = try await store.accountForActivation(accountId: first.id)
         _ = try await store.accountForActivation(accountId: second.id)
+        return (store, first, second)
+    }
+
+    func testFuturesRootReplacesItsAccountScopedContentWhenWalletChanges() async throws {
+        let (store, first, second) = try await Self.makeTabAccounts()
         await withDependencies {
             $0.accountStore = store
         } operation: {

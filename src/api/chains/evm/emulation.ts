@@ -12,6 +12,7 @@ import { getEvmProvider } from './util/client';
 import { updateTokensMetadataByAddress } from './util/metadata';
 import { updateActivityMetadata } from '../../common/helpers';
 import { getTokenById } from '../../common/tokens';
+import { isOwnAccountCall } from './smartAccount/signingDomain';
 import { normalizeAddress } from './address';
 import { EVM_RPC_URLS } from './constants';
 import { isTransactionOnChain } from './transactionChainId';
@@ -122,8 +123,8 @@ export async function parseTransactionForPreview(
     };
   }
 
-  // A transaction for another chain id, or for none, is refused at signing, so nothing is simulated on `chain` for it
-  if (!isTransactionOnChain(tx, network, chain)) {
+  // Signing refuses a transaction for another chain id, or for none, and a call to the user's own account
+  if (!isTransactionOnChain(tx, network, chain) || isOwnAccountCall(tx, address)) {
     return {
       transfers: [getFakeTransfer(chain, rawTx, true)],
       emulation: undefined,

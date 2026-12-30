@@ -21,7 +21,7 @@ import { getEvmProvider } from './util/client';
 import { fetchStoredChainAccount } from '../../common/accounts';
 import { checkHasScamLink } from '../../common/addresses';
 import { handleServerError } from '../../errors';
-import { isValidAddress } from './address';
+import { resolveAddress } from './address';
 import { fetchPrivateKeyString, getSignerFromPrivateKey } from './auth';
 import { EVM_RPC_URLS } from './constants';
 import { estimateEvmFee } from './fee';
@@ -222,7 +222,7 @@ export async function checkNftTransferDraft(
     isNftBurn?: boolean;
   },
 ): Promise<ApiCheckTransactionDraftResult> {
-  const { accountId, nfts, toAddress } = options;
+  const { accountId, nfts } = options;
   const { network } = parseAccountId(accountId);
 
   const result: ApiCheckTransactionDraftResult = {};
@@ -234,13 +234,15 @@ export async function checkNftTransferDraft(
   }
 
   try {
-    if (!isValidAddress(toAddress)) {
-      return { error: ApiTransactionDraftError.InvalidToAddress };
-    }
+    const recipient = await resolveAddress(network, chain, options.toAddress);
+    if ('error' in recipient) return recipient;
 
     const nft = nfts[0];
 
+    const { address: toAddress } = recipient;
     result.resolvedAddress = toAddress;
+    result.addressName = recipient.name;
+    result.domainAddressChain = recipient.domainAddressChain;
 
     const { address: fromAddress } = await fetchEvmWallet(accountId, chain);
     const provider = getEvmProvider(network, chain);

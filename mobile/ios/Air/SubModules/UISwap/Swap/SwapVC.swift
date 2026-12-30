@@ -104,6 +104,7 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
             swapModel.setStage(tradeModel?.cardCurrency == nil ? .editing : .externalAddress)
         }
         swapModel.refreshBalances()
+        swapModel.screenWillAppear()
         prepareBottomButtonForPresentation()
     }
 
@@ -434,10 +435,10 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
 
     private func execute(_ route: SwapRoute) {
         switch route {
-        case .priceImpactWarning(let impact, let next):
+        case .priceImpactWarning(let warning, let next):
             showAlert(
-                title: L10n.theExchangeRateIsBelowMarketValue(value: "\(impact.formatted(.number.precision(.fractionLength(0..<1)).locale(.forNumberFormatters)))%"),
-                text: lang("We do not recommend to perform an exchange, try to specify a lower amount."),
+                title: SwapWarning.title(warning),
+                text: SwapWarning.message(warning),
                 button: lang("Trade"),
                 buttonStyle: .destructive,
                 buttonPressed: { self.execute(next) },
@@ -593,6 +594,14 @@ extension SwapVC: WalletCoreData.EventsObserver {
             if accountId == account.id {
                 swapModel.refreshBalances()
             }
+        case .configChanged, .tokensChanged, .swapTokensChanged:
+            if case .swapTokensChanged = event {
+                tradeModel?.updateTradeSymbol(in: TokenStore.swapAssets)
+            }
+
+            // The lock of the buy field follows the config, and turning its amount into a sell amount needs both prices.
+            tradeModel?.updateAmountAwaitingPrices()
+            swapModel.updateSwapType()
         default:
             break
         }

@@ -8,6 +8,7 @@ import { vibrate } from '../../util/haptics';
 import useLang from '../../hooks/useLang';
 
 import Image from '../ui/Image';
+import LoadingDots from '../ui/LoadingDots';
 
 import siteStyles from './Site.module.scss';
 import styles from './SiteFeatured.module.scss';
@@ -17,18 +18,20 @@ interface OwnProps {
   ref: ElementRef<HTMLDivElement>;
   year: number;
   pictureUrl: string;
-  isLoading?: boolean;
+  isOpening?: boolean;
+  /** The stories take so long to open that the card shows it */
+  isLongOpening?: boolean;
   className?: string;
   onClick: NoneToVoidFunction;
 }
 
 function YearRecapCard({
-  ref, year, pictureUrl, isLoading, className, onClick,
+  ref, year, pictureUrl, isOpening, isLongOpening, className, onClick,
 }: OwnProps) {
   const lang = useLang();
 
   function handleClick() {
-    if (isLoading) return;
+    if (isOpening) return;
 
     vibrate();
     onClick();
@@ -47,7 +50,7 @@ function YearRecapCard({
       className={buildClassName(styles.itemWrapper, className)}
       tabIndex={-1}
       role="button"
-      aria-busy={isLoading || undefined}
+      aria-busy={isOpening || undefined}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
     >
@@ -56,7 +59,14 @@ function YearRecapCard({
 
         <div className={buildClassName(styles.infoWrapper, styles.recapInfoWrapper)}>
           <div className={buildClassName(siteStyles.item, siteStyles.embedded)}>
-            <Image url={APP_ICON_URL} className={siteStyles.imageWrapper} imageClassName={siteStyles.image} />
+            <Image
+              url={APP_ICON_URL}
+              className={siteStyles.imageWrapper}
+              imageClassName={siteStyles.image}
+              forceLoaded
+            >
+              <LoadingDots isActive={isLongOpening} className={styles.loadingDots} />
+            </Image>
 
             <div className={siteStyles.infoWrapper}>
               <b className={siteStyles.title}>{lang('$year_recap_banner_title', { year: String(year) })}</b>

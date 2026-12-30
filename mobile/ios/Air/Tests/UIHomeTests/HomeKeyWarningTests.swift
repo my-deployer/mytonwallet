@@ -45,14 +45,39 @@ final class HomeKeyWarningTests: XCTestCase {
                 (otherKey, "other-key-wallet-warning"),
             ] as [(MAccount, String?)] {
                 AccountStore.activateAccountInteractively(accountId: account.id)
-                for _ in 0..<200 where home.activityAccountContext?.accountId != account.id || home.isCommittingAccount {
-                    try await Task.sleep(for: .milliseconds(10))
-                }
+                try await waitForWallet(account, in: home)
                 // The snapshot of the switch itself, before anything could correct it
                 XCTAssertEqual(home.activeCustomSectionIDs.filter { $0.hasSuffix("-wallet-warning") }, [warning].compactMap { $0 })
                 try await expectWarning(warning, in: home)
             }
         }
+    }
+
+    func testRapidCardChangesKeepTheLatestWarningAndFollowSubsequentSelections() async throws {
+        let first = makeAccount("19846-mainnet")
+        let second = makeAccount("19847-mainnet", isMultisig: true)
+        let third = makeAccount("19848-mainnet", canOthersSpend: true)
+        try await withHome(accounts: [first, second, third], source: .current) { home in
+            AccountStore.activateAccountInteractively(accountId: first.id)
+            try await waitForWallet(first, in: home)
+            home.interactivelySwitchAccountTo(accountId: second.id)
+            home.interactivelySwitchAccountTo(accountId: third.id)
+            try await waitForWallet(third, in: home)
+            try await expectWarning("other-key-wallet-warning", in: home)
+
+            AccountStore.activateAccountInteractively(accountId: second.id)
+            try await waitForWallet(second, in: home)
+            try await expectWarning("multisig-wallet-warning", in: home)
+        }
+    }
+
+    private func waitForWallet(_ account: MAccount, in home: HomeVC) async throws {
+        for _ in 0..<200 where home.activityAccountContext?.accountId != account.id || home.isCommittingAccount {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(home.isCommittingAccount)
+        XCTAssertEqual(home.activityAccountContext?.accountId, account.id)
+        XCTAssertEqual(AccountStore.currentAccountId, account.id)
     }
 
     private func makeAccount(_ id: String, isMultisig: Bool = false, canOthersSpend: Bool = false) -> MAccount {

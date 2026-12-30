@@ -45,12 +45,14 @@ jest.mock('../../hooks/useLang', () => ({
 }));
 jest.mock('./hooks/useOffRampMaxAmount', () => ({ __esModule: true, default: jest.fn() }));
 jest.mock('./hooks/useSwapEstimatePolling', () => ({ __esModule: true, default: () => undefined }));
-jest.mock('./components/SwapSubmitButton', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
+jest.mock('./components/SwapSubmitButton', () => ({
+  __esModule: true, default: jest.fn(jest.requireActual('./components/SwapSubmitButton').default),
+}));
 jest.mock('../common/AccountSwitcherPill', () => ({ __esModule: true, default: () => undefined }));
 jest.mock('../common/FiatCurrencyIcon', () => ({ __esModule: true, default: () => undefined }));
 jest.mock('./SwapProviderTermsDialog', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
 jest.mock('../common/TokenIcon', () => ({ __esModule: true, default: () => undefined }));
-jest.mock('../ui/Button', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
+jest.mock('../ui/Button', () => ({ __esModule: true, default: jest.fn(jest.requireActual('../ui/Button').default) }));
 jest.mock('../ui/FeeLine', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
 jest.mock('../ui/Modal', () => ({
   __esModule: true,
@@ -108,25 +110,41 @@ describe('TokenTrade card payments', () => {
     await renderTrade({
       tradeDirection: 'buy', tokenOutId: ARBITRUM_USDC_MAINNET.tokenId,
       tradeAmount: '233.000001', isTradeAmountInToken: true,
-    }, [TOKENS[0], { ...ARBITRUM_USDC_MAINNET, amount: 0n, price: 1, totalValue: '0', isPopular: true }]);
+    }, [
+      TOKENS[0], STABLECOIN_TOKENS[1],
+      { ...ARBITRUM_USDC_MAINNET, amount: 0n, price: 1, totalValue: '0', isPopular: true },
+    ]);
 
+    expect(getTradeButtonText()).toBe('Buy USDC (Arbitrum) via MoonPay');
     root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     expect(mockActions.openOnRampWidgetModal).toHaveBeenCalledWith({
       chain: 'arbitrum', currency: 'EUR', buyUsdc: '233.000001',
     });
   });
 
-  it.each([false, true])('names the network of the token when the amount is in the token: %s', async (isInToken) => {
+  it.each([false, true])('names the network only in the trade button (in token: %s)', async (isInToken) => {
     const tronUsdt = { ...TRC20_USDT_MAINNET, amount: 0n, priceUsd: 1 } as unknown as UserSwapToken;
     const tokens = [...TOKENS, tronUsdt];
     const swap = { tradeDirection: 'buy', tradeCardCurrency: undefined, isTradeAmountInToken: isInToken } as const;
 
     await renderTrade({ ...swap, tokenOutId: ETH_USDT_MAINNET.tokenId }, tokens);
-    expect(getTexts()).toContain('Ethereum');
+    expect(getTradeButtonText()).toBe('Buy USDT (Ethereum)');
+    expect(getTexts()).not.toContain('Ethereum');
 
     await renderTrade({ ...swap, tokenOutId: TRC20_USDT_MAINNET.tokenId }, tokens);
-    expect(getTexts()).toContain('TRON');
-    expect(getTexts()).not.toContain('Ethereum');
+    await jest.advanceTimersByTimeAsync(500);
+    expect(getTradeButtonText()).toBe('Buy USDT (TRON)');
+    expect(getTexts()).not.toContain('TRON');
+  });
+
+  it('omits the network when the symbol only repeats on the same chain or an unsupported one', async () => {
+    await renderTrade({ tradeDirection: 'buy', tradeCardCurrency: undefined }, [
+      ...TOKENS,
+      { ...TOKENS[1], tokenId: 'ethereum:other' },
+      { ...TOKENS[1], tokenId: 'unknown:other', chain: 'unknown' },
+    ]);
+
+    expect(getTradeButtonText()).toBe('Buy USDT');
   });
 
   it('cuts 100% chosen for a token down to the card maximum instead of reporting a short balance', async () => {
@@ -278,6 +296,16 @@ describe('TokenTrade card payments', () => {
     expect(getExchangeRate()).toBe('USDT ≈ 0.99 USDC');
   });
 
+  it('calls a pair the backend refuses at the opening unsupported, except in the card mode', async () => {
+    const pairCheck = { tokenInId: ETH.tokenId, tokenOutId: ETH_USDT_MAINNET.tokenId, isUnavailable: true as const };
+
+    await renderTrade({ tradeCardCurrency: undefined, pairCheck });
+    expect(getButtonProps()).toMatchObject({ errorText: 'Unsupported Pair', canSubmit: false });
+
+    await renderTrade({ tradeCardCurrency: 'EUR', pairCheck });
+    expect(getButtonProps().errorText).toBeUndefined();
+  });
+
   it.each([0, 1])('omits the provisional rate when token %s has a zero trade price', async (index) => {
     const tokens = STABLECOIN_TOKENS.map((token, tokenIndex) => (
       tokenIndex === index ? { ...token, priceUsdForTrade: 0 } : token
@@ -323,6 +351,10 @@ describe('TokenTrade card payments', () => {
 
   function getButtonProps() {
     return jest.mocked(SwapSubmitButton).mock.calls.at(-1)![0];
+  }
+
+  function getTradeButtonText() {
+    return root.querySelector('button[type="submit"]')?.textContent;
   }
 
   function getExchangeRate() {
@@ -526,6 +558,28 @@ describe('TokenTrade selling through a cross-chain provider', () => {
     expect(hasPriceImpactWarning()).toBe(false);
   });
 
+  it('warns about a rate far above the market and names its side', async () => {
+    const sameChainSwap = { tokenOutId: ETH_USDT_MAINNET.tokenId, route: 'dex', priceImpact: 0 } as const;
+    const props = { swapType: SwapType.OnChain, cexProviderName: undefined };
+
+    await renderCrosschainTrade(false, { ...sameChainSwap, rateAboveMarket: 4.99 }, props);
+    expect(root.textContent).not.toContain('market value!');
+
+    await renderCrosschainTrade(false, { ...sameChainSwap, rateAboveMarket: 35_621_738.45 }, props);
+    expect(root.textContent).toContain('The exchange rate is above market value!');
+    expect(root.textContent).toContain('The price of one of the tokens may be wrong.');
+    expect(root.textContent).not.toContain('The exchange rate is below market value!');
+
+    submit();
+    await jest.advanceTimersByTimeAsync(100);
+    expect(hasPriceImpactWarning()).toBe(true);
+    expect(mockActions.setSwapScreen).not.toHaveBeenCalled();
+
+    await renderCrosschainTrade(false, { ...sameChainSwap, priceImpact: 50 }, props);
+    expect(root.textContent).toContain('The exchange rate is below market value!');
+    expect(root.textContent).not.toContain('The exchange rate is above market value!');
+  });
+
   it('goes on with the swap when Trade is pressed in the open price impact warning', async () => {
     const sameChainSwap = { tokenOutId: ETH_USDT_MAINNET.tokenId, route: 'dex', priceImpact: 50 } as const;
     await renderCrosschainTrade(false, sameChainSwap, { swapType: SwapType.OnChain, cexProviderName: undefined });
@@ -557,6 +611,30 @@ describe('TokenTrade selling through a cross-chain provider', () => {
     tradeOnClosingWarning();
     await jest.advanceTimersByTimeAsync(100);
     expect(mockActions.setSwapScreen).not.toHaveBeenCalled();
+  });
+
+  it('blocks a trade that sends from a multisig wallet, but not a card payment', async () => {
+    await renderCrosschainTrade(true, {}, { isFromMultisigWallet: true });
+    submit();
+    await jest.advanceTimersByTimeAsync(100);
+
+    expect(getSubmitButtonProps()).toMatchObject({ errorText: 'Multisig Sending Disabled', canSubmit: false });
+    expect(mockActions.setSwapScreen).not.toHaveBeenCalled();
+
+    await renderCrosschainTrade(true, { isEstimating: true }, { isFromMultisigWallet: true });
+
+    expect(getSubmitButtonProps().isEstimating).toBe(false);
+
+    await renderCrosschainTrade(
+      true,
+      {
+        tradeDirection: 'buy', tradeCardCurrency: 'EUR',
+        tokenInId: TRC20_USDT_MAINNET.tokenId, tokenOutId: ETH.tokenId,
+      },
+      { isFromMultisigWallet: true },
+    );
+
+    expect(getSubmitButtonProps()).toMatchObject({ errorText: undefined, canSubmit: true });
   });
 
   async function renderCrosschainTrade(
@@ -608,11 +686,15 @@ describe('TokenTrade selling through a cross-chain provider', () => {
     root.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   }
 
+  function getSubmitButtonProps() {
+    return jest.mocked(SwapSubmitButton).mock.calls.at(-1)![0];
+  }
+
   function getDialogProps() {
     return jest.mocked(SwapProviderTermsDialog).mock.calls.at(-1)![0];
   }
 
   function hasPriceImpactWarning() {
-    return jest.mocked(Button).mock.calls.some(([props]) => props.isDestructive);
+    return jest.mocked(Button).mock.calls.some(([props]) => props.isDestructive && !props.isSubmit);
   }
 });

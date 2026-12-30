@@ -6,7 +6,7 @@ import { ApiCommonError } from '../../types';
 
 import { parseAccountId } from '../../../util/account';
 import { fetchMaybeLedgerWallet } from '../../common/accounts';
-import { getPersonalSignBytes, isSmartAccountAuthorization } from './smartAccount/signingDomain';
+import { getPersonalSignBytes, isOwnAccountCall, isSmartAccountAuthorization } from './smartAccount/signingDomain';
 import { fetchPrivateKeyString, getSignerFromPrivateKey } from './auth';
 import { signFilledTransactionWithLedger, signMessageWithLedger, signTypedDataWithLedger } from './hardware';
 import { isTransactionOnChain } from './transactionChainId';
@@ -113,6 +113,8 @@ export async function signTransfer(
   let signedTx: string;
 
   if (ledgerWallet) {
+    if (isOwnAccountCall(txRequest, ledgerWallet.address)) return { error: ApiCommonError.Unexpected };
+
     const signed = await signFilledTransactionWithLedger(ledgerWallet, txRequest);
     if ('error' in signed) return signed;
     signedTx = signed.serialized;
@@ -120,7 +122,10 @@ export async function signTransfer(
     const privateKey = await fetchPrivateKeyString(chain, accountId, enclaveToken!);
     if (!privateKey) return { error: ApiCommonError.InvalidPassword };
 
-    signedTx = await getSignerFromPrivateKey(network, privateKey).signTransaction(txRequest);
+    const signer = getSignerFromPrivateKey(network, privateKey);
+    if (isOwnAccountCall(txRequest, signer.address)) return { error: ApiCommonError.Unexpected };
+
+    signedTx = await signer.signTransaction(txRequest);
   }
 
   const signature = Transaction.from(signedTx).signature!.serialized;

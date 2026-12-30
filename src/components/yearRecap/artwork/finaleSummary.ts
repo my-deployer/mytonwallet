@@ -1,6 +1,7 @@
 import type { GlassMoment } from '../glass/artwork';
 import type { GlassFrame } from '../glass/frame';
 import type { Vec3 } from '../glass/math';
+import type { GlassMesh } from '../glass/mesh';
 import type { GlassPose } from '../glass/pose';
 import type { GlassTint } from '../glass/surfaces';
 import type { GlassText, GlassTypesetter } from '../glass/typesetter';
@@ -10,7 +11,7 @@ import { trimPicture } from '../glass/logo';
 import { add3, scale3 } from '../glass/math';
 import { createPane, createSquircle } from '../glass/plates';
 import { createPose } from '../glass/pose';
-import { giveWay, mapInSlices } from '../glass/slices';
+import { mapInSlices } from '../glass/slices';
 import { createEvenTint, SURFACES } from '../glass/surfaces';
 
 export interface SummaryRow {
@@ -96,22 +97,33 @@ const ROW_SHIFT = 12;
 const ROWS_START = 0.28;
 const ROW_DELAY = 0.1;
 
+interface FinaleSummaryParts {
+  panel: GlassMesh;
+  badge: GlassMesh;
+}
+
+export function makeFinaleSummaryParts(rowCount: number): FinaleSummaryParts {
+  return {
+    panel: createPane([PANEL_WIDTH, getPanelHeight(rowCount), PANEL_DEPTH], PANEL_CORNER, PANEL_RIM),
+    badge: createSquircle(BADGE_DEPTH),
+  };
+}
+
 /** What the wallet did in up to six rows on a panel, with a heading over it */
-export async function createFinaleSummary(typesetter: GlassTypesetter, heading: string, rows: SummaryRow[]) {
+export async function createFinaleSummary(
+  { panel, badge }: FinaleSummaryParts, typesetter: GlassTypesetter, heading: string, rows: SummaryRow[],
+) {
   /**
    * The panel is laid out along x in the direction the language is read: rows begin on the left, or on the right with
    * -1
    */
   const direction = typesetter.isRtl ? -1 : 1;
   const title = typesetter.setRow(heading, HEADING_SIZE, true);
-  const rowHeight = Math.min(ROW_HEIGHT, ROWS_HEIGHT / Math.max(1, rows.length));
-  const panelHeight = rows.length * rowHeight + 2 * PANEL_INSET;
+  const rowHeight = getRowHeight(rows.length);
+  const panelHeight = getPanelHeight(rows.length);
   /** How high over the panel's middle its top is */
   const top = panelHeight / 2;
   const lines = await layOutRows(typesetter, rows, rowHeight, top - PANEL_INSET, direction);
-  await giveWay();
-  const panel = createPane([PANEL_WIDTH, panelHeight, PANEL_DEPTH], PANEL_CORNER, PANEL_RIM);
-  const badge = createSquircle(BADGE_DEPTH);
 
   /** Slides the rows over the panel one after another */
   function addRows(frame: GlassFrame, moment: GlassMoment, panelPose: GlassPose) {
@@ -180,6 +192,14 @@ export async function createFinaleSummary(typesetter: GlassTypesetter, heading: 
  * Lays the rows out from `top` down, their titles at the start and the values at the end. All of them have one size, in
  * which the longest fits.
  */
+function getRowHeight(rowCount: number) {
+  return Math.min(ROW_HEIGHT, ROWS_HEIGHT / Math.max(1, rowCount));
+}
+
+function getPanelHeight(rowCount: number) {
+  return rowCount * getRowHeight(rowCount) + 2 * PANEL_INSET;
+}
+
 async function layOutRows(
   typesetter: GlassTypesetter, rows: SummaryRow[], height: number, top: number, direction: number,
 ) {

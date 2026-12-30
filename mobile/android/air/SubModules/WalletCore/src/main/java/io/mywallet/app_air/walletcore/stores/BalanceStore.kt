@@ -10,6 +10,7 @@ import io.mywallet.app_air.walletcore.STAKE_TOKEN_ID
 import io.mywallet.app_air.walletcore.STAKING_TOKEN_IDS
 import io.mywallet.app_air.walletcore.TONCOIN_TOKEN_ID
 import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.models.MTokenBalance
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import java.math.BigInteger
@@ -54,6 +55,7 @@ object BalanceStore : IStore {
                     }
                 }
                 balances[accountId] = accountBalances
+                loadedAccountIds.add(accountId)
                 _balancesFlow.value = _balancesFlow.value.toMutableMap().apply {
                     put(accountId, accountBalances.toMap())
                 }
@@ -63,6 +65,7 @@ object BalanceStore : IStore {
     }
 
     fun removeBalances(accountId: String) {
+        loadedAccountIds.remove(accountId)
         balances.remove(accountId)
         totalBalanceInBaseCurrency.remove(accountId)
         totalBalanceInBaseCurrencyPerChain.remove(accountId)
@@ -75,6 +78,7 @@ object BalanceStore : IStore {
 
     override fun clearCache() {
         _balancesFlow.value = emptyMap()
+        loadedAccountIds.clear()
         balances.clear()
         totalBalanceInBaseCurrency.clear()
         totalBalanceInBaseCurrencyPerChain.clear()
@@ -84,6 +88,7 @@ object BalanceStore : IStore {
     private val processorQueue = Executors.newSingleThreadExecutor()
 
     private val balances = ConcurrentHashMap<String, ConcurrentHashMap<String, BigInteger>>()
+    private val loadedAccountIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val totalBalanceInBaseCurrency = ConcurrentHashMap<String, Double>()
     private val totalBalanceInBaseCurrencyPerChain =
         ConcurrentHashMap<String, Map<MBlockchain, Double>>()
@@ -92,6 +97,26 @@ object BalanceStore : IStore {
     fun getBalances(accountId: String?): ConcurrentHashMap<String, BigInteger>? {
         if (accountId == null) return null
         return balances[accountId]
+    }
+
+    /**
+     * Whether the first load of the account's balances has ended: every chain has reported its native token, which it
+     * does at zero as well, or the load ended without the chains whose address was never used, as they report nothing.
+     */
+    fun hasLoadedBalances(account: MAccount): Boolean {
+        if (account.accountId in loadedAccountIds) return true
+        val balances = getBalances(account.accountId) ?: return false
+        return MBlockchain.supportedChains.all {
+            it.name !in account.byChain || balances.containsKey(it.nativeTokenId)
+        }
+    }
+
+    /** Called when the SDK stops updating the balances. A switch to another wallet stops it too, before any load ends. */
+    fun onBalancesUpdateEnded(accountId: String) {
+        val isSwitchingAway = WalletCore.nextAccountId?.let { it != accountId } == true
+        if (AccountStore.activeAccountId != accountId || isSwitchingAway) return
+        // Queued behind the balances that arrived before the signal
+        processorQueue.execute { loadedAccountIds.add(accountId) }
     }
 
     fun hasTokenInBalances(accountId: String?, vararg tokenIds: String): Boolean {

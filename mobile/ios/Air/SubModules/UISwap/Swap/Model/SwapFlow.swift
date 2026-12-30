@@ -55,7 +55,7 @@ enum SwapDetailsSection: Equatable {
     func supports(swapType: SwapType) -> Bool
     func detailsSection(swapType: SwapType) -> SwapDetailsSection
     func previousNetworkFee(state: SwapEstimateModel) -> MDouble?
-    func priceImpactWarning(state: SwapEstimateModel) -> Double?
+    func priceImpactWarning(state: SwapEstimateModel) -> SwapRateWarning?
     func estimate(
         _ input: SwapEstimateInput,
         changedFrom: SwapSide,

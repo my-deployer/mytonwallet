@@ -25,6 +25,7 @@ import androidx.constraintlayout.widget.ConstraintSet
 import androidx.coordinatorlayout.widget.CoordinatorLayout.LayoutParams
 import androidx.core.graphics.createBitmap
 import androidx.core.view.children
+import androidx.core.view.doOnLayout
 import androidx.core.view.updateLayoutParams
 import androidx.core.widget.NestedScrollView
 import androidx.recyclerview.widget.RecyclerView
@@ -67,6 +68,7 @@ import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -281,6 +283,20 @@ abstract class WViewController(val context: Context) :
         syncBottomCornerRadius()
         updateBlurPaddings()
         refreshBottomCornerRadiusHeight()
+    }
+
+    // Shifts a screen that does not scroll in a short window, such as a phone in landscape. The system does it only since
+    // Android 11, and not for a sheet or a view below the window.
+    protected fun keepAboveKeyboard(target: View, margin: Int = 0) {
+        target.doOnLayout {
+            val nav = navigationController ?: return@doOnLayout
+            val keyboardTop = nav.window.windowView.height - nav.imeInsetBottom
+            view.scrollY = if (nav.isShortWindow && nav.imeInsetBottom > 0) {
+                max(nav.y.roundToInt() + target.bottom + margin - keyboardTop, 0)
+            } else {
+                0
+            }
+        }
     }
 
     // Called from NavigationController, whenever the vc layout changes during keyboard animation.

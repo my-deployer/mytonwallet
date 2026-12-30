@@ -8,10 +8,10 @@ import io.mywallet.app_air.uicomponents.commonViews.TokenAmountInputView
 import io.mywallet.app_air.uicomponents.extensions.collectFlow
 import io.mywallet.app_air.uicomponents.extensions.throttle
 import io.mywallet.app_air.uisend.send.helpers.TransferHelpers
+import io.mywallet.app_air.uisend.send.helpers.buildDomainAddressWarning
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.logger.Logger
 import io.mywallet.app_air.walletbasecontext.models.MBaseCurrency
-import io.mywallet.app_air.walletcontext.helpers.DNSHelpers
 import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import io.mywallet.app_air.walletcontext.utils.CoinUtils
 import io.mywallet.app_air.walletcore.JSWebViewBridge
@@ -237,7 +237,7 @@ class SendViewModel :
         // that address on the next chain would replace the domain the domain-like warning reads
         val destination = if (previousChain != nextChain &&
             enteredDestination != state.destination.trim() &&
-            DNSHelpers.isDnsDomain(enteredDestination)
+            MBlockchain.isValidDNSOnAnyChain(enteredDestination)
         ) {
             enteredDestination
         } else {
@@ -408,7 +408,8 @@ class SendViewModel :
         val accountId: String? = null,
         val isMemoRequired: Boolean? = null,
         val isScam: Boolean? = null,
-        val error: MApiAnyDisplayError? = null
+        val error: MApiAnyDisplayError? = null,
+        val domainAddressChain: String? = null
     )
 
     private val _addressInfoFlow = MutableStateFlow<AddressInfo?>(null)
@@ -439,6 +440,19 @@ class SendViewModel :
         return info.takeIf {
             it.input != address && it.resolvedAddress == address && isLookupForCurrentForm()
         }
+    }
+
+    /**
+     * The warning for the review of [draft] when the recipient's domain has no address on the form's chain. The draft
+     * knows it while it is made for the domain, and the lookup after the resolved address replaces the domain.
+     */
+    fun getDomainAddressWarning(draft: DraftResult.Result): String? {
+        val chain = draft.request.chain
+        if (draft.domainAddressChain != null) {
+            return buildDomainAddressWarning(draft.addressName, chain, draft.domainAddressChain)
+        }
+        val lookup = getLookupResolvedTo(draft.request.input.destination)
+        return buildDomainAddressWarning(lookup?.addressName, chain, lookup?.domainAddressChain)
     }
 
     fun onDestinationEntered(address: String) {
@@ -539,8 +553,7 @@ class SendViewModel :
         }
 
         val isValid =
-            chain.isValidAddress(destination) ||
-                (chain == MBlockchain.ton && DNSHelpers.isDnsDomain(destination))
+            chain.isValidAddress(destination) || chain.isValidDNS(destination)
         if (!isValid || network == null) return null
         return try {
             val result = WalletCore.call(
@@ -557,7 +570,8 @@ class SendViewModel :
                 addressName = result.addressName,
                 isMemoRequired = result.isMemoRequired,
                 isScam = result.isScam,
-                error = result.error
+                error = result.error,
+                domainAddressChain = result.domainAddressChain
             )
         } catch (e: CancellationException) {
             throw e
@@ -725,7 +739,8 @@ class SendViewModel :
             override val explainedFee: MExplainedTransferFee?,
             override val showingFee: MFee?,
             override val maxToSend: TokenEquivalent?,
-            override val dieselStatus: MDieselStatus?
+            override val dieselStatus: MDieselStatus?,
+            val domainAddressChain: String? = null
         ) : DraftResult()
     }
 
@@ -817,7 +832,8 @@ class SendViewModel :
             dieselAmount = draft.diesel?.amount,
             explainedFee = explainedFee,
             showingFee = showingFee(req, draft, explainedFee),
-            maxToSend = maxToSendEquivalent
+            maxToSend = maxToSendEquivalent,
+            domainAddressChain = draft.domainAddressChain
         )
     }
 
@@ -1295,7 +1311,7 @@ class SendViewModel :
                 destination != AccountStore.activeAccount?.tronAddress &&
                     (
                         chain?.isValidAddress(destination) != false ||
-                            (chain == MBlockchain.ton && DNSHelpers.isDnsDomain(destination))
+                            chain?.isValidDNS(destination) == true
                         )
             if (!isValidAddress) {
                 return ButtonState(

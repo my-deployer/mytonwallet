@@ -28,6 +28,7 @@ import {
   APP_NAME,
   BASE_URL,
   BRILLIANT_API_BASE_URL,
+  ENS_GATEWAY_URL,
   EVM_MAINNET_RPC_URL,
   EVM_TESTNET_RPC_URL,
   EXTENSION_DESCRIPTION,
@@ -148,6 +149,9 @@ const cspConnectSrcHosts = Array.from(new Set([
   UTXO_TESTNET_RPC_URL,
   UTXO_MAINNET_RPC_URL.replace(/^http(s?):/, 'ws$1:'),
   UTXO_TESTNET_RPC_URL.replace(/^http(s?):/, 'ws$1:'),
+  // The release repository of Gram Wallet does not accept this host in the CSP yet, so its web resolves only the ENS
+  // domains stored on Ethereum
+  ...(IS_GRAMWALLET ? [] : [ENS_GATEWAY_URL]),
 
   ...(includePerpsInCsp ? [new URL(HYPERLIQUID_INFO_URL).origin, new URL(HYPERLIQUID_WS_URL).origin] : []),
   ...(IS_PERPS_SUPPORTED && IS_NEAR_INTENTS_DEPOSIT_SUPPORTED ? [new URL(NEAR_INTENTS_STATUS_URL).origin] : []),
@@ -258,6 +262,7 @@ const ENV_DEFAULTS = {
   IS_EXPLORER: 'false',
   IS_HEADLESS: '', // Empty string for the same reason as IS_EXTENSION above
   WITH_TEST_IDS: '0',
+  WEB_E2E_TOKEN_IMAGES: '0',
   SWAP_FEE_ADDRESS: '',
   DIESEL_ADDRESS: '',
   GIVEAWAY_CHECKIN_URL: '',

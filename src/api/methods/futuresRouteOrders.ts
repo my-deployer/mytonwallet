@@ -161,8 +161,7 @@ export async function futuresRouteOrderStart(
   if (quote.expiresAt <= Date.now()) throw new Error('The quote has expired. Review the order again.');
   if (quote.hops.length !== 1) throw new Error('PerpsReviewChanged');
   const { kind = 'open', assetId, side, leverage, price, slippage, minAmount } = order;
-  if (!(Number(price) > 0) || !Number.isInteger(leverage) || leverage < 1
-    || (minAmount !== undefined && !(Number(minAmount) > 0))) {
+  if (!(Number(price) > 0) || !Number.isInteger(leverage) || leverage < 1 || !(Number(minAmount) > 0)) {
     throw new Error('PerpsReviewChanged');
   }
 
@@ -170,7 +169,7 @@ export async function futuresRouteOrderStart(
   const maxPriceMove = Number(PERPS_REVIEW_PRICE_TOLERANCE);
   const confirmed: ConfirmedOrder = {
     kind, assetId, side, leverage, price, maxPriceMove, address,
-    ...(minAmount !== undefined && { minAmount }), ...(slippage !== undefined && { slippage }),
+    minAmount, ...(slippage !== undefined && { slippage }),
   };
   const market = await reservePerpsRouteOrder(accountId, order);
   if (kind === 'increase') confirmed.previousSize = order.previousSize ?? market.positionSize;

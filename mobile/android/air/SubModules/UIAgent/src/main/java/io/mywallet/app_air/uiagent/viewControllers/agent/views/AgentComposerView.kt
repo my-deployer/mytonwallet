@@ -257,7 +257,7 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
         inputType = EditorInfo.TYPE_CLASS_TEXT or
             EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES or
             EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE
-        imeOptions = EditorInfo.IME_ACTION_SEND
+        imeOptions = imeOptions or EditorInfo.IME_ACTION_SEND
         background = null
         setPaddingRelative(FIELD_TEXT_START_INSET.dp, 10.dp, 16.dp, DRAFT_BOTTOM_PADDING.dp)
     }

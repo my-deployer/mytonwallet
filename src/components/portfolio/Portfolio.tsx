@@ -6,6 +6,7 @@ import type { PortfolioHistoryBundle, PortfolioPnlChange, UserToken } from '../.
 
 import { ANIMATION_LEVEL_MIN } from '../../config';
 import {
+  selectAccountPerpsEquity,
   selectAccountStakingStates,
   selectCurrentAccountId,
   selectCurrentAccountTokens,
@@ -54,6 +55,7 @@ interface StateProps {
   error?: string;
   tokens?: UserToken[];
   stakingStates?: ApiStakingState[];
+  perpsEquity?: string;
   baseCurrency: ApiBaseCurrency;
   currencyRate: string;
   timeRange: ApiPriceHistoryPeriod;
@@ -69,6 +71,7 @@ function Portfolio({
   error,
   tokens,
   stakingStates,
+  perpsEquity,
   baseCurrency,
   currencyRate,
   timeRange,
@@ -126,8 +129,8 @@ function Portfolio({
   });
 
   const balanceValues = useMemo(() => {
-    return tokens ? calculateFullBalance(tokens, stakingStates, currencyRate) : undefined;
-  }, [tokens, stakingStates, currencyRate]);
+    return tokens ? calculateFullBalance(tokens, stakingStates, currencyRate, perpsEquity) : undefined;
+  }, [tokens, stakingStates, currencyRate, perpsEquity]);
 
   const stakedAmount = useMemo(() => {
     if (!stakingStates?.length || !tokens?.length) return 0;
@@ -153,6 +156,11 @@ function Portfolio({
 
   const totalAmount = balanceValues ? Number(balanceValues.primaryValue) : 0;
 
+  // The Staked card splits the value of the tokens, which positions at a loss would otherwise cut below the staked part
+  const tokensAmount = useMemo(() => {
+    return tokens ? Number(calculateFullBalance(tokens, stakingStates, currencyRate).primaryValue) : 0;
+  }, [tokens, stakingStates, currencyRate]);
+
   const dateRange = useMemo(() => {
     // While updating, `pnlChange` may be buffered from a previous range - don't show its stale window
     if (!isPnlChangeUpdating && pnlChange?.startTs !== undefined && pnlChange.endTs !== undefined) {
@@ -175,8 +183,8 @@ function Portfolio({
   );
 
   const segmentsByStacked = useMemo(
-    () => buildSegmentsByStacked(lang, totalAmount, stakedAmount, baseCurrency),
-    [totalAmount, stakedAmount, baseCurrency, lang],
+    () => buildSegmentsByStacked(lang, tokensAmount, stakedAmount, baseCurrency),
+    [tokensAmount, stakedAmount, baseCurrency, lang],
   );
 
   return (
@@ -267,6 +275,7 @@ export default memo(
       error: portfolio?.error,
       tokens: selectCurrentAccountTokens(global),
       stakingStates: currentAccountId ? selectAccountStakingStates(global, currentAccountId) : undefined,
+      perpsEquity: currentAccountId ? selectAccountPerpsEquity(global, currentAccountId) : undefined,
       baseCurrency,
       currencyRate: global.currencyRates[baseCurrency],
       timeRange,

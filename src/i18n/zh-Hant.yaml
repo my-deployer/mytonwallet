@@ -419,9 +419,11 @@ Minimum Received: 最低接收數量
 Slippage: 滑點
 $swap_from_to: 兌換 %from% %icon% %to%
 The exchange rate is below market value!: 匯率低於市場價值 %value%！
+The exchange rate is above market value!: 匯率高於市場價值 %value%！
 Invalid Pair: 無法交換
 Unsupported Pair: 不支援的交易對
 We do not recommend to perform an exchange, try to specify a lower amount.: 我們不建議進行交換，請嘗試指定較小的金額。
+The price of one of the tokens may be wrong. Make sure that both tokens are genuine.: 其中一種代幣的價格可能有誤。請確認兩種代幣都是真實的。
 $swap_minimum_received_tooltip1: 這是您從此次交換中可能獲得的最少新代幣數量，考慮了目前市場條件、滑點容忍度和潛在價格影響。
 $swap_minimum_received_tooltip2: 這是預期的最低值，但如果在處理您的交換時條件發生很大變化，最終金額可能會較少。
 $swap_price_impact_tooltip1: 這顯示了您的交易可能對代幣價格造成的影響。
@@ -2917,6 +2919,7 @@ Open Saved Wallets: 開啟已儲存的錢包
 $agent_snow_start: "下雪吧"
 $agent_snow_stop: "停止下雪"
 $swap_safety_check_failed: "基於安全考量，已阻止此次兌換。未傳送任何資金。"
+$domain_other_chain_address_warning: "%domain% 在 %chain% 上沒有地址，因此使用其 %address_chain% 地址。請確保收款人能在此網路上存取該地址。"
 $year_recap_banner_title: "您的 %year% 年度回顧"
 $year_recap_banner_text: "兌換、轉帳、質押及更多。"
 $year_recap_banner_button: "觀看"
@@ -2980,3 +2983,6 @@ $wallet_selection_unavailable: "無法確認先前選取的是哪個錢包。請
 "$perps_risk_disclosure_consent": "繼續即表示您接受這些風險，同意我們的%terms%，並確認您不是美國人士，且不在美國或其他受限地區。"
 "$perps_risk_disclosure_terms": "使用條款"
 Agree and Continue: 同意並繼續
+Step %number%: 步驟 %number%
+Starts after step %number%: 步驟 %number% 完成後開始
+$swap_route_step_note: "步驟開始後，將顯示確切金額、手續費和交易連結。"

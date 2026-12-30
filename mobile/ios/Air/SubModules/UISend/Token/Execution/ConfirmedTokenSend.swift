@@ -11,6 +11,7 @@ struct ConfirmedTokenSend: Sendable {
     let explainedFee: ExplainedTransferFee?
     let amountInBaseCurrency: BaseCurrencyAmount?
     let isScamRecipient: Bool
+    let domainAddressChain: ApiChain?
     private let flow: TokenSendFlow
 
     init(
@@ -21,6 +22,7 @@ struct ConfirmedTokenSend: Sendable {
         explainedFee: ExplainedTransferFee?,
         amountInBaseCurrency: BaseCurrencyAmount? = nil,
         isScamRecipient: Bool = false,
+        domainAddressChain: ApiChain? = nil,
         flow: TokenSendFlow
     ) {
         self.account = account
@@ -30,6 +32,7 @@ struct ConfirmedTokenSend: Sendable {
         self.explainedFee = explainedFee
         self.amountInBaseCurrency = amountInBaseCurrency
         self.isScamRecipient = isScamRecipient
+        self.domainAddressChain = domainAddressChain
         self.flow = flow
     }
 

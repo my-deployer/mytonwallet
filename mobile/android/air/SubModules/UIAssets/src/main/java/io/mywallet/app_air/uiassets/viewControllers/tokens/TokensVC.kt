@@ -522,6 +522,8 @@ class TokensVC(
         if (mode != Mode.HOME) {
             return
         }
+        // Before the checks below: an animation still under way would run on to an outdated height
+        heightAnimator?.cancel()
         val targetHeight = finalHeight
         val startHeight = currentHeight
         if (startHeight == 0) {
@@ -532,7 +534,6 @@ class TokensVC(
         if (startHeight == targetHeight) {
             return
         }
-        heightAnimator?.cancel()
         if (!WGlobalStorage.getAreAnimationsActive()) {
             currentHeight = targetHeight
             onHeightChanged?.invoke()

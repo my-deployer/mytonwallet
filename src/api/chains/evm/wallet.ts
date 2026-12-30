@@ -3,7 +3,7 @@ import { Contract, isError } from 'ethers';
 
 import type { QueryParams } from '../../../util/fetch';
 import type {
-  ApiAddressInfo, ApiBalanceByTokenId, ApiNetwork, ApiTokenWithMaybePrice, EVMChain, StampedBalances,
+  ApiAddressInfo, ApiBalanceByTokenId, ApiCommonError, ApiNetwork, ApiTokenWithMaybePrice, EVMChain, StampedBalances,
 } from '../../types';
 import type {
   AlchemyGetAssetTransfersResponse,
@@ -11,7 +11,6 @@ import type {
   ZerionPosition,
   ZerionPositionsResponse,
 } from './types';
-import { ApiCommonError } from '../../types';
 
 import { raceWithAbortSignal, throwIfAborted } from '../../../util/abortSignal';
 import { getChainConfig, getChainsByStandard } from '../../../util/chain';
@@ -25,11 +24,10 @@ import { getEvmProvider } from './util/client';
 import { inactiveWallets } from './util/inactiveWallets';
 import { getZerionFungibleImplementation, isZerionNativeFungible } from './util/tokens';
 import { untrackableRegistry } from './util/untrackable';
-import { getKnownAddressInfo } from '../../common/addresses';
 import { getIsNegVerdictCacheEnabled } from '../../common/cache';
 import { updateFetchedTokens } from '../../common/tokens';
 import { ApiServerError } from '../../errors';
-import { isValidAddress } from './address';
+import { resolveAddress } from './address';
 import { EVM_RPC_URLS, getApiChainByZerionChain, getEvmApiUrl, getZerionChainByApiChain } from './constants';
 
 export async function fetchTokenDecimals(chain: EVMChain, network: ApiNetwork, address: string) {
@@ -473,20 +471,20 @@ export function getWalletLastTransaction(_network: ApiNetwork, _address: string)
   return Promise.resolve(undefined);
 }
 
-export const getAddressInfo = (
+export async function getAddressInfo(
   chain: EVMChain,
   network: ApiNetwork,
   addressOrDomain: string,
-): ApiAddressInfo | { error: ApiCommonError } => {
-  if (!isValidAddress(addressOrDomain)) {
-    return { error: ApiCommonError.InvalidAddress };
-  }
+): Promise<ApiAddressInfo | { error: ApiCommonError }> {
+  const result = await resolveAddress(network, chain, addressOrDomain);
+  if ('error' in result) return result;
 
   return {
-    resolvedAddress: addressOrDomain,
-    addressName: getKnownAddressInfo(addressOrDomain)?.name,
+    resolvedAddress: result.address,
+    addressName: result.name,
+    domainAddressChain: result.domainAddressChain,
   };
-};
+}
 
 // The two verdicts expire differently. "Active" is monotonic - an address that has held a balance
 // or received a transfer can never stop having done so - so `withCacheAsync` under the

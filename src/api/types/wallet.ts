@@ -1,3 +1,5 @@
+import type { ApiChain } from './misc';
+
 export interface ApiAddressInfo {
   /** The actual address. Is different from the input address if the input address is a domain name. */
   resolvedAddress: string;
@@ -12,4 +14,6 @@ export interface ApiAddressInfo {
    * rather than false. Only chains that take these flags from the list report it.
    */
   isKnownAddressListMissing?: boolean;
+  /** See `domainAddressChain` of `ApiCheckTransactionDraftResult` */
+  domainAddressChain?: ApiChain;
 }

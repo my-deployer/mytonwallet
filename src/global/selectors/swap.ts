@@ -26,6 +26,7 @@ import {
   selectCurrentAccountSettings,
   selectCurrentAccountState,
   selectIsHardwareAccount,
+  selectIsMultisigWallet,
 } from './accounts';
 import { selectAccountTokensMemoizedFor } from './tokens';
 import { selectIsOffRampAllowed, selectIsOnRampAllowed } from './transfer';
@@ -257,6 +258,16 @@ export function selectCurrentCexProviderName(global: GlobalState) {
   return route === 'cex' || hasCexHop
     ? getCexProviderName(currentCexLabel, currentCexProviderName)
     : undefined;
+}
+
+/** A route also sends its later hops, so the wallet of each hop's chain counts */
+export function selectIsSwapFromMultisigWallet(global: GlobalState) {
+  const { tokenInId = DEFAULT_SWAP_FIRST_TOKEN_ID, swapRoute } = global.currentSwap;
+  const accountId = selectCurrentAccountId(global);
+  if (!accountId) return false;
+
+  return [tokenInId, ...(swapRoute?.hops.map(({ from }) => from) ?? [])]
+    .some((tokenId) => selectIsMultisigWallet(global, accountId, getChainByTokenId(tokenId)));
 }
 
 export function selectIsSwapDisabled(global: GlobalState) {

@@ -8,13 +8,14 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
+import androidx.core.view.updatePadding
 import io.mywallet.app_air.uicomponents.base.WViewControllerWithModelStore
 import io.mywallet.app_air.uicomponents.commonViews.AddressInputLayout
 import io.mywallet.app_air.uicomponents.drawable.SeparatorBackgroundDrawable
 import io.mywallet.app_air.uicomponents.extensions.collectFlow
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.widgets.WButton
+import io.mywallet.app_air.uicomponents.widgets.WScrollView
 import io.mywallet.app_air.uicomponents.widgets.hideKeyboard
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uiswap.screens.cex.receiveAddressInput.views.SwapHeaderView
@@ -46,12 +47,9 @@ class SwapReceiveAddressInputVC(
     @Suppress("PropertyName")
     override val TAG = "SwapReceiveAddressInput"
 
-    private val scrollView = ScrollView(context).apply {
-        id = View.generateViewId()
+    private val scrollView = WScrollView(WeakReference(this)).apply {
         layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, 0)
         background = SeparatorBackgroundDrawable()
-        overScrollMode = ScrollView.OVER_SCROLL_ALWAYS
-        isVerticalScrollBarEnabled = false
         setPadding(ViewConstants.HORIZONTAL_PADDINGS.dp, 0, ViewConstants.HORIZONTAL_PADDINGS.dp, 0)
     }
 
@@ -129,10 +127,7 @@ class SwapReceiveAddressInputVC(
             toCenterX(continueButton, 20f)
             toBottomPx(
                 continueButton,
-                20.dp + max(
-                    (navigationController?.getSystemBars()?.bottom ?: 0),
-                    (navigationController?.imeInsetBottom ?: 0)
-                )
+                20.dp + (navigationController?.actionButtonInsetBottom() ?: 0)
             )
         }
 
@@ -168,22 +163,25 @@ class SwapReceiveAddressInputVC(
 
     override fun insetsUpdated() {
         super.insetsUpdated()
+        val buttonBottomMargin = 20.dp + (navigationController?.actionButtonInsetBottom() ?: 0)
+        // The scroll view ends 20.dp above the button, so the keyboard covers it only when the button is under it
+        val obscuredBottom = max(
+            (navigationController?.imeInsetBottom ?: 0) -
+                (buttonBottomMargin + continueButton.buttonHeight + 20.dp),
+            0
+        )
         scrollView.setPaddingRelative(
             ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarStartInset,
             0,
             ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarEndInset,
             0
         )
+        linearLayout.updatePadding(bottom = obscuredBottom)
+        scrollView.bottomObscuredInset = obscuredBottom
         view.setConstraints {
             toStartPx(continueButton, 20.dp + systemBarStartInset)
             toEndPx(continueButton, 20.dp + systemBarEndInset)
-            toBottomPx(
-                continueButton,
-                20.dp + max(
-                    (navigationController?.getSystemBars()?.bottom ?: 0),
-                    (navigationController?.imeInsetBottom ?: 0)
-                )
-            )
+            toBottomPx(continueButton, buttonBottomMargin)
         }
     }
 

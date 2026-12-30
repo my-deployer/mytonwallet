@@ -68,6 +68,7 @@ import ElectronHeader from './electron/ElectronHeader';
 import Explore from './explore/Explore';
 import Futures from './futures/LazyFutures';
 import FuturesModals from './futures/LazyModals';
+import TotalBalancePerpsReader from './futures/TotalBalancePerpsReader';
 import LedgerModal from './ledger/LedgerModal';
 import Main from './main/Main';
 import BackupModal from './main/modals/BackupModal';
@@ -421,6 +422,7 @@ function App({
           <TransferModal />
           <SwapModal />
           {isFuturesEnabled && <FuturesModals />}
+          <TotalBalancePerpsReader />
           {isAddonEnabled && AddonOverlays && <AddonOverlays />}
           <MintCardModal />
           <CustomizeWalletModal isOpen={isCustomizeWalletModalOpen} />

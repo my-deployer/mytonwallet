@@ -8,6 +8,7 @@ import { TON_USDT_MAINNET } from '../../config';
 import { buildBackendSwapId } from '../../util/activities';
 import { getSupportedChains } from '../../util/chain';
 import { buildTokenId } from '../../util/tokenId';
+import { makeRouteRow } from '../../../tests/helpers/swapRouteFixtures';
 import * as cache from '../common/cache';
 import contractManifest from './generated/manifest.json';
 import { hostUiCapabilities } from './testing/hostUiCapabilities';
@@ -1051,6 +1052,23 @@ describe('wallet query materializer', () => {
     expect(result.policySummary).toMatchObject({
       spamMatches: { count: spamCount, accuracy: 'exact' }, hiddenMatches: { accuracy: 'exact' },
     });
+  });
+
+  it('reports a swap route as one swap, without the fee of its first hop alone', async () => {
+    const route = makeRouteRow({ timestamp: Date.parse(NOW) - HOUR });
+    const result = await runQuery(sessionWithHost(), {
+      ...transactionsArgs('list'), accountSelector: { kind: 'current' }, filters: buildTransactionFilters([]),
+    }, { fetchPastActivities: createPagedHistory([route]) });
+
+    expect(result.operation).toBe('transactions.list');
+    if (result.operation !== 'transactions.list') return;
+    expect(result.transactions).toMatchObject([{
+      transactionType: 'swap',
+      status: 'pendingTrusted',
+      swapDetails: { from: { quantity: '1000' }, to: { quantity: '353.8', asset: { tokenId: 'solana:pump' } } },
+    }]);
+    expect(result.transactions[0].safeDescription).toMatch(/^Swap 1000 .* for 353\.8 /);
+    expect(result.transactions[0].fee).toBeUndefined();
   });
 
   it('does not treat a backend swap summary older than its page as the end of the period', async () => {

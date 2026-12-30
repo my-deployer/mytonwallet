@@ -71,21 +71,6 @@ class TokenTradeView(
         model.toggleUnit()
         render()
     }
-    private val networkLabel = WLabel(context).apply {
-        setStyle(14f, WFont.Medium)
-        setSingleLine()
-    }
-
-    // The pill is weighted so that a long amount gives way to the network
-    private val conversionRow = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        addView(conversionPill, LinearLayout.LayoutParams(WRAP_CONTENT, 26.dp, 1f))
-        addView(
-            networkLabel,
-            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = 8.dp }
-        )
-    }
     val amountField = TokenTradeAmountField(context)
     private var displayedIsTokenAmount: Boolean? = null
     private val feeLabel = WLabel(context).apply {
@@ -216,7 +201,7 @@ class TokenTradeView(
 
         amountCard.addView(cardTopSpacer, LinearLayout.LayoutParams(MATCH_PARENT, 80.dp))
         amountCard.addView(
-            conversionRow,
+            conversionPill,
             LinearLayout.LayoutParams(WRAP_CONTENT, 26.dp).apply {
                 marginStart = 24.dp
                 marginEnd = 24.dp
@@ -383,7 +368,6 @@ class TokenTradeView(
         methodRipple.backgroundColor = WColor.Background.color
         methodRipple.rippleColor = WColor.BackgroundRipple.color
         conversionPill.updateTheme()
-        networkLabel.setTextColor(WColor.SecondaryText.color)
         feeLabel.setTextColor(WColor.SecondaryText.color)
         methodTitle.setTextColor(WColor.PrimaryText.color)
         methodAmount.setTextColor(WColor.PrimaryText.color)
@@ -421,7 +405,6 @@ class TokenTradeView(
         displayedIsTokenAmount = model.isTokenAmount
         conversionPill.configure(model.conversionText, switchesUnit, model.isConversionAmountStale)
         conversionPill.isEnabled = model.price > 0
-        networkLabel.text = model.token.mBlockchain?.displayName
 
         val symbol = model.token.symbol ?: ""
         amountField.contentDescription = LocaleController.getString("Amount") + ", " +
@@ -507,7 +490,7 @@ class TokenTradeView(
             estimateDebugSummaryView.isGone = true
         }
 
-        val showsButton = model.hasAmount || (cardCurrency != null && model.isBuying)
+        val showsButton = model.showsContinue
         continueButton.isVisible = showsButton
         percentRow.isVisible = !showsButton
         if (showsButton) {
@@ -519,6 +502,7 @@ class TokenTradeView(
                 updateContinueButtonColors(model.isActionError)
             }
         } else {
+            percentRow.contentDescription = model.symbolWithChain
             val hasMaximum = (model.maximumTokenAmount?.signum() ?: 0) > 0
             percentButtons.forEach {
                 it.isEnabled = hasMaximum

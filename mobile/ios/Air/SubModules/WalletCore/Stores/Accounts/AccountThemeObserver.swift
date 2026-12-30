@@ -36,8 +36,14 @@ public final class AccountThemeObserver {
         let accentColorIndex = accountSettings.for(accountId: accountId).accentColorIndex
         guard getAccentColorByIndex(accentColorIndex) != AirTintColor else { return }
         let updates = {
+            #if DEBUG || HOME_FRAME_PROBE
+            HomeFrameProbe.shared.event("theme.begin")
+            #endif
             changeThemeColors(to: accentColorIndex)
             UIApplication.shared.sceneWindows.forEach { $0.updateTheme() }
+            #if DEBUG || HOME_FRAME_PROBE
+            HomeFrameProbe.shared.event("theme.end")
+            #endif
         }
         if animated {
             UIView.animate(withDuration: 0.3, animations: updates)

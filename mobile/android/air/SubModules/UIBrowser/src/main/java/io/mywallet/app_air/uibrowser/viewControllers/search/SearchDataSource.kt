@@ -116,13 +116,38 @@ internal class SearchDataSource(private val searchVC: SearchVC) :
         cards = makeCards()
     }
 
-    /** Tells the list whether its cells still stand where they did: the same cards with the same cells */
-    fun layoutSignature(): List<Any> = cards.map { card ->
-        val identity: Any = when (val content = card.content) {
+    /** Tells the list whether its cells still stand where they did, each under the id the list knows it by */
+    fun layoutSignature(): List<String> = cards.flatMap { card ->
+        card.cellTypes.map { itemId(card, it) }
+    }
+
+    /**
+     * No card has two cells of one type. A row that opens what is typed is another item once that
+     * changes, as a tap must not open what has replaced the row under the finger.
+     */
+    private fun itemId(card: Card, cellType: WCell.Type): String {
+        val identity = when (val content = card.content) {
             is Content.Results -> content.section.kind
             else -> content
         }
-        identity to card.cellTypes.map { it.value }
+        val opened = when (cellType) {
+            SearchVC.GAP_CELL -> null
+
+            SearchVC.SEARCH_AGENT_CELL, SearchVC.SEARCH_GOOGLE_CELL,
+            SearchVC.SEARCH_ALL_ADDON_MATCHES_CELL -> outgoingQuery
+
+            else -> if (card.content == Content.BestMatch) bestMatch?.let(::openedBy) else null
+        }
+        return "$identity:${cellType.value}:$opened"
+    }
+
+    /** What a tap on the row opens, which its key does not tell for a typed text and for an app with several links */
+    private fun openedBy(row: SearchRow): String? = when (val target = row.target) {
+        is SearchTarget.Website -> target.website.displayText
+        is SearchTarget.Deeplink -> target.link
+        is SearchTarget.Dapp -> target.page ?: target.dapp.url
+        SearchTarget.AskAgent -> outgoingQuery
+        else -> row.key
     }
 
     /** The key of the shown row that opens [target], under which its selection is stored */
@@ -381,6 +406,9 @@ internal class SearchDataSource(private val searchVC: SearchVC) :
     override fun recyclerViewCellType(rv: RecyclerView, indexPath: IndexPath): WCell.Type =
         cards[indexPath.section].cellTypes[indexPath.row]
 
+    override fun recyclerViewCellItemId(rv: RecyclerView, indexPath: IndexPath): String? =
+        cards.getOrNull(indexPath.section)?.let { itemId(it, it.cellTypes[indexPath.row]) }
+
     override fun recyclerViewConfigureCell(
         rv: RecyclerView,
         cellHolder: WCell.Holder,
@@ -607,7 +635,7 @@ internal class SearchDataSource(private val searchVC: SearchVC) :
             rows.size,
             rowHeight.dp,
             cellType,
-            contentIdentity = rows.map { it.key },
+            contentIdentity = rows.map(::openedBy),
             bottomRadius = if (isLast) ViewConstants.BLOCK_RADIUS.dp else 0f,
             animated = searchVC.isSwitchingSectionMode,
             createCell = { searchVC.createCell(cellType) },

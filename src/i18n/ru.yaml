@@ -428,9 +428,11 @@ Minimum Received: Минимально получите
 Slippage: Проскальзывание
 $swap_from_to: Обменять %from% %icon% %to%
 The exchange rate is below market value!: Курс обмена на %value% ниже рыночной стоимости!
+The exchange rate is above market value!: Курс обмена на %value% выше рыночной стоимости!
 Invalid Pair: Обмен недоступен
 Unsupported Pair: Неподдерживаемая пара
 We do not recommend to perform an exchange, try to specify a lower amount.: Не рекомендуем выполнять обмен, попробуйте указать меньшую сумму.
+The price of one of the tokens may be wrong. Make sure that both tokens are genuine.: Цена одного из токенов может быть неверной. Убедитесь, что оба токена настоящие.
 $swap_minimum_received_tooltip1: Это наименьшее количество новых токенов, которое вы получите от этого обмена, учитывая текущие условия рынка, допустимое проскальзывание и потенциальное влияние на цену.
 $swap_minimum_received_tooltip2: Это ожидаемое минимальное значение, но, если условия сильно изменятся во время обработки вашего обмена, итоговая сумма может быть меньше.
 $swap_price_impact_tooltip1: Это показывает, насколько ваша сделка может изменить цену токена.
@@ -2981,6 +2983,7 @@ Open Saved Wallets: Открыть сохранённые кошельки
 $agent_snow_start: "Пусть идёт снег"
 $agent_snow_stop: "Останови снег"
 $swap_safety_check_failed: "Обмен заблокирован в целях безопасности. Средства не отправлены."
+$domain_other_chain_address_warning: "У %domain% нет адреса в сети %chain%, поэтому используется адрес из сети %address_chain%. Убедитесь, что у получателя есть к нему доступ в этой сети."
 $year_recap_banner_title: "Итоги вашего %year% года"
 $year_recap_banner_text: "Обмены, переводы, стейкинг и не только."
 $year_recap_banner_button: "Смотреть"
@@ -3044,3 +3047,6 @@ $wallet_selection_unavailable: "Не удалось определить, как
 "$perps_risk_disclosure_consent": "Продолжая, вы принимаете эти риски, соглашаетесь с нашими %terms% и подтверждаете, что не являетесь лицом США и не находитесь в США или другом регионе с ограничениями."
 "$perps_risk_disclosure_terms": "условиями\u00A0использования"
 Agree and Continue: Согласиться и продолжить
+Step %number%: Шаг %number%
+Starts after step %number%: Начнётся после шага %number%
+$swap_route_step_note: "Точные суммы, комиссия и ссылки на транзакции появятся, когда шаг начнётся."

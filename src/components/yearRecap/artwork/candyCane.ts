@@ -1,5 +1,6 @@
 import type { GlassBody } from '../glass/frame';
 import type { Vec2, Vec3 } from '../glass/math';
+import type { GlassMesh } from '../glass/mesh';
 import type { GlassPose } from '../glass/pose';
 
 import { add3, scale3 } from '../glass/math';
@@ -43,12 +44,22 @@ const PATH: Vec3[] = [
   [2 * BEND, HEIGHT - DROP, 0],
 ];
 
-/** A candy cane that flies in and sticks in the snow beside the boxes */
-export async function createCandyCane() {
-  const cane = createTube(PATH, RADIUS);
-  const stripe = createStripe(PATH, { radius: RADIUS, ...STRIPE });
-  const heap = await createSnowbank(HEAP, 64);
+interface CandyCaneParts {
+  cane: GlassMesh;
+  stripe: GlassMesh;
+  heap: GlassMesh;
+}
 
+export async function makeCandyCaneParts(): Promise<CandyCaneParts> {
+  return {
+    cane: createTube(PATH, RADIUS),
+    stripe: createStripe(PATH, { radius: RADIUS, ...STRIPE }),
+    heap: await createSnowbank(HEAP, 64),
+  };
+}
+
+/** A candy cane that flies in and sticks in the snow beside the boxes */
+export function createCandyCane({ cane, stripe, heap }: CandyCaneParts) {
   /** The cane over the `ground`, `elapsed` seconds after it has started to fall from `top` on the screen */
   function place(ground: GlassPose, top: number, elapsed: number): GlassBody[] {
     if (elapsed <= 0) return [];

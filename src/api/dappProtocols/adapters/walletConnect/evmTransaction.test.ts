@@ -93,6 +93,27 @@ describe('resolveWalletConnectEvmSerializedTx for a transaction the dApp seriali
   });
 });
 
+describe('resolveWalletConnectEvmSerializedTx for a transaction to the account itself', () => {
+  const data = '0x34fcd5be';
+  const own = { chainId: POLYGON_MAINNET_ID, to: SIGNER.address, nonce: 5, gasLimit: 200_000n };
+
+  it.each<[string, string | EvmTransactionParams]>([
+    ['a serialized call', Transaction.from({ ...own, data, maxFeePerGas: 1n }).unsignedSerialized],
+    ['a serialized legacy call', Transaction.from({ ...own, type: 0, data, gasPrice: 1n }).unsignedSerialized],
+    ['a serialized call that also sends value',
+      Transaction.from({ ...own, data, value: 1n, maxFeePerGas: 1n }).unsignedSerialized],
+    ['call params', { from: SIGNER.address, to: SIGNER.address.toLowerCase(), data }],
+  ])('rejects %s, which its smart account would run', async (_name, raw) => {
+    await expect(resolve(raw)).rejects.toThrow('A call to the wallet address is not signed');
+  });
+
+  it('keeps a transfer without data', async () => {
+    const resolved = Transaction.from(await resolve({ from: SIGNER.address, to: SIGNER.address, value: '0x0' }));
+
+    expect(resolved.to).toBe(SIGNER.address);
+  });
+});
+
 describe('resolveWalletConnectEvmSerializedTx for transaction params', () => {
   const params: EvmTransactionParams = { from: SIGNER.address, to: RECIPIENT, value: '0x1', gas: '0x5208' };
 

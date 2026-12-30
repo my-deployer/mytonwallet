@@ -25,6 +25,7 @@ import {
 import { getHelpCenterUrl } from '../../global/helpers/getHelpCenterUrl';
 import {
   selectAccount,
+  selectAccountPerpsEquity,
   selectAccountStakingStates,
   selectCurrentAccountId,
   selectCurrentAccountState,
@@ -142,6 +143,7 @@ type StateProps = {
   isMultichain: boolean;
   accountChains?: Partial<Record<ApiChain, AccountChain>>;
   stakingStates?: ApiStakingState[];
+  perpsEquity?: string;
   currencyRates: GlobalState['currencyRates'];
 };
 
@@ -179,6 +181,7 @@ function Settings({
   isMultichain,
   accountChains,
   stakingStates,
+  perpsEquity,
   currencyRates,
 }: OwnProps & StateProps) {
   const {
@@ -220,8 +223,11 @@ function Settings({
 
   const isPortfolioAvailable = useMemo(() => {
     if (!tokens) return false;
-    return calculateFullBalance(tokens, stakingStates, currencyRates[baseCurrency]).primaryValue !== '0';
-  }, [tokens, stakingStates, currencyRates, baseCurrency]);
+    const { primaryValue } = calculateFullBalance(tokens, stakingStates, currencyRates[baseCurrency], perpsEquity);
+
+    // Open positions at a loss can take the total below zero
+    return Number(primaryValue) > 0;
+  }, [tokens, stakingStates, currencyRates, baseCurrency, perpsEquity]);
 
   const wallets = useMemo(() => {
     return versions
@@ -1056,6 +1062,7 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     isMultichain: Object.keys(account?.byChain ?? {}).length > 1,
     accountChains: account?.byChain,
     stakingStates: currentAccountId ? selectAccountStakingStates(global, currentAccountId) : undefined,
+    perpsEquity: currentAccountId ? selectAccountPerpsEquity(global, currentAccountId) : undefined,
     currencyRates: global.currencyRates,
   };
 })(Settings));

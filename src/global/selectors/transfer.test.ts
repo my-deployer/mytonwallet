@@ -158,6 +158,38 @@ describe('selectTokenMatchingCurrentTransferAddressSlow', () => {
     });
   });
 
+  describe('ENS domains', () => {
+    const balances = {
+      [BASE.tokenId]: 1_000_000_000_000_000_000n,
+      [ETH.tokenId]: 1_000_000_000_000_000_000n,
+      [TONCOIN.tokenId]: 1_000_000_000n,
+    };
+
+    it.each(['v', 'vitalik', 'vitalik.', 'vitalik.e', 'vitalik.eth'])('keeps Base while typing: %s', (text) => {
+      const global = buildGlobal(BASE.tokenId, text, balances);
+
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(BASE.tokenId);
+    });
+
+    it('selects ETH when a domain is entered while Toncoin is current', () => {
+      const global = buildGlobal(TONCOIN.tokenId, 'vitalik.eth', balances);
+
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(ETH.tokenId);
+    });
+
+    it.each(['wallet', 'wallet.', 'wallet.to', 'wallet.ton'])('keeps Toncoin while typing a TON domain: %s', (text) => {
+      const global = buildGlobal(TONCOIN.tokenId, text, balances);
+
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TONCOIN.tokenId);
+    });
+
+    it.each(['wallet.ton', TON_ADDRESS])('selects Toncoin when %s is entered while Base is current', (text) => {
+      const global = buildGlobal(BASE.tokenId, text, balances);
+
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TONCOIN.tokenId);
+    });
+  });
+
   it('selects BTC from BCH when the address format is exclusive to Bitcoin', () => {
     const global = buildGlobal(BITCOINCASH.tokenId, BITCOIN_SEGWIT_ADDRESS, {
       [BITCOINCASH.tokenId]: 100_000_000n,

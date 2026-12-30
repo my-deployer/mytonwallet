@@ -7,6 +7,13 @@
         <item name="android:windowLightStatusBar" tools:ignore="NewApi">false</item>
     </style>
 
-    <style name="Theme.MyWalletAir" parent="Base.Theme.MyWalletAir" />
+    <style name="Theme.MyWalletAir" parent="Base.Theme.MyWalletAir">
+        <item name="editTextStyle">@style/Widget.MyWalletAir.EditText</item>
+    </style>
+
+    <!-- Keeps the app visible above the keyboard in landscape. Both flags, as a keyboard may follow only one of them -->
+    <style name="Widget.MyWalletAir.EditText" parent="Widget.AppCompat.EditText">
+        <item name="android:imeOptions">flagNoFullscreen|flagNoExtractUi</item>
+    </style>
 
 </resources>

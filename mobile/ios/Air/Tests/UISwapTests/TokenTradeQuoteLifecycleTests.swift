@@ -13,6 +13,29 @@ import WalletResources
 struct TokenTradeQuoteLifecycleTests {
     init() { _ = WalletResourcesBundle.bundle.load() }
 
+    @Test
+    func tradeTitleFollowsTheNetworksAvailableForTheTicker() {
+        let model = makeTrade(direction: .buy, probe: QuoteProbe())
+        defer { model.swap.estimate.pause() }
+
+        model.updateTradeSymbol(in: [.TON_USDT, .TON_USDT_TESTNET])
+        #expect(model.actionTitle == L10n.buyToken(token: "USD₮"))
+
+        var other = ApiToken.ETH_USDT_MAINNET
+        other.symbol = " usdt "
+        model.updateTradeSymbol(in: [.TON_USDT, other])
+        #expect(model.actionTitle == L10n.buyToken(token: "USD₮ (TON)"))
+    }
+
+    @Test
+    func nativeTokenOnMultipleChainsIncludesItsNetworkBeforeTheCatalogLoads() {
+        let model = makeTrade(direction: .sell, probe: QuoteProbe(), paying: .ETH)
+        defer { model.swap.estimate.pause() }
+
+        model.updateTradeSymbol(in: nil)
+        #expect(model.actionTitle == L10n.sellSymbol(symbol: "ETH (Ethereum)"))
+    }
+
     @Test(arguments: [TokenTradeDirection.buy, .sell])
     func `below minimum Max stops the spinner and keeps the same exact in request`(
         direction: TokenTradeDirection
@@ -45,6 +68,9 @@ struct TokenTradeQuoteLifecycleTests {
         #expect(model.swap.input.sellingAmount == 29_786_803)
         #expect(model.buttonConfiguration.showLoading)
         try await waitUntil { continueButton(in: host.view)?.showLoading == true }
+
+        let title = direction == .buy ? L10n.buyToken(token: "USD₮ (TON)") : L10n.sellSymbol(symbol: "USDT (Ethereum)")
+        #expect(continueButton(in: host.view)?.accessibilityLabel == title)
 
         try await waitUntil { tradeView.amountField.inputText == model.input.text }
         let caret = try #require(tradeView.amountField.position(from: tradeView.amountField.beginningOfDocument, offset: 1))
@@ -99,6 +125,169 @@ struct TokenTradeQuoteLifecycleTests {
         #expect(button.subviews.compactMap { $0 as? TokenTradeButtonTitleView }.first?.text == model.actionTitle)
         #expect(button.accessibilityLabel == model.actionTitle)
     }
+
+    @Test
+    func `an amount typed before the payment token has a price is quoted once the price arrives`() async throws {
+        let unpriced = ApiToken(tokenId: "ethereum:late-paying", name: "Paying", symbol: "PAY", decimals: 6, chain: .ethereum)
+        let priced = ApiToken(tokenId: "ethereum:late-paying", name: "Paying", symbol: "PAY", decimals: 6, chain: .ethereum, priceUsd: 2)
+        let bought = ApiToken(tokenId: "ton:late-bought", name: "Bought", symbol: "BUY", decimals: 9, chain: .ton, priceUsd: 1)
+        let probe = QuoteProbe()
+        let model = makeTrade(direction: .buy, probe: probe, paying: unpriced, bought: bought)
+        defer {
+            model.swap.estimate.pause()
+            probe.cancel()
+        }
+        #expect(model.swap.input.buyingAmountInputDisabled)
+        model.isTokenAmount = true
+        var typed = TokenTradeAmountInput()
+        typed.set(10_000_000_000, decimals: 9)
+        model.userEditedInput(typed)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(probe.requests.isEmpty)
+
+        // What `SwapVC` does when tokens change
+        model.swap.input.sellingToken = priced
+        model.updateAmountAwaitingPrices()
+        model.swap.updateSwapType()
+
+        // 10 tokens at $1 are worth 5 tokens at $2
+        try await waitUntil { probe.requests.count == 1 }
+        let request = try #require(probe.requests.first)
+        #expect(request.side == .selling)
+        #expect(request.amount == .exact(5_000_000))
+
+        model.userEditedInput(TokenTradeAmountInput())
+        #expect((model.swap.input.sellingAmount ?? 0) == 0)
+    }
+
+    @Test(arguments: [false, true])
+    func `a currency amount typed before the prices buys what it is worth at the prices that arrive`(
+        switchesPayment: Bool
+    ) async throws {
+        func token(_ id: String, _ chain: ApiChain, _ priceUsd: Double?) -> ApiToken {
+            ApiToken(tokenId: id, name: id, symbol: "T", decimals: 6, chain: chain, priceUsd: priceUsd)
+        }
+        // The token store is shared by both runs
+        let payingId = "ethereum:moved-paying-\(switchesPayment)", boughtId = "ton:moved-bought-\(switchesPayment)"
+        let unpriced = token(payingId, .ethereum, nil)
+        try #require(TokenStore.baseCurrency == .USD)
+        let probe = QuoteProbe()
+        let model = makeTrade(direction: .buy, probe: probe, paying: switchesPayment ? token("ethereum:first-paying", .ethereum, 1) : unpriced,
+                              bought: token(boughtId, .ton, 1))
+        defer {
+            model.swap.estimate.pause()
+            probe.cancel()
+        }
+        model.isTokenAmount = false
+        var typed = TokenTradeAmountInput()
+        typed.set(100 * powI64(10, model.inputDecimals), decimals: model.inputDecimals)
+        model.userEditedInput(typed)
+        if switchesPayment { model.selectToken(unpriced) }
+        #expect(model.swap.input.buyingAmount == 100_000_000)
+
+        let moved = [payingId: token(payingId, .ethereum, 1), boughtId: token(boughtId, .ton, 2)]
+        let tokens = try JSONSerialization.jsonObject(with: JSONEncoder().encode(moved))
+        TokenStore.walletCore(event: .updateTokens(["kind": "partial", "tokens": tokens]))
+        defer {
+            TokenStore.walletCore(event: .updateTokens([
+                "kind": "partial", "tokens": [:], "removedTokenIds": [payingId, boughtId],
+            ]))
+        }
+        try await waitUntil { TokenStore[boughtId]?.priceUsd == 2 && TokenStore[payingId]?.priceUsd == 1 }
+        model.updateAmountAwaitingPrices()
+        model.swap.updateSwapType()
+
+        // $100 at $1 a token
+        try await waitUntil { probe.requests.contains { $0.sellingTokenId == payingId } }
+        #expect(probe.requests.last?.amount == .exact(100_000_000))
+    }
+
+    @Test
+    func `a waiting currency amount follows the price of the bought token before the payment token has one`() async throws {
+        let boughtId = "ton:waiting-bought"
+        func bought(_ priceUsd: Double) -> ApiToken {
+            ApiToken(tokenId: boughtId, name: "Bought", symbol: "BUY", decimals: 6, chain: .ton, priceUsd: priceUsd)
+        }
+        func paying(_ id: String, _ priceUsd: Double?) -> ApiToken {
+            ApiToken(tokenId: id, name: "Paying", symbol: "PAY", decimals: 6, chain: .ethereum, priceUsd: priceUsd)
+        }
+        try #require(TokenStore.baseCurrency == .USD)
+        let probe = QuoteProbe()
+        let model = makeTrade(direction: .buy, probe: probe, paying: paying("ethereum:waiting-first", 1), bought: bought(1))
+        defer {
+            model.swap.estimate.pause()
+            probe.cancel()
+        }
+        model.isTokenAmount = false
+        var typed = TokenTradeAmountInput()
+        typed.set(100 * powI64(10, model.inputDecimals), decimals: model.inputDecimals)
+        model.userEditedInput(typed)
+        model.selectToken(paying("ethereum:waiting-unpriced", nil))
+        #expect(model.swap.input.buyingAmount == 100_000_000)
+
+        let tokens = try JSONSerialization.jsonObject(with: JSONEncoder().encode([boughtId: bought(2)]))
+        TokenStore.walletCore(event: .updateTokens(["kind": "partial", "tokens": tokens]))
+        defer {
+            TokenStore.walletCore(event: .updateTokens(["kind": "partial", "tokens": [:], "removedTokenIds": [boughtId]]))
+        }
+        try await waitUntil { TokenStore[boughtId]?.priceUsd == 2 }
+        model.updateAmountAwaitingPrices()
+        #expect(model.swap.input.buyingAmount == 50_000_000)
+        #expect(model.input == typed)
+
+        model.selectToken(paying("ethereum:waiting-last", 1))
+        #expect(model.swap.input.sellingAmount == 100_000_000)
+    }
+
+    @Test
+    func `a token amount shown in currency stays exact until the payment token has a price`() async throws {
+        let unpriced = ApiToken(tokenId: "ethereum:exact-paying", name: "Paying", symbol: "PAY", decimals: 6, chain: .ethereum)
+        let priced = ApiToken(tokenId: "ethereum:exact-paying", name: "Paying", symbol: "PAY", decimals: 6, chain: .ethereum, priceUsd: 1)
+        let bought = ApiToken(tokenId: "ton:exact-bought", name: "Bought", symbol: "BUY", decimals: 6, chain: .ton, priceUsd: 1)
+        try #require(TokenStore.baseCurrency == .USD)
+        let probe = QuoteProbe()
+        let model = makeTrade(direction: .buy, probe: probe, paying: unpriced, bought: bought)
+        defer {
+            model.swap.estimate.pause()
+            probe.cancel()
+        }
+        model.isTokenAmount = true
+        model.userEditedInput(TokenTradeAmountInput(text: "100.015625"))
+        model.toggleUnit()
+        let shown = model.input
+
+        model.updateAmountAwaitingPrices()
+        #expect(model.typedTokenAmount.amount == 100_015_625)
+
+        model.swap.input.sellingToken = priced
+        model.updateAmountAwaitingPrices()
+        model.swap.updateSwapType()
+        try await waitUntil { probe.requests.count == 1 }
+        #expect(probe.requests.first?.amount == .exact(100_015_625))
+        #expect(model.input == shown)
+    }
+
+    @Test
+    func `an edit that keeps the amount keeps the buy amount of its quote`() async throws {
+        let paying = ApiToken(tokenId: "ethereum:same-paying", name: "Paying", symbol: "PAY", decimals: 6, chain: .ethereum, priceUsd: 1)
+        let bought = ApiToken(tokenId: "ton:same-bought", name: "Bought", symbol: "BUY", decimals: 9, chain: .ton, priceUsd: 1)
+        let probe = QuoteProbe()
+        let model = makeTrade(direction: .buy, probe: probe, paying: paying, bought: bought)
+        defer {
+            model.swap.estimate.pause()
+            probe.cancel()
+        }
+        model.isTokenAmount = true
+        model.userEditedInput(TokenTradeAmountInput(text: "100.015625"))
+        try await waitUntil { probe.requests.count == 1 }
+        #expect(probe.requests.first?.amount == .exact(100_015_625))
+        model.swap.input.updateWithEstimate(.init(changedFrom: .selling, fromAmount: 100.015625, toAmount: 98))
+        #expect(model.swap.input.buyingAmount == 98_000_000_000)
+
+        model.userEditedInput(TokenTradeAmountInput(text: "100.0156250"))
+        #expect(model.swap.input.sellingAmount == 100_015_625)
+        #expect(model.swap.input.buyingAmount == 98_000_000_000)
+    }
 }
 
 @MainActor private final class QuoteProbe {
@@ -121,7 +310,9 @@ struct TokenTradeQuoteLifecycleTests {
     }
 }
 
-@MainActor private func makeTrade(direction: TokenTradeDirection, probe: QuoteProbe) -> TokenTradeModel {
+@MainActor private func makeTrade(
+    direction: TokenTradeDirection, probe: QuoteProbe, paying: ApiToken = .ETH_USDT_MAINNET, bought: ApiToken = .TON_USDT
+) -> TokenTradeModel {
     let id = "trade-minimum-\(UUID().uuidString)-mainnet"
     let balances = _BalancesStore.liveValue
     balances.for(accountId: id).replaceAll(byChain: [.ethereum: [ETH_USDT_MAINNET_TOKEN_ID: 29_786_803]])
@@ -135,11 +326,11 @@ struct TokenTradeQuoteLifecycleTests {
         )))
         // Both assets have a deterministic USD price, so Max exercises the Buy conversion too.
         let swap = SwapModel(delegate: QuoteDelegate.shared,
-                             defaults: .init(tokenIn: .ETH_USDT_MAINNET, tokenOut: .TON_USDT),
+                             defaults: .init(tokenIn: paying, tokenOut: bought),
                              defaultSellingAmount: nil, accountContext: context,
                              estimateLoader: { request, _ in try await probe.load(request) })
         return TokenTradeModel(swap: swap, direction: direction,
-                               token: direction == .buy ? .TON_USDT : .ETH_USDT_MAINNET,
+                               token: direction == .buy ? bought : paying,
                                accountContext: context)
     }
 }

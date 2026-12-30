@@ -10,7 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.ScrollView
+import androidx.constraintlayout.widget.ConstraintSet
 import io.mywallet.app_air.uicomponents.AnimationConstants
 import io.mywallet.app_air.uicomponents.R as UIComponentsR
 import io.mywallet.app_air.uicomponents.base.WViewController
@@ -22,6 +22,7 @@ import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.widgets.WAnimationView
 import io.mywallet.app_air.uicomponents.widgets.WButton
 import io.mywallet.app_air.uicomponents.widgets.WLabel
+import io.mywallet.app_air.uicomponents.widgets.WScrollView
 import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.uicomponents.widgets.fadeIn
 import io.mywallet.app_air.uicomponents.widgets.fadeOut
@@ -122,16 +123,18 @@ class ImportViewWalletVC(
         }
     }
 
-    private val contentView = WView(context)
-
-    // Used in wide layout only: lets the content scroll when the panel is short.
-    private val scrollView by lazy {
-        ScrollView(context).apply {
-            id = View.generateViewId()
-            overScrollMode = ScrollView.OVER_SCROLL_ALWAYS
-            isVerticalScrollBarEnabled = false
+    // Keeps its full height in a window too short for it, so that the address and the button at its bottom stay visible
+    private val contentView = object : WView(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            super.onMeasure(
+                widthMeasureSpec,
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            )
         }
     }
+
+    // Used in wide layout only: lets the content scroll when the panel is short.
+    private val scrollView by lazy { WScrollView(WeakReference(this)) }
 
     private val onInputTextWatcher = object : TextWatcher {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -171,6 +174,8 @@ class ImportViewWalletVC(
         if (isWideLayoutMode == isWide) return
         isWideLayoutMode = isWide
 
+        // Changing the parent drops the focus, which would leave the keyboard open with no field
+        val focusedView = contentView.findFocus()
         (continueButton.parent as? ViewGroup)?.removeView(continueButton)
         (contentView.parent as? ViewGroup)?.removeView(contentView)
 
@@ -180,7 +185,6 @@ class ImportViewWalletVC(
         if (isWide) {
             // Button pinned to the panel bottom; content scrolls above it when short.
             scrollView.addView(contentView, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            scrollView.clipToPadding = false
             if (scrollView.parent == null) {
                 view.addView(scrollView, ViewGroup.LayoutParams(0, 0))
             }
@@ -210,6 +214,7 @@ class ImportViewWalletVC(
             view.addView(contentView, ViewGroup.LayoutParams(0, WRAP_CONTENT))
             contentView.addView(continueButton, ViewGroup.LayoutParams(0, WRAP_CONTENT))
             contentView.setConstraints {
+                clear(addressInputView.id, ConstraintSet.BOTTOM)
                 toCenterX(animationView)
                 toCenterX(titleLabel, 32f)
                 toCenterX(subtitleLabel, 32f)
@@ -227,17 +232,23 @@ class ImportViewWalletVC(
                 toCenterX(contentView)
             }
         }
+        focusedView?.requestFocus()
     }
 
     private fun applyContinueBottomInset() {
         if (isWideLayoutMode != true) return
-        val systemBarBottom = navigationController?.getSystemBars()?.bottom ?: 0
-        val keyboardHeight = navigationController?.imeInsetBottom ?: 0
-        val bottomInset = maxOf(systemBarBottom, keyboardHeight)
+        val buttonInset = navigationController?.actionButtonInsetBottom() ?: 0
+        val obscuredBottom = maxOf(
+            continueButton.buttonHeight + 32.dp + buttonInset,
+            navigationController?.imeInsetBottom ?: 0
+        )
         view.setConstraints {
-            toBottomPx(continueButton, 16.dp + bottomInset)
+            toBottomPx(continueButton, 16.dp + buttonInset)
         }
-        scrollView.setPadding(0, 0, 0, continueButton.buttonHeight + 32.dp + bottomInset)
+        heightAnimator?.cancel()
+        prevHeight = obscuredBottom
+        contentView.setPadding(0, 0, 0, obscuredBottom)
+        scrollView.bottomObscuredInset = obscuredBottom
     }
 
     override val isExpandable = false
@@ -391,7 +402,10 @@ class ImportViewWalletVC(
             return
         }
 
-        val keyboardHeight = navigationController?.imeInsetBottom ?: 0
+        // In a short window the button and its margins go under the keyboard, so that the address stays visible above it
+        val buttonAreaHeight =
+            if (navController.isShortWindow) continueButton.buttonHeight + 64.dp else 0
+        val keyboardHeight = navController.imeInsetBottom - buttonAreaHeight
         val systemBarBottom = navController.getSystemBars().bottom
         val targetHeight = maxOf(systemBarBottom, keyboardHeight)
         if (prevHeight == targetHeight) {

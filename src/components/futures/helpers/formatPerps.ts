@@ -34,9 +34,9 @@ import {
   formatCurrencyExtended,
   formatCurrencySimple,
   formatNumber,
-  getIsCurrencySymbolAtStart,
   getShortCurrencySymbol,
   MISSING_VALUE,
+  splitCurrencySymbol,
 } from '../../../util/formatNumber';
 import { toNativeDigits } from '../../../util/nativeDigits';
 import { isolateLtr } from '../../../util/stringFormat';
@@ -212,19 +212,14 @@ export function getPerpsCurrencySymbol({ code }: PerpsCurrency) {
 }
 
 /** Equity uses separate counters for the whole and fractional parts, with the sign before a leading symbol. */
-export function getPerpsEquityParts(value: string | undefined, currency: PerpsCurrency) {
+export function getPerpsEquityParts(
+  value: string | undefined, currency: PerpsCurrency,
+): ReturnType<typeof splitCurrencySymbol> & { fractionPart?: string } {
   if (value === undefined) return { wholePart: MISSING_VALUE };
 
   const [wholePart, fractionPart] = formatNumber(convertPerpsMoney(value, currency)).split('.');
-  const symbol = getPerpsCurrencySymbol(currency);
-  if (!getIsCurrencySymbolAtStart(symbol)) return { wholePart, fractionPart, suffix: symbol };
 
-  const isNegative = wholePart.startsWith('-');
-  return {
-    prefix: isNegative ? `-${symbol}` : symbol,
-    wholePart: isNegative ? wholePart.slice(1) : wholePart,
-    fractionPart,
-  };
+  return { ...splitCurrencySymbol(wholePart, getPerpsCurrencySymbol(currency)), fractionPart };
 }
 
 /**

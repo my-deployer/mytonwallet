@@ -2,6 +2,8 @@ import { TON_DNS_ZONES } from '../config';
 import {
   getDnsDomainZone,
   getDnsZoneByCollection,
+  isEnsDomain,
+  isEnsDomainPrefix,
   isTonChainDns,
 } from './dns';
 
@@ -93,6 +95,35 @@ describe('isTonBlockchainDns', () => {
       expect(isTonChainDns(domain)).toBe(false);
     },
   );
+});
+
+describe('isEnsDomain', () => {
+  it.each([
+    'vitalik.eth', 'Vitalik.ETH', 'jesse.base.eth', 'a.b.c.d.vitalik.eth', 'x.eth', '_dnslink.vitalik.eth', '1-2.eth',
+    '🦇🔊.eth', 'кошелёк.eth',
+  ])('returns true for %s', (domain) => {
+    expect(isEnsDomain(domain)).toBe(true);
+  });
+
+  it.each([
+    'eth', '.eth', 'vitalik.eth.', 'vitalik..eth', 'vitalik.ton', 'vitalik.eth.ton', 'vitalik', ' vitalik.eth',
+    'my wallet.eth', 'https://vitalik.eth', 'app/vitalik.eth', 'user@vitalik.eth', 'vitalik.eth/path', 'ensfairy.xyz',
+  ])('returns false for %s', (domain) => {
+    expect(isEnsDomain(domain)).toBe(false);
+  });
+});
+
+describe('isEnsDomainPrefix', () => {
+  it('accepts every step of typing a domain', () => {
+    const domain = 'jesse.base.eth';
+    for (let length = 1; length <= domain.length; length++) {
+      expect(isEnsDomainPrefix(domain.slice(0, length))).toBe(true);
+    }
+  });
+
+  it.each(['.', 'vitalik..', 'my wallet', 'https:', 'ton://'])('rejects %j', (text) => {
+    expect(isEnsDomainPrefix(text)).toBe(false);
+  });
 });
 
 describe('getDnsDomainZone', () => {

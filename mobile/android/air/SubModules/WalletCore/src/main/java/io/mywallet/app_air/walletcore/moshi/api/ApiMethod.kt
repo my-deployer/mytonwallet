@@ -77,6 +77,8 @@ import io.mywallet.app_air.walletcore.moshi.MApiSwapDefaults
 import io.mywallet.app_air.walletcore.moshi.MApiSwapDefaultsRequest
 import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateRequest
 import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateResponse
+import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateStartRequest
+import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateStartResponse
 import io.mywallet.app_air.walletcore.moshi.MApiSwapHistoryItem
 import io.mywallet.app_air.walletcore.moshi.MApiSwapRoundTrip
 import io.mywallet.app_air.walletcore.moshi.MApiSwapRouteEstimateRequest
@@ -781,6 +783,15 @@ abstract class ApiMethod<T> {
             override val type: Type = MApiSwapDefaults::class.java
             override val arguments: String = ArgumentsBuilder()
                 .jsObject(request, MApiSwapDefaultsRequest::class.java)
+                .build()
+        }
+
+        class StartSwapEstimate(request: MApiSwapEstimateStartRequest, moshi: Moshi? = null) :
+            ApiMethod<MApiSwapEstimateStartResponse>() {
+            override val name: String = "startSwapEstimate"
+            override val type: Type = MApiSwapEstimateStartResponse::class.java
+            override val arguments: String = ArgumentsBuilder(moshi)
+                .jsObject(request, MApiSwapEstimateStartRequest::class.java)
                 .build()
         }
 
@@ -2139,6 +2150,7 @@ abstract class ApiMethod<T> {
                 val accountTitles: Map<String, String>,
                 val preferencesByAccountId: Map<String, Map<String, Boolean>>,
                 val isMarketingEnabled: Boolean,
+                val permissionStatus: String?,
                 val replaceAll: Boolean = true,
                 val platform: String = "android"
             )

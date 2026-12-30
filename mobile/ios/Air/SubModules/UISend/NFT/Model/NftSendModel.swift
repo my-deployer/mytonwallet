@@ -245,6 +245,10 @@ final class NftSendModel: Sendable {
         currentValidatedDraft?.recipient.isScam == true
     }
 
+    var domainAddressChain: ApiChain? {
+        currentValidatedDraft?.recipient.domainAddressChain
+    }
+
     var shouldShowMultisigWarning: Bool {
         account.getChainInfo(chain: activeChain)?.isMultisig == true
     }
@@ -303,6 +307,7 @@ final class NftSendModel: Sendable {
             ),
             explainedFee: snapshot.draft.explainedFee,
             isScamRecipient: snapshot.draft.recipient.isScam,
+            domainAddressChain: snapshot.draft.recipient.domainAddressChain,
             isTransferPayloadAvailable:
                 isTransferPayloadAvailable,
             flow: flow

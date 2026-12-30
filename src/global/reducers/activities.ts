@@ -1,26 +1,35 @@
-import type { ApiActivity, ApiChain, ApiFuturesActivity } from '../../api/types';
+import type { ApiActivity, ApiChain, ApiFuturesActivity, ApiSwapActivity } from '../../api/types';
 import type { AccountState, GlobalState } from '../types';
 
 import {
+  buildBackendSwapId,
+  buildLocalTxId,
   getActivityChains,
+  getActivityContinuationTimestamp,
   getActivityTokenIds,
   getIsActivityPending,
   getIsActivitySuitableForFetchingTimestamp,
   getIsHiddenUnderFutures,
   getIsTxIdLocal,
   getPendingBalanceDeposit,
+  parseTxId,
 } from '../../util/activities';
 import { mergeSortedActivityIds } from '../../util/activities/order';
 import { getOrderedAccountChains } from '../../util/chain';
 import { extractKey, mapValues, pickTruthy, unique } from '../../util/iteratees';
+import { getIsPassedByRoute, getShownRoute } from '../../util/swap/route';
 import { getChainByTokenId } from '../../util/tokens';
 import { releaseFuturesLegs } from '../../api/common/activities/futuresReconciler';
 import {
   isEarlierViewOfSettledSwap,
+  keepNewerRoute,
+  keepSettledSwap,
   preserveActivityStatusProgress,
+  showHopOfStoppedRoute,
 } from '../../api/common/activities/swapReconciler';
 import { replaceActivityId } from '../helpers/misc';
-import { selectAccountOrAuthAccount, selectAccountState } from '../selectors';
+import { isOperationStopped } from '../helpers/operationState';
+import { selectAccountOrAuthAccount, selectAccountState, selectSwapByBackendId } from '../selectors';
 import { updateAccountState } from './misc';
 
 const MAX_ACTIVITY_ID_REPLACEMENTS = 500;
@@ -80,7 +89,9 @@ export function addInitialAccountActivities(
     buildActivityIdsByTokenId(mainActivities),
     Object.keys(activities?.idsByTokenId ?? {}),
   );
-  const idsByTokenId = mergeIdsByTokenId(activities?.idsByTokenId, pageIdsByTokenId, byId);
+  const idsByTokenId = mergeIdsByTokenId(
+    moveRouteRowsBetweenTokens(activities, byId, mainActivities), pageIdsByTokenId, byId,
+  );
   const newestActivitiesByTokenId = getNewestActivitiesByTokenId(
     { byId, idsByTokenId, newestActivitiesByTokenId: activities?.newestActivitiesByTokenId },
     Object.keys(pageIdsByTokenId),
@@ -182,6 +193,7 @@ export function addInitialActivities(
     activities: {
       ...activities,
       byId,
+      idsByTokenId: moveRouteRowsBetweenTokens(activities, byId, mainActivities),
       ...buildMainHistoryOfChains(
         global,
         accountId,
@@ -194,7 +206,15 @@ export function addInitialActivities(
   });
 
   for (const [tokenId, activities] of Object.entries(byTokenId)) {
-    global = addPastActivities(global, accountId, tokenId, activities, activities.length === 0);
+    // A route takes tokens of any chain, and the page of a chain holds nothing else of the others: a history that began
+    // with the route would be paged on from there, past everything that came after. The row of the route may also come
+    // with a later hop from long before the page, so it starts no history of the two tokens of its own swap either
+    const pageActivities = getChainByTokenId(tokenId) === chain
+      ? activities
+      : activities.filter((activity) => activity.kind !== 'swap' || !getShownRoute(activity));
+    if (activities.length && !pageActivities.length) continue;
+
+    global = addPastActivities(global, accountId, tokenId, pageActivities, activities.length === 0);
   }
 
   return global;
@@ -231,6 +251,7 @@ export function addNewActivities(
   )).map(({ id }) => id));
 
   byId = mergeActivitiesByIdPreservingStatusProgress(byId, newActivities);
+  idsByTokenId = moveRouteRowsBetweenTokens(activities, byId, newActivities);
 
   // Activities from different blockchains arrive separately, which causes the order to be disrupted. A listed
   // activity is merged into the histories it is in as well: its place there may have changed with it.
@@ -241,7 +262,11 @@ export function addNewActivities(
 
   const enteredIdsByTokenId: Record<string, string[]> = {};
   for (const [tokenId, ids] of Object.entries(newIdsByTokenId)) {
-    const enteredIds = ids.filter((id) => !listedIds.has(id) || getIsInTokenHistory(idsByTokenId, id, tokenId));
+    // A route starts long before it reaches the tokens it passes through, so it is no new activity of theirs: it has
+    // entered their histories above, where they are loaded as far
+    const enteredIds = ids.filter((id) => getIsInTokenHistory(idsByTokenId, id, tokenId) || (
+      !listedIds.has(id) && !getIsRoutePassingBy(byId[id], tokenId)
+    ));
     if (enteredIds.length) enteredIdsByTokenId[tokenId] = enteredIds;
   }
   idsByTokenId = mergeIdsByTokenId(idsByTokenId, enteredIdsByTokenId, byId);
@@ -296,6 +321,7 @@ export function addPastActivities(
   } = activities || {};
 
   byId = mergeActivitiesByIdPreservingStatusProgress(byId, pastActivities);
+  idsByTokenId = moveRouteRowsBetweenTokens(activities, byId, pastActivities);
 
   if (tokenId) {
     idsByTokenId = mergeIdsByTokenId(idsByTokenId, { [tokenId]: extractKey(pastActivities, 'id') }, byId);
@@ -440,10 +466,16 @@ function groupPendingActivityIdsByChain(byId: Record<string, ApiActivity>, ids: 
  * Whether the activity stays in the presentation, local and pending indexes. A hidden one does not, except the
  * transfer a perps row hides: the lists hold it beside the row, and show whichever the wallet has a screen for
  * (`getIsActivityHiddenFromList`). The transfer the SDK predicted stays among the local ones the same way, so
- * that it is given back when its operation stops short and replaced when the chain reports the transfer.
+ * that it is given back when its operation stops short and replaced when the chain reports the transfer. So does the
+ * local row of a hop hidden under its route, which claims what the chain reports of the hop until the backend's row does.
  */
 function getIsIndexed(activity: ApiActivity) {
-  return activity.shouldHide !== true || getIsHiddenUnderFutures(activity);
+  return activity.shouldHide !== true || getIsHiddenUnderFutures(activity) || getIsLocalRouteHop(activity);
+}
+
+function getIsLocalRouteHop(activity: ApiActivity) {
+  return activity.kind === 'swap' && getIsTxIdLocal(activity.id)
+    && Boolean(activity.routeSwapId) && !activity.isReplaced;
 }
 
 function buildActivityIdsByTokenId(activities: readonly ApiActivity[]) {
@@ -469,7 +501,77 @@ function mergeActivitiesByIdPreservingStatusProgress(
     nextById[activity.id] = preserveActivityStatusProgress(existing, activity);
   }
 
+  // A page read before a route stopped may come after the stop, and names the row its hops were hidden under. Nothing
+  // reads a hop again once its route has stopped, so the route the store holds decides
+  for (const { id } of incomingActivities) {
+    const hop = nextById[id];
+    if (hop?.kind !== 'swap' || !hop.routeSwapId) continue;
+
+    const carrier = nextById[buildBackendSwapId(hop.routeSwapId)] ?? nextById[buildLocalTxId(hop.routeSwapId)];
+    if (carrier?.kind === 'swap' && carrier.route?.state === 'stopped') nextById[id] = showHopOfStoppedRoute(hop);
+  }
+
   return nextById;
+}
+
+/**
+ * A row that shows a route is in the history of every token the route passes through, and in those of its own two alone
+ * once the route stopped. So a stored row whose route came or ended leaves the histories it is no part of anymore, and
+ * enters the others where they are loaded as far as the row. A history loaded while the route ran may lack it as well:
+ * the page of a token ends at its newest activity, before the route reached the token. A row the store did not hold
+ * enters the histories of the tokens it passes through by the same rule, and those of its own two as any activity does.
+ */
+function moveRouteRowsBetweenTokens(
+  activities: AccountState['activities'],
+  nextById: Record<string, ApiActivity>,
+  incomingActivities: readonly ApiActivity[],
+) {
+  if (!activities?.idsByTokenId) return undefined;
+
+  const { byId, isHistoryEndReachedByTokenId } = activities;
+  let idsByTokenId: Record<string, string[]> = activities.idsByTokenId;
+
+  for (const { id } of incomingActivities) {
+    const previous: ApiActivity | undefined = byId?.[id];
+    const next = nextById[id];
+    if (next.kind !== 'swap' || (previous && previous.kind !== 'swap') || !(previous?.route || next.route)) continue;
+
+    const previousTokenIds = previous ? getActivityTokenIds(previous) : [];
+    const nextTokenIds = getActivityTokenIds(next).filter((tokenId) => previous || getIsPassedByRoute(next, tokenId));
+
+    for (const tokenId of previousTokenIds) {
+      if (nextTokenIds.includes(tokenId) || !getIsInTokenHistory(idsByTokenId, id, tokenId)) continue;
+
+      const { [tokenId]: ids, ...others } = idsByTokenId;
+      const leftIds = ids.filter((tokenActivityId) => tokenActivityId !== id);
+      // A history left empty is loaded anew, unless it is known to be the whole of it
+      idsByTokenId = leftIds.length || isHistoryEndReachedByTokenId?.[tokenId]
+        ? { ...others, [tokenId]: leftIds }
+        : others;
+    }
+
+    if (!getIsIndexed(next)) continue;
+
+    for (const tokenId of nextTokenIds) {
+      const isEndReached = isHistoryEndReachedByTokenId?.[tokenId];
+      // An empty history leaves no list behind, and nothing loads it anew once it is known to be the whole of it
+      const ids: string[] | undefined = idsByTokenId[tokenId] ?? (isEndReached ? [] : undefined);
+      if (!ids || ids.includes(id)) continue;
+
+      const loadedFrom = isEndReached
+        ? -Infinity
+        : getActivityContinuationTimestamp(ids, (tokenActivityId) => nextById[tokenActivityId]) ?? Infinity;
+      if (next.timestamp < loadedFrom) continue;
+
+      idsByTokenId = { ...idsByTokenId, [tokenId]: mergeSortedActivityIds(nextById, ids, [id]) };
+    }
+  }
+
+  return idsByTokenId;
+}
+
+function getIsRoutePassingBy(activity: ApiActivity, tokenId: string) {
+  return activity.kind === 'swap' && getIsPassedByRoute(activity, tokenId);
 }
 
 function shouldPreserveApproval(existing: ApiActivity | undefined, incoming: ApiActivity) {
@@ -602,6 +704,51 @@ export function removeFuturesActivities(global: GlobalState) {
   return global;
 }
 
+/**
+ * Settles on the local rows of the routes what no row of the backend comes to tell, because the swap was never sent or
+ * its hash was never reported: a route that stopped, a first hop that another swap took over, and a hop to show again.
+ */
+export function settleLocalSwapRoutes(global: GlobalState, accountId: string) {
+  const { operations, activities } = selectAccountState(global, accountId) ?? {};
+  const swaps = Object.values(activities?.byId ?? {}).filter((activity) => activity.kind === 'swap');
+  const localSwaps = swaps.filter(({ id }) => getIsTxIdLocal(id));
+  if (!localSwaps.length) return global;
+
+  const stoppedIds = new Set(operations?.flatMap((operation) => (
+    operation.kind === 'swapRoute' && (isOperationStopped(operation) || operation.state === 'cancelled')
+      ? [operation.id]
+      : []
+  )));
+
+  const upsert = localSwaps.flatMap((swap): ApiSwapActivity[] => {
+    const { route, routeSwapId, status, extra } = swap;
+
+    if (route?.state === 'running') {
+      const isTakenOver = swaps.some((other) => (
+        other.route?.operationId === route.operationId && getSwapNumber(other) > getSwapNumber(swap)
+      ));
+      if (isTakenOver) return [{ ...swap, route: undefined, isReplaced: true, shouldHide: true }];
+
+      return stoppedIds.has(route.operationId) ? [{ ...swap, route: { ...route, state: 'stopped' } }] : [];
+    }
+
+    const hopRoute = routeSwapId ? selectSwapByBackendId(activities!, routeSwapId)?.route : undefined;
+    if (!hopRoute || !(hopRoute.state === 'stopped' || stoppedIds.has(hopRoute.operationId))) return [];
+
+    // The hop has an outcome to tell: its send failed, or the chain shows it was sent, with the actions hidden under it
+    return status === 'failed' || extra?.reconciliation?.hiddenSourceActionIds.length
+      ? [{ ...swap, routeSwapId: undefined, shouldHide: undefined }]
+      : [];
+  });
+
+  return upsert.length ? applyActivitiesPatch(global, accountId, { upsert, removeIds: [] }) : global;
+}
+
+/** The backend numbers the swaps in the order they are made */
+function getSwapNumber({ id }: ApiSwapActivity) {
+  return Number(parseTxId(id).hash);
+}
+
 /** Applies an SDK reconciliation patch verbatim and mirrors its explicit visibility in presentation indexes. */
 export function applyActivitiesPatch(
   global: GlobalState,
@@ -612,7 +759,10 @@ export function applyActivitiesPatch(
   const storedById = selectAccountState(global, accountId)?.activities?.byId ?? {};
   const upsert = patch.upsert.map((activity) => {
     const stored = storedById[activity.id];
-    return stored && isEarlierViewOfSettledSwap(stored, activity) ? stored : activity;
+    if (stored?.kind !== 'swap' || activity.kind !== 'swap') return activity;
+
+    const swap = keepNewerRoute(activity, stored);
+    return isEarlierViewOfSettledSwap(stored, swap) ? keepSettledSwap(stored, swap) : swap;
   });
 
   const visibleUpserts = upsert.filter(getIsIndexed);
@@ -969,7 +1119,7 @@ function buildMainActivityIds(
     -Infinity,
     ...loadedIdLists
       .filter(([chain, ids]) => mainHistoryHasMoreByChain[chain] === true && ids.length)
-      .map(([, ids]) => byId[ids[ids.length - 1]]?.timestamp ?? -Infinity),
+      .map(([, ids]) => getOldestLoadedTimestamp(byId, ids)),
   );
 
   const idLists = loadedIdLists.map(([chain, chainIds]) => {
@@ -978,6 +1128,21 @@ function buildMainActivityIds(
   });
 
   return mergeSortedActivityIds(byId, ...idLists);
+}
+
+/**
+ * How far the ids reach. The row of a route comes with any of its hops and stands at the start of the route, which may be
+ * long before the page of the hop.
+ */
+function getOldestLoadedTimestamp(byId: Record<string, ApiActivity>, ids: readonly string[]) {
+  for (let i = ids.length - 1; i >= 0; i--) {
+    const activity = byId[ids[i]];
+    if (activity?.kind === 'swap' && getShownRoute(activity)) continue;
+    return activity?.timestamp ?? -Infinity;
+  }
+
+  // Nothing but routes tells no end of the page. The history is loaded as far as the oldest of them at the least
+  return byId[ids[ids.length - 1]]?.timestamp ?? -Infinity;
 }
 
 function getIsInTokenHistory(idsByTokenId: Record<string, string[]> | undefined, id: string, tokenId: string) {

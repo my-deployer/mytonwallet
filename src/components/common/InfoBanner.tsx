@@ -22,6 +22,8 @@ interface OwnProps {
     };
   };
   isPlainText?: boolean;
+  /** Tells a screen reader of a wait that may be too short to show */
+  isBusy?: boolean;
   isLoading?: boolean;
   isSensitiveDataHidden?: boolean;
   className?: string;
@@ -40,6 +42,7 @@ function InfoBanner({
   ref,
   banner,
   isPlainText,
+  isBusy,
   isLoading,
   isSensitiveDataHidden,
   className,
@@ -66,7 +69,7 @@ function InfoBanner({
     <div
       ref={ref}
       className={buildClassName(styles.root, !isLoading && styles.rootActive, className)}
-      aria-busy={isLoading || undefined}
+      aria-busy={isBusy || isLoading || undefined}
       data-testid={testId}
       onClick={!isLoading ? handleActionClick : undefined}
     >

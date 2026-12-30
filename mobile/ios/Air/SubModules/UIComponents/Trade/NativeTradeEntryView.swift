@@ -80,7 +80,7 @@ open class NativeTradeEntryView: UIView {
 
     /// Places the frame for `layout` and returns the amount field's frame in the card.
     @discardableResult
-    public func layoutEntry(_ layout: NativeTradeLayout, amountTrailingInset: CGFloat = 0, conversionTrailingInset: CGFloat = 0) -> CGRect {
+    public func layoutEntry(_ layout: NativeTradeLayout, amountTrailingInset: CGFloat = 0) -> CGRect {
         let width = bounds.width
         TradeMotion.place(scrollView, in: layout.scroll)
         // The card's top runs under the navigation bar. It lies in the top inset, so UIKit takes the card at rest for
@@ -106,7 +106,7 @@ open class NativeTradeEntryView: UIView {
         let fieldHeight = amountField.fittingHeight(forWidth: amountWidth)
         let top = layout.amountTop + max(0, (layout.maximumAmountHeight - fieldHeight) / 2)
         let amountFrame = CGRect(x: 24, y: top + 26, width: amountWidth, height: fieldHeight)
-        placeInCard(conversion, CGRect(x: 24, y: top, width: min(max(0, width - 48 - conversionTrailingInset), conversion.intrinsicContentSize.width), height: 26))
+        placeInCard(conversion, CGRect(x: 24, y: top, width: min(max(0, width - 48), conversion.intrinsicContentSize.width), height: 26))
         placeInCard(amountField, amountFrame)
         return amountFrame
     }

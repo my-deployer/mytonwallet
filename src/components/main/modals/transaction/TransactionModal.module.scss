@@ -17,6 +17,58 @@
   }
 }
 
+// The header and the tabs of a route stay in place, and each tab scrolls by itself
+.routeContent,
+.routeTransition {
+  overflow: hidden;
+}
+
+.routeTransition {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.routeSlide {
+  overflow-y: auto;
+  padding-top: 0.5rem;
+}
+
+// How the step of the tab goes while its route runs, as the dot of the step has it in the list of steps
+.stepTab {
+  align-items: center;
+
+  &::after {
+    content: '';
+
+    flex-shrink: 0;
+
+    width: 0.375rem;
+    height: 0.375rem;
+    margin-inline-start: -0.375rem;
+    margin-inline-end: 0.75rem;
+    border-radius: 50%;
+
+    background-color: var(--color-accent);
+  }
+
+  &_pending::after {
+    background-color: var(--color-gray-4);
+  }
+
+  &_active::after {
+    box-shadow: 0 0 0 0.1875rem var(--color-accent-10o);
+  }
+
+  &_needsAction::after {
+    box-sizing: border-box;
+    width: 0.5rem;
+    height: 0.5rem;
+    border: 0.125rem solid var(--color-accent);
+
+    background-color: transparent;
+  }
+}
+
 .heroAmount,
 .reserveKeyArticleLink {
   margin-top: 0.5rem;

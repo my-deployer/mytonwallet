@@ -416,9 +416,11 @@ Minimum Received: Minimo ricevuto
 Slippage: Slippage
 $swap_from_to: Scambia %from% %icon% %to%
 The exchange rate is below market value!: Il tasso di cambio è inferiore del %value% rispetto al valore di mercato!
+The exchange rate is above market value!: Il tasso di cambio è superiore del %value% rispetto al valore di mercato!
 Invalid Pair: Scambio non disponibile
 Unsupported Pair: Coppia non supportata
 We do not recommend to perform an exchange, try to specify a lower amount.: Si sconsiglia di eseguire lo scambio, prova a specificare un importo inferiore.
+The price of one of the tokens may be wrong. Make sure that both tokens are genuine.: Il prezzo di uno dei token potrebbe essere errato. Assicurati che entrambi i token siano autentici.
 $swap_minimum_received_tooltip1: Questo è l'importo minimo di nuovi token che riceverai da questo scambio, considerando le condizioni di mercato attuali, la tolleranza di slippage e il potenziale impatto sul prezzo.
 $swap_minimum_received_tooltip2: È un minimo previsto, ma se le condizioni cambiano notevolmente durante l'elaborazione dello scambio, l'importo finale potrebbe essere inferiore.
 $swap_price_impact_tooltip1: Mostra di quanto la tua operazione potrebbe modificare il prezzo del token.
@@ -2929,6 +2931,7 @@ Open Saved Wallets: Apri wallet salvati
 $agent_snow_start: "Che nevichi"
 $agent_snow_stop: "Ferma la neve"
 $swap_safety_check_failed: "Lo scambio è stato bloccato per motivi di sicurezza. Non è stato inviato nulla."
+$domain_other_chain_address_warning: "%domain% non ha un indirizzo su %chain%, quindi viene usato il suo indirizzo %address_chain%. Assicurati che il destinatario possa accedervi su questa rete."
 $year_recap_banner_title: "Il tuo %year% in sintesi"
 $year_recap_banner_text: "Scambi, trasferimenti, staking e altro."
 $year_recap_banner_button: "Guarda"
@@ -2992,3 +2995,6 @@ $wallet_selection_unavailable: "Non è stato possibile determinare quale wallet 
 "$perps_risk_disclosure_consent": "Continuando, accetti questi rischi e i nostri %terms% e confermi di non essere una persona statunitense e di non trovarti negli Stati Uniti o in un'altra regione soggetta a restrizioni."
 "$perps_risk_disclosure_terms": "Termini\u00A0di\u00A0utilizzo"
 Agree and Continue: Accetta e continua
+Step %number%: Passaggio %number%
+Starts after step %number%: Inizia dopo il passaggio %number%
+$swap_route_step_note: "Gli importi esatti, la commissione e i link alle transazioni appariranno quando inizierà il passaggio."

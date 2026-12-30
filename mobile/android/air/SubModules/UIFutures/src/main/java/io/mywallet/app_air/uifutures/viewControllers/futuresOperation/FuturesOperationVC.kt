@@ -462,6 +462,8 @@ class FuturesOperationVC(
             (receipt.event as? FuturesReceipt.Event.BalanceWithdrawal)?.let {
                 return Summary.Withdrawal(it.withdrawal.receiveAmount)
             }
+            // The margin moved, as its long operation records it, rather than what the position holds
+            val isMarginChange = receipt.event is FuturesReceipt.Event.MarginChange
             return Summary.Position(
                 asset,
                 receipt.side,
@@ -472,8 +474,8 @@ class FuturesOperationVC(
                 } else {
                     receipt.side.title
                 },
-                receipt.summaryAmount,
-                previousAmount = receipt.summaryPreviousMargin,
+                if (isMarginChange) receipt.paymentAmount else receipt.summaryAmount,
+                previousAmount = receipt.summaryPreviousMargin.takeUnless { isMarginChange },
                 showsSign = receipt.showsPlus,
                 tone = receipt.summaryTone
             )

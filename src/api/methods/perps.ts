@@ -222,6 +222,8 @@ export type PerpsExecutionHooks = {
     updateLeverage?: ApiPerpsExchangeActionPayload;
     updateIsolatedMargin?: ApiPerpsExchangeActionPayload;
   }) => void;
+  /** When the review the user confirmed expires. Nothing of a swap deposit is signed past it */
+  reviewExpiresAt?: number;
   /** Runs once the build of a swap deposit is checked, before anything is signed. A rejection signs nothing */
   beforeSigning?: () => Promise<void>;
   onSubmitting?: () => void;
@@ -1618,12 +1620,19 @@ async function completeSwapDeposit(
   const depositAmount = deposit.minAmountOut ?? deposit.amountOut;
   // The exchange waits for `depositAmount` before it places the order, so 1Click has to guarantee that much as well
   const guaranteed = Big(depositAmount).gt(minCredit) ? depositAmount : minCredit;
-  const expiresAt = await checkSwapDepositAddress(accountId, build.address, origin, deposit, guaranteed);
+  const expiresAt = Math.min(
+    await checkSwapDepositAddress(accountId, build.address, origin, deposit, guaranteed),
+    hooks.reviewExpiresAt ?? Infinity,
+  );
+  // The request to 1Click may have outlasted the review
+  if (!(expiresAt > Date.now())) throw new Error('PerpsQuoteExpired');
   await hooks.beforeSigning?.();
 
   const signer = await wallet.unlock(enclaveToken);
 
   if ('error' in signer) return signer;
+  // The hook and the unlock take time as well
+  if (!(expiresAt > Date.now())) throw new Error('PerpsQuoteExpired');
 
   const signed = await signPerpsBuild(signer, build, expectedIsolatedMarginNtli !== undefined ? {
     action: false,

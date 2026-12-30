@@ -192,9 +192,9 @@ describe('buildPositionChartAnnotations', () => {
 
     expect(markers).toHaveLength(3);
     expect(markers).toEqual(expect.arrayContaining([
-      { key: 'opened', time: 5, price: 94000, icon: 'icon-trend-up', tone: 'positive' },
-      { key: 'reduced', time: 7, price: 97000, icon: 'icon-trend-down', tone: 'negative' },
-      { key: 'newest', time: 9, price: 96000, icon: 'icon-trend-up', tone: 'positive' },
+      { key: 'opened', time: 5, price: 94000, tone: 'positive' },
+      { key: 'reduced', time: 7, price: 97000, tone: 'negative' },
+      { key: 'newest', time: 9, price: 96000, tone: 'positive' },
     ]));
   });
 
@@ -214,8 +214,8 @@ describe('buildPositionChartAnnotations', () => {
     ];
 
     expect(buildPositionChartAnnotations(lang, fills, shortPosition).markers).toEqual(expect.arrayContaining([
-      { key: 'opened', time: 5, price: 95000, icon: 'icon-trend-down', tone: 'negative' },
-      { key: 'reduced', time: 9, price: 93000, icon: 'icon-trend-up', tone: 'positive' },
+      { key: 'opened', time: 5, price: 95000, tone: 'negative' },
+      { key: 'reduced', time: 9, price: 93000, tone: 'positive' },
     ]));
   });
 
@@ -231,7 +231,7 @@ describe('buildPositionChartAnnotations', () => {
     ];
 
     expect(buildPositionChartAnnotations(lang, fills, openPosition).markers).toContainEqual(
-      { key: 'liquidated', time: 9, price: 87000, icon: 'icon-exclamation', tone: 'negative' },
+      { key: 'liquidated', time: 9, price: 87000, tone: 'negative' },
     );
   });
 

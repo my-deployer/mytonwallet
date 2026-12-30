@@ -11,7 +11,6 @@ final class TokenTradeView: NativeTradeEntryView {
         didSet { if hasTopNavigationBar != oldValue { setNeedsLayout() } }
     }
     var methodButton: TokenTradeMethodButton { method }
-    private let network = UILabel()
     private let fee = TokenTradeFeeButton(frame: .zero)
     private let impact = TokenTradeNoticeView(frame: .zero)
     private let hint = TokenTradeNoticeView(frame: .zero)
@@ -30,10 +29,7 @@ final class TokenTradeView: NativeTradeEntryView {
         super.init(method: TokenTradeMethodButton(isBuying: model.isBuying),
                    controls: TokenTradeInputControls(model: model, continueAction: continueAction),
                    keypadAccessibilityPrefix: "token_trade")
-        [network, feePresence, impactPresence, hintPresence].forEach { amountCard.addSubview($0) }
-        network.font = WTypography.uiFont(.supportingEmphasized)
-        network.textColor = .air.secondaryLabel
-        network.accessibilityIdentifier = "token_trade_network"
+        [feePresence, impactPresence, hintPresence].forEach { amountCard.addSubview($0) }
         amountField.onChange = { [weak model] in model?.userEditedInput($0) }
         conversion.addAction(UIAction { [weak model] _ in model?.toggleUnit() }, for: .touchUpInside)
         method.addAction(UIAction { _ in selectMethod() }, for: .touchUpInside)
@@ -65,7 +61,8 @@ final class TokenTradeView: NativeTradeEntryView {
             : model.displayedTokenAmount.formatted(.none, maxDecimals: 2, roundHalfUp: false)
         conversion.update(text: conversionText, isTokenAmount: isTokenAmount, isStale: model.isConversionAmountStale,
                           isEnabled: model.price > 0, animated: animated)
-        network.text = model.token.chain.isSupported ? model.token.chain.title : nil
+        conversion.accessibilityLabel = [lang("Switch Amount Currency"), model.symbolWithNetwork].compactMap { $0 }.joined(separator: ", ")
+
         method.update(token: model.paymentToken, currency: model.cardCurrency, amountText: model.methodAmountText,
                       symbolText: model.methodSymbol, isStale: model.isMethodAmountStale, animated: animated)
         let sellingToken = model.swap.input.sellingToken
@@ -78,7 +75,7 @@ final class TokenTradeView: NativeTradeEntryView {
         let impactValue = model.displayImpactWarning
         hasImpact = impactValue != nil
         if let impactValue {
-            impact.update(.init(title: SwapWarning.title(impact: impactValue), message: SwapWarning.message, isWarning: true), animated: animated)
+            impact.update(.init(title: SwapWarning.title(impactValue), message: SwapWarning.message(impactValue), isWarning: true), animated: animated)
         }
         impactPresence.setContentVisible(hasImpact, animated: animated)
         let hintValue = model.hint
@@ -133,9 +130,8 @@ final class TokenTradeView: NativeTradeEntryView {
         let layout = TokenTradeLayout(size: bounds.size, bottomSafeArea: safeAreaInsets.bottom,
                                      navigationBarSpace: hasTopNavigationBar ? 64 : 0,
                                      feeHeight: feeHeight, impactHeight: impactHeight, hintHeight: hintHeight)
-        let networkSize = network.intrinsicContentSize
-        let amountFrame = layoutEntry(layout, conversionTrailingInset: networkSize.width + 8)
-        placeInCard(network, CGRect(x: conversion.bounds.width + 32, y: amountFrame.minY - 26, width: ceil(networkSize.width), height: 26))
+        layoutEntry(layout)
+
         var y = layout.footerTop
         if hasFee {
             TokenTradeMotion.place(feePresence, in: CGRect(x: 24, y: y, width: max(0, bounds.width - 48), height: feeHeight))
@@ -177,7 +173,7 @@ final class TokenTradeInputControls: UIView {
         let animated = rendered && window != nil && TradeMotion.enabled
         controls.update(configuration: model.buttonConfiguration,
             tintColor: UIColor(hex: model.isBuying ? "#34C759" : "#FF383C"),
-            showsContinue: model.hasAmount || (model.cardCurrency != nil && model.isBuying),
+            showsContinue: model.showsContinue,
             fractionsEnabled: (model.maximumTokenAmount?.amount ?? 0) > 0, animated: animated,
             onRender: { [weak model] in model?.swap.quoteDiagnostics.rendered($0, button: $1, renderedTitle: $2) })
         rendered = true

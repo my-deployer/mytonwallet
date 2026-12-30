@@ -5,6 +5,7 @@ import { removeExtraClass, toggleExtraClass } from '../../lib/teact/teact-dom';
 import { getActions, withGlobal } from '../../global';
 
 import type { ApiSite, ApiSiteCategory } from '../../api/types';
+import type { AnimationLevel } from '../../global/types';
 
 import { ANIMATED_STICKER_BIG_SIZE_PX, IS_TELEGRAM_APP } from '../../config';
 import { requestMutation } from '../../lib/fasterdom/fasterdom';
@@ -58,6 +59,7 @@ interface StateProps {
   sites?: ApiSite[];
   featuredTitle?: string;
   currentSiteCategoryId?: number;
+  animationLevel: AnimationLevel;
 }
 
 const enum SLIDES {
@@ -76,6 +78,7 @@ function Explore({
   sites: originalSites,
   featuredTitle,
   currentSiteCategoryId,
+  animationLevel,
 }: OwnProps & StateProps) {
   const {
     loadExploreSites,
@@ -130,8 +133,13 @@ function Explore({
   const featuredCount = featuredSites.length + (yearRecapPictureUrl ? 1 : 0);
 
   const {
-    isOpening: isYearRecapOpening, isOpen: isYearRecapOpen, openStories: openYearRecap, renderStories,
-  } = useYearRecapStories(accountId, yearRecapCardRef);
+    isOpening: isYearRecapOpening,
+    isLongOpening: isYearRecapLongOpening,
+    isOpen: isYearRecapOpen,
+    prepareStories: prepareYearRecap,
+    openStories: openYearRecap,
+    renderStories,
+  } = useYearRecapStories(accountId, animationLevel, yearRecapCardRef);
 
   useEffect(() => {
     if (!IS_TOUCH_ENV || !originalSites?.length) {
@@ -151,6 +159,11 @@ function Explore({
       },
     });
   }, [disableSwipeToClose, enableSwipeToClose, originalSites?.length, prevSiteCategoryIdRef]);
+
+  const isYearRecapShown = isActive && Boolean(yearRecapPictureUrl);
+  useEffect(() => (
+    isYearRecapShown ? prepareYearRecap() : undefined
+  ), [accountId, isYearRecapShown, prepareYearRecap]);
 
   useAutoScroll({
     containerRef: featuredContainerRef,
@@ -201,7 +214,8 @@ function Explore({
               ref={yearRecapCardRef}
               year={yearRecapYear!}
               pictureUrl={yearRecapPictureUrl}
-              isLoading={isYearRecapOpening}
+              isOpening={isYearRecapOpening}
+              isLongOpening={isYearRecapLongOpening}
               className={styles.featuredItem}
               onClick={handleYearRecapClick}
             />
@@ -313,5 +327,6 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     categories,
     featuredTitle,
     currentSiteCategoryId,
+    animationLevel: global.settings.animationLevel,
   };
 })(Explore));

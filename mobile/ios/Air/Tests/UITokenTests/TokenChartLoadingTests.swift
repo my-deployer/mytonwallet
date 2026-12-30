@@ -522,6 +522,26 @@ struct TokenChartLoadingTests {
         #expect(fixture.emptyLabel.isHidden == false)
     }
 
+    @Test
+    func `the popup of a mark lies over the rest of the card while the mark is selected`() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.close() }
+        fixture.configure([[1, 1], [2, 2]])
+        let popup = try #require(fixture.view.subviews.last as? TokenChartMarkPopup)
+        #expect(!popup.isShown)
+
+        let details = CompactLineChartMarkerDetails(timestamp: 2, title: "Received", value: "+1 USD₮", valueColor: .label)
+        try fixture.graph().markerSelectionDidChange?(CompactLineChartMarkerSelection(
+            details: [details], frame: CGRect(x: 180, y: 40, width: 26, height: 26)
+        ))
+        #expect(popup.isShown)
+        #expect(fixture.view.subviews.last === popup)
+        #expect(fixture.view.bounds.contains(popup.frame))
+
+        try fixture.graph().markerSelectionDidChange?(nil)
+        #expect(!popup.isShown)
+    }
+
     @MainActor
     private final class Fixture {
         let view: TokenExpandableChartView

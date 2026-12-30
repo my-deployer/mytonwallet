@@ -1,3 +1,4 @@
+import type { Transaction } from 'ethers';
 import { getAddress, getBytes, toUtf8Bytes } from 'ethers';
 
 import type { UnifiedSignDataPayload } from '../../../dappProtocols';
@@ -61,6 +62,14 @@ export function isOwnTypedDataDomain(domain: Record<string, unknown> | undefined
   const address = parseAddress(verifyingContract);
 
   return address === undefined || address === parseAddress(signerAddress);
+}
+
+/**
+ * An account with an EIP-7702 delegate runs a call from itself without checking a signature, a change of its owner
+ * included. The delegation can also come with the same transaction, so the current one does not matter.
+ */
+export function isOwnAccountCall(tx: Transaction, signerAddress: string): boolean {
+  return tx.data !== '0x' && parseAddress(tx.to) === parseAddress(signerAddress);
 }
 
 /** Whether a signature over `payload` is also an authorization of the signer's own EIP-7702 smart account. */

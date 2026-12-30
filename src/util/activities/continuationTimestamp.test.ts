@@ -1,5 +1,6 @@
 import type { ApiActivity, ApiTransactionActivity } from '../../api/types';
 
+import { makeRouteRow } from '../../../tests/helpers/swapRouteFixtures';
 import { getActivityContinuationTimestamp } from './index';
 
 function makeActivity(
@@ -44,6 +45,15 @@ describe('getActivityContinuationTimestamp', () => {
     ];
 
     expect(getActivityContinuationTimestamp(activities, (activity) => activity)).toBe(100);
+  });
+
+  it('does not continue from the row of a swap route, which a later hop may bring from long before the page', () => {
+    const route = makeRouteRow({ timestamp: 100 });
+    const swaps: ApiActivity[] = [makeActivity('a:backend-swap', 1000), makeActivity('b:backend-swap', 900), route];
+
+    expect(getActivityContinuationTimestamp(swaps, (activity) => activity)).toBe(900);
+    // A page of nothing but routes still names where it goes on
+    expect(getActivityContinuationTimestamp([route], (activity) => activity)).toBe(100);
   });
 
   it('has no answer for an empty slice', () => {

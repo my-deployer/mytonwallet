@@ -12,6 +12,7 @@ import type { SearchAutocomplete, SearchResult, SearchSection } from './types';
 import { requestForcedReflow } from '../../lib/fasterdom/fasterdom';
 import { getIsAgentV2SupportEntryVisible } from '../../global/agentV2/uiCapabilities';
 import {
+  selectAccountPerpsEquity,
   selectCanReadPerps,
   selectCurrentAccount,
   selectCurrentAccountId,
@@ -96,6 +97,7 @@ interface StateProps extends SearchData {
   areTokensWithNoCostHidden?: boolean;
   currencyRates: ApiCurrencyRates;
   stakingDefault: ApiStakingState;
+  currentAccountPerpsEquity?: string;
 }
 
 // The rows are the options of the list. A section that switches its list cross-fades it, and the outgoing list stays
@@ -128,6 +130,7 @@ function SearchPanel({
   areTokensWithNoCostHidden,
   currencyRates,
   stakingDefault,
+  currentAccountPerpsEquity,
   onLoadingChange,
   onAutocompleteChange,
   onSelectedResultIdChange,
@@ -227,6 +230,8 @@ function SearchPanel({
     baseCurrency,
     currencyRates,
     stakingDefault,
+    currentAccountId,
+    currentAccountPerpsEquity,
   });
 
   // The search waits under the opened screen, and comes back when that screen closes soon. A result may open in
@@ -542,5 +547,6 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     areTokensWithNoCostHidden: settings.areTokensWithNoCostHidden,
     currencyRates: global.currencyRates,
     stakingDefault: global.stakingDefault,
+    currentAccountPerpsEquity: currentAccountId ? selectAccountPerpsEquity(global, currentAccountId) : undefined,
   };
 })(SearchPanel));

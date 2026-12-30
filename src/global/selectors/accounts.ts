@@ -138,6 +138,19 @@ export function selectIsContentListOpen(global: GlobalState): boolean {
   return tab === ContentTab.Assets || tab === ContentTab.Activity || tab === ContentTab.Nft;
 }
 
+/**
+ * The wallet's overview shows, with no list of assets, activity or collectibles, no collection and no selection of
+ * collectibles over it in portrait or in its place in landscape
+ */
+export function selectIsWalletOverviewShown(global: GlobalState) {
+  const { activeContentTab, nfts } = selectCurrentAccountState(global) ?? {};
+
+  // A newly created wallet has no tab yet
+  return (activeContentTab === undefined || activeContentTab === ContentTab.Overview)
+    && !nfts?.currentCollection
+    && !nfts?.selectedNfts?.length;
+}
+
 /** The wallet tab shown in portrait */
 export function selectShownContentTab(global: GlobalState) {
   const { activeContentTab, activityReturnContentTab, currentTokenId } = selectCurrentAccountState(global) ?? {};

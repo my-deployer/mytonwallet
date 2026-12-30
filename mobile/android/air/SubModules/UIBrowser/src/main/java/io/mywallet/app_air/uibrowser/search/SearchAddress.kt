@@ -33,9 +33,10 @@ internal class SearchAddress private constructor(
                 )
             }
 
-            val domainChains = supportedChains.filter { it.isValidDNS(text) }
-            if (domainChains.isEmpty()) return null
-            return SearchAddress(text.lowercase(), domainChains, isDomain = true)
+            val domain = text.lowercase()
+            // The chains of one naming service share its domains, so the first of them is enough to find the wallet
+            val domainChain = supportedChains.firstOrNull { it.isValidDNS(domain) } ?: return null
+            return SearchAddress(domain, listOf(domainChain), isDomain = true)
         }
     }
 }

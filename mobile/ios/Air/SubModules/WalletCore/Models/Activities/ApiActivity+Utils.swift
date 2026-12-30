@@ -371,7 +371,11 @@ public extension ApiActivity {
             
             let isOutgoingBouncedSpam = type == .bounced && !transaction.isIncoming
             let isMint = type == .mint
-            if type != nil && !isOutgoingBouncedSpam && !isMint {
+            // A burn with no recipient takes the tokens at the wallet's own account, which a delegate of the token can
+            // do without the wallet, as spam tokens do, so the wallet's own tiny burns of that kind hide too. A send to
+            // the burn address keeps its recipient.
+            let isBurnWithoutRecipient = type == .burn && transaction.toAddress?.nilIfEmpty == nil
+            if type != nil && !isOutgoingBouncedSpam && !isMint && !isBurnWithoutRecipient {
                 return false
             }
 

@@ -2,7 +2,7 @@ import { getUiAddon } from '../../../addons';
 import { getNewlyCompletedIds, OPERATION_RECENT_COMPLETION_MS } from '../../helpers/operationState';
 import { followPerpsWithdrawalStop } from '../../helpers/perpsFeedback';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
-import { updateAccountState } from '../../reducers';
+import { settleLocalSwapRoutes, updateAccountState } from '../../reducers';
 import { selectAccountState } from '../../selectors';
 
 addActionHandler('apiUpdate', (global, actions, update) => {
@@ -15,6 +15,7 @@ addActionHandler('apiUpdate', (global, actions, update) => {
   const justCompletedIds = getNewlyCompletedIds(previous, update.operations);
 
   global = updateAccountState(global, update.accountId, { operations: update.operations });
+  global = settleLocalSwapRoutes(global, update.accountId);
   global = getUiAddon()?.onOperationsUpdate?.(global, update.accountId, previous, update.operations) ?? global;
   if (justCompletedIds.length) {
     getUiAddon()?.onOperationsComplete?.(

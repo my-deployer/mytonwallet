@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import type { ApiOperationView, ApiSwapRouteOperation, ApiSwapRouteQuote, ApiUpdate } from '../types';
 
+import { Big } from '../../lib/big.js';
 import { fetchWithTimeout } from '../../util/fetch';
 import chains from '../chains';
 import { fetchStoredAccount } from '../common/accounts';
@@ -10,7 +11,8 @@ import * as longOperations from '../common/longOperations';
 import { ApiServerError } from '../errors';
 import { destroyOperations, initOperations, operationsResume } from './operations';
 import {
-  prepareDexSendPath, swapBuildTransfer, swapCexCreateTransaction, swapCexSubmit, swapEstimate, swapSubmit,
+  prepareDexSendPath, swapBuildTransfer, swapCexCreateTransaction, swapCexFailUnpaid, swapCexSubmit, swapEstimate,
+  swapSubmit,
 } from './swap';
 import { getHopBound, swapRouteEstimate, swapRouteStart } from './swapRoutes';
 import { checkTransactionDraft } from './transfer';
@@ -22,6 +24,7 @@ jest.mock('./swap', () => ({
   })),
   swapBuildTransfer: jest.fn(),
   swapCexCreateTransaction: jest.fn(),
+  swapCexFailUnpaid: jest.fn(),
   swapCexSubmit: jest.fn(),
   swapEstimate: jest.fn(),
   swapSubmit: jest.fn(),
@@ -85,7 +88,7 @@ const quote: ApiSwapRouteQuote = {
   expiresAt: NOW + 120_000,
   fromAmount: '100',
   toAmount: '97.5',
-  toMinAmount: '94',
+  toMinAmount: '96.525',
   impact: 0.2,
   networkFeeByChain: { ton: '0.3' },
   gasReserves: { ton: '0.5' },
@@ -109,6 +112,13 @@ function dexEstimate(fromAmount: string, toAmount: string, toMinAmount: string) 
     dexRouterLabel: 'stonfi' as never, dieselStatus: 'not-available' as const, networkFee: '0.3', realNetworkFee: '0.2',
     swapFee: '0.1', swapFeePercent: 0.1, ourFee: '0.875', ourFeePercent: 0.875,
   };
+}
+
+/** What a DEX that holds the slippage asked for answers */
+function quoteDex(request: { fromAmount?: string; slippage?: number }, toAmount: string) {
+  return dexEstimate(
+    request.fromAmount!, toAmount, Big(toAmount).times(100 - request.slippage!).div(100).round(9, 0).toFixed(),
+  );
 }
 
 function cexEstimate(fromAmount: string, toAmount: string) {
@@ -137,6 +147,7 @@ function setView(id: string, steps: Record<string, string>, fields: Partial<ApiO
       hops: [{
         from: USDT, to: 'ton:native', fromChain: 'ton', toChain: 'ton', toDecimals: 9, isToNative: true,
         quotedFromAmount: '100', quotedToAmount: '20', quotedToMinAmount: '19.8', gasReserve: '0.5', fromAmount: '100',
+        ...(steps.hop1 !== 'ready' && { swapId: 'swap-1' }),
       }, {
         from: 'ton:native', to: USDC_BASE, fromChain: 'ton', toChain: 'base', toDecimals: 6, isToNative: false,
         quotedFromAmount: '19.5', quotedToAmount: '97.5', quotedToMinAmount: '97.5',
@@ -211,7 +222,7 @@ beforeEach(() => {
   });
   jest.mocked(swapEstimate).mockImplementation((_accountId, request) => Promise.resolve(
     request.from === USDT
-      ? dexEstimate(request.fromAmount!, '20', '19.8')
+      ? quoteDex(request, '20')
       : cexEstimate(request.fromAmount!, '97'),
   ));
   jest.mocked(swapBuildTransfer).mockImplementation((_accountId, _token, _request, claim) => {
@@ -223,8 +234,9 @@ beforeEach(() => {
     setView(claim!.id, { hop1: 'done', hop1Result: 'done', hop2: 'submitted', hop2Result: 'running' }, {}, '19.4');
     return Promise.resolve({
       swap: {
-        id: 'swap-2', from: request.from, to: request.to, fromAmount: request.fromAmount, networkFee: '0.01',
-        cexLabel: 'changelly', cex: { payinAddress: 'EQpayin', payinExtraId: 'memo-1', payoutAddress: '0xBASE' },
+        id: 'swap-2', from: request.from, to: request.to, fromAmount: request.fromAmount,
+        toAmount: request.toAmount, networkFee: '0.01', cexLabel: 'changelly',
+        cex: { payinAddress: 'EQpayin', payinExtraId: 'memo-1', payoutAddress: '0xBASE' },
       },
       activity: {},
     } as never);
@@ -328,21 +340,21 @@ describe('swapRouteEstimate', () => {
   });
 
   it.each<[string, Partial<ApiSwapRouteQuote>, Partial<ApiSwapRouteQuote>]>([
-    ['totals above its hops', { toAmount: '200', toMinAmount: '190' }, { toAmount: '97.5', toMinAmount: '94.5549' }],
-    ['totals under its hops', { toAmount: '97', toMinAmount: '90' }, { toAmount: '97', toMinAmount: '90' }],
+    ['totals above its hops', { toAmount: '200', toMinAmount: '190' }, { toAmount: '97.5', toMinAmount: '96.525' }],
+    ['totals under its hops', { toAmount: '97', toMinAmount: '90' }, { toAmount: '97', toMinAmount: '96.03' }],
     ['a first hop that may deliver next to nothing', {
       hops: [{ ...quote.hops[0], estimate: dexEstimate('100', '20', '1') }, quote.hops[1]],
-    }, { toMinAmount: '2.4255' }],
+    }, { toMinAmount: '96.525' }],
     ['a second hop that may deliver next to nothing', {
       hops: [quote.hops[0], { ...quote.hops[1], estimate: cexEstimate('19.5', '1') }],
-    }, { toAmount: '1', toMinAmount: '0.969793' }],
+    }, { toAmount: '1', toMinAmount: '0.99' }],
     ['a second hop quoted for less than the first delivers', {
       toMinAmount: '1800', hops: [quote.hops[0], { ...quote.hops[1], estimate: cexEstimate('1', '97.5') }],
     }, { toMinAmount: '96.525' }],
     ['a first hop quoted for less than was asked for', {
       toMinAmount: '97', hops: [{ ...quote.hops[0], estimate: dexEstimate('99', '20', '19.8') }, quote.hops[1]],
-    }, { toMinAmount: '95.535' }],
-  ])('holds the totals of a route to what its hops are held to: %s', async (_, change, totals) => {
+    }, { toMinAmount: '96.525' }],
+  ])('counts one slippage off the output of a route, whatever the backend counted: %s', async (_, change, totals) => {
     jest.mocked(callBackendPost).mockResolvedValueOnce({ ...quote, ...change });
 
     expect(await swapRouteEstimate(accountId, { from: USDT, to: USDC_BASE, fromAmount: '100', slippage: 1 }))
@@ -352,7 +364,7 @@ describe('swapRouteEstimate', () => {
   it('keeps the minimum of a token the app does not know, whatever its decimals', async () => {
     const to = 'base-0xunknown';
     const unknown = {
-      ...quote, toAmount: '0.000000000000000002', toMinAmount: '0.0000000000000000019',
+      ...quote, toAmount: '0.000000000000000002', toMinAmount: '0.00000000000000000198',
       hops: [quote.hops[0], { ...quote.hops[1], to, estimate: cexEstimate('19.5', '0.000000000000000002') }],
     };
     jest.mocked(callBackendPost).mockResolvedValueOnce(unknown);
@@ -417,7 +429,9 @@ describe('hops', () => {
       const [[, token, request, claim]] = jest.mocked(swapBuildTransfer).mock.calls;
       expect(token).toBe('authorization');
       expect(request).toMatchObject({
-        from: USDT, to: 'ton:native', fromAmount: '100', toMinAmount: '19.8', fromAddress: 'EQton', toAddress: 'EQton',
+        // 0.975% of slippage is left for it once the exchange took its part and the gas its 0.5 TON
+        from: USDT, to: 'ton:native', fromAmount: '100', toMinAmount: '19.81', slippage: 0.95,
+        fromAddress: 'EQton', toAddress: 'EQton',
         historyAddress: 'EQton', shouldTryDiesel: false, swapMode: 'exact_in',
       });
       expect(claim).toEqual({ id: operation.id, step: 'hop1', attemptId: attemptAtBuild!.attemptId });
@@ -430,6 +444,35 @@ describe('hops', () => {
         route: { from: { tokenId: USDT, symbol: 'USDT' }, to: { tokenId: USDC_BASE, symbol: 'USDC' } },
       });
     });
+
+  it('has the history show the route on the row of its first swap at once, and no hop beside it', async () => {
+    const { id } = await swapRouteStart(accountId, 'authorization', quote);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(jest.mocked(swapSubmit).mock.calls[0][4]).toMatchObject({
+      id: 'swap-1',
+      from: USDT,
+      to: 'ton:native',
+      route: {
+        operationId: id,
+        revision: 0,
+        state: 'running',
+        toAmount: '97.5',
+        hops: [
+          {
+            from: USDT, to: 'ton:native', state: 'running', fromAmount: '100', toAmount: '20',
+            route: 'dex', label: 'stonfi', swapId: 'swap-1',
+          },
+          { from: 'ton:native', to: USDC_BASE, state: 'waiting', fromAmount: '19.5', toAmount: '97.5' },
+        ],
+      },
+    });
+
+    await deliverFirstHop(id);
+
+    const buildRouteFields = jest.mocked(swapCexCreateTransaction).mock.calls[0][4]!;
+    expect(buildRouteFields('swap-2')).toEqual({ routeSwapId: 'swap-1' });
+  });
 
   it('leaves a hop to another tab that kept its own attempt while this one quoted it, and builds nothing', async () => {
     const { id } = await swapRouteStart(accountId, 'authorization', quote);
@@ -482,7 +525,7 @@ describe('hops', () => {
 
   it('builds no hop quoted through a kind of venue it does not know, and reports it once out of tries', async () => {
     jest.mocked(swapEstimate).mockImplementation((_accountId, request) => Promise.resolve(
-      { ...dexEstimate(request.fromAmount!, '20', '19.8'), route: 'bridge' } as never,
+      { ...quoteDex(request, '20'), route: 'bridge' } as never,
     ));
     await swapRouteStart(accountId, 'authorization', quote);
     await jest.advanceTimersByTimeAsync(10 * 60_000);
@@ -498,7 +541,7 @@ describe('hops', () => {
   it('takes a quote that names TON as the backend wire does, and builds the hop with its own assets', async () => {
     jest.mocked(swapEstimate).mockImplementation((_accountId, request) => Promise.resolve(
       request.from === USDT
-        ? { ...dexEstimate(request.fromAmount!, '20', '19.8'), to: 'TON' }
+        ? { ...quoteDex(request, '20'), to: 'TON' }
         : cexEstimate(request.fromAmount!, '97'),
     ));
 
@@ -558,7 +601,7 @@ describe('hops', () => {
         record.view = { ...record.view, steps: record.view.steps.map((step: { id: string }) => (
           step.id === 'hop1' ? { ...step, state: 'submitted' } : step
         )) };
-        return Promise.resolve(dexEstimate(request.fromAmount!, '20', '19.8'));
+        return Promise.resolve(quoteDex(request, '20'));
       });
       await jest.advanceTimersByTimeAsync(2 * 60_000);
 
@@ -609,7 +652,7 @@ describe('hops', () => {
       saved.longOperations[id].local.attempts.hop2 = {
         attemptId: 'other-tab', build: { route: 'cex', request: {} }, requestedAt: Date.now(),
       };
-      // Under the hop's bound of about 96 USDC
+      // Under the 96.525 USDC the route was confirmed with
       return Promise.resolve(cexEstimate(request.fromAmount!, '90'));
     });
     await deliverFirstHop(id);
@@ -636,7 +679,7 @@ describe('hops', () => {
   it('builds a hop the best quote names another exchange for through the one the swap was confirmed with', async () => {
     jest.mocked(swapEstimate).mockImplementation((_accountId, request) => Promise.resolve(
       request.from === USDT
-        ? dexEstimate(request.fromAmount!, '20', '19.8')
+        ? quoteDex(request, '20')
         : { ...cexEstimate(request.fromAmount!, '97'), cexLabel: 'near-intents' as never },
     ));
     const { id } = await swapRouteStart(accountId, 'authorization', quote);
@@ -647,6 +690,7 @@ describe('hops', () => {
     // The confirmed exchange quotes the hop again at the build, which holds it to the bound
     expect(swapCexCreateTransaction).toHaveBeenCalledWith(
       accountId, 'authorization', expect.objectContaining({ cexLabel: 'changelly' }), expect.anything(),
+      expect.anything(),
     );
     expect(getReportedEvents()).toEqual([]);
   });
@@ -666,7 +710,7 @@ describe('hops', () => {
     // The confirmed quote names Changelly, and the new one names none, as a quote of Changelly may
       jest.mocked(swapEstimate).mockImplementation((_accountId, request) => Promise.resolve(
         request.from === USDT
-          ? dexEstimate(request.fromAmount!, '20', '19.8')
+          ? quoteDex(request, '20')
           : { ...cexEstimate(request.fromAmount!, '97'), cexLabel: undefined as never },
       ));
       const { id } = await swapRouteStart(accountId, 'authorization', quote);
@@ -701,7 +745,7 @@ describe('hops', () => {
 
     expect(swapCexCreateTransaction).toHaveBeenCalledWith(accountId, 'authorization', expect.objectContaining({
       from: USDT, to: 'ton:native', networkFee: '0.015',
-    }), expect.anything());
+    }), expect.anything(), expect.anything());
   });
 
   it('counts an exchange deposit of a native coin with the decimals of its chain, whatever the catalogue names',
@@ -734,7 +778,7 @@ describe('hops', () => {
         setHopView(claim!.id, { hop1: 'submitted', hop1Result: 'running' });
         return Promise.resolve({
           swap: {
-            id: 'swap-1', from, to: 'ton:native', fromAmount: request.fromAmount, networkFee: '0.01',
+            id: 'swap-1', from, to: 'ton:native', fromAmount: request.fromAmount, toAmount: '20', networkFee: '0.01',
             cexLabel: 'changelly', cex: { payinAddress: 'EQpayin', payoutAddress: 'EQton' },
           },
           activity: {},
@@ -796,14 +840,17 @@ describe('hops', () => {
     });
   });
 
-  it('pays no exchange order for other assets than the hop swaps, and reports the hop as not sent', async () => {
+  it.each([
+    ['for other assets than the hop swaps', { to: 'base:0x0000000000000000000000000000000000000001' }],
+    ['of another exchange than the one confirmed', { cexLabel: 'near-intents' }],
+  ])('pays no exchange order %s, and reports the hop as not sent', async (_, change) => {
     jest.mocked(swapCexCreateTransaction).mockImplementationOnce((_accountId, _token, request, claim) => {
       setView(claim!.id, { hop1: 'done', hop1Result: 'done', hop2: 'submitted', hop2Result: 'running' }, {}, '19.4');
       return Promise.resolve({
         swap: {
-          id: 'swap-2', from: request.from, to: 'base:0x0000000000000000000000000000000000000001',
-          fromAmount: request.fromAmount, networkFee: '0.01', cexLabel: 'changelly',
-          cex: { payinAddress: 'EQpayin', payinExtraId: 'memo-1', payoutAddress: '0xBASE' },
+          id: 'swap-2', from: request.from, to: request.to, fromAmount: request.fromAmount, toAmount: request.toAmount,
+          networkFee: '0.01', cexLabel: 'changelly', cex: { payinAddress: 'EQpayin', payoutAddress: '0xBASE' },
+          ...change,
         },
         activity: {},
       } as never);
@@ -817,6 +864,9 @@ describe('hops', () => {
     expect(getReportedEvents()).toEqual([expect.objectContaining({
       type: 'stepFailed', step: 'hop2', code: 'hop_not_sent', message: 'The exchange order does not match the hop.',
     })]);
+    expect(swapCexFailUnpaid).toHaveBeenCalledWith(
+      accountId, 'authorization', 'swap-2', 'The exchange order does not match the hop.',
+    );
   });
 
   it('sends a later hop on an exchange, with the memo, to the address the order names', async () => {
@@ -836,8 +886,8 @@ describe('hops', () => {
 
   it('reports a later hop whose new quote falls below its bound, and builds nothing', async () => {
     jest.mocked(swapEstimate).mockImplementation((_accountId, request) => Promise.resolve(
-      // The bound of 19.4 TON is 96.03 USDC
-      request.from === USDT ? dexEstimate('100', '20', '19.8') : cexEstimate(request.fromAmount!, '96.02'),
+      // The route was confirmed with at least 96.525 USDC
+      request.from === USDT ? quoteDex(request, '20') : cexEstimate(request.fromAmount!, '96.02'),
     ));
     const { id } = await swapRouteStart(accountId, 'authorization', quote);
     await jest.advanceTimersByTimeAsync(0);
@@ -1148,7 +1198,7 @@ describe('hops', () => {
 
   it('spends no more than the confirmed quote allows, whatever the view gives a hop', async () => {
     jest.mocked(swapEstimate).mockImplementation((_accountId, request) => Promise.resolve(
-      request.from === USDT ? dexEstimate('100', '20', '19.8') : cexEstimate(request.fromAmount!, '99.5'),
+      request.from === USDT ? quoteDex(request, '20') : cexEstimate(request.fromAmount!, '99.5'),
     ));
     const { id } = await swapRouteStart(accountId, 'authorization', quote);
     await jest.advanceTimersByTimeAsync(0);
@@ -1174,7 +1224,7 @@ describe('hops', () => {
         { ...quote.hops[1], estimate: cexEstimate('1000', '97.5') },
       ],
     };
-    jest.mocked(swapEstimate).mockResolvedValueOnce({ ...dexEstimate('100', '1000', '19.8'), realNetworkFee });
+    jest.mocked(swapEstimate).mockResolvedValueOnce({ ...dexEstimate('100', '1000', '995'), realNetworkFee });
     const { id } = await swapRouteStart(accountId, 'authorization', large);
     await jest.advanceTimersByTimeAsync(0);
     await deliverFirstHop(id, '1000');
@@ -1185,7 +1235,7 @@ describe('hops', () => {
   });
 
   it('sends a hop in full after one whose fee is above what is counted back', async () => {
-    jest.mocked(swapEstimate).mockResolvedValueOnce({ ...dexEstimate('100', '20', '19.8'), realNetworkFee: '1.4' });
+    jest.mocked(swapEstimate).mockResolvedValueOnce({ ...dexEstimate('100', '20', '19.81'), realNetworkFee: '1.4' });
     // 19.9 TON delivered less 1.4 of gas: with only 1 TON of it counted, less than the 19.602 the hop had to deliver
     tonAfter = 23_500_000_000n;
     const { id } = await swapRouteStart(accountId, 'authorization', quote);
@@ -1221,7 +1271,7 @@ describe('hops', () => {
     toMinAmount, events,
   ) => {
     jest.mocked(swapEstimate).mockImplementation((_accountId, request) => Promise.resolve(
-      request.from === USDT ? dexEstimate('100', '20', '19.8') : cexEstimate(request.fromAmount!, '94.5'),
+      request.from === USDT ? quoteDex(request, '20') : cexEstimate(request.fromAmount!, '94.5'),
     ));
     const { id } = await swapRouteStart(accountId, 'authorization', { ...quote, toMinAmount });
     await jest.advanceTimersByTimeAsync(0);
@@ -1234,7 +1284,7 @@ describe('hops', () => {
   });
 
   it('stops a hop whose delivery never shows in the wallet, whatever the fee, and builds nothing', async () => {
-    jest.mocked(swapEstimate).mockResolvedValueOnce({ ...dexEstimate('100', '20', '19.8'), realNetworkFee: '900' });
+    jest.mocked(swapEstimate).mockResolvedValueOnce({ ...dexEstimate('100', '20', '19.81'), realNetworkFee: '900' });
     tonAfter = TON_BEFORE;
     const { id } = await swapRouteStart(accountId, 'authorization', quote);
     await jest.advanceTimersByTimeAsync(0);
@@ -1276,7 +1326,7 @@ describe('hops', () => {
   describe('a coin spent elsewhere while the exchange makes its address ready', () => {
     async function spendBeforeDeposit(amount: bigint) {
       jest.mocked(swapEstimate).mockImplementation((_accountId, request) => Promise.resolve(
-        request.from === USDT ? dexEstimate('100', '20', '19.8') : cexEstimate(request.fromAmount!, '99.5'),
+        request.from === USDT ? quoteDex(request, '20') : cexEstimate(request.fromAmount!, '99.5'),
       ));
       const createOrder = jest.mocked(swapCexCreateTransaction).getMockImplementation()!;
       jest.mocked(swapCexCreateTransaction).mockImplementation((...args) => {
@@ -1340,14 +1390,15 @@ describe('hops', () => {
 
     beforeEach(async () => {
       jest.mocked(swapEstimate).mockImplementation((_accountId, request) => Promise.resolve(
-        request.from === USDT ? dexEstimate('100', '20', '19.8') : cexEstimate(request.fromAmount!, '99.5'),
+        request.from === USDT ? quoteDex(request, '20') : cexEstimate(request.fromAmount!, '99.5'),
       ));
       jest.mocked(swapCexCreateTransaction).mockImplementation((_accountId, _token, request, claim) => {
         setView(claim!.id, { hop1: 'done', hop1Result: 'done', hop2: 'submitted', hop2Result: 'running' }, {}, '19.8');
         return Promise.resolve({
           swap: {
-            id: 'swap-2', from: request.from, to: request.to, fromAmount: request.fromAmount, networkFee: '0.01',
-            cexLabel: 'changelly', cex: { payinAddress: 'EQpayin', payinExtraId: 'memo-1', payoutAddress: '0xBASE' },
+            id: 'swap-2', from: request.from, to: request.to, fromAmount: request.fromAmount, toAmount: '99.5',
+            networkFee: '0.01', cexLabel: 'changelly',
+            cex: { payinAddress: 'EQpayin', payinExtraId: 'memo-1', payoutAddress: '0xBASE' },
           },
           activity: {},
         } as never);
@@ -1510,6 +1561,423 @@ describe('hops', () => {
       expect(getBuiltFees()).toEqual(['0.0012', '0.0012']);
       expect(swapSubmit).toHaveBeenCalledTimes(2);
       expect(getReportedEvents()).toEqual([]);
+    });
+  });
+
+  describe('the slippage of a route, one for all its hops', () => {
+    interface Leg {
+      from: string;
+      to: string;
+      fromAmount: string;
+      toAmount: string;
+      gasReserve?: string;
+      isExchange?: boolean;
+    }
+
+    const FIRST: Leg = { from: USDT, to: 'ton:native', fromAmount: '100', toAmount: '20.5', gasReserve: '0.5' };
+    /** 100 USDT -> 20.5 TON, of which 20 go on -> 100 NEW, each on a DEX */
+    const TWO_HOPS: Leg[] = [FIRST, { from: 'ton:native', to: NEW_TOKEN, fromAmount: '20', toAmount: '100' }];
+    /** The same with the second hop on an exchange */
+    const VIA_EXCHANGE: Leg[] = [
+      FIRST, { from: 'ton:native', to: USDC_BASE, fromAmount: '20', toAmount: '100', isExchange: true },
+    ];
+    /** 100 USDT -> 20.5 TON, of which 20 go on -> 0.031 ETH, of which 0.03 go on -> 100 USDC */
+    const THREE_HOPS: Leg[] = [
+      FIRST,
+      {
+        from: 'ton:native', to: 'base:native', fromAmount: '20', toAmount: '0.031', gasReserve: '0.001',
+        isExchange: true,
+      },
+      { from: 'base:native', to: USDC_BASE, fromAmount: '0.03', toAmount: '100' },
+    ];
+
+    let legs: Leg[];
+    /** What the venue of a hop quotes for its coin now, and what it promises of that at a slippage */
+    let outputs: Record<string, string>;
+    let promise: (slippage: number) => number;
+
+    beforeEach(() => {
+      outputs = {};
+      promise = (slippage) => 1 - slippage / 100;
+      jest.mocked(swapEstimate).mockImplementation((_accountId, request) => {
+        const { isExchange, toAmount } = legs.find(({ from }) => from === request.from)!;
+        const estimate = toEstimate(
+          { ...request, fromAmount: request.fromAmount!, toAmount: outputs[request.from] ?? toAmount, isExchange },
+        );
+        return Promise.resolve(estimate.route === 'cex' ? estimate : {
+          ...estimate, toMinAmount: Big(estimate.toAmount).times(promise(request.slippage!)).round(9, 0).toFixed(),
+        });
+      });
+      jest.mocked(swapBuildTransfer).mockImplementation((_accountId, _token, request, claim) => {
+        setLegsView(claim!.id, getDelivered(claim!.id), true);
+        return Promise.resolve({ ...BUILD, chain: request.from.split(':')[0] } as never);
+      });
+      jest.mocked(swapCexCreateTransaction).mockImplementation((_accountId, _token, request, claim) => {
+        setLegsView(claim!.id, getDelivered(claim!.id), true);
+        const { from, to, fromAmount } = request;
+        return Promise.resolve({
+          swap: {
+            id: 'swap-cex', from, to, fromAmount, toAmount: outputs.order ?? outputs[from], networkFee: '0.01',
+            cexLabel: 'near-intents', cex: { payinAddress: 'EQpayin', payoutAddress: '0xbase' },
+          },
+          activity: {},
+        } as never);
+      });
+    });
+
+    function toEstimate({ from, to, fromAmount, toAmount, isExchange }: Leg) {
+      return isExchange
+        ? { ...cexEstimate(fromAmount, toAmount), from, to, cexLabel: 'near-intents' as const }
+        : { ...quoteDex({ fromAmount, slippage: 5 }, toAmount), from, to, realNetworkFee: '0.00001' };
+    }
+
+    /** The backend's view once each hop of `delivered` left that much for the hop after it */
+    function setLegsView(id: string, delivered: string[], isSubmitted = false) {
+      const toUnits = (amount: string | undefined, decimals: number) => (
+        BigInt(Big(amount ?? 0).plus(delivered.length ? 1 : 0).times(10 ** decimals).toFixed(0))
+      );
+      jest.mocked(chains.ton.getWalletBalance).mockResolvedValue(TON_BEFORE + toUnits(delivered[0], 9));
+      jest.mocked(chains.base.getWalletBalance).mockResolvedValue(toUnits(delivered[1], 18));
+      setView(id, {}, {
+        steps: legs.flatMap((_, index) => {
+          const isDone = index < delivered.length;
+          const current = isSubmitted ? 'submitted' : 'ready';
+          return [
+            {
+              id: `hop${index + 1}`, actor: 'client',
+              state: isDone ? 'done' : index === delivered.length ? current : 'pending',
+            },
+            { id: `hop${index + 1}Result`, actor: 'backend', state: isDone ? 'done' : 'pending' },
+          ];
+        }) as ApiOperationView['steps'],
+        data: {
+          route: {
+            from: USDT, to: legs.at(-1)!.to, fromAmount: '100', toAmount: '100', toMinAmount: '90', slippage: 5,
+          },
+          addresses: ADDRESSES,
+          hops: legs.map(({ from, to, fromAmount, toAmount, gasReserve }, index) => ({
+            from, to, fromChain: from.split(':')[0], toChain: to.split(':')[0], toDecimals: 9,
+            isToNative: to.endsWith('native'), quotedFromAmount: fromAmount, quotedToAmount: toAmount,
+            quotedToMinAmount: toAmount, gasReserve, fromAmount: index ? delivered[index - 1] : '100',
+          })),
+          delivered,
+        },
+      });
+    }
+
+    function getDelivered(id: string) {
+      return (views.get(id)!.data as { delivered: string[] }).delivered;
+    }
+
+    async function estimateRoute(slippage = 5) {
+      const to = legs.at(-1)!.to;
+      jest.mocked(callBackendPost).mockResolvedValueOnce({
+        ...quote, toAmount: '100', toMinAmount: '90', slippage,
+        hops: legs.map((leg) => (
+          { from: leg.from, to: leg.to, estimate: toEstimate(leg), gasReserve: leg.gasReserve }
+        )),
+      });
+      return await swapRouteEstimate(
+        accountId, { from: USDT, to, fromAmount: '100', slippage },
+      ) as ApiSwapRouteQuote;
+    }
+
+    /** Confirms a route as it was shown, and sends its first hop */
+    async function confirm(route: Leg[], slippage = 5) {
+      legs = route;
+      const shown = await estimateRoute(slippage);
+      expect(shown).toMatchObject({ toAmount: '100', toMinAmount: slippage === 5 ? '95' : '99.5' });
+      jest.mocked(callBackendPost).mockImplementationOnce((_path, body) => {
+        secretHashes.set(body.operation.id, body.operation.secretHash);
+        setLegsView(body.operation.id, []);
+        return Promise.resolve({ operation: views.get(body.operation.id) });
+      });
+      // The route reads the balances before its first hop
+      jest.mocked(chains.base.getWalletBalance).mockResolvedValue(0n);
+      const { id } = await swapRouteStart(accountId, 'authorization', shown);
+      await jest.advanceTimersByTimeAsync(0);
+      return id;
+    }
+
+    async function deliver(id: string, ...delivered: string[]) {
+      setLegsView(id, delivered);
+      await jest.advanceTimersByTimeAsync(10_000);
+    }
+
+    function getBuilds() {
+      return jest.mocked(swapBuildTransfer).mock.calls
+        .map(([, , { from, slippage, toMinAmount }]) => ({ from, slippage, toMinAmount }));
+    }
+
+    const PRICE_MOVED = { type: 'stepFailed', code: 'price_moved', message: 'The price moved past the slippage.' };
+
+    it('leaves the first hop what the gas reserve after it does not take', async () => {
+      await confirm(TWO_HOPS);
+
+      // 19 TON buy the 95 NEW shown, and 0.5 stay for gas: 19.5 of 20.5 TON is 4.87% less
+      expect(getBuilds()).toEqual([{ from: USDT, slippage: 4.77, toMinAmount: '19.52215' }]);
+    });
+
+    it('leaves a hop all the slippage when the one before it did better than expected', async () => {
+      const id = await confirm(TWO_HOPS);
+      outputs['ton:native'] = '102.5';
+      await deliver(id, '20.5');
+
+      expect(getBuilds()[1]).toEqual({ from: 'ton:native', slippage: 5, toMinAmount: '97.375' });
+    });
+
+    it('leaves a hop what the one before it did not lose', async () => {
+      const id = await confirm(TWO_HOPS);
+      // 3% less than expected arrived
+      outputs['ton:native'] = '97';
+      await deliver(id, '19.4');
+
+      expect(getBuilds()[1]).toEqual({ from: 'ton:native', slippage: 1.96, toMinAmount: '95.0988' });
+      expect(getReportedEvents()).toEqual([]);
+    });
+
+    it('takes a move of the price between the hops out of the same slippage', async () => {
+      const id = await confirm(TWO_HOPS);
+      outputs['ton:native'] = '96';
+      await deliver(id, '20');
+
+      expect(getBuilds()[1]).toEqual({ from: 'ton:native', slippage: 0.94, toMinAmount: '95.0976' });
+      expect(getReportedEvents()).toEqual([]);
+    });
+
+    it('stops before a hop that nothing is left for, and builds nothing', async () => {
+      const id = await confirm(TWO_HOPS);
+      outputs['ton:native'] = '94.5';
+      await deliver(id, '19.4');
+
+      expect(getBuilds()).toHaveLength(1);
+      expect(getReportedEvents()).toEqual([{ ...PRICE_MOVED, step: 'hop2' }]);
+    });
+
+    it.each([
+      ['exactly the least shown', '95', 1, []],
+      ['a unit less', '94.999999', 0, [{ ...PRICE_MOVED, step: 'hop2' }]],
+    ])('sends the last hop for %s, and for no less', async (_, output, sent, events) => {
+      const id = await confirm(VIA_EXCHANGE);
+      outputs['ton:native'] = output;
+      await deliver(id, '19.4');
+
+      expect(swapCexSubmit).toHaveBeenCalledTimes(sent);
+      expect(getReportedEvents()).toEqual(events);
+    });
+
+    it.each([
+      'delivers less than the least shown', 'names no amount',
+    ])('pays no exchange order that %s', async (reason) => {
+      const id = await confirm(VIA_EXCHANGE);
+      outputs['ton:native'] = '97';
+      outputs.order = reason === 'names no amount' ? '' : '94.999999';
+      let reportedBefore: number | undefined;
+      jest.mocked(swapCexFailUnpaid).mockImplementationOnce(() => {
+        reportedBefore = getReportedEvents().length;
+        return Promise.resolve();
+      });
+      await deliver(id, '19.4');
+
+      expect(swapCexCreateTransaction).toHaveBeenCalledTimes(1);
+      expect(swapCexSubmit).not.toHaveBeenCalled();
+      expect(getReportedEvents()).toEqual([expect.objectContaining({ ...PRICE_MOVED, step: 'hop2' })]);
+      // Nothing returns to the order after the report, so by then it is closed rather than left waiting for its deposit
+      expect(reportedBefore).toBe(0);
+      expect(swapCexFailUnpaid).toHaveBeenCalledWith(accountId, 'authorization', 'swap-cex', PRICE_MOVED.message);
+    });
+
+    it.each([
+      ['no more than it takes unless told', '97', '96.5', 1, 1],
+      ['half of what is left', '95.5', '95.3', 0.26, 1],
+      ['half of what was left, and does not pay an order that leaves less', '95.5', '95.2', 0.26, 0],
+    ])('lets an exchange deliver less than its order by %s', async (_, output, order, slippage, sent) => {
+      const id = await confirm(VIA_EXCHANGE);
+      outputs['ton:native'] = output;
+      outputs.order = order;
+      await deliver(id, '19.4');
+
+      expect(swapCexCreateTransaction).toHaveBeenCalledWith(
+        accountId, 'authorization', expect.objectContaining({ slippage }), expect.anything(), expect.anything(),
+      );
+      expect(swapCexSubmit).toHaveBeenCalledTimes(sent);
+    });
+
+    it.each([
+      ['pays an order', '106', 1],
+      ['pays no order', '105', 0],
+    ])('%s for more than was quoted by what the backend takes for it', async (_, order, sent) => {
+      const id = await confirm(VIA_EXCHANGE);
+      // The backend refuses less than 104.5 for 22 TON, while an order may deliver 1% less than it names
+      outputs['ton:native'] = '110';
+      outputs.order = order;
+      await deliver(id, '22');
+
+      expect(swapCexSubmit).toHaveBeenCalledTimes(sent);
+    });
+
+    it.each(['0', 'invalid'])('offers no route a hop of which promises %s', async (toMinAmount) => {
+      legs = TWO_HOPS;
+      jest.mocked(callBackendPost).mockResolvedValueOnce({
+        ...quote, toAmount: '100', toMinAmount: '90',
+        hops: legs.map((leg, index) => ({
+          from: leg.from, to: leg.to, gasReserve: leg.gasReserve,
+          estimate: { ...toEstimate(leg), ...(index && { toMinAmount }) },
+        })),
+      });
+
+      const answer = await swapRouteEstimate(accountId, { from: USDT, to: NEW_TOKEN, fromAmount: '100', slippage: 5 })
+        .catch((err: Error) => ({ error: err.message }));
+      expect(answer).toEqual({ error: expect.any(String) });
+    });
+
+    it('adds up what each hop of three lost', async () => {
+      const id = await confirm(THREE_HOPS);
+      // 2% less than expected arrived from the first hop, and the exchange took all of its 1% off its order
+      outputs['ton:native'] = '0.0304';
+      await deliver(id, '19.6');
+      outputs['base:native'] = '96.986666';
+      await deliver(id, '19.6', '0.029096');
+
+      expect(swapCexSubmit).toHaveBeenCalledTimes(1);
+      expect(getBuilds()).toEqual([
+        // 0.0295 ETH leave 95 USDC past the gas, and take 19.532258065 TON
+        { from: USDT, slippage: 4.62, toMinAmount: '19.5529' },
+        { from: 'base:native', slippage: 1.94, toMinAmount: '95.105124679' },
+      ]);
+      expect(getReportedEvents()).toEqual([]);
+    });
+
+    it('stops at the second hop of three once the last one could not deliver the least shown', async () => {
+      const id = await confirm(THREE_HOPS);
+      outputs['ton:native'] = '0.0294';
+      await deliver(id, '19.6');
+
+      expect(swapCexCreateTransaction).not.toHaveBeenCalled();
+      expect(getReportedEvents()).toEqual([{ ...PRICE_MOVED, step: 'hop2' }]);
+    });
+
+    it('holds the hops after a restart to what the route was confirmed with', async () => {
+      const id = await confirm(TWO_HOPS);
+      destroyOperations();
+      initOperations((update) => updates.push(update));
+      outputs['ton:native'] = '97';
+      await deliver(id, '19.4');
+      await operationsResume(id, 'fresh-authorization');
+      await jest.advanceTimersByTimeAsync(10_000);
+
+      expect(getBuilds()[1]).toEqual({ from: 'ton:native', slippage: 1.96, toMinAmount: '95.0988' });
+    });
+
+    it.each([
+      ['', false],
+      [', also after an update restarted the app', true],
+    ])('sends the hops of a route confirmed with a slippage for each of them as it was%s', async (_, isRestarted) => {
+      const id = await confirm(TWO_HOPS);
+      // A record an earlier version kept
+      const { local } = saved.longOperations[id];
+      local.route.toMinAmount = '85.7375';
+      for (const hop of local.confirmed.hops) delete hop.floor;
+      if (isRestarted) {
+        destroyOperations();
+        initOperations((update) => updates.push(update));
+      }
+      outputs['ton:native'] = '94.5';
+      await deliver(id, '19.4');
+      if (isRestarted) {
+        await operationsResume(id, 'fresh-authorization');
+        await jest.advanceTimersByTimeAsync(10_000);
+      }
+
+      expect(getBuilds()[1]).toEqual({ from: 'ton:native', slippage: 5, toMinAmount: '89.775' });
+      expect(getReportedEvents().filter(({ type }) => type === 'stepFailed')).toEqual([]);
+    });
+
+    it('sends a hop for as little as is left, though less than a venue is usually left to price it again', async () => {
+      const id = await confirm(TWO_HOPS);
+      // 0.105% over the least shown
+      outputs['ton:native'] = '95.1';
+      await deliver(id, '20');
+
+      expect(getBuilds()[1]).toEqual({ from: 'ton:native', slippage: 0.08, toMinAmount: '95.02392' });
+      expect(getReportedEvents()).toEqual([]);
+    });
+
+    it('sends a hop for the last hundredth of a percent', async () => {
+      const id = await confirm(TWO_HOPS);
+      // 0.0105% over the least shown
+      outputs['ton:native'] = '95.01';
+      await deliver(id, '20');
+
+      expect(getBuilds()[1]).toEqual({ from: 'ton:native', slippage: 0.01, toMinAmount: '95.000499' });
+      expect(getReportedEvents()).toEqual([]);
+    });
+
+    it('leaves a venue its own fee of a small slippage', async () => {
+      const id = await confirm(TWO_HOPS, 0.5);
+      promise = (slippage) => 0.996 * (1 - slippage / 100);
+      await deliver(id, '20');
+
+      // 0.4% of the 0.5% is the fee
+      expect(getBuilds()[1]).toEqual({ from: 'ton:native', slippage: 0.09, toMinAmount: '99.51036' });
+      expect(getReportedEvents()).toEqual([]);
+    });
+
+    it('asks for the least slippage before it stops for a venue that takes a fee and the slippage twice', async () => {
+      const id = await confirm(TWO_HOPS, 0.5);
+      promise = (slippage) => 0.996 * (1 - slippage / 100) ** 2;
+      await deliver(id, '20');
+
+      // 0.49% leaves 98.63 and 0.16% leaves 99.28
+      expect(getBuilds()[1]).toEqual({ from: 'ton:native', slippage: 0.01, toMinAmount: '99.580080996' });
+      expect(getReportedEvents()).toEqual([]);
+    });
+
+    it('sells more than was quoted for no less than the backend takes for it', async () => {
+      const id = await confirm(VIA_EXCHANGE);
+      // The exchange quoted 100 for 20 TON, so the backend refuses 22 TON for less than 104.5; a DEX is better now
+      legs = [FIRST, { ...VIA_EXCHANGE[1], isExchange: false }];
+      outputs['ton:native'] = '108';
+      await deliver(id, '22');
+
+      expect(getBuilds()[1]).toEqual({ from: 'ton:native', slippage: 3.14, toMinAmount: '104.6088' });
+      expect(getReportedEvents()).toEqual([]);
+    });
+
+    it.each<[string, (slippage: number) => number, string]>([
+      ['takes the slippage on each of its two legs', (slippage) => (1 - slippage / 100) ** 2, '95.140516'],
+      ['counts a fee off it once more', (slippage) => 0.9912 * (1 - slippage / 100), '95.10564'],
+    ])('asks a venue that %s for less, until it promises the least shown', async (_, venuePromise, toMinAmount) => {
+      const id = await confirm(TWO_HOPS);
+      promise = venuePromise;
+      await deliver(id, '20');
+
+      expect(getBuilds()[1]).toMatchObject({ from: 'ton:native', toMinAmount });
+      expect(getReportedEvents()).toEqual([]);
+    });
+
+    it('holds a hop to its own quote less the slippage, though the hops after it seem to need less', async () => {
+      // A hop after it quoted for next to nothing would let the first one deliver next to nothing as well
+      legs = [FIRST, { ...TWO_HOPS[1], fromAmount: '0.01' }];
+      const shown = await estimateRoute();
+      outputs[USDT] = '19.6';
+      jest.mocked(callBackendPost).mockImplementationOnce((_path, body) => {
+        secretHashes.set(body.operation.id, body.operation.secretHash);
+        setLegsView(body.operation.id, []);
+        return Promise.resolve({ operation: views.get(body.operation.id) });
+      });
+      await swapRouteStart(accountId, 'authorization', shown);
+      await jest.advanceTimersByTimeAsync(0);
+
+      // 95% of the 20.5 TON quoted is 19.475
+      expect(getBuilds()).toEqual([{ from: USDT, slippage: 0.53, toMinAmount: '19.49612' }]);
+    });
+
+    it('offers no route whose gas reserve takes more than the slippage leaves', async () => {
+      // 20 TON of 20.5 go on, and 95% of them with 1.6 TON of gas is 20.6
+      legs = [{ ...FIRST, gasReserve: '1.6' }, TWO_HOPS[1]];
+
+      expect(await estimateRoute()).toEqual({ error: 'Pair not found' });
     });
   });
 

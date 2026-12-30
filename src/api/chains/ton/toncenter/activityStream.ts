@@ -14,9 +14,12 @@ import { FIRST_TRANSACTIONS_LIMIT } from '../../../constants';
 import { fetchActions, fetchPendingActions } from './actions';
 import { getToncenterSocket } from './socket';
 import { throttleToncenterSocketActions } from './throttleSocketActions';
+import { fetchTrace } from './traces';
 
 const SOCKET_THROTTLE_DELAY = 250;
 const FINISHED_HASH_MEMORY_SIZE = 100;
+/** The most Toncenter gives at once. One W5 transfer has up to 255 recipients. */
+const TRACE_ACTIONS_LIMIT = 1000;
 
 /**
  * The activities are sorted by timestamp descending.
@@ -120,6 +123,41 @@ export class ActivityStream {
     return this.#loadingListeners.addCallback(callback);
   }
 
+  /**
+   * Looks for the transactions of the messages, and reports those the socket has not told of. Resolves to whether there
+   * are any. The history is then restored from the resume point, as after a connect: more activities may be missed.
+   */
+  public async reportMissed(msgHashes: readonly string[]) {
+    const resumeTimestamp = this.#newestConfirmedActivityTimestamp ?? 0;
+    let isAnyMissed = false;
+
+    for (const msgHash of msgHashes) {
+      try {
+        const activities = await this.#loadByMessage(msgHash);
+        if (this.#isDestroyed) break;
+        if (!activities.length || this.#pendingActivities.isFinished(msgHash)) continue;
+
+        // At once and from where the search began, as the socket moves the resume point on with all it tells of
+        if (!isAnyMissed) {
+          this.#newestConfirmedActivityTimestamp = Math.min(
+            this.#newestConfirmedActivityTimestamp ?? 0,
+            resumeTimestamp,
+          );
+          this.#startRestoringHistory();
+          this.#fallbackPollingScheduler.forceImmediatePoll();
+        }
+
+        this.#pendingActivities.update(activities);
+        this.#updateListeners.runCallbacks(activities, this.#pendingActivities.all);
+        isAnyMissed = true;
+      } catch (err) {
+        logDebugError('reportMissed', err);
+      }
+    }
+
+    return isAnyMissed;
+  }
+
   public destroy() {
     this.#isDestroyed = true;
     this.#walletWatcher.destroy();
@@ -129,10 +167,14 @@ export class ActivityStream {
   #handleSocketConnect = () => {
     // When the socket gets connected, it's important to load the confirmed activities since the last activity,
     // otherwise the activities arriving from the socket will create a gap in the activity history.
-    this.#doesNeedToRestoreHistory = true;
-    this.#restoreGeneration++;
+    this.#startRestoringHistory();
     this.#fallbackPollingScheduler.onSocketConnect();
   };
+
+  #startRestoringHistory() {
+    this.#doesNeedToRestoreHistory = true;
+    this.#restoreGeneration++;
+  }
 
   #handleSocketDisconnect = () => {
     this.#doesNeedToRestoreHistory = false;
@@ -215,6 +257,19 @@ export class ActivityStream {
     }
 
     return [];
+  }
+
+  async #loadByMessage(msgHash: string) {
+    const { trace } = await fetchTrace({ network: this.#network, msgHashNormalized: msgHash });
+    if (!trace || trace.is_incomplete) return [];
+
+    // The trace itself lists the actions of the other wallets too
+    return fetchActions({
+      network: this.#network,
+      filter: { address: this.#address, traceId: trace.trace_id },
+      walletAddress: this.#address,
+      limit: TRACE_ACTIONS_LIMIT,
+    });
   }
 
   /** The method expected one of `allPendingActivities` and `pendingUpdates`, not both at the same time */
@@ -332,6 +387,7 @@ function managePendingActivities() {
     get all() {
       return pendingActivities;
     },
+    isFinished: (msgHashNorm: string) => finishedHashes.has(msgHashNorm),
     update,
   };
 }

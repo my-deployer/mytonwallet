@@ -162,6 +162,21 @@ final class ActivityListSnapshotTests: XCTestCase {
         XCTAssertEqual(snapshot.numberOfItems, 4)
     }
 
+    func testReplacementReconfiguresOnlySurvivingRowsAcrossSections() async throws {
+        let controller = try await makeController()
+        let previous = try controller.currentSnapshot()
+        let token = try XCTUnwrap(previous.itemIdentifiers(inSection: .custom("tokens")).first)
+        let activity = try XCTUnwrap(previous.itemIdentifiers(inSection: .custom("activities")).first)
+        controller.providers[0].itemIdentifiers.append("new-token")
+        controller.providers[1].itemIdentifiers.insert("new-activity", at: 0)
+        controller.providers[2].itemIdentifiers = ["new-asset"]
+
+        let snapshot = controller.makeSnapshot()
+
+        XCTAssertEqual(snapshot.numberOfItems, 6)
+        XCTAssertEqual(Set(snapshot.reconfiguredItemIdentifiers), [token, activity])
+    }
+
     func testBurstCombinesAppliesAndPreservesBothSectionUpdates() async throws {
         let controller = try await makeController()
         controller.providers.forEach { $0.configurationCount = 0 }

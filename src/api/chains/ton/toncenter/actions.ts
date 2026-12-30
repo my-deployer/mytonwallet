@@ -134,6 +134,7 @@ type FetchActionsOptions = {
   filter: {
     /** Mismatches `walletAddress` when actions are requested for a specific token */
     address: string | string[];
+    traceId?: string;
   } | {
     actionId: string | string[];
   };
@@ -160,6 +161,7 @@ export async function fetchActions(options: FetchActionsOptions): Promise<ApiAct
 
   const data: AnyLiteral = {
     account: 'address' in filter ? filter.address : undefined,
+    trace_id: 'address' in filter ? filter.traceId : undefined,
     action_id: 'actionId' in filter ? filter.actionId : undefined,
     limit,
     start_utime: fromTimestamp && toSeconds(fromTimestamp) + (!shouldIncludeFrom ? 1 : 0),

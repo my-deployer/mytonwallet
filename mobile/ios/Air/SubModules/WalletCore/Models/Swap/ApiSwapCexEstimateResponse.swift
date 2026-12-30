@@ -43,6 +43,9 @@ public struct ApiSwapCexEstimateResponse: Equatable, Hashable, Codable, Sendable
 
     // Late-init properties
     public var isEnoughNative: Bool? = nil
+    /// The part of `networkFee` that the chain does not charge and only requires to stay in the wallet. Known only when
+    /// `networkFee` was priced along with the estimate.
+    public var nativeReserve: BigInt? = nil
 
     public var resolvedProviderName: String {
         let trimmedName = providerName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

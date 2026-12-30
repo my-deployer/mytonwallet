@@ -16,7 +16,7 @@ indirect enum SwapRoute {
     case authorizeDiesel
     case confirmSwap(presentCrosschainResult: Bool)
     case crosschainFromWallet(CrosschainFromWalletConfirmation)
-    case priceImpactWarning(impact: Double, next: SwapRoute)
+    case priceImpactWarning(SwapRateWarning, next: SwapRoute)
 
     var allowsPriceImpactWarning: Bool {
         switch self {

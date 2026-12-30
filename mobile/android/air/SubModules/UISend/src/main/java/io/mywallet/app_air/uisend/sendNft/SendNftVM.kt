@@ -3,9 +3,9 @@ package io.mywallet.app_air.uisend.sendNft
 import android.annotation.SuppressLint
 import android.os.Handler
 import android.os.Looper
+import io.mywallet.app_air.uisend.send.helpers.buildDomainAddressWarning
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.logger.Logger
-import io.mywallet.app_air.walletcontext.helpers.DNSHelpers
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.models.MBridgeError
@@ -35,7 +35,6 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 @SuppressLint("ViewConstructor")
 class SendNftVM(delegate: Delegate, val nfts: List<ApiNft>) {
@@ -52,7 +51,8 @@ class SendNftVM(delegate: Delegate, val nfts: List<ApiNft>) {
         val resolvedAddress: String? = null,
         val addressName: String? = null,
         val isScam: Boolean? = null,
-        val error: MApiAnyDisplayError? = null
+        val error: MApiAnyDisplayError? = null,
+        val domainAddressChain: String? = null
     )
 
     // Input values
@@ -71,6 +71,10 @@ class SendNftVM(delegate: Delegate, val nfts: List<ApiNft>) {
         private set
     var addressName: String? = null
         private set
+    private var domainAddressChain: String? = null
+
+    /** The lookup of the last resolved domain, whose address has replaced the domain in the field */
+    private var domainLookup: AddressInfo? = null
     var isScam: Boolean = false
         private set
     var feeValue: BigInteger? = null
@@ -128,6 +132,7 @@ class SendNftVM(delegate: Delegate, val nfts: List<ApiNft>) {
         // Continue reads these, and they belong to the previous input until its draft returns
         resolvedAddress = null
         addressName = null
+        domainAddressChain = null
         isScam = false
         feeValue = null
         delegate.get()?.feeUpdated(null, null)
@@ -139,6 +144,7 @@ class SendNftVM(delegate: Delegate, val nfts: List<ApiNft>) {
         val destination = address.trim()
         if (destination.isEmpty()) {
             addressInfo = null
+            domainLookup = null
             addressInfoJob?.cancel()
             delegate.get()?.addressInfoUpdated(null)
             return
@@ -177,11 +183,7 @@ class SendNftVM(delegate: Delegate, val nfts: List<ApiNft>) {
 
         val isValid =
             chain.isValidAddress(destination) ||
-                (
-                    chain == MBlockchain.ton && DNSHelpers.isDnsDomain(
-                        destination
-                    )
-                    )
+                chain.isValidDNS(destination)
         if (!isValid) {
             return null
         }
@@ -192,22 +194,21 @@ class SendNftVM(delegate: Delegate, val nfts: List<ApiNft>) {
         )
 
         return try {
-            val result = withTimeoutOrNull(100) {
-                WalletCore.call(
-                    ApiMethod.WalletData.GetAddressInfo(
-                        chain = chain,
-                        network = network,
-                        addressOrDomain = destination
-                    )
+            val result = WalletCore.call(
+                ApiMethod.WalletData.GetAddressInfo(
+                    chain = chain,
+                    network = network,
+                    addressOrDomain = destination
                 )
-            }
+            )
             AddressInfo(
                 chain = chain,
                 input = destination,
-                resolvedAddress = result?.resolvedAddress,
-                addressName = result?.addressName,
-                isScam = result?.isScam,
-                error = result?.error
+                resolvedAddress = result.resolvedAddress,
+                addressName = result.addressName,
+                isScam = result.isScam,
+                error = result.error,
+                domainAddressChain = result.domainAddressChain
             )
         } catch (e: CancellationException) {
             throw e
@@ -222,8 +223,24 @@ class SendNftVM(delegate: Delegate, val nfts: List<ApiNft>) {
 
     private fun applyAddressInfo(info: AddressInfo?) {
         addressInfo = info
+        if (info?.resolvedAddress != null && info.resolvedAddress != info.input) {
+            domainLookup = info
+        }
         delegate.get()?.addressInfoUpdated(info)
     }
+
+    /** The warning for the review when the recipient's domain has no address on the chain of the collectible */
+    fun getDomainAddressWarning(): String? {
+        if (domainAddressChain != null) {
+            return buildDomainAddressWarning(addressName, chain, domainAddressChain)
+        }
+        val lookup = getLookupResolvedTo(inputAddress)
+        return buildDomainAddressWarning(lookup?.addressName, chain, lookup?.domainAddressChain)
+    }
+
+    /** The lookup of the entered domain, when [address] is the address it resolved to */
+    fun getLookupResolvedTo(address: String): AddressInfo? =
+        domainLookup?.takeIf { it.resolvedAddress == address.trim() }
 
     fun onDestroy() {
         handler.removeCallbacks(feeRequestRunnable)
@@ -258,6 +275,7 @@ class SendNftVM(delegate: Delegate, val nfts: List<ApiNft>) {
                 }
                 resolvedAddress = res?.resolvedAddress
                 addressName = res?.addressName
+                domainAddressChain = res?.domainAddressChain
                 isScam = res?.isScam == true
                 feeValue = res?.realNativeFee
                 val bridgeError = err?.parsed?.let { parsed ->
